@@ -62,7 +62,7 @@ describe("a note on a question card rides the Send", () => {
     const [saved] = store.savePicks(asked.id, [{ key: first.key, revision: 0, answer: answer(first, { note: "Leaning to cards" }) }]);
     const result = store.sendReply(asked.id, { idempotency_key: "k-1", questions: [{ key: first.key, revision: saved!.revision }] });
     expect(result.reply.body).toContain("Note: Leaning to cards");
-    expect(result.reply.body).toContain("You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.");
+    expect(result.reply.body.split("\n")).toContain("You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.");
     expect(result.questions.map((q) => q.state)).toEqual(["sent", "open"]);
   });
 });

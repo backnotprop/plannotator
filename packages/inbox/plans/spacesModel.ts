@@ -15,6 +15,7 @@
  *   heading that repeats the title or a generic one (`faceParts`).
  */
 import type { PlanSummary } from '@plannotator/core/plans';
+import { dayDate } from '@plannotator/core/inbox-format';
 
 export type SpaceKind = 'document' | 'page' | 'image' | 'data';
 
@@ -254,7 +255,7 @@ export function heldLayout(
 }
 
 /** "Today", "Yesterday", "Nov 15", or "Nov 15, 2025" in another year: the date of the last change. */
-export function spaceDate(at: string, now = Date.now()): string {
+export function spaceDate(at: string, now = Date.now(), locale?: string): string {
   const when = new Date(at);
   if (Number.isNaN(when.getTime())) return '';
   const today = new Date(now);
@@ -262,8 +263,7 @@ export function spaceDate(at: string, now = Date.now()): string {
   const diff = Math.round((day(today) - day(when)) / 86_400_000);
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
-  const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', ...(when.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) };
-  return when.toLocaleDateString('en-US', opts);
+  return dayDate(when, today, locale);
 }
 
 /** The fact in words, as the card's line and its spoken name say it. */

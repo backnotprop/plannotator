@@ -31,15 +31,20 @@ test("the panes' shadow tokens, light and dark, read into a hairline, the soft s
   expect(parseBoxShadows('none')).toEqual([]);
 });
 
-test('the 28 px circle cuts a notch in a pane 8 px from the window corner, and none in a pane out of its reach or flush with the window', () => {
+test('the 28 px circle cuts a notch in a pane 8 px from the window corner or flush with its right edge, and none in a pane out of its reach or flush with both edges', () => {
   expect(SIDE_CORNER_R).toBe(19);
   expect(scoopFits({ sx: SIDE_CORNER_R - 8, sy: SIDE_CORNER_R - 8, R: SIDE_CORNER_R, f: SIDE_CORNER.f })).toBe(true);
   // Every layer's shape (the pane, its rim grown by 1, a shadow's source eroded by 10) builds.
   for (const grow of [0, 1, -8, -10]) expect(() => scoopMask({ sx: 11, sy: 11, R: 19, f: 5 }, grow)).not.toThrow();
   // A pane whose corner is past the pocket's reach is not cut.
   expect(scoopFits({ sx: SIDE_CORNER_R - 30, sy: SIDE_CORNER_R - 30, R: SIDE_CORNER_R, f: SIDE_CORNER.f })).toBe(false);
-  // Flush with the window's edges (no gutter): the pocket would be a hole touching them, so the circle sits over it.
+  // Flush with both window edges (the flat window): the pocket would be a hole touching them, so the circle sits over it.
   expect(scoopFits({ sx: SIDE_CORNER_R, sy: SIDE_CORNER_R, R: SIDE_CORNER_R, f: SIDE_CORNER.f })).toBe(false);
+  // Flush with the right edge only (the pane against it has no gutter), 4 px above the bottom: the cut opens onto that
+  // edge, and every layer's shape still builds.
+  const flushRight = { sx: SIDE_CORNER_R, sy: SIDE_CORNER_R - 4, R: SIDE_CORNER_R, f: SIDE_CORNER.f };
+  expect(scoopFits(flushRight)).toBe(true);
+  for (const grow of [0, 1, -8, -10]) expect(() => scoopMask(flushRight, grow)).not.toThrow();
 });
 
 /** Is (x, y) inside the hit path? The path's pieces, read back: the pocket's disc and the two edge strips. */

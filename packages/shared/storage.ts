@@ -230,8 +230,16 @@ export interface HistoryAgent {
 export const historyAgentFile = (version: number) => `${String(version).padStart(3, "0")}.agent.json`;
 
 /**
+ * Two plan texts that differ only in line endings are the same plan: a file saved on Windows has `\r\n`, an
+ * editor gives it back with `\n` (#3800). Core's `planTextLines` does the same; plan review may not import Plans'
+ * modules (packages/server/plans-capability.test.ts), so the rule is repeated here.
+ */
+export const samePlanText = (a: string, b: string): boolean =>
+  a === b || a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
+
+/**
  * Save a plan version to the history directory.
- * Deduplication: if the latest version has identical content, skip saving.
+ * Deduplication: if the latest version holds the same text (`samePlanText`), skip saving.
  * Returns the version number, file path, and whether a new file was created.
  * `agent`: the session that submitted it, written first beside it (`NNN.agent.json`), so the Inbox can say that
  * agent is working on the plan while that session is live; none known, no file (and none left from before). Plan
@@ -246,12 +254,12 @@ export function saveToHistory(
   const historyDir = getHistoryDir(project, slug);
   const nextVersion = getNextVersionNumber(historyDir);
 
-  // Deduplicate: check if latest version has identical content
+  // Deduplicate: the latest version holds the same text (line endings aside; its bytes stay as they were).
   if (nextVersion > 1) {
     const latestPath = join(historyDir, `${String(nextVersion - 1).padStart(3, "0")}.md`);
     try {
       const existing = readFileSync(latestPath, "utf-8");
-      if (existing === plan) {
+      if (samePlanText(existing, plan)) {
         return { version: nextVersion - 1, path: latestPath, isNew: false };
       }
     } catch {

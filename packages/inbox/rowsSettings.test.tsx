@@ -141,7 +141,7 @@ describe.if(hasDom)('Settings → Rows', () => {
     }
   });
 
-  test('the defaults: Balanced pressed, eight choices first and nine folded, nothing to undo or reset, no change line', async () => {
+  test('the defaults: Balanced pressed, eight choices first and ten folded, nothing to undo or reset, no change line', async () => {
     const el = render();
     expect(pressed(el)).toEqual(['balanced']);
     expect([...el.querySelectorAll('.ib-rws-presets button[data-preset]')].map((b) => b.getAttribute('data-preset'))).toEqual(['balanced', 'dense', 'minimal', 'detailed']);
@@ -176,6 +176,26 @@ describe.if(hasDom)('Settings → Rows', () => {
     expect(['project', 'pulls', 'boldAll', 'pill', 'dividers'].map((c) => sw(el, c).getAttribute('aria-checked'))).toEqual(['false', 'false', 'true', 'true', 'true']);
     // The words under Pull requests describe the switch to a screen reader.
     expect(el.querySelector(`#${sw(el, 'pulls').getAttribute('aria-describedby')}`)!.textContent).toBe('Their state at the end of the row');
+  });
+
+  test('Computer names on projects: under More choices, on by default; off is one save of its own name, and the saved look read again (a reload) shows it off', async () => {
+    let el = render();
+    const more = el.querySelector<HTMLElement>('#ib-rows-more')!;
+    expect(more.contains(scope(el, 'computerNames'))).toBe(true);
+    expect([scope(el, 'computerNames').textContent?.includes('Computer names on projects'), sw(el, 'computerNames').getAttribute('aria-checked')]).toEqual([true, 'true']);
+    await press(el, '[data-rows-more]');
+    await flip(el, 'computerNames');
+    expect([saves, sw(el, 'computerNames').getAttribute('aria-checked'), readListLook().hideMachineNames]).toEqual([[['smallNames', 'hideMachineNames']], 'false', true]);
+    // A reload: a fresh page that reads the server's saved look.
+    act(() => root!.unmount());
+    el.remove();
+    resetListLookForTests();
+    saved(saves[0] as string[]);
+    el = render();
+    expect(sw(el, 'computerNames').getAttribute('aria-checked')).toBe('false');
+    await press(el, '[data-rows-more]');
+    await flip(el, 'computerNames');
+    expect([saves.at(-1), sw(el, 'computerNames').getAttribute('aria-checked')]).toEqual([['smallNames'], 'true']);
   });
 
   test('Agent icons is one three-way choice: each agent\'s own, from the project name, hidden; one save each, never two on', async () => {

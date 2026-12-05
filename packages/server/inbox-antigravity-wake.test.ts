@@ -17,10 +17,10 @@ import {
 } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createAgentEnvironmentFor } from "./inbox-agents";
-import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
+import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
+import { createInboxAntigravityWake, unwrapWindowsAgentApiShim, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT, INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT, antigravityHandsOver, replyNextStepText } from "./inbox-mcp";
-import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
+import { createFakeAgy, createFakeAgyConversationServer, type FakeAgy } from "../../tests/helpers/fake-agy";
 
 const CONVERSATION = "6640fa39-c263-49df-b314-312ed85b242f";
 const CLI_CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
@@ -388,5 +388,149 @@ describe("how a call names its conversation", () => {
     expect(antigravityLoopbackAddress("example.com:56548")).toBeNull();
     expect(antigravityLoopbackAddress("localhost:0")).toBeNull();
     expect(antigravityLoopbackAddress("localhost:56548/../x")).toBeNull();
+  });
+});
+
+describe("Windows agentapi shim unwrapping", () => {
+  test("unwraps Antigravity's standard agentapi.bat to the underlying language_server.exe", () => {
+    const exe = "C:\\Users\\alice\\AppData\\Local\\Programs\\antigravity\\resources\\bin\\language_server.exe";
+    const bat = `@echo off\r\n"${exe}" agentapi %*\r\n`;
+    expect(unwrapWindowsAgentApiShim("C:\\Users\\alice\\.gemini\\antigravity\\bin\\agentapi.bat", (p) => p === exe, () => bat)).toEqual([exe, "agentapi"]);
+  });
+
+  test("handles BOM, comments, setlocal, call, unquoted paths, and direct .exe wrappers", () => {
+    const exe = "C:\\antigravity\\language_server.exe";
+    const bat = `\uFEFF@echo off\r\nrem generated\r\n:: wrapper\r\nsetlocal\r\ncall ${exe} agentapi %*\r\nendlocal\r\n`;
+    expect(unwrapWindowsAgentApiShim("C:\\bin\\agentapi.cmd", (p) => p === exe, () => bat)).toEqual([exe, "agentapi"]);
+
+    const direct = "C:\\antigravity\\agentapi.exe";
+    expect(unwrapWindowsAgentApiShim("C:\\bin\\agentapi.bat", (p) => p === direct, () => `"${direct}" %*\r\n`)).toEqual([direct]);
+  });
+
+  test("refuses non-batch files, missing targets, relative paths, and multi-command scripts", () => {
+    const exe = "C:\\antigravity\\language_server.exe";
+    expect(unwrapWindowsAgentApiShim("C:\\bin\\agentapi.exe", () => true, () => `"${exe}" agentapi %*`)).toBeNull();
+    expect(unwrapWindowsAgentApiShim("C:\\bin\\agentapi.bat", () => false, () => `"${exe}" agentapi %*`)).toBeNull();
+    expect(unwrapWindowsAgentApiShim("C:\\bin\\agentapi.bat", () => true, () => `language_server.exe agentapi %*`)).toBeNull();
+    expect(unwrapWindowsAgentApiShim("C:\\bin\\agentapi.bat", () => true, () => `@echo off\r\nset FOO=1\r\n"${exe}" agentapi %*\r\n`)).toBeNull();
+  });
+
+  test("delivers multiline replies on win32 by spawning the unwrapped native exe directly", async () => {
+    const fake = createFakeAgy();
+    fakes.push(fake);
+    const store = InboxStore.open(join(fake.root, "data", "inbox"));
+    const project = store.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const author: Extract<InboxAuthor, { kind: "agent" }> = { kind: "agent", host: "antigravity", session: CONVERSATION, name: "Antigravity" };
+    const asked = store.sendMessage({ project_id: project.id, author, body: "Ship it?", wakes: true }).message;
+    fake.hub("app", 57930, APP_TOKEN);
+
+    const nativeExe = join(fake.root, "language_server.exe");
+    writeFileSync(nativeExe, "stub");
+    const appBin = join(fake.home, ".gemini", "antigravity", "bin");
+    writeFileSync(join(appBin, "agentapi.bat"), `@echo off\r\n"${nativeExe}" agentapi %*\r\n`);
+
+    const calls: string[][] = [];
+    const environment: AgentEnvironment = {
+      platform: "win32",
+      homeDir: fake.home,
+      env: { HOME: fake.home, USERPROFILE: fake.home, PATH: "" },
+      which: () => null,
+      run: async (argv) => {
+        calls.push([...argv]);
+        const cmdIdx = argv[1] === "agentapi" ? 2 : 1;
+        if (argv[cmdIdx] === "get-conversation-metadata") {
+          return { exitCode: 0, timedOut: false, stdout: JSON.stringify({ response: { conversationMetadata: { metadata: { rootConversationId: CONVERSATION } } } }), stderr: "" };
+        }
+        if (argv[cmdIdx] === "send-message") {
+          return { exitCode: 0, timedOut: false, stdout: JSON.stringify({ response: { sendMessage: { recipientId: argv[cmdIdx + 1], content: argv[cmdIdx + 2] } } }), stderr: "" };
+        }
+        return { exitCode: 2, timedOut: false, stdout: "", stderr: "unexpected" };
+      },
+    };
+
+    const wake = createInboxAntigravityWake({ store, environment, commandOf, appClients: [], waitCheckMs: 50 });
+    wakes.push(wake);
+    expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(true);
+    const reply = store.sendReply(asked.id, { words: "Line 1\nLine 2 \"quoted\"", idempotency_key: "win-1" }).reply!;
+    await wake.sweep();
+
+    expect(calls.some((argv) => argv[0] === nativeExe && argv[1] === "agentapi" && argv[2] === "send-message" && argv[3] === CONVERSATION && argv[4]!.includes("Line 1\nLine 2"))).toBe(true);
+    expect(store.message(reply.id)!.delivery).toMatchObject({ host: "antigravity", session: CONVERSATION });
+
+    // When a native agentapi.exe sits alongside agentapi.bat, agentapi.exe takes precedence.
+    const nativeShim = join(appBin, "agentapi.exe");
+    writeFileSync(nativeShim, "stub");
+    calls.length = 0;
+    const reply2 = store.sendReply(asked.id, { words: "Second reply", idempotency_key: "win-2" }).reply!;
+    await wake.sweep();
+    expect(calls.some((argv) => argv[0] === nativeShim && argv[1] === "send-message")).toBe(true);
+    expect(store.message(reply2.id)!.delivery).toMatchObject({ host: "antigravity", session: CONVERSATION });
+  });
+});
+
+describe("its title (issue #4349)", () => {
+  test("asked of the server the lookup found, with that server's token; each conversation its own; the found hook fires", async () => {
+    const w = world();
+    const standIn = createFakeAgyConversationServer(APP_TOKEN);
+    try {
+      w.fake.server(standIn.address, { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION, CLI_CONVERSATION] });
+      w.fake.hub("app", standIn.port, APP_TOKEN);
+      standIn.set(CONVERSATION, { title: "Add jitter to fern-api retries", summary: "Retry Jitter For Fern API" });
+      standIn.set(CLI_CONVERSATION, { summary: "Write retry docs" });
+      const found: string[] = [];
+      const wake = createInboxAntigravityWake({
+        store: w.store,
+        environment: createAgentEnvironmentFor({ platform: "linux", homeDir: w.fake.home, env: { PATH: "/usr/bin:/bin", HOME: w.fake.home } }),
+        commandOf,
+        appClients: [],
+        waitCheckMs: 50,
+        onFound: (session) => found.push(session),
+      });
+      wakes.push(wake);
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(true);
+      expect(await wake.wakes("antigravity", CLI_CONVERSATION, meta(CLI_CONVERSATION, "antigravity"))).toBe(true);
+      expect(found).toContain(CONVERSATION);
+      expect(await wake.title(CONVERSATION)).toEqual({ label: "Add jitter to fern-api retries", title: "Retry Jitter For Fern API" });
+      expect(await wake.title(CLI_CONVERSATION)).toEqual({ title: "Write retry docs" });
+      const asked = standIn.requests();
+      expect(asked.every((r) => r.tokenOk && r.path === "/product.v1.ConversationService/GetConversation")).toBe(true);
+      expect(asked.map((r) => r.conversation)).toEqual([CONVERSATION, CLI_CONVERSATION]);
+      expect(w.logs.join("\n")).not.toContain(APP_TOKEN);
+    } finally {
+      standIn.stop();
+    }
+  });
+
+  test("a lookup that no longer finds its server forgets that server: its old port and token are never asked", async () => {
+    const w = world();
+    const standIn = createFakeAgyConversationServer(APP_TOKEN);
+    try {
+      w.fake.server(standIn.address, { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
+      w.fake.hub("app", standIn.port, APP_TOKEN);
+      standIn.set(CONVERSATION, { summary: "Write retry docs" });
+      const wake = w.start();
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(true);
+      expect(await wake.title(CONVERSATION)).toEqual({ title: "Write retry docs" });
+      // The App restarts on another port with another token; its old server no longer answers for it.
+      w.fake.server(standIn.address, { up: false, token: APP_TOKEN, product: "app", conversations: [] });
+      w.fake.server("localhost:57931", { up: true, token: "new-token-0123456789abcdef", product: "app", conversations: [] });
+      w.fake.hub("app", 57931, "new-token-0123456789abcdef");
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(false);
+      const asked = standIn.requests().length;
+      // The old server is not asked (the name it gave a moment ago stands, inbox-antigravity-title.ts).
+      expect(await wake.title(CONVERSATION)).toEqual({ title: "Write retry docs" });
+      expect(standIn.requests()).toHaveLength(asked);
+    } finally {
+      standIn.stop();
+    }
+  });
+
+  test("no server found and no files: no title, at once", async () => {
+    const w = world();
+    const wake = w.start();
+    const started = Date.now();
+    expect(await wake.title(CONVERSATION)).toBeNull();
+    expect(await wake.title("not-a-conversation")).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

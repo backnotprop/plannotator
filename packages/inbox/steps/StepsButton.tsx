@@ -143,11 +143,11 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
 }
 
 /**
- * What the button shows (the real one, and the intro's picture of it): the current step's mark (the amber pause, the
- * spinner, else the pie), the count, "· as of 2:40 PM" once the list's session ended, "+1" for another session's list
- * (the owner said yes to both, approval addendum), and the chevron.
+ * What the button shows: the current step's mark (the amber pause, the spinner, else the pie), the count, "· as of
+ * 2:40 PM" once the list's session ended, "+1" for another session's list (the owner said yes to both, approval
+ * addendum), and the chevron.
  */
-export function StepsButtonFace({ list, more = 0, now, answeredSince }: { list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>; more?: number; now?: Date; answeredSince?: StepsAnsweredSince }) {
+function StepsButtonFace({ list, more = 0, now, answeredSince }: { list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>; more?: number; now?: Date; answeredSince?: StepsAnsweredSince }) {
   const { done, total, text } = stepsCount(list);
   const mark = stepsButtonMark(list, answeredSince);
   const asOf = stepsAsOf(list, now);

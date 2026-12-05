@@ -15,29 +15,48 @@ export const ANNOTATION_SELECTORS = [
 
 /**
  * With `pageMarks` on (utils/pageMarks), the dialog marks `<body data-pn-popout>` while it is in the page: what
- * theme.css's `body:has([data-popout="true"])` matches, for a host that keys on the mark instead.
+ * theme.css's `body:has([data-popout="true"])` matches, for a host that keys on the mark instead. A diagram's popout
+ * (`[data-diagram-popout]`) also marks `<body data-pn-diagram-popout>`: what inbox.css's
+ * `body:has([data-diagram-popout])` matches.
  */
-const markPopoutOpen = (el: HTMLElement | null) => (el ? holdPageMark(el.ownerDocument.body, 'data-pn-popout') : undefined);
+const markPopoutOpen = (el: HTMLElement | null) => {
+  if (!el) return undefined;
+  const body = el.ownerDocument.body;
+  const releases = [holdPageMark(body, 'data-pn-popout')];
+  if (el.hasAttribute('data-diagram-popout')) releases.push(holdPageMark(body, 'data-pn-diagram-popout'));
+  return () => {
+    for (const release of releases) release();
+  };
+};
 
 interface PopoutDialogProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** A related host window (e.g. an Ask chat) that can be used while this popout stays open. */
+  relatedSurface?: string;
   container?: HTMLElement | null;
   className?: string;
   children: React.ReactNode;
   /** Extra data attributes to spread onto the dialog popup */
   dataAttributes?: Record<string, string>;
+  /**
+   * Opt-in: whether focus goes back where it was when the popout closes. `false` from it leaves focus where the close
+   * put it (an action that took the person to the host's own box). Absent: it goes back, as before.
+   */
+  returnFocus?: () => boolean;
 }
 
 export const PopoutDialog: React.FC<PopoutDialogProps> = ({
   open,
   onClose,
   title,
+  relatedSurface,
   container,
   className,
   children,
   dataAttributes,
+  returnFocus,
 }) => {
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent) => {
@@ -66,7 +85,7 @@ export const PopoutDialog: React.FC<PopoutDialogProps> = ({
         ];
         if (
           candidates.some(
-            (el) => el instanceof Element && ANNOTATION_SELECTORS.some((sel) => el.closest(sel)),
+            (el) => el instanceof Element && (ANNOTATION_SELECTORS.some((sel) => el.closest(sel)) || (relatedSurface && el.closest(relatedSurface))),
           )
         ) {
           eventDetails.cancel();
@@ -75,7 +94,7 @@ export const PopoutDialog: React.FC<PopoutDialogProps> = ({
       }
       onClose();
     },
-    [onClose],
+    [onClose, relatedSurface],
   );
 
   return (
@@ -94,6 +113,7 @@ export const PopoutDialog: React.FC<PopoutDialogProps> = ({
           data-popout="true"
           ref={getPageMarks() ? markPopoutOpen : undefined}
           initialFocus={false}
+          {...(returnFocus ? { finalFocus: () => returnFocus() } : {})}
           {...dataAttributes}
         >
           <Dialog.Title className="sr-only">{title}</Dialog.Title>

@@ -34,6 +34,8 @@ const mods = (hasDom
       ...(await import('@base-ui/react/menu')),
       ...(await import('../components/Thread')),
       ...(await import('../app/route')),
+      ...(await import('../replyDraft')),
+      ...(await import('../threadMentions')),
     }
   : {}) as typeof import('./useReplyFloaters') &
   typeof import('./model') &
@@ -43,7 +45,9 @@ const mods = (hasDom
   typeof import('../data/threadMentionRefs') &
   typeof import('@base-ui/react/menu') &
   typeof import('../components/Thread') &
-  typeof import('../app/route');
+  typeof import('../app/route') &
+  typeof import('../replyDraft') &
+  typeof import('../threadMentions');
 
 const PROJECT = { id: 'prj_1', name: 'billing' };
 const T0 = '2026-11-07T10:00:00.000Z';
@@ -166,13 +170,18 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
+  // The box's last save (sent as it unmounts) is answered by this test's fetch: one failing on the real fetch would
+  // be kept for the thread and show in the next test's box.
+  for (let i = 0; i < 100 && mods.replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const left = mods.replyDraftUnsaved();
   globalThis.fetch = savedFetch;
+  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
 async function wait(ms: number) {
@@ -433,6 +442,43 @@ test("a draft's window rests clear of the minimized chat's circle, and above it 
   expect(windowAt('thr_a').right).toBe('16px');
 });
 
+test("in a thread with no reply foot on screen (its Artifacts view), the pile rests straight above the minimized chat's circle; back at the foot, beside it", async () => {
+  if (!hasDom) return;
+  // The open thread in its Artifacts view: its foot is hidden.
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  const foot = document.createElement('div');
+  foot.className = 'ib-pfoot';
+  foot.hidden = true;
+  pane.appendChild(foot);
+  document.body.appendChild(pane);
+  try {
+    fake.drafts.set('thr_a', draft('thr_a', 'Key the retry on invoice_id alone'));
+    mods.floatThread('thr_a', Date.now() - 10_000);
+    const pile = () => document.querySelector<HTMLElement>('[data-rf-corner]');
+    // No circle (no chat on this thread): the plain corner, 16 px in.
+    await act(async () => root!.render(<Harness start="thr_x" rows={[row('thr_a')]} ask={fakeAsk({ threadId: 'thr_x' })} />));
+    await until(() => pile() !== null, 'the pile');
+    expect(pile()!.getAttribute('data-rf-spot')).toBe('corner');
+    expect({ right: pile()!.style.right, bottom: pile()!.style.bottom }).toEqual({ right: '16px', bottom: '16px' });
+    // The thread's chat minimized, its circle drawn: the pile stays, lifted clear of the circle's 44 px box (as a draft's
+    // window is), its right edge the circle's own (5 px in), so its middle is 8 px off the circle's (centred, it would
+    // run past the window's edge); before, 16 px in, it sat 19 px off.
+    const circle = fakeAsk({ threadId: 'thr_x', hasChat: true, minimized: true, circle: true });
+    await act(async () => root!.render(<Harness start="thr_x" rows={[row('thr_a')]} ask={circle} />));
+    await until(() => pile()?.style.bottom === '52px', 'the pile above the circle');
+    expect(pile()!.style.right).toBe('5px');
+    // The reply foot back on screen (the thread view): level with Send again, nothing lifted.
+    foot.hidden = false;
+    window.dispatchEvent(new Event('resize'));
+    await until(() => pile()?.getAttribute('data-rf-spot') === 'foot', 'the pile at the foot');
+    expect(pile()!.style.bottom).not.toBe('52px');
+    expect(pile()!.style.right).not.toBe('5px');
+  } finally {
+    pane.remove();
+  }
+});
+
 test('Discard while a file still uploads: the upload stops and no draft comes back', async () => {
   if (!hasDom) return;
   const RealXHR = (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest;
@@ -642,6 +688,71 @@ test('Undo after Discard brings back the words and the files; a refused Undo say
   fake.refuseSaves = true;
   act(() => undo());
   await until(() => toasts.some((t) => t.icon === 'warn' && t.lead === 'The reply could not be restored.'), 'the refused toast');
+});
+
+/** A thread mention standing in a floating draft's words, as a typed `[[` pick leaves it. */
+const RATE_ID = 'msg_01JD5RATE00000000000000000';
+const RATE_TITLE = 'Rate limit for the public API';
+function mentionIn(threadId: string, words: string) {
+  act(() => mods.addReplyMentions(threadId, words, [mods.mentionAt({ id: RATE_ID, title: RATE_TITLE, project: null }, RATE_TITLE, words.indexOf(RATE_TITLE))]));
+}
+
+test("a floating draft's Send carries its thread mentions to the agent, as the thread's own Send does", async () => {
+  if (!hasDom) return;
+  const words = `Same limit as ${RATE_TITLE}`;
+  await openFloating('thr_b', words);
+  mentionIn('thr_b', words);
+  await until(() => document.querySelector('[data-rf-box="thr_b"] [data-rf-peek]') !== null, 'the thread read');
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => fake.posts.some((p) => p.path.endsWith('/reply')), 'the reply');
+  const sent = String(fake.posts.find((p) => p.path.endsWith('/reply'))!.body.words);
+  expect(sent).toContain(RATE_ID);
+  expect(sent).not.toBe(words);
+});
+
+test("a retry after a lost answer keeps the reply's key when only a space before its words changed, mention and all", async () => {
+  if (!hasDom) return;
+  const words = `Same limit as ${RATE_TITLE}`;
+  await openFloating('thr_b', words);
+  mentionIn('thr_b', words);
+  await until(() => document.querySelector('[data-rf-box="thr_b"] [data-rf-peek]') !== null, 'the thread read');
+  // The first reply reaches the Inbox, but its answer is lost on the way back.
+  const answered = globalThis.fetch;
+  let lose = 1;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await answered(input, init);
+    if (lose > 0 && new URL(String(input), 'http://inbox.test').pathname.endsWith('/reply')) {
+      lose -= 1;
+      throw new TypeError('Failed to fetch');
+    }
+    return response;
+  }) as typeof fetch;
+  const replies = () => fake.posts.filter((p) => p.path.endsWith('/reply'));
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => document.querySelector('[data-rf-box="thr_b"] .ib-rf-err') !== null, 'the failed Send');
+  // A space typed before the words: the mention moves with them, and the reply is the same one.
+  typeInto(field('thr_b')!, ` ${words}`);
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => replies().length === 2, 'the retry');
+  const [first, retry] = replies();
+  expect(String(retry!.body.words)).toContain(RATE_ID);
+  expect(retry!.body.words).toBe(first!.body.words);
+  expect(retry!.body.idempotency_key).toBe(first!.body.idempotency_key);
+});
+
+test('Undo after Discard brings the thread mentions back with the words', async () => {
+  if (!hasDom) return;
+  const words = `Same limit as ${RATE_TITLE}`;
+  await openFloating('thr_b', words);
+  mentionIn('thr_b', words);
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-discard]')!.click());
+  await until(() => toasts.some((t) => t.lead === 'Reply discarded'), 'the discard toast');
+  const before = fake.posts.length;
+  act(() => toasts.find((t) => t.lead === 'Reply discarded')!.onUndo!());
+  await until(() => fake.posts.slice(before).some((p) => p.path.endsWith('/threads/thr_b/draft')), 'the restore');
+  const restore = fake.posts.slice(before).find((p) => p.path.endsWith('/threads/thr_b/draft'))!;
+  expect(restore.body.body).toBe(words);
+  expect((restore.body.mentions as { thread_id: string }[]).map((m) => m.thread_id)).toEqual([RATE_ID]);
 });
 
 test('the bin is off while a Send is on its way', async () => {

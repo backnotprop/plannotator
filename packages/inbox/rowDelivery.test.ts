@@ -119,6 +119,15 @@ describe('the row words', () => {
     expect(rowDeliverySpoken({ ...stopped, state: 'delivered', reason: 'delivered', at: AT })).toBe('Delivered to Claude Code');
   });
 
+  // An agy conversation not linked yet: the accessible name is the tooltip's sentence, its command included.
+  test('saved for an agy conversation not linked yet: the accessible name says the command, as the tooltip does', () => {
+    const link: InboxRowDelivery = { ...base, host: 'antigravity', state: 'saved', reason: 'link', send_now: false };
+    const sentence = 'Saved for Antigravity. To wake it, ask the agent to run: plannotator inbox antigravity';
+    expect(rowDeliveryLine(link, time)).toBe(sentence);
+    expect(rowDeliverySpoken(link)).toBe(sentence);
+    expect(rowDeliverySpoken({ ...link, kind: 'ack' })).toBe('Looks good, saved for Antigravity. To wake it, ask the agent to run: plannotator inbox antigravity');
+  });
+
   test("a 👍's tooltip, in its Undo window and after", () => {
     expect(rowDeliveryLine({ ...base, kind: 'ack', reason: 'ack_pending' })).toBe('👍 Looks good · Goes to Claude Code in a few seconds');
     expect(rowDeliveryLine({ ...base, kind: 'ack', state: 'sending', reason: 'idle' })).toBe('👍 Looks good · Sending to Claude Code…');

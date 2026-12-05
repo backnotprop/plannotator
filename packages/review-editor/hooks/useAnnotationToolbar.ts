@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { CodeAnnotation, SelectedLineRange, CodeAnnotationType, TokenAnnotationMeta, ConventionalLabel, ConventionalDecoration } from '@plannotator/ui/types';
 import { useDismissOnOutsideAndEscape } from '@plannotator/ui/hooks/useDismissOnOutsideAndEscape';
+import { countToolbarAction } from '@plannotator/ui/utils/usageCount';
 import {
   hasPrimaryCoarsePointer,
   shouldUseExpandedComposer,
@@ -43,7 +44,7 @@ interface UseAnnotationToolbarArgs {
   askOnly?: boolean;
   /**
    * A host's choices come first (`DiffSelectionActions`): a new selection
-   * opens on a small chooser (Comment · Ask · Show me), and the comment box
+   * opens on a small chooser (Comment · Ask), and the comment box
    * (or a touch screen's expanded composer) opens only after Comment.
    */
   chooser?: boolean;
@@ -253,6 +254,10 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
       // Edit path: pass null explicitly so a cleared label is removed from the annotation
       onEditAnnotation(editingAnnotationId, text, code, original, conventionalLabel, decorations);
     } else {
+      // The anonymous usage totals (packages/ui/utils/usageCount.ts): a new comment, and what it carries.
+      countToolbarAction('comment');
+      if (hasCode) countToolbarAction('suggestion');
+      if (conventionalLabel) countToolbarAction('conventional_label');
       const tokenSel = toolbarState.tokenSelection;
       const tokenMeta = tokenSel ? {
         charStart: tokenSel.anchor.charStart,
@@ -313,7 +318,7 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     onLineSelection(null);
   }, [onLineSelection, saveDraft]);
 
-  // Hide: the toolbar goes and the selection stays painted (a host took the lines elsewhere: Ask, Show me).
+  // Hide: the toolbar goes and the selection stays painted (a host took the lines elsewhere: Ask).
   const handleHide = useCallback(() => {
     saveDraft();
     setChoosing(false);

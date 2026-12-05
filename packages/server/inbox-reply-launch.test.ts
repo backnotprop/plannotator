@@ -5,7 +5,8 @@
  * launch and takes the thread over, and the agent starts once, never again for a replayed or doubled Send; the new
  * session's first wake is the redirected and launched one; the thread's run line, its respawn and its owner follow the
  * reply's launch (the engine no longer reads launches off a thread's root alone); a start that fails keeps the reply,
- * on its placeholder, with the failed line; with the switch off nothing is prepared.
+ * on its placeholder, with the failed line; with the switch off nothing is prepared. A `to.launch.resume` (no field of
+ * the wire) is ignored on a reply and on New message: no request names a session to resume.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +32,7 @@ function setEnv(name: string, value: string) {
   });
 }
 
-function setup() {
+function setup(options: { adopts?: boolean; listing?: () => Promise<string | null> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-reply-launch-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -45,7 +46,7 @@ function setup() {
   const clock = { now: Date.parse("2026-11-15T18:00:00.000Z") };
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "ledger", root: folder });
-  const fake = fakeLaunchHost();
+  const fake = fakeLaunchHost({ adopts: options.adopts });
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -63,6 +64,8 @@ function setup() {
     selfCommand: ["plannotator"],
     hosts: () => [fake.host],
     now: () => clock.now,
+    // Never the real `ps`: no process runs any session unless the test says so.
+    processListing: options.listing ?? (async () => ""),
   });
   restore.push(() => launch.stop());
   /** The sessions the Inbox hears from now: none, so the session that asked has ended. */
@@ -146,6 +149,47 @@ describe("a reply sent to a new session when the asking one ended", () => {
     await until(() => fake.calls.includes("resume f1"));
   });
 
+  test("the note that its questions moved never starts the stopped session again; the person's reply still does", async () => {
+    const { store, clock, fake, asked, send, post } = setup();
+    const { reply } = await send("k1", "Retry 3 times.");
+    await until(() => store.message(reply.id)!.launch!.session_ref === "f1");
+    fake.poll("session-f1", false, clock.now);
+    store.recordDelivery(reply.id, { host: FAKE, session: "session-f1" });
+    const ASK = [":::question", "Alert on the third failure?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
+    const question = store.sendMessage({ project_id: asked.project_id, author: { kind: "agent", host: FAKE, session: "session-f1", name: "Fake Agent" }, body: ASK, reply_to: reply.id, idempotency_key: "ask" }).message;
+    await post(reply.launch!.id, "stop");
+    clock.now += 1_000;
+    // An orchestrator moves the question into its brief and archives the thread: the stopped session gets the note.
+    const orch = { kind: "agent" as const, host: "claude-code", session: "ses-orch", name: "Claude Code" };
+    const brief = store.sendMessage({ project_id: asked.project_id, author: orch, subject: "Morning brief", body: ASK, idempotency_key: "brief" }).message;
+    store.resolveThread(asked.thread_id, true, "agent", { to: brief.id, session: "ses-orch" });
+    expect(store.pendingReplies("session-f1").some((m) => m.moved_note)).toBe(true);
+    await Bun.sleep(50);
+    expect(fake.calls).not.toContain("resume f1");
+    // The person unarchives and answers there: that reply starts it again, as before.
+    store.resolveThread(asked.thread_id, false, "person");
+    store.sendReply(question.id, { words: "Yes, alert.", idempotency_key: "k2" });
+    await until(() => fake.calls.includes("resume f1"));
+  });
+
+  test("Ship's stop line never starts the stopped session again; Ship's watch note does (the job is not done)", async () => {
+    const { store, clock, fake, asked, send, post } = setup();
+    const { reply } = await send("k1", "Ship this pull request.");
+    await until(() => store.message(reply.id)!.launch!.session_ref === "f1");
+    fake.poll("session-f1", false, clock.now);
+    store.recordDelivery(reply.id, { host: FAKE, session: "session-f1" });
+    store.sendMessage({ project_id: asked.project_id, author: { kind: "agent", host: FAKE, session: "session-f1", name: "Fake Agent" }, body: "Pushed.", reply_to: reply.id, idempotency_key: "answer" });
+    await post(reply.launch!.id, "stop");
+    clock.now += 1_000;
+    const to = { host: FAKE, session: "session-f1" };
+    store.tellShip(asked.thread_id, { body: "Stop shipping #614. Don't push or merge it; leave it as it is.", to, ship_note: { ship: "shp_1", kind: "stop" } });
+    expect(store.pendingReplies("session-f1").some((m) => m.ship_note?.kind === "stop")).toBe(true);
+    await Bun.sleep(50);
+    expect(fake.calls).not.toContain("resume f1");
+    store.tellShip(asked.thread_id, { body: "Checks failed on abc1234: lint. Fix them and push.\nYou are still shipping #614.", to, ship_note: { ship: "shp_1", kind: "watch" } });
+    await until(() => fake.calls.includes("resume f1"));
+  });
+
   test("a start that fails keeps the reply on its placeholder, with the failed line and Try again", async () => {
     const { store, fake, launch, asked, send } = setup();
     fake.faults.untrusted = true;
@@ -196,5 +240,43 @@ describe("the order a reply's new session is refused in", () => {
   test("the asker still there: session_still_live; ended, nothing refuses", () => {
     expect(codeOf({ door: there, switchOn: true, askerEnded: () => false })).toBe("session_still_live");
     expect(codeOf({ door: null, switchOn: true, askerEnded: () => true })).toBeNull();
+  });
+});
+
+describe("no request names a session to resume", () => {
+  /** An ended session of the fake agent, started outside the Inbox (no launch): its question came through a waking connection. */
+  function endedOwn(world: ReturnType<typeof setup>) {
+    return world.store.sendMessage({
+      project_id: world.project.id,
+      author: { kind: "agent", host: FAKE, session: "ses-ended", name: "Fake Agent" },
+      body: "New day, new emails?",
+      subject: "Daily emails",
+      wakes: true,
+      idempotency_key: "own",
+    }).message;
+  }
+  const resumeTo = (world: ReturnType<typeof setup>, session = "ses-ended") => ({ launch: { agent: FAKE, project_id: world.project.id, resume: session } });
+
+  // `to.launch.resume` is no field of the wire: ignored, as any field `to.launch` does not know. Only the saved line's
+  // Resume route resumes a session (inbox-resume-saved.ts), and only the one its saved reply answers.
+  test("a reply's to.launch.resume is ignored: a new session starts, never the one it names", async () => {
+    const world = setup({ adopts: true });
+    const asked = endedOwn(world);
+    const body = { idempotency_key: "r1", words: "Go.", to: resumeTo(world) };
+    const prepared = await world.replyLaunch.prepare(asked.id, body, null);
+    expect(prepared!.launch.adopted_session).toBeUndefined();
+    const { reply } = world.store.sendReply(asked.id, { words: "Go.", idempotency_key: "r1", to: prepared!.to, launch: prepared!.launch, took_over: true });
+    world.replyLaunch.settle(prepared, { message: reply, replayed: false });
+    await until(() => !!world.store.message(reply.id)!.launch!.session_ref);
+    expect(starts(world.fake.calls)).toHaveLength(1);
+    expect(world.fake.calls.some((call) => call.startsWith("resume"))).toBe(false);
+    expect(world.store.message(reply.id)!.to!.session).not.toBe("ses-ended");
+  });
+
+  test("New message's to.launch.resume is ignored: its target names no session to resume", () => {
+    const world = setup({ adopts: true });
+    const target = world.launch.target({ launch: { agent: FAKE, project_id: world.project.id, resume: "ses-anyone" } })!;
+    expect(target.agent).toBe(FAKE);
+    expect("resume" in target).toBe(false);
   });
 });
