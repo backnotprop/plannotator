@@ -207,7 +207,7 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
       ? new Response(JSON.stringify({ reason: 'lfs-pointer' }), { status: 415, headers: { 'content-type': 'application/json' } })
       : image(PNG_B));
     const el = await render(LFS, 'assets/logo.png', true, true);
-    expect(el.querySelector('[data-image-side="old"] [data-image-error]')?.textContent).toBe('Before: stored in Git LFS');
+    expect(el.querySelector('[data-image-side="old"] [data-image-error]')?.textContent).toBe('Before: not downloaded on this machine (Git LFS)');
     expect(el.querySelector('[data-image-side="old"] img')).toBeNull();
     expect(el.querySelector('[data-image-side="new"] img')).not.toBeNull();
     expect(el.querySelector('[data-image-side="new"] figcaption')?.textContent).toContain('4 × 3');
@@ -230,7 +230,7 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
       root!.render(<ImageDiffPreview filePath="assets/logo.png" status="modified" snapshotId="snap-1" variant="all-files" patch={LFS} lfsSupported fallback={null} />);
     });
     expect(host.querySelector('[data-image-side="old"] [aria-label="Loading image"]')).toBeNull();
-    expect(host.querySelector<HTMLElement>('[data-image-side="old"] [data-image-error]')?.textContent).toBe('Before: could not be loaded');
+    expect(host.querySelector<HTMLElement>('[data-image-side="old"] [data-image-error]')?.textContent).toBe('Before: the local Git LFS copy does not match');
     expect(imageRequests.some((request) => request.url.includes('side=old'))).toBe(false);
   });
 
@@ -273,7 +273,7 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
       : new Response(JSON.stringify({ reason: 'lfs-pointer' }), { status: 415, headers: { 'content-type': 'application/json' } }));
     primeImageSizes('snap-1', { 'assets/logo.png': { old: { bytes: 7, width: 4, height: 3 }, new: { bytes: 7, unavailable: true } } });
     const el = await render(LFS, 'assets/logo.png', true, true);
-    expect(el.querySelector('[data-image-side="new"] [data-image-error]')?.textContent).toBe('After: stored in Git LFS');
+    expect(el.querySelector('[data-image-side="new"] [data-image-error]')?.textContent).toBe('After: not downloaded on this machine (Git LFS)');
 
     afterPulled = true;
     await act(async () => {

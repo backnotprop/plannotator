@@ -5,7 +5,9 @@ import type { Size } from './geometry';
 export function describeImageError(error: Pick<ReviewImageError, 'reason' | 'bytes' | 'width' | 'height'>): string {
   switch (error.reason) {
     case 'lfs-pointer':
-      return 'stored in Git LFS';
+      return 'not downloaded on this machine (Git LFS)';
+    case 'lfs-mismatch':
+      return 'the local Git LFS copy does not match';
     case 'not-image':
       return 'not a recognized image format';
     case 'decode':
