@@ -286,6 +286,8 @@ export interface AllFilesCodeViewProps {
     onPreviewChange?: (shown: boolean) => void;
   }) => React.ReactNode;
   lfsImagePreviewAvailable?: boolean;
+  /** Git LFS image files known to have no side in the local cache: drawn as their pointer diff from the start. */
+  lfsFallbackPaths?: ReadonlySet<string>;
   /**
    * Package changes under a package.json or lockfile header. A render prop
    * like `renderImagePreview`, so read-only hosts (the guide chain,
@@ -951,6 +953,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   fetchFileContent,
   renderImagePreview,
   lfsImagePreviewAvailable = false,
+  lfsFallbackPaths,
   renderImageViewControl,
   renderPackageChanges,
   headerHeightHint,
@@ -1385,10 +1388,16 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const lfsFallbackScopeRef = useRef(lfsFallbackScope);
   lfsFallbackScopeRef.current = lfsFallbackScope;
   const [lfsFallback, setLfsFallback] = useState<{ scope: object; ids: ReadonlySet<string> }>(() => ({ scope: lfsFallbackScope, ids: new Set() }));
-  const lfsFallbackItemIds = useMemo<ReadonlySet<string>>(
-    () => (lfsFallback.scope === lfsFallbackScope ? lfsFallback.ids : new Set()),
-    [lfsFallback, lfsFallbackScope],
-  );
+  const lfsFallbackItemIds = useMemo<ReadonlySet<string>>(() => {
+    const reported = lfsFallback.scope === lfsFallbackScope ? lfsFallback.ids : new Set<string>();
+    if (!lfsFallbackPaths || lfsFallbackPaths.size === 0) return reported;
+    const ids = new Set(reported);
+    for (const id of lfsItemIds) {
+      const path = itemIdToFile.get(id)?.path;
+      if (path != null && lfsFallbackPaths.has(path)) ids.add(id);
+    }
+    return ids;
+  }, [lfsFallback, lfsFallbackScope, lfsFallbackPaths, lfsItemIds, itemIdToFile]);
   const lfsPreviewChangeRef = useRef(new Map<string, (shown: boolean) => void>());
   const lfsPreviewChange = useCallback((id: string) => {
     let report = lfsPreviewChangeRef.current.get(id);

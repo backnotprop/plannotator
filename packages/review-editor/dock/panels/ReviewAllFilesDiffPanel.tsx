@@ -11,7 +11,8 @@ import { differencesSupported } from '../../components/image-diff/differences';
 import { isSvgPath, svgViewOf, useSvgViewVersion } from '../../components/image-diff/svgView';
 import { useSvgViews } from '../../components/image-diff/SvgViews';
 import { useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
-import { imagePreviewHeight } from '../../components/image-diff/previewHeight';
+import { failingSides, imagePreviewHeight } from '../../components/image-diff/previewHeight';
+import { sidesFor } from '../../components/image-diff/useImageSides';
 import { imageDiffSettings } from '../../components/image-diff/imageDiffSettings';
 import { COMPACT_FILE_HEADER_HEIGHT, FILE_HEADER_HEIGHT } from '../../utils/diffChromeMetrics';
 import { isImagePreviewCandidate } from '@plannotator/core/diff-paths';
@@ -206,6 +207,17 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   // Re-read when the sizes route answers after the diff: every card's height
   // must be known before it is drawn.
   const imageSizes = useImageSizes(snapshotId);
+  // Git LFS images with no side in the local cache: drawn as their pointer diff
+  // from the start, never as a preview that then falls back.
+  const lfsFallbackPaths = useMemo(() => {
+    const paths = new Set<string>();
+    if (!state.lfsImagePreviewAvailable || !imageSizes) return paths;
+    for (const file of state.files) {
+      const failing = failingSides(imageSizes[file.path], file.status);
+      if (failing.length > 0 && failing.length === sidesFor(file.status).length) paths.add(file.path);
+    }
+    return paths;
+  }, [imageSizes, state.files, state.lfsImagePreviewAvailable]);
   const paneWidth = usePaneWidth(hasImages);
   const filesByPath = useMemo(() => new Map(state.files.map((file) => [file.path, file])), [state.files]);
   const headerHeightHint = useCallback(
@@ -263,6 +275,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
       contextExpansionAvailable={state.contextExpansionAvailable}
       renderImagePreview={renderImagePreview}
       lfsImagePreviewAvailable={state.lfsImagePreviewAvailable}
+      lfsFallbackPaths={lfsFallbackPaths}
       renderImageViewControl={renderImageViewControl}
       renderPackageChanges={renderPackageChanges}
       markdownPreview={markdownPreview}

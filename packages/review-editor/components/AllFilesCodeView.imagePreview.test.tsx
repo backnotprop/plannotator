@@ -444,6 +444,20 @@ describe.if(hasDom)('a Git LFS image preview hides its pointer diff in all files
     expect(headerHost!.querySelector('[data-test-preview]')).not.toBeNull();
   });
 
+  test('a card the sizes answer knows has nothing in the local cache draws its pointer diff from the first paint, with no preview', async () => {
+    installLayout();
+    let previews = 0;
+    const countingPreview = (props: { onPreviewChange?: (shown: boolean) => void }) => {
+      previews += 1;
+      return renderReportingPreview(props);
+    };
+    await render({ files: [lfsFile, codeFile], renderImagePreview: countingPreview, lfsImagePreviewAvailable: true, lfsFallbackPaths: new Set([lfsFile.path]) });
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+    await mountHeader(lfsFile.path);
+    expect(previews).toBe(0);
+    expect(headerHost!.querySelector('[data-test-preview]')).toBeNull();
+  });
+
   test('a search hit in the hidden pointer lines brings the card into view, not a line that is not drawn', async () => {
     installLayout();
     const match = { id: 'm1', filePath: lfsFile.path, side: 'addition' as const, lineNumber: 2, text: 'sha256', matchStart: 0, matchEnd: 6, snippet: 'oid sha256' };

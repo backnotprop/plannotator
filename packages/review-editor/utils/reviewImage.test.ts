@@ -9,6 +9,7 @@ import {
   MAX_CACHED_IMAGE_BYTES,
   fetchReviewImage,
   peekReviewImage,
+  peekSettledReviewImage,
   resetReviewImageCache,
   retainReviewImageUrl,
   reviewImageCacheStats,
@@ -109,5 +110,53 @@ describe('review image cache', () => {
     expect(revoked).not.toContain(first.image.url);
     release();
     expect(revoked).toContain(first.image.url);
+  });
+});
+
+describe('a side already answered without a picture is known for the rest of its snapshot', () => {
+  let requests = 0;
+  const answer = (status: number, reason?: string) => {
+    requests = 0;
+    globalThis.fetch = (async () => {
+      requests += 1;
+      return status === 204
+        ? new Response(null, { status })
+        : new Response(JSON.stringify({ reason }), { status, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch;
+  };
+
+  test('a side that cannot be shown is answered from memory, so a card scrolling back draws its line at once', async () => {
+    answer(502, 'lfs-mismatch');
+    const first = await fetchReviewImage('snap', 'chart.png', 'old', signal());
+    expect(first).toMatchObject({ ok: false, error: { status: 502, reason: 'lfs-mismatch' } });
+    expect(peekSettledReviewImage('snap', 'chart.png', 'old')).toEqual(first);
+    expect(await fetchReviewImage('snap', 'chart.png', 'old', signal())).toEqual(first);
+    expect(requests).toBe(1);
+  });
+
+  test('an unchanged side is remembered too', async () => {
+    answer(204);
+    await fetchReviewImage('snap', 'chart.png', 'new', signal());
+    expect(peekSettledReviewImage('snap', 'chart.png', 'new')).toEqual({ ok: true, image: null });
+  });
+
+  test('a stale, aborted, failed or busy answer is asked again', async () => {
+    for (const [status, reason] of [[409, 'stale'], [499, 'aborted'], [502, 'fetch-failed'], [503, 'busy'], [429, 'busy'], [500, undefined]] as const) {
+      answer(status, reason);
+      await fetchReviewImage('snap', 'chart.png', 'old', signal());
+      expect(peekSettledReviewImage('snap', 'chart.png', 'old')).toBeUndefined();
+      await fetchReviewImage('snap', 'chart.png', 'old', signal());
+      expect(requests).toBe(2);
+    }
+  });
+
+  test('a new snapshot forgets every answer of the old one', async () => {
+    answer(415, 'lfs-pointer');
+    await fetchReviewImage('snap-1', 'chart.png', 'old', signal());
+    expect(peekSettledReviewImage('snap-1', 'chart.png', 'old')).toBeDefined();
+    await fetchReviewImage('snap-2', 'chart.png', 'old', signal());
+    // Back on the first snapshot (a diff switched back), its sides are asked again.
+    await fetchReviewImage('snap-1', 'chart.png', 'old', signal());
+    expect(requests).toBe(3);
   });
 });

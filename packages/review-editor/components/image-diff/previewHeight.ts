@@ -19,6 +19,17 @@ export const IMAGE_PREVIEW_PADDING = 25;
 export const IMAGE_CAPTION_HEIGHT = 24;
 export const IMAGE_LABEL_ROW_HEIGHT = 24;
 export const IMAGE_ROW_GAP = 12;
+/** A side that cannot be shown: its one line in a row of this height, no caption. */
+export const IMAGE_ERROR_ROW_HEIGHT = 64;
+
+/**
+ * Sides the sizes answer says cannot be shown (a Git LFS side with no verified
+ * object in the local cache): their image read fails the same check, so the
+ * card can be drawn in its final shape before any read.
+ */
+export function failingSides(sizes: ImageSizes[string] | undefined, status: DiffFileStatus): ReviewImageSide[] {
+  return sidesFor(status).filter((side) => sizes?.[side]?.unavailable === true);
+}
 
 export function imagePreviewHeight(options: {
   sizes: ImageSizes[string] | undefined;
@@ -30,12 +41,17 @@ export function imagePreviewHeight(options: {
 }): number | undefined {
   const { sizes, status, width } = options;
   if (!sizes || width <= 0) return undefined;
+  const failing = failingSides(sizes, status);
   const sideSize = (side: ReviewImageSide): Size | null => {
     const entry = sizes[side];
     return entry?.width && entry.height ? { width: entry.width, height: entry.height } : null;
   };
-  const sides = sidesFor(status);
+  const allSides = sidesFor(status);
+  const sides = allSides.filter((side) => !failing.includes(side));
+  // Every side failing: the card shows its fallback instead (a Git LFS pointer diff).
+  if (sides.length === 0) return undefined;
   if (sides.some((side) => sideSize(side) == null)) return undefined;
+  const errorRows = allSides.length - sides.length;
   const before = sides.includes('old') ? sideSize('old') : null;
   const after = sides.includes('new') ? sideSize('new') : null;
   const comparable = sides.length === 2;
@@ -56,5 +72,5 @@ export function imagePreviewHeight(options: {
   if (mode === 'onion') return IMAGE_PREVIEW_PADDING + box + IMAGE_CAPTION_HEIGHT;
   const figure = labels + box + IMAGE_CAPTION_HEIGHT;
   const rows = columnsFit ? 1 : sides.length;
-  return IMAGE_PREVIEW_PADDING + rows * figure + (rows - 1) * IMAGE_ROW_GAP;
+  return IMAGE_PREVIEW_PADDING + rows * figure + errorRows * IMAGE_ERROR_ROW_HEIGHT + (rows + errorRows - 1) * IMAGE_ROW_GAP;
 }

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { isImagePreviewCandidate, parseLfsPointer, parseLfsPointerDiff, MAX_REVIEW_IMAGE_PREVIEW_BYTES } from "./diff-paths";
 import { findPatchFileEntry, type ReviewGitRuntime } from "./review-core";
-import { collectReviewImageSizes, handleReviewImageRequest } from "./review-image";
+import { collectReviewImageSizes, handleReviewImageRequest, reviewImageSizesAdvert } from "./review-image";
 import { createLocalLfsImageReader, ReviewLfsMismatchError } from "./review-lfs";
 
 const dirs: string[] = [];
@@ -247,9 +247,107 @@ test("image sizes reserve a cached LFS image's real size, read once per object a
   expect(await collectReviewImageSizes(source)).toEqual(sizes);
   expect(reads).toHaveLength(2);
 
-  // An object that does not match its pointer gives no size, and a server without LFS previews asks for none.
+  // An object that does not match its pointer gives no size (only that it cannot be shown), and a server without LFS previews asks for none.
   const forged = png(10, 10, 3);
   store(pointer(forged), png(4000, 4000, 3));
-  expect((await collectReviewImageSizes({ ...source, patch: patch(text(pointer(before)), text(pointer(forged))) }))["new.png"]).toEqual({ old: sizes["new.png"]!.old });
+  expect((await collectReviewImageSizes({ ...source, patch: patch(text(pointer(before)), text(pointer(forged))) }))["new.png"]).toEqual({ old: sizes["new.png"]!.old, new: { bytes: pointer(forged).size, unavailable: true } });
   expect(await collectReviewImageSizes({ ...source, readLfsSide: undefined })).toEqual({});
+});
+
+test("the sizes sent with the diff and the sizes route share one read per LFS object; a read that verifies nothing is tried again", async () => {
+  const cwd = temp();
+  git(cwd, ["init", "-q"]);
+  const before = new TextEncoder().encode("before object");
+  const after = new TextEncoder().encode("after object");
+  const place = (bytes: Uint8Array) => {
+    const p = pointer(bytes);
+    const object = join(cwd, ".git", "lfs", "objects", p.oid.slice(0, 2), p.oid.slice(2, 4), p.oid);
+    mkdirSync(dirname(object), { recursive: true });
+    writeFileSync(object, bytes);
+  };
+  place(before);
+  const reader = createLocalLfsImageReader(runtime);
+  const reads: string[] = [];
+  let release!: () => void;
+  let gate: Promise<void> = new Promise((resolve) => { release = resolve; });
+  const readLfsSide = async (p: { oid: string; size: number }) => { reads.push(p.oid); await gate; return reader({ cwd, pointer: p }); };
+  const source = { available: true, patch: patch(text(pointer(before)), text(pointer(after))), readSide: async () => ({ kind: "missing" as const }), readLfsSide };
+
+  // Two requests while the reads run (the diff's sizes, then the route): one read per object.
+  const first = collectReviewImageSizes(source);
+  const second = collectReviewImageSizes(source);
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  expect(reads).toHaveLength(2);
+  expect(a).toEqual(b);
+  // The After object is not in the local cache: it cannot be shown, and that answer is not kept.
+  expect(a["new.png"]?.new).toEqual({ bytes: after.length, unavailable: true });
+  expect(a["new.png"]?.old?.unavailable).toBeUndefined();
+
+  // Fetched later (git lfs fetch): the next request reads it again and verifies it.
+  place(after);
+  gate = Promise.resolve();
+  const later = await collectReviewImageSizes(source);
+  expect(reads).toHaveLength(3);
+  expect(later["new.png"]?.new).toEqual({ bytes: after.length });
+});
+
+test("ordinary images keep their sizes in the diff when only an LFS read runs late; the rest is marked to follow", async () => {
+  const lfsObject = new TextEncoder().encode("slow lfs object");
+  const photo = new Uint8Array(33);
+  photo.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(photo.buffer).setUint32(16, 320);
+  new DataView(photo.buffer).setUint32(20, 200);
+  const ordinary = "diff --git a/photo.png b/photo.png\nindex 1111111..2222222 100644\nBinary files a/photo.png and b/photo.png differ\n";
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let lfsReads = 0;
+  const source = {
+    available: true,
+    patch: ordinary + patch(text(pointer(body)), text(pointer(lfsObject))),
+    readSide: async () => ({ kind: "ok" as const, bytes: photo }),
+    readLfsSide: async (p: { oid: string; size: number }) => {
+      lfsReads += 1;
+      await gate;
+      return { kind: "ok" as const, bytes: p.oid === pointer(body).oid ? body : lfsObject };
+    },
+  };
+  const advert = await reviewImageSizesAdvert(source, 30);
+  expect(advert.imageSizes?.["photo.png"]).toEqual({ old: { bytes: 33, width: 320, height: 200 }, new: { bytes: 33, width: 320, height: 200 } });
+  expect(advert.imageSizes?.["new.png"]).toBeUndefined();
+  expect(advert.imageSizesPartial).toBe(true);
+  // The route the page asks next waits on the reads already running instead of starting new ones.
+  const route = collectReviewImageSizes(source);
+  release();
+  expect((await route)["new.png"]).toEqual({ old: { bytes: body.length }, new: { bytes: lfsObject.length } });
+  expect(lfsReads).toBe(2);
+  // Everything in time: a whole answer, not marked.
+  expect((await reviewImageSizesAdvert(source, 1000)).imageSizesPartial).toBeUndefined();
+});
+
+test("a forged LFS object gives no size and no bytes, whichever request reads it first", async () => {
+  const cwd = temp();
+  git(cwd, ["init", "-q"]);
+  const claimed = new TextEncoder().encode("the real picture");
+  const p = pointer(claimed);
+  const object = join(cwd, ".git", "lfs", "objects", p.oid.slice(0, 2), p.oid.slice(2, 4), p.oid);
+  mkdirSync(dirname(object), { recursive: true });
+  writeFileSync(object, new TextEncoder().encode("a forged picture"));
+  const reader = createLocalLfsImageReader(runtime);
+  const readLfsSide = (pp: { oid: string; size: number }) => reader({ cwd, pointer: pp });
+  const diff = patch(null, text(p));
+  const source = { available: true, patch: diff, readSide: async () => ({ kind: "missing" as const }), readLfsSide };
+  expect((await collectReviewImageSizes(source))["new.png"]).toEqual({ new: { bytes: claimed.length, unavailable: true } });
+  const entry = findPatchFileEntry(diff, "new.png");
+  expect(entry).toBeTruthy();
+  const image = await handleReviewImageRequest({
+    available: true,
+    patch: diff,
+    params: new URLSearchParams({ path: "new.png", side: "new", snapshot: "s" }),
+    isCurrentSnapshot: () => true,
+    readSide: async () => ({ kind: "missing" }),
+    readLfsSide,
+  } as unknown as Parameters<typeof handleReviewImageRequest>[0]);
+  expect(image.status).toBe(502);
+  expect(image.headers["Content-Type"]).not.toMatch(/^image\//);
 });

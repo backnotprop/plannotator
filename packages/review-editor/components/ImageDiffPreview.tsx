@@ -6,6 +6,7 @@ import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
 import { peekImageSizes } from './image-diff/imageSizes';
+import { failingSides, IMAGE_ERROR_ROW_HEIGHT } from './image-diff/previewHeight';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
 import { parseLfsPointerDiff } from '@plannotator/core/diff-paths';
@@ -74,11 +75,14 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const sides = sidesFor(status);
   const [rootRef, visible] = useNearViewport();
   const knownEntry = peekImageSizes(snapshotId)?.[filePath];
+  // Git LFS sides the sizes answer already knows cannot be shown: drawn in their final shape from the start.
+  const failing = lfs && !lfsUnchanged ? failingSides(knownEntry, status) : [];
+  const allFailing = failing.length > 0 && failing.length === sides.length;
   const { states, markDecodeError } = useImageSides({
     snapshotId,
     filePath,
     status,
-    visible: visible && !lfsUnchanged,
+    visible: visible && !lfsUnchanged && !allFailing,
     patch,
     knownBytes: { old: knownEntry?.old?.bytes, new: knownEntry?.new?.bytes },
     ...(fetchImpl ? { fetchImpl } : {}),
@@ -151,7 +155,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     };
   }, [wantDifferences, diffKey]);
 
-  let shown: 'preview' | 'fallback' | 'too-large' = snapshotId ? 'preview' : 'fallback';
+  let shown: 'preview' | 'fallback' | 'too-large' = snapshotId && !allFailing ? 'preview' : 'fallback';
   if (shown === 'preview' && errors.length === sides.length) {
     if (lfs || errors.every((e) => e.error.reason === 'not-image')) shown = 'fallback';
     else if (tooLargeFallback && errors.every((e) => e.error.reason === 'too-large' && !(e.error as { width?: number }).width)) shown = 'too-large';
@@ -230,6 +234,9 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             }}
             onError={() => markDecodeError(side)}
           />
+        ) : state.state === 'loading' && failing.includes(side) ? (
+          // Known to fail: holds exactly the one line it becomes, not a picture-sized box.
+          <div style={{ height: IMAGE_ERROR_ROW_HEIGHT }} aria-label="Loading image" data-image-reserved="" />
         ) : layout && state.state === 'loading' ? (
           <>
           {labelsAboveImage && <StageLabelRow left={label} />}
@@ -241,14 +248,16 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
           />
           </>
         ) : state.state === 'error' ? (
-          <p className="py-6 text-xs text-muted-foreground" data-image-error={state.error.reason}>
+          // A fixed row height (not padding around the font's line), so the card's
+          // height is known before this line is drawn.
+          <p className="m-0 flex items-center text-xs text-muted-foreground" style={{ minHeight: IMAGE_ERROR_ROW_HEIGHT }} data-image-error={state.error.reason}>
             {label}: {describeImageError(state.error)}
           </p>
         ) : (
           <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
         )}
         {/* A side that cannot be shown says so in its one line above; a caption would only repeat its label. */}
-        {state.state !== 'error' && (
+        {state.state !== 'error' && !(state.state === 'loading' && failing.includes(side)) && (
           <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
             <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
             {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (

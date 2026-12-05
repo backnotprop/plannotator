@@ -40,6 +40,8 @@ mock.module('./ToolbarHost', () => ({
 const { DiffViewer } = await import('./DiffViewer');
 const { resetReviewImageCache } = await import('../utils/reviewImage');
 const { ImageDiffPreview } = await import('./ImageDiffPreview');
+const { primeImageSizes, resetImageSizesForTests } = await import('./image-diff/imageSizes');
+const { IMAGE_ERROR_ROW_HEIGHT } = await import('./image-diff/previewHeight');
 
 const hasDom = typeof document !== 'undefined';
 
@@ -152,6 +154,7 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
     imageRequests = [];
     intersect = null;
     resetReviewImageCache();
+    resetImageSizesForTests();
     installObserver(true);
   });
 
@@ -220,6 +223,47 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
     expect(before.textContent).toBe('Before: not found at this version');
     expect(before.querySelector('figcaption')).toBeNull();
     expect(el.querySelector('[data-image-side="new"] img')).not.toBeNull();
+  });
+
+  test('a side that failed in this snapshot draws its line at once when the card mounts again, with no loading box', async () => {
+    installFetch((side) => side === 'old'
+      ? new Response(JSON.stringify({ reason: 'lfs-mismatch' }), { status: 502, headers: { 'content-type': 'application/json' } })
+      : image(PNG_B));
+    await render(LFS, 'assets/logo.png', true, true);
+    await act(async () => root!.unmount());
+    host!.remove();
+    // Scrolled back: the first frame, before any read could answer, already shows the line.
+    imageRequests = [];
+    installFetch(() => new Promise<Response>(() => {}));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => {
+      root!.render(<ImageDiffPreview filePath="assets/logo.png" status="modified" snapshotId="snap-1" variant="all-files" patch={LFS} lfsSupported fallback={null} />);
+    });
+    expect(host.querySelector('[data-image-side="old"] [aria-label="Loading image"]')).toBeNull();
+    expect(host.querySelector<HTMLElement>('[data-image-side="old"]')?.textContent).toBe('Before: could not be loaded');
+    expect(imageRequests.some((request) => request.url.includes('side=old'))).toBe(false);
+  });
+
+  test('a side the sizes answer marks unavailable holds only its one line while it loads', async () => {
+    primeImageSizes('snap-1', { 'assets/logo.png': { old: { bytes: 7, unavailable: true }, new: { bytes: 7, width: 4, height: 3 } } });
+    installFetch(() => new Promise<Response>(() => {}));
+    const el = await render(LFS, 'assets/logo.png', true, true);
+    const before = el.querySelector<HTMLElement>('[data-image-side="old"]')!;
+    const placeholder = before.querySelector<HTMLElement>('[aria-label="Loading image"]');
+    // Exactly the height of the line it becomes, so the card never changes height when the answer lands.
+    expect(placeholder?.style.height).toBe(`${IMAGE_ERROR_ROW_HEIGHT}px`);
+    expect(before.querySelector('figcaption')).toBeNull();
+  });
+
+  test('when the sizes answer marks every side unavailable, the pointer source shows at once and nothing is read', async () => {
+    primeImageSizes('snap-1', { 'assets/logo.png': { old: { bytes: 7, unavailable: true }, new: { bytes: 7, unavailable: true } } });
+    installFetch(() => new Promise<Response>(() => {}));
+    const el = await render(LFS, 'assets/logo.png', true, true);
+    expect(el.querySelector('[data-image-diff-preview]')).toBeNull();
+    expect(el.querySelector<HTMLElement>('[data-diff-content]')?.hidden).toBe(false);
+    expect(imageRequests).toHaveLength(0);
   });
 
   test('an LFS card reports only a settled state, never "shown" while its sides are still loading', async () => {
