@@ -125,6 +125,7 @@
   "inbox-list-new-pill.spec.ts": 27,
   "inbox-list-options.spec.ts": 24,
   "inbox-list-resize.spec.ts": 9,
+  "inbox-list-scale.spec.ts": 125,
   "inbox-list-view-intro.spec.ts": 1,
   "inbox-list-view.spec.ts": 21,
   "inbox-live-reconnect.spec.ts": 70,
