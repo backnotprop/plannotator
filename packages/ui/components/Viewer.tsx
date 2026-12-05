@@ -2694,6 +2694,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               initialText={hookCommentPopover.initialText || suggestComment?.(hookCommentPopover.selectedText ?? hookCommentPopover.contextText) || undefined}
               draftKey={`plan:${commentDraftScope}:${hookCommentPopover.draftKey}`}
               onSubmit={hookCommentSubmit}
+              quickLabels={quickLabels === true}
               onClose={hookCommentClose}
               mentionSource={mentionSource}
               allowImages={allowImages}

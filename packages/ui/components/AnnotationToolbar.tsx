@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { countToolbarAction } from "../utils/usageCount";
 import { useDismissOnOutsideAndEscape } from "../hooks/useDismissOnOutsideAndEscape";
 import { type QuickLabel, getQuickLabels, quickLabelIndexForDigit, THUMBS_UP_LABEL } from "../utils/quickLabels";
+import { useConfigValue } from "../config/useConfig";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { copyRichSelection, richCopyOutcomeLabel, type RichCopyOutcome, type RichCopySource } from "../utils/richClipboard";
 import { acquireTypeToCommentCapture } from "../shortcuts/plan-review/annotationMode.shortcuts";
@@ -173,7 +174,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   selectionActionsIcon,
   onSide,
   sideButton,
-  quickLabels: quickLabelsEnabled = true,
+  quickLabels: quickLabelsProp,
   copyText,
   getRichCopy,
   commentOnly = false,
@@ -199,7 +200,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const zapButtonRef = useRef<HTMLButtonElement>(null);
   const actionsButtonRef = useRef<HTMLButtonElement>(null);
-  const quickLabels = useMemo(() => getQuickLabels(), []);
+  // Opt-in `quickLabels={true}` enables the picker and Alt+digit shortcuts even on `commentOnly` toolbars (Inbox).
+  const quickLabelsEnabled = quickLabelsProp === true || (!commentOnly && quickLabelsProp !== false);
+  const quickLabelsRaw = useConfigValue('quickLabels');
+  const quickLabels = useMemo(() => getQuickLabels(), [quickLabelsRaw]);
 
   // A picker counts as open only while the button that opens it is actually
   // rendered. Without this, a host whose `selectionActions` go empty (or who
@@ -211,7 +215,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   // unchanged.
   const hasSelectionActions = !!selectionActions && selectionActions.length > 0;
   const selectionActionsOpen = showSelectionActions && hasSelectionActions;
-  const quickLabelsOpen = showQuickLabels && !commentOnly && quickLabelsEnabled;
+  const quickLabelsOpen = showQuickLabels && quickLabelsEnabled;
 
   useEffect(() => {
     setCopied(false);
@@ -383,7 +387,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       const isDigit = (e.code >= 'Digit1' && e.code <= 'Digit9') || e.code === 'Digit0';
       if (isDigit && !e.ctrlKey && !e.metaKey && e.altKey) {
         e.preventDefault();
-        if (!commentOnly && quickLabelsEnabled) {
+        if (quickLabelsEnabled) {
           const digit = parseInt(e.code.slice(5), 10);
           const index = quickLabelIndexForDigit(digit);
           if (index < quickLabels.length) {
@@ -548,7 +552,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
         )}
         {onQuickLabel && !commentsReadOnly && (
           <>
-            {!commentOnly && quickLabelsEnabled && (
+            {quickLabelsEnabled && (
               <ToolbarButton
                 ref={zapButtonRef}
                 onClick={() => setShowQuickLabels(prev => !prev)}

@@ -1116,6 +1116,7 @@ function Inbox() {
       adoptSavedType(next);
       adoptSavedFavicon(next.favicon);
       adoptSavedReactions(next.reactions, next.reactions_rev, reactionsMark);
+      if (next.quick_labels !== undefined) configStore.init({ quickLabels: next.quick_labels });
       adoptSavedRows(next.rows, next.rows_rev, mark);
       adoptSavedSidebar(next.sidebar, next.sidebar_rev, sidebarMark);
       adoptShowArchived(next.show_archived);

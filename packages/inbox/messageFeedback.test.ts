@@ -94,6 +94,26 @@ describe('the text a Send carries', () => {
     expect(text).not.toContain('> 🔍 Verify this');
   });
 
+  test("a quick label combined with a written comment includes heading, tip and comment (#2626)", () => {
+    const tip = 'Verify by reading the actual code before proceeding.';
+    const withTip = messageFeedback([
+      record('q2', 'retries three times', 'Check client.ts too.', {
+        isQuickLabel: true,
+        quickLabel: '🔍 Verify this',
+        quickLabelTip: tip,
+      }),
+    ]);
+    expect(withTip).toContain(`### 1. [🔍 Verify this] Feedback on: "retries three times"\n> ${tip}\n> Check client.ts too.\n`);
+
+    const withoutTip = messageFeedback([
+      record('q3', 'retries three times', 'Cover the timeout branch.', {
+        isQuickLabel: true,
+        quickLabel: '🧪 Needs tests',
+      }),
+    ]);
+    expect(withoutTip).toContain('### 1. [🧪 Needs tests] Feedback on: "retries three times"\n> Cover the timeout branch.\n');
+  });
+
   test('a comment on a diagram part names the part under the label, and the intro says what the label is', () => {
     const anchor = { v: 1, family: 'flowchart', kind: 'node', id: 'B', label: 'Tests pass?', sourceLine: [5, 5] };
     const text = messageFeedback([record('d1', 'Tests pass?', 'Run the integration suite.', { diagramAnchor: anchor, startOffset: 0, endOffset: 0 })]);

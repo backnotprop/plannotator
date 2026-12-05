@@ -94,6 +94,7 @@ export interface Annotation {
   images?: ImageAttachment[]; // Attached images with human-readable names
   mentions?: readonly string[]; // opaque host ids named with `@` in the comment body, set ONLY when a host supplied a `mentionSource` to the composer and at least one token survived; the key is absent otherwise. Host data: the package never renders, exports, shares or archives it.
   isQuickLabel?: boolean; // true if created via quick label chip
+  quickLabel?: string; // formatted label ("emoji text") when combined with a written comment in `text` (#2626)
   quickLabelTip?: string; // optional instruction tip from the label definition
   diffContext?: 'added' | 'removed' | 'modified'; // set when annotation created in plan diff view
   artifact?: ArtifactAnnotationMeta; // code-review artifact viewer anchor + source context
