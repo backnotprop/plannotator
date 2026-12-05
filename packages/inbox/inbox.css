@@ -1106,15 +1106,46 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lbody > .ib-group > .ib-rw { background: var(--card); }
 /* Rows off screen skip style, layout and paint (every row stays in the DOM: find in page, focus, the
    accessibility tree and the scrollbar are unchanged). `auto` keeps the size a row last rendered at, so
-   only a row never on screen uses the estimate: a wide row is 50px, a three-line row about 84px, a phone's about
-   90px (the estimate is the content box: the phone row's 24px of padding and border are added to its 66px).
+   only a row never on screen uses the estimate: a wide row is 50px, a three-line row about 84px. A phone's row
+   estimate is its content box (its padding and rule are added), summed from the lines it draws, each from the same
+   sizes the row's own rules use (the phone block below): line 1 (the agents, the project and the time) 17px; the
+   name, one line at 1.35; line 3 only when it draws something (`.ib-m3:empty` is not drawn), the preview at least
+   22px tall; the time's own line ("Under the row") 2px over 22px; the row's gap between lines. A phone's row is then
+   64px with the name and nothing on line 3, 86px with a preview (compact 43px and 67px). A name that wraps, a
+   second preview line not filled ("2 lines") or a taller badge still differs from its estimate. An estimate that is
+   off moves what is on screen when the row is first drawn above the view, so a change to a phone row's lines needs
+   its estimate here (phoneRowEstimates.test.ts checks them against the rows' rules).
    The containment is on the row's wrapper: everything a row draws (its pill, focus ring, hover action) is
    inside its box, and its tooltips are portaled. Containment clips painting to the row's box, so the clip
    reaches 48px past it: the hover Mark read's floating shadow (Soft's 0 16px 40px -10px, 46px below the button)
    still paints whole on the last row of a section. */
 .ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto 50px; overflow-clip-margin: 48px; }
 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
-.ib-lbody > .ib-group > .ib-mrow { content-visibility: auto; contain-intrinsic-size: auto none auto 66px; overflow-clip-margin: 48px; }
+.ib-lbody > .ib-group > .ib-mrow {
+  content-visibility: auto; overflow-clip-margin: 48px;
+  --ib-me-gap: 2px; --ib-me-name: calc(var(--ib-fs-14, 14px) * 1.35);
+  --ib-me-12: calc(17px + var(--ib-me-gap) + var(--ib-me-name)); --ib-me-3: 0px; --ib-me-4: 0px;
+  contain-intrinsic-size: auto none auto calc(var(--ib-me-12) + var(--ib-me-3) + var(--ib-me-4));
+}
+/* The last rows drawn so far (phoneRowMount.tsx draws a phone's list in steps) are laid out at once, never at the
+   estimate: a drag to the bottom keeps the view at the end only while steps draw, so rows in view at the end that
+   took their height after it (a name on two lines) would leave it short of the last row. 40 is more than a screen of
+   compact rows on a tall phone. Once more rows come after them they keep the height they were laid out at (`auto`). */
+.ib-lbody > .ib-group > .ib-mrow:nth-last-child(-n + 40) { content-visibility: visible; }
+/* Line 3 drawn: the preview, or the book, pin, badge or count alone (a two-line row moves those beside the name:
+   the phone block takes this line back off). "2 lines": a preview on two lines, the commoner for a message's words. */
+.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3:not(:empty)) { --ib-me-3: calc(var(--ib-me-gap) + max(22px, var(--ib-me-name))); }
+.ib-lk-pv2 .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3 > .ib-pv) { --ib-me-3: calc(var(--ib-me-gap) + max(22px, 2 * var(--ib-me-name))); }
+/* Compact: the name on line 1, the line as tall as the taller of the two. */
+.ib-lk-compact .ib-lbody > .ib-group > .ib-mrow { --ib-me-12: max(17px, var(--ib-me-name)); }
+/* Name first with Agent icons and Project both off: line 2 leaves the flow (`data-lead-empty`, below). */
+.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead[data-lead-empty]) { --ib-me-12: max(17px, var(--ib-me-name)); }
+/* Roomy: 5px between lines (its padding is in the row's box). */
+.ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow { --ib-me-gap: 5px; }
+/* "Under the row": the time's line, 2px down and 22px tall. With Agent icons and Project both off and the project
+   first, line 1 then draws nothing and is 0px tall (its gap stays). */
+.ib-lk-tbelow .ib-lbody > .ib-group > .ib-mrow { --ib-me-4: calc(var(--ib-me-gap) + 2px + 22px); }
+.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact) .ib-lbody > .ib-group > .ib-mrow { --ib-me-12: calc(var(--ib-me-gap) + var(--ib-me-name)); }
 .ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--ib-band); font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
 .ib-band .ib-n { font-weight: 500; color: var(--muted-foreground); }
@@ -3958,9 +3989,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-lk-noagents .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> .ib-m1-lead:not([data-lead-empty])) > :is(.ib-m1-lead, .ib-m3) { align-self: start; }
   .ib-lk-noagents .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> .ib-m1-lead:not([data-lead-empty])) > .ib-m3 { margin-block: -1px -3px; }
   .ib-lk-noagents .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> .ib-m1-lead:not([data-lead-empty])) > .ib-m3 > .ib-badge { margin-block: -2px; }
-  /* Off screen these rows are two lines: their content box, as the two-line row's (`.ib-lend`, below). */
-  .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)) { contain-intrinsic-size: auto none auto 43px; }
-  .ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)) { contain-intrinsic-size: auto none auto 46px; }
+  /* Off screen these rows are two lines: no line 3 in their estimate (the phone row's estimate, `.ib-me-*`, above). */
+  .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)) { --ib-me-3: 0px; }
   .ib-mrow[data-lit] { animation: ib-lit 3000ms ease-in-out both; }
 
   /* a thread: Back on the left, the actions on the right, the reply at the foot above the keyboard */
@@ -9217,8 +9247,6 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
   .ib-lk-compact .ib-m1 > .ib-m2 { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
   .ib-lk-pill.ib-lk-compact .ib-m1 > .ib-rowkey { flex: 0 1 auto; min-width: 0; }
   .ib-lk-compact .ib-mrow { min-height: 0; }
-  /* A compact phone row is 70px in all, 47px inside its padding and rule. */
-  .ib-lk-compact .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 47px; }
 }
 @media (max-width: 360px) {
   .ib-lk-compact { --ib-lk-floor: 72px; }
@@ -9569,10 +9597,9 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 /* Unrendered rows' estimates, content boxes as for compact rows: the wider gaps (a wide row: its 10 px). */
 .ib-lk-roomy .ib-lbody > .ib-group > .ib-rw { contain-intrinsic-size: auto none auto 60px; }
 .ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 88px; }
-.ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 70px; }
 /* The same for "Grey line under the name" 2 lines (a second preview line: 18 px beside a thread, 19 px on a phone, each at
-   line-height 1.35) and First line "Thread name" (2 px more beside a thread; a phone's row keeps its height; compact
-   rows keep theirs). Each density with each. */
+   line-height 1.35) and First line "Thread name" (2 px more beside a thread; compact rows keep theirs). Each density
+   with each. A phone's rows: `--ib-me-*` (with the rows' estimate, near the top). */
 .ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 102px; }
 .ib-lk-tfirst:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 86px; }
 .ib-lk-pv2.ib-lk-tfirst:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 104px; }
@@ -9580,9 +9607,6 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-lk-roomy.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 106px; }
 .ib-lk-roomy.ib-lk-tfirst .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 90px; }
 .ib-lk-roomy.ib-lk-pv2.ib-lk-tfirst .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 108px; }
-.ib-lk-pv2 .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 85px; }
-.ib-lk-compact.ib-lk-pv2 .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 66px; }
-.ib-lk-roomy.ib-lk-pv2 .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 89px; }
 /* Unread "Dot": an accent dot in the row's left gutter, on line 1 (a wide row: its middle). Its own ::after: a
    three-line or wide row's ::before is its hover and selection pill and its focus ring, which the dot keeps. */
 .ib-lk-dot .ib-mrow { position: relative; }
@@ -9623,16 +9647,12 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-m4 > .ib-t { flex: none; margin-right: auto; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 17px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ib-m4 > :is(.ib-badge, .ib-c, .ib-pinmark, .ib-stm, .ib-zwhen) { flex: none; }
 .ib-m4 .ib-c { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
-/* Unrendered rows' estimates with the time's line (17 px and its 4 px gap; a phone's 22 px and 2 px): each density's
-   own estimate plus the line, so a compact row (one line fewer) is not read as a three-line one. */
+/* Unrendered rows' estimates with the time's line (17 px and its 4 px gap): each density's own estimate plus the
+   line, so a compact row (one line fewer) is not read as a three-line one. A phone's: `--ib-me-4`, near the top. */
 .ib-lk-tbelow:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 105px; }
 .ib-lk-tbelow.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 123px; }
 .ib-lk-tbelow.ib-lk-compact .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 64px; }
 .ib-lk-tbelow.ib-lk-compact.ib-lk-pv2 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 82px; }
-.ib-lk-tbelow:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 90px; }
-.ib-lk-tbelow.ib-lk-pv2:not(.ib-lk-compact) .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 109px; }
-.ib-lk-tbelow.ib-lk-compact .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 71px; }
-.ib-lk-tbelow.ib-lk-compact.ib-lk-pv2 .ib-lbody > .ib-group > .ib-mrow { contain-intrinsic-size: auto none auto 90px; }
 /* With the time under the preview, line 1 has no time for the hover action (Mark read, Mark unread, Send now) to
    cover, and the name runs to the row's edge: the action sits on the time's line instead, over the row's end (the
    pin, badge, words, count or status mark, hidden under it), as a wide row's covers its counts. The time at that
@@ -9682,13 +9702,10 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-lend:empty { display: none; }
 .ib-lend > * { flex: none; }
 /* Its unrendered estimates, measured, each the taller row's (a badge's 22px on line 2). Beside a thread the wrapper
-   (no padding) holds the whole row: 62px to 67px, roomy 72px to 77px. A phone's estimate is the row's content box,
-   inside its padding and rule, as the compact phone row's: 64px to 67px in all, 40px to 43px inside; roomy 73px to
-   78px, 41px to 46px inside. */
+   (no padding) holds the whole row: 62px to 67px, roomy 72px to 77px. A phone's two-line row has no line 3, so the
+   phone rows' estimate (`--ib-me-*`, near the top) is its two lines: 64px, roomy 73px. */
 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2 > .ib-lend) { contain-intrinsic-size: auto none auto 66px; }
 .ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2 > .ib-lend) { contain-intrinsic-size: auto none auto 76px; }
-.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend) { contain-intrinsic-size: auto none auto 43px; }
-.ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend) { contain-intrinsic-size: auto none auto 46px; }
 
 /* Voice dictation: the microphone in the composer (components/VoiceMic.tsx). The button takes the paperclip's size in
    each host. The status shares the toolbar's row, so starting to listen moves nothing. */
