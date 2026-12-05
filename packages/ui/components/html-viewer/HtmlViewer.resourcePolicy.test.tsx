@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { HtmlViewerProps } from './HtmlViewer';
 import { NO_NETWORK_CSP_META, SELF_CONTAINED_CSP } from './srcdoc';
+import { LINK_GUARD_FUNCTION } from './linkGuard';
 
 const hasDom = typeof document !== 'undefined';
 const viewer = hasDom ? await import('./HtmlViewer') : null;
@@ -68,6 +69,19 @@ describe.if(hasDom)('HtmlViewer resourcePolicy', () => {
     expect(restored).not.toBe(restricted);
     expect(restored.srcdoc).not.toContain('Content-Security-Policy');
     expect(restored.getAttribute('sandbox')).toBe('allow-scripts allow-modals');
+  });
+  test('without the option the frame is the default one: no host policy, link guard first, every prop accepted', async () => {
+    const { render } = mount();
+    const frame = await render();
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-modals');
+    // The link guard still sits right after the doctype, where the policy would go.
+    expect(frame.srcdoc.startsWith(`<!doctype html><script>${LINK_GUARD_FUNCTION}('`)).toBe(true);
+    expect(frame.srcdoc).not.toContain('Content-Security-Policy');
+    expect(frame.srcdoc).not.toContain('__plannotatorLiveConfig", { value: null');
+    // Props the policy rejects are a host's ordinary choices without it.
+    const custom = await render({ sandbox: 'allow-scripts allow-same-origin', hostNavigates: true });
+    expect(custom.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-popups');
+    expect(custom.srcdoc).not.toContain('Content-Security-Policy');
   });
   test('the server marker still restricts connections when the host policy is off', async () => {
     const { render } = mount();

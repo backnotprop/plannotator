@@ -22,7 +22,8 @@
  * `continues`) is listed once, as the live session that stands in for the old id. The old id's launch and its
  * waiting threads are that agent's, and an old id that no longer polls is no agent of its own (nor "ended today":
  * it did not end). The agent says which ids its conversation continues (`continues`), so the window finds its
- * threads under them. An old id that still polls keeps its own row here (both conversations may go on).
+ * threads under them. An old id that still polls keeps its own row here (both conversations may go on), unless the
+ * host handed it over to the live session (`handed_over`): then it is that agent's, as a gone one is.
  *
  * The order is fixed (owner, 2026-11-15: "each agent stays where it first appeared"): the newest first seen first,
  * ties by session id, never by state or by when it was last heard. First seen is the earliest of what this machine
@@ -44,7 +45,7 @@
 
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
-import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
 import { contextPercentOf, effortLevelOf, modelIdOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 
@@ -63,8 +64,16 @@ export interface InboxAgentLaunch {
   scratch: string | null;
   /** A routine's run (its root is a run divider). */
   scheduled?: boolean;
+  /** Started in T3 Code: the agent and model T3 runs its thread on. */
+  inner?: InboxLaunchInner;
   /** It runs in a Rex tab whose pane the Inbox never learned, so it offers no Stop. */
   rex?: boolean;
+  /** It runs in T3 Code, which has no Stop from outside: no Stop. */
+  t3?: boolean;
+  /** It runs as an Orca chat, which has no public Stop: no Stop. */
+  orca?: boolean;
+  /** The Inbox only resumed it (the saved line's Resume): a session it did not start, so it offers no Delete. */
+  adopted?: boolean;
 }
 
 /** One thread waiting on the person, by the session that owns it. */
@@ -167,6 +176,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(evidence.labels && entry.title ? { title: entry.title } : {}),
       project: evidence.projectOf(entry.root, entry.session),
       state: !entry.live ? "ended" : entry.busy === true ? "working" : "idle",
+      ...(entry.inboxOff ? { inbox_off: true as const } : {}),
       waiting: 0,
       live: entry.live,
       started_at: iso(entry.startedAt),
@@ -183,8 +193,8 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const heir = evidence.continuedBy(session);
     return heir !== null && bySession.get(heir)?.live ? heir : session;
   };
-  // An old id whose conversation goes on is no agent of its own.
-  for (const entry of evidence.sessions) if (!entry.live && nowAs(entry.session) !== entry.session) bySession.delete(entry.session);
+  // An old id whose conversation goes on is no agent of its own: gone, or handed over while it still polls.
+  for (const entry of evidence.sessions) if (nowAs(entry.session) !== entry.session) bySession.delete(entry.session);
 
   // A routine is one agent however many runs it has: its newest run's. An earlier run's session is listed
   // only while it is live.
@@ -214,7 +224,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(known ?? { host: launch.host, project: evidence.projectById(launch.project_id), started_at: launch.started_at, last_seen_at: null }),
       id: launch.launch_id,
       session,
-      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, scratch: launch.scratch, ...(launch.rex ? { rex: true as const } : {}) },
+      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
       host: known?.host ?? launch.host,
       state: working ? "working" : ended ? "ended" : "idle",
       waiting: 0,

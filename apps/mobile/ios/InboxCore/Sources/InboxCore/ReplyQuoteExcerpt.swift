@@ -49,7 +49,7 @@ enum Excerpt {
   nonisolated(unsafe) static let whitespace = regex("\\s+")
   nonisolated(unsafe) static let answersHeading = regex("^#{1,6}\\s+Answers to your questions\\s*$")
   nonisolated(unsafe) static let stillOpen = regex(
-    "^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\\. Don't re-ask (?:it|them); the person will answer in the Inbox\\.|You have \\d+ other questions? open in this thread\\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\\. Don't re-ask (?:it|them)\\.)$")
+    "^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\\. Don't re-ask (?:it|them); the person will answer in the Inbox\\.|You have \\d+ other questions? open in this thread\\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\\. Don't re-ask (?:it|them)\\.)(?: If your work changed (?:it|one) \\(new pictures, choices or words\\), ask the new version and put the old one's id in supersedes, so its card closes\\.)?$")
   nonisolated(unsafe) static let answeredFirst = regex("^\\s*(?:Answered \\d+ questions?(?:, skipped \\d+)?|Skipped \\d+ questions?)\\.\\s*")
 
   /// `cutAtWord`: cut at a word near `max` characters, with "…".

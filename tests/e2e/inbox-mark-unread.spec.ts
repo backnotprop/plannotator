@@ -133,8 +133,8 @@ test('Mark read, then the row menu’s Mark unread: the row is bold in place, ba
   await row(page, threads.nightly).click({ button: 'right' });
   const item = page.locator(`[data-row-menu="${threads.nightly}"] [data-row-action="mark-unread"]`);
   await expect(item).toHaveText('Mark unread');
-  // Move back stays beside it: only Move back reopens what the Mark read closed.
-  await expect(page.locator(`[data-row-menu="${threads.nightly}"] [data-row-action="unread"]`)).toHaveText('Move back');
+  // No Move back beside it (the owner, 2026-12-01): Mark unread ends the Mark read too.
+  await expect(page.locator(`[data-row-menu="${threads.nightly}"]`)).not.toContainText('Move back');
   await item.click();
 
   // Bold where it is, in Quiet (R7), and the toast does not say it moved; the next tidy puts it in New.
@@ -197,7 +197,7 @@ test('the row’s hover action on a read row is Mark unread: the row is bold in 
   await row(page, threads.nightly).hover();
   const action = page.locator(`.ib-lbody [data-row="${threads.nightly}"] [data-row-mark-unread]`);
   await expect(action).toBeVisible();
-  await expect(action).toHaveText('Mark unread');
+  await expect(action).toHaveAccessibleName(/^Mark unread: /);
   await expect(page.locator(`.ib-lbody [data-row="${threads.nightly}"] [data-row-mark-read]`)).toHaveCount(0);
   await action.click();
 
@@ -313,7 +313,7 @@ test('the owner’s ask (2026-11-25): an opened thread whose question waits offe
   await expect(row(page, id)).not.toHaveClass(/\bib-u\b/);
   await row(page, id).hover();
   await expect(action('unread')).toBeVisible();
-  await expect(action('unread')).toHaveText('Mark unread');
+  await expect(action('unread')).toHaveAccessibleName(/^Mark unread: /);
   await expect(action('read')).toHaveCount(0);
   expect(await sectionOf(page, id)).toBe('waiting');
   // The header's ⋯ agrees, with Mark read (set the question aside) still beside it.

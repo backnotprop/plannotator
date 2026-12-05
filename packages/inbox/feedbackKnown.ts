@@ -18,6 +18,7 @@
  * entries marked `whenBroken`: a "turn it on" answer to a bug report misleads.
  */
 import type { SettingsSection } from './settingsRoute';
+import { INBOX_DOCS_URL } from './docsLink';
 
 export type FeedbackAction = 'simple-list' | `settings-${SettingsSection}` | 'settings-experimental';
 
@@ -41,7 +42,7 @@ export interface KnownAnswer {
 }
 
 const RELEASE = 'https://github.com/backnotprop/plannotator/releases/tag/';
-const DOCS = 'https://plannotator.ai/docs/reference/inbox/';
+const DOCS = INBOX_DOCS_URL;
 
 const AGENTS = ['agent', 'agents', 'claude', 'claude code', 'session', 'sessions'];
 
@@ -155,7 +156,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   {
     id: 'theme',
     answer: 'Choose light or dark, the text size and the colors',
-    action: { kind: 'settings-general', label: 'Open Settings → General' },
+    action: { kind: 'settings-appearance', label: 'Open Settings → Appearance' },
     feature: 'Settings, Appearance',
     match: {
       phrases: [

@@ -90,7 +90,7 @@ export interface SliceInput {
   diffLines?: Record<string, string[]>;
   /** Source of each spec and helper under tests/e2e and tests/helpers, for a changed helper. */
   sources?: Record<string, string>;
-  /** Specs another workflow already runs on this PR, left out with this reason. */
+  /** Specs handled by another workflow when applicable, left out unless named on the e2e: line. */
   elsewhere?: { specs: string[]; why: string };
   /** Leave out WebKit-only specs (a machine with Chromium only). */
   skipWebkit?: boolean;
@@ -272,11 +272,13 @@ export function selectSlice(input: SliceInput): Slice {
   const kept: typeof ordered = [];
   const quarantine = new Map(rules.quarantine.map((q) => [q.spec, q]));
   const elsewhere = new Set(input.elsewhere?.specs ?? []);
+  const namedSet = new Set(named.map((c) => c.spec));
   for (const c of ordered) {
     // The slice quarantine never drops a spec the PR edits: the PR may be the fix.
     const q = editedSet.has(c.spec) ? undefined : quarantine.get(basename(c.spec));
     if (q) dropped.push({ spec: c.spec, why: `quarantined for the slice (#${q.issue}): ${q.why}` });
-    else if (elsewhere.has(c.spec)) dropped.push({ spec: c.spec, why: input.elsewhere!.why });
+    // Browser smoke is path-gated and can skip the PR. Keep an author's explicit request in the slice.
+    else if (elsewhere.has(c.spec) && !namedSet.has(c.spec)) dropped.push({ spec: c.spec, why: input.elsewhere!.why });
     else if (input.skipWebkit && /-webkit\.spec\.ts$/.test(c.spec)) dropped.push({ spec: c.spec, why: 'needs WebKit, and this run has Chromium only' });
     else kept.push(c);
   }
@@ -493,7 +495,7 @@ function plan(): void {
   console.log(text);
   if (env.GITHUB_STEP_SUMMARY) {
     const draft = env.PR_DRAFT === 'true' && count > 0 ? '\n_A draft PR: the slice runs once the PR is ready for review._\n' : '';
-    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite: the `ci:e2e` label.\n';
+    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite: add the `ci:e2e` label when the PR is ready to merge.\n';
     appendFileSync(env.GITHUB_STEP_SUMMARY, `## Browser specs: the PR slice\n\n${describeSlice(slice, true)}${draft}${line}`);
   }
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, planOutputs(slice));

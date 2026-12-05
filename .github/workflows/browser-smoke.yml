@@ -1,9 +1,11 @@
 name: Browser smoke
 
 # The browser tier of a PR: a few Playwright specs that walk the Inbox's core
-# paths on the COMPILED binary, in about five minutes. The full browser suite
-# (Inbox window e2e, inbox-e2e.yml) runs on main every two hours instead, and on
-# a PR only on demand (the `ci:e2e` label, or a manual run on the branch).
+# paths on the COMPILED binary, in about five minutes, on each push whose
+# change can reach the binary or the app pages (the path gate below). The full
+# browser suite (Inbox window e2e, inbox-e2e.yml) runs on main every two hours
+# and on a release instead, and on a PR only once it is marked ready to merge
+# (the `ci:e2e` label), or by a manual run on the branch.
 #
 # On a PR it runs when the change can reach the binary or the app pages: a file
 # in the import closure of the binary entry and the app entries (SMOKE_ROOTS in
@@ -50,7 +52,7 @@ jobs:
     outputs:
       smoke: ${{ steps.gate.outputs.smoke }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The merge commit and both parents: HEAD^1..HEAD is the PR's change.
@@ -78,7 +80,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -100,7 +102,7 @@ jobs:
 
       - name: Compile the binary
         run: >-
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json
           --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 
       - name: Run the smoke specs in the Playwright image
@@ -108,7 +110,7 @@ jobs:
 
       - name: Keep the screenshots
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-smoke-proof
           path: .local/proof/

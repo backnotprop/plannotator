@@ -5,6 +5,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SidebarContainer } from './SidebarContainer';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -129,7 +130,7 @@ describe('SidebarContainer compact presentation', () => {
     const files = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent?.trim() === 'Files');
 
-    expect(document.activeElement).toBe(close);
+    expectFocusOn(close, 'Close navigator');
     await act(async () => files?.click());
     expect(onTabChange).toHaveBeenCalledWith('files');
 
@@ -141,7 +142,7 @@ describe('SidebarContainer compact presentation', () => {
     });
     await act(async () => close?.dispatchEvent(reverseTab));
     expect(reverseTab.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(files);
+    expectFocusOn(files, 'the Files tab');
 
     const escape = new KeyboardEvent('keydown', {
       key: 'Escape',

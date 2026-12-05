@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { configStore } from '@plannotator/ui/config';
 import type { DiffFile } from '../types';
 import type { SemDiffClient, SemDiffResult } from '../semDiff/semDiffClient';
+import { createSemanticChoices, semanticChoiceKey } from '../semDiff/semanticChoices';
 
 let lastCodeViewProps: Record<string, unknown> | null = null;
 let items = new Map<string, { id: string; type: string; fileDiff: Record<string, unknown>; version?: number }>();
@@ -1024,5 +1025,55 @@ describe('AllFilesCodeView semantic notes that land after the person started rea
     document.dispatchEvent(new Event('keydown'));
     await page.land();
     expect(page.swapped('a.ts')).toBe(true);
+  });
+});
+
+describe('AllFilesCodeView and a file\'s own tab share one "Show in the diff" switch per file', () => {
+  const keyOf = (file: DiffFile) => semanticChoiceKey(file.path, file.patch);
+  const drawnOps = (path: string) => [...items.values()].find((item) => item.id.includes(path))!.fileDiff.semanticOperations;
+
+  test.skipIf(!hasDom)('a file switched off in its tab lands off here while others draw, and switching it on here turns it on for the tab', async () => {
+    const choices = createSemanticChoices();
+    const [a, b] = [changed('a.ts'), changed('b.ts')];
+    choices.set(keyOf(a), false);
+    const { client } = fakeClient(moved);
+    const { read } = hostReader();
+    await mount([a, b], { semDiffClient: client, fetchFileContent: read, semanticChoices: choices });
+
+    expect(drawnOps('a.ts')).toBeUndefined();
+    expect(drawnOps('b.ts')).toBeDefined();
+    const header = await headerOf('a.ts');
+    expect(header.querySelector('[data-semantic-note="off"]')).not.toBeNull();
+    await flip(header);
+    expect(drawnOps('a.ts')).toBeDefined();
+    expect(choices.get(keyOf(a))).toBe(true);
+  });
+
+  test.skipIf(!hasDom)('the switch flipped in the tab redraws the file here, off and on again', async () => {
+    const choices = createSemanticChoices();
+    const a = changed('a.ts');
+    const { client } = fakeClient(moved);
+    const { read } = hostReader();
+    await mount([a], { semDiffClient: client, fetchFileContent: read, semanticChoices: choices });
+    expect(drawnOps('a.ts')).toBeDefined();
+
+    await act(async () => choices.set(keyOf(a), false));
+    expect(drawnOps('a.ts')).toBeUndefined();
+    expect((await headerOf('a.ts')).querySelector('[data-semantic-note="off"]')).not.toBeNull();
+
+    await act(async () => choices.set(keyOf(a), true));
+    expect(drawnOps('a.ts')).toBeDefined();
+    expect((await headerOf('a.ts')).querySelector('[data-semantic-note="semantic"]')).not.toBeNull();
+  });
+
+  test.skipIf(!hasDom)('switching a file off here is kept for its tab', async () => {
+    const choices = createSemanticChoices();
+    const a = changed('a.ts');
+    const { client } = fakeClient(moved);
+    const { read } = hostReader();
+    await mount([a], { semDiffClient: client, fetchFileContent: read, semanticChoices: choices });
+    await flip(await headerOf('a.ts'));
+    expect(drawnOps('a.ts')).toBeUndefined();
+    expect(choices.get(keyOf(a))).toBe(false);
   });
 });

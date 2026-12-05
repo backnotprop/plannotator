@@ -5,9 +5,9 @@
  *
  * Steps are their own records (store.ts, `steps.jsonl`): nothing that routes,
  * lists, counts unread or notifies reads them. The window shows them behind
- * the foot's steps button and in the thread's Board card; agents send them
- * only while the person has the switch on (Settings → Capabilities,
- * config.json `inboxSteps`, off by default).
+ * the foot's steps button while the person's Checklist switch is on
+ * (Settings → Capabilities, config.json `inboxSteps`, on unless turned off);
+ * agents send them whatever the switch says.
  *
  * Pure: no runtime APIs, so the window, the server and the tools share it.
  */

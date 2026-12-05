@@ -84,6 +84,18 @@ describe("plan server revisions (Bun)", () => {
     }
   });
 
+  test("a push that only changes line endings is no revision (#3800)", async () => {
+    const { v1 } = planPair();
+    const server = await startPlannotatorServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "pi", planRevisions: true });
+    try {
+      expect(server.updatePlan(v1.replaceAll("\n", "\r\n"))).toEqual({ revision: 0, version: 1, unchanged: true });
+      const payload = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(payload).toMatchObject({ plan: v1, planRevision: 0, versionInfo: { version: 1, totalVersions: 1 } });
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("the plan's own file is advertised as planFilePath only while its text is the plan (#1001)", async () => {
     const { v1, v2 } = planPair();
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-plan-own-file-")));

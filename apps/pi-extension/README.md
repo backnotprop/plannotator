@@ -70,14 +70,20 @@ also detects and removes the extension through Pi.
 ## Oh My Pi (OMP)
 
 [Oh My Pi](https://omp.sh) loads Pi extensions as OMP plugins, so this
-extension runs in OMP too. Install it, then restart OMP:
+extension runs in OMP too. The Plannotator installer installs it in OMP when
+it finds `omp`, and updates it on each update; `plannotator inbox` does too if
+it is still missing. Type `/restart` in each open OMP session to load it. By
+hand, the same is:
 
 ```bash
 omp plugin install @plannotator/pi-extension
 ```
 
 Update with `omp plugin upgrade @plannotator/pi-extension`, then type
-`/restart` in each open OMP session to load the new version. Remove with
+`/restart` in each open OMP session to load the new version. A version you
+pinned (`omp plugin install @plannotator/pi-extension@0.28.60`) is left as
+it is by the installer and the Inbox, and so is a local build (`link:`,
+`file:`, a path or git). Remove with
 `omp plugin uninstall @plannotator/pi-extension`.
 
 Open reviews with the extension's commands: `/plannotator-review`,
@@ -97,6 +103,12 @@ one short line each in its system prompt (about 50 tokens for this one), and
 loads the full description only when the agent reads it, so the agent finds it
 as `xd://plannotator`. To keep it out, set `PLANNOTATOR_AGENT_TOOL=0` or
 `{ "agentTool": false }` in `~/.plannotator/config.json`, then restart OMP.
+
+The extension's `plannotator_inbox` tool, which sends to your
+[Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/) and lets your
+reply there wake the session, is also **on by default in OMP** (off on Pi). It
+reads the same switch as Pi: `PLANNOTATOR_INBOX_TOOL=0` or
+`{ "inboxTool": { "pi": false } }` keeps it out.
 
 Start plan mode with `omp --plan` or `/plannotator-plan-mode`. With the
 extension loaded, `--plan` starts Plannotator's plan mode instead of choosing a
@@ -251,8 +263,11 @@ Use these inside `instructions` strings. They render once, when the phase is ent
 - The resolved list is then turned on *alongside* whatever tools are already active in the session, so Plannotator still preserves tools provided by other extensions, and on phase exit it turns off only the tools it added.
 - `plannotator_submit_plan` is always enabled during planning even if your `activeTools` omits it — the planning instructions tell the model to call it, so the phase cannot complete without it.
 - Execution progress remains dynamic (`[DONE:n]` + checklist tracking), even if `statusLabel` is set.
+- On Pi, if you pick a model yourself while plan mode is on, Plannotator keeps it: approval does not replace it with `phases.executing.model`, and ending the plan or turning plan mode off does not switch you back. It is saved with the session, so it survives resume. A `/tree` jump back to a point in the same plan from before your pick forgets the pick on that branch, as before: from then on Plannotator restores what was saved there. A jump out of plan mode keeps it. Pi does not tell an extension's model switch apart from yours, so a model another extension switches to during plan mode counts as your pick too.
+- oh-my-pi does not tell extensions when you pick a model, so there Plannotator still restores your pre-plan model.
+- Thinking level is not tracked this way: at approval you get `phases.executing.thinking` if it is set, otherwise your pre-plan level, and your pre-plan level comes back when plan mode ends. If you change nothing, your pre-plan model and thinking level come back when plan mode ends.
 - `executionMode` defaults to `automatic`, preserving the existing approval-to-execution flow.
-- In `external` mode, approval restores the pre-planning model, thinking level, and active tools before emitting the handoff event.
+- In `external` mode, approval restores the pre-planning model (or the one you picked, as above), thinking level, and active tools before emitting the handoff event.
 
 #### Example files
 

@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { parseGuideSnapshotJson } from "@plannotator/core/guide-format";
 import {
   inboxPullRefOfKey,
+  inboxPullRepoOfKey,
   inboxPullRefOfUrl,
   inboxReviewLandingId,
   inboxReviewLandingOf,
@@ -269,10 +270,15 @@ export function createInboxPullStates(options: { run?: RefRunner; now?: () => nu
       hosts: readonly InboxPullHost[];
       owners: ReadonlyMap<string, { thread_id: string }>;
       landed: readonly InboxReviewLanding[];
+      /** A repository the person hid (`inboxPullRepoKey`): not read, so none of its PRs' states is read either. */
+      repoHidden?: (repo: string) => boolean;
     }): Promise<void> {
       if (reading) return reading;
       const byThread = new Map(input.threads.map((thread) => [thread.thread_id, thread]));
+      // Not read: a listed PR, or one of a hidden repository (it left the list because its repository is not read, not
+      // because it landed).
       const listed = new Set(input.pulls.map((pull) => pull.key));
+      const unread = (key: string) => listed.has(key) || !!input.repoHidden?.(inboxPullRepoOfKey(key));
       const cliOf = new Map(input.hosts.filter((host) => !host.error).map((host) => [host.host, host.cli]));
       // Only review threads have a row to get wrong: a thread with no review leaves Reviews with its PR.
       const wanted = new Map<string, Set<string>>();
@@ -289,7 +295,7 @@ export function createInboxPullStates(options: { run?: RefRunner; now?: () => nu
         for (const [key, threadIds] of wanted) {
           if (due.length >= INBOX_PULL_STATE_READS) return;
           const threads = [...threadIds];
-          const wait = listed.has(key) || due.some((d) => d.key === key) ? null : again(key, threads);
+          const wait = unread(key) || due.some((d) => d.key === key) ? null : again(key, threads);
           if (wait === null || now() - (lastRead.get(key) ?? -Infinity) < wait) continue;
           const ref = inboxPullRefOfKey(key);
           const cli = ref ? cliOf.get(ref.host) : undefined;

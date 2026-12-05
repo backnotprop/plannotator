@@ -21,6 +21,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxReplyDraft, InboxReplyDraftRow, InboxThread } from '@plannotator/core/inbox-types';
 import type { Signal } from './signal';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -294,11 +295,14 @@ async function openRestored(words: string): Promise<{ el: HTMLElement; text: HTM
   const el = await open();
   await until(() => box(el)?.value === words, 'the draft back in the box');
   const text = box(el)!;
-  expect(document.activeElement === text).toBe(false);
+  expectFocusNotOn(text, 'the reply box');
   text.setSelectionRange(0, 0);
   return { el, text };
 }
-const caretAtEnd = (text: HTMLTextAreaElement) => document.activeElement === text && text.selectionStart === text.value.length && text.selectionEnd === text.value.length;
+function expectCaretAtEnd(text: HTMLTextAreaElement) {
+  expectFocusOn(text, 'the reply box');
+  expect([text.selectionStart, text.selectionEnd]).toEqual([text.value.length, text.value.length]);
+}
 
 test.skipIf(!hasDom)("a restored draft: the message's Reply arrow puts focus in the box, the caret after the words", async () => {
   const { el, text } = await openRestored('Keep the totals column.');
@@ -309,9 +313,9 @@ test.skipIf(!hasDom)("a restored draft: the message's Reply arrow puts focus in 
     arrow!.click();
   });
   // At once, before a frame: a key typed right after the click goes into the box, never to a thread shortcut.
-  expect(caretAtEnd(text)).toBe(true);
+  expectCaretAtEnd(text);
   await settle(2);
-  expect(caretAtEnd(text)).toBe(true);
+  expectCaretAtEnd(text);
 });
 
 test.skipIf(!hasDom)('a restored draft: R puts focus in the box, the caret after the words', async () => {
@@ -319,15 +323,15 @@ test.skipIf(!hasDom)('a restored draft: R puts focus in the box, the caret after
   await act(async () => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', code: 'KeyR', bubbles: true, cancelable: true }));
   });
-  expect(caretAtEnd(text)).toBe(true);
+  expectCaretAtEnd(text);
   await settle(2);
-  expect(caretAtEnd(text)).toBe(true);
+  expectCaretAtEnd(text);
 });
 
 test.skipIf(!hasDom)('a restored draft focused by a key (Tab): the caret lands after the words, never in front of them', async () => {
   const { text } = await openRestored('Keep the totals column.');
   await act(async () => text.focus());
-  expect(caretAtEnd(text)).toBe(true);
+  expectCaretAtEnd(text);
 });
 
 /** The page predates an update of the Inbox: its session is not the running Inbox's, and the save is refused. */

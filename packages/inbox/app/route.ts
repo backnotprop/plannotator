@@ -12,6 +12,7 @@ import { pullFilterOf, type PullFilter } from '../pulls/model';
 import { boardInitiativeOf, boardViewOf, type BoardView } from '../board/model';
 import { reviewAtOf, type ReviewAt } from './reviewAt';
 import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
+import { routeIdWithoutLinkTail } from '@plannotator/core';
 
 export interface Route {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
@@ -65,7 +66,7 @@ export interface Route {
   reviews?: { project: string | null; view: PullFilter } | null;
   /** `#reviews&new`: open the New review box (a link from outside, Workspaces among them). Taken off the address as it opens. */
   new?: boolean;
-  /** Reviews' view (`&view=mine|review|others`; absent: All), beside `project`. */
+  /** Reviews' view (`&view=docket|mine|review|others`; absent: All), beside `project`; the board's page keeps it too. */
   view?: PullFilter;
   /**
    * System in Reviews (approval "system-inbox", screens 4a and 4b): the project whose drawing is open in the pane
@@ -123,7 +124,7 @@ export interface Route {
    * "inbox-file-refs-open-viewer"). `ref=` its path as written, `in=` the message, `line=` / `to=` its lines. Never with `file`.
    * `skill`: `ref=` names a skill the person's message used, whose SKILL.md is shown (SkillFilePane).
    */
-  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; skill?: true } | null;
+  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true } | null;
   /** The message whose guided review is open over the window (`#thread=…&guide=msg_…`). */
   guide?: string | null;
   /**
@@ -162,15 +163,39 @@ export function layerClosed(route: Route): Route {
   return { ...route, layer: null, scope: 'layer', backLayer: route.layer ?? null };
 }
 
+/** Where a PR page's lines go (madeRoutes.ts). */
+export { guideRoute, pictureRoute } from './madeRoutes';
+
 export function readRoute(): Route {
   return routeOf(window.location.hash);
+}
+
+/**
+ * The keys whose value is an id the window looks up: an Inbox or plan id, or a pull request's key. `file` is an
+ * attachment id in a thread but an artifact's path in a plan (`#plans=…&file=<path>`), so a plan's is left alone.
+ */
+const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'plans', 'doc', 'routine', 'stack', 'layer', 'back', 'system', 'local'];
+
+/**
+ * The ids with the punctuation a sentence put after the link taken off: `#thread=msg_…).` from a link an older
+ * version printed in parentheses, or one pasted from prose (core link-tail.ts). A value that is no such id is kept.
+ */
+function withoutLinkTails(params: URLSearchParams): URLSearchParams {
+  for (const key of ROUTE_ID_KEYS) {
+    if (key === 'file' && params.has('plans')) continue;
+    const value = params.get(key);
+    if (value === null) continue;
+    const id = routeIdWithoutLinkTail(value);
+    if (id !== value) params.set(key, id);
+  }
+  return params;
 }
 
 export function routeOf(fullHash: string): Route {
   const hash = withoutClickSignal(fullHash).replace(/^#/, '');
   const settingsAt = parseSettingsHash(hash);
   if (settingsAt) return { page: 'settings', project: null, thread: null, section: settingsAt.section, pair: settingsAt.pair, experimental: settingsAt.experimental };
-  const params = new URLSearchParams(hash);
+  const params = withoutLinkTails(new URLSearchParams(hash));
   if (params.has('whats-new')) return { page: 'whats-new', project: null, thread: null, version: params.get('whats-new') };
   if (params.has('tour')) return { page: 'tour', project: null, thread: null, step: tourStepOf(params.get('tour')) };
   if (params.has('drafts')) return { page: 'drafts', project: null, thread: null };
@@ -188,8 +213,9 @@ export function routeOf(fullHash: string): Route {
     const layer = stack ? params.get('layer') || null : null;
     return {
       page: 'prs',
-      // Reviews' project filter, which the board follows (`boardInProject`).
+      // Reviews' project filter and view, which the board follows (`boardInProject`, `boardInDocket`).
       project: params.get('project') || null,
+      view: pullFilterOf(params.get('view')),
       thread: null,
       prsView: params.get('state') === 'merged' ? 'merged' : 'open',
       prsLayout: sheetLayoutOf(params.get('layout')),
@@ -238,7 +264,7 @@ export function routeOf(fullHash: string): Route {
     agent: fromReviews ? null : params.get('agent'),
     tag: fromReviews ? null : params.get('tag'),
     thread,
-    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
+    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
     file: fileId ? { id: fileId, version: params.get('v') === 'sent' ? 'sent' : 'current', focus: params.get('at'), linked: params.get('linked'), view: parseFileView(params.get('view')), set: params.get('set') } : null,
     guide: thread ? params.get('guide') : null,
     guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,

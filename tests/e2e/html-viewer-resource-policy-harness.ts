@@ -15,10 +15,11 @@ writeFileSync(tsconfig, JSON.stringify({ compilerOptions: { jsx: 'react-jsx', pa
 } } }));
 const build = spawnSync(process.execPath, ['build', '--target=browser', '--tsconfig-override', tsconfig, './tests/e2e/html-viewer-resource-policy-entry.tsx', '--outdir', directory], { cwd: repo, encoding: 'utf8' });
 if (build.status !== 0) throw new Error(`Harness bundle failed: ${build.stderr}`);
-const css = spawnSync(process.execPath, ['run', '--cwd', 'packages/ui', 'build:css'], { cwd: repo, encoding: 'utf8' });
+// Build the package CSS into the temp folder, so the checkout's packages/ui/styles.css is left alone.
+const css = spawnSync(process.execPath, ['x', 'vite', 'build', '--config', 'vite.css.config.ts', '--outDir', directory], { cwd: join(repo, 'packages/ui'), encoding: 'utf8' });
 if (css.status !== 0) throw new Error(`Viewer CSS build failed: ${css.stderr}`);
 const bundle = readFileSync(join(directory, 'html-viewer-resource-policy-entry.js'));
-const stylesheet = readFileSync(join(repo, 'packages/ui/styles.css'));
+const stylesheet = readFileSync(join(directory, 'styles.css'));
 const counts: Record<string, number> = {};
 const counter = Bun.serve({
   hostname: '127.0.0.1', port: 0,

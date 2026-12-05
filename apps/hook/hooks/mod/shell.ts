@@ -24,10 +24,12 @@ export type ShellScriptId =
   | 'transcript-title'
   | 'transcript-forked-from'
   | 'transcript-continued-in'
+  | 'transcript-handed-watch'
   | 'inbox-claim'
   | 'inbox-release'
   | 'inbox-project'
   | 'probe'
+  | 'host-pid'
 
 export interface ModShell {
   /** The argv that runs script `id` with `args`; `posix` is its `sh` text and `tag` its `$0`. */

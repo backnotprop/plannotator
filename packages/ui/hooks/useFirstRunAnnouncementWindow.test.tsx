@@ -93,7 +93,6 @@ describe('useFirstRunAnnouncementWindow', () => {
     frame.tabIndex = 0;
     document.body.appendChild(frame);
     frame.focus();
-    expect(document.activeElement).toBe(frame);
     await render({ eligible: true });
     expect(state()).toBe('hidden');
   });

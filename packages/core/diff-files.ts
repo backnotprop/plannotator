@@ -51,13 +51,20 @@ export function stripPatchColor(rawPatch: string): string {
   return isColorizedPatch(rawPatch) ? rawPatch.replace(ANSI_CSI, "") : rawPatch;
 }
 
+/**
+ * One chunk per file: a file starts at a `diff --git ` that opens the patch or
+ * follows a `\n`. Not a multiline `^`, which also matches after a lone `\r`,
+ * U+2028 or U+2029: content holding one of those before `diff --git a/x b/y`
+ * would split off a phantom file and cut the real one short. Lines are `\n`
+ * lines everywhere else here, so a CRLF patch splits exactly as before.
+ */
 function splitDiffChunks(rawPatch: string): string[] {
-  const matches = [...rawPatch.matchAll(/^diff --git /gm)];
-  return matches.map((match, index) => {
-    const start = match.index ?? 0;
-    const end = matches[index + 1]?.index ?? rawPatch.length;
-    return rawPatch.slice(start, end);
-  });
+  const header = "diff --git ";
+  const starts: number[] = rawPatch.startsWith(header) ? [0] : [];
+  for (let at = rawPatch.indexOf(`\n${header}`); at !== -1; at = rawPatch.indexOf(`\n${header}`, at + 1)) {
+    starts.push(at + 1);
+  }
+  return starts.map((start, index) => rawPatch.slice(start, starts[index + 1] ?? rawPatch.length));
 }
 
 /**

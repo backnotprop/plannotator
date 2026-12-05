@@ -177,6 +177,14 @@ describe("who is listed, and how", () => {
     expect(byId("lch_starting")).toMatchObject({ session: "launch:lch_starting", launch: { started: false, run: "starting", scratch: "palette-helper" }, project: { id: "prj_ledger", name: "ledger" } });
   });
 
+  test("a session the Inbox only resumed (the saved line's Resume) says so, so the window offers it no Delete; one it started does not", () => {
+    const launch = (id: string, adopted?: boolean) => ({ launch_id: id, session: `ses-${id}`, thread_id: `msg_${id}`, host: "opencode", project_id: "prj_ledger", started_at: "2026-11-09T08:00:00.000Z", started: true, run: null, scratch: null, ...(adopted === undefined ? {} : { adopted }) });
+    const group = inboxAgentsGroup(evidence({ launches: [launch("lch_resumed", true), launch("lch_started", false), launch("lch_older")] }));
+    const launchOf = (id: string) => group.agents.find((agent) => agent.id === id)?.launch;
+    expect(launchOf("lch_resumed")?.adopted).toBe(true);
+    expect([launchOf("lch_started") && "adopted" in launchOf("lch_started")!, launchOf("lch_older") && "adopted" in launchOf("lch_older")!]).toEqual([false, false]);
+  });
+
   test("a launch the person stopped reads idle at once, though its session's last poll still said busy", () => {
     const launch = (id: string, run: InboxAgentsEvidence["launches"][number]["run"]) => ({ launch_id: id, session: `ses-${id}`, thread_id: `msg_${id}`, host: "claude-code", project_id: "prj_ledger", started_at: "2026-11-09T08:00:00.000Z", started: true, run, scratch: null });
     const busy = (session: string) => ({ session, host: "claude-code", root: "/work/ledger", startedAt: 1, lastSeen: 2, live: true, busy: true, label: null });

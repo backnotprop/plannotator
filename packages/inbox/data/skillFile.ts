@@ -12,7 +12,7 @@
 import { inboxSentFromOf } from '@plannotator/core/inbox-types';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { INBOX_BUILTIN_SKILL_ROOT } from '@plannotator/core/inbox-review';
-import { inboxBuiltinSkillContent } from '@plannotator/core/inbox-skills-compose';
+import { CANVAS_SKILL, inboxBuiltinSkillContent } from '@plannotator/core/inbox-skills-compose';
 import type { SkillCatalogEntry } from '@plannotator/core/skill-references-render';
 import { normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
 import { get } from '../api';
@@ -95,9 +95,12 @@ async function readHere(name: string): Promise<SkillFileView> {
 /** How long another computer's copy is waited for: one asleep or slow never holds the pane. */
 export const SKILL_FILE_FAR_MS = 3000;
 
-/** A skill built into Plannotator: another computer's `skills/content` never serves one, and it is never "Your skill". */
+/**
+ * A skill built into Plannotator: another computer's `skills/content` never serves one, and it is never "Your skill".
+ * `/canvas` too, whose text exists only for a thread (the message's copy shows it).
+ */
 export function builtinSkillName(name: string): boolean {
-  return inboxBuiltinSkillContent({ name, root: INBOX_BUILTIN_SKILL_ROOT } as SkillCatalogEntry, true) !== undefined;
+  return name === CANVAS_SKILL.name || inboxBuiltinSkillContent({ name, root: INBOX_BUILTIN_SKILL_ROOT } as SkillCatalogEntry, true) !== undefined;
 }
 
 async function readThere(name: string, machine: string, losers: AbortSignal, ms: number): Promise<SkillFileView> {
@@ -158,6 +161,6 @@ export async function readSkillFile(name: string, where: SkillFileWhere, farMs =
     losers.abort();
   }
   const sent = where.message ? skillSentText(where.message.body, name) : null;
-  if (sent) return { found: true, name, source: 'own', text: sent, tooLarge: false, machine: null, sent: true };
+  if (sent) return { found: true, name, source: builtin ? 'plannotator' : 'own', text: sent, tooLarge: false, machine: null, sent: true };
   return { found: false };
 }

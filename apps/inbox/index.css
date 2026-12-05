@@ -7,10 +7,14 @@
 /* Tell Tailwind where to scan for classes */
 @source "../../packages/ui/components/**/*.tsx";
 @source "../../packages/ui/hooks/**/*.ts";
+/* Comments beside the text has no host in this app, so its classes stay out of this stylesheet (components/comments). */
+@source not "../../packages/ui/components/comments/**";
 @source "../../packages/inbox/**/*.tsx";
 /* The guided review: the guide chain and the read-only diff renderer it draws with (packages/inbox/guide). */
 @source "../../packages/guide-viewer/**/*.tsx";
 @source "../../packages/review-editor/components/**/*.tsx";
+/* A thread's canvas (packages/inbox/canvas). */
+@source "../../packages/inbox/canvas/**/*.tsx";
 /* Power Up's status mark in a review's bar (packages/review-editor/semDiff/PowerUpStatusSlot.tsx). */
 @source "../../packages/review-editor/semDiff/**/*.tsx";
 /* System: the project setup dialog (packages/inbox/system). */
@@ -31,6 +35,10 @@
 @source "../../packages/inbox/plans/**/*.tsx";
 /* Grid: the page of every agent's work (packages/inbox/grid/). */
 @source "../../packages/inbox/grid/**/*.tsx";
+/* Swarm: New message's other agents, a swarm thread's summary row, Ghost button and ghost pane (packages/inbox/swarm/). */
+@source "../../packages/inbox/swarm/**/*.tsx";
+/* The thread pane, "Work and decisions": its header button, the pane and its tabs (packages/inbox/threadPane/). */
+@source "../../packages/inbox/threadPane/**/*.tsx";
 /* Settings → Reviews (packages/inbox/reviewSettings/), and code review's page it hosts (packages/ui/components/settings/). */
 @source "../../packages/inbox/reviewSettings/**/*.tsx";
 /* The shared page frame a plan is drawn in (packages/ui/components/frame: its .tsx and its .ts class recipes, not its
@@ -63,15 +71,31 @@
 @import "../../packages/inbox/pulls/pullThread.css";
 /* Reviews' "On this computer" +: its heading's control and picker (packages/inbox/pulls/OpenLocalPicker.tsx). */
 @import "../../packages/inbox/pulls/openLocal.css";
+/* A piece of local work in the review page (packages/inbox/pulls/LocalReview.tsx). */
+@import "../../packages/inbox/pulls/localReview.css";
+/* New review asks what first: Local's Folder row and its two ways forward (packages/inbox/compose/ReviewFirst.tsx). */
+@import "../../packages/inbox/compose/reviewFirst.css";
+/* New message's "Starts in" beside Send and its menu (packages/inbox/compose/StartsIn.tsx). */
+@import "../../packages/inbox/compose/startsIn.css";
 /* Ship: a Reviews row's ship mode, its menu and its log (packages/inbox/pulls/ShipRow.tsx, ShipMenu.tsx, ShipLog.tsx). */
 @import "../../packages/inbox/pulls/ship.css";
 /* Plans (packages/inbox/plans/). */
 @import "../../packages/inbox/plans/plans.css";
+@import "../../packages/inbox/plans/planHeader.css";
 @import "../../packages/inbox/grid/grid.css";
+@import "../../packages/inbox/grid/grid-motion.css";
+/* Swarm (packages/inbox/swarm/): its pieces, and the Swarm badge with its motion. */
+@import "../../packages/inbox/swarm/swarm.css";
+@import "../../packages/inbox/swarm/swarmBadge.css";
+@import "../../packages/inbox/swarm/swarmPlan.css";
+/* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
+@import "../../packages/inbox/threadPane/threadPane.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
 /* `:::run` and `:::secret` cards (packages/inbox/parts/RunBlocks/). */
 @import "../../packages/inbox/parts/RunBlocks/runBlocks.css";
+/* The thread's tick rail and its card (packages/inbox/parts/ThreadTickRail.tsx). */
+@import "../../packages/inbox/parts/threadTicks.css";
 /* The free layout of thread panes ("Open to the side", packages/inbox/panes/): the engine's sheet, then the Inbox's over it. */
 @import "../../packages/vendor-pierre-layouts/src/styles.css";
 @import "../../packages/inbox/panes/panes.css";
@@ -87,8 +111,14 @@
 @import "../../packages/inbox/cloudflare.css";
 /* Picking thread rows: the boxes, the picks' bar and a phone's sheet (packages/inbox/picks.css). */
 @import "../../packages/inbox/picks.css";
+/* Picking Reviews' rows: the boxes in the PR icons' place and the picks' bar (packages/inbox/pulls/reviewPicks.css). */
+@import "../../packages/inbox/pulls/reviewPicks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */
 @import "../../packages/inbox/recentView.css";
+/* A press shows at once on a touch screen (packages/inbox/pressFeedback.css). */
+@import "../../packages/inbox/pressFeedback.css";
+/* The sidebar's "?" and its Help menu (packages/inbox/helpMenu.css). */
+@import "../../packages/inbox/helpMenu.css";
 @import "../../packages/inbox/cloud/cloud.css";
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
@@ -98,14 +128,16 @@
 @import "../../packages/inbox/scheduled/scheduled.css";
 /* Settings → Reviews: code review's own page in the Inbox's settings look (packages/inbox/reviewSettings/). */
 @import "../../packages/inbox/reviewSettings/reviewSettings.css";
+/* The window's font and its row in Settings → General (packages/inbox/inboxFont.ts). */
+@import "../../packages/inbox/inboxFont.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has
    set its variables; its buttons go there. A length once computed, so a host reads a number. Here and not in inbox.css:
    it is the page's own, and the plain sheet inbox.css also ships makes no global name outside ib-. --ib-gutter is
-   declared only on .pn-inbox, so :root takes the 8px fallback and this is a constant 31; the window controls spec holds
-   it to the heads' real centre, and fails if the gutter changes. */
+   declared only on .pn-inbox, so :root takes the 4px fallback (inbox.css's gutter) and this is a constant 27; the window
+   controls spec holds it to the heads' real centre, and fails if the gutter changes. */
 @property --pn-window-controls-center-y { syntax: '<length>'; inherits: true; initial-value: 0px; }
-:root { --pn-window-controls-center-y: calc(var(--ib-gutter, 8px) + 23px); }
+:root { --pn-window-controls-center-y: calc(var(--ib-gutter, 4px) + 23px); }
 
 /* The shared chat window (@plannotator/ui/components/chat) keeps its own class names; these are what they mean in
    the Inbox's theme. Here and not in theme.css, which other apps import, nor in inbox.css, which also ships as a

@@ -321,6 +321,7 @@ try {
       'import "@plannotator/ui/frame.css";',
       'import { FrameGround, DocumentRailShell } from "@plannotator/ui/components/frame";',
       'import { AnnotationPanel } from "@plannotator/ui/components/AnnotationPanel";',
+      'import { AnnotationCard, type AnnotationCardProps } from "@plannotator/ui/components/AnnotationCard";',
       'import { StickyHeaderLane, type StickyHeaderLaneProps } from "@plannotator/ui/components/StickyHeaderLane";',
       'import { DiffFileTree, type DiffFileTreeProps } from "@plannotator/ui/components/DiffFileTree";',
       'import { Viewer, type ViewerAnnotationHeaderConfig } from "@plannotator/ui/components/Viewer";',
@@ -338,6 +339,9 @@ try {
       "void Viewer;",
       "void annotationHeader;",
       "void AnnotationPanel;",
+      'const cardProps: Pick<AnnotationCardProps, "role" | "tabIndex"> = { role: "presentation", tabIndex: null };',
+      "void AnnotationCard;",
+      "void cardProps;",
       "void parser;",
       "configurePlannotatorUI({});",
       "void config;",
@@ -411,7 +415,7 @@ try {
   );
 
   console.log(
-    `Verified @plannotator/ui@${expectedUiVersion} packs, resolves AnnotationPanel/Viewer/StickyHeaderLane/DiffFileTree/parser/inbox-thread.css/components/frame/frame.css, and installs externally with @plannotator/core@${expectedCoreVersion}.`,
+    `Verified @plannotator/ui@${expectedUiVersion} packs, resolves AnnotationPanel/AnnotationCard/Viewer/StickyHeaderLane/DiffFileTree/parser/inbox-thread.css/components/frame/frame.css, and installs externally with @plannotator/core@${expectedCoreVersion}.`,
   );
 } finally {
   rmSync(workDir, { recursive: true, force: true });
