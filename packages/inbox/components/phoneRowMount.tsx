@@ -193,8 +193,10 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     if (pinned && leftEnd(root)) pinned = false;
     const view = now.paused ? null : root.getBoundingClientRect();
     // Rows not on screen yet take the height the rows in view measure, so rows drawn now and rows first brought into
-    // view do not change the list's height (phoneRowEstimate.ts).
-    const lookAgain = !!view && view.height > 0 && estimate.note(root, view);
+    // view do not change the list's height (phoneRowEstimate.ts). Not while a drag to the end draws on: a measure lays the
+    // rows in view out before this step adds rows, the list shortened by them drops the view off its end, and that
+    // scroll's event, coming after the rows were added, is taken for the person's scroll up (the drag stopped short).
+    const lookAgain = !pinned && !!view && view.height > 0 && estimate.note(root, view);
     let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
     let rows = 0;
