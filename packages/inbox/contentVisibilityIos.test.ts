@@ -12,7 +12,6 @@
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { AtRule, Container, Declaration, Root, Rule } from 'postcss';
 import { parseSheet } from '../ui/scripts/build-inbox-thread-css';
 
 const IOS_ONLY = /\(\s*-webkit-touch-callout\s*:\s*none\s*\)/;
@@ -30,19 +29,20 @@ function cssFiles(dir: string): string[] {
 
 const norm = (selector: string) => selector.replace(/\s+/g, ' ').replace(/\s*([>+~,])\s*/g, '$1').trim();
 
+/** A node of the parsed sheet, as far as this test reads it. */
+interface Node { type: string; parent?: Node; name?: string; params?: string; selectors?: string[] }
+
 /** Whether a rule sits only inside iOS-only `@supports` blocks (no `@media` or other at-rule around it). */
-function onlyInsideIos(rule: Rule): boolean {
+function onlyInsideIos(rule: Node): boolean {
   let inIos = false;
-  for (let parent: Container | Root | undefined = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
-    if (parent.type !== 'atrule') return false;
-    const at = parent as AtRule;
-    if (at.name !== 'supports' || !IOS_ONLY.test(at.params)) return false;
+  for (let parent = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
+    if (parent.type !== 'atrule' || parent.name !== 'supports' || !IOS_ONLY.test(parent.params ?? '')) return false;
     inIos = true;
   }
   return inIos;
 }
 
-interface Turn { selector: string; decl: Declaration; order: number; ios: boolean }
+interface Turn { selector: string; decl: { value: string; important?: boolean }; order: number; ios: boolean }
 
 /** Every selector that turns the skip on in a sheet and that no later iOS rule turns off again. */
 function uncovered(css: string): { on: string[]; uncovered: string[] } {
@@ -50,10 +50,10 @@ function uncovered(css: string): { on: string[]; uncovered: string[] } {
   const turns: Turn[] = [];
   let order = 0;
   root.walkDecls('content-visibility', (decl) => {
-    const rule = decl.parent;
+    const rule = decl.parent as Node | undefined;
     if (!rule || rule.type !== 'rule') return;
-    const ios = onlyInsideIos(rule as Rule);
-    for (const selector of (rule as Rule).selectors) turns.push({ selector: norm(selector), decl, order: order++, ios });
+    const ios = onlyInsideIos(rule);
+    for (const selector of rule.selectors ?? []) turns.push({ selector: norm(selector), decl, order: order++, ios });
   });
   const on = turns.filter((t) => !t.ios && t.decl.value.trim() === 'auto');
   const missing = on.filter((base) => !turns.some((cover) =>
