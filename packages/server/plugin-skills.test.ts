@@ -182,7 +182,7 @@ describe("claudePluginSkills", () => {
     // In a child process with a deadline: a read that blocks on the pipe would hold this test runner forever.
     const script = `import { claudePluginSkills } from ${JSON.stringify(join(import.meta.dir, "plugin-skills.ts"))};
 console.log(JSON.stringify(claudePluginSkills(${JSON.stringify(home)}, ${JSON.stringify(managed)}).map((s) => s.name)));`;
-    const run = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env }, timeout: 10_000, stderr: "pipe" });
+    const run = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env }, timeout: 4_000, stderr: "pipe" });
     expect(run.exitCode).toBe(0);
     expect(JSON.parse(run.stdout.toString())).toEqual(["w:s"]);
   });
