@@ -883,7 +883,8 @@ export interface InboxServer {
    * Connect the agents on this computer (inbox-agents.ts): what
    * `plannotator inbox` runs, here or over `/api/inbox/control/connect`. One
    * run at a time; a call while one runs gets that run's report. `except`:
-   * agents left alone (a call with some waits for a run going, then runs).
+   * agents left alone; when the call or the run going has some, the call
+   * waits for that run, then runs its own.
    */
   connectAgents: (except?: readonly InboxAgentId[]) => Promise<InboxConnectReport>;
   /** The search index (built on the first search): tests and the benchmark read its build stats. */
@@ -2834,6 +2835,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { note_text: shared, note_texts: own };
   };
   let connecting: Promise<InboxConnectReport> | null = null;
+  /** The run going leaves some agents alone (`except`), so a call that wants every agent connected does not share it. */
+  let connectingExcept = false;
   // The Inbox's stop ends a run still going: its agent CLIs are killed, never left running.
   const connectStop = new AbortController();
   // The note in each connected agent's instructions, written by itself for the agents proven to load it
@@ -2864,8 +2867,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   void agentNotes.sync();
   void autoNotes();
   const connectAgents = async (except: readonly InboxAgentId[] = []): Promise<InboxConnectReport> => {
-    // A run going may reach the agents to leave alone: this call waits for it, then runs its own.
-    while (except.length > 0 && connecting) await connecting.catch(() => null);
+    // A call shares a run going only when neither leaves agents alone: a run going may reach the agents this call
+    // leaves alone, and a run that leaves some alone would not connect them for a call that wants every one.
+    while (connecting && (except.length > 0 || connectingExcept)) await connecting.catch(() => null);
+    if (!connecting) connectingExcept = except.length > 0;
     connecting ??= connectInboxAgents({ dataDir, selfCommand, environment: agentEnvironment, signal: connectStop.signal, version, ...(except.length > 0 ? { except } : {}) })
       .then(async (report) => {
         await autoNotes();

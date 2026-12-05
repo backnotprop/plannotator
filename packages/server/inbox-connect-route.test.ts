@@ -112,3 +112,12 @@ test("`except` leaves those agents alone; no body at all connects every one as b
   const plain = (await (await post()).json()) as { connect: { added: string[] } };
   expect(plain.connect.added).toEqual(["codex"]);
 });
+
+test("a call for every agent that comes while an `except` run is going runs its own, so the agents left alone are connected", async () => {
+  fake.install("codex", "amp");
+  const s = await start();
+  const leavingCodex = s.connectAgents(["codex"]);
+  const every = s.connectAgents();
+  expect((await leavingCodex).added).toEqual(["amp"]);
+  expect((await every).added).toEqual(["codex"]);
+});
