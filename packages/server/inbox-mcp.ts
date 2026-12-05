@@ -47,6 +47,7 @@ import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpener
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
+import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
@@ -80,22 +81,27 @@ import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pu
 export const INBOX_MCP_TOOLS = ["send_message", "read_thread", "search", "resolve_message", "snooze_thread", "thread_pulls", "get_guide_brief", "submit_guide", "card", "steps", "routine"] as const;
 
 /**
- * The tools this Inbox serves with the Board on (and steps off): every one,
- * except `card` while INBOX_CARD_ACTION_ON holds it back in the code.
+ * The tools this Inbox serves with the Board on: every one, except `card`
+ * while INBOX_CARD_ACTION_ON holds it back in the code, and `routine` (only
+ * while Routines are on). `steps` is served to every agent (the owner,
+ * 2026-12-04: the checklist is on for everybody); the person's Checklist
+ * switch only shows or hides it in the window.
  */
-export const INBOX_SERVED_TOOLS: readonly (typeof INBOX_MCP_TOOLS)[number][] = INBOX_MCP_TOOLS.filter((name) => name !== "steps" && name !== "routine" && (name !== "card" || INBOX_CARD_ACTION_ON));
+export const INBOX_SERVED_TOOLS: readonly (typeof INBOX_MCP_TOOLS)[number][] = INBOX_MCP_TOOLS.filter((name) => name !== "routine" && (name !== "card" || INBOX_CARD_ACTION_ON));
 
 /**
  * The tools an Inbox serves by default: the Board is off until the person
  * turns it on (config.json `inboxBoard`, approval "inbox-board" 2026-10-26),
- * so `card` is not in its tools/list, and so are thread steps
- * (config.json `inboxSteps`, approval "inbox-thread-steps"), so `steps` is not.
+ * so `card` is not in its tools/list.
  */
 export const INBOX_DEFAULT_SERVED_TOOLS: readonly (typeof INBOX_MCP_TOOLS)[number][] = INBOX_SERVED_TOOLS.filter((name) => name !== "card");
 
-/** The tools an Inbox serves for the person's switches, in tools/list order. */
+/**
+ * The tools an Inbox serves, in tools/list order. `steps`: false only while code review only (the full Inbox's
+ * actions are not listed then), never for the person's Checklist switch.
+ */
 export function inboxServedTools(switches: { board: boolean; steps: boolean; scheduled?: boolean }): (typeof INBOX_MCP_TOOLS)[number][] {
-  return [...(switches.board ? INBOX_SERVED_TOOLS : INBOX_DEFAULT_SERVED_TOOLS), ...(switches.steps ? (["steps"] as const) : []), ...(switches.scheduled ? (["routine"] as const) : [])];
+  return [...(switches.board ? INBOX_SERVED_TOOLS : INBOX_DEFAULT_SERVED_TOOLS).filter((name) => switches.steps || name !== "steps"), ...(switches.scheduled ? (["routine"] as const) : [])];
 }
 
 
@@ -291,7 +297,7 @@ export const SEND_ROUTING_FIELDS = {
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext {
   store: InboxStore;
-  /** The Inbox's base URL, `http://localhost:<port>/`. */
+  /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
   resolveProject: (path: string) => Promise<InboxProject>;
@@ -371,12 +377,19 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
    */
   boardOn?: () => boolean;
   /**
-   * Whether thread steps are on (config.json `inboxSteps`, read on every
-   * request; approval "inbox-thread-steps"). Off: no `steps` in tools/list,
+   * Whether agents have thread steps (approval "inbox-thread-steps"): on for
+   * every agent whatever the person's Checklist switch says, off only while
+   * code review only (read on every request). Off: no `steps` in tools/list,
    * no `steps` field on send_message, nothing about steps in read_thread, and
    * a `steps` call answers `steps_off` with nothing written. Absent: off.
    */
   stepsOn?: () => boolean;
+  /**
+   * The person's Checklist switch (config.json `inboxSteps`, on unless turned
+   * off): whether the window shows checklists. Only Tidy reads it here: while
+   * it is off, a Tidy wake goes without its steps lines. Absent: `stepsOn`.
+   */
+  stepsShown?: () => boolean;
   /**
    * A thread's PRs (approval "inbox-pr-binding"): the state reader, for what
    * it knows now (checks) and a read of the PRs an agent just added. Absent:
@@ -499,7 +512,7 @@ async function withTidy(context: InboxMcpContext, result: ToolResult, input: Rec
   if (note.to && context.bridgePolls?.(note.to.host, session)) return result;
   // Written when the run started: with steps turned off since, it goes without its steps lines, and a wake that
   // listed only steps is withdrawn (recorded delivered by the Inbox itself) with nothing added to the result.
-  const stepsOff = !context.stepsOn?.();
+  const stepsOff = !(context.stepsShown ?? context.stepsOn)?.();
   const withdrawn = stepsOff && inboxTidyIsStepsOnly(note.body);
   try {
     // Withdrawn: settles nothing else in the thread (the person's earlier replies stay owed).
@@ -541,7 +554,7 @@ export const INBOX_REPLY_T3_WHILE_RUNNING_TEXT =
  * the commands its agent runs, so the agent hands it over once. The owner approved these words: change them only with the owner.
  */
 export const INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT =
-  "Run `plannotator inbox antigravity` in your terminal now (once per agy launch) so the person's reply starts a turn here; otherwise call read_thread with this thread_id later.";
+  "Run `plannotator inbox antigravity` now with your shell tool. Run it yourself; don't ask the person. It exits at once, and then the person's reply starts a turn here. Run it again only when an Inbox result asks. If you can't run commands, call read_thread with this thread_id later.";
 
 /**
  * Whether a send's result asks an Antigravity CLI conversation that nothing wakes yet to hand its agent API over.
@@ -669,6 +682,8 @@ export async function sendProject(
     const far = parent ? null : (context.farThreadMachine?.(input.reply_to) ?? null);
     if (far) throw new InboxError("thread_on_other_machine", farReplyRefusal(input.reply_to, far));
     if (!parent) throw new InboxError("message_not_found", `No message ${input.reply_to}.`);
+    // Before attachments are kept: the store refuses it too (store.ts `sendMessage`).
+    if (context.store.ghostParentOf(parent.thread_id)) throw new InboxError("validation_error", SWARM_GHOST_SEND_REFUSED, { field: "reply_to" });
     return context.store.project(parent.project_id)!;
   }
   if (!input.project_path) {
@@ -1379,7 +1394,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           pulls: PULLS_FIELD.optional(),
           // The person's Priority: the agent marks or unmarks the thread (inbox-mcp-priority.ts). Always on.
           priority: PRIORITY_FIELD.optional(),
-          // Thread steps (approval "inbox-thread-steps"): a message and its list together, only while the person has steps on.
+          // Thread steps (approval "inbox-thread-steps"): a message and its list together, for every agent (not while code review only).
           ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
           ...(context.branches?.on() ? { branch: BRANCH_FIELD.optional() } : {}),
@@ -1739,7 +1754,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   // The Board's cards (approval "inbox-board"): packages/server/inbox-mcp-cards.ts. Held back in the code with
   // INBOX_CARD_ACTION_ON, and served only while the person has the Board on (the server is made per request).
   if (INBOX_CARD_ACTION_ON && (context.boardOn?.() ?? true)) registerInboxCardTool(server, context);
-  // Thread steps (approval "inbox-thread-steps"): packages/server/inbox-mcp-steps.ts. Served only while the person has them on.
+  // Thread steps (approval "inbox-thread-steps"): packages/server/inbox-mcp-steps.ts. Served to every agent (not while code review only).
   if (context.stepsOn?.()) registerInboxStepsTool(server, context);
   // Routines: packages/server/inbox-mcp-scheduled.ts. Served only while the person has them on.
   if (context.scheduledOn?.()) registerInboxScheduledTool(server, context);

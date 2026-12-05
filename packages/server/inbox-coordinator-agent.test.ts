@@ -1,0 +1,242 @@
+/**
+ * The coordinator's commands on the Inbox's side (inbox-coordinator-agent.ts), called as the Inbox calls them, over a
+ * real file store in a temp data dir. What regresses if one fails: a command that answers while the switch is off, to
+ * a phone or a linked computer, or through the cloud agents' door; a session that does not own a coordinator's chat
+ * now (by `threadOwner`, never a stored id) reading or writing; a write to a thread or question not on the
+ * coordinator's own live list; a rate cap that does not hold; text kept uncleaned or past its cap.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxAgent, InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
+import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { inboxAgentRouteAction } from "./inbox-agent-routes";
+import { createInboxCoordinators } from "./inbox-coordinators";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const T0 = Date.parse("2026-12-03T12:00:00Z");
+const H = 3_600_000;
+const at = (hoursAgo: number) => new Date(T0 - hoursAgo * H).toISOString();
+const AGENT = { kind: "agent", host: "codex", session: "ses_worker", name: "Codex" };
+const msg = (thread: string, id: string, seq: number, body: string, hoursAgo: number, questions?: object[]) => ({ id, thread_id: thread, seq, author: AGENT, body, created_at: at(hoursAgo), ...(questions ? { questions } : {}) });
+const q = (messageId: string, key: string, state: string, prompt: string) => ({ message_id: messageId, key, state, prompt, answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null, superseded_by: null });
+const thread = (id: string, name: string, messages: object[]) => ({ thread_id: id, project: { name: "ledger" }, subject: null, thread_name: name, messages }) as unknown as InboxThread;
+const THREADS: Record<string, InboxThread> = {
+  msg_chat: thread("msg_chat", "Release week", [{ id: "msg_chat", thread_id: "msg_chat", seq: 1, author: { kind: "person" }, body: "Where are we?", created_at: at(20) }]),
+  msg_led: thread("msg_led", "Ledger rounding bug", [msg("msg_led", "msg_led", 2, "Start.", 10), msg("msg_led", "msg_q", 3, "One question.", 2, [q("msg_q", "q-1", "open", "Round half up or half even?")])]),
+  msg_fern: thread("msg_fern", "Retry policy", [msg("msg_fern", "msg_fern", 4, "Start.", 10), msg("msg_fern", "msg_fq", 5, "Asked.", 5, [q("msg_fq", "q-2", "sent", "Retry on 429?")])]),
+  msg_done: thread("msg_done", "Docs links", [msg("msg_done", "msg_done", 6, "Done.", 30)]),
+  msg_other: thread("msg_other", "Someone else's", [msg("msg_other", "msg_other", 7, "Mine.", 30), msg("msg_other", "msg_oq", 8, "Q", 3, [q("msg_oq", "q-3", "open", "Other?")])]),
+};
+const row = (id: string, extra: Partial<InboxListRow> = {}) =>
+  ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
+
+function setup(start: { on?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
+  roots.push(dir);
+  const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>() };
+  const coordinators = createInboxCoordinators(dir);
+  const c = coordinators.make({ thread_id: "msg_chat", name: null });
+  coordinators.add(c.id, { thread_id: "msg_led", how: "started", from_message_id: null });
+  coordinators.add(c.id, { thread_id: "msg_fern", how: "adopted", from_message_id: null });
+  coordinators.add(c.id, { thread_id: "msg_done", how: "started", from_message_id: null });
+  coordinators.done(c.id, "msg_done");
+  const route = createCoordinatorAgentRoute({
+    on: () => state.on,
+    coordinators,
+    threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: state.owner } : THREADS[id] ? { host: "codex", session: "ses_worker" } : null),
+    thread: (id) => THREADS[id] ?? null,
+    threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
+    list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
+    steps: () => null,
+    stopped: (id) => state.stopped.has(id),
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    now: () => state.now,
+  });
+  const call = async (body: Record<string, unknown>, init: { session?: string; door?: boolean; origin?: string; method?: string } = {}) => {
+    const headers: Record<string, string> = { host: "127.0.0.1:4100", "content-type": "application/json", ...(init.origin ? { origin: init.origin, "sec-fetch-site": "cross-site" } : {}) };
+    const method = init.method ?? "POST";
+    const req = new Request(`http://127.0.0.1:4100${INBOX_COORDINATOR_AGENT_ROUTE}`, { method, headers, ...(method === "POST" ? { body: JSON.stringify({ by: { host: "claude-code", session: init.session ?? "ses_coord" }, ...body }) } : {}) });
+    const res = await route(req, new URL(req.url), init.door === true);
+    return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
+  };
+  return { state, coordinators, id: c.id, call };
+}
+
+describe("who may call", () => {
+  test("off, a device door: the plain 404; another site's page: 403; GET: 405; nothing written", async () => {
+    const { call, state, coordinators, id } = setup({ on: false });
+    const write = { verb: "status", thread: "msg_led", line: "x" };
+    expect(await call(write)).toEqual({ status: 404, json: { error: "Not found", code: "not_found" } });
+    state.on = true;
+    expect(await call(write, { door: true })).toEqual({ status: 404, json: { error: "Not found", code: "not_found" } });
+    expect((await call(write, { origin: "https://evil.example" }))?.status).toBe(403);
+    expect((await call({}, { method: "GET" }))?.status).toBe(405);
+    expect(coordinators.get(id)!.managed[0]!.status_line).toBeUndefined();
+  });
+
+  test("the cloud agents' door does not carry the route", async () => {
+    const handle = async () => new Response("{}");
+    await expect(inboxAgentRouteAction(handle, { host: "claude-code", session: "ses_coord" }, "route", { method: "POST", path: INBOX_COORDINATOR_AGENT_ROUTE, body: { verb: "list" } }, true)).rejects.toThrow(/method, path/);
+  });
+
+  test("only the session that owns the chat now: another session, a former owner, an ended coordinator are refused", async () => {
+    const { call, state, coordinators, id } = setup();
+    expect(await call({ verb: "list" }, { session: "ses_worker" })).toMatchObject({ status: 403, json: { code: "not_a_coordinator" } });
+    expect((await call({ verb: "list" }))?.status).toBe(200);
+    // The chat passed to another session (a hand-off): the old one is refused, the new one answered.
+    state.owner = "ses_next";
+    expect((await call({ verb: "status", thread: "msg_led", line: "x" }))?.json.code).toBe("not_a_coordinator");
+    expect((await call({ verb: "list" }, { session: "ses_next" }))?.status).toBe(200);
+    coordinators.end(id);
+    expect((await call({ verb: "list" }, { session: "ses_next" }))?.json.code).toBe("not_a_coordinator");
+  });
+
+  test("bad asks: 422 with the field", async () => {
+    const { call } = setup();
+    for (const [body, field] of [
+      [{ verb: "handover" }, "verb"],
+      [{ verb: "start" }, "name"],
+      [{ verb: "list", extra: 1 }, "extra"],
+      [{ verb: "status", thread: "msg_led" }, "line"],
+      [{ verb: "show", thread: "../x" }, "thread"],
+      [{ verb: "list", state: "shipping" }, "state"],
+      [{ verb: "summary" }, "text"],
+      [{ verb: "flag", question: "msg_q/q-1" }, "why"],
+    ] as const) {
+      expect(await call(body as Record<string, unknown>)).toMatchObject({ status: 422, json: { code: "validation_error", field } });
+    }
+    const res = await call({ verb: "list" }, { session: "" });
+    expect(res?.json.field).toBe("by.session");
+  });
+});
+
+describe("see", () => {
+  test("list: its live threads only, with state; --state filters", async () => {
+    const { call } = setup();
+    const list = await call({ verb: "list" });
+    expect(list?.json.json.threads.map((t: { id: string; state: string; how: string }) => [t.id, t.state, t.how])).toEqual([
+      ["msg_led", "needs_person", "started"],
+      ["msg_fern", "working", "adopted"],
+    ]);
+    expect(list?.json.text).toContain("msg_led · needs_person · Ledger rounding bug");
+    expect((await call({ verb: "list", state: "needs_person" }))?.json.json.threads.map((t: { id: string }) => t.id)).toEqual(["msg_led"]);
+    expect((await call({ verb: "list", state: "merged" }))?.json).toMatchObject({ json: { threads: [] }, text: "No thread you coordinate is merged." });
+    // No release fact is kept, so no thread can be shipped: the state is refused, not answered with an empty list.
+    expect(await call({ verb: "list", state: "shipped" })).toMatchObject({ status: 422, json: { code: "validation_error", field: "state" } });
+  });
+
+  test("a stopped agent's thread reads stuck in list and stopped in agent, never working; a question still needs the person first", async () => {
+    const { call, state } = setup();
+    state.stopped.add("msg_fern");
+    state.stopped.add("msg_led");
+    const list = await call({ verb: "list" });
+    expect(list?.json.json.threads.map((t: { id: string; state: string }) => [t.id, t.state])).toEqual([
+      ["msg_led", "needs_person"],
+      ["msg_fern", "stuck"],
+    ]);
+    expect((await call({ verb: "agent", thread: "msg_fern" }))?.json.json).toMatchObject({ doing: "stopped", blocked_on: null });
+  });
+
+  test("show, agent, person: its own threads; another thread only with show --any, read only", async () => {
+    const { call } = setup();
+    const shown = await call({ verb: "show", thread: "msg_led" });
+    expect(shown?.json.json).toMatchObject({ id: "msg_led", state: "needs_person", questions: [{ id: "msg_q/q-1", state: "open", age: "2 h" }] });
+    expect((await call({ verb: "agent", thread: "msg_led" }))?.json.json).toMatchObject({ host: "codex", session: "live", doing: "blocked", blocked_on: "the person's answer" });
+    expect((await call({ verb: "person", thread: "msg_led" }))?.json.json).toMatchObject({ id: "msg_led", unseen: 2 });
+    expect((await call({ verb: "person" }))?.json.json.threads).toHaveLength(2);
+    for (const verb of ["show", "agent", "person"]) expect((await call({ verb, thread: "msg_other" }))?.json.code).toBe("thread_not_managed");
+    expect((await call({ verb: "show", thread: "msg_done" }))?.json.code).toBe("thread_not_managed");
+    expect((await call({ verb: "show", thread: "msg_other", any: true }))?.json.json).toMatchObject({ id: "msg_other", yours: false });
+    expect((await call({ verb: "show", thread: "msg_far", any: true }))?.json.code).toBe("thread_not_found");
+    expect((await call({ verb: "agent", thread: "msg_other", any: true }))?.json.code).toBe("thread_not_managed");
+  });
+
+  test("person: the summary lines the person cleared, and when, newest first, so it does not write them back", async () => {
+    const { call, coordinators, id } = setup();
+    expect((await call({ verb: "person" }))?.json.json.cleared).toEqual([]);
+    await call({ verb: "summary", text: "Merged: harbor docs links, #212\nStuck: ledger rounding, tests red" });
+    coordinators.clearLines(id, ["Stuck: ledger rounding, tests red"], new Date("2026-12-03T09:00:00Z"));
+    coordinators.clearLines(id, ["Merged: harbor docs links, #212"], new Date("2026-12-03T09:05:00Z"));
+    const seen = await call({ verb: "person" });
+    expect(seen?.json.json.cleared).toEqual([
+      { text: "Merged: harbor docs links, #212", at: "2026-12-03T09:05:00.000Z" },
+      { text: "Stuck: ledger rounding, tests red", at: "2026-12-03T09:00:00.000Z" },
+    ]);
+    // The plain output carries them too, with when.
+    expect(seen?.json.text).toContain("2026-12-03T09:00:00.000Z");
+    expect(seen?.json.text).toContain("Stuck: ledger rounding, tests red");
+    // A rewrite that keeps a line keeps its clear; a line it dropped takes its clear with it (written again, it shows).
+    await call({ verb: "summary", text: "Stuck: ledger rounding, tests red" });
+    const after = await call({ verb: "person" });
+    expect(after?.json.json.cleared).toEqual([{ text: "Stuck: ledger rounding, tests red", at: "2026-12-03T09:00:00.000Z" }]);
+    expect(after?.json.text).not.toContain("Merged: harbor docs links, #212");
+  });
+});
+
+describe("keep what the person sees true", () => {
+  test("status: cleaned, cut at 120, logged; only its own live threads; six a minute per thread", async () => {
+    const { call, coordinators, id, state } = setup();
+    const res = await call({ verb: "status", thread: "msg_led", line: `tests red\nsince 08:50\u0000 ${"x".repeat(200)}` });
+    expect(res?.json.json.was).toBeNull();
+    const line = coordinators.get(id)!.managed[0]!.status_line!.text;
+    expect(line.startsWith("tests red since 08:50 x")).toBe(true);
+    expect(Array.from(line).length).toBe(120);
+    expect(coordinators.get(id)!.activity?.at(-1)).toMatchObject({ kind: "status", thread_id: "msg_led" });
+    for (const thread of ["msg_other", "msg_done", "msg_far"]) expect((await call({ verb: "status", thread, line: "x" }))?.json.code).toBe("thread_not_managed");
+    for (let i = 0; i < 5; i++) expect((await call({ verb: "status", thread: "msg_led", line: `waiting ${i}` }))?.status).toBe(200);
+    const capped = await call({ verb: "status", thread: "msg_led", line: "one too many" });
+    expect(capped).toMatchObject({ status: 429, json: { code: "rate_limited", retry_after_s: 60 } });
+    expect((await call({ verb: "status", thread: "msg_fern", line: "another thread" }))?.status).toBe(200);
+    state.now += 61_000;
+    expect((await call({ verb: "status", thread: "msg_led", line: "a minute on" }))?.json.json).toEqual({ thread: "msg_led", line: "a minute on", was: "waiting 4" });
+  });
+
+  test("summary: at most 8 lines; --clear clears", async () => {
+    const { call, coordinators, id } = setup();
+    const res = await call({ verb: "summary", text: Array.from({ length: 12 }, (_, i) => `Line ${i}`).join("\n") });
+    expect(res?.json.json.lines).toBe(8);
+    expect(coordinators.get(id)!.summary!.text.split("\n")).toHaveLength(8);
+    expect((await call({ verb: "summary", clear: true }))?.json.json).toEqual({ lines: 0, at: null });
+    expect(coordinators.get(id)!.summary).toBeUndefined();
+  });
+
+  test("flag and unflag: a question waiting on the person in its own live thread; the person's answer stands", async () => {
+    const { call, coordinators, id } = setup();
+    const flagged = await call({ verb: "flag", question: "msg_q/q-1", why: "  The run moved to Studio.\n" });
+    expect(flagged?.json.json).toEqual({ question: "msg_q/q-1", flagged: true, why: "The run moved to Studio." });
+    expect(coordinators.get(id)!.managed[0]!.flagged![0]).toMatchObject({ question_id: "msg_q/q-1", question: "Round half up or half even?", decision: null });
+    expect((await call({ verb: "flag", question: "msg_oq/q-3", why: "x" }))?.json.code).toBe("thread_not_managed");
+    expect((await call({ verb: "flag", question: "msg_q/q-9", why: "x" }))?.json.code).toBe("question_not_found");
+    expect((await call({ verb: "flag", question: "msg_gone/q-1", why: "x" }))?.json.code).toBe("question_not_found");
+    expect((await call({ verb: "flag", question: "msg_fq/q-2", why: "x" }))?.json.code).toBe("question_not_open");
+    expect((await call({ verb: "flag", question: "q-1", why: "x" }))?.status).toBe(422);
+    // The person kept it: it cannot be flagged again or taken back.
+    coordinators.decideFlag(id, "msg_led", "msg_q/q-1", "kept");
+    expect((await call({ verb: "flag", question: "msg_q/q-1", why: "Again." }))?.json.code).toBe("flag_decided");
+    expect((await call({ verb: "unflag", question: "msg_q/q-1" }))?.json.code).toBe("flag_decided");
+    expect(coordinators.get(id)!.managed[0]!.flagged![0]!.decision).toBe("kept");
+  });
+
+  test("unflag takes back a flag the person has not answered", async () => {
+    const { call, coordinators, id } = setup();
+    expect((await call({ verb: "unflag", question: "msg_q/q-1" }))?.json.code).toBe("flag_not_found");
+    await call({ verb: "flag", question: "msg_q/q-1", why: "Moved on." });
+    expect((await call({ verb: "unflag", question: "msg_q/q-1" }))?.json.json).toEqual({ question: "msg_q/q-1", flagged: false });
+    expect(coordinators.get(id)!.managed[0]!.flagged).toBeUndefined();
+  });
+
+  test("point: a thread on its own live list; ten a minute", async () => {
+    const { call, coordinators, id } = setup();
+    expect((await call({ verb: "point", thread: "msg_fern" }))?.json.json).toMatchObject({ thread: "msg_fern", pointed: true });
+    expect(coordinators.get(id)!.pointed?.thread_id).toBe("msg_fern");
+    expect((await call({ verb: "point", thread: "msg_other" }))?.json.code).toBe("thread_not_managed");
+    for (let i = 0; i < 9; i++) await call({ verb: "point", thread: "msg_led" });
+    expect((await call({ verb: "point", thread: "msg_led" }))?.status).toBe(429);
+  });
+});

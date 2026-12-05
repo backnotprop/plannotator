@@ -10,6 +10,10 @@
 .ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pmi .ib-ic { width: 16px; height: 16px; }
 .ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pm-sep { margin: 6px 4px; }
 .ib-pm-pos:not([data-phone]) .ib-help-ver { padding: 6px 10px 4px; font-size: var(--ib-fs-13, 13px); }
+/* The Connect agent row (parts/ConnectAgentPill.tsx `ConnectAgentMenuItem`), a plain row led by the pill's four marks at
+   their 16 px (`.ib-cpill-ags`, inbox.css) where the other rows' icon starts: its check after a copy in `--success`, as
+   the sidebar's pill draws it (inbox.css `.ib-cpill[data-connect-prompt="copied"]`). */
+.ib-pmi[data-connect-prompt="copied"] .ib-ic { color: var(--success); }
 /* Unread release notes: the sidebar toggle's 7 px dot (inbox.css `.ib-sb-trigger-dot`), on "?" and on the What's new row. */
 .pn-inbox .ib-help-tg { overflow: visible; }
 .ib-help-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 1.5px var(--ib-ground, var(--background)); pointer-events: none; }

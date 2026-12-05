@@ -4,11 +4,12 @@
  * One silent call sends the session's whole list for a thread; it writes no
  * message and notifies no one (the store's "thread steps").
  *
- * Served only while the person has steps on (config.json `inboxSteps`, the
- * MCP context's `stepsOn`): off, `steps` is not in tools/list, send_message
- * has no `steps` field, and read_thread says nothing of steps, so agents get
- * no added words. A call from a session that listed the tool while it was on
- * answers `steps_off` with nothing written.
+ * Served to every agent, whatever the person's Checklist switch says (the
+ * owner, 2026-12-04: the checklist is on for everybody; the switch only hides
+ * it in the window). Not while code review only (the MCP context's `stepsOn`):
+ * then `steps` is not in tools/list, send_message has no `steps` field, and
+ * read_thread says nothing of steps. A call from a session that listed the
+ * tool before answers `steps_off` with nothing written.
  *
  * Reached by the `plannotator_inbox` tool's action "steps" (the Claude Code
  * mod, Pi, OpenCode, DeepSeek Harness), the stdio shim, `plannotator inbox
@@ -35,9 +36,23 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete } from "./inbox-mcp-result";
 
-/** What a `steps` call gets while the person has steps off: nothing is written. */
+/** What a `steps` call gets while agents have no steps (code review only): nothing is written. */
 export const INBOX_STEPS_OFF_TEXT =
-  "steps_off: The person's thread steps are off, so nothing was written. They turn them on in the Plannotator Inbox's Settings → Capabilities; agents get the steps action in their next session.";
+  "steps_off: This Inbox is set to code review only, so it keeps no checklists and nothing was written.";
+
+/**
+ * A send_message carrying `steps` while this Inbox keeps none (code review only): the message still goes, without the
+ * list, instead of failing on a field the schema no longer has. A session that listed the field before code review
+ * only began sends it (the `/mcp` route), and so does a linked computer's agent whose own Inbox keeps steps
+ * (inbox-far-send.ts). Null when the JSON-RPC body needs no change.
+ */
+export function withoutOffSteps(body: unknown, stepsOn: boolean): unknown | null {
+  if (stepsOn || !body || typeof body !== "object" || Array.isArray(body)) return null;
+  const call = body as { method?: unknown; params?: { name?: unknown; arguments?: Record<string, unknown> } };
+  if (call.method !== "tools/call" || call.params?.name !== "send_message" || !call.params.arguments || !("steps" in call.params.arguments)) return null;
+  const { steps: _dropped, ...rest } = call.params.arguments;
+  return { ...call, params: { ...call.params, arguments: rest } };
+}
 
 /** One step as an agent sends it: the schema advertises the limits, the store words the refusals. */
 const STEP_ITEM = z
@@ -53,7 +68,7 @@ export const STEPS_FIELD = z.array(STEP_ITEM).max(INBOX_STEPS_MAX).describe(INBO
 
 export interface InboxStepsMcpContext {
   store: InboxStore;
-  /** Whether the person has steps on, read on every request. Absent: off. */
+  /** Whether agents have steps (every agent, but none while code review only), read on every request. Absent: off. */
   stepsOn?: () => boolean;
 }
 

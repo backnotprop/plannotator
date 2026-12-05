@@ -7,7 +7,8 @@ import { createContext, useContext } from "react";
  * - `src`: load the image from this URL instead of the default resolution
  *   (with `width`, laid out at that width as the original would be).
  * - `unavailable`: draw a small inert placeholder (the alt text, `title` as
- *   its tooltip) instead of an `<img>`, so nothing is fetched.
+ *   its tooltip) instead of an `<img>`, so nothing is fetched. With `plain`,
+ *   only the alt text, as plain text (nothing when it has none).
  * - `null` from the resolver: the renderer's default for that image.
  */
 export type ImageResolution =
@@ -24,7 +25,16 @@ export type ImageResolution =
       width?: number;
       media?: "audio" | "video";
     }
-  | { kind: "unavailable"; title: string };
+  | {
+      kind: "unavailable";
+      title: string;
+      /**
+       * Draw the image's alt text as plain text in its place, or nothing when
+       * it has none: no placeholder, no tooltip. A renderer that does not read
+       * it draws the placeholder, which fetches nothing either.
+       */
+      plain?: true;
+    };
 
 /** Called with the image source exactly as the document wrote it. */
 export type ImageResolver = (src: string) => ImageResolution | null;

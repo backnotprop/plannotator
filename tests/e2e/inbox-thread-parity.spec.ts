@@ -415,7 +415,7 @@ test('every seeded thread', async ({ page }, info) => {
     await page.mouse.move(0, 0);
     await expect(page.locator('section.ib-pane [data-ack-pill="pending"]')).toBeVisible();
     // The 👍 and the Mark read it brings are stamped by the Inbox's clock as the capture runs.
-    await capture(page, info, 'files', 'ack-pending', 'section.ib-pane', ['section.ib-pane .ib-ackwhen', 'section.ib-pane [data-read-line] > div > span:first-child']);
+    await capture(page, info, 'files', 'ack-pending', 'section.ib-pane', ['section.ib-pane .ib-ackwhen']);
   });
 
   // Live delivery, last (the Inbox remembers a connection for a while after it stops, so a later capture would

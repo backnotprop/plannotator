@@ -46,6 +46,7 @@ import type { TextMeasurer } from 'pele';
 import type { DiagramKind } from '@plannotator/core/diagram-anchor';
 import { MERMAID_FINDER, type DiagramFinder } from './diagram-anchor';
 import { GRAPHVIZ_FINDER } from './diagram-anchor-graphviz';
+import { EXCALIDRAW_FINDER, loadExcalidrawDrawing, type ExcalidrawDraw } from './excalidraw';
 import { PELE_COMPAT_FINDER, PELE_FINDER } from './diagram-anchor-pele';
 import { diagramEngineFor, diagramEngineMode } from './diagram-engine';
 import { getGraphvizRetryDelayMs, loadGraphvizRuntime, type GraphvizRuntime } from './graphviz';
@@ -149,10 +150,10 @@ const FORBIDDEN_ELEMENTS = 'script, iframe, object, embed, link, meta, mglyph, m
  * Returns the sanitized svg root, or null when the string carries no svg or
  * there is no document to parse it with.
  */
-export function sanitizeDiagramSvg(svg: string): SVGSVGElement | null {
+export function sanitizeDiagramSvg(svg: string, remoteLoads?: boolean): SVGSVGElement | null {
   const root = parseSvg(svg);
   if (root === null) return null;
-  scrubDiagramSvg(root);
+  scrubDiagramSvg(root, remoteLoads);
   return root;
 }
 
@@ -187,6 +188,8 @@ function parseDiagramSvgDetached(svg: string): SVGSVGElement | null {
     HTML_INTEGRATION_POINTS: { foreignobject: true },
     RETURN_DOM_FRAGMENT: true,
   });
+  // DOMPurify returns null when it cannot parse the input at all.
+  if (fragment === null) return null;
   return fragment.querySelector('svg');
 }
 
@@ -196,7 +199,7 @@ const REFUSED = 'refused' as const;
  * `sanitizeDiagramSvg` with a host's `accept` asked first, on the parsed root before it is adopted into the page.
  * (A test's stand-in parser adopts as it parses; happy-dom loads nothing.)
  */
-function sanitizeAcceptedDiagramSvg(svg: string, accept: (svg: SVGSVGElement) => boolean): SVGSVGElement | null | typeof REFUSED {
+function sanitizeAcceptedDiagramSvg(svg: string, accept: (svg: SVGSVGElement) => boolean, remoteLoads?: boolean): SVGSVGElement | null | typeof REFUSED {
   let root: SVGSVGElement | null;
   if (parseSvg === parseDiagramSvg) {
     const detached = parseDiagramSvgDetached(svg);
@@ -212,15 +215,15 @@ function sanitizeAcceptedDiagramSvg(svg: string, accept: (svg: SVGSVGElement) =>
     if (root === null) return null;
     if (!accept(root)) return REFUSED;
   }
-  scrubDiagramSvg(root);
+  scrubDiagramSvg(root, remoteLoads);
   return root;
 }
 
 const REFUSED_RESULT: DiagramRenderError = { ok: false, message: 'The diagram is shown as its source.', line: null, runtimeUnavailable: false, refused: true };
 
-/** The sanitized root, through `accept` when the host gave one. */
-function sanitizeFor(svg: string, options: DiagramRenderOptions | undefined): SVGSVGElement | null | typeof REFUSED {
-  return options?.accept ? sanitizeAcceptedDiagramSvg(svg, options.accept) : sanitizeDiagramSvg(svg);
+/** The sanitized root, through `accept` when the host gave one. `remoteLoads` absent: the page's policy. */
+function sanitizeFor(svg: string, options: DiagramRenderOptions | undefined, remoteLoads?: boolean): SVGSVGElement | null | typeof REFUSED {
+  return options?.accept ? sanitizeAcceptedDiagramSvg(svg, options.accept, remoteLoads) : sanitizeDiagramSvg(svg, remoteLoads);
 }
 
 /**
@@ -252,8 +255,7 @@ const NAVIGATING_ATTRIBUTES = new Set(MERMAID_LABEL_FORBIDDEN_ATTRS);
  * every reference and declaration that loads from another host goes as well
  * (`keepLocalAttributes`, `scopeDiagramCss`'s `remoteLoads`).
  */
-export function scrubDiagramSvg(root: SVGSVGElement): void {
-  const remoteLoads = getDiagramRemoteLoads();
+export function scrubDiagramSvg(root: SVGSVGElement, remoteLoads = getDiagramRemoteLoads()): void {
   for (const el of Array.from(root.querySelectorAll(FORBIDDEN_ELEMENTS))) el.remove();
   for (const el of Array.from(root.querySelectorAll(NAVIGATING_ELEMENTS))) el.remove();
   for (const el of Array.from(root.querySelectorAll(UNWRAPPED_ELEMENTS)).reverse()) el.replaceWith(...Array.from(el.childNodes));
@@ -1234,10 +1236,40 @@ export function __setPeleInBuildForTests(on: boolean | undefined): void {
   engineSwitch = (on ?? PELE_IN_BUILD) ? engineSwitchRenderer : undefined;
 }
 
+/**
+ * The Excalidraw entry (`./excalidraw`): the host's drawing turns the file into
+ * svg markup, then the same sanitizer as every diagram, always as if
+ * `diagramRemoteLoads` were off: a drawing is a file someone sent, so nothing
+ * in it loads from another host whatever the page's policy, and a picture
+ * inside the file (a `data:` picture) still draws. The parts are the hit
+ * shapes the host drew.
+ */
+const excalidrawRenderer: DiagramRenderer = {
+  finder: EXCALIDRAW_FINDER,
+  async render(_renderId, source, theme, options) {
+    let draw: ExcalidrawDraw;
+    try {
+      draw = await loadExcalidrawDrawing();
+    } catch (error) {
+      return { ok: false, message: errorMessage(error, 'Failed to render diagram'), line: null, runtimeUnavailable: true };
+    }
+    try {
+      const markup = await draw(source, theme.mode === 'dark');
+      const svgNode = markup === null ? null : sanitizeFor(markup, options, false);
+      if (svgNode === REFUSED) return REFUSED_RESULT;
+      if (svgNode === null) return { ok: false, message: 'Failed to render diagram', line: null, runtimeUnavailable: false };
+      return { ok: true, svgNode, findTarget: EXCALIDRAW_FINDER.findTarget };
+    } catch (error) {
+      return { ok: false, message: errorMessage(error, 'Failed to render diagram'), line: null, runtimeUnavailable: false };
+    }
+  },
+};
+
 /** The renderer for a kind. With the switch on `'mermaid'` a Mermaid fence
  * gets exactly the Mermaid entry above; otherwise the engine switch. */
 function rendererFor(kind: DiagramKind): DiagramRenderer {
   if (kind === 'graphviz') return graphvizRenderer;
+  if (kind === 'excalidraw') return excalidrawRenderer;
   return engineSwitch === undefined || diagramEngineMode() === 'mermaid' ? mermaidRenderer : engineSwitch;
 }
 

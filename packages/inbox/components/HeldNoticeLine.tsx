@@ -5,6 +5,9 @@ import type { InboxListGroupId } from '@plannotator/core/inbox-types';
 import { countLine, type NewsLine } from '../newsWords';
 import { isTextCut, Tip } from './Tip';
 
+/** The mark in front of a held line's words. */
+type NoticeIcon = 'inbox' | 'refresh';
+
 /** What the list hands the bar (app/useListView.ts): the held count and its one project, and what came here and elsewhere. */
 export interface ListNotice {
   count: number;
@@ -30,7 +33,7 @@ export function noticeLines(notice: ListNotice | null, held: boolean, canLeave: 
  * off whole when there is no room for it (inbox.css: it wraps onto a second line the box clips). While anything is
  * cut, the whole sentence is the tooltip. The button's accessible name is its words, uncut (a clipped part is still read).
  */
-function NewsButton({ line, onPress, elsewhere }: { line: NewsLine; onPress: () => void; elsewhere: boolean }) {
+function NewsButton({ line, onPress, elsewhere, icon }: { line: NewsLine; onPress: () => void; elsewhere: boolean; icon: NoticeIcon }) {
   return (
     <Tip content={line.full} when={(button) => lineCut(button)}>
       <button
@@ -39,7 +42,7 @@ function NewsButton({ line, onPress, elsewhere }: { line: NewsLine; onPress: () 
         onClick={onPress}
         {...(elsewhere ? { 'data-inbox-notice-elsewhere': '' } : { 'data-inbox-notice': '' })}
       >
-        <Icon name="inbox" size={15} />
+        <Icon name={icon} size={icon === 'refresh' ? 14 : 15} />
         <span className="ib-notice-text" data-drop={line.from ? '' : undefined}>
           <span className="ib-notice-n">{line.lead}</span>
           {/* Spaces for the line's text; the flex gap draws them. */}
@@ -70,15 +73,16 @@ function lineCut(button: Element): boolean {
  * The bar: the line for news in this list (Show), and in a project or filter view the line for news elsewhere
  * (Show all), here first. It sticks to the top of the list's scroll box (the owner, 2026-11-17: "always in reach,
  * never scrolling out of sight"; inbox.css `.ib-notice-stick`). At rest it is where it always was, above the rows;
- * the box around it is the list's own ground, so rows scroll under it unseen. Its look is unchanged.
+ * the box around it is the list's own ground, so rows scroll under it unseen. Its look is unchanged. `icon`: the mark in
+ * front of the words (Reviews draws the footer's refresh mark, its line quiet: inbox.css `.ib-prlist .ib-notice`).
  */
-export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void }) {
+export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inbox' }: { here: NewsLine | null; elsewhere: NewsLine | null; onShow: () => void; onShowAll?: () => void; icon?: NoticeIcon }) {
   const lines = (here ? 1 : 0) + (elsewhere && onShowAll ? 1 : 0);
   if (lines === 0) return null;
   return (
     <div className="ib-notice-stick" data-held-bar="" data-lines={lines}>
-      {here && <NewsButton line={here} onPress={onShow} elsewhere={false} />}
-      {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere />}
+      {here && <NewsButton line={here} onPress={onShow} elsewhere={false} icon={icon} />}
+      {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere icon={icon} />}
     </div>
   );
 }

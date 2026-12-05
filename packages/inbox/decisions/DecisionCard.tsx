@@ -11,7 +11,7 @@
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -21,6 +21,7 @@ import { inboxUrl, machineOf } from '../inboxUrl';
 import { Tip } from '../components/Tip';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { useRefRepo } from '../links';
+import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
@@ -111,6 +112,8 @@ export function DecisionCard(props: DecisionCardProps) {
   const { decision } = props;
   const q = decision.question;
   const refRepo = useRefRepo(decision.message.repo !== undefined ? decision.message.repo : (decision.thread.project.repo ?? null));
+  // A bare `@name` in the prompt and the context links by who asked, as in the thread (mentionLinks.ts).
+  const refUserLink = useMentionLink(decision.message.author, refRepo);
   const kind = readInboxQuestionKind(q.kind);
   const promptId = useId();
   const promptRef = useRef<HTMLHeadingElement>(null);
@@ -231,7 +234,9 @@ export function DecisionCard(props: DecisionCardProps) {
         ) : (
           <>
             <h2 id={promptId} ref={promptRef} tabIndex={-1} className="ib-dm-prompt" data-decision-prompt="">
-              <InlineMarkdown githubRepo={refRepo?.display} repoHost={refRepo?.host} text={q.prompt} />
+              <RefUserLinksContext.Provider value={refUserLink}>
+                <InlineMarkdown githubRepo={refRepo?.display} repoHost={refRepo?.host} text={q.prompt} />
+              </RefUserLinksContext.Provider>
             </h2>
             {q.stopped !== null && (
               <p className="ib-dm-stop" data-decision-stopped="">
@@ -251,7 +256,9 @@ export function DecisionCard(props: DecisionCardProps) {
               data-decision-context=""
               markdown={contextWithout(q.context ?? '')}
               messageId={decision.message.id}
+              sender={{ author: decision.message.author, inline_images: decision.pictures.inline, picturesOnly: true }}
               refRepo={refRepo}
+              refUserLink={refUserLink}
               onImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
             />
           </>

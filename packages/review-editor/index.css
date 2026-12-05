@@ -253,7 +253,7 @@ diffs-container {
 /* Entity row — grid-aligned, full-width, rounded hover target */
 .semantic-diff-row {
   display: grid;
-  grid-template-columns: 14px 9ch minmax(0, 1fr) max-content;
+  grid-template-columns: 14px 11ch minmax(0, 1fr) max-content;
   column-gap: 0.5rem;
   align-items: center;
   width: 100%;
@@ -286,14 +286,6 @@ diffs-container {
 .semantic-diff-retry:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: 2px;
-}
-
-.semantic-diff-row:has(> .semantic-diff-kind:empty) {
-  grid-template-columns: 14px minmax(0, 1fr) max-content;
-}
-
-.semantic-diff-kind:empty {
-  display: none;
 }
 
 @media (hover: hover) {
@@ -329,12 +321,18 @@ diffs-container {
 }
 
 .semantic-diff-kind,
-.semantic-diff-status {
+.semantic-diff-status,
+.semantic-diff-container {
   color: var(--muted-foreground);
 }
 
+/* The kind sits in its own column in the name's monospace, as in the old sem panel; 11ch fits "constructor". */
+.semantic-diff-kind,
 .semantic-diff-name {
   font-family: var(--diff-font-override, var(--font-mono));
+}
+
+.semantic-diff-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -518,7 +516,8 @@ diffs-container {
 .call-flow-view-switch button:focus-visible,
 .call-flow-info:focus-visible,
 .call-flow-languages-trigger:focus-visible,
-.call-flow-raw button:focus-visible {
+.call-flow-raw button:focus-visible,
+.call-tree-filter:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: 2px;
 }
@@ -849,12 +848,14 @@ diffs-container {
 }
 
 /* The called name leads; the receiver and the arguments recede, and the
-   arguments truncate first. */
+   arguments truncate first. `pre`, not `nowrap`: each part is a flex item,
+   and a collapsing item drops the space at its edge, so the `new ` receiver
+   of `new Error()` drew as `newError()`. */
 .call-flow-signature {
   display: flex;
   min-width: 0;
   align-items: baseline;
-  white-space: nowrap;
+  white-space: pre;
 }
 .call-flow-signature-receiver {
   flex: 0 1 auto;
