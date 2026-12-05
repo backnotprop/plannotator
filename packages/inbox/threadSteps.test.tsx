@@ -457,6 +457,47 @@ test.skipIf(!hasDom)('two sessions: each list under its agent\'s name; the butto
   expect(panel()!.getAttribute('aria-label')).toBe('Checklist');
 });
 
+// #4271: an ended session's old list beside a live one hid which list is current. It starts folded to its head
+// ("3/6 · as of"), its head opens it, and it stays open when the list closes and opens again. With only ended
+// lists there is nothing newer to see first: every list shows in full and none folds.
+test.skipIf(!hasDom)('an ended list beside a live one starts folded, its head opens it and it stays open; only ended lists all show', async () => {
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('working'), list('ended', B)] });
+  await render();
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+  const group = (session: string) => panel()!.querySelector<HTMLElement>(`[data-steps-group="${session}"]`)!;
+  const steps = (session: string) => group(session).querySelectorAll('[data-step-status]').length;
+  const fold = () => group('ses_b').querySelector<HTMLButtonElement>('button[data-steps-fold]')!;
+  expect(steps('ses_a')).toBe(7);
+  expect(group('ses_a').querySelector('[data-steps-fold]')).toBeNull();
+  expect(steps('ses_b')).toBe(0);
+  expect(fold().getAttribute('aria-expanded')).toBe('false');
+  expect(fold().querySelector('[data-steps-as-of]')).not.toBeNull();
+
+  await act(async () => fold().click());
+  expect(fold().getAttribute('aria-expanded')).toBe('true');
+  expect(steps('ses_b')).toBe(7);
+  await press(button()!);
+  await until(() => !panel(), 'the panel to close');
+  await openPanel();
+  expect(steps('ses_b')).toBe(7);
+  await act(async () => fold().click());
+  expect(steps('ses_b')).toBe(0);
+  expect(steps('ses_a')).toBe(7);
+
+  await press(button()!);
+  await until(() => !panel(), 'the panel to close');
+  act(() => root?.unmount());
+  host?.remove();
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('ended'), list('ended', B)] });
+  await render();
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+  expect(steps('ses_a')).toBe(7);
+  expect(steps('ses_b')).toBe(7);
+  expect(panel()!.querySelector('[data-steps-fold]')).toBeNull();
+});
+
 // Part 4: "the head reads Steps ◑ 3/6 plus a small Board icon that opens the thread's card".
 test.skipIf(!hasDom)('the head\'s Board icon: there only when a card links the thread; it closes the list and opens the card', async () => {
   await render();
