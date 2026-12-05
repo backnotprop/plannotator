@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, isInboxNote, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -415,10 +415,11 @@ import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@pl
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
-import { createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
+import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
-import { createCoordinatorRun } from "./inbox-coordinator-run";
+import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
 import { agentStopped } from "./inbox-coordinator-stop";
+import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -1642,6 +1643,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The windows' streams, told when which held threads' agents are stopped moved (`heldStoppedSoon`). */
   const heldStoppedListeners = new Set<() => void>();
   let heldStoppedSoon: () => void = () => {};
+  /** The coordinators' watch (inbox-coordinator-watch.ts), made below: told when a run line moved; the recap a coordinator's chat adds. */
+  let coordinatorWatch: CoordinatorWatch | null = null;
   // PRs the person hid from Reviews, the PR board and the Inbox list (inbox-pull-hidden.ts): nothing is done on the forge.
   const pullHidden = createInboxPullHidden(dataDir);
   // The person's Reviewed marks (inbox-pull-reviewed.ts): kept on this machine, as Hide is; nothing goes to the forge.
@@ -5230,13 +5233,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const forAgent = inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
+    // The person's own words in a coordinator's chat: the Inbox adds its threads' recap under them (inbox-coordinator-watch.ts).
+    const recap = !fromCoordinator && reply.author.kind === "person" && !isInboxNote(reply) ? (coordinatorWatch?.recap(reply.thread_id) ?? null) : null;
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
       id: reply.id,
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject,
-      body: fromCoordinator?.body ?? forAgent,
+      body: fromCoordinator?.body ?? (recap ? `${forAgent}\n\n${recap}` : forAgent),
       url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
@@ -6014,6 +6019,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       for (const listener of deliveryListeners) listener(false, true, false, true);
       shipLaunchMoved?.();
       heldStoppedSoon();
+      coordinatorWatch?.changed();
     },
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
@@ -6208,19 +6214,23 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     serverSession,
   });
-  // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
-  const coordinatorAgentRoute = createCoordinatorAgentRoute({
-    on: coordinatorOn,
-    coordinators,
-    threadOwner: (threadId) => store.threadOwner(threadId),
-    thread: (threadId) => store.windowThread(threadId),
-    threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
+  // What a coordinator's commands and the Inbox's watch read of the threads it holds.
+  const coordinatorReads = {
+    threadOwner: (threadId: string) => store.threadOwner(threadId),
+    thread: (threadId: string) => store.windowThread(threadId),
     list: () => {
       const model = listModel(null, "include", false, "include", false, true);
       return { rows: model.sections.flatMap((section) => section.threads), agents: model.agents.flatMap((group) => group.agents) };
     },
-    steps: (threadId) => store.threadSteps(threadId)[0] ?? null,
-    stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
+    steps: (threadId: string) => store.threadSteps(threadId)[0] ?? null,
+    stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
+  };
+  // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
+  const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    on: coordinatorOn,
+    coordinators,
+    ...coordinatorReads,
+    threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     readBody: (req) => readBody(req),
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
     run: createCoordinatorRun({
@@ -6238,6 +6248,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       now: () => Date.now(),
     }),
   });
+  // The Inbox watches a coordinator's threads and wakes it only when one changed (inbox-coordinator-watch.ts): no tokens.
+  coordinatorWatch = createCoordinatorWatch({
+    on: coordinatorOn,
+    coordinators,
+    threads: (c) => {
+      const list = coordinatorReads.list();
+      const live = c.managed.filter(isLiveEntry);
+      return live.map((entry) => coordinatorThreadIn(coordinatorReads, entry, list, live.map((m) => m.thread_id)));
+    },
+    run: (threadId) => launch.threadRun(threadId)?.run ?? null,
+    owner: (threadId) => store.threadOwner(threadId),
+    lastSaid: (c) => {
+      const session = store.threadOwner(c.thread_id)?.session;
+      return (store.windowThread(c.thread_id)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.created_at ?? null;
+    },
+    note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
+  });
+  const unsubscribeCoordinatorWatch = store.subscribe(() => coordinatorWatch?.changed());
   const shipRoutes = createInboxShipRoutes({
     ships,
     watch: shipWatch,
@@ -10091,6 +10119,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pullRisk.stop();
     pullRiskAuto?.stop();
     shipWatch.close();
+    unsubscribeCoordinatorWatch();
+    coordinatorWatch?.close();
     void mcp.close().catch(() => {});
     server.stop(true);
     // The tailnet mapping and the door listener, the Wi-Fi listener and its

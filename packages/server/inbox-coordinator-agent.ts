@@ -171,6 +171,25 @@ function coordinatorOfSession(deps: CoordinatorAgentDeps, session: string): Inbo
   return mine[0]!;
 }
 
+/**
+ * One held thread and what the Inbox keeps of it, as the commands read it (and the Inbox's watch,
+ * inbox-coordinator-watch.ts). `list`: one read for every thread of the call; `managed`: the threads it holds live.
+ */
+export function coordinatorThreadIn(
+  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "thread" | "steps" | "stopped">,
+  entry: InboxCoordinatorThread,
+  list: ReturnType<CoordinatorAgentDeps["list"]>,
+  managed: readonly string[],
+): CoordinatorThreadIn {
+  const row = list.rows.find((r) => r.thread_id === entry.thread_id) ?? null;
+  const owner = deps.threadOwner(entry.thread_id);
+  const agent = owner ? (list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null) : null;
+  // The thread its agent moved in last, among those this coordinator holds: where its turn or prompt is.
+  const at = (id: string) => Date.parse(list.rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
+  const agentHere = !!owner && !managed.some((id) => id !== entry.thread_id && deps.threadOwner(id)?.session === owner.session && at(id) > at(entry.thread_id));
+  return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true };
+}
+
 const liveEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null => c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m)) ?? null;
 
 export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
@@ -188,15 +207,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     hits.set(key, recent);
   };
 
-  const inOf = (entry: InboxCoordinatorThread, list: ReturnType<CoordinatorAgentDeps["list"]>, managed: readonly string[]): CoordinatorThreadIn => {
-    const row = list.rows.find((r) => r.thread_id === entry.thread_id) ?? null;
-    const owner = deps.threadOwner(entry.thread_id);
-    const agent = owner ? (list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null) : null;
-    // The thread its agent moved in last, among those this coordinator holds: where its turn or prompt is.
-    const at = (id: string) => Date.parse(list.rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
-    const agentHere = !!owner && !managed.some((id) => id !== entry.thread_id && deps.threadOwner(id)?.session === owner.session && at(id) > at(entry.thread_id));
-    return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true };
-  };
+  const inOf = (entry: InboxCoordinatorThread, list: ReturnType<CoordinatorAgentDeps["list"]>, managed: readonly string[]) => coordinatorThreadIn(deps, entry, list, managed);
 
   const answer = (ask: Ask, c: InboxCoordinator): Record<string, unknown> => {
     const t = now();

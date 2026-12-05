@@ -74,6 +74,10 @@ export interface InboxCoordinatorStore {
    * ended (`false`; nothing when none was begun).
    */
   setPass(id: string, running: { threads: number } | false, now?: Date): InboxCoordinator;
+
+  // The Inbox's own watch (inbox-coordinator-watch.ts).
+  /** What the watch told of each of these threads it holds live, written once for all of them. Nothing for an ended coordinator. */
+  setTold(id: string, told: readonly { thread_id: string; state: string; key: string }[], now?: Date): void;
 }
 
 /** The settings a coordinator runs with: its own, else the defaults. */
@@ -141,7 +145,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
   const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
-  const told = rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at) ? { state: rawTold.state, at: rawTold.at } : null;
+  const told = rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at) ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}) } : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
   return {
@@ -427,6 +431,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       else return copy(c);
       save();
       return copy(c);
+    },
+    setTold(id, told, now = new Date()) {
+      const c = find(id);
+      if (!c || c.ended_at) return;
+      let changed = false;
+      for (const one of told) {
+        const entry = c.managed.find((m) => m.thread_id === one.thread_id && isLiveEntry(m));
+        if (!entry) continue;
+        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200) };
+        changed = true;
+      }
+      if (changed) save();
     },
   };
 }

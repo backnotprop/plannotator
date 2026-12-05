@@ -4,7 +4,7 @@
  * something else or not at all (components/Thread.tsx's message loop):
  * - a launched session's permission prompt with no question left (its follow-up), and the reply that carried a
  *   prompt's answer (its card says it), while launching is on;
- * - a Tidy note and Ship's note (one quiet line);
+ * - a Tidy note and Ship's note (one quiet line); the coordinator watch's note to its agent (nothing);
  * - a routine's run (a divider, scheduled/RunDivider.tsx);
  * - in the Reviews view, what came before the first review (`hidden`).
  */
@@ -26,6 +26,6 @@ export function drawnMessages(messages: readonly InboxMessageWire[], options: { 
   return (message) => {
     if (options.hidden.has(message.id) || answers.has(message.id)) return false;
     if (isPermissionPrompt(message, options.launchOn)) return (message.questions?.length ?? 0) > 0;
-    return !message.tidy && !message.ship_note && !message.scheduled_run;
+    return !message.tidy && !message.ship_note && !message.scheduled_run && message.coordinator_note?.kind !== 'watch';
   };
 }

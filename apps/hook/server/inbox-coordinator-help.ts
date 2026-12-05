@@ -108,6 +108,13 @@ Run it before you write the summary, and before you answer "where are we?". Then
 
 Write for what they last saw. If they last saw "PR open", do not say "the follow-up is merged too"; say the fix is merged, and what is left. Clear each \`would_wonder\` line you can by making it untrue: tell them, fix the line, or flag the question.
 
+## When you are woken
+
+- The person writes in your chat. Under their words the Inbox adds a recap: your threads now, counted by state, and one line for each thread that moved since your last message here.
+- The Inbox watches your threads and sends you one notice when any of them now waits on the person, failed, finished, or has not moved for 3 hours. One notice can name several threads; each change is told once.
+
+On a notice, look over the threads it names, as below. Speak in your chat only if the person needs to see something.
+
 ## Looking over your threads
 
 Look over every thread you coordinate before you answer "where are we?" or anything like it, and whenever you are woken to check on them. Mark the look, so the person sees when you last looked:

@@ -13,8 +13,12 @@ export interface InboxCoordinatorThread {
   added_at: string;
   done_at?: string | null;
   released_at?: string | null;
-  /** The last state told for this thread, and when. */
-  told?: { state: string; at: string } | null;
+  /**
+   * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state
+   * (`CoordinatorWatchState`) and what made it that state (`key`: the oldest open question's time, the newest agent
+   * message, the failure), so the same state is told once and a new one is told again.
+   */
+  told?: { state: string; at: string; key?: string } | null;
   /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
   status_line?: { text: string; at: string } | null;
   /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
