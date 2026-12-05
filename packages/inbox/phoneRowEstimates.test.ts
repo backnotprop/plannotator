@@ -93,14 +93,25 @@ const px = (value: string) => {
 };
 
 /** The estimate's custom properties for a look: the base rule's, then each rule for a class of the look, in order. */
-function estimateVars(look: string[], row: { lead?: 'empty'; line3?: 'preview' | 'marks' } = {}): Map<string, string> {
+function estimateVars(look: string[], row: { lead?: 'empty'; line3?: 'preview' | 'marks'; unread?: boolean; tag?: boolean; lend?: 'count' | 'badge' } = {}): Map<string, string> {
   const vars = new Map<string, string>();
   for (const rule of rules) {
     if (!rule.selector.includes(ROW) || ![...rule.decls.keys()].some((k) => k.startsWith('--ib-me-'))) continue;
     for (const selector of splitTop(rule.selector)) {
       const at = selector.indexOf(ROW);
       const before = selector.slice(0, at).trim();
-      const after = selector.slice(at + ROW.length);
+      let after = selector.slice(at + ROW.length);
+      // An unread row (not a Sent one): its own rule.
+      const UNREAD = '.ib-u:not(.ib-sent)';
+      if (after.startsWith(UNREAD)) {
+        if (!row.unread) continue;
+        after = after.slice(UNREAD.length);
+      }
+      // A tag's name (or a routine's tile) on line 1.
+      if (after.includes(':not(:has(> .ib-m1 :is(.ib-rtag') && row.tag) continue;
+      // Name first with Preview off: the row's end beside the agents and the project, a count or a badge there.
+      if (after.includes('> .ib-lend > .ib-c') && !row.lend) continue;
+      if (after.includes('> .ib-lend > .ib-badge') && row.lend !== 'badge') continue;
       // Classes on the list column before the row (`.ib-lk-roomy`, `:not(.ib-lk-compact)`).
       const wanted = [...before.replace(/:not\(([^)]*)\)/g, '').matchAll(/\.([\w-]+)/g)].map((m) => m[1]!);
       const refused = [...before.matchAll(/:not\(([^)]*)\)/g)].flatMap((m) => [...m[1]!.matchAll(/\.([\w-]+)/g)].map((x) => x[1]!));
@@ -145,7 +156,18 @@ describe("a phone row's estimate is the height its own rules draw", () => {
   const roomyGap = px(declared('.ib-lk-roomy .ib-mrow', 'gap'));
   const line1 = px(declared('.ib-m1 .ib-t', 'line-height'));
   const nameLh = Number(declared('.ib-m2', 'line-height'));
-  const name = px(/var\(--ib-fs-14, ([\d.]+px)\)/.exec(declared('.ib-m2', 'font-size'))![1]!) * nameLh;
+  const size = (selector: string) => px(/var\(--ib-fs-1\d, ([\d.]+px)\)/.exec(declared(selector, 'font-size'))![1]!);
+  const name = size('.ib-m2') * nameLh;
+  // Unread, the name is bigger; "Smaller thread names" puts it back.
+  const unreadName = size('.ib-mrow.ib-u:not(.ib-sent) .ib-m2') * nameLh;
+  const smallUnreadName = size('.ib-lk-small .ib-mrow.ib-u:not(.ib-sent) .ib-m2') * nameLh;
+  // Highlight thread subject: the name in a pill, its padding and its rule above and below.
+  const pillPad = px(declared(':where(.ib-lk-pill) .ib-rowkey', 'padding').split(/\s+/)[0]!);
+  const pillRule = px(declared('.ib-key', 'border').split(/\s+/)[0]!);
+  const pill = 2 * (pillPad + pillRule);
+  // A count's text beside the agents and the project: its size at the list's line height; a badge's own height.
+  const countLine = px(/var\(--ib-fs-12-5, ([\d.]+px)\)/.exec(declared('.ib-nrow .ib-l3 .ib-c, .ib-lend .ib-c, .ib-nrow .ib-l1 .ib-t', 'font-size'))![1]!) * Number(declared('.pn-inbox, .ib-lightscope', 'line-height'));
+  const badge = px(declared('.ib-badge', 'height'));
   const line3 = Math.max(px(declared('.ib-m3', 'min-height')), name);
   const time = px(declared('.ib-m4', 'margin-top')) + px(declared('.ib-m4', 'min-height'));
   const round = (n: number) => Math.round(n * 100) / 100;
@@ -178,13 +200,38 @@ describe("a phone row's estimate is the height its own rules draw", () => {
     expect(estimate(['ib-lk-tbelow'], { line3: 'preview' })).toBe(round(line1 + gap + name + gap + line3 + gap + time));
     expect(estimate(['ib-lk-tbelow', 'ib-lk-compact'])).toBe(round(Math.max(line1, name) + gap + time));
     expect(estimate(['ib-lk-tbelow', 'ib-lk-roomy'])).toBe(round(line1 + roomyGap + name + roomyGap + time));
-    // Agent icons and Project both off: line 1 draws nothing (0 px, its gap stays).
+    // Agent icons and Project both off: line 1 draws nothing (0 px, its gap stays), unless a tag's name is on it.
     expect(estimate(['ib-lk-tbelow', 'ib-lk-noagents', 'ib-noproj'])).toBe(round(gap + name + gap + time));
+    expect(estimate(['ib-lk-tbelow', 'ib-lk-noagents', 'ib-noproj'], { tag: true })).toBe(round(line1 + gap + name + gap + time));
+    expect(estimate(['ib-lk-tbelow', 'ib-lk-noagents', 'ib-noproj'], { tag: true, line3: 'preview' })).toBe(round(line1 + gap + name + gap + line3 + gap + time));
   });
 
   test('name first: the same lines; with nothing for line 2, one line', () => {
     expect(estimate(['ib-lk-tfirst'])).toBe(round(line1 + gap + name));
     expect(estimate(['ib-lk-tfirst', 'ib-lk-noagents', 'ib-noproj'], { lead: 'empty' })).toBe(round(Math.max(line1, name)));
+  });
+
+  test("name first with Preview off: the agents' line as tall as a count or a badge at its end", () => {
+    expect(estimate(['ib-lk-tfirst'], { lend: 'count' })).toBe(round(Math.max(line1, countLine) + gap + name));
+    expect(estimate(['ib-lk-tfirst'], { lend: 'badge' })).toBe(round(Math.max(line1, badge) + gap + name));
+    expect(estimate(['ib-lk-tfirst', 'ib-lk-roomy'], { lend: 'count' })).toBe(round(Math.max(line1, countLine) + roomyGap + name));
+  });
+
+  test('Highlight thread subject: the name in its pill, each density', () => {
+    expect(estimate(['ib-lk-pill'])).toBe(round(line1 + gap + name + pill));
+    expect(estimate(['ib-lk-pill'], { line3: 'preview' })).toBe(round(line1 + gap + name + pill + gap + line3));
+    expect(estimate(['ib-lk-pill', 'ib-lk-compact'])).toBe(round(Math.max(line1, name + pill)));
+    expect(estimate(['ib-lk-pill', 'ib-lk-roomy'])).toBe(round(line1 + roomyGap + name + pill));
+  });
+
+  test('an unread row: its bigger name, back at the read size with Smaller thread names', () => {
+    expect(unreadName).toBeGreaterThan(name);
+    expect(estimate([], { unread: true })).toBe(round(line1 + gap + unreadName));
+    expect(estimate(['ib-lk-small'], { unread: true })).toBe(round(line1 + gap + smallUnreadName));
+    expect(estimate(['ib-lk-compact'], { unread: true })).toBe(round(Math.max(line1, unreadName)));
+    expect(estimate(['ib-lk-pill'], { unread: true })).toBe(round(line1 + gap + unreadName + pill));
+    // The preview under it keeps the read size.
+    expect(estimate([], { unread: true, line3: 'preview' })).toBe(round(line1 + gap + unreadName + gap + line3));
   });
 });
 
@@ -192,9 +239,7 @@ describe('every Rows look that changes a phone row has an estimate', () => {
   /** Look classes that change a phone row's box but not its height, each with why. */
   const NO_HEIGHT: Record<string, string> = {
     'ib-lk-tfirst': "the name and line 1 swap places: the same two lines (with nothing for line 2, its own estimate on `data-lead-empty`)",
-    'ib-lk-pill': 'the name in its pill keeps its line height; the pill hugs it',
     'ib-lk-dot': "the unread dot is the row's ::after, out of the flow",
-    'ib-lk-small': "unread names at the read size, which is the estimate's",
     'ib-lk-bold': 'a weight, not a size',
     'ib-lk-div': 'a background image at the row top',
     'ib-lk-stm': 'one 16 px mark in a 22 px line',

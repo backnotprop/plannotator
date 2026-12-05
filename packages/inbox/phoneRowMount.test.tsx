@@ -589,6 +589,51 @@ test.skipIf(!hasDom)('the list getting shorter under such a drag (rows in view t
   expect(scrolledTo).toBe(N * ROW - shorter - VIEW);
 }, LONG);
 
+test.skipIf(!hasDom)('rows at the end that take their real height a frame after the last row is drawn (taller than their estimate) still leave the view at the last row', async () => {
+  // Frames as a browser runs them: every callback asked for before a frame runs in it, one asked for during a frame
+  // in the next, and a task queued in a frame runs before the next one.
+  const [raf, caf] = [window.requestAnimationFrame, window.cancelAnimationFrame];
+  let queued = new Map<number, FrameRequestCallback>();
+  let next = 1;
+  let tick: ReturnType<typeof setTimeout> | 0 = 0;
+  window.requestAnimationFrame = (cb) => {
+    queued.set(next, cb);
+    tick ||= setTimeout(() => {
+      tick = 0;
+      const now = queued;
+      queued = new Map();
+      now.forEach((f) => f(performance.now()));
+    }, 16);
+    return next++;
+  };
+  window.cancelAnimationFrame = (id) => void queued.delete(id);
+  try {
+    draw({ phone: true });
+    scrollTo(0);
+    await settle();
+    // The rows the last step brings into view take their real height two frames later (a browser finds them in view
+    // in the first and lays them out in the next): a name on two lines, 35 px taller in all. No scroll event comes
+    // (the list grew below the view).
+    const last = new MutationObserver(() => {
+      if (drawnIds().length < N) return;
+      last.disconnect();
+      requestAnimationFrame(() => requestAnimationFrame(() => void (shorter = -35)));
+    });
+    last.observe(list(), { childList: true, subtree: true });
+    scrollTo(drawnIds().length * ROW - VIEW);
+    await settle();
+    for (let i = 0; i < 4; i++) await frame();
+    last.disconnect();
+    expect(drawnIds().length).toBe(N);
+    expect(shorter).toBe(-35);
+    expect(scrolledTo).toBe(N * ROW + 35 - VIEW);
+  } finally {
+    window.requestAnimationFrame = raf;
+    window.cancelAnimationFrame = caf;
+    if (tick) clearTimeout(tick);
+  }
+}, LONG);
+
 test.skipIf(!hasDom)('a scroll up after such a drag whose event comes after the next step is not pulled back to the end', async () => {
   draw({ phone: true });
   scrollTo(0);

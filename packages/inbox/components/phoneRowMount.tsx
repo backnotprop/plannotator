@@ -54,6 +54,8 @@ const START_MS_PER_ROW = 0.3;
 const MAX_REACH = 1500;
 /** Steps closer together than this are in one frame. */
 const FRAME_MS = 12;
+/** Steps (a frame apart) the end must stand still before a drag to the bottom stops keeping the view there. */
+const SETTLE = 1;
 
 /** What a run draws: its first `n` rows, the last of them `last` when the run was `len` long. */
 type Mark = { readonly n: number; readonly last: string | null; readonly len: number };
@@ -152,7 +154,9 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
    * step a frame, the view kept at its growing end, to the last row. Any scroll up, touch or wheel ends it at once.
    */
   let pinned = false;
-  const undrawn = () => [...runs.values()].some((run) => run.n < run.ids.length);
+  /** Steps the end stood still while pinned (see `SETTLE`). */
+  let still = 0;
+  const undrawn =() => [...runs.values()].some((run) => run.n < run.ids.length);
   /**
    * The view went up from where it was left and is no longer at the end: the person scrolled up (the indicator, a key).
    * Not a drop that leaves it at the very end: rows that came into view took their real height, shorter than their
@@ -234,12 +238,18 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     if (pinned && now.paused) pinned = false;
     if (pinned) {
       // Kept at the end while steps draw, then until the end stays put (rows coming into view take their own height).
-      // A step at the end that draws nothing (every row drawn, or a run that cannot grow) ends it: nothing is scheduled,
-      // so a later step for something else must not pull the view to the end.
+      // The end must stand still for `SETTLE` steps, a frame apart: a row brought into view at the end takes its real
+      // height a frame after (its estimate until then, inbox.css), so one step's look is not enough. Then a step at the
+      // end that draws nothing (every row drawn, or a run that cannot grow) ends it: nothing is scheduled, so a later
+      // step for something else must not pull the view to the end.
       const end = root.scrollHeight - root.clientHeight;
       if (rows > 0 || root.scrollTop < end - 1) {
+        still = 0;
         root.scrollTop = end;
         lastTop = root.scrollTop; // The list's own scroll.
+        schedule();
+      } else if (still < SETTLE) {
+        still += 1;
         schedule();
       } else pinned = false;
     }
@@ -315,7 +325,10 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
         const atEnd = root.scrollTop >= root.scrollHeight - 2 * root.clientHeight;
         if (moved > URGENT * root.clientHeight && atEnd) {
           jump = Math.max(jump, moved);
-          if (root.scrollTop >= root.scrollHeight - root.clientHeight - 1 && undrawn()) pinned = true;
+          if (root.scrollTop >= root.scrollHeight - root.clientHeight - 1 && undrawn()) {
+            pinned = true;
+            still = 0;
+          }
         }
         lastTop = root.scrollTop;
       }
