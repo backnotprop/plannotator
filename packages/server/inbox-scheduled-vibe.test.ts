@@ -153,7 +153,7 @@ describe("Mistral Vibe routines", () => {
     }
     expect(caught).toBeInstanceOf(InboxError);
     expect((caught as InboxError).code).toBe("validation_error");
-    expect((caught as InboxError).message).toBe("agent: claude-code, codex, opencode, pi or mistral-vibe.");
+    expect((caught as InboxError).message).toBe("agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.");
   });
 
   test("Run 1 starts vibe-acp with VIBE_ACTIVE_MODEL, handles approval, replies, then Run 2 stops Run 1 and takes over the thread", async () => {
