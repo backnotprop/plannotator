@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   askSessionAnnouncementEligible,
   askSessionAnnouncementPendingThisLoad,
@@ -10,9 +10,6 @@ import {
 import { markTerminalToolsAnnouncementSeen } from './terminalToolsAnnouncement';
 import { resetStorageBackend, setStorageBackend, type StorageBackend } from './storage';
 import { configStore } from '../config/configStore';
-
-// A mark also tells the server (firstRunSeen.ts): its writes go nowhere here, and each case forgets them.
-configStore.setServerSync(() => {});
 
 const memory = new Map<string, string>();
 const memoryBackend: StorageBackend = {
@@ -34,8 +31,17 @@ function showable(overrides: Partial<AskSessionAnnouncementGateState> = {}) {
   });
 }
 
-afterEach(() => {
-  configStore.seed('firstRunSeen', {});
+// A mark also tells the server (firstRunSeen.ts): in each case its writes go nowhere, and the case starts and ends
+// with the server keeping nothing; the store's queued write flushes (300 ms) before its transport is restored.
+beforeEach(() => {
+  configStore.setServerSync(() => {});
+  configStore.set('firstRunSeen', {});
+});
+
+afterEach(async () => {
+  configStore.set('firstRunSeen', {});
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  configStore.resetServerSync();
   memory.clear();
   resetStorageBackend();
 });

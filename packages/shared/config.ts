@@ -32,7 +32,7 @@ import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './a
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
-import { parseAnnotateView, parseFirstRunSeen, type AnnotateView, type FirstRunSeen } from '@plannotator/core/config-types';
+import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, type AnnotateView, type FirstRunSeen } from '@plannotator/core/config-types';
 export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
 
 /** Single conventional comment label entry stored in config.json */
@@ -1376,7 +1376,7 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |
  * | inboxCloudflareAccess                   | state.json wins (one machine's tunnel/app/zone)                         |
- * | firstRunSeen                            | per dialog: seen in either file stays seen (state.json's version first) |
+ * | firstRunSeen                            | per dialog: the higher counted version, else state.json's               |
  */
 function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState: unknown): unknown {
   const a = plainRecord(fromConfig);
@@ -1395,6 +1395,7 @@ function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState
   if (key === "inboxCloudflareAccess") {
     return Object.keys(b).length > 0 ? b : a;
   }
+  if (key === "firstRunSeen") return mergeFirstRunSeen(parseFirstRunSeen(a) ?? {}, parseFirstRunSeen(b) ?? {});
   const merged = mergeStamps(a, b) as Record<string, unknown>;
   if (key === "inboxTour") merged.notify_again = b.notify_again;
   if (key === "inboxAgentNotes") merged.auto = b.auto;
@@ -1900,11 +1901,18 @@ export function saveConfigIf(decide: (current: PlannotatorConfig) => Partial<Pla
 export function saveFirstRunSeen(value: unknown): boolean {
   const incoming = parseFirstRunSeen(value);
   if (!incoming) return true;
-  return saveConfigIf((current) => {
-    const kept = parseFirstRunSeen(current.firstRunSeen) ?? {};
-    if (Object.entries(incoming).every(([key, seen]) => kept[key] === seen)) return null;
-    return { firstRunSeen: { ...kept, ...incoming } };
-  }) !== "failed";
+  try {
+    return saveConfigIf((current) => {
+      const kept = parseFirstRunSeen(current.firstRunSeen) ?? {};
+      // Per dialog the higher version seen stays (mergeFirstRunSeen): an older install never undoes a newer one's.
+      const next = mergeFirstRunSeen(kept, incoming);
+      if (Object.entries(next).every(([key, seen]) => kept[key] === seen)) return null;
+      return { firstRunSeen: next };
+    }) !== "failed";
+  } catch (e) {
+    process.stderr.write(`[plannotator] Warning: could not save the dialogs seen: ${e}\n`);
+    return false;
+  }
 }
 
 function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: PlannotatorConfig) => Partial<PlannotatorConfig> | null)): "saved" | "declined" | "failed" {

@@ -3,17 +3,20 @@
  *  - POST /api/config `firstRunSeen` adds to the dialogs kept, never dropping another browser's;
  *  - it is machine state: state.json, never config.json;
  *  - malformed entries are not kept, and a malformed value is not a failed save;
- *  - the serverConfig of /api/plan sends it back.
+ *  - the serverConfig of /api/plan sends it back;
+ *  - a state.json that cannot be written never fails the request: settings sent beside it still save;
+ *  - per dialog the higher version seen stays.
  * The Bun mirror is packages/server/first-run-seen-config.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAnnotateServer, startPlanReviewServer } from "./server.ts";
+import { startAnnotateServer, startPlanReviewServer, startReviewServer } from "./server.ts";
 import { loadConfig } from "./generated/config.ts";
 
 const MINIMAL_HTML = "<html><body>Plannotator</body></html>";
+const PATCH = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n";
 const KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_AI"] as const;
 const saved: Record<string, string | undefined> = {};
 let dataDir: string;
@@ -76,6 +79,33 @@ describe("firstRunSeen on the Pi servers", () => {
         expect((await post(server.url, { firstRunSeen: "yes" })).status).toBe(200);
         expect((await post(server.url, { firstRunSeen: { "../../etc": "1", "plannotator-x": 1, "plannotator-announce-inbox-seen": "1" } })).status).toBe(200);
         expect(loadConfig().firstRunSeen).toEqual({ "plannotator-announce-inbox-seen": "1" });
+      } finally {
+        server.stop();
+      }
+    });
+  }
+
+  // Every route that takes `firstRunSeen`, code review's too.
+  const routes = { ...servers, review: () => startReviewServer({ rawPatch: PATCH, gitRef: "HEAD", htmlContent: MINIMAL_HTML }) };
+  for (const [name, start] of Object.entries(routes)) {
+    test(`${name}: a state.json that cannot be written never loses the settings sent with the dialogs seen`, async () => {
+      mkdirSync(join(dataDir, "state.json"));
+      const server = await start();
+      try {
+        const res = await post(server.url, { conventionalComments: true, firstRunSeen: { "plannotator-announce-inbox-seen": "1" } });
+        expect(res.status).toBe(200);
+        expect(fileJson("config.json").conventionalComments).toBe(true);
+      } finally {
+        server.stop();
+      }
+    });
+
+    test(`${name}: an older install's dialog version never replaces a newer one kept`, async () => {
+      const server = await start();
+      try {
+        await post(server.url, { firstRunSeen: { "plannotator-announce-inbox-seen": "2" } });
+        await post(server.url, { firstRunSeen: { "plannotator-announce-inbox-seen": "1" } });
+        expect(fileJson("state.json").firstRunSeen).toEqual({ "plannotator-announce-inbox-seen": "2" });
       } finally {
         server.stop();
       }

@@ -56,6 +56,28 @@ export function parseFirstRunSeen(value: unknown): FirstRunSeen | undefined {
   return count > 0 ? out : undefined;
 }
 
+/** A dialog version that counts up (`"1"`, `"2"`): two of them compare as numbers. Any other version only as equal. */
+const COUNTED_VERSION = /^\d{1,9}$/;
+
+/** Whether the version kept as seen covers this one: the same, or a higher counted version (a newer dialog was seen). */
+export function firstRunSeenCovers(seen: string | undefined, version: string): boolean {
+  if (seen === undefined) return false;
+  if (seen === version) return true;
+  return COUNTED_VERSION.test(seen) && COUNTED_VERSION.test(version) && Number(seen) >= Number(version);
+}
+
+/**
+ * Two records of dialogs seen, per dialog: the entry that marks the higher version seen, so two installs at different
+ * dialog versions sharing one machine's state never undo each other. Two versions that do not count up: `next`'s.
+ */
+export function mergeFirstRunSeen(kept: FirstRunSeen, next: FirstRunSeen): FirstRunSeen {
+  const out: FirstRunSeen = { ...kept };
+  for (const [key, seen] of Object.entries(next)) {
+    if (!firstRunSeenCovers(out[key], seen)) out[key] = seen;
+  }
+  return out;
+}
+
 export interface DiffOptions {
   diffStyle?: 'split' | 'unified';
   overflow?: 'scroll' | 'wrap';

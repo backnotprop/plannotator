@@ -10,6 +10,7 @@
  * record is the cookie, is kept by the server too.
  */
 
+import { firstRunSeenCovers } from '@plannotator/core/config-types';
 import { configStore } from '../config/configStore';
 import { storage } from './storage';
 
@@ -21,11 +22,12 @@ export function firstRunGate(key: string, version: string): { seen: () => boolea
   KNOWN.set(key, version);
   return {
     // A read writes nothing (`peek` seeds no defaults): before the store is resolved the server has said nothing.
-    seen: () => storage.getItem(key) === version || configStore.peek('firstRunSeen')?.[key] === version,
+    // The server may keep a higher version, seen by a newer install on this machine: that covers this one.
+    seen: () => storage.getItem(key) === version || firstRunSeenCovers(configStore.peek('firstRunSeen')?.[key], version),
     mark: () => {
       storage.setItem(key, version);
       const kept = configStore.get('firstRunSeen');
-      if (kept[key] !== version) configStore.set('firstRunSeen', { ...kept, [key]: version });
+      if (!firstRunSeenCovers(kept[key], version)) configStore.set('firstRunSeen', { ...kept, [key]: version });
     },
   };
 }
@@ -38,7 +40,7 @@ export function shareFirstRunSeen(): void {
   const kept = configStore.get('firstRunSeen');
   const missing: Record<string, string> = {};
   for (const [key, version] of KNOWN) {
-    if (storage.getItem(key) === version && kept[key] !== version) missing[key] = version;
+    if (storage.getItem(key) === version && !firstRunSeenCovers(kept[key], version)) missing[key] = version;
   }
   if (Object.keys(missing).length > 0) configStore.set('firstRunSeen', { ...kept, ...missing });
 }

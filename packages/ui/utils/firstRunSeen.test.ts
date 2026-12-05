@@ -5,7 +5,8 @@
  * Guards: (1) a browser with no cookie does not show a dialog the server says was seen; (2) someone who dismissed a
  * dialog before this change (cookie only) still does not see it, and the server learns it (one write); (3) a dialog
  * seen nowhere still shows (never lost); (4) dismissing writes the cookie and the server; (5) the gate that waits for
- * the terminal-tools announcement goes on once the server says that one was seen.
+ * the terminal-tools announcement goes on once the server says that one was seen; (6) a higher version the server
+ * keeps covers a lower one, and two records merge per dialog to the higher version.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { configStore } from '../config/configStore';
@@ -14,6 +15,7 @@ import { markInboxAnnouncementSeen, needsInboxAnnouncement } from './inboxAnnoun
 import { needsTerminalToolsAnnouncement } from './terminalToolsAnnouncement';
 import { askSessionAnnouncementPendingThisLoad } from './askSessionAnnouncement';
 import { shareFirstRunSeen } from './firstRunSeen';
+import { firstRunSeenCovers, mergeFirstRunSeen } from '@plannotator/core/config-types';
 
 const INBOX = 'plannotator-announce-inbox-seen';
 const TERMINAL = 'plannotator-announce-tui-herdr-seen';
@@ -41,7 +43,11 @@ beforeEach(async () => {
   configStore.setServerSync((payload) => { synced.push(payload); });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // End as the case started, the server keeping nothing, so no later file sees a dialog "seen" here.
+  configStore.setServerSync(() => {});
+  configStore.set('firstRunSeen', {});
+  await waitForServerSync();
   configStore.resetServerSync();
   resetStorageBackend();
 });
@@ -71,6 +77,23 @@ describe('first-run dialogs seen', () => {
     installBackend({ [INBOX]: '0' });
     configStore.init({ firstRunSeen: { [INBOX]: '0' } });
     expect(needsInboxAnnouncement()).toBe(true);
+  });
+
+  test('a higher version the server keeps (a newer install on this machine) covers this one, and is never sent lower', async () => {
+    installBackend();
+    configStore.init({ firstRunSeen: { [INBOX]: '2' } });
+    expect(needsInboxAnnouncement()).toBe(false);
+    markInboxAnnouncementSeen();
+    await waitForServerSync();
+    expect(synced).toEqual([]);
+  });
+
+  test('two records merge per dialog to the higher counted version; versions that do not count up only as equal', () => {
+    expect(mergeFirstRunSeen({ a: '2', b: '1', c: 'true' }, { a: '1', b: '3', c: 'beta', d: '1' })).toEqual({ a: '2', b: '3', c: 'beta', d: '1' });
+    expect(firstRunSeenCovers('10', '9')).toBe(true);
+    expect(firstRunSeenCovers('1', '2')).toBe(false);
+    expect(firstRunSeenCovers('true', 'false')).toBe(false);
+    expect(firstRunSeenCovers(undefined, '1')).toBe(false);
   });
 
   test('dismissing writes the cookie and the server', async () => {
