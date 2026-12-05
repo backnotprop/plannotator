@@ -18,7 +18,7 @@
  * Pictures land in PLANNOTATOR_WINDOW_CONTROLS_SHOTS (default
  * .local/proof/window-controls). Build the binary first (see inbox.spec.ts).
  */
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeInboxScratch } from './inbox-scratch';
@@ -201,7 +201,9 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  expect((await boxOf(page, '.ib-dh')).top).toBe(36);
+  // Drafts has the Inbox list's head: at the card's top, 60 px, as `.ib-lhead` below.
+  expect((await boxOf(page, '.ib-dh')).top).toBe(4);
+  expect((await boxOf(page, '.ib-dh')).height).toBe(60);
   await openRoute(page, world, '#whats-new=');
   expect((await boxOf(page, '.ib-wn-bar')).height).toBe(52);
   await openRoute(page, world, '');
@@ -209,10 +211,12 @@ test('unset: nothing moves and nothing drags', async () => {
   expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
   await nothingDrags(page);
 
-  expect(await contentInset(page, '.ib-lhead')).toBe(22);
+  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
+  expect(await contentInset(page, '.ib-lhead')).toBe(13);
 
   await openRoute(page, world, '', 'collapsed');
-  expect(await contentInset(page, '.ib-lhead')).toBe(22);
+  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
+  expect(await contentInset(page, '.ib-lhead')).toBe(13);
   expect(await top(page, '.ib-peek-strip')).toBe(0);
   await nothingDrags(page);
 
@@ -328,7 +332,6 @@ test('the other pages: the header at the left edge clears the width, its control
     { hash: '#board', head: '.ib-bhead' },
     { hash: '#drafts', head: '.ib-dh' },
     { hash: '#reviews', head: '.ib-lhead' },
-    { hash: '#shapes', head: '.ib-bhead' },
     { hash: '#whats-new=', head: '.ib-wn-bar' },
   ];
   for (const { hash, head } of pages) {
@@ -350,7 +353,6 @@ test('full-window layers clear the height, their controls click and their band d
     { name: 'pr-page', open: () => openRoute(page, world, '#reviews&stack=none&layer=none', 'collapsed'), first: '.ib-prreview .ib-vhead' },
     { name: 'guided-review', open: () => openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`), first: '.ib-viewer .ib-vhead' },
     { name: 'code-review', open: () => openRoute(page, world, `#thread=${world.review.thread}&guide=${world.review.message}`, 'collapsed'), first: '.ib-review .ib-vhead' },
-    { name: 'shape-board', open: () => openRoute(page, world, `#thread=${world.picture}&shape=${world.board}`, 'collapsed'), first: '.ib-shape-layer .shp-head' },
   ];
   for (const layer of layers) {
     await test.step(layer.name, async () => {
@@ -375,7 +377,7 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
   for (const sidebar of ['collapsed', 'open'] as const) {
     await openRoute(page, world, `#thread=${world.thread}`, sidebar);
     await setControls(page);
-    expect(await centerY(page), sidebar).toBe('31px');
+    expect(await centerY(page), sidebar).toBe('27px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
     expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);

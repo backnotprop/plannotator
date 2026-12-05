@@ -6,7 +6,9 @@
  */
 
 import { childEnv } from "@plannotator/shared/child-env";
+import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { refRunnerKill } from "@plannotator/shared/ref-cards";
+import { loadConfig, resolveForgejoToken } from "@plannotator/shared/config";
 import type {
   PRRef,
   PRMetadata,
@@ -56,9 +58,11 @@ const bunCommandRuntime: PRRuntime = {
     const signal = options?.signal;
     // With a signal, its own process group (POSIX), so an abort also ends what the command started.
     const group = !!signal && process.platform !== "win32";
-    const proc = Bun.spawn([cmd, ...args], {
-      // The live env, plus (never replacing it) another gh account's token (#2157).
-      env: childEnv(options?.env),
+    // The live env, plus (never replacing it) another gh account's token (#2157). gh / glab by absolute path, also
+    // from a folder this process's PATH lacks (packages/shared/cli-lookup.ts).
+    const { command, env: forgeEnv } = forgeCliSpawn(cmd, childEnv(options?.env));
+    const proc = Bun.spawn([command, ...args], {
+      env: forgeEnv,
       stdout: "pipe",
       stderr: "pipe",
       detached: group,
@@ -82,8 +86,9 @@ const bunCommandRuntime: PRRuntime = {
   },
 
   async runCommandWithInput(cmd, args, input, options) {
-    const proc = Bun.spawn([cmd, ...args], {
-      env: childEnv(options?.env),
+    const { command, env: forgeEnv } = forgeCliSpawn(cmd, childEnv(options?.env));
+    const proc = Bun.spawn([command, ...args], {
+      env: forgeEnv,
       stdout: "pipe",
       stderr: "pipe",
       stdin: "pipe",
@@ -115,6 +120,8 @@ const runtime: PRRuntime = {
     if (!active.runCommandWithInput) return Promise.reject(new Error(`${cmd}: this runtime takes no input`));
     return active.runCommandWithInput(cmd, args, input, options);
   },
+  // The Forgejo token configured for exactly this origin; artifact fetches send it to that origin only.
+  forgejoToken: (origin) => resolveForgejoToken(loadConfig(), origin),
 };
 
 /**
@@ -198,7 +205,7 @@ export function markPRFilesViewed(
   prNodeId: string,
   filePaths: string[],
   viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
   return markPRFilesViewedCore(runtime, ref, prNodeId, filePaths, viewed);
 }
 

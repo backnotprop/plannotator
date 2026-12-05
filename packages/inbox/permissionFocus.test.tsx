@@ -6,7 +6,6 @@
  *   visit): a person who just opened the thread and presses Enter must never allow a prompt.
  * - An answer still goes out where `crypto.randomUUID` does not exist (plain http to an address
  *   other than localhost): its reply's key comes from `newUuid`.
- * - Its header's Stop is on every page, a tailnet guest's included (owner ruling 2026-11-11).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -15,6 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxPermissionQuestion, inboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { InboxMessageWire, InboxProject, InboxQuestion, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -140,22 +140,22 @@ async function settle(turns = 4) {
   }
 }
 
-function pane(thread: InboxThread, openedWith: ReadonlySet<string> | null, guest = false) {
+function pane(thread: InboxThread, openedWith: ReadonlySet<string> | null, run: InboxRun = RUN) {
   return (
     <div className="pn-inbox">
-      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={RUN} openedWith={openedWith} guest={guest} />
+      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={run} openedWith={openedWith} />
     </div>
   );
 }
 
-async function render(thread: InboxThread, openedWith: ReadonlySet<string> | null, guest = false) {
+async function render(thread: InboxThread, openedWith: ReadonlySet<string> | null, run: InboxRun = RUN) {
   // As after a click on a row or a reload: nothing in the page holds focus.
   (document.activeElement as HTMLElement | null)?.blur?.();
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(pane(thread, openedWith, guest));
+    root.render(pane(thread, openedWith, run));
   });
   await settle();
   return host;
@@ -167,18 +167,16 @@ async function rerender(thread: InboxThread, openedWith: ReadonlySet<string> | n
 }
 
 const once = (id: string) => host!.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] [data-perm="once"]`);
-// Compared as booleans: a failing toBe on two elements prints the whole fiber tree.
-const focused = (id: string) => document.activeElement === once(id);
 
 test.skipIf(!hasDom)('a card the thread opened with never takes focus; the next card that arrives does', async () => {
   const opened = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1));
   await render(opened, idsOf(opened));
   expect(once(CARD_1)).not.toBeNull();
-  expect(focused(CARD_1)).toBe(false);
+  expectFocusNotOn(once(CARD_1), 'the card that was there at the open');
 
   const later = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1), card(CARD_2, 'rm -rf apps/inbox/dist', 2));
   await rerender(later, idsOf(opened));
-  expect(focused(CARD_2)).toBe(true);
+  expectFocusOn(once(CARD_2), 'the card that arrived later');
 });
 
 test.skipIf(!hasDom)('a stale copy shown before the fresh read lands: the card that read brings counts as there at the open', async () => {
@@ -189,18 +187,18 @@ test.skipIf(!hasDom)('a stale copy shown before the fresh read lands: the card t
   const fresh = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1));
   await rerender(fresh, idsOf(fresh));
   expect(once(CARD_1)).not.toBeNull();
-  expect(focused(CARD_1)).toBe(false);
+  expectFocusNotOn(once(CARD_1), 'the card that was there at the open');
 
   // A card that arrives after that read still takes focus.
   const later = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1), card(CARD_2, 'rm -rf apps/inbox/dist', 2));
   await rerender(later, idsOf(fresh));
-  expect(focused(CARD_2)).toBe(true);
+  expectFocusOn(once(CARD_2), 'the card that arrived later');
 });
 
 test.skipIf(!hasDom)('before the fresh read lands, a card on screen never takes focus', async () => {
   await render(threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1)), null);
   expect(once(CARD_1)).not.toBeNull();
-  expect(focused(CARD_1)).toBe(false);
+  expectFocusNotOn(once(CARD_1), 'the card that was there at the open');
 });
 
 test.skipIf(!hasDom)('Allow once is sent where crypto.randomUUID does not exist (plain http, not localhost)', async () => {
@@ -226,14 +224,20 @@ test.skipIf(!hasDom)('Allow once is sent where crypto.randomUUID does not exist 
   }
 });
 
-test.skipIf(!hasDom)("the card's header Stop is on a tailnet guest's page too", async () => {
+test.skipIf(!hasDom)("the card's header has Stop", async () => {
   const thread = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1));
   await render(thread, idsOf(thread));
   // Compared as booleans (see `focused`).
   expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-run-stop]`)).toBe(true);
-  act(() => root!.unmount());
-  host!.remove();
-  await render(thread, idsOf(thread), true);
-  expect(!!once(CARD_1)).toBe(true);
+});
+
+test.skipIf(!hasDom)("an agent that runs in Rex: the card has Stop exactly when its run line does (the Inbox knows its own pane)", async () => {
+  const thread = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1));
+  await render(thread, idsOf(thread), { ...RUN, rex: { line: 'Rex · app / Claude Code' } });
+  expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-perm="once"]`)).toBe(true);
+  expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-run-stop]`)).toBe(false);
+  act(() => root?.unmount());
+  host?.remove();
+  await render(thread, idsOf(thread), { ...RUN, rex: { line: 'Rex · app / Claude Code', stops: true } });
   expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-run-stop]`)).toBe(true);
 });

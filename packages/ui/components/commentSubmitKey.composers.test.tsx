@@ -69,14 +69,14 @@ function must<T extends Element>(selector: string): T {
 
 // --- The plan / annotate comment popover (also the Inbox's file and message comments) ---
 
-async function mountPopover(text: string, onSubmit: () => void, skillReferences = false) {
+async function mountPopover(text: string, onSubmit: () => void, skillReferences = false, onClose = () => {}) {
   await render(
     <CommentPopover
       anchorRect={new DOMRect(100, 100, 60, 20)}
       contextText="selected text"
       isGlobal={false}
       onSubmit={onSubmit}
-      onClose={() => {}}
+      onClose={onClose}
       skillReferences={skillReferences}
     />,
   );
@@ -88,6 +88,17 @@ describeCommentSubmitKeys('CommentPopover', async (text) => {
   await mountPopover(text, () => { saves++; });
   return { field: () => must('[data-comment-popover] textarea'), saves: () => saves };
 }, { skip });
+
+test.skipIf(skip)('a composing Escape leaves the comment open for the input method', async () => {
+  let closes = 0;
+  await mountPopover('draft', () => {}, false, () => { closes++; });
+  const field = must<HTMLTextAreaElement>('[data-comment-popover] textarea');
+  const escape = await pressKey(field, 'Escape', { isComposing: true });
+  expect(escape.defaultPrevented).toBe(false);
+  expect(closes).toBe(0);
+  await pressKey(field, 'Escape');
+  expect(closes).toBe(1);
+});
 
 describe('CommentPopover with the skill menu open', () => {
   test.skipIf(skip)('on: Enter on an arrowed-to row inserts the skill and does not save', async () => {
@@ -301,6 +312,18 @@ describe('DecisionNoteField in the decision control (no enterSubmits)', () => {
       await setEnterSavesComment(false);
     }
   });
+});
+
+test.skipIf(skip)('DecisionNoteField: a composing Escape leaves the note open for the input method', async () => {
+  let cancels = 0;
+  await render(<DecisionNoteField text="draft" onTextChange={() => {}} onSubmit={() => {}} onCancel={() => { cancels++; }} />);
+  const field = must<HTMLTextAreaElement>('[data-decision-note-input]');
+  const escape = await pressKey(field, 'Escape', { isComposing: true });
+  await pressKey(field, 'Escape', { keyCode: 229 });
+  expect(escape.defaultPrevented).toBe(false);
+  expect(cancels).toBe(0);
+  await pressKey(field, 'Escape');
+  expect(cancels).toBe(1);
 });
 
 // --- The diagram composer: Enter has always saved there ---

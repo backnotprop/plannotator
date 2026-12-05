@@ -19,7 +19,7 @@
  * PNGs land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/video).
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -243,7 +243,7 @@ test('Mark up draws on the paused frame; the marked-up copy rides the comment, l
   await expect(pane.locator('[data-video-composer] [data-video-time]')).toHaveText('0:03');
   await expect(pane.locator('.ib-apanel [data-video-card-time]')).toHaveText(['0:02', '0:03']);
   await pane.getByRole('textbox', { name: 'A note with your drawing at 0:03' }).fill('The counter jumps here; hold the colour change.');
-  await pane.getByRole('button', { name: 'Add note', exact: true }).click();
+  await pane.locator('[data-video-comment-save]').click();
   await expect(pane.locator('.ib-apanel [data-video-card-time]')).toHaveText(['0:02', '0:03']);
   await expect(pane.locator('[data-video-dot]')).toHaveCount(2);
   await shot('7-two-comments-by-time');

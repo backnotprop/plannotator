@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import {
   INBOX_CARD_COLUMN_LABELS,
@@ -8,8 +9,10 @@ import {
   inboxCardLinkLabel,
   inboxCardRefIsLinkOnly,
   inboxCardRefsOf,
+  inboxSectionWaitsOnPerson,
   type InboxCardColumn,
   type InboxCardHistoryEntry,
+  type InboxCardPriority,
   type InboxCardRef,
   type InboxCardWire,
   type InboxInitiative,
@@ -17,18 +20,21 @@ import {
 } from '@plannotator/core/inbox-types';
 import type { InboxProjectRepo } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
-import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { useMentionLink } from '../mentionLinks';
 import { checksText, useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { fullTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { inboxUrl } from '../inboxUrl';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import { clearCardTop, fitCardTop } from './cardTopFit';
 import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
+import { CardPriorityMenu } from './PriorityMark';
 import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface CardPanelProps {
   card: InboxCardWire;
@@ -64,6 +70,8 @@ export interface CardPanelProps {
   onAsk: () => Promise<string | null>;
   onNotes: (notes: string | null) => Promise<boolean>;
   onLink: (ref: string) => Promise<string | null>;
+  /** Remove a link (by its URL) from the card: an error to say, or null. Absent: the links have no Remove. */
+  onUnlink?: (url: string) => Promise<string | null>;
   onOpenThread: (threadId: string) => void;
   /** Create thread (a card with no thread): compose to the card's agent (or a live session in its project); the Send links the thread. */
   onCreateThread: (opener: HTMLElement) => void;
@@ -73,6 +81,7 @@ export interface CardPanelProps {
    */
   initiatives?: readonly InboxInitiative[];
   onInitiative?: (initiative: string | null) => void;
+  onPriority?: (priority: InboxCardPriority | null) => void;
 }
 
 /**
@@ -122,6 +131,14 @@ export function CardPanel(props: CardPanelProps) {
   const foot = cardFoot(card);
   const sent = sentTo(card);
   const refs = inboxCardRefsOf(card);
+  // A link removed: its row goes, and focus goes to the field that adds one (never lost with the row).
+  const linkField = useRef<HTMLInputElement>(null);
+  const [unlinkError, setUnlinkError] = useState<string | null>(null);
+  const unlink = async (url: string) => {
+    const failed = await props.onUnlink!(url);
+    setUnlinkError(failed);
+    if (!failed) linkField.current?.focus();
+  };
   const agent = card.agent?.kind === 'agent' ? card.agent : null;
   const liveInitiatives = (props.initiatives ?? []).filter((i) => i.deleted_at === null);
   const notSent = card.column === 'backlog' && !agent && !card.sent;
@@ -134,7 +151,7 @@ export function CardPanel(props: CardPanelProps) {
   const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || props.canAsk);
   // A phone's top bar gives way so it stays on one line (cardTopFit.ts): the thread action's icon alone, then the way back's chevron alone.
   const topRef = useRef<HTMLDivElement>(null);
-  const textSize = useInboxTextSize();
+  const textSize = useInboxTypeKey();
   const topSig = [phone, card.column, sent !== null, threadAt, creatable, you !== null, textSize].join('|');
   const topFittedFor = useRef('');
   const fitTopRef = useRef<(force?: boolean) => void>(() => {});
@@ -163,7 +180,7 @@ export function CardPanel(props: CardPanelProps) {
       aria-labelledby={headingId}
       data-card-panel={card.id}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented && !dropping) {
+        if (event.key === 'Escape' && !event.defaultPrevented && !dropping && !isImeCompositionKey(event)) {
           event.preventDefault();
           props.onClose();
         }
@@ -242,6 +259,12 @@ export function CardPanel(props: CardPanelProps) {
               <CardInitiativeMenu initiatives={liveInitiatives} value={card.initiative ?? null} onPick={props.onInitiative} />
             </>
           )}
+          {props.onPriority && (
+            <>
+              <span className="ib-tdot" aria-hidden="true" />
+              <CardPriorityMenu card={card} onPick={props.onPriority} />
+            </>
+          )}
         </div>
         {you && (
           <p className="ib-crdp-you" data-card-you="" id={`${headingId}-you`}>
@@ -274,11 +297,23 @@ export function CardPanel(props: CardPanelProps) {
           {refs.length > 0 && (
             <ul className="ib-crdp-refs">
               {refs.map((ref) => (
-                <RefRow key={ref.url} cardId={card.id} refItem={ref} resolved={props.refs?.find((r) => r.ref.url === ref.url)?.result ?? null} loading={props.refs === null} />
+                <RefRow
+                  key={ref.url}
+                  cardId={card.id}
+                  refItem={ref}
+                  resolved={props.refs?.find((r) => r.ref.url === ref.url)?.result ?? null}
+                  loading={props.refs === null}
+                  onRemove={props.onUnlink ? () => void unlink(ref.url) : undefined}
+                />
               ))}
             </ul>
           )}
-          <LinkField onLink={props.onLink} phone={props.phone} />
+          {unlinkError && (
+            <p className="ib-error" role="alert">
+              {unlinkError}
+            </p>
+          )}
+          <LinkField ref={linkField} onLink={props.onLink} phone={props.phone} />
         </section>
         <section className="ib-crdp-sec" aria-label="History">
           <h3 className="ib-crdp-hhead">
@@ -347,6 +382,7 @@ export function CardPanel(props: CardPanelProps) {
             // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             onKeyDown={(event) => {
+              if (holdsImeEscape(event)) return;
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -428,7 +464,7 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
       <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${INBOX_CARD_COLUMN_LABELS[card.column]}${sent ? ', sent' : ''}. Move`} data-card-column={card.column}>
-        <span className="ib-lane-dot" data-col={card.column} aria-hidden="true" />
+        <StatusMark column={card.column} />
         <b className="ib-crdp-col-l">{INBOX_CARD_COLUMN_LABELS[card.column]}</b>
         {sent && <span className="ib-crdp-colsent">· sent</span>}
         <Icon name="chevD" size={14} />
@@ -449,7 +485,7 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
             <Menu.RadioGroup value={card.column} onValueChange={(value: InboxCardColumn) => value !== card.column && onColumn(value)} aria-label="Column">
               {choices.slice(0, lanes).map((choice) => (
                 <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <span className="ib-lane-dot" data-col={choice.column} aria-hidden="true" />
+                  <StatusMark column={choice.column} size={15} />
                   {choice.label}
                   {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
                 </Menu.RadioItem>
@@ -457,7 +493,7 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
               <Menu.Separator className="ib-pm-sep" />
               {choices.slice(lanes).map((choice) => (
                 <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <Icon name="checkCircle" size={15} />
+                  <StatusMark column={choice.column} size={15} />
                   {choice.label}
                   {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
                 </Menu.RadioItem>
@@ -573,6 +609,7 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
           rows={5}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (holdsImeEscape(event)) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
@@ -618,7 +655,7 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
 function ThreadRow({ threadId, row, sent, now, onOpen }: { threadId: string; row: InboxListRow | null; sent: boolean; now: number; onOpen: () => void }) {
   const subject = row?.subject ?? 'A thread';
   const section = row ? (INBOX_SECTIONS.find((s) => s.id === row.section)?.label ?? null) : null;
-  const waiting = row ? row.section === 'stopped' || row.section === 'holding' || row.section === 'waiting' : false;
+  const waiting = row ? inboxSectionWaitsOnPerson(row.section) : false;
   return (
     <li>
       <button type="button" className="ib-crdp-thread" onClick={onOpen} data-card-thread={threadId} aria-label={`Open the thread “${subject}”${section ? `, ${section}` : ''}`}>
@@ -640,7 +677,7 @@ function ThreadRow({ threadId, row, sent, now, onOpen }: { threadId: string; row
 const LINK_ONLY_KIND: Record<string, string> = { jira: 'Jira issue', youtrack: 'YouTrack issue', web: 'Link' };
 
 /** One link: its number and, once read, its title and live state (open, draft, checks, merged or closed, with dates). */
-function RefRow({ cardId, refItem, resolved, loading }: { cardId: string; refItem: InboxCardRef; resolved: ForgeRefCardResult | null; loading: boolean }) {
+function RefRow({ cardId, refItem, resolved, loading, onRemove }: { cardId: string; refItem: InboxCardRef; resolved: ForgeRefCardResult | null; loading: boolean; onRemove?: () => void }) {
   const data = resolved?.ok ? resolved.data : null;
   const state = data ? refState(data) : null;
   // A link-only source (a Jira or YouTrack issue, any web link): the key or label links, beside the source's mark; no state is read.
@@ -681,6 +718,13 @@ function RefRow({ cardId, refItem, resolved, loading }: { cardId: string; refIte
           {state.label}
           {data?.pull?.checks && state.tone === 'open' && <> · {checksText(data.pull.checks, data.platform)}</>}
         </span>
+      )}
+      {onRemove && (
+        <Tip content="Remove link">
+          <button type="button" className="ib-crdp-rx" onClick={onRemove} aria-label={`Remove the link ${web ? number : refItem.ref}`} data-card-unlink={refItem.url}>
+            <Icon name="x" size={12} />
+          </button>
+        </Tip>
       )}
     </li>
   );
@@ -825,11 +869,19 @@ function siteOf(url: string): string {
  * and full URLs link as written. The lane cards keep plain text.
  */
 function CardText({ text, repo }: { text: string; repo: InboxProjectRepo | null }) {
-  return <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />;
+  // A bare `@name`: the forge rule (mentionLinks.ts), so a name that forge cannot have stays plain.
+  const refUserLink = useMentionLink(CARD_AUTHOR, repo ? { display: repo.display, ...(repo.host ? { host: repo.host } : {}) } : null);
+  return (
+    <RefUserLinksContext.Provider value={refUserLink}>
+      <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />
+    </RefUserLinksContext.Provider>
+  );
 }
 
+const CARD_AUTHOR = { kind: 'person' } as const;
+
 /** Link an issue or PR from the opened card. */
-function LinkField({ onLink, phone }: { onLink: (ref: string) => Promise<string | null>; phone: boolean }) {
+function LinkField({ ref, onLink, phone }: { ref?: Ref<HTMLInputElement>; onLink: (ref: string) => Promise<string | null>; phone: boolean }) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   return (
@@ -847,6 +899,7 @@ function LinkField({ onLink, phone }: { onLink: (ref: string) => Promise<string 
         Add a link
       </label>
       <input
+        ref={ref}
         id="ib-card-link"
         type="text"
         // Any web link, or GitHub's owner/repo#123; a phone's narrow field keeps the short form whole.

@@ -8,7 +8,7 @@ import { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 import { useDismissablePopover } from '../hooks/useDismissablePopover';
 import { useCompactTouchLayout } from '../hooks/useIsMobile';
 import { cn } from '../lib/utils';
-import { isCommentSubmitKey } from '../utils/commentSubmitKey';
+import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import type {
   DecisionActionId,
   DecisionComposer,
@@ -156,6 +156,10 @@ export const DecisionNoteField: React.FC<DecisionNoteFieldProps> = ({
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key === 'Escape' && isImeCompositionKey(event)) {
+        event.stopPropagation();
+        return;
+      }
       if (event.key === 'Escape') {
         // A consuming rung of the Esc ladder: the host apps run their own
         // Escape ladders and must not also see this event.
@@ -413,7 +417,12 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
     handlers[item.id]?.();
   }, [closePopover, handlers]);
 
+  // Starts at the value seen at mount: a control mounted after a request (a
+  // layout switch remounts the header's) must not take it as a new one.
+  const handledNoteRequest = useRef(openNoteRequest);
   useEffect(() => {
+    if (openNoteRequest === handledNoteRequest.current) return;
+    handledNoteRequest.current = openNoteRequest;
     if (!openNoteRequest || busy) return;
     const item = spec.items.find((candidate) => candidate.composer && !candidate.muted);
     if (item) selectItem(item);

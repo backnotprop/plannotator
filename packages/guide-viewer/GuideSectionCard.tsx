@@ -6,7 +6,7 @@ import type { DiffFile } from './types';
 import { FILE_KIND_LABELS, FileKindIcon } from './FileKindIcon';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
-import { useGuideHost } from './host';
+import { useGuideHost, type GuideFileScrollTarget } from './host';
 import { GuideFileCard } from './GuideFileCard';
 
 function Checkbox({ checked }: { checked: boolean }) {
@@ -257,7 +257,7 @@ interface GuideSectionCardProps {
   showReviewed?: boolean;
   onToggleReviewed?: () => void;
   focusedFile: string | null;
-  revealTarget: { filePath: string; token: number } | null;
+  revealTarget: GuideFileScrollTarget | null;
   onActivate: (filePath: string) => void;
   onRequestReveal: (filePath: string) => void;
   /** Renders guide links (`chapter:`, `code:`) in the chapter overview. */
@@ -315,8 +315,8 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
     [section.diffs, host.generatedFiles],
   );
   const orderedFiles = useMemo(
-    () => groupByFileKind(files, (file) => file.path, host.generatedFiles).flatMap((group) => group.items),
-    [files, host.generatedFiles],
+    () => (host.keepsFileOrder ? files : groupByFileKind(files, (file) => file.path, host.generatedFiles).flatMap((group) => group.items)),
+    [files, host.generatedFiles, host.keepsFileOrder],
   );
   const showKinds = chipGroups.length > 1;
 

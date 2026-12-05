@@ -12,21 +12,21 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SnoozePicker } = (hasDom ? await import('./SnoozeMenu') : {}) as typeof import('./SnoozeMenu');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
-const savedTz = process.env.TZ;
+const savedTz = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 afterEach(() => {
   if (root) act(() => root!.unmount());
   host?.parentElement?.remove();
   root = null;
   host = null;
-  if (savedTz === undefined) delete process.env.TZ;
-  else process.env.TZ = savedTz;
+  process.env.TZ = savedTz;
 });
 
 /** Local wall time in the test's zone. */
@@ -69,9 +69,9 @@ test.skipIf(!hasDom)('opens two days out at 3:00 PM; the keys walk both lists an
   // Right crosses to the times, Left back.
   list('Day').focus();
   key(list('Day'), 'ArrowRight');
-  expect(document.activeElement).toBe(list('Time'));
+  expectFocusOn(list('Time'), 'the Time list');
   key(list('Time'), 'ArrowLeft');
-  expect(document.activeElement).toBe(list('Day'));
+  expectFocusOn(list('Day'), 'the Day list');
   key(list('Time'), 'ArrowDown');
   expect(selected('Time')).toBe('3:30 PM');
   key(list('Time'), 'PageDown');

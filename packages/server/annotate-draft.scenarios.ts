@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { annotateFileDraftKey } from "../shared/annotate-draft";
+import { contentHash, loadDraft, saveDraft } from "../shared/draft";
 
 export interface DraftScenarioServer {
   url: string;
@@ -139,6 +141,92 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       expect(draft).not.toHaveProperty("patchChanged");
     });
 
+    test("different files with identical text save, restore and clear their own drafts", async () => {
+      const text = "# Checklist\n\nBody\n";
+      const alpha = await openFile("alpha.md", text);
+      const beta = await openFile("beta.md", text);
+      expect((await post(alpha, "/api/draft", draftBody(1, ["alpha"]))).ok).toBe(true);
+      expect((await fetch(`${beta.url}/api/draft`)).status).toBe(204);
+      expect((await post(beta, "/api/draft", draftBody(2, ["beta"]))).ok).toBe(true);
+      close(alpha);
+      close(beta);
+
+      symlinkSync(join(docDir, "alpha.md"), join(docDir, "alpha-alias.md"));
+      const reopenedAlpha = await openFile("alpha-alias.md", text);
+      const reopenedBeta = await openFile("beta.md", text);
+      expect(idsOf(await (await fetch(`${reopenedAlpha.url}/api/draft`)).json())).toEqual(["alpha"]);
+      expect(idsOf(await (await fetch(`${reopenedBeta.url}/api/draft`)).json())).toEqual(["beta"]);
+      expect((await post(reopenedAlpha, "/api/feedback", { feedback: "x", annotations: [comment("alpha")], draftGeneration: 3 })).ok).toBe(true);
+      close(reopenedAlpha);
+
+      const settledAlpha = await openFile("alpha.md", text);
+      expect((await fetch(`${settledAlpha.url}/api/draft`)).status).toBe(204);
+      expect(idsOf(await (await fetch(`${reopenedBeta.url}/api/draft`)).json())).toEqual(["beta"]);
+      expect((await post(reopenedBeta, "/api/draft", draftBody(3, ["beta-updated"]))).ok).toBe(true);
+    });
+
+    test("a legacy path copy restores, and its decision deletes the old text-only copy it remembers", async () => {
+      const oldText = "# Legacy\n\nBody\n";
+      const legacyKey = contentHash(oldText);
+      const legacy = draftBody(7, ["unknown-owner"]);
+      saveDraft(legacyKey, legacy);
+      saveDraft(annotateFileDraftKey(join(docDir, "older.md")), {
+        ...draftBody(4, ["on-older"]), patchKey: legacyKey, patchKeys: [legacyKey],
+      });
+
+      const older = await openFile("older.md", "# Legacy\n\nEdited body\n");
+      expect(idsOf(await (await fetch(`${older.url}/api/draft`)).json())).toEqual(["on-older"]);
+      expect((await post(older, "/api/draft", draftBody(5, ["on-older"]))).ok).toBe(true);
+      expect((await post(older, "/api/feedback", { feedback: "x", annotations: [comment("on-older")], draftGeneration: 8 })).ok).toBe(true);
+      close(older);
+
+      // The sent comments are not offered again to a file with the old text.
+      expect(loadDraft(legacyKey)).toBeNull();
+      const matching = await openFile("matching.md", oldText);
+      expect((await fetch(`${matching.url}/api/draft`)).status).toBe(204);
+    });
+
+    test("an old text-only draft with no path copy comes back for its file and moves to it", async () => {
+      const text = "# Old\n\nBody\n";
+      const legacyKey = contentHash(text);
+      saveDraft(legacyKey, draftBody(3, ["from-old-release"]));
+
+      const first = await openFile("old.md", text);
+      expect(idsOf(await (await fetch(`${first.url}/api/draft`)).json())).toEqual(["from-old-release"]);
+      expect((await post(first, "/api/draft", draftBody(4, ["from-old-release", "added"]))).ok).toBe(true);
+      close(first);
+
+      // The save moved it under the file's keys: it follows an edit, and the
+      // text-only copy is gone, so no other file with that text gets it.
+      expect(loadDraft(legacyKey)).toBeNull();
+      const edited = await openFile("old.md", "# Old\n\nEdited body\n");
+      expect(idsOf(await (await fetch(`${edited.url}/api/draft`)).json())).toEqual(["from-old-release", "added"]);
+    });
+
+    test("a text-only copy another file's path copy claims is not offered to a file with the same text", async () => {
+      const text = "# Shared\n\nBody\n";
+      const sharedKey = contentHash(text);
+      // Saved by an earlier version: alpha's comments under the text alone,
+      // and alpha's path copy naming that key as its own.
+      saveDraft(sharedKey, draftBody(2, ["alpha"]));
+      saveDraft(annotateFileDraftKey(join(docDir, "alpha.md")), {
+        ...draftBody(2, ["alpha"]), patchKey: sharedKey, patchKeys: [sharedKey],
+      });
+
+      const beta = await openFile("beta.md", text);
+      expect((await fetch(`${beta.url}/api/draft`)).status).toBe(204);
+      close(beta);
+
+      // Alpha keeps its draft and, after a save on this version, still claims the key.
+      const alpha = await openFile("alpha.md", text);
+      expect(idsOf(await (await fetch(`${alpha.url}/api/draft`)).json())).toEqual(["alpha"]);
+      expect((await post(alpha, "/api/draft", draftBody(3, ["alpha", "alpha-2"]))).ok).toBe(true);
+      close(alpha);
+      expect(loadDraft(sharedKey)).not.toBeNull();
+      const betaAgain = await openFile("beta.md", text);
+      expect((await fetch(`${betaAgain.url}/api/draft`)).status).toBe(204);
+    });
+
     test("the content copy wins unless the path copy is strictly newer", async () => {
       const onA = await openFile("plan.md", "# Plan\n\nText A\n");
       await post(onA, "/api/draft", draftBody(3, ["a"]));
@@ -168,8 +256,8 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       // Neither the edited file nor the unchanged one gets the submitted comments back.
       const edited = await openFile("spec.md", "# Spec\n\nv2\n");
       const missing = await fetch(`${edited.url}/api/draft`);
-      expect(missing.status).toBe(404);
-      expect((await missing.json()).draftGeneration).toBeGreaterThanOrEqual(2);
+      expect(missing.status).toBe(204);
+      expect(Number(missing.headers.get("Plannotator-Draft-Generation"))).toBeGreaterThanOrEqual(2);
       // A stale tab's save at or below the decision's generation is refused
       // and reported; a newer one lands.
       const stale = await post(edited, "/api/draft", draftBody(2, ["ghost"]));
@@ -178,7 +266,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       const refusal = await stale.json();
       expect(refusal.ok).toBe(false);
       expect(refusal.draftGeneration).toBeGreaterThanOrEqual(2);
-      expect((await fetch(`${edited.url}/api/draft`)).status).toBe(404);
+      expect((await fetch(`${edited.url}/api/draft`)).status).toBe(204);
       expect((await post(edited, "/api/draft", draftBody(3, ["fresh"]))).ok).toBe(true);
       close(edited);
 
@@ -200,10 +288,10 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
 
       // The sent comments do not come back, on the same text or an edited one.
       const same = await openFile("decided.md", "# Decided\n\nv1\n");
-      expect((await fetch(`${same.url}/api/draft`)).status).toBe(404);
+      expect((await fetch(`${same.url}/api/draft`)).status).toBe(204);
       close(same);
       const edited = await openFile("decided.md", "# Decided\n\nv2\n");
-      expect((await fetch(`${edited.url}/api/draft`)).status).toBe(404);
+      expect((await fetch(`${edited.url}/api/draft`)).status).toBe(204);
     });
 
     test("an agent close keeps the draft, its path copy and document copies, and a late save completes it", async () => {
@@ -243,7 +331,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       expect((await fetch(`${first.url}/api/exit?generation=2`, { method: "POST" })).ok).toBe(true);
       close(first);
       const reopened = await openFile("close.md", "# Close\n\nv2\n");
-      expect((await fetch(`${reopened.url}/api/draft`)).status).toBe(404);
+      expect((await fetch(`${reopened.url}/api/draft`)).status).toBe(204);
     });
 
     test("local-file and folder sessions advertise document copies", async () => {
@@ -377,7 +465,7 @@ export function defineAnnotateDraftScenarios(runtime: string, start: StartDraftS
       close(folder);
 
       const next = await openFolder();
-      expect((await fetch(`${next.url}/api/draft`)).status).toBe(404);
+      expect((await fetch(`${next.url}/api/draft`)).status).toBe(204);
       for (const path of files) {
         expect((await fetch(`${next.url}/api/draft/document?path=${encodeURIComponent(path)}`)).status).toBe(404);
       }

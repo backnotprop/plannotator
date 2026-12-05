@@ -19,13 +19,13 @@ import { createRequestHostGuard } from "./request-host-guard";
 import { withPlannotatorServerHeader } from "./plannotator-server-marker";
 import { isSameOriginRequest, refuseCrossOriginWrite } from "./request-origin-guard";
 import { getSourceRepoInfo } from "./repo";
-import { createRefCards, refCardRouteResponse, refCardsTailnetAllowed, type RefRunner } from "./ref-cards";
+import { createRefCardsWithLinear, refCardRouteResponse, refCardsTailnetAllowed, type RefRunner } from "./ref-cards";
 import type { Origin } from "@plannotator/shared/agents";
-import { handleImage, handleStarAsk, handleUpload, handleServerReady, handleApiNotFound, handleFavicon, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, readDraftGenerationFromUrl } from "./shared-handlers";
+import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse } from "./shared-handlers";
+import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { handleDoc, handleDocExists, handleFileBrowserFiles, handleObsidianVaults, handleObsidianFiles, handleObsidianDoc, resolveAllowedDocPath, type FolderAnnotateHistory } from "./reference-handlers";
 import { closeAllFileBrowserWatchers, handleFileBrowserFilesStream } from "./reference-watch";
 import { getExtraMarkdownExtensions, isAnnotatableTextPath, MAX_ANNOTATABLE_FILE_BYTES, resolveUserPath, warmFileListCache } from "@plannotator/shared/resolve-file";
-import { contentHash } from "./draft";
 import { annotateDraftFilePath, annotateSessionHasRootlessDocuments, createAnnotateDraftSession } from "@plannotator/shared/annotate-draft";
 import { isDocServeAllowed, isPathAllowed } from "@plannotator/shared/doc-resolve";
 import { isSshTunnelRequest, isThisMachineRequest, notePeer } from "./this-machine";
@@ -62,7 +62,7 @@ import {
   type AnnotateClientLeaseStreamSession,
 } from "@plannotator/shared/annotate-client-lease";
 import { createAnnotateDecisionSettler, isNothingToSendFeedbackBody } from "@plannotator/shared/annotate-decision";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, detectGitUser, getServerConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveAnnotateHistory, resolveFeedbackHistory } from "./config";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract } from "./config";
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, type FeedbackDecision, type FeedbackSurface } from "@plannotator/shared/feedback-archive";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
@@ -74,7 +74,7 @@ import { isNotionAvailable } from "./integrations";
 import { handleOpenInApps, handleOpenIn } from "./open-in";
 import { agentToolHostForServer, createAIRuntime } from "./ai-runtime";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control";
-import { sessionTailnetAudience, sessionTailnetGate } from "./session-tailnet";
+import { refuseTailnetPeer, sessionTailnetAudience, sessionTailnetGate } from "./session-tailnet";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "@plannotator/shared/host-control";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 import { isAIEndpointPath, isLongLivedAIEndpointPath, type AIEndpoints, type SessionBridge } from "@plannotator/ai";
@@ -238,8 +238,10 @@ export interface AnnotateServerResult {
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>;
@@ -363,11 +365,11 @@ export async function startAnnotateServer(
   // Hover cards for issue, PR and MR links (ref-cards.ts): nothing runs until a card is asked for, and
   // never in remote mode. In a `--tailscale` session only this machine's tabs and the tailnet owner's get
   // them (`refCardsTailnetAllowed`): other devices must not drive the user's gh / glab.
-  const refCards = createRefCards(options.refRunner ? { run: options.refRunner } : {});
+  const refCards = createRefCardsWithLinear(options.refRunner);
   // The app page is served compressed only to sessions reachable from another
   // device: remote mode or --tailscale (#1617). Local sessions are unchanged.
   const compressAppHtml = isRemote || options.tailnetPublished === true;
-  const app = openPackedApp(htmlContent);
+  const app = openPackedApp(htmlContent, { page: (html) => customThemesPage(html) });
   // Save to Notion uses the server's NOTION_TOKEN: never for a session another device can open.
   const notionAvailable = isNotionAvailable(isRemote || options.tailnetPublished === true);
   const wslFlag = await isWSL();
@@ -473,7 +475,6 @@ export async function startAnnotateServer(
           // file's comments also follow the file through its path copy.
           ? `bundle:\0${bundlePaths.join("\0")}`
           : renderHtml && rawHtml ? rawHtml : markdown;
-  const draftKey = contentHash(draftSource);
   // Drafts follow the file as well as its text (annotate-draft.ts): a single
   // local file is also saved under its path, and the documents a local-file
   // or folder session holds comments on are each saved under their own path,
@@ -487,7 +488,7 @@ export async function startAnnotateServer(
   // documents do: they get per-document copies too, as in plan review.
   const rootlessDocuments = annotateSessionHasRootlessDocuments({ mode, filePath });
   const annotateDrafts = createAnnotateDraftSession({
-    contentKey: draftKey,
+    draftSource,
     filePath: draftFilePath,
     documents:
       draftFilePath !== null || (mode === "annotate-folder" && folderPath) || bundleFiles || rootlessDocuments
@@ -742,6 +743,8 @@ export async function startAnnotateServer(
   const bundleSourceSavePaths = bundleFiles ? resolveBundleSourceSavePaths(bundlePaths) : null;
   const openedSourceFilePaths = new Set<string>();
   if (initialSingleFileSourcePath) openedSourceFilePaths.add(initialSingleFileSourcePath);
+  const servedMediaDocuments = new Set<string>();
+  if (initialSingleFileSourcePath) servedMediaDocuments.add(initialSingleFileSourcePath);
   const getPrimarySource = () => {
     if (mode === "annotate-last") {
       return { plan: markdown, sourceSave: disabledSourceSave("message-mode") };
@@ -815,8 +818,10 @@ export async function startAnnotateServer(
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }) => void;
@@ -830,8 +835,10 @@ export async function startAnnotateServer(
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>((resolve) => {
@@ -861,8 +868,10 @@ export async function startAnnotateServer(
   // packages/shared/annotate-client-lease.ts.
   const clientLeaseGraceMs = clientLeaseTestOverrides?.graceMs ?? ANNOTATE_CLIENT_LEASE_GRACE_MS;
   const clientLeaseHeartbeatMs = clientLeaseTestOverrides?.heartbeatMs ?? ANNOTATE_CLIENT_LEASE_HEARTBEAT_MS;
+  // The expiry is marked closedBy "tab" so the agent can tell an accidental
+  // close (nothing decided, draft kept) from the reviewer's Close.
   const clientLease = createAnnotateClientLeaseTracker(
-    () => decision.settle({ feedback: "", annotations: [], exit: true }),
+    () => decision.settle({ feedback: "", annotations: [], exit: true, closedBy: "tab" }),
     { graceMs: clientLeaseGraceMs },
   );
 
@@ -909,6 +918,8 @@ export async function startAnnotateServer(
   let liveAppUrl = "";
 
   const requestHostGuard = createRequestHostGuard();
+  // The launch switch's reader (packages/shared/launch-switch.ts): in the background, never awaited.
+  launchSwitchService().start();
   const server = await startBunServerOnAvailablePort((port) =>
     Bun.serve<AgentTerminalSocketData>(withPlannotatorServerHeader({
         hostname: getServerHostname(),
@@ -923,6 +934,11 @@ export async function startAnnotateServer(
           // Host allowlist first, before any route (request-host-guard.ts).
           const hostRefusal = requestHostGuard.check(req);
           if (hostRefusal) return hostRefusal;
+          // Published over the tailnet: only this computer's owner gets past here (single player; session-tailnet.ts).
+          if (options.tailnetPublished === true) {
+            const notOwner = refuseTailnetPeer(req);
+            if (notOwner) return notOwner;
+          }
           // Then no write from another site, before any route (request-origin-guard.ts).
           const originRefusal = refuseCrossOriginWrite(req);
           if (originRefusal) return originRefusal;
@@ -1222,7 +1238,7 @@ export async function startAnnotateServer(
               return Response.json({ error: "Cross-origin config writes are not allowed" }, { status: 403 });
             }
             try {
-              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
+              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
               const toSave: Record<string, unknown> = {};
               // OpenCode's agent switch (#1390): a known shape or nothing is saved.
               const agentSwitch = agentSwitchConfigToSave(body);
@@ -1230,6 +1246,12 @@ export async function startAnnotateServer(
               if (agentSwitch !== undefined) toSave.agentSwitch = agentSwitch;
               if (body.displayName !== undefined) toSave.displayName = body.displayName;
               if (body.diffOptions !== undefined) toSave.diffOptions = body.diffOptions;
+              // The plan / annotate Display settings and the markdown selection mode: a plain object or nothing is saved.
+              if (body.displayOptions !== undefined) {
+                const displayOptions = parseDisplayOptionsConfig(body.displayOptions);
+                if (!displayOptions) return Response.json({ error: "Invalid displayOptions" }, { status: 400 });
+                toSave.displayOptions = displayOptions;
+              }
               if (body.theme !== undefined) toSave.theme = body.theme;
               if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
               if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
@@ -1256,10 +1278,22 @@ export async function startAnnotateServer(
           if (url.pathname.startsWith("/api/star-ask/")) {
             return (await handleStarAsk(req, url, "annotate", { remote: isRemote })) ?? handleApiNotFound(url.pathname);
           }
+          // The toolbar's counts for the anonymous usage totals (packages/shared/usage-report.ts).
+          const usageCounted = await handleUsageCount(req, url, "annotate");
+          if (usageCounted) return usageCounted;
+
+          // The launch switch's one-time dialog (packages/shared/launch-switch.ts).
+          if (url.pathname.startsWith("/api/launch-switch/")) {
+            return (await handleLaunchSwitch(req, url)) ?? handleApiNotFound(url.pathname);
+          }
 
           // API: Serve images (local paths or temp uploads)
           if (url.pathname === "/api/image") {
             return handleImage(req);
+          }
+
+          if (url.pathname === "/api/annotate-media" && req.method === "GET") {
+            return handleAnnotateMedia(req, url, servedMediaDocuments);
           }
 
           const htmlAssetResponse = await htmlAssets.handle(req, url);
@@ -1294,6 +1328,7 @@ export async function startAnnotateServer(
               sourceSaveFolderPath: mode === "annotate-folder" ? folderPath : undefined,
               sourceSaveBundlePaths: bundleSourceSavePaths ?? undefined,
               onSourceDocumentServed: (path) => openedSourceFilePaths.add(path),
+              onDocumentServed: (path) => servedMediaDocuments.add(path),
               rootPaths: getReferenceRootPaths(),
               anyPath: isThisMachineRequest(req),
               annotateHistory:
@@ -1456,10 +1491,7 @@ export async function startAnnotateServer(
             }
             const loaded = annotateDrafts.load();
             if (loaded.found) return Response.json(loaded.draft);
-            return Response.json(
-              { found: false, ...(loaded.draftGeneration !== null ? { draftGeneration: loaded.draftGeneration } : {}) },
-              { status: 404 },
-            );
+            return missingDraftResponse(loaded.draftGeneration);
           }
 
           // API: per-document draft copies (annotate-draft.ts). GET one
@@ -1672,6 +1704,7 @@ export async function startAnnotateServer(
 
           // Favicon
           if (url.pathname === "/favicon.png" || url.pathname === "/favicon.ico") return handleFavicon(url.pathname);
+          if (url.pathname === "/plannotator-themes.js" && req.method === "GET") return handleCustomThemesScript(url.searchParams);
 
           // API 404 guard: unknown /api/* routes should return JSON, not HTML
           if (url.pathname.startsWith("/api/")) {
@@ -1748,6 +1781,8 @@ export async function startAnnotateServer(
           annotationCss: liveApp.annotationCss,
           bridgeBootstrap: liveApp.bridgeBootstrap,
           bridgeScript: liveApp.bridgeScript,
+          // Each page load starts in the mode Settings → Display names.
+          startInteract: resolveHtmlStartsInInteract(loadConfig()),
         }),
       });
     } catch (error) {
@@ -1764,7 +1799,7 @@ export async function startAnnotateServer(
   // Start the likely encoding now (gzip for plain-http remote mode, brotli
   // behind tailscale serve) so the first load does not wait for it.
   if (compressAppHtml) {
-    prewarmAppHtml(app.html, likelyAppHtmlEncoding(options.tailnetPublished === true));
+    prewarmAppHtml(app.page(), likelyAppHtmlEncoding(options.tailnetPublished === true));
   }
 
   // Notify caller that server is ready. An async ready handler that rejects

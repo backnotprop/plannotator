@@ -16,7 +16,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,15 +24,22 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxApi } from './api';
 import { MARK_READ_LOOK_WAIT_MS } from './markRead';
 import { PHONE_QUERY } from './phone';
 import { rowInSlot, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
 import { resetListGroupsForTests } from './listGroups';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
 const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
+
+// A test that runs past bun's 5 s default makes bun kill "dangling" processes, which takes the shared Inbox
+// (spawned in beforeAll) down with it, so every later test fails on "the list". Each `until` gives up on its own
+// within about 5 s and names what it waited for; the room here lets it.
+setDefaultTimeout(30_000);
 
 type World = { project: string; news: string[] };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -53,6 +60,13 @@ let posted: string[] = [];
 let postedBodies: { path: string; body: Record<string, unknown> }[] = [];
 /** While set, the window's looks (`POST …/seen`) wait for it before they reach the Inbox. */
 let seenGate: Promise<void> | null = null;
+/** The window's list reads (`GET /api/inbox/threads?…`): how many it asked for. */
+let listAsked = 0;
+/**
+ * Which of them (by the order asked) the window has taken: marked a macrotask after the answer is handed back, so
+ * the read's own chain (the answer parsed, the latest list set) has run by then.
+ */
+let listTaken: number[] = [];
 
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -89,7 +103,7 @@ async function agentSends(body: string, reply_to?: string): Promise<string> {
   return (JSON.parse(await readLine()) as { sent: string }).sent;
 }
 
-const TESTS = 22;
+const TESTS = 23;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -130,13 +144,20 @@ beforeEach(() => {
   posted = [];
   postedBodies = [];
   seenGate = null;
+  listAsked = 0;
+  listTaken = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if ((init?.method ?? 'GET') === 'POST') {
       posted.push(String(input));
       postedBodies.push({ path: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {} });
       if (seenGate && String(input).endsWith('/seen')) await seenGate;
     }
+    const listRead = (init?.method ?? 'GET') === 'GET' && String(input).split('?')[0] === '/api/inbox/threads';
+    const asked = listRead ? ++listAsked : 0;
     const answer = await loopback(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
+    // This test's own list (a read answered after its test ended never marks the next test's).
+    const taken = listTaken;
+    if (listRead) setTimeout(() => taken.push(asked), 0);
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
@@ -257,7 +278,7 @@ test.skipIf(!hasDom)('opening a New row unbolds it where it is, keeps it selecte
   const row = rowOf(el, first)!;
   expect(row.classList.contains('ib-u')).toBe(false);
   expect(row.getAttribute('aria-current')).toBe('true');
-  expect(document.activeElement).toBe(row);
+  expectFocusOn(row, 'the opened row');
 });
 
 test.skipIf(!hasDom)('opening a second row while one is open moves nothing; closing settles both, and focus goes to the row now in the slot', async () => {
@@ -275,7 +296,7 @@ test.skipIf(!hasDom)('opening a second row while one is open moves nothing; clos
   await wait(20);
   expect(el.querySelector('section.ib-pane')).toBeNull();
   expect(order(el)).toEqual(before);
-  expect(document.activeElement).toBe(rowOf(el, second!));
+  expectFocusOn(rowOf(el, second!), 'the closed row');
   // Then they settle: both read rows leave for folded Quiet.
   await wait(SETTLE_BEAT_MS + 60);
   await until(() => rowOf(el, first!) === null && rowOf(el, second!) === null, 'the settle');
@@ -284,7 +305,7 @@ test.skipIf(!hasDom)('opening a second row while one is open moves nothing; clos
   // (The next row on screen, else the one before: which rows follow depends on ids when times tie.)
   const slot = rowInSlot(before, second!, (id) => rowOf(el, id) !== null)!;
   expect(slot).toBeTruthy();
-  expect(document.activeElement).toBe(rowOf(el, slot));
+  expectFocusOn(rowOf(el, slot), "the row in the closed row's slot");
 });
 
 test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind Show after the close; Show brings it in", async () => {
@@ -294,7 +315,7 @@ test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind
   const late = await agentSends('A late note from the agent.');
   act(() => pokeStream!());
   await until(() => el.querySelector('[data-inbox-notice]') !== null, 'the "1 new" notice');
-  expect(el.querySelector('[data-inbox-notice]')!.textContent).toContain('1 new in');
+  expect(el.querySelector('[data-inbox-notice]')!.textContent).toMatch(/^New from .+: “/);
   expect(rowOf(el, late)).toBeNull();
 
   closeThread();
@@ -302,7 +323,7 @@ test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind
   await until(() => rowOf(el, first) === null, 'the settle');
   // Closing settled only the person's own read: the agent's message still waits.
   expect(rowOf(el, late)).toBeNull();
-  expect(el.querySelector('[data-inbox-notice]')!.textContent).toContain('1 new in');
+  expect(el.querySelector('[data-inbox-notice]')!.textContent).toMatch(/^New from .+: “/);
 
   // Show from the keyboard: its line goes away, and focus goes to the row it brought in, not to the page.
   const notice = el.querySelector('[data-inbox-notice]') as HTMLButtonElement;
@@ -314,7 +335,7 @@ test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind
   await until(() => rowOf(el, late) !== null, 'Show');
   expect(sectionOfRow(el, late)).toBe('new');
   expect(el.querySelector('[data-inbox-notice]')).toBeNull();
-  expect(document.activeElement).toBe(rowOf(el, late));
+  expectFocusOn(rowOf(el, late), 'the row Show brought in');
 });
 
 // Show's brief light (design record "inbox-polish", item 6): the rows Show
@@ -330,7 +351,7 @@ test.skipIf(!hasDom)('Show lights exactly the rows it brought in, after they sli
   const reply = await agentSends('One more thing on this one.', moved);
   expect(reply).toBeTruthy();
   act(() => pokeStream!());
-  await until(() => el.querySelector('[data-inbox-notice]')?.textContent?.includes('2 new in') === true, 'the "2 new" notice');
+  await until(() => el.querySelector('[data-inbox-notice]')?.textContent?.startsWith('1 new thread, 1 reply') === true, 'the "1 new thread, 1 reply" notice');
   const lit = () => [...el.querySelectorAll('.ib-listcol [data-thread-id][data-lit]')].map((r) => r.getAttribute('data-thread-id')!).sort();
 
   // A close settles the person's own read and lights nothing.
@@ -417,7 +438,7 @@ test.skipIf(!hasDom)('a phone: Back shows the list as it was left, and it settle
   // As left: the row read is in place, no longer bold, with focus on it.
   expect(order(el)).toEqual(before);
   expect(rowOf(el, first!)!.classList.contains('ib-u')).toBe(false);
-  expect(document.activeElement).toBe(rowOf(el, first!));
+  expectFocusOn(rowOf(el, first!), 'the row read');
   act(() => (document.activeElement as HTMLElement).blur());
 
   await openRow(el, second!);
@@ -431,6 +452,35 @@ test.skipIf(!hasDom)('a phone: Back shows the list as it was left, and it settle
   await until(() => el.querySelector('section.ib-pane') === null, 'Back');
   expect(sectionOfRow(el, second!)).toBe('new');
   expect(document.activeElement?.closest('[data-thread-id]') ?? null).toBeNull();
+});
+
+// The failure this guards (App.tsx, Back over a covered list, archiveLeave.ts `leftOnBack`): a thread archived while
+// it covered the list (from another tab, or by its agent) left its row behind after Back, since Back only settled a
+// thread the latest list still had, and an open thread's row never leaves on a record.
+test.skipIf(!hasDom)('a phone: the open thread archived elsewhere; Back shows the list without its row, nothing else moved', async () => {
+  media.phone = true;
+  const el = await renderApp(`#project=${world.project}`);
+  const first = world.news[0]!;
+  const before = order(el);
+  await openRow(el, first);
+  // Another tab archives it (the same Inbox), and this window hears of it and reads the list again. (The plain
+  // `/api/inbox/threads` keeps an archived thread in Quiet; the window's own read, `archived=exclude`, drops it.)
+  await inboxApi.resolve(first, true);
+  const askedBefore = listAsked;
+  act(() => pokeStream!());
+  await until(() => listTaken.some((asked) => asked > askedBefore), 'the list read after the archive');
+  // The open thread's row stays while it is open, though the list read no longer has it.
+  expect(rowOf(el, first)).not.toBeNull();
+  // The phone's own Back (‹). Nothing reads the list between the tap and the check below: Back itself took the row
+  // out, not a later list read (which would also drop it, the thread being closed by then).
+  const takenAtBack = listTaken.length;
+  act(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  mouseClick(el.querySelector('section.ib-pane [data-phone-back]') as HTMLButtonElement);
+  await until(() => el.querySelector('section.ib-pane') === null, 'Back');
+  expect(listTaken.length).toBe(takenAtBack);
+  expect(rowOf(el, first)).toBeNull();
+  expect(order(el)).toEqual(before.filter((id) => id !== first));
+  expect(el.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('after a mouse close the window hands no row focus, and E marks nothing the person did not choose', async () => {
@@ -504,7 +554,7 @@ async function moreMenu(el: HTMLElement): Promise<HTMLElement> {
 async function headerReads(el: HTMLElement): Promise<string[]> {
   if (!el.querySelector('section.ib-pane [data-thread-more]')) return [];
   const menu = await moreMenu(el);
-  const labels = [...menu.querySelectorAll('[data-thread-read-item], [data-thread-move-back-item], [data-thread-unread-item]')].map((item) => item.textContent?.trim() ?? '');
+  const labels = [...menu.querySelectorAll('[data-thread-read-item], [data-thread-unread-item]')].map((item) => item.textContent?.trim() ?? '');
   await act(async () => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!.click());
   await until(() => document.querySelector('[data-thread-menu]') === null, 'the ⋯ menu shut');
   return labels;
@@ -752,7 +802,7 @@ test.skipIf(!hasDom)('E pressed before the look reaches the server takes the sam
   seenGate = null;
   await movedNow(el, first, 'E after the look landed');
   expect(posted.filter((path) => path.endsWith('/read'))).toEqual([]);
-  // Never marked read (no Move back): read by opening, so the header's ⋯ offers Mark unread.
+  // Never marked read (no /read written): read by opening, so the header's ⋯ offers Mark unread.
   expect(await headerReads(el)).toEqual(['Mark unread']);
   expect(await serverSection(first)).toBe('quiet');
 });
@@ -772,7 +822,12 @@ test.skipIf(!hasDom)('a look that never lands holds Mark read back only so long:
   await until(() => toastEl()?.textContent?.includes('Marked read') === true, 'the toast');
   expect(toastEl()!.textContent).toContain('Moves to Quiet');
   expect(sectionOfRow(el, first)).toBe('new');
-  await until(async () => (await headerReads(el)).includes('Move back to the top'), 'Move back in the header ⋯');
+  // Marked read: the header's ⋯ offers Mark unread alone, the way back to the top (no Move back, the owner, 2026-12-01).
+  await until(async () => {
+    const model = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
+    return (model.sections.flatMap((s) => s.threads).find((t) => t.thread_id === first)?.read_at ?? null) !== null;
+  }, 'the Mark read on the server');
+  expect(await headerReads(el)).toEqual(['Mark unread']);
 }, 15_000);
 
 test.skipIf(!hasDom)('a row already in Quiet offers no Mark read: not in the header, on hover, in the menu, nor E', async () => {
@@ -806,7 +861,7 @@ test.skipIf(!hasDom)('a screen reader closing the thread (a click with no pointe
   act(() => (document.activeElement as HTMLElement | null)?.blur?.());
   act(() => (el.querySelector('section.ib-pane [aria-label="Close the thread"]') as HTMLButtonElement).click());
   await until(() => el.querySelector('section.ib-pane') === null, 'the close');
-  expect(document.activeElement).toBe(rowOf(el, first));
+  expectFocusOn(rowOf(el, first), "the closed thread's row");
 });
 
 // Pins (approval "inbox-pinned-threads"): a pin is the person's own write on window furniture, so pinning
@@ -821,7 +876,7 @@ test.skipIf(!hasDom)('pinning the open thread leaves the held row order and the 
   await until(() => el.querySelector('[data-inbox-notice]') !== null, 'the "1 new" notice');
   const held = order(el);
   const notice = el.querySelector('[data-inbox-notice]')!.textContent;
-  expect(notice).toContain('1 new in');
+  expect(notice).toMatch(/^New from .+: “/);
   // Star thread from the header's ⋯ menu (Base UI opens on the pointer's press).
   const more = el.querySelector<HTMLElement>('[data-thread-more]')!;
   await act(async () => {
@@ -852,14 +907,14 @@ test.skipIf(!hasDom)("an agent's message in a Priority thread, while the list is
   await agentSends('A late note in the Priority thread.', added);
   act(() => pokeStream!());
   await until(() => el.querySelector('[data-inbox-notice]') !== null, 'the "1 new" notice');
-  expect(el.querySelector('[data-inbox-notice]')!.textContent).toContain('1 new in');
+  expect(el.querySelector('[data-inbox-notice]')!.textContent).toMatch(/^.+ replied in “/);
   expect(sectionOfRow(el, added)).toBe('priority');
 
   closeThread();
   await wait(SETTLE_BEAT_MS + 60);
   await until(() => sectionOfRow(el, first) !== 'new', 'the settle');
   expect(sectionOfRow(el, added)).toBe('priority');
-  expect(el.querySelector('[data-inbox-notice]')!.textContent).toContain('1 new in');
+  expect(el.querySelector('[data-inbox-notice]')!.textContent).toMatch(/^.+ replied in “/);
   act(() => (el.querySelector('[data-inbox-notice]') as HTMLButtonElement).click());
   await until(() => el.querySelector('[data-inbox-notice]') === null, 'Show');
   expect(sectionOfRow(el, added)).toBe('priority');

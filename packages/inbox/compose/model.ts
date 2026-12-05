@@ -6,10 +6,12 @@
 
 import { parseInboxGitUrl } from '@plannotator/core/inbox-git-url';
 import { derivePersonThreadSubject, suggestPersonThreadName } from '@plannotator/core/inbox-questions';
-import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, INBOX_HOST_NAMES, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
+import { startInKeptKey } from './startPlaces';
+import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 
 /** One live session with the project it works in: what To names. */
 export interface ComposeTarget extends InboxComposeSession {
@@ -23,7 +25,8 @@ export interface ComposeGroup {
   sessions: ComposeTarget[];
 }
 
-export const hostLabel = (host: string): string => INBOX_HOST_NAMES[host] ?? host;
+/** An agent's name from its host, and the app it runs in when a session says (`runtime`: Oh My Pi). */
+export const hostLabel = (host: string, runtime?: unknown): string => inboxHostName(host, runtime);
 
 /**
  * A project's name in its two parts: the folder's own name, and the parent
@@ -49,6 +52,15 @@ export function findTarget(projects: readonly InboxComposeProject[], session: st
 /** Whether a project group is the project the person is looking at (the list's filter, or the open thread's). */
 const isCurrent = (project: InboxComposeProject['project'], current: { id: string | null; root: string | null } | null): boolean =>
   !!current && ((current.id !== null && project.id === current.id) || (current.root !== null && project.root === current.root));
+
+/**
+ * A message about one project (a project icon's "Animate it", agents/AnimateIt.tsx): compose takes that project as the
+ * current one (To's order, where a new session starts, the line that says no agent is running), whatever the list or the
+ * open thread shows.
+ */
+export interface ComposeProjectRequest {
+  project?: { id: string; root: string | null; name: string } | null;
+}
 
 /**
  * The picker's groups: the session the person last sent to first (while it
@@ -79,7 +91,7 @@ export function filterGroups(groups: readonly ComposeGroup[], query: string, mac
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [...groups];
   const matches = (target: ComposeTarget) => {
-    const hay = [hostLabel(target.host), target.host, target.label ?? '', target.project.name, target.project.root, target.last_thread?.subject ?? '', machine].join(' ').toLowerCase();
+    const hay = [hostLabel(target.host, target.runtime), target.host, target.label ?? '', target.project.name, target.project.root, target.last_thread?.subject ?? '', target.place?.line ?? '', machine].join(' ').toLowerCase();
     return words.every((word) => hay.includes(word));
   };
   return groups.map((group) => ({ ...group, sessions: group.sessions.filter(matches) })).filter((group) => group.sessions.length > 0);
@@ -125,8 +137,13 @@ export function startedLine(target: Pick<ComposeTarget, 'started_at'>): string {
   return `started ${whenTime(target.started_at)}`;
 }
 
-/** The status chip: a word, never colour alone. */
-export const busyWord = (target: Pick<ComposeTarget, 'busy'>): 'Working' | 'Idle' => (target.busy ? 'Working' : 'Idle');
+/**
+ * The status chip: a word, never colour alone. Null for a host that reports no turns (`busy` null: Codex, Qwen Code,
+ * T3 Code, Antigravity): no word, never "Idle" (the owner's truth rules, 2026-11-18). Every place that names a live
+ * session's state goes through this.
+ */
+export const busyWord = (target: Pick<ComposeTarget, 'busy'> & { inbox_off?: true }): 'Working' | 'Idle' | typeof INBOX_OFF_LABEL | null =>
+  target.inbox_off === true ? INBOX_OFF_LABEL : target.busy === true ? 'Working' : target.busy === false ? 'Idle' : null;
 
 /** The subject a message starts its thread with: the store's own rule for a thread the person starts (core), so the preview never differs. */
 export function subjectPreview(body: string, files: readonly string[] = []): string | null {
@@ -219,15 +236,18 @@ export interface ComposeSnapshot {
   threadName?: string;
   /** The Board chip is on (approval "inbox-compose-board-chip"); absent counts as off. */
   board?: boolean;
+  /** "Starts in" changed for this message (approval "new-message-starts-in"); absent counts as not changed. */
+  startIn?: string | null;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request'> | null): ComposeSnapshot {
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
     files: (draft?.files ?? []).map((file) => file.upload_id),
     threadName: draft?.thread_name ?? '',
     board: draft?.board_request === true,
+    startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null),
   };
 }
 
@@ -267,7 +287,8 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
     now.session !== saved.session ||
     now.files.join('\n') !== saved.files.join('\n') ||
     (now.threadName ?? '').trim() !== (saved.threadName ?? '').trim() ||
-    (now.board === true) !== (saved.board === true)
+    (now.board === true) !== (saved.board === true) ||
+    (now.startIn ?? null) !== (saved.startIn ?? null)
   );
 }
 
@@ -342,7 +363,7 @@ export function composeActions(query: string, targets: readonly ComposeTarget[],
   // "New review…" (Settings → Capabilities → Code review): "review", "pull", and "new" as New message's own.
   if (reviews && words.some((word) => callsReview(word) || word === 'new')) out.push({ kind: 'review' });
   const named = targets.filter((target) => {
-    const hay = `${hostLabel(target.host)} ${target.host} ${target.label ?? ''} ${target.project.name}`.toLowerCase();
+    const hay = `${hostLabel(target.host, target.runtime)} ${target.host} ${target.label ?? ''} ${target.project.name}`.toLowerCase();
     return words.every((word) => hay.includes(word) || callsAction(word));
   });
   // Only when a word names the session (not the action words alone).
@@ -356,7 +377,7 @@ export const actionLabel = (action: ComposeAction): string =>
     ? 'New message…'
     : action.kind === 'review'
       ? 'New review…'
-      : `Message ${hostLabel(action.target.host)}${action.target.label ? ` · ${action.target.label}` : ''} in ${action.target.project.name}`;
+      : `Message ${hostLabel(action.target.host, action.target.runtime)}${action.target.label ? ` · ${action.target.label}` : ''} in ${action.target.project.name}`;
 
 // ── Launch: start a new session from To (behind `inboxLaunch.enabled`, on unless false; docs/agent-guides/inbox-launch.md) ──
 
@@ -474,7 +495,9 @@ export function filterLaunchProjects(projects: readonly LaunchProject[], query: 
 }
 
 /** The status line beside Send for a start: none, as for a message to a live session, unless the folder is gone (screen 13). */
-export function startStatusLine(start: ComposeStart): string {
+export function startStatusLine(start: ComposeStart, held: InboxLaunchHeld | null = null): string {
+  // Too old for Plannotator's plugin (heldStart.ts): Start is held, and the note above says why.
+  if (held) return `Update ${start.name} to start it.`;
   if (!start.project.exists) return 'Pick a folder to start in.';
   // C13, decision 11a: what the Send does first.
   return start.clone ? `Clones ${start.clone.slug}, then starts ${start.name}.` : '';
@@ -549,9 +572,9 @@ export function newSessionTip(name: string, machineName: string | null, asleep: 
   return `New session in ${named}${asleep ? ", starts when it's back" : ''}`;
 }
 
-/** "+" on project rows at all (F1-F7): while agents can be started from New message here, and never on a tailnet guest's page (a guest can't start one). */
-export function projectPlusOn(launchEnabled: boolean | undefined, guestPage: boolean): boolean {
-  return launchEnabled === true && !guestPage;
+/** "+" on project rows at all (F1-F7): while agents can be started from New message here. */
+export function projectPlusOn(launchEnabled: boolean | undefined): boolean {
+  return launchEnabled === true;
 }
 
 /**
@@ -649,3 +672,10 @@ export function launchGroups(input: {
   const groups = [...all].sort((a, b) => (at(a.id) === at(b.id) ? a.order - b.order : at(a.id) > at(b.id) ? -1 : 1)).map((g) => lead(g.group));
   return { grouped: true, groups };
 }
+
+/**
+ * The idempotency key of "Send to that thread" after the Send under `sendKey` was refused for its name: its own,
+ * since that key is already held for the Send's route (here, and by another computer's outbox and door), and the same
+ * for a retry of the same press, since the Send's key changes only when what would be sent does.
+ */
+export const joinThreadKey = (sendKey: string): string => `${sendKey}:thread`;

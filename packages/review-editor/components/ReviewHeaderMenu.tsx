@@ -17,7 +17,7 @@ import type { Origin } from '@plannotator/shared/agents';
 
 export interface CompactReviewDestination {
   value: 'agent' | 'platform';
-  platform: 'github' | 'gitlab' | 'bitbucket';
+  platform: 'github' | 'gitlab' | 'bitbucket' | 'forgejo';
   platformLabel: string;
   onChange: (value: 'agent' | 'platform') => void;
 }
@@ -79,11 +79,8 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
 
   return (
     <ActionMenu
+      compactEdgeSwipe={compactTouchLayout}
       panelWidth="wide"
-      panelClassName={compactTouchLayout
-        ? 'absolute top-full right-0 mt-1 w-[min(18rem,calc(100vw-1rem))] max-h-[calc(var(--pn-viewport-height,100vh)-4.5rem-var(--pn-safe-top)-var(--pn-safe-bottom))] overflow-y-auto rounded-lg border border-border bg-popover py-1 shadow-xl z-[70]'
-        : undefined
-      }
       renderTrigger={({ isOpen, toggleMenu }) => (
         <button
           data-pn-touch-target
@@ -121,7 +118,7 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
           {compactTouchLayout && (compactDestination || compactActions.length > 0) && (
             <>
               <div className="px-3 py-2 space-y-2">
-                <ActionMenuSectionLabel>Review</ActionMenuSectionLabel>
+                <ActionMenuSectionLabel plain>Review</ActionMenuSectionLabel>
                 {compactDestination && (
                   <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-0.5" aria-label="Review destination">
                     {(['agent', 'platform'] as const).map((destination) => {
@@ -134,7 +131,7 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
                           key={destination}
                           aria-pressed={selected}
                           onClick={() => compactDestination.onChange(destination)}
-                          className={`flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          className={`flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                             selected
                               ? 'bg-background text-foreground shadow-sm'
                               : 'text-muted-foreground hover:text-foreground'
@@ -169,7 +166,7 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
           )}
 
           <div className="px-3 py-2 space-y-1.5">
-            <ActionMenuSectionLabel>Theme</ActionMenuSectionLabel>
+            <ActionMenuSectionLabel plain>Theme</ActionMenuSectionLabel>
             <div className="flex items-center gap-1 rounded-lg bg-muted/50 p-0.5">
               {THEME_MODES.map(({ id, label, Icon }) => (
                 <button
@@ -179,7 +176,7 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
                     closeMenu();
                     setTheme(id);
                   }}
-                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                     theme === id
                       ? 'bg-background text-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
@@ -242,7 +239,7 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
                     onOpenAnnotations();
                   }}
                   icon={<SidebarIcon />}
-                  label="Annotations"
+                  label="Comments"
                 />
               )}
               {onOpenAI && (
@@ -252,7 +249,7 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
                     onOpenAI();
                   }}
                   icon={<SparklesIcon className="w-3.5 h-3.5" />}
-                  label="AI Chat"
+                  label="AI"
                 />
               )}
               {onOpenAgents && (
@@ -262,7 +259,7 @@ export const ReviewHeaderMenu: React.FC<ReviewHeaderMenuProps> = ({
                     onOpenAgents();
                   }}
                   icon={<ReviewAgentsIcon className="w-3.5 h-3.5" />}
-                  label="Review Agents"
+                  label="Agents"
                 />
               )}
             </>
@@ -344,7 +341,7 @@ const FileTreeMenuIcon = () => (
 const KbdHint: React.FC<{ keys: string[] }> = ({ keys }) => (
   <span className="inline-flex items-center gap-0.5 ml-auto">
     {keys.map((k, i) => (
-      <kbd key={i} className="inline-flex items-center justify-center h-[18px] min-w-[18px] px-1 rounded bg-muted border border-border/60 text-[10px] font-mono leading-none text-muted-foreground">
+      <kbd key={i} className="inline-flex items-center justify-center h-[18px] min-w-[18px] px-1 rounded bg-muted border border-border/60 text-xs font-mono leading-none text-muted-foreground">
         {k}
       </kbd>
     ))}

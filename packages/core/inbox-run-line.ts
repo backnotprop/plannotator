@@ -35,6 +35,70 @@ import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
  */
 export const INBOX_TURN_FAILED_WORDS = "couldn't answer";
 
+/** A start in Rex whose session never connected: the failed line's cause (the agent's own tab says why; the line has its own frame). */
+export const INBOX_RUN_REX_NOT_CONNECTED = "Look at its tab there.";
+/** Try again on a Rex session the Inbox may not have heard from yet since it started (its connection retries every minute at most). */
+export const INBOX_REX_MAY_RUN = "It may still be running in Rex. Try again in a minute.";
+/** Try again, or a reply's restart, on a Rex session whose process still runs (its tab, or wherever it was resumed): nothing starts beside it. */
+export const INBOX_REX_STILL_RUNS = "It's still running, so it can't start again yet.";
+/** Stop of a session that runs in Rex when Rex said no to closing its pane. */
+export const INBOX_RUN_IN_REX_STOP = "Rex didn't close its tab. Stop it in its tab there.";
+/** Stop of a session that runs in Rex when Rex did not answer in time (it may still close it). */
+export const INBOX_RUN_IN_REX_NO_ANSWER = "Rex didn't answer. Stop it in its tab there.";
+/** Stop of a session that runs in Rex when the Inbox never learned its pane (Rex was not asked). */
+export const INBOX_RUN_IN_REX_NO_TAB = "The Inbox doesn't know its tab in Rex. Stop it in its tab there.";
+/** Stop of a session in a Rex pane the Inbox did not open, when its process could not be found: nothing was closed. */
+export const INBOX_RUN_IN_REX_ELSEWHERE = "It runs in a tab the Inbox didn't open. Stop it there.";
+/** Stop of an agent in Rex whose process could not be found or ended (`ps` unread, a wrapper only, the signal refused). */
+export const INBOX_RUN_IN_REX_COULDNT = "Couldn't stop it. Stop it in its tab.";
+/** A reply to a session that ran in Rex, while Rex is not on this computer: the failed line's cause. */
+export const INBOX_REX_NOT_HERE_AGAIN = "Rex isn't open on this computer.";
+/**
+ * The same where Rex is a server with no app on that computer (Linux, FreeBSD) and it did not answer. The owner
+ * approved these words and the shared ones below (2026-11-18); the Mac's lines above and in RunLine.tsx are untouched.
+ * No computer is named: the person usually reads this from another one.
+ */
+export const INBOX_REX_SERVER_AWAY_AGAIN = "Rex's server isn't running.";
+/** The run line's note for a start that went to the background for that reason. */
+export const INBOX_REX_SERVER_AWAY = "Rex's server isn't running, so it started in the background.";
+/** Settings → Agents, Rex chosen, for that reason. */
+export const INBOX_REX_SERVER_AWAY_SETTINGS = "Rex's server isn't running now, so new agents start in the background until it is.";
+/** The Rex server there is another account's (a shared server): the Inbox never starts an agent on it. */
+export const INBOX_REX_SHARED = "Rex here runs as another account, so it started in the background.";
+export const INBOX_REX_SHARED_AGAIN = "Rex here runs as another account.";
+/** A reply to a session that ran in Rex, when Rex said no to its new tab (an error answer): the failed line's cause. */
+export const INBOX_REX_REFUSED_AGAIN = "Rex didn't open a tab for it.";
+/** Open in Terminal for a session that runs in Rex (its line offers none; an older window's press). */
+export const INBOX_RUN_IN_REX_OPEN = "This agent runs in Rex. Open its tab there.";
+
+// ── Started in T3 Code (Settings → Agents' "Start new agents in" T3 Code): each sentence is Rex's, the name swapped ──
+
+/** A start in T3 Code whose thread never connected: the failed line's cause (`INBOX_RUN_REX_NOT_CONNECTED`'s twin). */
+export const INBOX_RUN_T3_NOT_CONNECTED = "Look at its thread there.";
+/** The run line's note for a start that went to the background because T3 Code was not open (Rex's "Rex isn't open on this computer, …"). */
+export const INBOX_T3_NOT_HERE = "T3 Code isn't open on this computer, so it started in the background.";
+/** The same because T3 Code said no: no model for that agent, a refused token or start (Rex's "Rex didn't open a tab for it, …"). */
+export const INBOX_T3_REFUSED = "T3 Code didn't start a thread for it, so it started in the background.";
+/**
+ * The run line's note for a start T3 Code refused, saying what it refused when it said: the model (the person's, or
+ * the one it was tried on), the person's effort, no model at all for that agent, or the folder; else `INBOX_T3_REFUSED`.
+ */
+export function inboxT3RefusedWords(t3: { why?: "no_model" | "project"; declined?: string; declined_effort?: string } | undefined): string {
+  if (t3?.declined) return `T3 Code didn't take the model ${t3.declined}, so it started in the background.`;
+  if (t3?.declined_effort) return `T3 Code didn't take the effort ${t3.declined_effort}, so it started in the background.`;
+  if (t3?.why === "no_model") return "T3 Code has no model for it here, so it started in the background.";
+  if (t3?.why === "project") return "T3 Code didn't add this folder as a project, so it started in the background.";
+  return INBOX_T3_REFUSED;
+}
+/** Settings → Agents, T3 Code chosen and not open (Rex's "Rex isn't open on this computer now, …"). */
+export const INBOX_T3_NOT_HERE_SETTINGS = "T3 Code isn't open on this computer now, so new agents start in the background until it is.";
+/** Open in Terminal for an agent T3 Code runs (its line offers none; an older window's press). `INBOX_RUN_IN_REX_OPEN`'s twin. */
+export const INBOX_RUN_IN_T3_OPEN = "This agent runs in T3 Code. Open its thread there.";
+/** Stop for an agent T3 Code runs: T3 has no Stop from outside (its line offers none; an older window's press). */
+export const INBOX_RUN_IN_T3_STOP = "This agent runs in T3 Code. Stop it in its thread there.";
+/** Try again on an agent T3 Code runs that never connected: nothing here starts it again (an older window's press). */
+export const INBOX_RUN_IN_T3_AGAIN = "This agent runs in T3 Code. Look at its thread there.";
+
 /** A start that has not connected within this long is not "starting" any more. */
 export const INBOX_RUN_START_GRACE_MS = 60_000;
 
@@ -73,6 +137,8 @@ export interface InboxRunEvidence {
   stoppedNote?: string | null;
   /** What of Plannotator's connects the session ("plugin" when not given; Pi's "extension"). */
   connector?: string;
+  /** False when the Inbox can't start the session again (T3 Code runs it): the "not connected" line offers no Try again. */
+  restartable?: boolean;
   /** `cd <folder> && claude attach <ref>`; null before the session exists. */
   attachCommand: string | null;
   /** The launch's folder as the person knows it (`~/…`), for the failed line of a folder the Send made. */
@@ -83,19 +149,43 @@ export interface InboxRunEvidence {
   cloneRunning?: boolean;
   /** When the oldest permission question of ours still open was asked (its hook holds it), or null. */
   permissionSince?: number | null;
+  /** A start in Rex (`InboxRun.rex`): on every line it gives. */
+  rex?: InboxRun["rex"];
+  /** A start in T3 Code (`InboxRun.t3`): on every line it gives. */
+  t3?: InboxRun["t3"];
+  /** A start in Orca (`InboxRun.orca`): on every line it gives. */
+  orca?: InboxRun["orca"];
 }
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
 /**
- * The session a launched root started: its record's, else its `to` while that is still the placeholder or, on an older
- * launch that started, the session. Null when the root was moved before any session started, and on a thread no launch made.
+ * The session a launched message (a root, or a reply sent to a new session) started: its record's, else its `to` while
+ * that is still the placeholder or, on an older launch that started, the session. Null when it was moved before any
+ * session started, and on a message no launch made.
  */
 export function inboxLaunchedSession(root: { to?: { session: string } | null; launch?: Pick<InboxLaunchRecord, "session" | "session_ref"> | null }): string | null {
   if (!root.launch) return null;
   if (root.launch.session) return root.launch.session;
   const to = root.to?.session ?? null;
   return to && (to.startsWith("launch:") || root.launch.session_ref) ? to : null;
+}
+
+/**
+ * A bridge command's `launched` (approval "inbox-launched-agent-note"): set only on the message a launch was made for
+ * (a launched thread's root, or a reply sent to a new session), while it is addressed to the session its launch
+ * started (never once the person moved it to another session, never on a deleted launch), so only that session's
+ * first wake carries the launched lines. `project`: started in a project folder, not a scratch folder, one the Send
+ * made, or a clone. Null for every other message.
+ */
+export function inboxLaunchedWakeOf(message: {
+  to?: { session: string } | null;
+  launch?: Pick<InboxLaunchRecord, "agent" | "session" | "session_ref" | "scratch" | "made_folder" | "clone" | "deleted_at"> | null;
+}): { agent: InboxLaunchRecord["agent"]; project: boolean } | null {
+  const launch = message.launch;
+  if (!launch || launch.deleted_at || !message.to) return null;
+  if (inboxLaunchedSession(message) !== message.to.session) return null;
+  return { agent: launch.agent, project: !launch.scratch && !launch.made_folder && !launch.clone };
 }
 
 export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
@@ -126,6 +216,9 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     cause: null,
     untrusted: false,
     attach_command: e.attachCommand,
+    ...(e.rex ? { rex: e.rex } : {}),
+    ...(e.t3 ? { t3: e.t3 } : {}),
+    ...(e.orca ? { orca: e.orca } : {}),
     // A clone that is done: the line after it still names it (E11's "Cloned into …", E10's trust words).
     ...(clone && clone.state === "done" ? { clone: cloneOf() } : {}),
     ...extra,
@@ -159,7 +252,10 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;
   if (inGrace) return starting();
   const hostStopped = e.host === "absent" || host?.state === "stopped" || host?.state === "done";
-  if (!e.seenLive && !hostStopped) return line("failed", { cause: `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?` });
+  // The person's Stop says stopped, even before the agent took its first message (a Rex tab closed by Stop).
+  // An Orca chat that never reached the Inbox gets the plain words: its chat holds only the fixed first line, so the
+  // cause to check is Plannotator's plugin in that folder (off, or older than the chat's poll field).
+  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
   const byPerson = e.stoppedByPersonAt !== null;
   // Not the person's Stop: the host's own words, when it has some.
   return line("stopped", { stopped_by_person: byPerson, since: iso(e.stoppedByPersonAt), ...(!byPerson && e.stoppedNote ? { cause: e.stoppedNote } : {}) });

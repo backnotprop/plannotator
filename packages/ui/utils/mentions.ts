@@ -27,6 +27,7 @@ export interface MentionPerson {
    * means the muted surface). Absent → no avatar column, the 0.43.1 row.
    */
   readonly avatar?: { readonly url?: string; readonly initials?: string; readonly tint?: string };
+  readonly mark?: ReactNode;
   /**
    * Whether this person can open the document. Host data: rows render
    * identically either way, and a `false` row is only special when the host
@@ -40,6 +41,18 @@ export interface MentionPerson {
    * list, exactly as before.
    */
   readonly group?: string;
+  /**
+   * Other names a query finds this person by (a name the host's person gave
+   * it). The menu leads the row with the first (`mentionName`), so a row found
+   * by it shows what was typed, as the Inbox's reply box does; the token stays
+   * `label`.
+   */
+  readonly alsoKnownAs?: readonly string[];
+}
+
+/** The name the menu draws on a person's row: its first other name, else its label. Never the token (`mentionToken`). */
+export function mentionName(person: MentionPerson): string {
+  return person.alsoKnownAs?.[0] ?? person.label;
 }
 
 /** The opt-in `@` mention source for `CommentPopover`'s composer. */
@@ -161,6 +174,7 @@ export function mentionMatches(
     if (trigger.query === '') return true;
     return (
       person.label.toLowerCase().includes(trigger.query) ||
+      (person.alsoKnownAs ?? []).some((name) => name.toLowerCase().includes(trigger.query)) ||
       (matchDetail && (person.detail ?? '').toLowerCase().includes(trigger.query))
     );
   });

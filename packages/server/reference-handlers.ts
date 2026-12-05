@@ -55,6 +55,7 @@ import {
 } from "@plannotator/shared/source-save-node";
 import type { AnnotateHistoryResult } from "@plannotator/shared/annotate-history";
 import { preloadFile } from "@pierre/diffs/ssr";
+import { PIERRE_LONG_LINE_OPTIONS } from "@plannotator/core/pierre-long-lines";
 
 /**
  * Subset of AnnotateHistoryResult the folder /api/doc path actually needs.
@@ -82,6 +83,7 @@ export interface HandleDocOptions {
 	 *  (`resolveBundleSourceSavePaths`). Every other document stays read-only. */
 	sourceSaveBundlePaths?: ReadonlySet<string>;
 	onSourceDocumentServed?: (path: string) => void;
+	onDocumentServed?: (path: string) => void;
 	rootPaths?: string[];
 	/** A reader on this machine (`isThisMachineReader`, this-machine-reader.ts): documents are served from anywhere, code files keep the roots (`isDocServeAllowed`). */
 	anyPath?: boolean;
@@ -222,6 +224,7 @@ function applyDocOptions<T extends Record<string, unknown>>(
 }
 
 function docJson(data: Record<string, unknown>, options?: HandleDocOptions, sourceSnapshot?: SourceFileSnapshot): Response {
+	if (typeof data.filepath === "string") options?.onDocumentServed?.(data.filepath);
 	return Response.json(applyDocOptions(data, options, sourceSnapshot));
 }
 
@@ -264,7 +267,8 @@ async function readCodeFile(path: string, input: string, parsed: ParsedCodePath)
 		try {
 			const result = await preloadFile({
 				file: { name: displayName, contents },
-				options: { disableFileHeader: true },
+				// Long lines drawn whole, never cut, the same as the page's File (pierre-long-lines.ts).
+				options: { disableFileHeader: true, ...PIERRE_LONG_LINE_OPTIONS },
 			});
 			prerenderedHTML = result.prerenderedHTML;
 		} catch {

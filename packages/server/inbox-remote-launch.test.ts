@@ -11,13 +11,15 @@
  *  1. Each machine's health says it takes launches from its linked machines.
  *  2. A press in A's window starts Claude Code on B through the forward: B's fake runs `--bg` in B's folder, A's
  *     runs nothing, and B's launch records that A started it. The thread lives on B; A reads its run line.
+ *     A file New message uploaded to A goes with the launch: B's root carries it, the same bytes.
  *  3. An agent's bare call through the forward is refused (`window_only`), nothing is held, nothing starts; so is
  *     a machine's own call at the door without the window's mark. A Stop pressed in A's window stops B's session;
  *     a bare Stop is refused.
  *  4. Trust and start across the link: B's untrusted folder is offered to A's window with B's own facts; one press
  *     trusts it on B (B's Claude config) and starts there.
- *  5. B asleep: a launch from A waits (202 queued). Cancel takes one back before it ever left; the other starts on
- *     B exactly once when B is back, and the cancelled one never does; an agent's bare Cancel of a held launch can't.
+ *  5. B asleep: A's machines read still carries B's last launch read (a new window lists B's projects), and a
+ *     launch from A waits (202 queued). Cancel takes one back before it ever left; the other starts on B exactly once
+ *     when B is back, and the cancelled one never does; an agent's bare Cancel of a held launch can't.
  *  8. Another folder on B: A's window lists B's folder names under B's home (never hidden ones, never outside home),
  *     an agent's bare read and a door read without the mark are refused, and a launch in a folder that is not a
  *     project yet starts there and makes it one of B's projects.
@@ -198,8 +200,28 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       const root = (own.thread.messages as Json[])[0]!;
       expect(root.launch.from).toEqual({ machine: here.id, name: here.name });
       expect(root.launch.folder).toBe(there.project.root);
+      // The session there takes the root as a launched wake (approval "inbox-launched-agent-note"), as a local launch does.
+      await waitFor(`the first wake on ${there.name}`, async () => there.fake.wakes().some((w) => w.id === root.id));
+      expect(there.fake.wakes().find((w) => w.id === root.id)!.launched).toEqual({ agent: "claude-code", project: true });
       // And this machine reads its run line through the forward.
       await waitFor(`${here.name} reads the run line`, async () => ["starting", "working"].includes((await getJson(here, `/api/inbox/m/${there.id}/threads/${answer.thread_id}`)).run?.state));
+    }
+  }, 60_000);
+
+  test("2c. a new session on the other machine takes the files New message uploaded here: its root carries them, the same bytes", async () => {
+    for (const [here, there] of both()) {
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const uploaded = await fetch(`${base(here)}/api/inbox/uploads?${new URLSearchParams({ name: "trace.log", serverSession })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: `409 twice from ${here.name}\n` });
+      expect(uploaded.status).toBe(200);
+      const upload = ((await uploaded.json()) as Json).upload.upload_id as string;
+      const before = startsIn(there, there.project.root).length;
+      const sent = await windowPost(here, `/api/inbox/m/${there.id}/messages`, { ...launchBody(`k-files-${here.name}`, there.project.id), uploads: [upload] });
+      expect(sent.status).toBe(200);
+      const answer = (await sent.json()) as Json;
+      const root = ((await getJson(there, `/api/inbox/threads/${answer.thread_id}`)).thread.messages as Json[])[0]!;
+      expect((root.attachments as Json[]).map((f) => f.name)).toEqual(["trace.log"]);
+      expect(readFileSync(root.attachments[0].path, "utf8")).toBe(`409 twice from ${here.name}\n`);
+      await waitFor(`--bg on ${there.name}`, async () => startsIn(there, there.project.root).length === before + 1);
     }
   }, 60_000);
 
@@ -267,8 +289,12 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
 
   test("5. a machine asleep: the launch waits, Cancel takes one back, the other starts once when it is back", async () => {
     for (const [here, there] of both()) {
+      await getJson(here, `/api/inbox/m/${there.id}/sessions`);
       await stopInbox(there.w);
       await waitFor(`${here.name} sees ${there.name} asleep`, async () => (await stateOf(here, there)) === "offline", 30_000);
+      // A window opened now still lists its projects in New message: this Inbox kept that machine's last read.
+      const keptRead = ((await getJson(here, "/api/inbox/machines?launch_reads=1")).launch_reads as Json)[there.id];
+      expect((keptRead.launch.projects as Json[]).map((p) => p.id)).toContain(there.project.id);
       const kept = await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-held-${here.name}`, there.project.id));
       expect(kept.status).toBe(202);
       expect(((await kept.json()) as Json).outbox.state).toBe("queued");

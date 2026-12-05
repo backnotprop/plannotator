@@ -3,8 +3,11 @@
  * Pure: what each machine's group holds, each agent's name, the thread its row opens and the facts its hover card
  * says, from data the window already has (the list's `agents`, its rows and the linked machines). No read of its own.
  */
-import { INBOX_HOST_NAMES, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
+import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
+import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
+import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
+import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
 import { awayLine, isAway, type MachinesModel } from '../machines';
 
@@ -12,20 +15,39 @@ export interface AgentEntry {
   agent: InboxAgent;
   /** The machine it runs on; null when no machine is linked (one flat list). */
   machine: string | null;
-  /** Its name on the row: its title, else its thread's name, else its project, else its host. */
+  /** Its name on the row (`agentRowName`). */
   name: string;
   /** The thread its row opens: its launch's, else its newest thread (one waiting on the person first). */
   thread: { id: string; subject: string } | null;
 }
 
 export interface AgentsGroup {
-  /** The machine; null for the one flat list (no machine linked). */
+  /** The machine; null for the one flat list (no machine linked) and for the cloud agents' group. */
   machine: MachineView | null;
+  /** The cloud agents' group: every machine's cloud agents, each entry keeping its own `machine`. */
+  cloud?: true;
   agents: AgentEntry[];
 }
 
+/** A cloud agent (a Claude Code routine, a Grok Bot…): it runs in the cloud, paired to a machine's Inbox, not on it. */
+export const isCloudAgent = (agent: InboxAgent): boolean => isInboxCloudHost(agent.host) || isInboxCloudSession(agent.session);
+
+/** The status order used by the Agents sidebar when "Show agent status" is on. */
+export function sortAgentEntries(entries: readonly AgentEntry[], statusOn: boolean): AgentEntry[] {
+  if (!statusOn) return [...entries];
+  const rank = (entry: AgentEntry): number => {
+    if (entry.agent.status_mark?.state === 'blocked') return 0;
+    if (entry.agent.status_mark?.state === 'working') return 1;
+    return 2;
+  };
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
+    .map(({ entry }) => entry);
+}
+
 /** An agent's host in words ("Claude Code"); "An agent" when nothing said. */
-export const agentHostName = (host: string | null): string => (host ? (INBOX_HOST_NAMES[host] ?? host) : 'An agent');
+export const agentHostName = (host: string | null, runtime?: unknown): string => (host ? inboxHostName(host, runtime) : 'An agent');
 
 const rowName = (row: InboxListRow) => (row.thread_name ?? row.subject ?? '').trim();
 
@@ -60,13 +82,33 @@ export function agentThread(agent: InboxAgent, machine: string | null, self: str
 }
 
 /** An agent's sessions: the one it runs as and those its conversation had before, but for the ones in `others` (listed as agents of their own). */
-function agentSessions(agent: InboxAgent, others?: ReadonlySet<string>): string[] {
+export function agentSessions(agent: InboxAgent, others?: ReadonlySet<string>): string[] {
   return [agent.session, ...(agent.continues ?? []).filter((old) => !others?.has(old))];
 }
 
-/** An agent's name on its row: its title, else its thread's name, else its project, else its host. */
-export function agentRowName(agent: InboxAgent, thread: AgentEntry['thread']): string {
-  return agent.label?.trim() || thread?.subject || agent.project?.name || agentHostName(agent.host);
+/**
+ * A session's own name, one ladder on every device (owner, 2026-11-15): the name the person gave it in the Inbox
+ * (put on as `label`, agentsList.ts), else the name given in its host (`label`: Claude Code's /rename or --name,
+ * Pi's, OpenCode's), else the title its host generated (`title`). Null when it has none of them.
+ */
+export function agentOwnName(agent: InboxAgent): string | null {
+  return agent.label?.trim() || agent.title?.trim() || null;
+}
+
+/**
+ * Where an agent is named. `list`: the sidebar's Agents list (its rows, hover card and the list's agent filter),
+ * where nothing else says which agent it is. `thread`: inside a thread (the reply picker and its pill, a thread's
+ * sessions), where the thread's own name would only repeat the title the person is reading.
+ */
+export type AgentNameContext = 'list' | 'thread';
+
+/**
+ * An agent's name: its own name (`agentOwnName`), else in the `list` the name of the thread it got first (frozen:
+ * never the newest or the waiting one) and then its project, else its agent's name. Never its session id.
+ */
+export function agentRowName(agent: InboxAgent, context: AgentNameContext = 'list'): string {
+  const fallback = context === 'list' ? agent.first_thread?.name.trim() || agent.project?.name : null;
+  return agentOwnName(agent) || fallback || agentHostName(agent.host, agent.runtime);
 }
 
 /**
@@ -79,9 +121,19 @@ export function agentRowName(agent: InboxAgent, thread: AgentEntry['thread']): s
  * polls (`InboxAgent.continues`). Then both are listed, and when both open the same thread it is one conversation to
  * the person, so only the continuing one is drawn. Two agents that share a thread and do not continue one another
  * stay two rows.
+ *
+ * Cloud agents (`isCloudAgent`) run on no machine: they leave their machine's group for one group of their own, last,
+ * there only while it has agents. Each keeps its `machine`, the Inbox it is paired to, which Stop, Rename and its
+ * threads go through.
  */
-export function agentsGroups(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel, rows: readonly InboxListRow[]): AgentsGroup[] {
-  return sectionGroups(groups, machines).map(({ group, machine, view }) => ({ machine: view, agents: groupEntries(group, machine, machines.self, rows).shown }));
+export function agentsGroups(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel, rows: readonly InboxListRow[], statusOn = false): AgentsGroup[] {
+  const cloud: AgentEntry[] = [];
+  const local = sectionGroups(groups, machines).map(({ group, machine, view }) => {
+    const shown = groupEntries(group, machine, machines.self, rows).shown;
+    cloud.push(...shown.filter((entry) => isCloudAgent(entry.agent)));
+    return { machine: view, agents: sortAgentEntries(shown.filter((entry) => !isCloudAgent(entry.agent)), statusOn) };
+  });
+  return cloud.length ? [...local, { machine: null, cloud: true, agents: sortAgentEntries(cloud, statusOn) }] : local;
 }
 
 /** Each group the section draws: one flat group of this Inbox's agents with no machine linked, else one per machine. */
@@ -89,6 +141,14 @@ function sectionGroups(groups: readonly InboxAgentsGroup[] | null, machines: Mac
   const self = machines.self;
   if (machines.all.length === 0) return [{ group: groups?.find((g) => !g.machine || g.machine === self), machine: null, view: null }];
   return machines.all.map((view) => ({ group: groups?.find((g) => (g.machine ?? self) === view.id), machine: view.id, view }));
+}
+
+/**
+ * Every agent the list names, the ended ones too, per group the section draws (`sectionGroups`): the list's Agents
+ * view (agentsView/model.ts) groups threads under them. `machine` null: no machine linked.
+ */
+export function namedAgents(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel): { machine: string | null; view: MachineView | null; known: boolean; agents: readonly InboxAgent[] }[] {
+  return sectionGroups(groups, machines).map(({ group, machine, view }) => ({ machine, view, known: group !== undefined, agents: group?.agents ?? [] }));
 }
 
 /** `entry` is the older session of `later`'s conversation and opens the same thread: one row, `later`'s. */
@@ -101,7 +161,7 @@ function groupEntries(group: InboxAgentsGroup | undefined, machine: string | nul
   const others = new Set(listed.map((agent) => agent.session));
   const all = listed.map((agent) => {
     const thread = agentThread(agent, machine, self, rows, others);
-    return { agent, machine, name: agentRowName(agent, thread), thread };
+    return { agent, machine, name: agentRowName(agent), thread };
   });
   return { all, shown: all.filter((entry) => !all.some((later) => drawnAs(entry, later))), others };
 }
@@ -132,8 +192,7 @@ export function agentListFilter(id: string, groups: readonly InboxAgentsGroup[] 
     if (!entry) {
       // Ended (not listed), or an older session drawn as another row: its own sessions.
       const agent = group.agents.find((a) => a.id === id)!;
-      const thread = agentThread(agent, machine, self, rows, others);
-      return { id, name: agentRowName(agent, thread), machine, sessions: agentSessions(agent, others), launches: agent.launch ? [agent.launch.thread_id] : [] };
+      return { id, name: agentRowName(agent), machine, sessions: agentSessions(agent, others), launches: agent.launch ? [agent.launch.thread_id] : [] };
     }
     const one = [entry, ...all.filter((older) => drawnAs(older, entry))];
     return {
@@ -159,6 +218,29 @@ export function filterAgentRows(sections: readonly InboxListSection[], filter: A
   return sections.map((section) => ({ ...section, threads: section.threads.filter((row) => agentRowOf(row, filter, self)) }));
 }
 
+/** What a Rex pane blocked on the person waits for (OSC 7501's `kind`), after "waiting on you in Rex". */
+export const REX_WAITING_WORDS: Record<'permission' | 'question' | 'auth' | 'other', string> = {
+  permission: ': a permission prompt',
+  question: ': a question',
+  auth: ': a sign-in',
+  other: '',
+};
+
+/** Its Rex pane's word, where the Inbox had none of its own (the server folded it into `state`); null otherwise. */
+function rexStateWords(agent: InboxAgent): string | null {
+  const rex = agent.rex_status;
+  if (agent.state === 'waiting' && agent.waiting === 0 && rex?.state === 'blocked') return `Waiting on you in Rex${REX_WAITING_WORDS[rex.kind ?? 'other']}`;
+  if (agent.state === 'idle' && rex?.state === 'done') return 'Done';
+  if (agent.state === 'idle' && rex?.state === 'error') return 'Stopped on an error';
+  return null;
+}
+
+/**
+ * A live agent whose host reports nothing about its turns (`turns_unknown`: Codex, Qwen Code, T3 Code, Antigravity, an
+ * MCP-only agent): the card says so instead of "Idle", which the Inbox cannot know.
+ */
+export const TURNS_UNKNOWN_WORDS = "Doesn't say when it's working";
+
 /** What an agent's hover card says, line by line; a fact the window does not have is left out. */
 export interface AgentFacts {
   title: string;
@@ -168,12 +250,26 @@ export interface AgentFacts {
   rows: [string, string][];
 }
 
+export function modelName(id: string): string {
+  const parts = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(id);
+  if (!parts) return id;
+  const family = parts[1]!.charAt(0).toUpperCase() + parts[1]!.slice(1);
+  return `${family} ${parts[2]}${parts[3] ? `.${parts[3]}` : ''}`;
+}
+
 export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
   const { agent } = entry;
-  const sub = [agentHostName(agent.host), agent.project?.name, machine?.name].filter(Boolean).join(' · ');
+  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
+  const inner = launchInnerWords(agent.launch?.inner);
+  // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
+  const hostName = agentHostName(agent.host, agent.runtime);
+  const host = inner ? `${agent.launch?.t3 ? 'T3 Code' : agent.launch?.orca ? 'Orca' : hostName} (${inner})` : hostName;
+  // A cloud agent does not run on the machine it is paired to: no machine name.
+  const sub = [host, agent.project?.name, isCloudAgent(agent) ? null : machine?.name].filter(Boolean).join(' · ');
   const away = machine && isAway(machine) ? awayLine(machine, now) : null;
   const state =
     away ??
+    rexStateWords(agent) ??
     (agent.state === 'waiting'
       ? agent.waiting > 1
         ? `${agent.waiting} threads waiting on you`
@@ -181,14 +277,25 @@ export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: 
       : agent.state === 'working'
         ? 'Working'
         : agent.state === 'idle'
-          ? 'Idle'
+          ? agent.turns_unknown
+            ? TURNS_UNKNOWN_WORDS
+            : 'Idle'
           : 'Ended');
   const rows: [string, string][] = [];
   if (agent.started_at) rows.push(['Started', agent.launch ? `From the Inbox, ${whenTime(agent.started_at, now)}` : whenTime(agent.started_at, now)]);
   else if (agent.launch) rows.push(['Started', 'From the Inbox']);
   if (agent.last_seen_at) rows.push(['Last heard', whenTime(agent.last_seen_at, now)]);
+  if (agent.live && agent.model) rows.push(['Model', agent.effort ? `${modelName(agent.model)} · ${agent.effort}` : modelName(agent.model)]);
+  if (agent.live && typeof agent.context === 'number') rows.push(['Context', `${agent.context}% used`]);
+  // Where it lives (a Rex pane, as Rex named it at the last read): a row of its own.
+  if (agent.place?.line) rows.push(['Where', agent.place.line]);
   if (entry.thread?.subject && entry.thread.subject !== entry.name) rows.push(['Thread', entry.thread.subject]);
-  return { title: entry.name, sub, state, rows };
+  return { title: entry.name, sub, state: agent.live && agent.inbox_off ? `${state} · ${INBOX_OFF_LABEL}` : state, rows };
+}
+
+/** What a session's line says it is doing: nothing for a live agent whose host reports no turns (never "idle"). */
+export function agentSessionState(agent: InboxAgent): InboxAgent['state'] | null {
+  return agent.turns_unknown && agent.state === 'idle' ? null : agent.state;
 }
 
 /**
@@ -240,16 +347,16 @@ export function threadSessions(
     } else {
       agent = group?.agents.find((a) => a.session === p.session || (a.continues ?? []).includes(p.session)) ?? null;
     }
-    // Only a name the session has itself: its title, else its label, else its agent. Never the sidebar's fallbacks
-    // (a thread's subject, a project), which inside a thread read as the thread's own title.
+    // Only a name the session has itself (`agentOwnName`, else the labels' same ladder), else its agent. Never the
+    // sidebar's fallbacks (a thread's name, a project), which inside a thread read as the thread's own title.
     const own = Object.hasOwn(labels, p.session) ? labels[p.session]?.trim() : '';
-    const name = agent?.label?.trim() || own || p.name || agentHostName(p.host);
+    const name = (agent && agentOwnName(agent)) || own || p.name || agentHostName(p.host, agent?.runtime);
     const same = agent ? out.find((s) => s.agentId === agent!.id) : undefined;
     if (same) {
       if (!same.sessions.includes(p.session)) same.sessions.push(p.session);
       continue;
     }
-    out.push({ session: p.session, sessions: [p.session], host: p.host, machine: group?.machine ?? null, agentId: agent?.id ?? null, name, state: agent ? agent.state : group ? 'ended' : null });
+    out.push({ session: p.session, sessions: [p.session], host: p.host, machine: group?.machine ?? null, agentId: agent?.id ?? null, name, state: agent ? agentSessionState(agent) : group ? 'ended' : null });
   }
   return out;
 }

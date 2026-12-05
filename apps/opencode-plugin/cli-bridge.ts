@@ -12,7 +12,8 @@ import {
 import { runPullSessionBridgeClient } from "@plannotator/ai/session-bridge-pull-client";
 import { isSshDetectedRemote } from "@plannotator/server/remote";
 import { inboxOpenedText, openInboxInBrowser } from "@plannotator/shared/inbox/agent-link";
-import { INBOX_COMMAND_BRIEFING } from "@plannotator/shared/inbox/connection";
+import { INBOX_COMMAND_BRIEFING, INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument } from "@plannotator/shared/inbox/connection";
+import { setInboxSessionOff } from "@plannotator/shared/inbox/session-off";
 import { annotateTargetWords, parseAnnotateArgs, type ParsedAnnotateArgs } from "@plannotator/shared/annotate-args";
 import {
   annotateInputNamesExistingTarget,
@@ -49,10 +50,10 @@ import {
 } from "./prompt-delivery-error";
 import {
   readLastUserAgent,
-  readMessageAgent,
   resolveAddressableAgent,
   resolveAnnotatedMessageAgent,
 } from "./message-agent";
+import { pickRecentAssistantMessages, type RecentAssistantMessage } from "./recent-messages";
 
 type LogLevel = "info" | "error";
 
@@ -79,6 +80,7 @@ interface OpenCodeClient {
   notifyFailure?: (input: { command: string; message: string }) => unknown;
   /** OpenCode 2's slash commands: `/plannotator-inbox`'s transcript notice. */
   notifyInbox?: (input: { url: string; detail?: string }) => unknown;
+  notifyLine?: (line: string) => unknown;
   /** OpenCode 2's slash commands: the Inbox opened, so the session's requests carry the Inbox briefing from now on. */
   briefInbox?: () => unknown;
   session?: {
@@ -234,16 +236,7 @@ export function cliTargetOf(value: unknown): string | string[] | undefined {
   return undefined;
 }
 
-export interface RecentAssistantMessage {
-  messageId: string;
-  text: string;
-  timestamp?: string;
-  /**
-   * The agent that wrote the message (#1612). Plugin-side only: it decides who
-   * answers the feedback and is never sent to the CLI.
-   */
-  agent?: string;
-}
+export type { RecentAssistantMessage };
 
 function log(client: OpenCodeClient, level: LogLevel, message: string): void {
   try {
@@ -851,28 +844,7 @@ export async function getRecentAssistantMessages(
   const messagesResponse = await client.session?.messages?.({
     path: { id: sessionId },
   });
-  const messages = messagesResponse?.data;
-  if (!messages) return [];
-
-  const recentMessages: RecentAssistantMessage[] = [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (recentMessages.length >= limit) break;
-    const msg = messages[i];
-    if (msg.info?.role !== "assistant") continue;
-    const textParts = (msg.parts ?? [])
-      .filter((part: any) => part.type === "text" && part.text?.trim())
-      .map((part: any) => part.text);
-    if (textParts.length === 0) continue;
-    const agent = readMessageAgent(msg.info);
-    recentMessages.push({
-      messageId: msg.info?.id ?? `opencode-${i}`,
-      text: textParts.join("\n"),
-      timestamp: msg.info?.time?.created ? new Date(msg.info.time.created).toISOString() : undefined,
-      ...(agent && { agent }),
-    });
-  }
-
-  return recentMessages;
+  return pickRecentAssistantMessages(messagesResponse?.data, limit);
 }
 
 /** The agent of the session's latest user message, or undefined on any failure. */
@@ -1104,6 +1076,21 @@ export async function handleCliCommand(input: {
   };
 
   try {
+    if (input.command === INBOX_COMMAND && inboxOffArgument(input.rawArgs)) {
+      const off = inboxOffArgument(input.rawArgs) === "off";
+      if (input.sessionId) setInboxSessionOff(input.sessionId, off);
+      const notice = off ? INBOX_OFF_NOTICE : INBOX_ON_NOTICE;
+      log(input.client, "info", `[Plannotator] ${notice}`);
+      try {
+        if (typeof input.client.notifyLine === "function") await input.client.notifyLine(notice);
+        else await input.client.tui?.showToast?.({ body: { title: "Plannotator", message: notice, variant: "info" } });
+      } catch {
+        log(input.client, "info", `[Plannotator] Could not show: ${notice}`);
+      }
+      if (input.commandTurn) await injectSessionPrompt(input.client, input.sessionId, off ? INBOX_OFF_AGENT_TEXT : INBOX_ON_AGENT_TEXT);
+      return;
+    }
+
     if (input.command === INBOX_COMMAND) {
       // Not a review: open the person's Inbox (`plannotator inbox --open`,
       // which starts a stopped one detached) and say where it is.
@@ -1175,6 +1162,7 @@ export async function handleCliCommand(input: {
           // render — nothing a new binary does can make an old plugin drop a
           // reviewer's note.
           supportsApprovalNotes: true,
+          ...(input.sessionId ? { inboxSession: input.sessionId } : {}),
           ...buildBridgePayload(input.bridge),
         }),
         readyLabel: "code review",

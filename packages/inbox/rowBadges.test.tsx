@@ -31,6 +31,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection, InboxRowWait } from '@plannotator/core/inbox-types';
 import { settle, tooltipOf, unhover } from './testing/tooltip';
 import { WIDE_ROW_WAIT_WORDS, badgeDescription, rowMarks, waitCardModel } from './components/RowBadge';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -375,8 +376,10 @@ describe.if(hasDom)('the marks in the list', () => {
   test("the row's name stays short; the card's words are its description", () => {
     const el = mount();
     const r = el.querySelector<HTMLElement>('[data-thread-id="msg_stop"]')!;
+    // The card's words alone: this list has no row actions, so no drag and no drag help (listDrops.tsx).
     const id = r.getAttribute('aria-describedby')!;
     expect(id).toBeTruthy();
+    expect(r.hasAttribute('aria-roledescription')).toBe(false);
     const words = document.getElementById(id)!;
     expect(words.hidden).toBe(true);
     expect(words.textContent).toBe(badgeDescription(STOP));
@@ -459,7 +462,7 @@ describe.if(hasDom)('the marks in the list', () => {
       });
       await settle();
       expect(card() === null).toBe(true);
-      expect(document.activeElement).toBe(r);
+      expectFocusOn(r, 'the row');
       // The window's Escape (closing a thread) skips an Escape that is already used.
       expect(seen).toEqual([true]);
       // With the card closed, Escape is the window's again.

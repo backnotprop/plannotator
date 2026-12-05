@@ -29,7 +29,7 @@
  * PNGs at 1440 by 900 land in .local/proof/mark-read/.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -178,20 +178,24 @@ test.afterAll(async () => {
 });
 
 
-/** The thread header's ⋯ More, its read action: Mark read, or Move back to the top on a thread marked read. */
+/**
+ * The thread header's ⋯ More, its first read action: Mark read, or on a thread marked read Mark unread, the way back
+ * to the top (the owner, 2026-12-01: no Move back item).
+ */
 async function readAction(page: Page): Promise<string> {
   await page.locator('section.ib-pane [data-thread-more]').click();
-  const item = page.locator('[data-thread-menu] :is([data-thread-read-item], [data-thread-move-back-item])').first();
+  await expect(page.locator('[data-thread-menu]')).not.toContainText('Move back');
+  const item = page.locator('[data-thread-menu] :is([data-thread-read-item], [data-thread-unread-item])').first();
   const label = ((await item.textContent()) ?? '').trim();
   await page.locator('[data-thread-menu]').press('Escape');
   await expect(page.locator('[data-thread-menu]')).toHaveCount(0);
   return label;
 }
 
-/** Choose the ⋯ menu's Mark read (or Move back to the top). */
-async function chooseRead(page: Page, which: 'read' | 'move-back' = 'read'): Promise<void> {
+/** Choose the ⋯ menu's Mark read (or Mark unread). */
+async function chooseRead(page: Page, which: 'read' | 'unread' = 'read'): Promise<void> {
   await page.locator('section.ib-pane [data-thread-more]').click();
-  await page.locator(which === 'read' ? '[data-thread-menu] [data-thread-read-item]' : '[data-thread-menu] [data-thread-move-back-item]').click();
+  await page.locator(which === 'read' ? '[data-thread-menu] [data-thread-read-item]' : '[data-thread-menu] [data-thread-unread-item]').click();
 }
 
 test('the list before: Stopped, Waiting, then New', async () => {
@@ -286,7 +290,7 @@ test('a words-only reply left as it is: the questions stay open, and the agent g
   await expect(pane.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/)).toHaveCount(0);
   await shot('04c-words-only-keeps-open');
   expect((await agents.codex.nextReply(threadId, 5)).body).toBe(
-    "Received, I'll answer these after lunch.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox.",
+    "Received, I'll answer these after lunch.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",
   );
   type Model = { thread: { messages: { questions?: { state: string }[] }[] } };
   const model = (await (await fetch(new URL(`/api/inbox/threads/${threadId}`, world.url))).json()) as Model;
@@ -343,8 +347,9 @@ test('Mark read moves the thread to Quiet ("Read"); a new agent message brings i
   await page.locator(`.ib-lbody [data-thread-id="${threads.search}"]`).click();
   expect(await readAction(page)).toBe('Mark read');
   await chooseRead(page);
-  await expect.poll(() => readAction(page)).toBe('Move back to the top');
-  await expect(page.locator('[data-read-line]')).toContainText('It stays out of the top until Codex writes again.');
+  await expect.poll(() => readAction(page)).toBe('Mark unread');
+  // No bar in the thread (the owner, 2026-12-01): ⋯'s Mark unread is the way back.
+  await expect(page.locator('section.ib-pane')).not.toContainText('It stays out of the top');
   await expect(page.locator('[data-inbox-toast]')).toContainText('Moves to Quiet');
   await shot('05-thread-read');
   await page.keyboard.press('Escape');
@@ -353,9 +358,9 @@ test('Mark read moves the thread to Quiet ("Read"); a new agent message brings i
   await expect(page.locator(`.ib-lbody [data-row="${threads.search}"] .ib-c .ib-cs`)).toHaveText('Read');
   await shot('06-list-read-in-quiet', ['light', 'dark']);
 
-  // The agent writes again: the thread waits behind "1 new", then is back on top.
+  // The agent writes again: the thread waits behind the line ("Codex asked in …"), then is back on top.
   await world.agents.codex.send({ project_path: world.project, reply_to: world.searchMessage, body: ['One more:', '', ':::question', 'Index the API reference too?', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n') });
-  await expect(page.locator('[data-inbox-notice]')).toContainText('1 new in billing');
+  await expect(page.locator('[data-inbox-notice]')).toContainText(/^Codex (asked|replied) in “/);
   await page.locator('[data-inbox-notice]').click();
   await expect.poll(() => sectionOf(page, threads.search)).toBe('waiting');
 });
@@ -540,10 +545,11 @@ test('the toast closes early: the × (focus back, Z no longer undoes), a mouse s
   await expect(head).toBeFocused();
   await page.locator('body').press('z');
   await page.waitForTimeout(400);
-  expect(await readAction(page)).toBe('Move back to the top');
+  expect(await readAction(page)).toBe('Mark unread');
 
-  // Move it back, mark it read again, then swipe that toast away with the mouse: a short drag springs back first.
-  await chooseRead(page, 'move-back');
+  // Move it back with E (a toggle: E again on a thread marked read), mark it read again, then swipe that toast away
+  // with the mouse: a short drag springs back first.
+  await page.locator('body').press('e');
   await expect.poll(() => readAction(page)).toBe('Mark read');
   await chooseRead(page);
   await expect(toast).toContainText('Claude Code was stopped');
@@ -577,12 +583,11 @@ test('the toast closes early: the × (focus back, Z no longer undoes), a mouse s
   await expect(page.locator('[data-toast-ghost]')).toHaveCount(0);
   await page.locator('body').press('z');
   await page.waitForTimeout(400);
-  expect(await readAction(page)).toBe('Move back to the top');
+  expect(await readAction(page)).toBe('Mark unread');
 
-  // Put it back for the tests after this one.
-  await chooseRead(page, 'move-back');
-  await expect.poll(() => readAction(page)).toBe('Mark read');
-  await page.keyboard.press('Escape');
+  // Put it back for the tests after this one: ⋯ Mark unread ends the read (its questions reopen) and closes the thread.
+  await chooseRead(page, 'unread');
+  await expect(page.locator('section.ib-pane')).toHaveCount(0);
   await expect.poll(() => sectionOf(page, threads.worker)).toBe('stopped');
 });
 

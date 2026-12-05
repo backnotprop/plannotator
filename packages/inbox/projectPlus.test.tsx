@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import type { MachineView, ProjectFolder } from './api';
 import { lastLaunchAgent, newSessionTip, projectCanStart, projectPlusOn } from './compose/model';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ProjectRow } = (hasDom ? await import('./components/ProjectRow') : {}) as typeof import('./components/ProjectRow');
@@ -106,11 +107,10 @@ test('the tip names the project, its machine when it is another, and that it wai
   expect(lastLaunchAgent([])).toBeNull();
 });
 
-test('"+" shows only while launch is on and never on a tailnet guest\'s page; a row shows it only where it can start something', () => {
-  expect(projectPlusOn(true, false)).toBe(true);
-  expect(projectPlusOn(true, true)).toBe(false);
-  expect(projectPlusOn(false, false)).toBe(false);
-  expect(projectPlusOn(undefined, false)).toBe(false);
+test('"+" shows only while launch is on; a row shows it only where it can start something', () => {
+  expect(projectPlusOn(true)).toBe(true);
+  expect(projectPlusOn(false)).toBe(false);
+  expect(projectPlusOn(undefined)).toBe(false);
   const bill = { id: 'prj_bill', root: '/Users/me/code/billing-svc' };
   // Not read yet while awake (New message reads it), or asleep and read: shown (it starts when that machine is back, F4).
   expect(projectCanStart(bill, null)).toBe(true);
@@ -162,8 +162,8 @@ const inDialog = (selector: string) => document.querySelector('dialog[data-compo
 test.skipIf(!hasDom)('F3: pressed, New message names a new session of the last agent in that project, and the cursor is in the message', async () => {
   open({ projectId: 'prj_bill', machine: null, agent: 'pi' });
   await until(() => inDialog('[data-compose-folder="prj_bill"]') !== null, 'the project in To');
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('New Pi session');
-  expect(document.activeElement).toBe(inDialog('textarea'));
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
+  expectFocusOn(inDialog('textarea'), 'the message box');
 });
 
 test.skipIf(!hasDom)("F5: a project on an asleep machine opens on that machine, the agent that machine has, and Send waits for it", async () => {
@@ -171,7 +171,7 @@ test.skipIf(!hasDom)("F5: a project on an asleep machine opens on that machine, 
   // Pi isn't on Mac mini: To takes its first agent instead.
   open({ projectId: 'prj_infra', machine: MINI, agent: 'pi' });
   await until(() => inDialog('[data-compose-folder="prj_infra"]') !== null, "Mac mini's project in To");
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('New Claude Code session');
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Claude Code session');
   expect(inDialog(`[data-compose-folder] [data-compose-machine="${MINI}"]`)!.textContent).toBe('· Mac mini');
   expect(inDialog('[data-compose-send]')!.textContent).toContain('Start when Mac mini is back');
 });

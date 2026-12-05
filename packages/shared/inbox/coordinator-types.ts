@@ -1,0 +1,108 @@
+/**
+ * The `coordinator` experimental switch's record (docs/agent-guides/inbox-coordinator.md): off by default, this
+ * computer only. Kept in one small file, `inbox/coordinators.json` (packages/server/inbox-coordinators.ts), never in
+ * the store's records, so nothing of it streams to a linked computer. Fields are only ever added.
+ */
+
+/** One thread a coordinator holds. Live while it has neither `done_at` nor `released_at` and its coordinator has not ended. */
+export interface InboxCoordinatorThread {
+  thread_id: string;
+  how: "started" | "adopted";
+  /** The coordinator's message this thread hangs under, when there is one. */
+  from_message_id: string | null;
+  added_at: string;
+  done_at?: string | null;
+  released_at?: string | null;
+  /** The last state told for this thread, and when. */
+  told?: { state: string; at: string } | null;
+  /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
+  status_line?: { text: string; at: string } | null;
+  /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
+  flagged?: InboxCoordinatorFlag[];
+}
+
+/** A question in a held thread the coordinator flagged: it proposes; the person decides. */
+export interface InboxCoordinatorFlag {
+  question_id: string;
+  /** Why it may no longer matter, in the coordinator's words. */
+  why: string;
+  /** The question's words as the coordinator quoted them, when it did. */
+  question?: string | null;
+  /** The chat message it hangs under, when there is one. */
+  from_message_id?: string | null;
+  at: string;
+  /** The person's answer: dismissed (it no longer matters) or kept (it still matters). */
+  decision?: "dismissed" | "kept" | null;
+  decided_at?: string | null;
+}
+
+/** A summary line the person cleared: its cleaned text, and when. */
+export interface InboxCoordinatorCleared {
+  text: string;
+  at: string;
+}
+
+/** How a coordinator runs: the person's, from its page. */
+export interface InboxCoordinatorSettings {
+  /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
+  starts_with: string | null;
+  /** At most this many of its started threads open at once. */
+  max_open: number;
+  /** Every project, or these project ids. */
+  looks_after: "all" | string[];
+}
+
+export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted";
+
+/** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */
+export interface InboxCoordinatorActivity {
+  kind: InboxCoordinatorActivityKind;
+  thread_id: string | null;
+  text: string;
+  at: string;
+}
+
+export interface InboxCoordinator {
+  /** `coo_<ulid>`. */
+  id: string;
+  /** The chat: a thread on this computer the person started with an agent the Inbox launched. */
+  thread_id: string;
+  /** The person's name for it; null reads as the chat's thread name. */
+  name: string | null;
+  managed: InboxCoordinatorThread[];
+  created_at: string;
+  ended_at?: string | null;
+  /** The coordinator's "since you were last here" lines, and when it wrote them. */
+  summary?: { text: string; at: string } | null;
+  /** The summary lines the person cleared, newest last: not drawn, now or when written again (coordinator-cleared.ts). */
+  cleared?: InboxCoordinatorCleared[];
+  /** The person's own instructions for it, kept in the Inbox (never in an agent's files), and when they were saved. */
+  instructions?: { text: string; at: string } | null;
+  /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */
+  settings?: InboxCoordinatorSettings;
+  /** Newest last. */
+  activity?: InboxCoordinatorActivity[];
+  /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
+  pointed?: { thread_id: string; at: string } | null;
+  /**
+   * Its last pass over the threads it holds: when it began, how many threads it looks at, and when it ended (null while
+   * it runs). The screen says "checking N threads" only while a pass runs (begun in the last `COORDINATOR_PASS_STALE_MS`
+   * and not ended), and "up to date" with the age of the last one that ended. `last_ended_at`: when the pass before
+   * this one ended (kept when a new one begins), so a pass that never ends reads as the last look that did.
+   */
+  pass?: { started_at: string; threads: number; ended_at: string | null; last_ended_at?: string | null } | null;
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): the held threads whose agent is stopped now (the launch
+   * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
+   */
+  stopped_threads?: string[];
+}
+
+/** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */
+export type InboxCoordinatorThreadState = "released" | "done" | "failed" | "ended" | "needs_you" | "stale" | "quiet" | "moving";
+
+/** `GET /api/inbox/coordinators`. */
+export interface InboxCoordinatorsWire {
+  serverSession: string;
+  coordinators: InboxCoordinator[];
+}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { imageFitsWithin, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
+import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
 import { useInboxFileSource } from '../fileSource';
 import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH } from '../images';
 import { formatBytes, plural, shortTime, whenTime } from '../format';
@@ -10,15 +10,17 @@ import { Icon, type IconName } from '../icons';
 import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
-import { ReuseButton, useReuse } from '../reuse';
+import { ReuseButton } from '../reuse';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
+  if (inboxViewKind(attachment.kind, attachment.name) === 'excalidraw') return 'diagram';
   switch (readInboxAttachmentKind(attachment.kind)) {
     case 'html':
     case 'code':
       return 'code';
     case 'mermaid':
+    case 'plannotator-diagram':
     case 'graphviz':
       return 'diagram';
     case 'image':
@@ -43,7 +45,9 @@ function sizeParts(attachment: InboxAttachmentState): { words: string; size: str
     return { words: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta(attachment)].filter(Boolean).join(' · '), size: ` · ${size}` };
   }
   if (kind === 'image' && attachment.width && attachment.height) return { words: `${attachment.width} × ${attachment.height}`, size: `, ${size}` };
-  return { words: inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), size: `, ${size}` };
+  // A drawing (`inboxViewKind`) is named as a diagram is.
+  const drawing = inboxViewKind(attachment.kind, attachment.name) === 'excalidraw';
+  return { words: inboxAttachmentKindLabel(drawing ? 'plannotator-diagram' : attachment.kind, attachment.name, attachment.media_type), size: `, ${size}` };
 }
 
 /**
@@ -67,6 +71,7 @@ export function sizeLine(attachment: InboxAttachmentState): string {
 
 /** The changed line a tile or caption shows, or null when the file on disk is what was sent. */
 export function changedLine(attachment: InboxAttachmentState, short = false): string | null {
+  if (attachment.kind === 'plannotator-diagram') return null;
   if (attachment.unavailable) {
     if (short) return attachment.unavailable.code === 'attachment_missing' ? 'No longer on disk' : 'Changed type';
     return attachment.unavailable.code === 'attachment_missing' ? 'No longer on disk; the sent version opens' : 'Changed type; the sent version opens';
@@ -99,6 +104,7 @@ export function ImageGallery({
   onOpen,
   openIn,
   onOpenAs,
+  pinOf,
 }: {
   images: readonly InboxAttachmentState[];
   annotationCounts: ReadonlyMap<string, number>;
@@ -106,16 +112,20 @@ export function ImageGallery({
   /** Where the window is, for the menu's Open in list (as the tiles'). */
   openIn?: OpenInSurface;
   onOpenAs?: (attachment: InboxAttachmentState, view: 'full' | 'side') => void;
+  pinOf?: TilePinOf;
 }) {
   if (images.length === 0) return null;
   return (
     <div className="ib-gallery" data-image-gallery="">
       {images.map((image) => (
-        <GalleryImage key={image.id} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} />
+        <GalleryImage key={image.id} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
       ))}
     </div>
   );
 }
+
+/** A file's pin (its thread and artifact key) for its menu's Pin / Unpin; absent (the tour): none. */
+export type TilePinOf = (attachment: InboxAttachmentState) => { threadId: string; key: string };
 
 /** Tall images are cropped to this width-to-height ratio in the row. */
 const TALL_RATIO = 0.62;
@@ -126,12 +136,14 @@ function GalleryImage({
   onOpen,
   openIn,
   onOpenAs,
+  pin,
 }: {
   image: InboxAttachmentState;
   count: number;
   onOpen: (attachment: InboxAttachmentState) => void;
   openIn?: OpenInSurface;
   onOpenAs?: (attachment: InboxAttachmentState, view: 'full' | 'side') => void;
+  pin?: { threadId: string; key: string };
 }) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -193,6 +205,7 @@ function GalleryImage({
       attachment={image}
       surface={openIn}
       onOpenAs={onOpenAs ? (view) => onOpenAs(image, view) : undefined}
+      pin={pin}
       render={(_more, status) => (
         <div className={`ib-gal-w${count > 0 ? ' ib-gal-w-count' : ''}`} style={frame}>
           {item}
@@ -225,6 +238,7 @@ export function AttachmentTiles({
   onOpenAs,
   newestId = null,
   newestKeycap = true,
+  pinOf,
 }: {
   attachments: readonly InboxAttachmentState[];
   annotationCounts: ReadonlyMap<string, number>;
@@ -233,7 +247,7 @@ export function AttachmentTiles({
   openId?: string | null;
   /** Where the tiles sit: at the foot of the message (with their heading and the image gallery), or in the header's band. */
   placement?: 'foot' | 'header';
-  /** "Open in" on this computer (`apps`): each tile gets a ⋯ menu beside its button. Otherwise none. */
+  /** Where the window is: `apps` (this computer) puts the apps in each tile's ⋯; `tab` (the tailnet, a phone) a new tab and Copy path. */
   openIn?: OpenInSurface;
   /** The tile ⋯'s "Open side by side" / "Open full screen": this file in that view, the remembered choice unchanged. Absent on a phone or a stacked window. */
   onOpenAs?: (attachment: InboxAttachmentState, view: 'full' | 'side') => void;
@@ -241,10 +255,10 @@ export function AttachmentTiles({
   newestId?: string | null;
   /** Whether that tile draws the O keycap. Off while a file is open: from the file O does nothing, and the tile still names the key. */
   newestKeycap?: boolean;
+  pinOf?: TilePinOf;
 }) {
   const newestKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openNewest' });
   const source = useInboxFileSource();
-  const reuse = useReuse();
   if (attachments.length === 0) return null;
   const header = placement === 'header';
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image');
@@ -256,7 +270,7 @@ export function AttachmentTiles({
           {plural(attachments.length, 'attachment')}
         </div>
       )}
-      <ImageGallery images={images} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} />
+      <ImageGallery images={images} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       <div className="ib-atts ib-tiles">
         {attachments.map((attachment) => {
           const count = annotationCounts.get(attachment.path) ?? 0;
@@ -320,18 +334,20 @@ export function AttachmentTiles({
             </span>
           );
           // The ⋯ is the tile button's sibling (a button inside a button is invalid), in a wrapper the grid lays out.
-          // A right-click anywhere on the tile opens the ⋯'s list (Download in it), with or without the ⋯ (TileMenu).
+          // It is on every tile, here, through the tailnet and on a phone, and always shown; its list leads with Add to
+          // your reply and Download. A right-click anywhere on the tile opens the same list (TileMenu).
           const withMenu = (tile: React.ReactElement) => (
             <TileMenu
               key={attachment.id}
               attachment={attachment}
               surface={openIn}
+              fileTile
               onOpenAs={onOpenAs && opensInWindow(attachment) ? (view) => onOpenAs(attachment, view) : undefined}
+              pin={pinOf?.(attachment)}
               render={(more, status) =>
-                more || reuse ? (
-                  <div className={`ib-att-w${reuse ? ' ib-att-w-reuse' : ''}${more ? ' ib-att-w-more' : ''}`} data-open-in-tile={more ? attachment.id : undefined}>
+                more ? (
+                  <div className="ib-att-w ib-att-w-more" data-open-in-tile={attachment.id}>
                     {tile}
-                    <ReuseButton file={attachment} surface="tile" />
                     {more}
                     {status}
                   </div>

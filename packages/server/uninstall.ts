@@ -41,11 +41,13 @@ import { inboxStatus, readInboxRegistry, stopInbox } from "@plannotator/shared/i
 import { takeDownInboxTailnet } from "./inbox-devices";
 import { hasTailnetDoorRecord, readTailnetDoorRecord } from "./inbox-tailnet-door";
 import { takeDownInboxTailscale } from "./inbox-tailscale";
-import { agentHomeAllowed, forgetInboxAgents, planInboxAgentRemoval, type AgentEnvironment } from "./inbox-agents";
+import { inboxLoginItem } from "./inbox-scheduled-login";
+import { OMP_EXTENSION_PACKAGE, agentHomeAllowed, forgetInboxAgents, ompExtension, planInboxAgentRemoval, type AgentEnvironment } from "./inbox-agents";
 import { qwenTrustRemoval, type QwenRevokeResult } from "./inbox-qwen-trust";
 import { hermesPluginInstalled } from "./inbox-hermes";
 import { HERMES_PLUGIN_REMOVE } from "@plannotator/core/inbox-hermes";
 import { planInboxNoteRemoval } from "./inbox-agent-notes";
+import { CLAUDE_RUN_COMPANION_ID, forgetRunCompanion } from "./claude-run-companion";
 import { INBOX_AGENT_LABELS, type InboxAgentId } from "@plannotator/core/inbox-types";
 import {
   applyEdits,
@@ -150,6 +152,7 @@ const PURGE_OWNED_TOP_LEVEL = [
   "semantic-diff",
   "migrations",
   "config.json",
+  "state.json",
   "install-prefs",
   "review-skills.json",
   "vscode-ipc.json",
@@ -293,6 +296,7 @@ export interface UninstallEnvironment {
     command: string,
     args: readonly string[],
     env?: Readonly<Record<string, string>>,
+    cwd?: string,
   ) => Promise<UninstallCommandResult>;
   readonly scheduleWindowsSelfDelete: (
     target: string,
@@ -461,7 +465,8 @@ export async function runPlannotatorUninstall(
       } else {
         const tailnet = takeDownInboxTailnet(state.dataDir);
         if (tailnet === "removed") state.removed.push(`Took down the Plannotator Inbox's tailnet address (tailscale serve --https=${door.https_port})`);
-        if (tailnet === "failed") state.warnings.push(`Could not check or remove the Inbox's tailnet address; run: tailscale serve --https=${door.https_port} off`);
+        // Tailscale not running ("later"): an uninstall cannot wait for it, so it says as for a failure.
+        if (tailnet === "failed" || tailnet === "later") state.warnings.push(`Could not check or remove the Inbox's tailnet address; run: tailscale serve --https=${door.https_port} off`);
       }
     }
     // "Over your tailnet": the window's mapping a crashed Inbox left behind (a clean stop, including the stop above, takes its own down).
@@ -488,6 +493,16 @@ export async function runPlannotatorUninstall(
     for (const worker of await stopT3Workers(state.dataDir)) {
       if (worker.state === "stopped") state.removed.push(`Stopped the T3 Code companion for thread ${worker.entry.thread} (pid ${worker.entry.pid})`);
       if (worker.state === "still_running") state.warnings.push(`The T3 Code companion for thread ${worker.entry.thread} (pid ${worker.entry.pid}) did not stop; quit it before deleting ${join(state.dataDir, "t3-code")}.`);
+    }
+  }
+
+  // Routines' start at login (inbox-scheduled-login.ts): with the binary gone it would fail at every login.
+  const login = inboxLoginItem({ platform: environment.platform, home: environment.homeDir, argv: [], dataDir: state.dataDir, run: async ([command, ...args]) => ({ code: (await environment.runCommand(command!, args)).exitCode }) });
+  if (login.path && existsSync(login.path)) {
+    if (request.dryRun) state.planned.push(`Remove the Inbox's start at login (${login.path})`);
+    else {
+      await login.remove();
+      state.removed.push(`Removed the Inbox's start at login (${login.path})`);
     }
   }
 
@@ -812,6 +827,12 @@ async function removeHostPlugins(
     command: string;
     args: readonly string[];
     references: () => HostReferences;
+    /** Its failure is a warning with the command, never an uninstall error (an extension another agent loads). */
+    optional?: boolean;
+    /** Why it is left as it is (a local build the person put there), said as a warning; null: remove it. */
+    leave?: () => string | null;
+    /** Run from this folder (Oh My Pi's from home, as the installers do, never a project's plugin scope). */
+    cwd?: string;
   }> = [
     {
       label: "Claude Code plugin plannotator@plannotator",
@@ -827,6 +848,18 @@ async function removeHostPlugins(
         "--yes",
       ],
       references: () => pluginReferences(paths.claudeDir, pluginId),
+    },
+    {
+      // The companion Plannotator adds by itself on Claude Code 2.1.326+ (installers, Inbox update, the daily
+      // check: claude-run-companion.ts), so it goes with the main plugin. Older installs never had it: optional.
+      // Only the user-scope install Plannotator makes is removed; another scope is never named.
+      label: `Claude Code plugin ${CLAUDE_RUN_COMPANION_ID}`,
+      owner: "Claude Code",
+      command: "claude",
+      args: ["plugin", "uninstall", CLAUDE_RUN_COMPANION_ID, "--scope", "user", ...(request.purge ? [] : ["--keep-data"]), "--yes"],
+      optional: true,
+      // An unreadable settings.json is already reported for the main plugin.
+      references: () => ({ ...pluginReferences(paths.claudeDir, CLAUDE_RUN_COMPANION_ID), otherScopes: [], unreadable: [] }),
     },
     {
       // Copilot CLI keeps one install per user: nothing in another scope to leave.
@@ -865,6 +898,26 @@ async function removeHostPlugins(
       },
     },
     {
+      // The installers and the Inbox add it with `omp plugin install`; OMP's own `plugin uninstall` removes it
+      // (can1357/oh-my-pi packages/coding-agent/src/cli/plugin-cli.ts handleUninstall, 7f38fc6). Found when OMP's
+      // plugin manifest lists it.
+      label: `Oh My Pi extension ${OMP_EXTENSION_PACKAGE}`,
+      owner: "Oh My Pi",
+      command: "omp",
+      args: ["plugin", "uninstall", OMP_EXTENSION_PACKAGE],
+      optional: true,
+      cwd: environment.homeDir,
+      // A local build (a link `omp plugin link` made, a git spec) is the person's own: left, and said.
+      leave: () => {
+        const ext = ompExtension(agentEnvironmentOf(environment));
+        return ext?.local ? `Left as is: Oh My Pi extension ${OMP_EXTENSION_PACKAGE} is a local build (${ext.spec}). To remove it, run \`omp plugin uninstall ${OMP_EXTENSION_PACKAGE}\`.` : null;
+      },
+      references: () => {
+        const ext = ompExtension(agentEnvironmentOf(environment));
+        return { references: ext ? [join(ext.dir, "package.json")] : [], otherScopes: [], unreadable: [] };
+      },
+    },
+    {
       // The installers add it with `qwen extensions install`; Qwen's own
       // command removes it from its extension store.
       label: "Qwen Code extension plannotator",
@@ -887,6 +940,11 @@ async function removeHostPlugins(
 
   const retry = formatUninstallRetryCommand(request);
   for (const action of actions) {
+    const left = action.leave?.() ?? null;
+    if (left) {
+      state.warnings.push(left);
+      continue;
+    }
     const scan = action.references();
     if (scan.unreadable.length > 0) {
       for (const unreadable of scan.unreadable) reportUnreadableConfig(action.owner, unreadable, request, state);
@@ -905,6 +963,10 @@ async function removeHostPlugins(
     const executable = environment.which(action.command);
     const manualCommand = [action.command, ...action.args].join(" ");
     const byHand = (entries: readonly string[]) => `remove only these Plannotator entries by hand: ${entries.join("; ")}. Keep everything else, then run \`${retry}\` again.`;
+    if (!executable && action.optional) {
+      state.warnings.push(`Skipped: ${action.label} (${action.command} is not on PATH). To remove it, run \`${manualCommand}\`.`);
+      continue;
+    }
     if (!executable) {
       state.errors.push(
         `${action.label} was detected but ${action.command} is unavailable; it was not removed. Manual cleanup: restore ${action.command} on PATH and run \`${manualCommand}\`. After it succeeds, rerun \`${retry}\`. If ${action.owner} was uninstalled for good, ${byHand(references)}`,
@@ -916,17 +978,21 @@ async function removeHostPlugins(
       state.planned.push(action.label);
       continue;
     }
-    const result = await environment.runCommand(executable, action.args);
+    const result = await environment.runCommand(executable, action.args, undefined, action.cwd);
     if (result.exitCode === 0) {
       // Only what that command removes counts: another scope's install was named above.
       const remaining = action.references();
       for (const unreadable of remaining.unreadable) reportUnreadableConfig(action.owner, unreadable, request, state);
       if (remaining.unreadable.length > 0) continue;
-      if (remaining.references.length > 0) {
+      if (remaining.references.length > 0 && action.optional) {
+        state.warnings.push(`${action.label} is still there after \`${manualCommand}\` reported success. To remove it, run \`${manualCommand}\` again.`);
+      } else if (remaining.references.length > 0) {
         state.errors.push(`${action.label} is still there after \`${manualCommand}\` reported success. To continue, ${byHand(remaining.references)}`);
       } else {
         state.removed.push(action.label);
       }
+    } else if (action.optional) {
+      state.warnings.push(`${action.label} was not removed (${result.timedOut ? "command timed out" : `exit ${result.exitCode}`}). To remove it, run \`${manualCommand}\`.`);
     } else {
       state.errors.push(
         `${action.label} was not removed automatically (${result.timedOut ? "command timed out" : `exit ${result.exitCode}`}). Manual cleanup: run \`${manualCommand}\` directly and resolve the host error until it succeeds. Then rerun \`${retry}\`. If ${action.command} keeps refusing because ${action.owner} no longer has it installed, ${action.command === "claude" ? `run \`claude plugin disable ${pluginId} --scope user\` to turn off its settings key, or ` : ""}${byHand(references)}`,
@@ -1012,6 +1078,34 @@ function removeInstalledFiles(
   paths: ReturnType<typeof resolveOwnedPaths>,
   state: MutableUninstallResult,
 ): void {
+  // /diagram is also distributed by Effective HTML. Remove only an install we marked.
+  for (const dir of [
+    join(paths.claudeDir, "skills", "diagram"),
+    join(environment.homeDir, ".agents", "skills", "diagram"),
+    join(environment.homeDir, ".kiro", "skills", "diagram"),
+    join(paths.vibeDir, "skills", "diagram"),
+    ...paths.configDirs.map((config) => join(config, "opencode", "skills", "diagram")),
+  ]) {
+    const marker = join(dir, ".plannotator-installed");
+    if (!existsSync(marker)) continue;
+    try {
+      if (!lstatSync(dir).isDirectory()) continue;
+      const agents = join(dir, "agents");
+      const ownedAgents = !existsSync(agents) || (lstatSync(agents).isDirectory() && readdirSync(agents).every((name) => name === "openai.yaml"));
+      if (ownedAgents && readdirSync(dir).every((name) => name === ".plannotator-installed" || name === "SKILL.md" || name === "agents")) {
+        removePath(dir, request, state);
+      } else {
+        removePath(marker, request, state);
+        removePath(join(dir, "SKILL.md"), request, state);
+        if (existsSync(agents) && lstatSync(agents).isDirectory()) {
+          removePath(ownedAgents ? agents : join(agents, "openai.yaml"), request, state);
+        }
+      }
+    } catch (error) {
+      state.errors.push(`Could not inspect ${dir}: ${formatError(error)}`);
+    }
+  }
+
   for (const skill of [...CORE_SKILLS, INBOX_SKILL, ...KNOWLEDGE_SKILLS]) {
     removePath(
       join(paths.claudeDir, "skills", skill),
@@ -1225,6 +1319,9 @@ function removeInstallerData(
   // still make it. Every uninstall removes it, purge or not. config.json keys
   // that command wrote (`usageCounts`) stay with the config and are ignored.
   removePath(join(state.dataDir, "usage-counts"), request, state);
+  // The daily check's memory that it saw Claude Code's companion plugin (claude-run-companion.ts): a later install
+  // adds it again. Silent: a field in a marker, not a file the person put there.
+  if (!request.dryRun) forgetRunCompanion(state.dataDir);
   // The installers keep the Qwen Code extension's source here (Qwen reads it
   // only to install or update); the extension itself goes with `qwen
   // extensions uninstall` above.
@@ -2543,6 +2640,7 @@ async function defaultRunCommand(
   command: string,
   args: readonly string[],
   env?: Readonly<Record<string, string>>,
+  cwd?: string,
 ): Promise<UninstallCommandResult> {
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">;
   try {
@@ -2551,6 +2649,7 @@ async function defaultRunCommand(
       stdout: "pipe",
       stderr: "ignore",
       env: { ...process.env, ...env },
+      cwd,
       windowsHide: true,
     });
   } catch {

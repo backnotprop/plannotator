@@ -29,6 +29,8 @@ Approve → stdout: {"hookSpecificOutput":{"decision":{"behavior":"allow"}}}
 Deny    → stdout: {"hookSpecificOutput":{"decision":{"behavior":"deny","message":"..."}}}
 ```
 
+Only the agent that ran the hook reads that stdout. When it dies before a decision, the review (this default mode only: Claude Code's classic hook, the Codex Stop hook, Gemini CLI, Qwen Code, Mistral Vibe) exits on its own: a 10 s timer sees its parent pid change and ends the process, so no orphaned server keeps its port. It does this only while stdout is a pipe or socket and no `PLANNOTATOR_HOST_RESULT_FILE` was given; stdout to a file or terminal (`nohup`), `claude-mod-plan`, `review`, `annotate` and the Inbox never watch their parent (`apps/hook/server/orphan-plan-review.ts`, #3350). Not on Windows, where a process is not reparented.
+
 ### Qwen Code plan review
 
 Qwen Code runs the `plannotator` Qwen extension (`apps/qwen-code/extension/`): a `PermissionRequest` hook on `exit_plan_mode` that runs `plannotator` (timeout 345600000: Qwen reads a command-hook timeout of 1000 or more as milliseconds) and a `PreToolUse` hook on `enter_plan_mode` that runs `plannotator improve-context` (timeout 5000: 5 s both on Qwen before 2026-09-12, which read every timeout as milliseconds, and after). Both set `PLANNOTATOR_ORIGIN=qwen-code` through the hook's `env` field (no shell prefix, so it works on Windows). The plan arrives inline (`tool_input.plan`), as Claude Code's does.
@@ -80,7 +82,8 @@ hands off and records a non-triggering `plannotator-handoff` message. Nothing
 is implemented before approval because the phase stays `planning` while the
 review is open, so the planning write gate still holds. The open review is
 closed (and its decision dropped) when plan mode is left, when a `/tree` path is
-not planning, and on `session_shutdown`; a plan decision is never re-targeted to
+not planning, on `session_shutdown`, or when Oh My Pi replaces the session
+in-process; a plan decision is never re-targeted to
 a replacement session. The Esc-aborts-the-review behavior of the old blocking
 tool is gone: leaving plan mode is how to abandon a review. Closing it first
 calls the plan server's in-process `closeKeepingDraft()` (never reachable over
@@ -142,6 +145,22 @@ execute the unreviewed edits (to keep them, the user returns to plan mode and
 the agent resubmits). Auto-approved plans (no UI) keep the file as their
 source.
 
+**A model the user picks mid-plan is kept (#4111).** Only the host's word
+counts, never a comparison of models: Pi's `model_select` during plan mode,
+except for Plannotator's own `setModel` calls, replaces `savedState.model`
+and sets `savedState.userSelectedModel`, persisted with the state. Every
+later restore of that state (completion, plan mode off, external hand-off,
+`/tree` out of plan mode, resume) brings back the pick, and the phase
+profile's model is not applied over it. A `/tree` jump to a point saved
+before the pick loads that point's `savedState`, so the pick is forgotten on
+that branch (as before): later restores give that state's model. Pi gives an
+extension's `pi.setModel` the same `source` as the user's `/model`, so
+another extension's switch counts too. oh-my-pi has
+no `model_select`, so there the pre-plan model always comes back. Thinking
+level is not tracked. Whether a planning pick beats `phases.executing.model`
+at approval is the constant `USER_PICK_BEATS_EXECUTING_CONFIG_AT_APPROVAL`
+(owner decision pending). Tests: `apps/pi-extension/phase-tools-runtime.test.ts`.
+
 ### Pi: the `plannotator` tool
 
 The extension registers the shared tool contract
@@ -185,6 +204,8 @@ models both activation rules and fails on any request without the tool or any
 description/parameters to the shared constants, no `promptSnippet` /
 `promptGuidelines` on any Plannotator tool, and no `systemPrompt` from
 `before_agent_start`.
+
+**Diagram authoring.** `apps/skills/core/diagram/SKILL.md` travels with the CLI's agent installs and the Pi and OpenCode packages. After editing `packages/core/diagram-skill.ts`, run `bun run gen:diagram-skill`. Use `bun run gen:diagram-skill --check` to verify the release copy. The Effective HTML skill mirrors the same body. Inbox includes that body in its composer even on machines without an installed authoring skill. On Pi, use `/skill:diagram`.
 
 **The bundled knowledge skill is user-invoked only.** `vendor.sh` adds
 `disable-model-invocation: true` to the vendored copy's frontmatter (the
@@ -348,6 +369,19 @@ widget (`InteractiveMode.MAX_WIDGET_LINES`), so `updateWidget` sends
 all items when there are 10 or fewer, else 10 items ending on the first open
 one (the first 10 until it is past them), and the last 10 once everything is
 done. `setWidget` only; the status line keeps the full count.
+
+**A prompt waiting in the terminal (Inbox).** While any blocking UI prompt is
+up (`ui_prompt_start` / `ui_prompt_end`, Pi 0.84+: an extension's confirm,
+select, input or editor), `PiTerminalPrompts` (`apps/pi-extension/inbox.ts`)
+makes the Inbox link say `blocked: { kind: 'question' }` on its polls and in a
+`state` event (Pi asks no permission of its own, so it is always `question`).
+Nested prompts count; a settled run, a session change or shutdown clears it.
+The event does not say what a prompt is for, so a permission-gate extension's
+confirm is told as a question too.
+Only the kind leaves Pi, never the prompt's title. An older Pi never raises the
+events: nothing is said. The Inbox side and the rule: "Status marks for every
+agent" in [inbox-notifications-and-agents.md](inbox-notifications-and-agents.md).
+Tests: `inbox-blocked.test.ts`.
 
 ### DeepSeek Harness: plan review, the `plannotator` tool and commands
 

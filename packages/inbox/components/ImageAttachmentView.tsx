@@ -1,24 +1,28 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
-import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type WheelHintGate, type ZoomMode } from '@plannotator/ui/components/ImageZoomStage';
+import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type NaturalBox, type WheelHintGate, type ZoomMode } from '@plannotator/ui/components/ImageZoomStage';
 import { canPanToward } from '@plannotator/ui/components/imageZoom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ImageAnnotator } from '@plannotator/ui/components/ImageAnnotator';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import { InboxApiError } from '../api';
-import { imageCommentAnnotation, WIDE_IMAGE_RATIO } from '../attachments';
+import { imageCommentAnnotation, imageFitAxis, WIDE_IMAGE_RATIO } from '../attachments';
 import { useInboxFileSource } from '../fileSource';
 import { Icon } from '../icons';
 import { useClearRows } from '../imageClear';
-import { PHONE_QUERY } from '../phone';
+import { PHONE_QUERY, usePhone, useTouchPhone } from '../phone';
 import { Tip } from './Tip';
 import { useConfigValue } from '@plannotator/ui/config';
-import { isCommentSubmitKey } from '@plannotator/ui/utils/commentSubmitKey';
-import { markupWords, noteOnto } from '../markup';
+import { isCommentSubmitKey, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { addedToComment, markupOf, markupWords, noteOnto } from '../markup';
 import { DRAWING_SCREEN, KeptMarkup, markupAddedToast, OverWindow, type Notice } from './Markup';
 import { FullScreenCommentBin, FullScreenComposer, FullScreenComposerContext } from './FullScreenComposer';
-import { useRowDraft } from '../fileCommentDrafts';
+import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
+import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
+import { filesSent } from '../heldComments';
 import { markImageComposer } from '../pageMarks';
+import { useCommentFiles } from '../commentFiles';
+import { InboxComposerField } from './ComposerField';
 
 /** A fresh annotation id. */
 function newId(): string {
@@ -60,7 +64,8 @@ export function zoomPercent(scale: number): string {
  * (approval "inbox-markup-flow"): the drawing stays laid over the image, the
  * window's toast says so with Undo, and the comment box keeps its picture
  * (click: draw again; ×: take it out) beside "Note (optional)", whose words go
- * onto that same comment. Escape cancels a drawing. Selecting a comment with a
+ * onto that same comment, and Comment lit: pressed with no words it leaves the
+ * comment as just the drawing and clears the box. Escape cancels a drawing. Selecting a comment with a
  * drawing lays the drawing over the image in the image's own transform, so it
  * stays aligned at any zoom. The image is drawn only by `<img src>` from the
  * attachment's route.
@@ -106,7 +111,8 @@ export function ImageAttachmentView({
   annotations: readonly Annotation[];
   selectedId: string | null;
   readOnly: boolean;
-  onSave: (annotation: Annotation) => Promise<boolean>;
+  /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
+  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
   onError: (message: string) => void;
   /** Fit or Actual size when it opens (the pane's memory of this file). */
   initialFit?: 'fit' | 'actual';
@@ -146,15 +152,31 @@ export function ImageAttachmentView({
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [failed, setFailed] = useState(false);
   // Words (and a drawing) the box held when this file last closed: back in it, and read again as it closes.
-  const waiting = useRowDraft(() => (readOnly || sentWords.current === text ? null : { kind: 'row', text, markup }));
-  const [text, setText] = useState(waiting?.text ?? suggestion ?? '');
-  const [markup, setMarkup] = useState<ImageAttachment | null>(waiting?.markup ?? null);
+  const waiting = useRowDraft(() => {
+    const files = commentFiles.kept();
+    const late = commentFiles.flying();
+    return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, files, late };
+  });
+  // A comment of this row on its way to another computer is back in it after a reload too.
+  const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
+  const [start] = useState(() => heldRowStart(file, waiting, annotations));
+  const [text, setText] = useState(start?.text ?? suggestion ?? '');
+  const [markup, setMarkup] = useState<ImageAttachment | null>(start?.markup ?? null);
   /** The row's words as a save took them: the file closing before the save answers (and the row clears) keeps no draft of them. */
   const sentWords = useRef<string | null>(null);
-  const sendRow = async (annotation: Annotation) => {
+  /** The id the last press sent (a press again of a held comment is that comment). */
+  const sentId = useRef('');
+  /** `drawn`: the drawing the row holds as it is pressed; undefined for a note onto a comment already listed. */
+  const sendRow = async (made: Annotation, drawn?: ImageAttachment | null) => {
     sentWords.current = text;
-    const ok = await onSave(annotation);
-    if (!ok) sentWords.current = null;
+    const { annotation, save } = drawn !== undefined ? heldRow.write(made, { text, markup: drawn, files: filesSent(commentFiles.kept(), made) }) : { annotation: made, save: undefined };
+    sentId.current = annotation.id;
+    const back = commentFiles.sending(annotation.images);
+    const ok = await onSave(annotation, save);
+    if (!ok) {
+      sentWords.current = null;
+      back();
+    }
     return ok;
   };
   // The drawing the ✓ just added to the reply: its comment's id, for a note, a redraw or ×.
@@ -213,10 +235,43 @@ export function ImageAttachmentView({
     return () => cancelAnimationFrame(frame);
   }, [natural, failed]);
 
-  // A panorama fitted to the pane would be a sliver: Fit keeps a readable height (read from the left); a tall screenshot fits its width (read from the top).
+  // Fit's axis (`imageFitAxis`, the swipe's neighbour picture's too): a panorama keeps a readable height from the left,
+  // whole on a phone; a tall screenshot fits its width from the top.
+  const phone = usePhone();
+  // Pictures and files added to the comment (the reply box's paperclip, paste and drop): they go with its words.
+  const textNow = useRef(text);
+  textNow.current = text;
+  const commentFiles = useCommentFiles({
+    initial: start?.files,
+    late: start && 'late' in start ? start.late : undefined,
+    phone,
+    inCard: composer !== null,
+    field: () => textRef.current,
+    text: { get value() { return textNow.current; }, set: setText },
+  });
+  const markupNow = useRef(markup);
+  markupNow.current = markup;
+  const heldRow = useHeldRow(
+    file,
+    annotations,
+    () => ({ text: textNow.current, markup: markupNow.current, files: commentFiles.kept() }),
+    (sent) => {
+      setText('');
+      setMarkup(null);
+      // Files that did not go with it (ready or still uploading) stay for the next comment.
+      commentFiles.forget(sent.files);
+    },
+  );
+  useEffect(() => heldRow.typed({ text, markup, files: commentFiles.kept() }));
   const wide = natural !== null && natural.width > natural.height * WIDE_IMAGE_RATIO;
   const tall = natural !== null && natural.height > natural.width * 2;
-  const fitAxis: FitAxis = wide ? 'height' : tall ? 'width' : 'contain';
+  const fitAxis: FitAxis = natural ? imageFitAxis(natural, phone) : 'contain';
+  // A touch phone draws on the picture full screen, zoomable, opening on the part the viewer showed.
+  const touchPhone = useTouchPhone();
+  const [drawFrom, setDrawFrom] = useState<NaturalBox | null>(null);
+  useLayoutEffect(() => {
+    setDrawFrom(annotating && touchPhone ? (zoomRef.current?.visibleBox() ?? null) : null);
+  }, [annotating, touchPhone]);
 
   // The stage's own padding (28 px, 12 on a phone) is what Fit leaves around the image.
   const stageRef = useRef<HTMLDivElement>(null);
@@ -254,13 +309,13 @@ export function ImageAttachmentView({
     };
   }, []);
 
-  // A horizontal swipe on the image at Fit: more than 60 px across, less than 40 px up or down (a panorama pans instead).
+  // A horizontal swipe on the image at Fit: more than 60 px across, less than 40 px up or down (a panorama fitted to its height pans instead).
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
-  const swipes = onSwipe !== undefined && mode === 'fit' && !wide;
+  const swipes = onSwipe !== undefined && mode === 'fit' && fitAxis !== 'height';
 
   // A selected comment that carries a drawing shows the drawing over the image.
   const selected = selectedId ? annotations.find((a) => a.id === selectedId) : undefined;
-  const selectedMarkup = selected?.images?.[0] ?? null;
+  const selectedMarkup = markupOf(selected);
   // The kept drawing's comment as it reads now; gone once removed (the panel, Undo) or sent, and the box lets it go.
   const keptNow = kept ? annotations.find((a) => a.id === kept.id) ?? null : null;
   useEffect(() => {
@@ -273,35 +328,43 @@ export function ImageAttachmentView({
 
   const submit = async () => {
     const words = text.trim();
-    if (saving) return;
+    if (saving || commentFiles.uploading) return;
+    const added = commentFiles.images();
     // A note: onto the drawing the ✓ added, the same comment.
     if (kept && keptNow) {
+      // Nothing to add: the ✓ already made the comment, just the drawing; the box is done with it.
+      if (!words && !markup && added.length === 0) {
+        setText('');
+        setKept(null);
+        return;
+      }
       // (A redraw whose save failed waits as `markup`: it goes with the note.)
-      if (!words && !markup) return;
       setSaving(true);
-      const ok = await sendRow({ ...keptNow, text: noteOnto(keptNow, words), ...(markup ? { images: [markup] } : {}) });
+      const images = markup ? [markup, ...addedToComment(keptNow)] : (keptNow.images ?? []);
+      const ok = await sendRow({ ...keptNow, text: noteOnto(keptNow, words), ...(markup || added.length > 0 ? { images: [...images, ...added] } : {}) });
       setSaving(false);
       if (ok) {
         setText('');
         setMarkup(null);
         setKept(null);
+        commentFiles.clear();
       }
       return;
     }
-    if (!words && !markup) return;
+    if (!words && !markup && added.length === 0) return;
     setSaving(true);
-    const ok = await sendRow(
-      imageCommentAnnotation({
-        id: newId(),
-        name: attachment.name,
-        text: markupWords(words, markup !== null),
-        markup,
-      }),
-    );
+    const annotation = imageCommentAnnotation({
+      id: newId(),
+      name: attachment.name,
+      text: markupWords(words, markup !== null),
+      markup,
+    });
+    const ok = await sendRow(added.length > 0 ? { ...annotation, images: [...(annotation.images ?? []), ...added] } : annotation, markup);
     setSaving(false);
     if (ok) {
       setText('');
       setMarkup(null);
+      commentFiles.clear();
     }
   };
 
@@ -315,25 +378,27 @@ export function ImageAttachmentView({
   /**
    * The ✓: the drawing goes into the reply now, as its own comment (a redraw
    * replaces the picture of the comment already added). Words already typed go
-   * with it; with none, the box offers a note for the same comment.
+   * with it; with none, the box offers a note for the same comment, and its lit
+   * Comment finishes the comment as it is.
    */
   const addDrawing = async (image: ImageAttachment) => {
     const words = text.trim();
     // A redraw: the comment as it reads now, its picture replaced (and any words typed, as a note).
     const redraw = kept && keptNow ? keptNow : null;
-    const id = redraw?.id ?? newId();
-    const ok = await sendRow(
-      redraw
-        ? { ...redraw, text: noteOnto(redraw, words), images: [image] }
-        : imageCommentAnnotation({ id, name: attachment.name, text: markupWords(words, true), markup: image }),
-    );
+    let id = redraw?.id ?? newId();
+    // Pictures and files added in the box go with the words typed (with none, they wait for the note).
+    const added = words && !commentFiles.uploading ? commentFiles.images() : [];
+    const made = redraw ? { ...redraw, text: noteOnto(redraw, words), images: [image, ...addedToComment(redraw)] } : imageCommentAnnotation({ id, name: attachment.name, text: markupWords(words, true), markup: image });
+    const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made, redraw ? undefined : image);
     if (!ok) {
       // Not saved (the error shows): the drawing waits in the box for Comment, as before.
       setMarkup(image);
       return;
     }
+    if (!redraw) id = sentId.current;
     setMarkup(null);
     setText('');
+    if (added.length > 0) commentFiles.clear();
     setKept(words ? null : { id, image });
     onSelect?.(id);
     // A new comment says so, with Undo; a redraw only replaced the picture (Undo would take the whole comment).
@@ -342,7 +407,9 @@ export function ImageAttachmentView({
 
   // The comment row: at the image's foot beside the thread, inside the full-screen composer's Comment tab in full screen.
   const commentCard = (
-    <div className="ib-ccard">
+    <div className="ib-ccard" onPaste={commentFiles.onPaste} {...commentFiles.drop?.handlers}>
+      {commentFiles.tiles}
+      {commentFiles.dropTarget}
       {kept && <KeptMarkup image={kept.image} onRedraw={() => setAnnotating(true)} onRemove={() => removeKept(kept.id)} />}
       {markup && (
         <Tip content="Your marked-up copy rides this comment">
@@ -354,33 +421,38 @@ export function ImageAttachmentView({
           </span>
         </Tip>
       )}
-      <textarea
-        ref={textRef}
-        className="ib-ta"
-        rows={1}
-        value={text}
-        placeholder={kept ? 'Note (optional)' : markup ? 'What should change?' : 'Comment on this image…'}
-        aria-label={kept ? `A note with your drawing on ${attachment.name}` : `Comment on ${attachment.name}`}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (isCommentSubmitKey(event, enterSavesComment)) {
-            event.preventDefault();
-            event.stopPropagation();
-            void submit();
-            return;
-          }
-          // Escape leaves the field first (approval "inbox-keyboard-shortcuts": one layer per Escape): focus goes
-          // to the file's pane, the words stay; the next Escape is the pane's. Full screen's Escape ladder has
-          // this rung already (AttachmentPane, "Left the comment box."); beside the thread it is this one.
-          if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented) {
-            const paneEl = event.currentTarget.closest<HTMLElement>('[data-attachment-pane]');
-            if (!paneEl || paneEl.closest('[data-full-view]')) return;
-            event.preventDefault();
-            event.stopPropagation();
-            paneEl.focus({ preventScroll: true });
-          }
-        }}
-      />
+      {/* The reply's field (`/` and `$` skills), at the row's one-line size (inbox.css `.ib-crowfield`). */}
+      <div className="ib-fcomp-field ib-crowfield">
+        <InboxComposerField
+          textareaRef={textRef}
+          rows={1}
+          value={text}
+          onChange={setText}
+          placeholder={kept ? 'Note (optional)' : markup ? 'What should change?' : 'Comment on this image…'}
+          ariaLabel={kept ? `A note with your drawing on ${attachment.name}` : `Comment on ${attachment.name}`}
+          destination="your comment"
+          // An open skill list takes Escape first, even before a query is typed; the row's own Escape comes next.
+          escapeClosesMenu
+          onKeyDown={(event) => {
+            if (isCommentSubmitKey(event, enterSavesComment)) {
+              event.preventDefault();
+              event.stopPropagation();
+              void submit();
+              return;
+            }
+            // Escape leaves the field first (approval "inbox-keyboard-shortcuts": one layer per Escape): focus goes
+            // to the file's pane, the words stay; the next Escape is the pane's. Full screen's Escape ladder has
+            // this rung already (AttachmentPane, "Left the comment box."); beside the thread it is this one.
+            if (event.key === 'Escape' && !isImeCompositionKey(event) && !event.defaultPrevented) {
+              const paneEl = event.currentTarget.closest<HTMLElement>('[data-attachment-pane]');
+              if (!paneEl || paneEl.closest('[data-full-view]')) return;
+              event.preventDefault();
+              event.stopPropagation();
+              paneEl.focus({ preventScroll: true });
+            }
+          }}
+        />
+      </div>
       <Tip content="Draw on the image (pen, arrow, circle)">
         <button type="button" className="ib-btn ib-cbtn" onClick={() => setAnnotating(true)} disabled={failed} data-markup-open="" aria-label={markup || kept ? 'Redraw' : 'Mark up'}>
           <Icon name="pen" size={15} />
@@ -389,16 +461,19 @@ export function ImageAttachmentView({
           </span>
         </button>
       </Tip>
+      {commentFiles.clip}
       <FullScreenCommentBin />
       <button
         type="button"
         className="ib-btn ib-pri ib-csave"
         onClick={() => void submit()}
-        disabled={saving || (!text.trim() && !markup)}
+        // A drawing the ✓ added lights it with no words: pressed, the comment is made with just the drawing.
+        disabled={saving || commentFiles.uploading || (!kept && !text.trim() && !markup && commentFiles.ready === 0)}
         data-image-comment-save=""
       >
-        {kept ? 'Add note' : 'Comment'}
+        Comment
       </button>
+      {commentFiles.drop?.cover}
     </div>
   );
 
@@ -527,6 +602,8 @@ export function ImageAttachmentView({
           isOpen={annotating}
           escapeCancels={DRAWING_SCREEN.escapeCancels}
           hint={DRAWING_SCREEN.hint}
+          zoomable={touchPhone || undefined}
+          initialBox={drawFrom}
           onClose={() => {
             setAnnotating(false);
             requestAnimationFrame(() => textRef.current?.focus());

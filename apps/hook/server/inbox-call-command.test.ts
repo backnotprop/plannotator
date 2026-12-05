@@ -20,6 +20,7 @@ import { INBOX_TIDY_INSTRUCTION } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
+import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { startInboxServer, type InboxServer } from "@plannotator/server/inbox";
 import { createAgentEnvironmentFor } from "@plannotator/server/inbox-agents";
 import { codexRolloutDayFolders } from "@plannotator/server/inbox-codex-wake";
@@ -28,6 +29,7 @@ import { createFakeAgents, type FakeAgents } from "../../../tests/helpers/fake-a
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import { T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { INBOX_CALL_ACTIONS, INBOX_CALL_USAGE } from "./cli";
 import { type CallCommandDeps, inboxCallerOf, parseCallCommand, runInboxCallCommand } from "./inbox-call-command";
 
@@ -98,6 +100,7 @@ async function world() {
     binaryPath: null,
     board: true,
     steps: true,
+    scheduled: true,
     storeNow: () => new Date(Date.now() - clock.behind),
     agentEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: agentsHome, env: { HOME: agentsHome, PATH: "" } }),
     codexWake: { extraClis: [] },
@@ -184,8 +187,8 @@ describe("what a script gets", () => {
     expect(box.server.store.snoozes()).toEqual([]);
   });
 
-  // Review of #2567, finding 2: with thread steps off an agent reads no word of them, so the error's list leaves out
-  // `steps` (as the usage does); the action itself still goes through (the Inbox answers steps_off while off).
+  // Review of #2567, finding 2: the error's list leaves out `steps` (as the usage does; the guide names it), so code
+  // review only reads no word of it; the action itself still goes through (the Inbox answers steps_off then).
   test("an unknown action's list never names steps; steps itself is an action", () => {
     const unknown = parseCallCommand(["blorp"]);
     expect(unknown).toMatchObject({ ok: false, code: "unknown_action" });
@@ -215,7 +218,9 @@ describe("what a script gets", () => {
 
   test("an Inbox started without the test sandbox still reaches only a stub", async () => {
     const box = sandbox();
-    const { PLANNOTATOR_TEST_SANDBOX: _sandbox, ...env } = box.env;
+    const { PLANNOTATOR_TEST_SANDBOX: _sandbox, ...rest } = box.env;
+    // Without the sandbox marker only the test knob makes this scratch data dir count as turned on (turned-on.ts).
+    const env = { ...rest, PLANNOTATOR_TEST_INBOX_ON: "1" };
     const sent = await cli({ ...box, env }, ["send_message", '{"body":"From a Codex thread."}'], { env: { CODEX_THREAD_ID: CODEX_THREAD } });
     const inbox = inboxEntryOf(box.dataDir);
     if (inbox) detached.push({ entry: inbox, root: box.root });
@@ -309,6 +314,19 @@ describe("what a script gets", () => {
     expect(sent.code).toBe(0);
     expect(JSON.parse(sent.stdout).question_openers_with_text).toEqual([{ line: 2, directive: ":::question" }]);
     expect(sent.stderr).toBe(`${questionOpenersWithTextText([{ line: 2, directive: ":::question" }]).trim()}\n`);
+  });
+
+  test("a Recommended line naming none of the choices: sent, stdout still one JSON value, the advice on stderr with the no-choices one, in question order", async () => {
+    const box = await world();
+    const unmatched = [":::question", "Which queue should failed webhook deliveries retry on?", "", "- [ ] Jobs queue", "- [ ] Retry queue", "", "Recommended: The second queue", ":::"].join("\n");
+    const noChoices = [":::question", "Which approach do we take?", "", "Rewrite or patch, your call.", ":::"].join("\n");
+    const sent = await cli(box, ["send_message", JSON.stringify({ body: [unmatched, "", noChoices].join("\n"), thread: "Queues" })]);
+    expect(sent.code).toBe(0);
+    const result = JSON.parse(sent.stdout);
+    expect(result.recommended_unmatched).toEqual([{ key: expect.stringMatching(/^q-/), position: 1, recommended_unmatched: "The second queue" }]);
+    expect(result.questions_to_check).toEqual([{ key: expect.stringMatching(/^q-/), position: 2, no_choices: ":::question" }]);
+    // Both lists, merged and in question order: the unmatched recommendation (question 1) before the no-choices advice (question 2).
+    expect(sent.stderr).toContain(`${questionsToCheckText(result.message_id, [...result.recommended_unmatched, ...result.questions_to_check]).trim()}\n`);
   });
 
   test("inside an agent Ask AI started the Inbox is off: nothing is started or sent", async () => {
@@ -469,11 +487,16 @@ describe("who is calling", () => {
     expect(caller(null, { T3CODE_THREAD_ID: T3_THREAD, CODEX_THREAD_ID: CODEX_THREAD })).toBe("session_ambiguous");
     // The wake's own value settles it.
     expect(caller(`t3:${T3_THREAD}`, { T3CODE_THREAD_ID: T3_THREAD, CODEX_THREAD_ID: CODEX_THREAD, CLAUDECODE: "1" })).toEqual(t3);
-    // A thread T3 made through MCP, a delegated or a forked one is not a UUID: no T3 session, never a guess.
-    for (const id of [`mcp:${T3_THREAD}`, "thread:mcp:abc:1", `${T3_THREAD}:fork`, "not-a-uuid"]) {
+    // A launched, scheduled, delegated or provider thread is the thread too, from the variable and from the wake's value.
+    for (const id of Object.values(T3_THREAD_ID_FORMS)) {
+      expect(caller(null, { T3CODE_THREAD_ID: id, CLAUDECODE: "1" })).toEqual({ ...t3, session: id });
+      expect(caller(`t3:${id}`, { T3CODE_THREAD_ID: id, CODEX_THREAD_ID: CODEX_THREAD, CLAUDECODE: "1" })).toEqual({ ...t3, session: id });
+    }
+    // Nothing T3 would give a thread: no T3 session, never a guess.
+    for (const id of [`:${T3_THREAD}`, `${T3_THREAD} x`, "thread/../x"]) {
       expect(caller(null, { T3CODE_THREAD_ID: id, CLAUDECODE: "1" })).toBeNull();
     }
-    expect(caller("t3:not-a-uuid", {})).toBe("invalid_session");
+    expect(caller("t3:not a thread", {})).toBe("invalid_session");
     // A malformed variable is no session, as in the shim.
     expect(caller(null, { PLANNOTATOR_SESSION_TAG: "cursor:ses", CODEX_THREAD_ID: "not-a-uuid" })).toBeNull();
     // One session named twice is one session.

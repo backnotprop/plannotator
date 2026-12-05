@@ -9,6 +9,7 @@ import { FolderPath } from './ToPicker';
 import { filterLaunchProjects, otherFolderMatches, scratchMatches, SCRATCH_PICK, type LaunchProject } from './model';
 import { HomeFolderBrowser } from './HomeFolderBrowser';
 import { cleanPastedPath, drivePathOf, homeRelative, looksLikePath, placeOf, unpluggedDrive, type FolderDrive } from './homeFolders';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /**
  * The folder menu (launch, UX screen 03): where a new session starts, picked
@@ -20,7 +21,7 @@ import { cleanPastedPath, drivePathOf, homeRelative, looksLikePath, placeOf, unp
  *
  * Last, under a line: "New scratch folder" and the folder a Send would make
  * (`<root>/<thread-name slug>`). While the agent does not trust the root yet
- * and no press of Trust and start can (a guest, a root at home) it reads "New
+ * and no press of Trust and start can (a root at home) it reads "New
  * scratch folder · trust it once", shows the root, and says under it that the
  * first start asks to trust the root once: that start fails as untrusted, and
  * its run line trusts the root (Trust folder, or Open in Terminal), so one
@@ -334,7 +335,7 @@ export function FolderMenu({
           // Its drives, after "Another folder…": all of them with no words, else the ones the words name.
           drives:
             onFolder && !group.notice && !group.asleep
-              ? (group.drives ?? []).filter((d) => named || words.length === 0 || words.every((w) => d.name.toLowerCase().includes(w) || (d.network === true && 'network drive'.includes(w))))
+              ? (group.drives ?? []).filter((d) => d.shortcut !== false && (named || words.length === 0 || words.every((w) => d.name.toLowerCase().includes(w) || (d.network === true && 'network drive'.includes(w)))))
               : [],
           path: null as string | null,
           clone: null as CloneRow | null,
@@ -452,7 +453,7 @@ export function FolderMenu({
 
   const onKey = (event: ReactKeyboardEvent) => {
     // The folder browser takes its own keys.
-    if (event.nativeEvent.isComposing || other) return;
+    if (holdsImeEscape(event) || isImeCompositionKey(event) || other) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

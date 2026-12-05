@@ -19,6 +19,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fakeCswapCalls, removeFakeCswap, writeFakeCswap, type FakeCswapAnswer } from '../../tests/helpers/fake-cswap';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { INBOX_ACCOUNT_SWITCHING } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
@@ -490,10 +491,9 @@ test.skipIf(withSwitching)('a non-current row opens the confirm under it; anothe
   // Right under the row it opened from, before the next row.
   expect(personal.nextElementSibling).toBe(confirmOf(el));
   // One short question: the block names the machine and tool, and only a screen reader hears them again.
-  expect(confirmOf(el)!.querySelector('b')?.textContent).toBe('Switch to personal?');
   expect(confirmOf(el)!.getAttribute('aria-label')).toBe(`Switch Claude Code on ${machineName(el)} to personal?`);
   expect(confirmOf(el)!.textContent).toBe('Switch to personal?CancelSwitch');
-  expect(document.activeElement?.hasAttribute('data-accounts-cancel')).toBe(true);
+  expectFocusOn(confirmOf(el)!.querySelector('[data-accounts-cancel]'), 'the confirm\'s Cancel');
   // One confirm at a time: pressing another row moves it.
   act(() => row(el, 3).click());
   expect(el.querySelectorAll('[data-accounts-confirm]')).toHaveLength(1);
@@ -501,7 +501,7 @@ test.skipIf(withSwitching)('a non-current row opens the confirm under it; anothe
   expect(personal.getAttribute('aria-expanded')).toBe('false');
   act(() => (confirmOf(el)!.querySelector('[data-accounts-cancel]') as HTMLButtonElement).click());
   expect(confirmOf(el)).toBeNull();
-  expect(document.activeElement).toBe(row(el, 3));
+  expectFocusOn(row(el, 3), 'the row the confirm opened from');
   expect(switches).toEqual([]);
   expect(switchRuns()).toEqual([]);
 });
@@ -649,20 +649,7 @@ test.skipIf(!hasDom)('a read happens when the window opens and when this page op
   expect(fakeCswapCalls(bin)).toEqual(['list --json', 'list --json']);
 });
 
-test.skipIf(!hasDom)('a tailnet guest is told so and offered no Refresh or machine; an Inbox that does not answer says that, and Refresh recovers', async () => {
-  accountsRoute = async () => new Response(JSON.stringify({ error: 'refused', code: 'owner_only' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-  linked = [{ id: 'ibx_mini', name: 'Mini', answer: () => farList({ alias: 'personal', active: true }) }];
-  const el = await open('owner_only');
-  expect(el.querySelector('[data-accounts-owner-only]')).not.toBeNull();
-  expect(refresh(el)).toBeNull();
-  await until(() => machineReads.length > 0, 'the far read');
-  await act(async () => new Promise((r) => setTimeout(r, 30)));
-  expect(blocks(el)).toEqual([]);
-  expect(el.querySelector('[data-account]')).toBeNull();
-  act(() => root?.unmount());
-  host?.remove();
-
-  linked = [];
+test.skipIf(!hasDom)('an Inbox that does not answer says that, and Refresh recovers', async () => {
   accountsRoute = async () => {
     throw new TypeError('Failed to fetch');
   };
@@ -835,7 +822,7 @@ test.skipIf(!hasDom)('an old reading or an expired login is no warning: the row 
   expect(peek()!.querySelector('.ib-usage-lines')?.hasAttribute('data-muted')).toBe(true);
   act(() => root?.unmount());
   host?.remove();
-
+  await call('/api/inbox/accounts'); // The peek's click started a read; the next window's would join it (see beforeEach).
   answer({ stdout: listOf({ alias: 'gone', active: true, usageStatus: 'relogin_required', usage: { fiveHour: limit(95) } }) });
   const expired = await openInbox();
   await openPeek(expired);
@@ -863,9 +850,9 @@ test.skipIf(!hasDom)('what the peek says with nothing to draw: an API key, no re
   const reopen = async (stdout: string, exit = 0) => {
     act(() => root?.unmount());
     host?.remove();
+    await call('/api/inbox/accounts'); // The peek's click started a read; the next window's would join it (see beforeEach).
     answer({ stdout, exit });
-    const el = await openInbox();
-    await openPeek(el);
+    await openPeek(await openInbox());
   };
   answer({ stdout: listOf({ alias: 'build key', active: true, usageStatus: 'api_key' }) });
   await openPeek(await openInbox());
@@ -909,14 +896,6 @@ test.skipIf(!hasDom)('the row and the page show one read: opening the peek reads
   expect(accountReads).toEqual(['/api/inbox/accounts', '/api/inbox/accounts', '/api/inbox/accounts', '/api/inbox/accounts?fresh=1']);
 });
 
-test.skipIf(!hasDom)('a read that refuses takes the row away, even over a settings answer that said cswap is here', async () => {
-  answer({ stdout: LIST });
-  accountsRoute = async () => new Response(JSON.stringify({ error: 'refused', code: 'owner_only' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-  const el = await open('owner_only');
-  await until(() => !el.querySelector('.ib-side-foot')?.hasAttribute('data-held'), 'the foot');
-  expect(usageRow(el)).toBeNull();
-});
-
 test.skipIf(!hasDom)('Tab past either end of the peek closes it; Tab between its blocks does not', async () => {
   answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
   linked = [{ id: 'ibx_mini', name: 'Mini', answer: () => farList({ alias: 'far', active: true, usage: { fiveHour: limit(95) } }) }];
@@ -955,7 +934,7 @@ test.skipIf(!hasDom)('a far answer that grows an open peek leaves it in place, w
   await act(async () => letGo(farList({ alias: 'far', active: true, usage: { fiveHour: limit(95) } })));
   await until(() => nearBlock() !== null, 'the machine at 95%');
   expect(peek()).toBe(popup);
-  expect(document.activeElement).toBe(block);
+  expectFocusOn(block, 'the usage block it had');
 });
 
 /** Linked machines: a `GET accounts/<machine>` answer holding these rows. */
@@ -1421,14 +1400,9 @@ test.skipIf(withSwitching)('a list renumbered since the page read it switches no
   expect(switchRuns()).toEqual([]);
 });
 
-test.skipIf(withSwitching)('a switch the server refuses says Owner only; another login under the same number says so', async () => {
+test.skipIf(withSwitching)('another login under the same number says so', async () => {
   answer({ stdout: LIST });
   const el = await open('accounts');
-  switchRoute = async () => json({ error: 'refused', code: 'owner_only' }, 403);
-  await switchTo(el, 1);
-  await until(() => switchNote(el) !== null, 'the failure line');
-  expect(switchNote(el)!.querySelector('span')?.textContent).toBe("Couldn't switch to personal. Owner only.");
-
   switchRoute = async () => json({ state: 'failed', reason: 'renumbered' });
   await switchTo(el, 3);
   await until(() => switchNote(el)?.getAttribute('data-accounts-switch-failed') === 'renumbered', 'the line');

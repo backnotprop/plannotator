@@ -12,10 +12,25 @@ import type { DiffFile } from './types';
  * Decision record: adr/decisions/007-portable-guided-reviews-20260815.md (D2).
  */
 
+/** The lines a guide `code:` link names (`#L24`, `#L24-L40`), 1-based on the file's new side; `end` equals `start` for one line. */
+export interface GuideRevealLines {
+  start: number;
+  end: number;
+}
+
 /** A "reveal this file" navigation event. `token` bumps per event so re-revealing the same path re-fires. */
 export interface GuideRevealTarget {
   path: string;
   token: number;
+  /** Scroll the file's diff to these lines and highlight them. Absent: the file's top. */
+  lines?: GuideRevealLines;
+}
+
+/** A reveal as the guide chain hands it to one file's renderer. */
+export interface GuideFileScrollTarget {
+  filePath: string;
+  token: number;
+  lines?: GuideRevealLines;
 }
 
 /** The host's active global-search match, if it has a search. */
@@ -32,7 +47,7 @@ export interface GuideActiveSearchMatch {
  */
 export interface GuideDiffRendererProps {
   files: DiffFile[];
-  fileScrollTarget: { filePath: string; token: number } | null;
+  fileScrollTarget: GuideFileScrollTarget | null;
   fileOrder: 'list';
   mountCollapsed: boolean;
   initialScrollPosition: number;
@@ -94,7 +109,8 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   getDiffRendererProps: (context: GuideDiffRendererContext) => P;
   /** Host-owned reveal channel (sidebar/outline jumps). Optional — the chain falls back to a local channel. */
   revealFile?: GuideRevealTarget | null;
-  onRevealFile?: (path: string) => void;
+  /** `lines`: a guide `code:` link with a line; the host passes them back on `revealFile`. */
+  onRevealFile?: (path: string, lines?: GuideRevealLines) => void;
   /** Host-owned global search: the active match is routed to its chapter so an offscreen file mounts first. */
   activeSearchMatch?: GuideActiveSearchMatch | null;
   /**
@@ -136,14 +152,13 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    */
   chapterDiagramsFolded?: boolean;
   /**
-   * A picture slot under the title when the guide's overview has no diagram
-   * (the Inbox's code review: "Show me" asks the agent for one). Answering
-   * null (or absent) leaves the guide exactly as it is.
+   * A picture slot under the title when the guide's overview has no diagram.
+   * Answering null (or absent) leaves the guide exactly as it is.
    */
   renderOverviewFigure?: () => React.ReactNode | null;
   /**
-   * The review's own actions on the title's line, ahead of Global comment (GuideView `threadHeading`: the Inbox's
-   * Show me). No other heading draws them. Answering null (or absent) adds nothing.
+   * The review's own actions on the title's line, ahead of Global comment (GuideView `threadHeading`). No other
+   * heading draws them. Answering null (or absent) adds nothing.
    */
   renderHeadActions?: () => React.ReactNode | null;
   /**
@@ -171,8 +186,7 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   renderSectionFooter?: (index: number) => React.ReactNode | null;
   /**
    * A section card's file column when the chapter has no files in the diff (a
-   * guide written before the change exists: Shape's Code view lists the files
-   * each step plans). Called with the card's index; answering null (or
+   * guide written before the change exists, whose steps plan files). Called with the card's index; answering null (or
    * absent) shows the usual "No chapter files in the current diff".
    */
   renderSectionEmpty?: (index: number) => React.ReactNode | null;
@@ -202,6 +216,7 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    * the bordered box, as before.
    */
   flushFiles?: boolean;
+  keepsFileOrder?: boolean;
   /**
    * Fold or open every file's diff at once (a host bar's Collapse all). Each new `token` applies `collapsed` to every
    * card again; a file folded or opened by hand after that keeps its own state. Absent: each card keeps its own.

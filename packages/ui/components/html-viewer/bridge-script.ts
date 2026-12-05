@@ -10,6 +10,7 @@
  * the Pi extension vendors both files (apps/pi-extension/vendor.sh).
  */
 import { SANDBOX_SHIM_SCRIPT } from "./sandboxShim";
+import { LINK_GUARD_FUNCTION } from "./linkGuard";
 
 /**
  * Reads only viewer-namespaced \`--pn-*\` variables (with fallbacks): arbitrary
@@ -278,8 +279,12 @@ body[data-plannotator-vim-focus-owner]:focus {
  * they match by construction; the check exists for hosts that serve the
  * generated `bridge-script.asset.js` separately (`bridgeScriptUrl`), where a
  * cached asset from a previous package version can outlive the parent code.
+ *
+ * 2: link-clicks travel only on the link guard's MessagePort (linkGuard.ts),
+ * offered once per load in a `link-offer` message with that load's key,
+ * never on the window.
  */
-export const BRIDGE_PROTOCOL_VERSION = 1;
+export const BRIDGE_PROTOCOL_VERSION = 2;
 
 export const BRIDGE_SCRIPT = `(function() {
   var PREFIX = 'plannotator-bridge-';
@@ -324,6 +329,28 @@ ${SANDBOX_SHIM_SCRIPT}
       return;
     }
     parent.postMessage(msg, '*');
+  }
+
+  // --- Links go out through the link guard (linkGuard.ts; never live) ---
+  // A link the person followed moves the host (in the Inbox: to another
+  // thread), so it never rides the window-wide postMessage the page's own
+  // script can forge. The guard runs first in the document (the inline path
+  // injects it before any page script), holds the only port the host takes
+  // links on, and sends on it only while a person's click is being dispatched,
+  // for the link that click is on. The bridge only decides WHETHER a click
+  // follows (Interact, Annotate's pin rules, forms) and hands it to the guard.
+  // On the URL path (bridgeScriptUrl) the guard is installed here, from the
+  // key on this script's tag; there a script the page put before the bridge
+  // in <head> runs first and is not covered.
+  if (!LIVE && !window.__plannotatorLinkGuard) {
+    var guardKey = null;
+    try { guardKey = document.currentScript && document.currentScript.getAttribute('data-plannotator-link-key'); } catch (ex) {}
+    if (guardKey) ${LINK_GUARD_FUNCTION}(guardKey);
+  }
+  var linkGuard = LIVE ? null : window.__plannotatorLinkGuard || null;
+  function sendOnLinkPort(msg, kind) {
+    if (!linkGuard || typeof linkGuard.follow !== 'function') return;
+    try { linkGuard.follow(kind, msg); } catch (ex) {}
   }
   // Page identity for multi-page live sessions: annotations are stamped with
   // the page they were made on, and restore filters to the current page.
@@ -615,11 +642,22 @@ ${SANDBOX_SHIM_SCRIPT}
   // navigation reach the page untouched. Text drag-selection commenting stays
   // LIVE in both modes (a real drag opens the comment toolbar even in
   // Interact), committed overlay artifacts stay visible in both modes, and
-  // marker buttons keep their own clicks. BOTH surface kinds start ARMED —
-  // Esc (or the header pen) drops to Interact.
-  var annotateModeActive = true;
+  // marker buttons keep their own clicks. The page STARTS in the mode its
+  // host passed in with the bridge (live: the config prelude's startInteract;
+  // srcdoc: data-plannotator-start on this script's tag), so it is already
+  // armed, or already passive, before the parent's first set-annotate-mode.
+  // Armed unless told otherwise, on every load and navigation.
+  var startInteract = false;
+  if (LIVE) {
+    startInteract = LIVE.startInteract === true;
+  } else {
+    try { startInteract = !!document.currentScript && document.currentScript.getAttribute('data-plannotator-start') === 'interact'; } catch (ex) {}
+  }
+  var annotateModeActive = !startInteract;
   // A native host decides link navigations itself (HtmlViewer hostNavigates).
   var hostNavigates = false;
+  // Forms and in-page links work as in a tab (the host's opt-in, \`pageNavigation\`).
+  var pageNavigation = false;
   // WebKit's touch model (iOS, and Playwright's WebKit on Linux) turns a tap
   // into mouse events and a click only when the tapped element or an ancestor
   // up to <body> listens for a click; listeners on document and window (all
@@ -905,7 +943,21 @@ ${SANDBOX_SHIM_SCRIPT}
       renderAnnotationOverlay();
     }
 
+    else if (type === PREFIX + 'set-structural-anchors') {
+      structuralAnchors = e.data.active === true;
+    }
+
+    else if (type === PREFIX + 'set-markers-above') {
+      var above = e.data.active === true;
+      if (above !== markersAbove) {
+        markersAbove = above;
+        renderAnnotationOverlay();
+      }
+    }
+
     else if (type === PREFIX + 'find-and-mark') {
+      // The host's word that this document is the one the comment was made on (structural anchors).
+      if (e.data.structural === true) structuralAnchors = true;
       var found = restoreAnnotation(
         e.data.id,
         e.data.annotationType || 'comment',
@@ -1075,6 +1127,10 @@ ${SANDBOX_SHIM_SCRIPT}
 
     else if (type === PREFIX + 'set-host-navigates') {
       hostNavigates = e.data.active === true;
+    }
+
+    else if (type === PREFIX + 'set-page-navigation') {
+      pageNavigation = e.data.active === true;
     }
 
     else if (type === PREFIX + 'set-page-reports') {
@@ -1758,6 +1814,11 @@ ${SANDBOX_SHIM_SCRIPT}
   var MARKER_SPREAD_STEP = 12.5;   // horizontal step for coincident markers
   var MARKER_SPREAD_EDGE = 28.5;   // effective edge clamp while spreading
   var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
+  var MARKER_ABOVE_LIFT = 13;      // markersAbove: the bubble's tail just over the element's top edge
+  // The host's opt-in (set-markers-above): an element's marker sits on its
+  // top edge, above it, at the clicked x, so it never covers a small element
+  // (a chart's bar). Where that is not shown, the clicked point, as always.
+  var markersAbove = false;
   var MAX_HIGHLIGHT_RECTS = 48;    // highlight rects drawn per range target
   var MAX_SYNC_ANNOTATIONS = 512;  // parent-synced numbering entries
 
@@ -2039,6 +2100,10 @@ ${SANDBOX_SHIM_SCRIPT}
       if (!s || !e) return false;
       if (typeof s.isConnected === 'boolean' && !s.isConnected) return false;
       if (typeof e.isConnected === 'boolean' && !e.isConnected) return false;
+      // A page that detaches and re-attaches the node (virtualized lists, e.g. Feishu docs) collapses the
+      // live Range onto the still-connected parent: connected but empty, so treat it as dead
+      // (refreshRecordTargets decides whether it comes back).
+      if (range.collapsed) return false;
       return true;
     } catch (ex) {
       return false;
@@ -2253,14 +2318,111 @@ ${SANDBOX_SHIM_SCRIPT}
     }
   }
 
+  // A text highlight that was in place and is then lost (the page removed its
+  // text node, which collapses the live Range onto the parent, or rewrote the
+  // node's data, which collapses it inside the node) comes back ONLY by
+  // identity: the very same text nodes, connected again and holding exactly
+  // the text they held while it was in place, get the very same offsets back.
+  // That covers pages that detach and re-attach the same nodes (keyed
+  // reordering, a moved subtree, show/hide by removal). Its words found
+  // anywhere else never re-anchor it: two rows can share them, and a
+  // highlight on the other row would point at words the person did not
+  // comment on. It stays unanchored and is reported so until a reload
+  // restores it from its stored text. While in place each pass notes where
+  // it is (notePlace); while lost each pass costs two isConnected reads and
+  // two string compares (rangeAtPlace). After LOST_PLACE_KEEP_MS lost, the
+  // node references are dropped so nodes the page threw away are not kept
+  // alive, and the target stays unanchored.
+  var LOST_PLACE_KEEP_MS = 300000;
+
+  // anchored: the record has an anchor; its place only marks that the
+  // highlight was in place (refreshRecordTargets then searches only inside
+  // the anchor element), so no nodes are kept for it.
+  function notePlace(target, anchored) {
+    var place = target.place || (target.place = {
+      startNode: null, startOffset: 0, startText: '', endNode: null, endOffset: 0, endText: '', lostSince: -1
+    });
+    place.lostSince = -1;
+    place.startNode = null;
+    place.endNode = null;
+    if (anchored) return;
+    try {
+      var range = target.range;
+      var s = range.startContainer;
+      var e = range.endContainer;
+      // A boundary outside a text node has no text to confirm it by: once
+      // lost, such a highlight stays unanchored.
+      if (s.nodeType !== 3 || e.nodeType !== 3) return;
+      place.startOffset = range.startOffset;
+      place.endOffset = range.endOffset;
+      place.startText = s.data;
+      place.endText = e.data;
+      place.startNode = s;
+      place.endNode = e;
+    } catch (ex) {}
+  }
+
+  function rangeAtPlace(place, quote) {
+    var now = monotonicNow();
+    if (place.lostSince < 0) place.lostSince = now;
+    if (now - place.lostSince > LOST_PLACE_KEEP_MS) {
+      place.startNode = null;
+      place.endNode = null;
+      place.startText = '';
+      place.endText = '';
+    }
+    var s = place.startNode;
+    var e = place.endNode;
+    if (!s || !e) return null;
+    try {
+      if (!s.isConnected || !e.isConnected || s.data !== place.startText || e.data !== place.endText) return null;
+      var range = document.createRange();
+      range.setStart(s, place.startOffset);
+      range.setEnd(e, place.endOffset);
+      // Nodes back in another order give an empty Range: not restored (and
+      // the lost timer keeps running, so the bound still drops them).
+      if (range.collapsed) return null;
+      // Two nodes can come back apart with other content between them: the
+      // Range must still cover exactly the quoted words.
+      if (s !== e && !sameWords(range.toString(), quote)) return null;
+      place.lostSince = -1;
+      return range;
+    } catch (ex) {
+      return null;
+    }
+  }
+
+  // A selection's text and its Range's text differ in whitespace (block
+  // breaks, trimming), so both drop it. A quote capped at MAX_SELECTION_TEXT
+  // (capSelectionText) only has to start the Range's text.
+  function sameWords(rangeText, quote) {
+    var words = String(rangeText).replace(/\\s+/g, '');
+    var quoted = String(quote || '').replace(/\\s+/g, '');
+    if (!quoted) return false;
+    // A quote at the cap was cut short, so it cannot confirm where the highlight ends: refuse.
+    if (String(quote).length >= MAX_SELECTION_TEXT - 1) return false;
+    return words === quoted;
+  }
+
+  function rangeCollapsed(range) {
+    try {
+      return range.collapsed === true;
+    } catch (ex) {
+      return false;
+    }
+  }
+
   // Re-resolve stale live targets from durable data. Element targets
   // re-acquire through their anchor; range targets re-run the text search
-  // (anchor-scoped first). Unresolvable targets stay hidden — never guessed
+  // (anchor-scoped first), except a highlight that was in place and got
+  // lost: without an anchor it comes back only by identity (rangeAtPlace),
+  // with one only from inside the anchor element. Unresolvable targets stay hidden — never guessed
   // — and each failed search is gated by the generation of its last attempt
   // PLUS the wall-clock backoff and per-pass budget above, so they retry
   // only after the document could actually have changed, and never per
   // frame.
   function refreshRecordTargets(record) {
+    var anchored = !!(record.params && record.params.anchor);
     for (var i = 0; i < record.targets.length; i++) {
       var target = record.targets[i];
       if (target.kind === 'element') {
@@ -2270,16 +2432,26 @@ ${SANDBOX_SHIM_SCRIPT}
           noteDeadSearchResult(target, !!target.element);
         }
       } else if (!rangeAlive(target.range)) {
+        // Only a collapse is the loss rangeAtPlace handles. A Range whose nodes
+        // left the document without collapsing (text in a shadow root whose
+        // host was removed) keeps the search below, as before.
+        if (target.place && target.range && !rangeCollapsed(target.range)) target.place = null;
         target.range = null;
-        if (target.text) {
+        if (target.place && !anchored) {
+          target.range = rangeAtPlace(target.place, target.text);
+        } else if (target.text) {
           if (!deadSearchAllowed(target)) continue;
           var scopeEl = record.params && record.params.anchor
             ? resolveAnchorElement(record.params.anchor)
             : null;
+          // An anchored highlight that was in place searches only inside its
+          // anchor element: never the whole document.
           target.range = (scopeEl && findTextRange(target.text, scopeEl))
-            || findTextRange(target.text, null);
+            || (target.place ? null : findTextRange(target.text, null));
           noteDeadSearchResult(target, !!target.range);
         }
+      } else {
+        notePlace(target, anchored);
       }
     }
   }
@@ -2870,11 +3042,11 @@ ${SANDBOX_SHIM_SCRIPT}
           var zeroSize = layoutActive() && !(rect.width || 0) && !(rect.height || 0);
           var styleHidden = !zeroSize && targetStyleHidden(el);
           var point = target.point || { x: 0.5, y: 0.5 };
-          var placed = zeroSize || styleHidden ? null : markerViewportPoint(
-            clippedTargetRect(el, rect),
-            rect.left + point.x * (rect.width || 0),
-            rect.top + point.y * (rect.height || 0)
-          );
+          var markerX = rect.left + point.x * (rect.width || 0);
+          var visibleRect = zeroSize || styleHidden ? null : clippedTargetRect(el, rect);
+          var placed = !visibleRect ? null
+            : (markersAbove && markerViewportPoint(visibleRect, markerX, rect.top - MARKER_ABOVE_LIFT))
+              || markerViewportPoint(visibleRect, markerX, rect.top + point.y * (rect.height || 0));
           if (placed && seenRecordElements.indexOf(el) >= 0) placed = null;
           if (placed) {
             seenRecordElements.push(el);
@@ -3226,6 +3398,107 @@ ${SANDBOX_SHIM_SCRIPT}
     return null;
   }
 
+  // --- Structural anchors (opt-in: the parent's set-structural-anchors, or
+  // the flag on its find-and-mark). The host has checked that this document
+  // is, byte for byte, the one the comments were made on (the Inbox: a live
+  // html block's source hash). Only then may an element with no text and no
+  // stable identity be anchored by where it sits: the child index at each
+  // level from the root element down, saved with a signature of the element
+  // (tag, namespace, its own attributes). Restore follows the path and takes
+  // the element ONLY when the signature is exactly the same. It never takes
+  // an element nearby, and a page that builds its DOM differently on each
+  // load fails the check: unanchored. Off (every other host), the rule above
+  // stands: no anchor.
+  var structuralAnchors = false;
+  var STRUCTURE_MAX_DEPTH = 64;
+  var STRUCTURE_MAX_ATTRS = 24;
+  var STRUCTURE_MAX_NAME = 64;
+  var STRUCTURE_MAX_VALUE = 160;
+
+  // The viewer's own overlays are not the page's: they are not counted.
+  function structureChildren(parent) {
+    var out = [];
+    var kids = parent.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (!overlayNodes.has(kids[i])) out.push(kids[i]);
+    }
+    return out;
+  }
+
+  function structurePath(el) {
+    var path = [];
+    var current = el;
+    while (current && current !== document.documentElement) {
+      var parent = current.parentElement;
+      if (!parent || path.length >= STRUCTURE_MAX_DEPTH) return null;
+      var index = structureChildren(parent).indexOf(current);
+      if (index < 0) return null;
+      path.unshift(index);
+      current = parent;
+    }
+    return current === document.documentElement && path.length ? path : null;
+  }
+
+  // A long value (a path's d) is kept as a digest and its length.
+  function structureDigest(value) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < value.length; i++) {
+      h ^= value.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16);
+  }
+
+  // Null: an element whose attributes are past the caps gets no anchor
+  // (nothing is cut to fit: a shortened signature could match another).
+  function structureSignature(el) {
+    var list = el.attributes;
+    if (!list) return null;
+    var attrs = [];
+    for (var i = 0; i < list.length; i++) {
+      var name = list[i].name;
+      // The viewer's own marks on the page (the armed cursor on body).
+      if (name.indexOf('data-plannotator-') === 0) continue;
+      if (!name || name.length > STRUCTURE_MAX_NAME || attrs.length >= STRUCTURE_MAX_ATTRS) return null;
+      var value = String(list[i].value);
+      // The keyboard pinpoint's hover class on the element is the viewer's, not the page's.
+      if (name === 'class' && value.indexOf('plannotator-pinpoint-hover') >= 0) {
+        var own = value.split(/\\s+/).filter(function(c) { return c && c !== 'plannotator-pinpoint-hover'; });
+        if (!own.length) continue;
+        value = own.join(' ');
+      }
+      attrs.push(value.length <= STRUCTURE_MAX_VALUE ? [name, value] : [name, structureDigest(value), value.length]);
+    }
+    attrs.sort(function(a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+    return { ns: el.namespaceURI || '', attrs: attrs };
+  }
+
+  function buildAnchorStructure(el) {
+    if (!structuralAnchors || isViewerOverlayNode(el)) return null;
+    var path = structurePath(el);
+    var signature = path && structureSignature(el);
+    if (!signature) return null;
+    return { path: path, ns: signature.ns, attrs: signature.attrs };
+  }
+
+  function resolveAnchorStructure(anchor) {
+    var structure = anchor.structure;
+    if (!structuralAnchors || !structure || typeof structure !== 'object') return null;
+    var path = structure.path;
+    if (!Array.isArray(path) || !path.length || path.length > STRUCTURE_MAX_DEPTH || !Array.isArray(structure.attrs)) return null;
+    var current = document.documentElement;
+    for (var i = 0; i < path.length; i++) {
+      if (typeof path[i] !== 'number') return null;
+      current = structureChildren(current)[path[i]];
+      if (!current) return null;
+    }
+    if (current.tagName.toLowerCase() !== anchor.tagName.toLowerCase()) return null;
+    var signature = structureSignature(current);
+    if (!signature || signature.ns !== structure.ns) return null;
+    if (JSON.stringify(signature.attrs) !== JSON.stringify(structure.attrs)) return null;
+    return current;
+  }
+
   function buildElementAnchor(el) {
     if (!el || el.nodeType !== 1) return null;
     var selector = buildAnchorSelector(el);
@@ -3239,7 +3512,12 @@ ${SANDBOX_SHIM_SCRIPT}
     // derived signature would validate the WRONG element after a sibling is
     // inserted or removed. A wrong-binding anchor is worse than no anchor:
     // ship none and fail closed (the pin simply doesn't restore).
-    if (!snapshot && !anchorHasStableIdentity(selector, el)) return null;
+    if (!snapshot && !anchorHasStableIdentity(selector, el)) {
+      // ...unless the host vouches for the document (structural anchors):
+      // then its place and its exact signature, never the selector.
+      var structure = buildAnchorStructure(el);
+      return structure ? { selector: selector, tagName: el.tagName.toLowerCase(), structure: structure } : null;
+    }
     return {
       selector: selector,
       tagName: el.tagName.toLowerCase(),
@@ -3271,6 +3549,8 @@ ${SANDBOX_SHIM_SCRIPT}
 
   function resolveAnchorElement(anchor) {
     if (!anchor || typeof anchor.selector !== 'string' || !anchor.selector || typeof anchor.tagName !== 'string') return null;
+    // A structural anchor resolves by its path and signature or not at all.
+    if (anchor.structure) return resolveAnchorStructure(anchor);
     return resolveAnchorSelector(anchor) || relocateBySource(anchor);
   }
 
@@ -4691,6 +4971,26 @@ ${SANDBOX_SHIM_SCRIPT}
     return true;
   }
 
+  // The host's opt-in (pageNavigation): an in-page link also sets the page's
+  // own hash, replacing the entry (a new one would land in the host window's
+  // history), and fires hashchange, so a page that routes on its hash follows
+  // it. Only where the browser lets the page change it (the shim's
+  // replaceState: a served page's own address; a srcdoc keeps its own rules):
+  // when it did not change, nothing fires.
+  function setOwnFragment(hash) {
+    try {
+      var before = location.href;
+      if (location.hash === hash || (hash === '#' && !location.hash)) return;
+      history.replaceState(history.state, '', before.split('#')[0] + (hash === '#' ? '' : hash));
+      var after = location.href;
+      if (after === before) return;
+      var changed;
+      try { changed = new HashChangeEvent('hashchange', { oldURL: before, newURL: after }); }
+      catch (ex) { changed = new Event('hashchange'); }
+      window.dispatchEvent(changed);
+    } catch (ex) {}
+  }
+
   // While armed, whether a click on a link pins it instead of following it:
   // the platform modifier (Cmd or Ctrl), a shift-click adding to an open
   // multi-select draft, or the trailing click of a drag that selected text.
@@ -4739,6 +5039,7 @@ ${SANDBOX_SHIM_SCRIPT}
       if (raw.charAt(0) === '#') {
         e.preventDefault();
         scrollToLocalFragment(raw.slice(1));
+        if (pageNavigation && e.isTrusted) setOwnFragment(raw);
         return;
       }
       e.preventDefault();
@@ -4753,9 +5054,59 @@ ${SANDBOX_SHIM_SCRIPT}
         try { window.open(target && target.href ? target.href : raw, '_blank', 'noopener'); } catch (ex) {}
         return;
       }
-      postToParent({ type: PREFIX + 'link-click', href: raw.slice(0, 2048) });
+      // Through the link guard only (see "Links go out through the link
+      // guard"): the host takes a link from nowhere else.
+      sendOnLinkPort({ type: PREFIX + 'link-click', href: raw.slice(0, 2048) }, 'link');
     }, true);
   }
+
+  // --- Forms (the host's opt-in, pageNavigation; srcdoc and served frames only) ---
+  // The frame's sandbox has no allow-forms, so a press on a submit button
+  // neither fires \`submit\` nor submits. With the host's opt-in, a person's
+  // press fires \`submit\` here (the page's own handlers run and may cancel
+  // it), and a GET form nobody cancelled is handed to the host as its address
+  // with the fields as the query, the same message a link sends: the host
+  // decides (the Inbox loads the page again with that query). Nothing is ever
+  // posted. On the window in the bubble phase, after the page's own click
+  // handlers, so one that cancelled the click wins. Never while Annotate is
+  // armed: there the press pins the button.
+  function submitterOf(node) {
+    var el = node && node.closest ? node.closest('button, input') : null;
+    if (!el || !el.form || el.disabled) return null;
+    var type = (el.getAttribute('type') || '').toLowerCase();
+    if (el.tagName === 'BUTTON') return type === '' || type === 'submit' ? el : null;
+    return type === 'submit' || type === 'image' ? el : null;
+  }
+  function submitPageForm(e) {
+    if (!pageNavigation || annotateModeActive || e.defaultPrevented || e.button !== 0 || !e.isTrusted) return;
+    var submitter = submitterOf(e.target);
+    if (!submitter) return;
+    var form = submitter.form;
+    // The browser's own submission is refused by the sandbox: this is the only one.
+    e.preventDefault();
+    if (!form.noValidate && !submitter.formNoValidate && form.checkValidity && !form.checkValidity()) {
+      try { form.reportValidity(); } catch (ex) {}
+      return;
+    }
+    var event;
+    try { event = new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: submitter }); }
+    catch (ex) { event = new Event('submit', { bubbles: true, cancelable: true }); }
+    if (!form.dispatchEvent(event)) return;
+    var method = (submitter.getAttribute('formmethod') || form.getAttribute('method') || 'get').toLowerCase();
+    if (method !== 'get') return;
+    var action = submitter.getAttribute('formaction');
+    if (action === null) action = form.getAttribute('action');
+    action = (action || '').trim();
+    if (/^javascript:/i.test(action)) return;
+    var data;
+    try { data = new FormData(form, submitter); } catch (ex) { data = new FormData(form); }
+    var query = new URLSearchParams();
+    data.forEach(function(value, key) { if (typeof value === 'string') query.append(key, value); });
+    var path = action.split('#')[0].split('?')[0];
+    // Through the link guard, as a form's address (see "Links go out through the link guard").
+    sendOnLinkPort({ type: PREFIX + 'link-click', href: (path + '?' + query.toString()).slice(0, 2048) }, 'form');
+  }
+  if (!LIVE) window.addEventListener('click', submitPageForm, false);
 
   document.addEventListener('click', function(e) {
     if (!annotateModeActive || currentInputMethod !== 'pinpoint') return;
@@ -4844,7 +5195,7 @@ ${SANDBOX_SHIM_SCRIPT}
     }, 0);
   }
   document.addEventListener('keydown', function(e) {
-    if (e.key !== 'Escape' || vimEnabled) return;
+    if (e.key !== 'Escape' || vimEnabled || e.isComposing || e.keyCode === 229) return;
     if (!annotateModeActive) {
       // Interact mode: Esc belongs to the page — except an open drag-comment
       // draft (drag-selection stays live in Interact) still closes first.
@@ -6371,9 +6722,8 @@ ${SANDBOX_SHIM_SCRIPT}
       resizeObserver.observe(document.documentElement);
     }
     watchPageMutations();
-    // Armed is the default on both surfaces, and live sessions default to
-    // pinpoint: show the cursor affordance immediately instead of waiting for
-    // the parent's first set-input-method/set-annotate-mode round trip.
+    // Show the start mode's cursor affordance now (live sessions default to
+    // pinpoint) instead of waiting for the parent's first round trip.
     updatePinpointCursor();
     var readyMsg = { type: PREFIX + 'ready', protocolVersion: ${BRIDGE_PROTOCOL_VERSION} };
     if (LIVE) readyMsg.pageUrl = currentPageUrl();

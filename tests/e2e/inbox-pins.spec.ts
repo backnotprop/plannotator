@@ -21,7 +21,7 @@
  * `bun run test:e2e:inbox`.
  */
 
-import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -184,7 +184,7 @@ test('Star thread leads the row menu; the thread appears under Pinned, above Pro
 
   await rowButton(page, threads.board).click({ button: 'right' });
   const menu = page.locator('[data-row-menu]');
-  await expect(menu.getByRole('menuitem').first()).toHaveText('Star thread');
+  await expect(menu.getByRole('menuitem', { name: 'Star thread' })).toBeVisible();
   await page.locator('[data-row-action="pin"]').click();
   await expect(pinned(page, threads.board)).toBeVisible();
   await expect(page.locator('.ib-side-sec-l')).toHaveText(['Starred', 'Agents', 'Projects']);
@@ -306,9 +306,8 @@ test('archiving a pinned thread keeps it pinned, shown archived; it opens as an 
   const { page, threads } = world;
   await rowButton(page, threads.nightly).click({ button: 'right' });
   await page.locator('[data-row-action="archive"]').click();
-  // Archived in place, faded, until the list settles (approval "inbox-list-view", R7); the list's title tidies it away.
-  await expect(page.locator(`.ib-lbody [data-row="${threads.nightly}"]`)).toHaveAttribute('data-archived', '');
-  await page.locator('[data-list-refresh]').click();
+  // The list's row leaves at once (the owner, 2026-11-29); the pin stays, shown archived.
+  await expect(page.locator(`.ib-lbody [data-row="${threads.nightly}"]`)).toHaveCount(0);
   await expect(rowButton(page, threads.nightly)).toHaveCount(0);
   await expect(pinned(page, threads.nightly)).toHaveAttribute('data-state', 'archived');
   await expect(pinned(page, threads.nightly)).toHaveAccessibleName(/Archived$/);

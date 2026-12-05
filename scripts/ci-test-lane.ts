@@ -18,6 +18,11 @@
  *  - `dom-1`..`dom-N`: tests/dom-test-list.txt with happy-dom and `--isolate`,
  *    split by `--shard=k/N`.
  *
+ * On a PR the plan job (scripts/ci-affected.ts) picks the lanes and the files:
+ * with CI_AFFECTED_TESTS (a JSON list of test files) and CI_AFFECTED_SHARDS set,
+ * a lane runs only its part of that list (`--shard=k/<shards>` over it, or the
+ * heavy files on it). Unset, empty or unreadable, the lane runs in full.
+ *
  * scripts/ci-test-lanes.test.ts holds the workflow's matrix to exactly these
  * lanes, so a lane cannot be dropped without the guard failing.
  */
@@ -28,12 +33,108 @@ export const repoRoot = resolve(import.meta.dir, '..');
 
 /** Files that run on their own, one lane per entry, one process per file. */
 export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
-  'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts'],
+  'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
   'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts'],
 };
-export const UNIT_SHARDS = 3;
+/**
+ * Bun's --shard deals files out one by one, not by time, so the lanes differ
+ * by about a quarter. At 3 the sweep (about 45 min of tests on 2026-11-30)
+ * gave lanes of 12-20 min and one hit the job's 20 min limit; 5 keeps the
+ * slowest near 11 min.
+ */
+export const UNIT_SHARDS = 5;
 export const DOM_SHARDS = 4;
 export const DOM_LIST = 'tests/dom-test-list.txt';
+
+/**
+ * A lane stops itself, naming the test file it was in, when its output or its
+ * time runs away, so the job fails like any failing test instead of being
+ * cancelled with no summary. On 2026-11-30 one failing `toBe` on a DOM node
+ * printed 2.9 million lines and ran a DOM lane past the job's 20 min limit.
+ * A full lane prints about 6-18k lines and its test step takes up to 14 min;
+ * the jobs' limit is 20 min, setup included.
+ */
+export const LANE_OUTPUT_LIMIT_LINES = 200_000;
+export const LANE_TIME_LIMIT_MS = 18 * 60_000;
+/** After the run exits, how long its output may still arrive (a process a test left behind can hold the pipes open). */
+export const PIPE_GRACE_MS = 5_000;
+
+/** The line Bun prints before a file's results: `path/to/x.test.ts:`. */
+const FILE_HEADING = /^(?:\.\/)?([\w@+.\-/]+\.(?:test|spec)\.[cm]?[jt]sx?):\s*$/;
+
+export interface WatchedRun {
+  exitCode: number;
+  /** Why the run was stopped, naming the test file it was in; unset when it ended by itself. */
+  stopped?: string;
+}
+
+export interface WatchOptions {
+  cwd: string;
+  env: Record<string, string | undefined>;
+  maxLines: number;
+  /** Epoch ms. */
+  deadline: number;
+  /** Names the run in the error line: `lane dom-2`. */
+  label: string;
+  graceMs?: number;
+  /** Where the run's output and the error line go; the lane's own stdout and stderr by default. */
+  write?: (stream: 'stdout' | 'stderr', chunk: Uint8Array | string) => void;
+}
+
+const writeThrough: NonNullable<WatchOptions['write']> = (stream, chunk) => {
+  (stream === 'stdout' ? process.stdout : process.stderr).write(chunk);
+};
+
+/**
+ * Runs `cmd`, passing its output through as it comes, and stops it when it has
+ * printed more than `maxLines` lines in all, or at `deadline`. The error line
+ * is printed the moment it stops. It returns once the run has exited and its
+ * output has drained, or `graceMs` after the exit when something the run left
+ * behind still holds the pipes open.
+ */
+export async function runWatched(cmd: string[], options: WatchOptions): Promise<WatchedRun> {
+  const { cwd, env, maxLines, deadline, label, graceMs = PIPE_GRACE_MS, write = writeThrough } = options;
+  const child = Bun.spawn(cmd, { cwd, env, stdin: 'inherit', stdout: 'pipe', stderr: 'pipe' });
+  let lines = 0;
+  let file: string | undefined;
+  let stopped: string | undefined;
+  const stop = (why: string) => {
+    if (stopped) return;
+    stopped = `${why} while running ${file ?? 'its first test file'}`;
+    write('stderr', `\n::error::${label}: stopped because ${stopped}\n`);
+    child.kill('SIGTERM');
+    setTimeout(() => child.kill('SIGKILL'), 10_000).unref();
+  };
+  const timer = setTimeout(() => stop("it reached the lane's time limit"), Math.max(0, deadline - Date.now()));
+  const readers = [child.stdout.getReader(), child.stderr.getReader()] as const;
+  const pump = async (reader: ReadableStreamDefaultReader<Uint8Array>, stream: 'stdout' | 'stderr') => {
+    const decoder = new TextDecoder();
+    let partial = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (stopped) continue;
+      const text = partial + decoder.decode(value, { stream: true });
+      const parts = text.split('\n');
+      partial = (parts.pop() ?? '').slice(-500);
+      lines += parts.length;
+      for (const line of parts) {
+        const heading = FILE_HEADING.exec(line.replace(/\x1b\[[0-9;]*m/g, ''));
+        if (heading) file = heading[1];
+      }
+      if (lines > maxLines) stop(`it printed more than ${maxLines} lines (a failing expect printing a whole object?)`);
+      else write(stream, value);
+    }
+  };
+  const drained = Promise.all([pump(readers[0], 'stdout'), pump(readers[1], 'stderr')]).catch(() => {});
+  await child.exited;
+  clearTimeout(timer);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([drained, new Promise<void>((resolve) => (grace = setTimeout(resolve, graceMs)))]);
+  clearTimeout(grace);
+  await Promise.all(readers.map((reader) => reader.cancel().catch(() => {})));
+  return { exitCode: stopped ? 1 : (child.exitCode ?? 1), stopped };
+}
 
 export function heavyFiles(): string[] {
   return Object.values(HEAVY_LANES).flat();
@@ -72,8 +173,23 @@ export interface LaneRun {
   env: Record<string, string>;
 }
 
-/** The `bun test` runs that make up one lane, run one after another. */
-export function laneRuns(lane: string): LaneRun[] {
+/** The plan job's pick for this lane's kind, or null for a full lane (unset, empty or unreadable: fail safe). */
+export function affectedFromEnv(env: Record<string, string | undefined> = process.env): { files: string[]; shards: number } | null {
+  const raw = (env.CI_AFFECTED_TESTS ?? '').trim();
+  const shards = Number(env.CI_AFFECTED_SHARDS);
+  if (!raw) return null;
+  try {
+    const files = JSON.parse(raw);
+    if (!Array.isArray(files) || files.some((f) => typeof f !== 'string')) return null;
+    return { files, shards: Number.isInteger(shards) && shards >= 0 ? shards : 0 };
+  } catch {
+    return null;
+  }
+}
+
+/** The `bun test` runs that make up one lane, run one after another. With `affected`, only the lane's part of those files. */
+export function laneRuns(lane: string, affected: { files: string[]; shards: number } | null = null): LaneRun[] {
+  if (affected) return affectedRuns(lane, affected);
   const heavy = HEAVY_LANES[lane];
   if (heavy) return heavy.map((file) => ({ args: ['test', `./${file}`], env: {} }));
 
@@ -97,13 +213,35 @@ export function laneRuns(lane: string): LaneRun[] {
   throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
 }
 
+function affectedRuns(lane: string, { files, shards }: { files: string[]; shards: number }): LaneRun[] {
+  const heavy = HEAVY_LANES[lane];
+  if (heavy) return heavy.filter((file) => files.includes(file)).map((file) => ({ args: ['test', `./${file}`], env: {} }));
+  const m = /^(unit|dom)-(\d+)$/.exec(lane);
+  const k = m ? Number(m[2]) : 0;
+  if (!m || k < 1 || k > (m[1] === 'unit' ? UNIT_SHARDS : DOM_SHARDS)) throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
+  const own = m[1] === 'unit' ? files.filter((f) => !heavyFiles().includes(f)) : files;
+  if (k > shards || own.length === 0) return [];
+  const paths = own.map((f) => `./${f}`);
+  return m[1] === 'unit'
+    ? [{ args: ['test', `--shard=${k}/${shards}`, ...paths], env: {} }]
+    : [{ args: ['test', '--isolate', `--shard=${k}/${shards}`, ...paths], env: { DOM_TESTS: '1' } }];
+}
+
 if (import.meta.main) {
   const lane = process.argv[2];
   if (!lane) {
     console.error(`usage: bun run scripts/ci-test-lane.ts <lane>\nlanes: ${laneNames().join(', ')}`);
     process.exit(2);
   }
-  const runs = laneRuns(lane);
+  const affected = affectedFromEnv();
+  const runs = laneRuns(lane, affected);
+  if (affected) console.log(`lane ${lane}: the PR's affected tests only (${affected.files.length} files for this kind of lane, ${affected.shards} shard(s)); ${runs.length ? '' : 'none for this lane'}`);
+  for (const file of affected?.files ?? []) {
+    if (!existsSync(join(repoRoot, file))) {
+      console.error(`${file}: picked for lane ${lane} but not found`);
+      process.exit(1);
+    }
+  }
   // A missing file would make `bun test` treat the path as a filter that
   // matches nothing; refuse it here so a renamed file fails loudly.
   for (const file of lane.startsWith('dom-') ? domList() : HEAVY_LANES[lane] ?? []) {
@@ -113,14 +251,18 @@ if (import.meta.main) {
     }
   }
   let failed = false;
+  const deadline = Date.now() + LANE_TIME_LIMIT_MS;
   for (const run of runs) {
     console.log(`lane ${lane}: bun ${run.args.slice(0, 3).join(' ')}${run.args.length > 3 ? ` (+${run.args.length - 3} args)` : ''}`);
-    const child = Bun.spawnSync([process.execPath, ...run.args], {
+    const result = await runWatched([process.execPath, ...run.args], {
       cwd: repoRoot,
       env: { ...process.env, ...run.env },
-      stdio: ['inherit', 'inherit', 'inherit'],
+      maxLines: LANE_OUTPUT_LIMIT_LINES,
+      deadline,
+      label: `lane ${lane}`,
     });
-    if (child.exitCode !== 0) failed = true;
+    if (result.exitCode !== 0) failed = true;
+    if (result.stopped) break;
   }
   process.exit(failed ? 1 : 0);
 }

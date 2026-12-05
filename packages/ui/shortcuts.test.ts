@@ -114,6 +114,7 @@ describe('shortcuts', () => {
       'File Actions',
       'File Navigation',
       'History',
+      'Guided Review',
       'Go to',
       'Call tree',
       'All-Files View',
@@ -122,7 +123,6 @@ describe('shortcuts', () => {
       'Suggestion Editor',
       'AI Assistant',
       'PR Comments',
-      'Tour',
     ]);
   });
 
@@ -153,6 +153,20 @@ describe('shortcuts', () => {
     expect(claimants('N')).toEqual(['review-editor.nextChange']);
     expect(claimants('Shift+N')).toEqual(['review-editor.prevChange']);
     expect(claimants('P')).toEqual(['review-markdown-preview.cycleMarkdownView']);
+  });
+
+  // Guided review chapters step on J / K, shared only with the file tree's next / previous file: App draws the file
+  // tree only while the guide is closed and the guide only while it is open, so the two never listen at once. A third
+  // claimant would double-fire (no cross-scope arbitration).
+  it('binds next / previous chapter to J and K, shared only with the file tree', () => {
+    expect(getShortcut(reviewSettingsShortcutRegistry, 'review-guide', 'nextChapter')?.bindings).toEqual(['J']);
+    expect(getShortcut(reviewSettingsShortcutRegistry, 'review-guide', 'prevChapter')?.bindings).toEqual(['K']);
+    const claimants = (binding: string) => listRegistryShortcuts(reviewSettingsShortcutRegistry)
+      .filter(entry => entry.bindings.includes(binding))
+      .map(entry => `${entry.scopeId}.${entry.actionId}`)
+      .sort();
+    expect(claimants('J')).toEqual(['review-file-tree.nextFile', 'review-guide.nextChapter']);
+    expect(claimants('K')).toEqual(['review-file-tree.prevFile', 'review-guide.prevChapter']);
   });
 
   // The two HTML-surface chords are the only way back into annotate mode after
@@ -245,6 +259,24 @@ describe('shortcuts', () => {
     expect(matchesShortcutBinding(spaceEvent, 'Space')).toBe(true);
     expect(matchesShortcutBinding(questionEvent, '?')).toBe(true);
     expect(matchesShortcutBinding(wrongEvent, 'Mod+Enter')).toBe(false);
+  });
+
+  it('fires no shortcut on a key an input method holds, in either shape, and fires on the plain key', () => {
+    const scope = defineShortcutScope({ id: 'ime', title: 'IME', shortcuts: { close: { description: 'Close', bindings: ['Escape'], section: 'S' }, send: { description: 'Send', bindings: ['Mod+Enter'], section: 'S' } } });
+    const cases: Array<[string, Partial<KeyboardEvent>, boolean]> = [
+      ['Escape', { isComposing: true }, false],
+      ['Escape', { keyCode: 229 }, false],
+      ['Escape', { keyCode: 27 }, true],
+      ['Enter', { isComposing: true }, false],
+      ['Enter', { keyCode: 229 }, false],
+      ['Enter', { keyCode: 13 }, true],
+    ];
+    for (const [key, shape, fires] of cases) {
+      const calls: string[] = [];
+      const event = { key, code: key, ctrlKey: key === 'Enter', metaKey: false, shiftKey: false, altKey: false, isComposing: false, keyCode: 0, ...shape, preventDefault: () => {} } as unknown as KeyboardEvent;
+      expect({ key, shape, fired: dispatchShortcutEvent(scope, { close: () => calls.push('close'), send: () => calls.push('send') }, event) }).toEqual({ key, shape, fired: fires });
+      expect(calls.length).toBe(fires ? 1 : 0);
+    }
   });
 
   it('matches a letter by its physical key only in a scope that opts in (lettersByCode)', () => {

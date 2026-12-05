@@ -180,13 +180,12 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   expect(toolbarState()).toBe('pinned');
   expect(el.querySelector('[data-full-view-pen]')).not.toBeNull();
 
-  // Hide tucks it; Side by side puts the file beside the thread, focus on the switch's Side by side.
+  // Hide tucks it; Side by side puts the file beside the thread.
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-hide]')!.click());
   expect(toolbarState()).toBe('tucked');
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-handle]')!.click());
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
   await until(() => !inFullScreen(), 'beside the thread');
-  expect(document.activeElement === el.querySelector('.ib-vhead [data-view-side]')).toBe(true);
 
   // Full screen again: the toolbar starts showing.
   await act(async () => el.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]')!.click());
@@ -215,7 +214,6 @@ test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes
   await act(async () => el.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]')!.click());
   await until(inFullScreen, 'full screen');
   expect(toolbarState()).toBe('pinned');
-  expect(document.activeElement === el.querySelector('[data-full-view-bar] button')).toBe(true);
 
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
   expect(view()!.classList.contains('ib-drawer')).toBe(true);

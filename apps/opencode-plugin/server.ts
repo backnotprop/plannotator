@@ -2,8 +2,8 @@ import type { Plugin } from "@opencode/plugin";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadConfig, resolveAgentTool, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, type PlannotatorConfig } from "@plannotator/shared/config";
-import { INBOX_COMMAND_BRIEFING, INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
+import { inboxConfigWatch, inboxReminderRulesFor, inboxReminderRulesWatch, loadConfig, resolveAgentTool, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, type PlannotatorConfig } from "@plannotator/shared/config";
+import { INBOX_COMMAND_BRIEFING, INBOX_OFF_AGENT_TEXT, INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { readImprovementHook } from "@plannotator/shared/improvement-hooks";
 import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
 import { isAskAiChild } from "@plannotator/shared/child-env";
@@ -47,6 +47,8 @@ import { createOpenCodeSessionBridge, markPlanReviewPending } from "./opencode-s
 import type { PlanEdit } from "./plan-edits";
 import { getPlanningPrompt } from "./planning-prompt";
 import { openCodeLaunchWatch } from "@plannotator/shared/inbox/opencode-launch";
+import { openCodeInboxOff, openCodeInboxSilent } from "./inbox-off";
+import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import { dropInboxDuplicates, findInboxConnection, inboxReminderAlreadyAdded, registerInboxOpenCode2, type InboxToolDomainLike } from "./inbox";
 
 const DEFAULT_PLAN_TIMEOUT_SECONDS = 345_600;
@@ -160,7 +162,9 @@ const serverPlugin = {
           // Read before the notices go: /plannotator-inbox's notice marks a session for the briefing.
           // Never in the filter's way: the notices are for the person whatever happens here.
           try {
-            await addInboxBriefing(event, inboxBriefings, getAgents);
+            if (openCodeInboxOff(event.sessionID)) {
+              if (!openCodeInboxSilent(event.sessionID)) addInboxOffLine(event);
+            } else await addInboxBriefing(event, inboxBriefings, getAgents);
           } catch (error) {
             console.error(`[Plannotator] Could not add the Inbox briefing: ${error instanceof Error ? error.message : String(error)}`);
           }
@@ -216,6 +220,7 @@ const serverPlugin = {
     // only where the inbox tool switch allows it for OpenCode and an Inbox was
     // found, decided here once per plugin setup (the tool list is part of the
     // prompt). Wrapped like the tool above: a failure must not take the plugin down.
+    readInboxStartOff(process.env);
     if (hasToolTransform) {
       let inboxFound = false;
       try {
@@ -245,9 +250,10 @@ const serverPlugin = {
           // A host without session.prompt registers the tool without the wake
           // (registerInboxOpenCode2): its line says to read the thread instead.
           // The person's own line (config.json prompts.inbox) replaces either.
-          const reminder = openCode2InboxReminder(v2, inboxConfig);
+          // The person's rules: asked on each request (a stat each for config.json and the note, read again when changed).
+          const rulesNow = inboxReminderRulesWatch(inboxConfigWatch(inboxConfig), "opencode");
           await ctx.session.hook("context", async (event) => {
-            await addInboxReminder(event, getAgents, reminder);
+            if (!openCodeInboxOff(event.sessionID)) await addInboxReminder(event, getAgents, openCode2InboxReminder(v2, inboxConfig, rulesNow()));
           });
         } catch (error) {
           console.error(`[Plannotator] Could not register the Inbox reminder: ${error instanceof Error ? error.message : String(error)}`);
@@ -699,8 +705,13 @@ export function pushComposedSystemReminder(
  * host can deliver a reply as a turn (`session.prompt`), else the no-wake one,
  * as `registerInboxOpenCode2` registers the tool `wakes: false` there.
  */
-export function openCode2InboxReminder(v2: { session?: { prompt?: unknown } }, config: PlannotatorConfig = {}): string {
-  return resolveInboxReminderText(config, "opencode", { toolName: INBOX_TOOL_NAME, wakes: typeof v2.session?.prompt === "function" });
+export function openCode2InboxReminder(
+  v2: { session?: { prompt?: unknown } },
+  config: PlannotatorConfig = {},
+  // The person's rules ride along unless OpenCode's AGENTS.md already holds them (the Inbox's note).
+  rules: string | null = inboxReminderRulesFor(config, "opencode"),
+): string {
+  return resolveInboxReminderText(config, "opencode", { toolName: INBOX_TOOL_NAME, wakes: typeof v2.session?.prompt === "function", rules });
 }
 
 /**
@@ -747,6 +758,12 @@ export async function addInboxBriefing(
   const agent = (await getAgents()).find((candidate) => candidate.name === event.agent);
   if (agent?.mode === "subagent") return;
   pushComposedSystemReminder(event.system, INBOX_COMMAND_BRIEFING);
+}
+
+export function addInboxOffLine(event: { system: SystemPart[]; tools?: Record<string, unknown> }): void {
+  if (!event.tools?.[INBOX_TOOL_NAME]) return;
+  if (event.system.some((part) => part.text.includes(INBOX_OFF_AGENT_TEXT))) return;
+  pushComposedSystemReminder(event.system, INBOX_OFF_AGENT_TEXT);
 }
 
 function getGenericPlanReminder(): string {

@@ -10,7 +10,7 @@
  * toolbar (above the bar beside the thread; one row per message, the open
  * file ringed) and owns the keys while open; an inline
  * image takes a comment and a markup and rides the Send under its path and
- * message; an image the agent overwrites says "Changed since Claude sent it"
+ * message; an image the agent overwrites says "Claude sent an earlier version at …"
  * and opens the version it sent; a typed comment asks before a step; on an
  * iPhone (WebKit) the toolbar's ⋯ opens the peek as a bottom sheet; and plan
  * review's annotate surface gets the light version (full screen, ← →, the
@@ -21,7 +21,7 @@
  * PNGs, light and dark, land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/image-viewer).
  */
 
-import { expect, test, webkit, devices, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, webkit, devices, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -305,7 +305,7 @@ test('an image in a message takes a comment and a markup, like an attached image
   await expect(pane().locator('[data-image-composer] [data-markup-kept] img')).toBeVisible();
   await pane().getByRole('textbox', { name: 'A note with your drawing on checkout-b-steps.png' }).fill('Make step 1 bold, and say which step you are on.');
   await shot(page, '03-inline-image-comment-and-markup');
-  await pane().getByRole('button', { name: 'Add note', exact: true }).click();
+  await pane().locator('[data-image-comment-save]').click();
   await expect(pane().locator('.ib-apanel')).toContainText('Make step 1 bold');
   await shot(page, '04-inline-image-comment-saved');
 });
@@ -322,11 +322,11 @@ test('an image the agent overwrites says it changed since it was sent, and opens
   await expect(line).toContainText('Changed since sent');
   await expect(line).not.toHaveAttribute('title', /./);
   await line.locator('.ib-fvver-t').hover();
-  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Changed since Claude sent it/);
+  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Viewing the current file \(edited [^)]*\)\. Claude sent an earlier version at /);
   await page.mouse.move(700, 600);
   await expect(page.locator('[data-side].bg-popover')).toHaveCount(0);
   await shot(page, '05-inline-image-changed');
-  await line.getByRole('button', { name: 'Open the version it sent' }).click();
+  await line.getByRole('button', { name: 'View sent version' }).click();
   await expect(pane()).toHaveAttribute('data-version', 'sent');
 });
 
@@ -906,7 +906,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
   await page.keyboard.press('Enter');
   await expect(pane().locator('[data-image-composer] [data-markup-kept] img')).toBeVisible();
   await pane().getByRole('textbox', { name: 'A note with your drawing on summary.png' }).fill('Circle the total; it should be bigger.');
-  await pane().getByRole('button', { name: 'Add note', exact: true }).click();
+  await pane().locator('[data-image-comment-save]').click();
   await page.locator('[data-full-view-comments]').click();
   const drawer = pane().locator('[data-comments-drawer="open"]');
   await expect(drawer).toBeVisible();

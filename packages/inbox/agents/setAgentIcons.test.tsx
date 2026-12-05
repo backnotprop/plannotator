@@ -26,6 +26,7 @@ import { createInboxAgentFaces } from '../../server/inbox-agent-faces';
 import { createBuiltInIconSets, createInboxIconSets } from '../../server/inbox-icon-sets';
 import { createIconSetFetcher } from '../../server/inbox-icon-set-fetch';
 import { serveFakeIconSet, type FakeIconSet } from '../../../tests/helpers/fake-icon-set';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -67,12 +68,12 @@ function inbox(pointer: string | null = null) {
   // Bun's own fetch, as the server's (happy-dom's would apply a page's CORS rules, and its AbortSignal is not Bun's).
   const serverFetch = ((url: URL, init: RequestInit) => Bun.fetch(url, { ...init, signal: undefined })) as unknown as typeof fetch;
   const fetcher = createIconSetFetcher({ dir: join(dir, 'icon-sets'), pointer, builtIn: builtIn.ids, fetch: serverFetch });
-  const setsRoute = createInboxIconSets({ builtIn, fetcher, serverSession: 'srv', localOnly: () => json({ code: 'local_only' }, 403), readBody, json }).route;
+  const setsRoute = createInboxIconSets({ builtIn, fetcher, serverSession: 'srv', readBody, json }).route;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     asked.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
     const req = new Request(url, { method: init?.method ?? 'GET', ...(init?.body ? { body: init.body } : {}) });
-    return (await facesRoute(req, url)) ?? (await setsRoute(req, url, true)) ?? json({ error: 'not here' }, 404);
+    return (await facesRoute(req, url)) ?? (await setsRoute(req, url)) ?? json({ error: 'not here' }, 404);
   }) as typeof fetch;
   return { file, fetcher };
 }
@@ -450,7 +451,7 @@ test.if(hasDom)('the dialog: a modal naming the agent with its icon now; Escape 
     else act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
     await settle();
     expect({ close, open: document.querySelector('dialog[data-dialog="agent-icon"]') }).toEqual({ close, open: null });
-    expect({ close, focus: document.activeElement === face }).toEqual({ close, focus: true });
+    expectFocusOn(face, `the face, after closing by ${close}`);
     // Nothing chosen: the face is as it was.
     expect(faces.agentFaceOf('ses_a')).toBe('set:dcss/orc');
   }

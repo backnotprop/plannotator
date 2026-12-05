@@ -2,7 +2,7 @@ import React from 'react';
 import type { CommitListEntry } from '@plannotator/shared/types';
 import { ReviewPanelHeader, reviewPanelBodyProps, type ReviewPanelHeaderModel } from './ReviewPanelHeader';
 import { Avatar } from './Avatar';
-import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
+import { OverlayScrollArea, type ScrollMemory } from '@plannotator/ui/components/OverlayScrollArea';
 import { formatRelativeTime } from '@plannotator/ui/utils/aiChatFormat';
 
 /**
@@ -17,6 +17,7 @@ import { formatRelativeTime } from '@plannotator/ui/utils/aiChatFormat';
  */
 
 interface CommitsPanelProps {
+  scrollMemory?: ScrollMemory;
   width?: number;
   commits: CommitListEntry[];
   /** Base ref the group boundary represents (e.g. `origin/main`). */
@@ -53,20 +54,20 @@ const CommitRow: React.FC<{
     <div className="flex items-center gap-1.5 min-w-0">
       <span className="text-xs truncate flex-1">{commit.subject}</span>
       {commit.isHead && (
-        <span className="text-[9px] leading-none px-1 py-0.5 rounded bg-primary/15 text-primary font-medium flex-shrink-0">
+        <span className="text-xs leading-none px-1 py-0.5 rounded bg-primary/15 text-primary font-medium flex-shrink-0">
           {headLabel}
         </span>
       )}
-      <span className="text-[10px] text-muted-foreground/70 tabular-nums flex-shrink-0">
+      <span className="text-xs text-muted-foreground/70 tabular-nums flex-shrink-0">
         {formatRelativeTime(commit.committedAt)}
       </span>
     </div>
     {/* Meta — avatar + author (always shown) + sha. */}
     <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
       <Avatar src={commit.avatarUrl} name={commit.author} size={14} />
-      <span className="text-[11px] text-muted-foreground truncate">{commit.author}</span>
+      <span className="text-xs text-muted-foreground truncate">{commit.author}</span>
       <span className="flex-1" />
-      <span className="font-mono text-[10px] text-muted-foreground/70 flex-shrink-0">{commit.shortSha}</span>
+      <span className="font-mono text-xs text-muted-foreground/70 flex-shrink-0">{commit.shortSha}</span>
     </div>
   </button>
 );
@@ -79,7 +80,7 @@ const BaseBoundary: React.FC<{ base: string }> = ({ base }) => (
     title={`Commits from here down are already part of ${base} — shared history, not branch work.`}
   >
     <span className="h-px flex-1 bg-foreground/30" />
-    <span className="text-[11px] font-semibold text-foreground/80 truncate max-w-[160px]">
+    <span className="text-xs font-semibold text-foreground/80 truncate max-w-[160px]">
       In {base}
     </span>
     <span className="h-px flex-1 bg-foreground/30" />
@@ -87,12 +88,13 @@ const BaseBoundary: React.FC<{ base: string }> = ({ base }) => (
 );
 
 const GroupHeader: React.FC<{ label: string; title: string }> = ({ label, title }) => (
-  <div className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground" title={title}>
+  <div className="px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground" title={title}>
     {label}
   </div>
 );
 
 export const CommitsPanel: React.FC<CommitsPanelProps> = ({
+  scrollMemory,
   width,
   commits,
   base,
@@ -128,7 +130,7 @@ export const CommitsPanel: React.FC<CommitsPanelProps> = ({
         </div>
       )}
 
-      <OverlayScrollArea className="flex-1 min-h-0">
+      <OverlayScrollArea scrollMemory={scrollMemory} className="flex-1 min-h-0">
         {/* Containers on the panel's 8 px edge, text on its 16 px edge. */}
         <div className="px-2 py-1" {...reviewPanelBodyProps(header)}>
           {error && commits.length === 0 ? (
@@ -139,7 +141,7 @@ export const CommitsPanel: React.FC<CommitsPanelProps> = ({
               <div className="text-xs text-destructive break-words">{error}</div>
               <button
                 onClick={onRetry}
-                className="text-[11px] text-primary/80 underline underline-offset-2 decoration-primary/40 hover:text-primary transition-colors"
+                className="text-xs text-primary/80 underline underline-offset-2 decoration-primary/40 hover:text-primary transition-colors"
               >
                 Retry
               </button>
@@ -171,13 +173,13 @@ export const CommitsPanel: React.FC<CommitsPanelProps> = ({
                 <button
                   onClick={onShowMore}
                   disabled={isLoadingMore}
-                  className="w-full text-left px-2 py-1 text-[11px] text-primary/80 underline underline-offset-2 decoration-primary/40 hover:text-primary hover:decoration-primary transition-colors disabled:opacity-50"
+                  className="w-full text-left px-2 py-1 text-xs text-primary/80 underline underline-offset-2 decoration-primary/40 hover:text-primary hover:decoration-primary transition-colors disabled:opacity-50"
                 >
                   {isLoadingMore ? 'Loading…' : 'Show more'}
                 </button>
               )}
               {error && (
-                <div className="px-2 py-1.5 flex items-center gap-2 text-[11px] text-destructive">
+                <div className="px-2 py-1.5 flex items-center gap-2 text-xs text-destructive">
                   <span className="truncate flex-1" title={error}>{error}</span>
                   <button
                     onClick={onRetry}

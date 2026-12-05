@@ -6,21 +6,29 @@
  * says what the PR is and offers Open, Open on GitHub, and Merge when the forge said it can (a second click confirms).
  * A desktop's Grid | Table shows the same PRs as rows instead (SheetTable.tsx; approval "inbox-pr-board-bulk").
  * Select (the owner's pick B there) is a mode of its own: no box shows until it is pressed; then a tile's or a row's
- * click picks, a shift-click picks the range from the last one, and the bar in place of the filter row counts them
- * (a phone's sheet at the bottom). Done or Clear leaves it; outside it, clicks are as above. The bar's Merge N merges
- * the green picks one at a time after a second click and reports the rest (bulkMerge.ts).
+ * click picks, a shift-click picks the range from the last one, and the bar beside the filter counts them (a phone's
+ * sheet at the bottom; approval "inbox-pr-board-close-safe" for the bar). Done leaves it; outside it, clicks are as
+ * above. The bar's Merge N merges the green picks one at a time after a second click and reports the rest
+ * (bulkMerge.ts); Close N, last and in the warning colour, closes every pick without a confirm, one at a time; the
+ * toast names them with Undo, and a line under the bar keeps Undo for the server's five minutes (closedUndo.ts).
+ * Start review thread starts one review thread per repository of the picks, on the machine whose list has them, and
+ * links a pick that has one already (bulkReview.ts, startReviews.ts); the report under the bar opens each thread.
  *
  * Keyboard: Tab and Enter only (arrow keys are deferred, q-38094e68). A tile's popover actions join the Tab order only
  * once Enter pins it; Escape closes it back to the tile.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { inboxPullIsOpen, inboxPullLabel, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullLabel, inboxPullRepoKey, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
 import { inboxApi } from '../api';
 import { forgeName, hostName } from '../pulls/labels';
 import { pullsEmptyWords, pullsNotices } from '../pulls/notices';
+import { pullFilterEmptyWords } from '../pulls/model';
+import { DOCKET_WORD } from '../pulls/docket';
+import { DocketGlyph } from '../pulls/DocketMark';
+import { useListNoticeKeys } from '../pulls/listNotices';
 import { usePullRisk } from '../pulls/usePullRisk';
 import { Named, Person } from '../pulls/Face';
 import { facesOnce } from '../pulls/words';
@@ -28,7 +36,20 @@ import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } fro
 import { inboxPrBoardShortcuts } from '../shortcuts/prBoard.shortcuts';
 import { ChecksMark, checksLabel } from './ChecksMark';
 import { BoxMark, boxState, SelectBox } from './SelectBox';
-import { cantMergeLine, confirmWords, mergedLine, mergeHint, mergePlan, notMergedLine, refusedLine, type MergeOutcome, type MergePlan } from './bulkMerge';
+import { cantMergeLine, confirmWords, farMergeLine, mergeHint, mergePlan, notMergedLine, refusedLine, type MergePlan } from './bulkMerge';
+import { CLOSE_UNDO_MS, closedToast, doneLine, reopenRefusedForGood, runningWords, toastLead, type BulkVerb, type RunOutcome } from './bulkClose';
+import { dropEnded, keepClosed, putBackClosed, takeClosed } from './closedUndo';
+import { ClosedLines } from './ClosedLines';
+import { approveConfirmWords, approvePlan } from './bulkApprove';
+import { approveOne, marksBeforeClose, mergeOne, restoreClosedMarks, runEach as runInTurn, useBulkRun, useDeliberateConfirm } from './bulkActions';
+import { BulkConfirmList } from './BulkConfirmList';
+import { useBarFit } from './useBarFit';
+import { ALREADY_HEADING, ALREADY_LEAD, alreadyPart, groupPart, notStartedLine, reviewPlan, startButtonWords, startedHeading, startedLead, startedToast, startingWords, stoppedToast, untiedLine, type ReviewReport } from './bulkReview';
+import { retryTies, startReview } from './startReviews';
+import { untiedStarts } from './reviewStarts';
+import type { InboxToastModel } from '../components/Toast';
+import { useToastAbove } from '../toastAbove';
+import { focusWhenGone, hideRepoWithUndo, hideWithUndo, itemsBy } from '../pulls/hiddenPulls';
 import { SheetTable, type TableSection } from './SheetTable';
 import { nextSort, pullWords, sortUnits, type SheetLayout, type TableSort } from './tableModel';
 import {
@@ -61,8 +82,10 @@ export interface SheetPageProps {
   onOpenPull: (pull: InboxPull, stack: InboxPullStack) => void;
   /** Open a stack's own page. */
   onOpenStack: (stack: InboxPullStack) => void;
-  /** A merge went: read the list again. */
+  /** A merge, a close or a reopen went: read the list again. */
   onMerged: () => void;
+  /** The window's one toast (Close's count with Undo); null takes it down. Absent: no toast, the report alone. */
+  onToast?: (toast: Omit<InboxToastModel, 'id'>, ms: number) => void;
   /** For tests and shots: the clock. */
   now?: number;
   /**
@@ -76,6 +99,16 @@ export interface SheetPageProps {
   layout?: SheetLayout;
   /** Without it there is no Grid | Table switch. */
   onLayout?: (layout: SheetLayout) => void;
+  /** A linked machine's name, for Start review thread's words about it. */
+  machineName?: (machine: string) => string | null;
+  /** Open a review thread (Start review thread's report, a tile's Open review thread). Without it neither is offered. */
+  onOpenThread?: (threadId: string) => void;
+  /** Reviews' project filter's name, when one is on: `model` is already that project's (`boardInProject`). */
+  projectName?: string | null;
+  /** Reviews' Docket view is on: `model` is already the docket's (`boardInDocket`); the head line starts with "Docket". */
+  docket?: boolean;
+  /** Reviews' project filter (its id): picks the board no longer holds are dropped when it changes. */
+  project?: string | null;
 }
 
 /** The popover: the PR it is of, the tile it hangs from, and whether Enter or a tap pinned it (its actions take focus). */
@@ -88,20 +121,48 @@ interface Pop {
 
 const HOVER_OPEN_MS = 280;
 const HOVER_CLOSE_MS = 180;
+/** The table's sort in Reviews' pane: the window's while it is open, so a PR opened over the board and closed keeps it. */
+let paneSort: TableSort | null = null;
 /** How long "✓ Merged" stays in the popover before it closes and the PR leaves Open. */
 export const MERGED_SHOWN_MS = 1500;
 
-/** The list with the PRs merged from this page shown merged, before the next read says so. */
-function withMergedHere(model: InboxPullsAnswer | null, merged: ReadonlyMap<string, string>): InboxPullsAnswer | null {
-  if (!model || merged.size === 0) return model;
-  return { ...model, pulls: model.pulls.map((pull) => (merged.has(pull.key) && inboxPullIsOpen(pull) ? { ...pull, state: 'merged' as const, merged_at: pull.merged_at ?? merged.get(pull.key)! } : pull)) };
+/** What this page did to a PR before the next read says so: merged or closed it, or reopened one it closed (as it was). */
+interface DoneHere {
+  merged: ReadonlyMap<string, string>;
+  closed: ReadonlyMap<string, InboxPull['state']>;
+  reopened: ReadonlyMap<string, InboxPull['state']>;
+}
+
+/** The list with what this page did shown so, before the next read says it. */
+function withDoneHere(model: InboxPullsAnswer | null, here: DoneHere): InboxPullsAnswer | null {
+  if (!model || (here.merged.size === 0 && here.closed.size === 0 && here.reopened.size === 0)) return model;
+  return {
+    ...model,
+    pulls: model.pulls.map((pull) => {
+      if (here.merged.has(pull.key) && inboxPullIsOpen(pull)) return { ...pull, state: 'merged' as const, merged_at: pull.merged_at ?? here.merged.get(pull.key)! };
+      if (here.closed.has(pull.key) && inboxPullIsOpen(pull)) return { ...pull, state: 'closed' as const };
+      const was = here.reopened.get(pull.key);
+      return was && pull.state === 'closed' ? { ...pull, state: was } : pull;
+    }),
+  };
 }
 
 export function SheetPage(props: SheetPageProps) {
   const { phone, view } = props;
   // A PR merged here leaves Open as its popover closes, whatever the list on screen still says.
   const [mergedHere, setMergedHere] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const model = useMemo(() => withMergedHere(props.model, mergedHere), [props.model, mergedHere]);
+  // Closed here (and the state each had), and reopened by Close's Undo.
+  const [closedHere, setClosedHere] = useState<ReadonlyMap<string, InboxPull['state']>>(() => new Map());
+  const [reopenedHere, setReopenedHere] = useState<ReadonlyMap<string, InboxPull['state']>>(() => new Map());
+  // The review threads started here, by PR key, until the list links them: a second press never starts another. A
+  // thread whose PRs could not be tied to it stays here across a reload (reviewStarts.ts) while its tie is tried again.
+  const [threadsHere, setThreadsHere] = useState<ReadonlyMap<string, string>>(() => new Map(untiedStarts().flatMap((s) => s.keys.map((k) => [k, s.thread!] as const))));
+  const onMerged = useRef(props.onMerged);
+  onMerged.current = props.onMerged;
+  useEffect(() => {
+    void retryTies().then((tied) => tied.length > 0 && onMerged.current());
+  }, []);
+  const model = useMemo(() => withDoneHere(props.model, { merged: mergedHere, closed: closedHere, reopened: reopenedHere }), [props.model, mergedHere, closedHere, reopenedHere]);
   // A merge under way or just done holds its popover open: the pointer leaving or another tile doesn't close it.
   const held = useRef(false);
   // The clock moves with the list (ages and "this week" are read against the answer on screen).
@@ -120,12 +181,22 @@ export function SheetPage(props: SheetPageProps) {
   useEffect(() => clearTimers, []);
 
   const riskAnswer = usePullRisk(props.risk ? null : model).answer;
+  // A linked machine's PRs carry that machine's judgments (`far_risk`); this machine's own come from its risk read.
+  const judgments = useMemo(() => (props.risk ? undefined : { ...props.model?.far_risk, ...riskAnswer?.judgments }), [props.risk, props.model, riskAnswer]);
   const risk = useMemo<RiskLevels>(
-    () => props.risk ?? Object.fromEntries(Object.entries(riskAnswer?.judgments ?? {}).map(([key, judgment]) => [key, judgment.level])),
-    [props.risk, riskAnswer],
+    () => props.risk ?? Object.fromEntries(Object.entries(judgments ?? {}).map(([key, judgment]) => [key, judgment.level])),
+    [props.risk, judgments],
   );
   const layout: SheetLayout = phone || !props.onLayout ? 'grid' : (props.layout ?? 'grid');
-  const [sort, setSort] = useState<TableSort | null>(null);
+  // Beside Reviews' list the board is drawn again each time a PR's pane closes: its table keeps the sort it had.
+  const inPane = props.mode === 'pane';
+  const [sort, setSortHere] = useState<TableSort | null>(() => (inPane ? paneSort : null));
+  const setSort = (next: (was: TableSort | null) => TableSort | null) =>
+    setSortHere((was) => {
+      const now = next(was);
+      if (inPane) paneSort = now;
+      return now;
+    });
   // The table's header sticks under the bar, whose height changes as it wraps.
   const barRef = useRef<HTMLDivElement>(null);
   const [barHeight, setBarHeight] = useState(0);
@@ -142,6 +213,8 @@ export function SheetPage(props: SheetPageProps) {
   const sheet = useMemo(() => (model ? sheetModel(model, now, risk) : null), [model, now, risk]);
   const merged = useMemo(() => (model && view === 'merged' ? mergedModel(model, now) : null), [model, now, view]);
   const notices = useMemo(() => (model ? pullsNotices(model) : []), [model]);
+  const listSays = useListNoticeKeys();
+  const boardNotices = inPane ? notices.filter((n) => !listSays.has(n.key)) : notices;
   const q = query.trim();
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -153,11 +226,22 @@ export function SheetPage(props: SheetPageProps) {
     const open = new Set(model?.pulls.filter(inboxPullIsOpen).map((p) => p.key));
     return new Set([...picked].filter((key) => open.has(key)));
   }, [model, picked]);
+  // Another project filter: picks it no longer shows are let go, so none comes back unseen when the filter is cleared.
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  useEffect(() => {
+    const keys = new Set(modelRef.current?.pulls.map((p) => p.key));
+    setPicked((was) => (was.size === 0 || [...was].every((key) => keys.has(key)) ? was : new Set([...was].filter((key) => keys.has(key)))));
+  }, [props.project]);
   // Bulk Merge: the confirm and the report hold the picks they were for; another pick drops them.
   const [bulk, setBulk] = useState<BulkPhase>({ at: 'idle' });
   const chosenKey = [...chosen].sort().join('\n');
-  const live: BulkPhase = (bulk.at === 'confirm' || bulk.at === 'report') && bulk.keys !== chosenKey ? { at: 'idle' } : bulk;
-  const busy = live.at === 'merging';
+  // What a run that ends later reads: the picks and the view as they are then, not as when it started.
+  const now$ = useRef({ chosen, view });
+  now$.current = { chosen, view };
+  // Undo lines whose window ended go when the view changes, if the pointer has not left the board first (closedUndo.ts).
+  useEffect(() => dropEnded(), [view]);
+  const pickSheet = useToastAbove();
 
   const show = useCallback((next: Pop) => {
     clearTimers();
@@ -368,39 +452,163 @@ export function SheetPage(props: SheetPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, chosenKey, order.join('\n')]);
   const plan = useMemo(() => mergePlan(pickedPulls, (key) => stackOf.get(key) ?? null), [pickedPulls, stackOf]);
-  /**
-   * One at a time through the popover's own route, which asks the forge again and pins the head the person saw. A
-   * refusal is reported in its own words and never sent again by itself; what merged leaves Open, the rest stay picked.
-   */
-  const runMerge = async (list: InboxPull[], skipped: MergePlan['skip']) => {
-    const outcomes: MergeOutcome[] = [];
-    for (let i = 0; i < list.length; i++) {
-      const pull = list[i]!;
-      setBulk({ at: 'merging', done: i + 1, total: list.length });
-      try {
-        await inboxApi.pullMerge(pull.key, pull.head_sha!);
-        outcomes.push({ pull, merged: true });
-        setMergedHere((was) => new Map(was).set(pull.key, new Date().toISOString()));
-      } catch (cause) {
-        outcomes.push({ pull, merged: false, why: cause instanceof Error && cause.message ? cause.message : 'The merge didn’t go.' });
-      }
-    }
-    const merged = new Set(outcomes.filter((o) => o.merged).map((o) => o.pull.key));
-    const left = new Set([...chosen].filter((key) => !merged.has(key)));
-    setPicked(left);
+  // Approve N (bulkApprove.ts): the same picks, approved one at a time as the PR page approves one.
+  const approving = useMemo(() => approvePlan(pickedPulls, props.model?.machines), [pickedPulls, props.model?.machines]);
+  // A refresh can replace a selected PR's head or change where the merge will run.
+  const targetsOf = (list: readonly InboxPull[]) => JSON.stringify(list.map(({ key, head_sha, base, machine }) => [key, head_sha, base, machine]));
+  const mergeTargets = targetsOf(plan.merge);
+  const picksChanged = (bulk.at === 'confirm' || bulk.at === 'report' || bulk.at === 'reviewed') && bulk.keys !== chosenKey;
+  const targetsChanged = bulk.at === 'confirm' && bulk.targets !== (bulk.verb === 'approve' ? targetsOf(approving.approve) : mergeTargets);
+  // A phone's sheet has no Approve (its one row keeps main's set): an Approve armed on a wider window drops with it.
+  const approveGone = phone && bulk.at === 'confirm' && bulk.verb === 'approve';
+  const live: BulkPhase = picksChanged || targetsChanged || approveGone ? { at: 'idle' } : bulk;
+  const run = useBulkRun();
+  const busy = live.at === 'running' || run !== null;
+  useEffect(() => {
+    if (bulk.at === 'confirm' && live.at === 'idle') setBulk({ at: 'idle' });
+  }, [bulk.at, live.at]);
+
+  const labelOf = (repo: string) => sheet?.sections.find((section) => section.key === repo)?.label ?? repo;
+  const reviews = reviewPlan(pickedPulls, model?.links ?? {}, threadsHere, model?.projects ?? {}, labelOf);
+  // One run at a time: Close's Undo, pressed from the toast while another runs, waits for it.
+  const runs = useRef<Promise<void>>(Promise.resolve());
+  const waiting = useRef(0);
+  const queue = (run: () => Promise<void>) => {
+    const start = () => run().finally(() => void (waiting.current -= 1));
+    waiting.current += 1;
+    runs.current = waiting.current === 1 ? start() : runs.current.then(start, start);
+  };
+  /** Each PR in turn, after any run in the window before it (bulkActions.ts); a refusal keeps its words and is never sent again by itself. */
+  const runEach = (verb: BulkVerb, list: readonly InboxPull[], send: (pull: InboxPull) => Promise<unknown>, went: (pull: InboxPull) => void): Promise<RunOutcome[]> =>
+    runInTurn(verb, list, send, went, (done, total) => setBulk({ at: 'running', verb, done, total }));
+  /** After a run: what went leaves the picks (or, for Undo, is picked again), the report says each, the list is read again. */
+  const report = (verb: BulkVerb, outcomes: RunOutcome[], skipped: MergePlan['skip'], picks: ReadonlySet<string>) => {
+    setPicked(picks);
     anchor.current = null;
-    setBulk({ at: 'report', keys: [...left].sort().join('\n'), outcomes, skipped });
-    if (merged.size > 0) props.onMerged();
+    setBulk({ at: 'report', verb, keys: [...picks].sort().join('\n'), outcomes, skipped });
+    if (outcomes.some((o) => o.ok)) props.onMerged();
   };
-  const pressMerge = () => {
-    if (live.at === 'confirm') void runMerge(plan.merge, plan.skip);
-    else if (live.at !== 'merging' && plan.merge.length > 0) setBulk({ at: 'confirm', keys: chosenKey });
+  /** Merge: one at a time through the popover's own route, which asks the forge again and pins the head the person saw. */
+  const runMerge = (list: InboxPull[], skipped: MergePlan['skip']) =>
+    queue(async () => {
+      const outcomes = await runEach('merge', list, mergeOne, (pull) => setMergedHere((was) => new Map(was).set(pull.key, new Date().toISOString())));
+      const merged = new Set(outcomes.filter((o) => o.ok).map((o) => o.pull.key));
+      report('merge', outcomes, skipped, new Set([...chosen].filter((key) => !merged.has(key))));
+    });
+  /** Approve: one at a time through the PR page's own approval, at the head the person saw; it marks each reviewed. */
+  const runApprove = (list: InboxPull[], skipped: MergePlan['skip']) =>
+    queue(async () => {
+      const outcomes = await runEach('approve', list, approveOne, () => {});
+      const approved = new Set(outcomes.filter((o) => o.ok).map((o) => o.pull.key));
+      report('approve', outcomes, skipped, new Set([...chosen].filter((key) => !approved.has(key))));
+    });
+  /**
+   * Close (no confirm: the count with Undo is the pause, the owner's pick): each pick in turn, the host asked first. What
+   * closed leaves Open; the toast names it with Undo, and so does a line under the bar for as long as the server takes a
+   * reopen (closedUndo.ts). Either Undo reopens exactly those.
+   */
+  const runClose = (list: InboxPull[]) =>
+    queue(async () => {
+      // Their docket places and Reviewed marks, before the server forgets them: Undo puts them back.
+      const marks = marksBeforeClose(list);
+      let firstAt = 0;
+      const outcomes = await runEach('close', list, (pull) => inboxApi.pullClose(pull.key, pull.machine ?? null), (pull) => {
+        firstAt ||= Date.now();
+        setReopenedHere((was) => withoutKey(was, pull.key));
+        setClosedHere((was) => new Map(was).set(pull.key, pull.state));
+      });
+      const closed = outcomes.filter((o) => o.ok).map((o) => o.pull);
+      report('close', outcomes, [], new Set([...chosen].filter((key) => !closed.some((p) => p.key === key))));
+      if (closed.length === 0) return;
+      const repos = Object.fromEntries(closed.map((p) => inboxPullRepoKey(p.host, p.repo)).map((key) => [key, labelOf(key)]));
+      const batch = keepClosed(closed, firstAt, repos, marks);
+      props.onToast?.({ icon: 'check', ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => undoClose(batch.id), noKey: true }, CLOSE_UNDO_MS);
+      // Close went from under the focus: it goes to this Close's Undo on its line.
+      setTimeout(() => document.querySelector<HTMLElement>(`[data-pr-closed-undo="${batch.id}"]`)?.focus());
+    });
+  /**
+   * Close's Undo (the toast's or the line's): reopens exactly what that Close closed, once, and says how each went in
+   * Open's select mode (from Merged too, so a refusal shows); one the server may still take later goes back to the line.
+   * What reopened is picked again only when nothing is picked: picks made since stay as they are. Focus goes to Done.
+   */
+  const undoClose = (batchId: number) =>
+    queue(async () => {
+      const batch = takeClosed(batchId);
+      if (!batch) return;
+      if (now$.current.view !== 'open') props.onView('open');
+      setSelecting(true);
+      const outcomes = await runEach('reopen', batch.pulls, (pull) => inboxApi.pullReopen(pull.key, pull.machine ?? null), (pull) => {
+        setClosedHere((was) => withoutKey(was, pull.key));
+        setReopenedHere((was) => new Map(was).set(pull.key, pull.state));
+      });
+      putBackClosed(batch, outcomes.flatMap((o) => (!o.ok && !reopenRefusedForGood(o.code) ? [o.pull] : [])));
+      const reopened = outcomes.filter((o) => o.ok).map((o) => o.pull.key);
+      // What the Close took (the docket, the Reviewed marks) comes back with the PRs, before the list is read again.
+      if (reopened.length > 0) await restoreClosedMarks(batch.marks, new Set(reopened));
+      const pickedNow = now$.current.chosen;
+      report('reopen', outcomes, [], pickedNow.size > 0 ? pickedNow : new Set(reopened));
+      if (reopened.length > 0) props.onToast?.({ icon: 'check', lead: toastLead('reopen', reopened.length) }, CLOSE_UNDO_MS);
+      setTimeout(() => {
+        const to = barRef.current?.querySelector<HTMLElement>('[data-pr-select="done"]') ?? (reopened[0] ? document.querySelector<HTMLElement>(`[data-pr-tile="${CSS.escape(reopened[0])}"]`) : null);
+        to?.focus();
+      });
+    });
+  /**
+   * Start review thread: one thread per repository, one after another, each on its PRs' machine; a pick with a thread
+   * already is linked to it. What started or was linked leaves the picks; what could not stays, with why. A run that
+   * started only new agents toasts with Stop, which stops those agents (their threads stay, as a run line's Stop does).
+   */
+  const runReviews = () =>
+    queue(async () => {
+      const { groups, already, failed } = reviews;
+      const report: ReviewReport = { started: [], already, failed: [] };
+      for (let i = 0; i < groups.length; i++) {
+        setBulk({ at: 'running', verb: 'review', done: i + 1, total: groups.length });
+        const outcome = await startReview(groups[i]!, groups[i]!.machine ? (props.machineName?.(groups[i]!.machine!) ?? null) : null);
+        if ('why' in outcome) report.failed.push({ pulls: outcome.group.pulls, why: outcome.why });
+        else report.started.push(outcome);
+      }
+      report.failed.push(...failed);
+      const went = new Map(report.started.flatMap(({ group, threadId }) => group.pulls.map((pull) => [pull.key, threadId] as const)));
+      setThreadsHere((was) => new Map([...was, ...went]));
+      const stays = new Set([...chosen].filter((key) => !went.has(key) && !already.some((a) => a.pull.key === key)));
+      setPicked(stays);
+      anchor.current = null;
+      setBulk({ at: 'reviewed', keys: [...stays].sort().join('\n'), report });
+      if (report.started.length > 0) props.onMerged();
+      const launched = report.started.flatMap(({ group, launch }) => (launch ? [{ id: launch, machine: group.machine }] : []));
+      if (launched.length > 0 && launched.length === report.started.length) {
+        const stop = () =>
+          void Promise.allSettled(launched.map(({ id, machine }) => inboxApi.launchStop(id, machine))).then((ends) => {
+            const stopped = ends.filter((end) => end.status === 'fulfilled').length;
+            if (stopped > 0) props.onToast?.({ icon: 'check', lead: stoppedToast(stopped) }, CLOSE_UNDO_MS);
+          });
+        props.onToast?.({ icon: 'check', lead: startedToast(launched.length), action: { label: 'Stop', onPress: stop }, noKey: true }, CLOSE_UNDO_MS);
+      }
+    });
+  // The confirming press must be its own (bulkActions.ts): a double-click or a held key arms and nothing more.
+  const deliberate = useDeliberateConfirm();
+  const pressMerge = (event: { detail: number }) => {
+    if (live.at === 'confirm' && live.verb === 'merge') {
+      if (deliberate.confirms(event)) runMerge(plan.merge, plan.skip);
+    } else if (!busy && plan.merge.length > 0) {
+      deliberate.arm();
+      setBulk({ at: 'confirm', keys: chosenKey, targets: mergeTargets, verb: 'merge' });
+    }
   };
-  // A click anywhere but Confirm merge drops the confirm.
+  const pressApprove = (event: { detail: number }) => {
+    if (live.at === 'confirm' && live.verb === 'approve') {
+      if (deliberate.confirms(event)) runApprove(approving.approve, approving.skip);
+    } else if (!busy && approving.approve.length > 0) {
+      deliberate.arm();
+      setBulk({ at: 'confirm', keys: chosenKey, targets: targetsOf(approving.approve), verb: 'approve' });
+    }
+  };
+  // A click anywhere but Confirm drops the confirm.
   useEffect(() => {
     if (live.at !== 'confirm') return;
     const onDown = (event: PointerEvent) => {
-      if ((event.target as Element | null)?.closest?.('[data-pr-merge]')) return;
+      if ((event.target as Element | null)?.closest?.('[data-pr-merge], [data-pr-approve]')) return;
       setBulk({ at: 'idle' });
     };
     document.addEventListener('pointerdown', onDown, true);
@@ -423,7 +631,7 @@ export function SheetPage(props: SheetPageProps) {
             setBulk({ at: 'idle' });
             return;
           }
-          // Clear and the boxes go with select mode: focus they held moves to Select.
+          // The actions and the boxes go with select mode: focus they held moves to Select.
           const lost = !!document.activeElement?.closest('[data-pr-actions], .ib-prs-box, [data-pr-box]');
           leaveSelect();
           if (lost) setTimeout(() => barRef.current?.querySelector<HTMLElement>('[data-pr-select]')?.focus());
@@ -432,13 +640,39 @@ export function SheetPage(props: SheetPageProps) {
     },
   });
   const actions = selectOn && (chosen.size > 0 || live.at !== 'idle');
+  // A desktop's bar holds the picks' actions while something is picked (or a run or Merge's confirm is on); a run's
+  // report and Merge's note go under it, so the bar itself never changes height.
+  const picking = selectOn && !phone && (chosen.size > 0 || live.at === 'running' || live.at === 'confirm');
+  const fit = useBarFit(barRef, picking, `${chosen.size} ${plan.merge.length} ${live.at} ${reviews.groups.length}`);
+  // Hide repository (hiddenPulls.ts): every PR in it leaves the board, Reviews and the counts, new ones too; nothing
+  // changes on the forge. Always shown, quiet (prs.css); not while picking. Undo is the toast's.
+  const repoHide = (section: { key: string; label: string; platform: InboxPull['platform'] }) =>
+    selectOn ? null : (
+      <button
+        type="button"
+        className="ib-prs-rhide"
+        aria-label={`Hide ${section.label}`}
+        title={`Hide this repository from your lists, new pull requests too. They stay open on ${forgeName(section)}.`}
+        onClick={(event) => {
+          // The section leaves: focus goes to the next one's Hide, else the page's title.
+          const root = event.currentTarget.closest('.pn-inbox');
+          focusWhenGone(itemsBy(() => root, 'data-pr-repo-hide'), section.key, () => document.getElementById(titleId));
+          void hideRepoWithUndo(section, props.onToast);
+        }}
+        data-pr-repo-hide={section.key}
+      >
+        <Icon name="eyeOff" size={13} />
+        Hide
+      </button>
+    );
   const table = (sections: TableSection[]) => (
     <SheetTable
+      repoHide={repoHide}
       sections={sections}
       query={q}
       now={now}
       risk={risk}
-      judgments={props.risk ? undefined : riskAnswer?.judgments}
+      judgments={judgments}
       sort={sort}
       onSort={(key) => setSort((was) => nextSort(was, key))}
       onRow={(pull, stack, event) => {
@@ -491,7 +725,7 @@ export function SheetPage(props: SheetPageProps) {
               merged!.sections
                 .map((section) => ({ section, shown: section.pulls.filter((p) => !q || matchesQuery(p, q)) }))
                 .filter(({ shown }) => shown.length > 0)
-                .map(({ section, shown }) => ({ key: section.key, host: shown[0]!.host, repo: shown[0]!.repo, label: section.label, outside: false, units: shown.map(alone), count: `${section.pulls.length} merged` })),
+                .map(({ section, shown }) => ({ key: section.key, host: shown[0]!.host, repo: shown[0]!.repo, platform: shown[0]!.platform, label: section.label, outside: false, units: shown.map(alone), count: `${section.pulls.length} merged` })),
             )
           : merged!.sections.map((section) => {
               const shown = section.pulls.filter((p) => !q || matchesQuery(p, q));
@@ -501,6 +735,7 @@ export function SheetPage(props: SheetPageProps) {
                   <div className="ib-prs-sech">
                     <h2>{section.label}</h2>
                     <span className="ib-prs-secn">{section.pulls.length} merged</span>
+                    {repoHide({ key: section.key, label: section.label, platform: section.pulls[0]!.platform })}
                   </div>
                   <div className="ib-prs-tiles">{shown.map((p) => tile(p, alone(p), false))}</div>
                 </section>
@@ -513,8 +748,11 @@ export function SheetPage(props: SheetPageProps) {
   } else if (empty) {
     body = (
       <div className="ib-prs-empty">
-        <h2>{empty.kind === 'nothing' ? 'Nothing open' : empty.head}</h2>
-        {(empty.kind === 'nothing' ? ['Pull requests that ask for your review, that are yours or that are assigned to you show here, from any repository, with every open one in your projects.'] : empty.lines).map(
+        <h2>{empty.kind === 'nothing' ? (props.docket ? pullFilterEmptyWords('docket').head : props.projectName ? `Nothing open in ${props.projectName}` : 'Nothing open') : empty.head}</h2>
+        {(empty.kind === 'nothing'
+          ? props.docket ? [] : [props.projectName ? 'Clear the project filter in Reviews to see every repository.' : 'Pull requests that ask for your review, that are yours or that are assigned to you show here, from any repository, with every open one in your projects.']
+          : empty.lines
+        ).map(
           (line) => (
             <p key={line}>{line}</p>
           ),
@@ -525,7 +763,7 @@ export function SheetPage(props: SheetPageProps) {
     const count = (section: (typeof visible)[number]) => `${section.open} open${section.landedWeek > 0 ? ` · ${section.landedWeek} landed this week` : ''}`;
     body = (
       <>
-        {layout === 'table' && visible.length > 0 && table(visible.map((section) => ({ ...section, count: count(section) })))}
+        {layout === 'table' && visible.length > 0 && table(visible.map((section) => ({ ...section, platform: section.units[0]!.platform, count: count(section) })))}
         {layout === 'grid' && visible.map((section) => (
           <section key={section.key} className="ib-prs-sec" aria-label={section.label} data-pr-repo={section.key}>
             <div className="ib-prs-sech">
@@ -533,6 +771,7 @@ export function SheetPage(props: SheetPageProps) {
               <h2 title={`${section.host}/${section.repo}`}>{section.label}</h2>
               {section.outside && <span className="ib-prs-outside">not a project</span>}
               <span className="ib-prs-secn">{count(section)}</span>
+              {repoHide({ key: section.key, label: section.label, platform: section.units[0]!.platform })}
             </div>
             <div className="ib-prs-tiles">{section.units.map(unit)}</div>
           </section>
@@ -543,6 +782,10 @@ export function SheetPage(props: SheetPageProps) {
   }
 
   const mode = props.mode ?? 'page';
+  const threadOf = (key: string) => {
+    const link = model?.links[key];
+    return (link && link.agent?.ended !== true ? link.thread_id : null) ?? threadsHere.get(key) ?? null;
+  };
   const popover = pop && (
     <TilePopover
       key={pop.pull.key}
@@ -563,6 +806,24 @@ export function SheetPage(props: SheetPageProps) {
         hide(false);
         props.onOpenStack(pop.stack);
       }}
+      onOpenThread={threadOf(pop.pull.key) && props.onOpenThread ? () => {
+        hide(false);
+        props.onOpenThread!(threadOf(pop.pull.key)!);
+      } : undefined}
+      onHide={() => {
+        // The tile leaves with the popover: focus goes to the PR now in its place.
+        const root = pop.anchor.closest('.pn-inbox');
+        focusWhenGone(
+          () =>
+            [...(root?.querySelectorAll<HTMLElement>('[data-pr-tile], [data-pr-row]') ?? [])].flatMap((el) => {
+              const target = el.matches('[data-pr-tile]') ? el : el.querySelector<HTMLElement>('[data-pr-open]');
+              return target ? [{ id: el.getAttribute('data-pr-tile') ?? el.getAttribute('data-pr-row') ?? '', el: target }] : [];
+            }),
+          pop.pull.key,
+        );
+        hide(false);
+        void hideWithUndo([pop.pull], props.onToast);
+      }}
       onHold={(hold) => {
         held.current = hold;
       }}
@@ -574,31 +835,98 @@ export function SheetPage(props: SheetPageProps) {
       }}
     />
   );
-  // Select mode's bar while something is picked: the count, Merge, its hint or confirm, Clear, then the list under it.
+  // Select mode's bar while something is picked: the count, Merge, Start review thread, Hide, Close, then Done; Merge's
+  // hint or confirm and the list under it.
   const confirmId = `${titleId}-merge`;
   const pickedWords = chosen.size > 0 && (
     <span className="ib-prs-picked" data-pr-picked="">
       {chosen.size} selected
     </span>
   );
+  // A phone's sheet keeps one row, so its second tap says "Confirm"; the note under it says what merges.
+  // A run from Reviews' picks says how far it is here too, and nothing else starts meanwhile (bulkActions.ts).
+  const going = live.at === 'running' ? live : run;
+  const confirmOf = (verb: 'merge' | 'approve') => live.at === 'confirm' && live.verb === verb;
   const mergeControl =
-    live.at === 'merging' ? (
-      <span className="ib-prs-merging" role="status" data-pr-merging="">
-        Merging {live.done} of {live.total}…
+    going ? (
+      <span className="ib-prs-merging" role="status" data-pr-merging="" data-pr-running={going.verb}>
+        {going.verb === 'review' ? startingWords(going.done, going.total) : runningWords(going.verb, going.done, going.total)}
       </span>
     ) : plan.merge.length > 0 ? (
       <button
         type="button"
         className="ib-prs-btn"
-        data-merge={live.at === 'confirm' ? 'confirm' : undefined}
-        aria-describedby={live.at === 'confirm' ? confirmId : undefined}
+        data-merge={confirmOf('merge') ? 'confirm' : undefined}
+        aria-describedby={confirmOf('merge') ? confirmId : undefined}
         onClick={pressMerge}
-        data-pr-merge={live.at === 'confirm' ? 'confirm' : 'merge'}
+        onKeyDown={deliberate.onKeyDown}
+        data-pr-merge={confirmOf('merge') ? 'confirm' : 'merge'}
       >
-        {live.at === 'confirm' ? 'Confirm merge' : `Merge ${plan.merge.length}`}
+        {confirmOf('merge') ? (phone ? 'Confirm' : 'Confirm merge') : `Merge ${plan.merge.length}`}
       </button>
     ) : null;
-  const hint = live.at === 'confirm' ? confirmWords(plan.merge.length, phone) : live.at === 'idle' ? mergeHint(plan) : null;
+  // Approve N, after Merge N: the same two clicks (the green Confirm), as the PR page approves one. The desktop bar only:
+  // a phone's one-row sheet has no room for it (Close must stay short of the corner).
+  const approveControl = !busy && approving.approve.length > 0 && (
+    <button type="button" className="ib-prs-btn" data-merge={confirmOf('approve') ? 'confirm' : undefined} aria-describedby={confirmOf('approve') ? confirmId : undefined} onClick={pressApprove} onKeyDown={deliberate.onKeyDown} data-pr-approve={confirmOf('approve') ? 'confirm' : 'approve'}>
+      {confirmOf('approve') ? 'Confirm' : `Approve ${approving.approve.length}`}
+    </button>
+  );
+  // Close: every pick is open; the host refuses one that isn't any more, in its words.
+  const closeControl = !busy && pickedPulls.length > 0 && (
+    <button type="button" className="ib-prs-btn" data-danger="" onClick={() => runClose(pickedPulls)} data-pr-close="">
+      Close {pickedPulls.length}
+    </button>
+  );
+  // A narrow bar (and a phone's sheet) says "Review"; the full words stay its title.
+  const reviewControl = !busy && pickedPulls.length > 0 && (
+    <button type="button" className="ib-prs-btn" onClick={runReviews} title={startButtonWords(reviews.groups.length)} data-pr-review="">
+      <span className="ib-prs-long">{startButtonWords(reviews.groups.length)}</span>
+      <span className="ib-prs-short">Review</span>
+    </button>
+  );
+  // Hide (hiddenPulls.ts): every pick leaves the board and Reviews at once, and select mode ends; nothing changes on the forge. The toast's Undo shows them again.
+  const hideControl = !busy && pickedPulls.length > 0 && (
+    <button
+      type="button"
+      className="ib-prs-btn"
+      onClick={() => {
+        const list = pickedPulls;
+        // Every pick hid: nothing is left to act on, so select mode ends with it.
+        void hideWithUndo(list, props.onToast).then((hid) => {
+          if (hid) leaveSelect();
+        });
+      }}
+      data-pr-hide=""
+    >
+      Hide {pickedPulls.length}
+    </button>
+  );
+  const threadLink = (threadId: string, words: string, key: string) =>
+    props.onOpenThread ? (
+      <button key={key} type="button" className="ib-prs-tlink" onClick={() => props.onOpenThread!(threadId)} data-pr-thread-link={threadId}>
+        {words}
+      </button>
+    ) : (
+      <span key={key}>{words}</span>
+    );
+  const commas = (parts: ReactNode[]) => parts.flatMap((part, i) => (i > 0 ? [', ', part] : [part]));
+  // A phone gives each thread its own 44 px row under its heading: links in a wrapped sentence leave ragged gaps.
+  const reportLinks = (kind: 'started' | 'already', heading: string, lead: string, links: { id: string; words: string; key: string }[], end = '') =>
+    phone
+      ? [
+          <li key={kind} data-pr-review-row={kind}>{heading}</li>,
+          ...links.map((l) => <li key={l.key} data-pr-review-row={`${kind}-thread`}>{threadLink(l.id, l.words, l.key)}</li>),
+        ]
+      : (
+          <li key={kind} data-pr-review-row={kind}>
+            {lead}
+            {commas(links.map((l) => threadLink(l.id, l.words, l.key)))}
+            {end}
+          </li>
+        );
+  const far = confirmOf('merge') ? farMergeLine(plan.merge, props.model?.machines) : null;
+  const hint = confirmOf('approve') ? approveConfirmWords(approving.approve.length, phone) : live.at === 'confirm' ? `${confirmWords(plan.merge.length, phone)}${far ? ` ${far}` : ''}` : live.at === 'idle' ? mergeHint(plan) : null;
   const mergeNote = hint && (
     <span className="ib-prs-mnote" id={live.at === 'confirm' ? confirmId : undefined} data-pr-merge-hint="">
       {hint}
@@ -606,27 +934,46 @@ export function SheetPage(props: SheetPageProps) {
   );
   const mergeList =
     live.at === 'confirm' ? (
-      <ul className="ib-prs-mlist" data-pr-merge-list="">
-        {plan.merge.map((pull) => (
-          <li key={pull.key} data-pr-merge-row="merge">
-            <Icon name="check" size={13} />
-            <span className="ib-prs-mn">{inboxPullLabel(pull)}</span>
-            <span className="ib-prs-mt" dir="auto">
-              {pull.title}
-            </span>
-          </li>
-        ))}
-        {plan.skip.map(({ pull, why }) => (
-          <li key={pull.key} data-pr-merge-row="skip">
-            <span className="ib-prs-mskip">{cantMergeLine(pull, why)}</span>
+      live.verb === 'approve' ? (
+        <BulkConfirmList go={approving.approve} stay={approving.skip.map(({ pull, why }) => ({ key: pull.key, line: refusedLine(pull, why) }))} />
+      ) : (
+        <BulkConfirmList go={plan.merge} stay={plan.skip.map(({ pull, why }) => ({ key: pull.key, line: cantMergeLine(pull, why) }))} />
+      )
+    ) : live.at === 'reviewed' ? (
+      <ul className="ib-prs-mlist" role="status" data-pr-review-report={phone ? 'rows' : ''}>
+        {live.report.started.length > 0 &&
+          reportLinks(
+            'started',
+            startedHeading(live.report.started.length),
+            startedLead(live.report.started.length),
+            live.report.started.map(({ group, threadId }) => ({ id: threadId, words: groupPart(group), key: group.key })),
+          )}
+        {live.report.already.length > 0 &&
+          reportLinks(
+            'already',
+            ALREADY_HEADING,
+            ALREADY_LEAD,
+            live.report.already.map((a) => ({ id: a.threadId, words: alreadyPart(a), key: a.pull.key })),
+            '.',
+          )}
+        {live.report.started.map(({ group, untied }) =>
+          untied ? (
+            <li key={group.key} className="ib-prs-mbad" data-pr-review-row="untied">
+              {untiedLine(group.pulls, untied)}
+            </li>
+          ) : null,
+        )}
+        {live.report.failed.map((failed) => (
+          <li key={failed.pulls[0]!.key} className="ib-prs-mbad" data-pr-review-row="failed">
+            {notStartedLine(failed)}
           </li>
         ))}
       </ul>
-    ) : live.at === 'report' ? (
-      <ul className="ib-prs-mlist" role="status" data-pr-merge-report="">
-        {mergedLine(live.outcomes) && <li data-pr-merge-row="merged">{mergedLine(live.outcomes)}</li>}
+    ) : live.at === 'report' && (live.verb !== 'close' || live.outcomes.some((o) => !o.ok)) ? (
+      <ul className="ib-prs-mlist" role="status" data-pr-merge-report={live.verb}>
+        {live.verb !== 'close' && doneLine(live.verb, okPulls(live.outcomes)) && <li data-pr-merge-row={live.verb === 'merge' ? 'merged' : live.verb === 'approve' ? 'approved' : 'reopened'}>{doneLine(live.verb, okPulls(live.outcomes))}</li>}
         {live.outcomes.map((o) =>
-          o.merged ? null : (
+          o.ok ? null : (
             <li key={o.pull.key} className="ib-prs-mbad" data-pr-merge-row="refused">
               {refusedLine(o.pull, o.why)}
             </li>
@@ -634,12 +981,15 @@ export function SheetPage(props: SheetPageProps) {
         )}
         {live.skipped.map(({ pull, why }) => (
           <li key={pull.key} data-pr-merge-row="skipped">
-            {notMergedLine(pull, why)}
+            {live.verb === 'approve' ? refusedLine(pull, why) : notMergedLine(pull, why)}
           </li>
         ))}
       </ul>
     ) : null;
 
+  // A phone's sheet: while something is picked, a run is on, or its report has something to say (a Close that all went
+  // says it on the Undo line instead).
+  const sheetShows = actions && phone && (chosen.size > 0 || live.at === 'running' || live.at === 'confirm' || !!mergeList);
   return (
     <section
       className={`ib-prs${mode === 'pane' ? ' ib-pane ib-prs-inpane' : ''}`}
@@ -648,7 +998,7 @@ export function SheetPage(props: SheetPageProps) {
       data-phone={phone ? '' : undefined}
       data-layout={layout}
       data-selecting={selectOn ? '' : undefined}
-      data-picking={actions ? '' : undefined}
+      data-picking={picking || sheetShows ? '' : undefined}
       style={layout === 'table' ? ({ '--ib-prs-bar-h': `${barHeight}px` } as CSSProperties) : undefined}
     >
       <div className="ib-prs-scroll">
@@ -668,6 +1018,17 @@ export function SheetPage(props: SheetPageProps) {
           {/* Nothing listed: the empty words below say so; "0 open in 0 repositories" would only repeat them. */}
           {head && (head.open > 0 || head.landedWeek > 0) && (
             <p className="ib-prs-sum" data-pr-summary="">
+              {props.docket && (
+                <span className="ib-prs-in ib-prs-dk" data-pr-summary-docket="">
+                  <DocketGlyph size={14} />
+                  {DOCKET_WORD}
+                </span>
+              )}
+              {props.projectName && (
+                <span className="ib-prs-in" dir="auto" data-pr-summary-project="">
+                  In {props.projectName}
+                </span>
+              )}
               <span>
                 {head.open} open in {head.repos} {head.repos === 1 ? 'repository' : 'repositories'}
               </span>
@@ -677,35 +1038,36 @@ export function SheetPage(props: SheetPageProps) {
             </p>
           )}
         </header>
-        {/* While something is picked the bar is select mode's own (a phone's is a sheet at the bottom instead). */}
-        <div className="ib-prs-bar" ref={barRef} data-pr-actions={actions && !phone ? '' : undefined}>
-          {actions && !phone ? (
-            <>
+        {/*
+          While something is picked (approval "inbox-pr-board-close-safe") the field stays and keeps filtering; the picks'
+          actions take the place of Open | Merged, Grid | Table and the closed link, Close last, then Done, which never
+          moves. One row at any width (useBarFit.ts). A phone's actions are a sheet at the bottom instead.
+        */}
+        <div className="ib-prs-bar" ref={barRef} data-pr-actions={picking ? '' : undefined} data-fit={picking ? fit : undefined}>
+          <label className="ib-prs-field" data-q={q ? '' : undefined} title={fit === 'icon' ? 'Filter pull requests' : undefined}>
+            <Icon name="search" size={14} />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={phone ? 'Filter by title, author, repo or #' : fit === 'full' ? 'Filter by title, author, repository or number' : 'Filter'}
+              aria-label="Filter pull requests"
+              spellCheck={false}
+              autoComplete="off"
+              data-pr-filter=""
+            />
+          </label>
+          {picking ? (
+            <div className="ib-prs-acts">
               {pickedWords}
               {mergeControl}
-              {mergeNote}
-              {!busy && (
-                <button type="button" className="ib-prs-btn ib-prs-end" onClick={leaveSelect} data-pr-clear="">
-                  Clear
-                </button>
-              )}
-              {mergeList}
-            </>
+              {approveControl}
+              {reviewControl}
+              {hideControl}
+              {closeControl}
+            </div>
           ) : (
             <>
-              <label className="ib-prs-field">
-                <Icon name="search" size={14} />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={phone ? 'Filter by title, author, repo or #' : 'Filter by title, author, repository or number'}
-                  aria-label="Filter pull requests"
-                  spellCheck={false}
-                  autoComplete="off"
-                  data-pr-filter=""
-                />
-              </label>
               <div className="ib-seg ib-prs-seg" role="group" aria-label="State">
                 {(['open', 'merged'] as const).map((v) => (
                   <button
@@ -739,17 +1101,26 @@ export function SheetPage(props: SheetPageProps) {
                   <Icon name="external" size={12} />
                 </a>
               ))}
-              {view === 'open' && (selecting || visible.length > 0) && (
-                <button type="button" className="ib-prs-btn ib-prs-end" onClick={selecting ? leaveSelect : startSelect} data-pr-select={selecting ? 'done' : 'select'}>
-                  {selecting ? 'Done' : 'Select'}
-                </button>
-              )}
             </>
           )}
+          {view === 'open' && (selecting || visible.length > 0) && (
+            <button type="button" className="ib-prs-btn ib-prs-end" onClick={selecting ? leaveSelect : startSelect} disabled={selecting && busy} data-pr-select={selecting ? 'done' : 'select'}>
+              {selecting ? 'Done' : 'Select'}
+            </button>
+          )}
         </div>
-        {model && notices.length > 0 && !empty && (
+        {/* Kept while select mode is on, at least a line tall, so a pick that brings or drops Merge's note moves nothing. */}
+        {selectOn && !phone && (
+          <div className="ib-prs-under" data-pr-under="">
+            {picking && mergeNote}
+            {mergeList}
+          </div>
+        )}
+        <ClosedLines onUndo={(batch) => undoClose(batch.id)} />
+        {/* Beside Reviews' list (`pane`) the lines the list says are left out: never the same line twice on a page. */}
+        {model && boardNotices.length > 0 && !empty && (
           <div className="ib-prs-notices">
-            {notices.map((n) => (
+            {boardNotices.map((n) => (
               <p key={n.key}>
                 {n.line}
                 {n.link && (
@@ -768,18 +1139,22 @@ export function SheetPage(props: SheetPageProps) {
         <div className="ib-prs-body">{body}</div>
       </div>
       {popover}
-      {actions && phone && (
-        <div className="ib-prs-picksheet" data-pr-actions="">
+      {/*
+        A phone: one row of actions, Close last and in the warning colour, left-aligned so it is never where Clear sat
+        (the sheet's right corner, a thumb's habit); the count and Merge's note under them; Done stays in the filter row.
+      */}
+      {sheetShows && (
+        <div ref={pickSheet} className="ib-prs-picksheet" data-pr-actions="">
           {mergeList}
-          {mergeNote}
           <div className="ib-prs-pickrow">
-            {pickedWords}
             {mergeControl}
-            {!busy && (
-              <button type="button" className="ib-prs-btn ib-prs-end" onClick={leaveSelect} data-pr-clear="">
-                Clear
-              </button>
-            )}
+            {reviewControl}
+            {hideControl}
+            {closeControl}
+          </div>
+          <div className="ib-prs-pickhead">
+            {pickedWords}
+            {mergeNote}
           </div>
         </div>
       )}
@@ -798,12 +1173,22 @@ function joinOr(names: readonly string[]): string {
 
 const MERGE_WORDS = ['Merge', 'Confirm merge', 'Merging…', 'Merged'] as const;
 
-/** Bulk Merge: idle, the confirm (for the picks it was asked for), one PR after another, then the report. */
+/** The bar's actions: idle, Merge's confirm (for the picks it was asked for), one PR after another, then the report. */
 type BulkPhase =
   | { at: 'idle' }
-  | { at: 'confirm'; keys: string }
-  | { at: 'merging'; done: number; total: number }
-  | { at: 'report'; keys: string; outcomes: MergeOutcome[]; skipped: MergePlan['skip'] };
+  | { at: 'confirm'; keys: string; targets: string; verb: 'merge' | 'approve' }
+  | { at: 'running'; verb: BulkVerb | 'review'; done: number; total: number }
+  | { at: 'report'; verb: BulkVerb; keys: string; outcomes: RunOutcome[]; skipped: MergePlan['skip'] }
+  | { at: 'reviewed'; keys: string; report: ReviewReport };
+
+const okPulls = (outcomes: readonly RunOutcome[]) => outcomes.filter((o) => o.ok).map((o) => o.pull);
+
+function withoutKey<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> {
+  if (!map.has(key)) return map;
+  const next = new Map(map);
+  next.delete(key);
+  return next;
+}
 
 type MergePhase = { at: 'idle' } | { at: 'confirm' } | { at: 'merging' } | { at: 'done' } | { at: 'failed'; message: string };
 
@@ -816,6 +1201,10 @@ function TilePopover(props: {
   onClose: (returnFocus: boolean) => void;
   onOpen: () => void;
   onOpenStack: () => void;
+  /** The PR's review thread, when it has one. */
+  onOpenThread?: () => void;
+  /** Hide it from the lists (hiddenPulls.ts); nothing changes on the forge. */
+  onHide: () => void;
   /** A merge under way or done: keep the popover open (true), or let it go again (false). */
   onHold: (hold: boolean) => void;
   /** The merge went and "Merged" was shown for `MERGED_SHOWN_MS`: close, and the PR leaves Open. */
@@ -892,7 +1281,7 @@ function TilePopover(props: {
     if (merge.at !== 'confirm' || !pull.head_sha) return;
     setMerge({ at: 'merging' });
     props.onHold(true);
-    inboxApi.pullMerge(pull.key, pull.head_sha).then(
+    inboxApi.pullMerge(pull.key, pull.head_sha, pull.machine ?? null).then(
       () => {
         setMerge({ at: 'done' });
         // Long enough to read; the timer runs on if the popover is closed meanwhile, so the PR still leaves Open.
@@ -984,6 +1373,11 @@ function TilePopover(props: {
           <button type="button" className="ib-prpop-btn" data-primary="" onClick={props.onOpen} tabIndex={tabIndex} data-pr-pop-first="" data-pr-pop-open="">
             Open
           </button>
+          {props.onOpenThread && (
+            <button type="button" className="ib-prpop-btn" onClick={props.onOpenThread} tabIndex={tabIndex} data-pr-pop-thread="">
+              Open review thread
+            </button>
+          )}
           <a className="ib-prpop-btn" href={pull.url} target="_blank" rel="noreferrer" tabIndex={tabIndex} data-pr-pop-forge="">
             Open on {forgeName(pull)}
             <Icon name="external" size={12} />
@@ -1018,6 +1412,13 @@ function TilePopover(props: {
                 </button>
               )}
             </span>
+          )}
+          {/* Last, so Merge's second click stays where the first one was. An open PR only, and never mid-merge. */}
+          {open && merge.at !== 'merging' && merge.at !== 'done' && (
+            <button type="button" className="ib-prpop-btn" onClick={props.onHide} tabIndex={tabIndex} title={`Hide from your lists. It stays open on ${forgeName(pull)}.`} data-pr-pop-hide="">
+              <Icon name="eyeOff" size={13} />
+              Hide
+            </button>
           )}
         </div>
         {!phone && notes}

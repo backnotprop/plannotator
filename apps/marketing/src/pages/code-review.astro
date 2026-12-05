@@ -96,7 +96,7 @@ const aiFeatures = [
       'Kick off a review agent against the current changeset; the selected AI provider receives the review prompt and relevant repository or diff context. Findings come back as annotations with a severity, reasoning, and a file and line anchor. Nothing is posted back to GitHub or GitLab until you choose to send the review.',
       'The review is yours to define. Point it at one of your own skills — a security checklist, your naming conventions, whatever you\'ve written — and Plannotator links to it locally and runs it as a launchable reviewer, findings landing inline like the built-in one. Runs on Claude or Codex natively, or through Cursor, OpenCode, Pi, and GitHub Copilot CLI when they\'re on your PATH.',
     ],
-    points: ['Bring your own review skill; its findings land as diff comments', 'Code Tours: a narrated walkthrough with checkpoints', 'Run several engines on the same diff and compare findings'],
+    points: ['Bring your own review skill; its findings land as diff comments', 'Run several engines on the same diff and compare findings'],
     img: '/assets/code-review/agent-reviews.png',
     alt: 'The review agents tab with engine choices and agent findings in the annotations sidebar',
   },
@@ -184,12 +184,13 @@ const description =
             <dd class="cr-cap-val cr-agent-icons">
               <img src="/assets/icon-claude.svg" alt="Claude" title="Claude" draggable="false" />
               <img src="/assets/icon-codex.png" alt="Codex" title="Codex" class="rounded-sm" draggable="false" />
-              <img src="/assets/icon-opencode-dark.svg" alt="OpenCode" title="OpenCode" class="icon-opencode" draggable="false" />
+              <img src="/assets/icon-opencode-square-dark.svg" alt="OpenCode" title="OpenCode" class="mark-on-dark" draggable="false" />
+              <img src="/assets/icon-opencode-square-light.svg" alt="OpenCode" title="OpenCode" class="mark-on-light" draggable="false" />
               <img src="/assets/icon-pi.svg" alt="Pi" title="Pi" class="icon-pi" draggable="false" />
               <img src="/assets/icon-copilot.svg" alt="GitHub Copilot CLI" title="GitHub Copilot CLI" class="icon-copilot" draggable="false" />
               <img src="/assets/icon-gemini.png" alt="Gemini CLI" title="Gemini CLI" draggable="false" />
               <img src="/assets/icon-droid.png" alt="Droid" title="Droid" class="rounded-sm" draggable="false" />
-              <img src="/assets/icon-amp.svg" alt="Amp" title="Amp" draggable="false" />
+              <img src="/assets/icon-amp-app.svg" alt="Amp" title="Amp" draggable="false" />
               <img src="/assets/icon-kiro.svg" alt="Kiro" title="Kiro" class="rounded-sm" draggable="false" />
               <img src="/assets/icon-vscode.svg" alt="VS Code" title="VS Code" draggable="false" />
             </dd>

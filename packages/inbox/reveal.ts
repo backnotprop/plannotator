@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxListRow, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxRevealClaimId, type InboxRevealId } from './api';
 import { LIST_INTRO_SETTLED_MS } from './listIntro';
+import type { ListView } from './listView';
 import { newUuid } from './uuid';
 
 /** The page's thresholds, ms, shared by every reveal. A test shrinks them (and puts them back). */
@@ -59,11 +60,11 @@ export const REVEAL_TIMES = {
  * person who keeps a thread open beside the list never makes: App counts idle only while one of them is armed (and
  * the list options' update-day dialog, which waits for the list the same way).
  */
-export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['list_view', 'board', 'steps', 'bro', 'grill_me_tip', 'personal_agents', 'priority']);
+export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines']);
 
 /**
- * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or List view
- * `ahead`), or the list options' update-day dialog is due.
+ * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or the view
+ * choice `ahead`), or the list options' update-day dialog is due.
  */
 export function idleClockArmed(armed: (Pick<RevealArmed, 'next' | 'ahead'> & { aside?: readonly InboxRevealId[] }) | null, listIntroDue: boolean): boolean {
   if (armed === null) return false;
@@ -219,8 +220,9 @@ export function useRevealMoment(input: RevealMomentInput) {
     return () => clearTimeout(timer);
   }, [moment]);
 
-  // The settling wait, from the moment, again after each change of place or list.
-  const key = listKey(input.rows);
+  // The settling wait, from the moment, again after each change of place or list. The list's key is only read while
+  // the wait can run: built on every draw, it walked every row of the list for each of the reveals.
+  const key = moment && input.clear && watching ? listKey(input.rows) : '';
   useEffect(() => {
     setSettled(false);
     if (!moment || !input.clear || !watching) return;
@@ -290,10 +292,8 @@ export function openThreadAsks(rows: readonly InboxListRow[], thread: string | n
   return !!row && !row.snoozed && row.questions.open > 0;
 }
 
-/** What a dialog's moment may read about a thread the person had open: who wrote how much. */
+/** What a dialog's moment may read about a thread the person had open. */
 export interface RevealThreadFacts {
-  /** The most messages one agent session wrote in it. */
-  mostFromOneAgent: number;
   /** Words in its last agent message. */
   lastAgentWords: number;
   /** Question blocks the person answered in it: an answer sent at its latest revision, not a skip. */
@@ -304,18 +304,15 @@ const threadFacts = new Map<string, RevealThreadFacts>();
 
 /** A thread as the window loaded it: its facts are kept for the moment its leave makes (App calls this). */
 export function noteRevealThread(thread: InboxThread): void {
-  const counts = new Map<string, number>();
   let lastAgentWords = 0;
   let answered = 0;
   for (const message of thread.messages) {
     if (message.author.kind !== 'agent') continue;
     for (const question of message.questions ?? []) if (revealQuestionAnswered(question)) answered += 1;
-    const who = `${message.author.host ?? ''}\0${message.author.session ?? message.author.name ?? ''}`;
-    counts.set(who, (counts.get(who) ?? 0) + 1);
     const body = message.body.trim();
     lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
   }
-  threadFacts.set(thread.thread_id, { mostFromOneAgent: Math.max(0, ...counts.values()), lastAgentWords, answered });
+  threadFacts.set(thread.thread_id, { lastAgentWords, answered });
 }
 
 /**
@@ -411,8 +408,6 @@ export function useLineLatch<T>(input: { read: T | null; frozen: boolean; againA
 export const BOARD_REVEAL_MIN_ROWS = 5;
 /** And they are in this many projects or more (approval "inbox-one-time-dialogs": "5+ open threads, 2+ projects"). */
 export const BOARD_REVEAL_MIN_PROJECTS = 2;
-/** The Checklist's moment: the thread just left has this many messages or more from one agent ("a long agent run"). */
-export const STEPS_REVEAL_MIN_RUN = 5;
 
 /** What one load knows for the Board reveal (`due`: the load's latch, `useLineLatch`) and what holds now. */
 export interface BoardRevealInput {
@@ -443,13 +438,13 @@ type RevealClaimAnswer = Awaited<ReturnType<typeof inboxApi.claimReveal>>;
  * answer was lost (the phone's network dropped after the Inbox stamped it) is sent again, once, and is shown it again.
  * An answer from the Inbox (any status) is final; another window's or device's key still gets `show: false`.
  */
-export async function claimRevealOnce(id: InboxRevealClaimId, key: string): Promise<RevealClaimAnswer> {
+export async function claimRevealOnce(id: InboxRevealClaimId, key: string, step?: 'hold' | 'keep' | 'seen'): Promise<RevealClaimAnswer> {
   try {
-    return await inboxApi.claimReveal(id, key);
+    return await inboxApi.claimReveal(id, key, undefined, step);
   } catch (cause) {
     if (cause instanceof InboxApiError) throw cause;
     await new Promise((resolve) => setTimeout(resolve, REVEAL_TIMES.claimRetryMs));
-    return inboxApi.claimReveal(id, key);
+    return inboxApi.claimReveal(id, key, undefined, step);
   }
 }
 
@@ -466,25 +461,6 @@ export function boardRevealMayClaim(gate: Pick<BoardRevealInput, 'due' | 'blocke
   if (!gate.due || gate.blocked || !gate.listLoaded || gate.firstRun) return false;
   if (pageAge < REVEAL_TIMES.pageAgeMs || gate.rows.length < BOARD_REVEAL_MIN_ROWS) return false;
   return new Set(gate.rows.map((row) => row.project.id)).size >= BOARD_REVEAL_MIN_PROJECTS;
-}
-
-/** The Checklist's own gate: the Board's, without its two projects (approval "inbox-checklist-reveal": 5 rows). */
-function stepsRevealMayClaim(gate: Pick<BoardRevealInput, 'due' | 'blocked' | 'listLoaded' | 'firstRun' | 'rows'>, pageAge: number): boolean {
-  if (!gate.due || gate.blocked || !gate.listLoaded || gate.firstRun) return false;
-  return pageAge >= REVEAL_TIMES.pageAgeMs && gate.rows.length >= BOARD_REVEAL_MIN_ROWS;
-}
-
-/**
- * Leaving a thread counts for the Checklist when the Board's leave does and one agent sent `STEPS_REVEAL_MIN_RUN`
- * messages or more in it (approval "inbox-one-time-dialogs": "just left a thread where one agent sent 5+ messages").
- */
-export function stepsRevealLeaveCounts(visit: RevealVisit, now: number, next: string | null): boolean {
-  return boardRevealLeaveCounts(visit, now, next) && (revealThreadFactsOf(visit.threadId)?.mostFromOneAgent ?? 0) >= STEPS_REVEAL_MIN_RUN;
-}
-
-/** The Checklist's idle moment: the page idle on a thread where one agent sent `STEPS_REVEAL_MIN_RUN` messages or more. */
-export function stepsRevealIdleCounts(thread: string | null): boolean {
-  return thread !== null && (revealThreadFactsOf(thread)?.mostFromOneAgent ?? 0) >= STEPS_REVEAL_MIN_RUN;
 }
 
 /** Bro mode's moment: the last agent message of the thread left has this many words or more. */
@@ -552,48 +528,10 @@ export function useBoardReveal(input: BoardRevealInput) {
   });
 }
 
-/** What one load knows for the Checklist reveal: the Board's (`on`: the settings say the Checklist is on). */
-export interface StepsRevealInput extends Omit<BoardRevealInput, 'onBoardOn'> {
-  /** The claim's answer says the Checklist is on (another tab or device turned it on). */
-  onStepsOn: () => void;
-}
-
-/**
- * The Checklist reveal (approval "inbox-checklist-reveal", 2026-11-04): the Board's calm moment and gate (back on
- * the list after reading a thread, 60 s into the page, 5 rows or more), and the thread just left was a long agent run
- * (approval "inbox-one-time-dialogs"). The claim only stamps it; the page opens `ChecklistIntro`, whose "Turn it on"
- * turns the Checklist on.
- */
-export function useStepsReveal(input: StepsRevealInput) {
-  const latest = useRef(input);
-  latest.current = input;
-  const key = useRef<string | null>(null);
-  return useRevealMoment({
-    wanted: input.due && !input.blocked,
-    thread: input.thread,
-    rows: input.rows,
-    clear: input.clear,
-    place: input.place,
-    heldBack: input.heldBack,
-    toast: input.toast,
-    leaveCounts: (visit, now, _row, next) => stepsRevealLeaveCounts(visit, now, next),
-    idle: input.idle,
-    idleCounts: stepsRevealIdleCounts,
-    mayClaim: (pageAge) => stepsRevealMayClaim(latest.current, pageAge),
-    holds: () => !latest.current.on,
-    claim: async () => {
-      key.current ??= newUuid();
-      const answer = await claimRevealOnce('steps', key.current);
-      if (answer.steps?.on) latest.current.onStepsOn();
-      return answer.show;
-    },
-  });
-}
-
 /** What a registered offer of the line brings: its id, its moment and its need (the line does the rest). */
 export interface LineRevealInput {
   /** Its id in the line (`INBOX_REVEALS`, and `lineOffers` on the server). */
-  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip'>;
+  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'band_tip' | 'search_tip' | 'ticks_tip' | 'swarm_tip'>;
   /**
    * The Inbox has it for this page, as the load's latch holds it (`useLineLatch`): `reveal.next === id`, or (an `ahead` offer such as List view)
    * `reveal.ahead` names it, so it goes at its own moment even while another offer is next.
@@ -704,45 +642,43 @@ export function useStarReveal(input: StarRevealInput) {
 }
 
 /**
- * List view's moment, as registered with the line (approval "inbox-one-time-dialogs", the change): leaving a thread
- * for the list itself (not for another thread). The page going idle is its moment too, in every layout (App passes
- * `idle`): someone who keeps a thread open beside the list never leaves to it (the owner, 2026-11-08).
+ * Who "Which view do you prefer?" is for (reveals.ts `view_choice`), read on the page because the view is each
+ * browser's own: everyone once, but someone already on the Agents view. NOT DECIDED YET (a switch): to offer it to
+ * people on Agents too, return true here; the dialog then marks Agents "In use" for them.
  */
-export function listViewRevealLeaveCounts(next: string | null): boolean {
+export function viewChoiceWanted(view: ListView): boolean {
+  return view !== 'agents';
+}
+
+/**
+ * The view choice's moment: leaving a thread for the list itself (not for another thread). The page going idle is
+ * its moment too, in every layout (App passes `idle`): someone who keeps a thread open beside the list never leaves
+ * to it (the owner, 2026-11-08).
+ */
+export function viewChoiceRevealLeaveCounts(next: string | null): boolean {
   return next === null;
 }
 
-/** What List view's need reads at a settled moment. */
-export interface ListViewRevealGate {
+/** What the view choice's need reads at a settled moment. */
+export interface ViewChoiceRevealGate {
   listLoaded: boolean;
   firstRun: boolean;
-  /** The list draws its groups (Smart groups): the choice is for someone who has not picked Simple list. */
-  grouped: boolean;
-  /** The list on screen is taller than the screen (`listTallerThanScreen`). */
-  taller: boolean;
+  /** The view the list draws now (`viewChoiceWanted`). */
+  view: ListView;
 }
 
 /**
- * List view's need (approval "inbox-one-time-dialogs": "once the person's list has grown taller than the screen, on
- * Grouped, at the next calm moment"): the list loaded and not the first-run screen, the page old enough, on Smart
- * groups, and taller than the screen. The line decides the day (`reveal.next`, or `reveal.ahead` at its moment).
+ * The view choice's need: the list loaded and not the first-run screen, the page old enough, and the dialog for this
+ * view (`viewChoiceWanted`). The line decides the day (`reveal.next`, or `reveal.ahead` at its moment).
  */
-export function listViewRevealMayClaim(gate: ListViewRevealGate, pageAge: number): boolean {
-  return gate.listLoaded && !gate.firstRun && gate.grouped && gate.taller && pageAge >= REVEAL_TIMES.pageAgeMs;
+export function viewChoiceRevealMayClaim(gate: ViewChoiceRevealGate, pageAge: number): boolean {
+  return gate.listLoaded && !gate.firstRun && viewChoiceWanted(gate.view) && pageAge >= REVEAL_TIMES.pageAgeMs;
 }
 
 /**
- * Where List view's dialog may open: the Inbox page clear and the list itself (no thread open), or any thread while the
+ * Where the view choice may open: the Inbox page clear and the list itself (no thread open), or any thread while the
  * page is idle (the thread kept open beside the list, or a phone's thread).
  */
-export function listViewRevealClear(pageClear: boolean, thread: string | null, idle: boolean): boolean {
+export function viewChoiceRevealClear(pageClear: boolean, thread: string | null, idle: boolean): boolean {
   return pageClear && (thread === null || idle);
-}
-
-/**
- * The list's scrolling body holds more than it shows: the list is taller than the screen. Beside an open thread it is
- * the list's own column (settle.ts `listBody`), so the check reads the list pane the person sees.
- */
-export function listTallerThanScreen(body: Element | null): boolean {
-  return body !== null && body.scrollHeight > body.clientHeight;
 }

@@ -4,6 +4,7 @@ import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { accountsFailure, SELF, useAccounts, type AccountsFailure, type AccountSwitch, type AccountsView, type SwitchLine } from '../useAccounts';
 import { CodeBox } from './ConnectPicker';
+import { clockTime, monthDay, weekdayName } from '../format';
 
 export const FAILURE_TEXT: Record<AccountsFailure, string> = {
   timed_out: 'claude-swap timed out.',
@@ -131,18 +132,18 @@ function noReadingReason(account: InboxAccount): string {
   }
   const reason = usageErrorText(account.usageError);
   const retry = account.usageRetryAt ? new Date(account.usageRetryAt) : null;
-  return retry && retry.getTime() > Date.now() ? `${reason}. Try again after ${retry.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : reason;
+  return retry && retry.getTime() > Date.now() ? `${reason}. Try again after ${clockTime(retry)}` : reason;
 }
 
 /** When a limit resets, in the person's own clock: a time today, a weekday this week, else a date. */
 function resetText(window: InboxUsageWindow): string | null {
   const at = window.resetsAt ? new Date(window.resetsAt) : null;
   if (at && !Number.isNaN(at.getTime())) {
-    const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const time = clockTime(at);
     const now = new Date();
     if (at.toDateString() === now.toDateString()) return time;
-    if (at.getTime() - now.getTime() < 6 * 86_400_000) return `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-    return `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+    if (at.getTime() - now.getTime() < 6 * 86_400_000) return `${weekdayName(at)} ${time}`;
+    return `${monthDay(at)} ${time}`;
   }
   return window.clock ?? (window.countdown ? `in ${window.countdown}` : null);
 }
@@ -248,7 +249,6 @@ function switchLineText(line: SwitchLine, label: string): string {
     renumbered: 'The accounts changed during the switch. The list shows the one in use.',
     busy: 'Another switch is going.',
     not_installed: 'claude-swap is not installed.',
-    owner_only: 'Owner only.',
     unreachable: 'The Inbox did not answer.',
   };
   return `Couldn't switch to ${label}. ${why[line]}`;
@@ -666,10 +666,9 @@ function AccountRow({
   );
 }
 
-/** The page's Refresh, beside its title: it reads every machine again. Not for a tailnet guest. */
+/** The page's Refresh, beside its title: it reads every machine again. */
 export function AccountsRefresh() {
-  const { view, reading, read } = useAccounts();
-  if (view?.state === 'owner_only') return null;
+  const { reading, read } = useAccounts();
   return (
     <button type="button" className="ib-btn ib-ghost ib-sm ib-acct-refresh" disabled={reading} onClick={() => void read({ fresh: true })} data-accounts-refresh="">
       {reading ? <span className="ib-spin" aria-hidden="true" /> : <Icon name="refresh" size={13} />}
@@ -693,13 +692,6 @@ export function AccountsSection({ machine }: { /** This machine's name, when thi
     void read();
   }, [read]);
 
-  if (view?.state === 'owner_only') {
-    return (
-      <div className="ib-accts" data-settings-accounts="owner_only">
-        <p data-accounts-owner-only="">Owner only.</p>
-      </div>
-    );
-  }
   const machines: PageMachine[] = [{ key: SELF, name: machine ?? THIS_MACHINE, read: view }, ...linked.map(({ id, name, read: answer }) => ({ key: id, name, read: answer }))];
   return (
     <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>

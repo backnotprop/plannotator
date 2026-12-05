@@ -3,6 +3,7 @@ import type { AIContext } from '@plannotator/core';
 import type { AIQuestion, AIResponse } from '../types';
 import { generateId } from '../utils/generateId';
 import { SESSION_ASK_ERROR_CODES } from '../utils/aiProvider';
+import { readAIChatSnapshot, writeAIChatSnapshot, type AIChatSnapshot } from '../utils/aiChatPersistence';
 
 export interface AIChatEntry {
   question: AIQuestion;
@@ -107,6 +108,9 @@ interface UseAIChatOptions {
   reasoningEffort?: string | null;
   buildPrompt?: (params: AskAIParams) => string;
   threadTitle?: string;
+  /** Opt into tab-scoped reload persistence. Pass null until the server's
+   * identity is known; hosts that omit it keep the in-memory chat behavior. */
+  storageKey?: string | null;
 }
 
 /** `line 41` / `lines 41–44` (the export's spelling) for a selection's
@@ -270,8 +274,14 @@ export function useAIChat({
   reasoningEffort,
   buildPrompt = buildDefaultPrompt,
   threadTitle = 'Chat',
+  storageKey = null,
 }: UseAIChatOptions) {
-  const [thread, setThread] = useState<AIChatThread>(() => createThread(threadTitle));
+  const restoredRef = useRef<AIChatSnapshot | null>(null);
+  const [thread, setThread] = useState<AIChatThread>(() => {
+    restoredRef.current = readAIChatSnapshot(storageKey);
+    return restoredRef.current?.thread ?? createThread(threadTitle);
+  });
+  const [hydratedKey, setHydratedKey] = useState(storageKey);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -280,6 +290,7 @@ export function useAIChat({
   // In-flight server abort (from Stop or a superseding question). The next ask()
   // waits on it so a new query can't race the still-active turn into busy.
   const pendingAbortRef = useRef<Promise<unknown> | null>(null);
+  const stopGenerationRef = useRef(0);
   // Answers a newer question replaced. Their fetch stays open until the server
   // acknowledges the supersede, but nothing more they stream is shown.
   const supersededRef = useRef(new WeakSet<AbortController>());
@@ -351,7 +362,7 @@ export function useAIChat({
 
   // The params each question was asked with, so a busy answer can be
   // re-asked ("Ask when it finishes", "Interrupt and ask now").
-  const paramsByQuestionRef = useRef(new Map<string, AskAIParams>());
+  const paramsByQuestionRef = useRef(new Map<string, AskAIParams>(restoredRef.current?.paramsByQuestion));
   // The draft list the agent session last RECEIVED, so an unchanged list is
   // not pasted into it again on every question. Kept for the page, not per
   // Plannotator AI session: every Ask AI session (a new thread, a document
@@ -359,9 +370,11 @@ export function useAIChat({
   // the bridge, which keeps what it already read. Per AI session, a new thread
   // re-sent the whole list, and drafts cleared after one never reached the
   // session as cleared.
-  const deliveredDraftsRef = useRef<{ sessionId: string; text: string } | null>(null);
+  const deliveredDraftsRef = useRef<{ sessionId: string; text: string } | null>(restoredRef.current?.deliveredDrafts ?? null);
 
   const ask = useCallback(async (params: AskAIParams, askOptions?: { providerId?: string }) => {
+    const epoch = sessionEpochRef.current;
+    const stopGeneration = stopGenerationRef.current;
     const previous = abortRef.current;
     if (previous) {
       supersededRef.current.add(previous);
@@ -369,16 +382,12 @@ export function useAIChat({
     }
     // Let the server distinguish supersede from Stop before disconnecting:
     // cancelling the SSE fetch first would still abort the host's turn.
-    if (pendingAbortRef.current) {
-      await pendingAbortRef.current;
-      pendingAbortRef.current = null;
+    const pendingAbort = pendingAbortRef.current;
+    if (pendingAbort) {
+      await pendingAbort;
+      if (pendingAbortRef.current === pendingAbort) pendingAbortRef.current = null;
     }
-    previous?.abort();
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const epoch = sessionEpochRef.current;
-    setError(null);
+    if (epoch !== sessionEpochRef.current) return;
 
     const questionId = generateId('ai-question');
     paramsByQuestionRef.current.set(questionId, params);
@@ -394,6 +403,22 @@ export function useAIChat({
       createdAt: Date.now(),
     };
 
+    // Stop was pressed while this question waited for the previous answer to
+    // close. Its asker has already let go of the words, so keep the question in
+    // the thread as a stopped answer that retry() can send, and send nothing.
+    if (stopGeneration !== stopGenerationRef.current) {
+      updateMessages(prev => [...prev, {
+        question,
+        response: { questionId, text: '', isStreaming: false, createdAt: Date.now() },
+      }]);
+      return;
+    }
+    previous?.abort();
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError(null);
+
     const response: AIResponse = {
       questionId,
       text: '',
@@ -406,6 +431,7 @@ export function useAIChat({
 
     try {
       let sid = sessionIdRef.current;
+      const reusedSession = !askOptions?.providerId && !!sid;
       if (askOptions?.providerId) {
         sid = await createSession(controller.signal, epoch, askOptions.providerId);
       } else if (!sid) {
@@ -435,13 +461,29 @@ export function useAIChat({
           }
         }
       };
-      const res = await aiTransport.query({
-        sessionId: sid,
+      const sendQuery = (sessionId: string) => aiTransport.query({
+        sessionId,
         prompt: fullPrompt,
         ...(params.contextUpdate && { contextUpdate: params.contextUpdate }),
         ...(params.busyPolicy && { busyPolicy: params.busyPolicy }),
         ...(drafts !== undefined && { draftAnnotations: drafts }),
       }, controller.signal);
+      let res = await sendQuery(sid);
+      // A chat restored after a reload (or a long-lived tab) can hold a session
+      // the server has since dropped (it keeps a limited number). Start a new
+      // one quietly instead of failing this and every later question.
+      if (res.status === 404 && reusedSession) {
+        await res.body?.cancel().catch(() => {});
+        if (controller.signal.aborted || supersededRef.current.has(controller) || epoch !== sessionEpochRef.current) {
+          throw createAbortError('AI question was superseded');
+        }
+        if (sessionIdRef.current === sid) setSessionId(null);
+        sid = await createSession(controller.signal, epoch);
+        if (controller.signal.aborted || supersededRef.current.has(controller) || epoch !== sessionEpochRef.current) {
+          throw createAbortError('AI question was superseded');
+        }
+        res = await sendQuery(sid);
+      }
 
       if (!res.ok || !res.body) {
         const data = await res.json().catch(() => ({ error: 'Query failed' }));
@@ -454,7 +496,9 @@ export function useAIChat({
 
       while (true) {
         const { done, value } = await reader.read();
-        if (supersededRef.current.has(controller)) throw createAbortError('AI question was superseded');
+        if (controller.signal.aborted || supersededRef.current.has(controller) || epoch !== sessionEpochRef.current) {
+          throw createAbortError('AI question was superseded');
+        }
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
@@ -575,7 +619,8 @@ export function useAIChat({
         )
       );
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
+      if (epoch !== sessionEpochRef.current) return;
+      if (controller.signal.aborted || supersededRef.current.has(controller) || (err instanceof Error && err.name === 'AbortError')) {
         updateMessages(prev =>
           prev.map(m =>
             m.question.id === questionId
@@ -623,6 +668,8 @@ export function useAIChat({
   }, [ask, updateMessages]);
 
   const abort = useCallback(() => {
+    // Invalidate asks waiting for an abort acknowledgment before they can dispatch.
+    stopGenerationRef.current += 1;
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;
@@ -660,9 +707,12 @@ export function useAIChat({
       pendingAbortRef.current = postServerAbort();
     }
     setSessionId(null);
+    updateMessages(prev => prev.map(m => m.response.isStreaming || m.response.status
+      ? { ...m, response: { ...m.response, isStreaming: false, status: undefined } }
+      : m));
     setIsCreatingSession(false);
     setIsStreaming(false);
-  }, [postServerAbort, setSessionId]);
+  }, [postServerAbort, setSessionId, updateMessages]);
 
   const resetThread = useCallback(() => {
     sessionEpochRef.current += 1;
@@ -694,6 +744,26 @@ export function useAIChat({
     resetThread();
     return true;
   }, [resetThread]);
+
+  useEffect(() => {
+    if (hydratedKey === storageKey) return;
+    resetSession();
+    const saved = readAIChatSnapshot(storageKey);
+    const restored = saved?.thread ?? createThread(threadTitle);
+    paramsByQuestionRef.current = new Map(saved?.paramsByQuestion);
+    deliveredDraftsRef.current = saved?.deliveredDrafts ?? null;
+    sessionIdRef.current = restored.sessionId;
+    setThread(restored);
+    setError(null);
+    setHydratedKey(storageKey);
+  }, [storageKey, hydratedKey, resetSession, threadTitle]);
+
+  useEffect(() => {
+    // /api/plan and /api/diff arrive after the first render. Never save the
+    // initial empty thread over the snapshot we are about to hydrate.
+    if (hydratedKey !== storageKey) return;
+    writeAIChatSnapshot(storageKey, thread, paramsByQuestionRef.current, deliveredDraftsRef.current);
+  }, [storageKey, hydratedKey, thread]);
 
   useEffect(() => {
     return () => {

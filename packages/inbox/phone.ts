@@ -7,12 +7,14 @@
  * iPad or Stage Manager window, wider than that, keeps the two panes).
  *
  * The same query is spelled out in inbox.css (a media query cannot read a
- * constant): keep the two equal.
+ * constant): keep the two equal. The query, `isPhone`, the touch query and
+ * `isTouchScreen` are in ui with the composer field (inbox-thread/field/phone.ts).
  */
 
 import { useSyncExternalStore } from 'react';
+import { isPhone, isTouchScreen, PHONE_QUERY, TOUCH_QUERY } from '@plannotator/ui/components/inbox-thread/reply';
 
-export const PHONE_QUERY = '(max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse)';
+export { isPhone, isTouchScreen, PHONE_QUERY, TOUCH_QUERY };
 
 function subscribe(onChange: () => void): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
@@ -21,17 +23,11 @@ function subscribe(onChange: () => void): () => void {
   return () => mql.removeEventListener('change', onChange);
 }
 
-export function isPhone(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
-}
-
 /**
  * A real touch phone: the phone layout on a screen whose main pointer is a finger (coarse, no hover). Single keys
  * are off there (a stray key from a hardware keyboard or voice input acts on nothing shown); a desktop window
  * narrower than 768 px has the phone layout but keeps its keys, as it always had (the owner's ruling on #2257).
  */
-export const TOUCH_QUERY = '(pointer: coarse) and (hover: none)';
-
 export function isTouchPhone(): boolean {
   return isPhone() && window.matchMedia(TOUCH_QUERY).matches;
 }
@@ -45,11 +41,6 @@ function subscribeTouch(onChange: () => void): () => void {
     off();
     mql.removeEventListener('change', onChange);
   };
-}
-
-/** Whether the main pointer is a finger, whatever the window's width: a narrow desktop window is not this, a tablet is. */
-export function isTouchScreen(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_QUERY).matches;
 }
 
 function subscribeTouchScreen(onChange: () => void): () => void {
@@ -304,4 +295,26 @@ export function trackKeyboard(): () => void {
     root.style.removeProperty('--ib-kbd-inset');
     delete root.dataset.ibKeyboard;
   };
+}
+
+/**
+ * A phone under 360 px wide (an iPhone SE, a small Android): a document's labelled toolstrip ran under its Contents
+ * button there (the 2026-11-19 phone audit), so the strip draws its tools as icons.
+ */
+export const NARROW_PHONE_QUERY = '(max-width: 359px)';
+
+function subscribeNarrow(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const mql = window.matchMedia(NARROW_PHONE_QUERY);
+  mql.addEventListener('change', onChange);
+  return () => mql.removeEventListener('change', onChange);
+}
+
+function isNarrowPhone(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_PHONE_QUERY).matches;
+}
+
+/** Whether the window is under 360 px wide now, and again whenever that changes. */
+export function useNarrowPhone(): boolean {
+  return useSyncExternalStore(subscribeNarrow, isNarrowPhone, () => false);
 }

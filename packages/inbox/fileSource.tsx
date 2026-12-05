@@ -13,6 +13,9 @@
  */
 import { createContext, useContext, type ReactNode } from 'react';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
+import type { ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
+import type { LocalLinkResolution } from '@plannotator/ui/components/LocalLinkContext';
+import type { Block } from '@plannotator/ui/types';
 import { inboxApi, type AttachmentView, type LinkedPageView } from './api';
 import { attachmentDownloadUrl, attachmentImageUrl, attachmentVideoUrl } from './attachments';
 import { inboxUrl } from './inboxUrl';
@@ -64,12 +67,25 @@ export interface InboxFileSource {
   pageFrameUrl?(html: string): Promise<string | null>;
   /** Keep a drawing (a marked-up image, a film's frame): its path rides the comment's `images`. */
   keepMarkup(blob: Blob): Promise<{ path: string; name: string }>;
-  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object): Promise<InboxAnnotationRecord>;
+  /**
+   * `key`: the write's idempotency key, when a press again must be the same write (a comment held for another
+   * computer). `thread`: it names its thread too (a row's; a text file's refusal stays beside its box, in the pane).
+   */
+  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object, key?: string, thread?: boolean): Promise<InboxAnnotationRecord>;
   removeAnnotation(id: string): Promise<void>;
   /** A comment box's suggestion for this file, if any. */
   suggestion?(attachment: InboxAttachmentState): FileSuggestion | null;
   /** False in the tour: nothing leaves the window (no Open in, Download or Copy path). */
   writes: boolean;
+  /**
+   * A Markdown file's picture, by the source's own rule (a plan page: only one written into it, `data:`). Absent:
+   * the Inbox's rule (relative to the file's folder).
+   */
+  markdownImage?(src: string): ImageResolution;
+  /** A Markdown file's local link, by the source's own rule (a plan page: inert). Absent: the Inbox's own links. */
+  markdownLink?(href: string): LocalLinkResolution;
+  /** A text file's blocks (a plan page: a Mermaid fence that could load is shown as its source). Absent: the Inbox's. */
+  textBlocks?(kind: string, text: string, name: string): Block[];
 }
 
 /** The window's own: every route of the Inbox, as the viewers always called them. */
@@ -87,12 +103,16 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
     const kept = await inboxApi.uploadMarkup(blob);
     return { path: kept.path, name: kept.name };
   },
-  saveAnnotation: async (attachment, version, annotation) => (await inboxApi.saveAnnotation(attachment.id, version, annotation)).annotation,
+  // A row's comment names its thread to this Inbox, so a refusal there shows in that thread ("Not delivered … · Dismiss").
+  saveAnnotation: async (attachment, version, annotation, key, thread = true) =>
+    (await inboxApi.saveAnnotation(attachment.id, version, annotation, key ? { key, message: thread ? attachment.message_id : undefined } : undefined)).annotation,
   removeAnnotation: async (id) => {
     await inboxApi.removeAnnotation(id);
   },
   writes: true,
 };
+
+export { pageFrameTooLarge } from './pageFrameTooLarge';
 
 const FileSourceContext = createContext<InboxFileSource>(INBOX_FILE_SOURCE);
 

@@ -21,8 +21,10 @@ import {
   PROJECT_FILE,
   PULLS_FILE,
   QUESTIONS_FILE,
+  SCHEDULED_FILE,
   SEQ_FLOOR_FILE,
   STEPS_FILE,
+  SWARM_FILE,
 } from "../schema";
 import type { InboxLog, InboxLogContents, InboxLogUsage } from "./log";
 
@@ -35,13 +37,15 @@ const FILE_OF: Record<InboxLine["kind"], string> = {
   steps: STEPS_FILE,
   thread_pull: PULLS_FILE,
   initiative: INITIATIVES_FILE,
+  scheduled: SCHEDULED_FILE,
+  swarm: SWARM_FILE,
 };
 
 /** Files an older Inbox never reads: after a line there, `seq.json` keeps that Inbox from handing out its seq again. */
-const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative"]);
+const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled", "swarm"]);
 
-/** Every project file the store reads, in the order it always read them. */
-const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE];
+/** Every project file the store reads, in the order it always read them (swarm last: a thread's swarm follows its messages). */
+const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE];
 
 export function jsonlInboxLog(dir: string): InboxLog {
   return new JsonlInboxLog(dir);
@@ -59,6 +63,7 @@ class JsonlInboxLog implements InboxLog {
     const lines: InboxLine[] = [];
     // The Board's initiatives: one file for every project, on the same seq.
     this.readLines(join(this.dir, INITIATIVES_FILE), lines);
+    this.readLines(join(this.dir, SCHEDULED_FILE), lines);
     const projectsDir = join(this.dir, INBOX_PROJECTS_DIR);
     if (!existsSync(projectsDir)) return { lines, seqFloor };
     for (const key of readdirSync(projectsDir)) {
@@ -73,7 +78,7 @@ class JsonlInboxLog implements InboxLog {
   }
 
   append(line: InboxLine, project: InboxProject | null): void {
-    const file = line.kind === "initiative" || !project ? join(this.dir, FILE_OF[line.kind]) : join(this.folder(project), FILE_OF[line.kind]);
+    const file = line.kind === "initiative" || line.kind === "scheduled" || !project ? join(this.dir, FILE_OF[line.kind]) : join(this.folder(project), FILE_OF[line.kind]);
     const prefix = this.tornFiles.has(file) ? "\n" : "";
     try {
       appendFileSync(file, `${prefix}${JSON.stringify(line)}\n`, { mode: 0o600 });
@@ -109,7 +114,7 @@ class JsonlInboxLog implements InboxLog {
   deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void {
     this.keepSeqFloor(seq);
     const folder = this.folder(project);
-    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE]) {
+    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE]) {
       const path = join(folder, name);
       let text: string;
       try {
@@ -125,6 +130,7 @@ class JsonlInboxLog implements InboxLog {
         if (line.kind === "annotation") return line.record.thread_id !== threadId;
         if (line.kind === "steps") return line.record.thread_id !== threadId;
         if (line.kind === "thread_pull") return line.record.thread_id !== threadId;
+        if (line.kind === "swarm") return line.record.thread_id !== threadId;
         return true;
       });
       const temp = `${path}.${process.pid}.tmp`;

@@ -24,8 +24,7 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { Key } from "@earendil-works/pi-tui";
-import { bundledSkillPaths } from "./bundled-skill.ts";
+import { BUNDLED_DIAGRAM_SKILL_PATH, bundledSkillPaths } from "./bundled-skill.ts";
 import { buildPromptVariables, formatTodoList, loadPlannotatorConfig, renderTemplate, resolveExecutionMode, resolvePhaseProfile } from "./config.ts";
 import {
 	type ChecklistItem,
@@ -34,6 +33,7 @@ import {
 	renderCompletedChecklist,
 } from "./generated/checklist.ts";
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
+import { samePlanText } from "./generated/storage.ts";
 import { setupAutoReload } from "./auto-reload.ts";
 import { detectPiHost, setPiHost } from "./pi-host.ts";
 import { warnRuntimeTlsOnce } from "./runtime-tls.ts";
@@ -193,7 +193,18 @@ async function loadAnnotateCommandModules() {
 type SavedPhaseState = {
 	model?: { provider: string; id: string };
 	thinkingLevel: ThinkingLevel;
+	// Set only when the host reported the user's model pick (Pi's model_select);
+	// `model` is then that pick. Never inferred by comparing models.
+	userSelectedModel?: boolean;
 };
+
+/**
+ * A model the user picked while planning beats `phases.executing.model` at
+ * approval (owner decision pending). `false` lets the configured executing
+ * model apply at approval instead; a pick made after approval still survives
+ * resume and plan completion.
+ */
+const USER_PICK_BEATS_EXECUTING_CONFIG_AT_APPROVAL = true;
 
 type PersistedPlannotatorState = {
 	phase: Phase;
@@ -489,6 +500,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	let approvedPlanContent: string | null = null;
 	let checklistItems: ChecklistItem[] = [];
 	let savedState: SavedPhaseState | null = null;
+	let settingPhaseModel: { provider: string; id: string } | null = null;
 	let phaseAddedTools: string[] = [];
 	let plannotatorConfig = {};
 	let justApprovedPlan = false;
@@ -513,6 +525,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	let sessionAlive = true;
 	/** The plan review waiting on the reviewer, if any (see PendingPlanReview). */
 	let pendingPlanReview: PendingPlanReview | null = null;
+	let planSessionGeneration = 0;
 	/** Resolved once per execution phase; undefined means widget-only. */
 	let todoProvider: TodoProvider | undefined;
 	/** Latch: no provider found, or one sync failed. Cleared on return to idle. */
@@ -548,7 +561,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	// static `pi.skills` manifest entry, so it can yield to the copy the CLI
 	// installer puts in ~/.agents/skills instead of colliding with it (#1642).
 	pi.on("resources_discover", () => {
-		const skillPaths = bundledSkillPaths(pi.getCommands());
+		const commands = pi.getCommands();
+		const skillPaths = [...bundledSkillPaths(commands), ...bundledSkillPaths(commands, BUNDLED_DIAGRAM_SKILL_PATH, "diagram")];
 		return skillPaths.length > 0 ? { skillPaths } : undefined;
 	});
 
@@ -713,6 +727,18 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		});
 	}
 
+	// Pi reports a model switch with model_select (oh-my-pi has no such event).
+	// One made during plan mode, other than Plannotator's own, is the user's pick
+	// and replaces the pre-plan model. Pi gives an extension's pi.setModel the
+	// same source as the user's /model, so another extension's switch counts too.
+	// A new object, never a mutation: savedState may be a persisted entry's data.
+	pi.on("model_select", (event) => {
+		if (!savedState || event.source === "restore") return;
+		if (settingPhaseModel?.provider === event.model.provider && settingPhaseModel.id === event.model.id) return;
+		savedState = { ...savedState, model: { provider: event.model.provider, id: event.model.id }, userSelectedModel: true };
+		persistState();
+	});
+
 	async function applyModelRef(
 		ref: { provider: string; id: string },
 		ctx: ExtensionContext,
@@ -724,7 +750,14 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			return;
 		}
 
-		const success = await pi.setModel(model);
+		let success: boolean;
+		// The model the registry returned is the one the host reports back.
+		settingPhaseModel = { provider: model.provider, id: model.id };
+		try {
+			success = await pi.setModel(model);
+		} finally {
+			settingPhaseModel = null;
+		}
 		if (!success) {
 			ctx.ui.notify(`Plannotator: no API key for ${ref.provider}/${ref.id}.`, "warning");
 		}
@@ -750,14 +783,18 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	 * Apply the current phase's tools, model and thinking level. With
 	 * `applyModelSettings: false` only the tools are re-applied: the model and
 	 * thinking level stay as they are and the saved pre-phase state is not
-	 * restored (the same-phase /tree resync, #1722).
+	 * restored (the same-phase /tree resync, #1722). A model the user picked
+	 * stays instead of the phase's configured model; `atApproval` marks the
+	 * planning-to-execution switch, where USER_PICK_BEATS_EXECUTING_CONFIG_AT_APPROVAL
+	 * decides between the two.
 	 */
 	async function applyPhaseConfig(
 		ctx: ExtensionContext,
-		opts: { restoreSavedState?: boolean; applyModelSettings?: boolean } = {},
+		opts: { restoreSavedState?: boolean; applyModelSettings?: boolean; atApproval?: boolean } = {},
 	): Promise<void> {
 		const profile = getPhaseProfile();
 		const applyModelSettings = opts.applyModelSettings !== false;
+		const configWinsOverPick = opts.atApproval === true && !USER_PICK_BEATS_EXECUTING_CONFIG_AT_APPROVAL;
 		if (applyModelSettings && opts.restoreSavedState !== false && savedState) {
 			await restoreSavedState(ctx);
 		}
@@ -790,7 +827,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			}
 		}
 
-		if (applyModelSettings && profile?.model) {
+		if (applyModelSettings && (configWinsOverPick || !savedState?.userSelectedModel) && profile?.model) {
 			await applyModelRef(profile.model, ctx, phase);
 		}
 
@@ -829,9 +866,9 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 	/**
 	 * The single exit sequence every idle transition shares: drop phase state,
-	 * hand back the tools the phase added, restore the pre-phase model/thinking
-	 * level, then refresh the UI and persist. Callers add their own messaging,
-	 * session entries, and events around it.
+	 * hand back the tools the phase added, restore the pre-phase model (or the
+	 * one the user picked) and thinking level, then refresh the UI and persist.
+	 * Callers add their own messaging, session entries, and events around it.
 	 */
 	/**
 	 * Close the open plan review, if any, without delivering anything. Its
@@ -985,7 +1022,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	 * settles. A review the agent closed itself (host control) delivers
 	 * nothing: one notification says what was kept.
 	 */
-	function trackReview<T extends { closedBy?: "agent"; unsentAnnotations?: number }>(
+	function trackReview<T extends { closedBy?: "agent" | "tab"; unsentAnnotations?: number }>(
 		ctx: ExtensionContext,
 		origin: PiSessionIdentity,
 		kind: Exclude<PiReviewKind, "plan">,
@@ -1058,6 +1095,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				// `--no-git-remote-check` (#1553): session-only, and only ever a
 				// disable — undefined leaves the env var / config deciding.
 				gitRemoteCheck: reviewArgs.gitRemoteCheck,
+				guide: reviewArgs.guide,
 				announcedInTurn: true,
 			});
 			ctx.ui.notify(sessionOpenedMessage("Code review opened", session.url), "info");
@@ -1673,15 +1711,22 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	});
 	pi.registerCommand("plannotator-inbox", {
 		description: "Open the Plannotator Inbox in the browser, show its address, and brief the agent on it",
-		handler: async (_args, ctx) => {
+		handler: async (args, ctx) => {
 			try {
-				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing }] = await importFresh(() =>
-					Promise.all([import("./generated/inbox/agent-link.ts"), import("./generated/data-dir.ts"), import("./generated/inbox/connection.ts")]),
+				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing, inboxOffArgument, INBOX_OFF_NOTICE, INBOX_ON_NOTICE }, { clearInboxSessionsOff, setInboxSessionOff }, { anyInboxStartedOff, inboxStartedOff }] = await importFresh(() =>
+					Promise.all([import("./generated/inbox/agent-link.ts"), import("./generated/data-dir.ts"), import("./generated/inbox/connection.ts"), import("./generated/inbox/session-off.ts"), import("./generated/inbox/session-start-off.ts")]),
 				);
+				const word = inboxOffArgument(args);
+				if (word) {
+					if (word === "off") setInboxSessionOff(ctx.sessionManager.getSessionId(), true);
+					else clearInboxSessionsOff();
+					ctx.ui.notify(word === "off" ? INBOX_OFF_NOTICE : INBOX_ON_NOTICE, "info");
+					return;
+				}
 				const opened = await openInboxInBrowser({ dataDir: getPlannotatorDataDir() });
 				if ("url" in opened) {
 					ctx.ui.notify(inboxOpenedText(opened.url), "info");
-					if (inboxBriefingQueued) return;
+					if (inboxBriefingQueued || (anyInboxStartedOff() && inboxStartedOff(ctx.sessionManager.getSessionId()))) return;
 					inboxBriefingQueued = true;
 					pi.sendMessage(
 						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxCommandBriefing(), display: false },
@@ -1809,7 +1854,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		};
 	}
 
-	pi.registerShortcut(Key.ctrlAlt("p"), {
+	pi.registerShortcut("ctrl+alt+p", {
 		description: "Toggle plannotator",
 		handler: async (ctx) => {
 			await togglePlanMode(ctx);
@@ -1994,7 +2039,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				approvedPlanContent = null;
 				phase = "executing";
 				framingDelivered = false;
-				await applyPhaseConfig(ctx, { restoreSavedState: true });
+				await applyPhaseConfig(ctx, { restoreSavedState: true, atApproval: true });
 				pi.appendEntry("plannotator-execute", { lastSubmittedPath });
 				persistState();
 				justApprovedPlan = true;
@@ -2067,6 +2112,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 			currentPiSession.update(ctx);
 			const origin = getPiSessionIdentity(ctx);
+			const openingGeneration = planSessionGeneration;
 			let session: PlanReviewBrowserSession;
 			try {
 				session = await startPlanReview(ctx, planContent, undefined, {
@@ -2086,7 +2132,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			// Planning ended while this review was starting (an earlier review's
 			// approval settling during the await, or plan mode turned off): this
 			// review would be an orphan whose decision nobody delivers.
-			if (phase !== "planning") {
+			if (phase !== "planning" || openingGeneration !== planSessionGeneration) {
 				try {
 					// A tab that already loaded learns the review closed.
 					session.closeKeepingDraft?.();
@@ -2217,15 +2263,17 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			checklistItems = parseChecklist(planContent);
 			// Edits made to the file after the reviewer's version was submitted
 			// were never reviewed; the message says so and execution ignores them.
+			// Line endings alone are no edit: a push that only changed them keeps
+			// the reviewer's text on the server (#3800).
 			let fileDiffers = true;
 			try {
-				fileDiffers = readFileSync(resolve(ctx.cwd, inputPath), "utf-8") !== planContent;
+				fileDiffers = !samePlanText(readFileSync(resolve(ctx.cwd, inputPath), "utf-8"), planContent);
 			} catch {
 				fileDiffers = true;
 			}
 			phase = "executing";
 			framingDelivered = false;
-			await applyPhaseConfig(ctx, { restoreSavedState: true });
+			await applyPhaseConfig(ctx, { restoreSavedState: true, atApproval: true });
 			pi.appendEntry("plannotator-execute", { lastSubmittedPath, approvedPlan: planContent });
 			persistState();
 
@@ -2673,7 +2721,7 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 		persistState();
 	}
 
-	pi.on("session_start", async (_event, ctx) => {
+	function loadSessionConfig(ctx: ExtensionContext): void {
 		// Project trust gate (#1291). Capability absent = fail closed: the
 		// project-local config is skipped and the honest capability warning
 		// fires (see PROJECT_TRUST_CAPABILITY_WARNING). A host that provides
@@ -2694,6 +2742,10 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 		for (const warning of loadedConfig.warnings) {
 			ctx.ui.notify(`Plannotator config: ${warning}`, "warning");
 		}
+	}
+
+	pi.on("session_start", async (_event, ctx) => {
+		loadSessionConfig(ctx);
 		// A runtime without the Oct 2026 TLS fixes: one line per Pi start. It
 		// replaces the package's engines floor, which kept updates from installing (#902).
 		warnRuntimeTlsOnce((message) => ctx.ui.notify(message, "warning"));
@@ -2704,6 +2756,21 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 		}
 
 		await resyncPhaseFromSession(ctx, { phaseWhenUnrecorded: phase, warnOnPlanning: true });
+	});
+
+	// Oh My Pi reuses the extension when replacing the active session. The
+	// new branch owns its own phase; an open decision belongs to its opener.
+	if (piHost === "oh-my-pi") pi.on("session_switch" as "session_start", async (_event, ctx) => {
+		planSessionGeneration++;
+		stopPendingPlanReview();
+		lastSubmittedPath = null;
+		approvedPlanContent = null;
+		checklistItems = [];
+		justApprovedPlan = false;
+		todoProvider = undefined;
+		todoProviderDisabled = false;
+		loadSessionConfig(ctx);
+		await resyncPhaseFromSession(ctx, { phaseWhenUnrecorded: "idle", warnOnPlanning: true });
 	});
 
 	// Compaction summarizes conversation history and can swallow the delivered

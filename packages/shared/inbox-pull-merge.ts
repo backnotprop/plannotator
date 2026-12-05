@@ -138,6 +138,25 @@ export function pullMergeVerdict(platform: PullMergeTarget["platform"], state: P
   return { ok: true };
 }
 
+export type PullApproveRefusal = "pull_head_unknown" | "pull_closed" | "pull_moved";
+
+/**
+ * Approve's guard (`POST /pulls/review` with `approve`), Merge's check: the forge, asked now, must name the commit the
+ * person saw as the PR's head; an older commit still on the PR is refused too, as is a forge that could not be read.
+ * The review route's own words. Pure.
+ */
+export function pullApproveVerdict(state: PullMergeState | null, seenHead: string): { ok: true } | { ok: false; code: PullApproveRefusal; message: string } {
+  if (state && !state.open) return { ok: false, code: "pull_closed", message: "That pull request is no longer open." };
+  if (!state || !state.head_sha) return { ok: false, code: "pull_head_unknown", message: "The forge did not say which commit this pull request is at. Refresh the list and try again." };
+  if (state.head_sha !== seenHead.toLowerCase()) return { ok: false, code: "pull_moved", message: "This pull request has new commits since you read it." };
+  return { ok: true };
+}
+
+/** Approve's guard, asked of the forge now (`readPullMergeState`, as Merge asks it). Never throws. */
+export async function approveHeadNow(run: RefRunner, pull: PullMergeTarget, seenHead: string): Promise<{ ok: true } | { ok: false; code: PullApproveRefusal; message: string }> {
+  return pullApproveVerdict(await readPullMergeState(run, pull), seenHead);
+}
+
 /** GitHub's `GET repos/{o}/{r}`: the first merge method the repository allows, in the order of GitHub's own button. */
 export function githubMergeMethodOf(stdout: string): PullMergeMethod | null {
   let raw: Json;
@@ -154,13 +173,13 @@ export function githubMergeMethodOf(stdout: string): PullMergeMethod | null {
   return null;
 }
 
-function splitRepo(repo: string): { owner: string; name: string } | null {
+export function splitRepo(repo: string): { owner: string; name: string } | null {
   const at = repo.lastIndexOf("/");
   if (at <= 0 || at === repo.length - 1) return null;
   return { owner: repo.slice(0, at), name: repo.slice(at + 1) };
 }
 
-function forgeMessage(result: RefCommandResult): string {
+export function forgeMessage(result: RefCommandResult): string {
   const text = `${result.stderr}\n${result.stdout}`.trim();
   // `gh api` prints the forge's JSON `message` on stdout and "gh: <message> (HTTP 405)" on stderr.
   try {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { InboxAgentId, InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { CLAUDE_CODE_MOD_MIN_VERSION, type InboxAgentId, type InboxAgentsModel } from '@plannotator/core/inbox-types';
 import { inboxApi, type ComposeSessionsModel } from '../api';
 import { HERMES_APPLIES } from '@plannotator/core/inbox-hermes';
 import { CLINE_APPLIES, DSH_APPLIES, OPENCLAW_APPLIES, OTHER_HARNESSES, harnessPanel, hostMcpSnippet, type ConnectContext } from '../harnesses';
@@ -96,7 +96,7 @@ function InstallBlock({ host, generation }: { host: PluginHost; generation?: '1'
     return (
       <div className="ib-cn-blk" data-install="claude-code">
         <CodeBox text={CLAUDE_PLUGIN_INSTALL} />
-        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code 2.1.287 or newer.</p>
+        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code {CLAUDE_CODE_MOD_MIN_VERSION} or newer.</p>
       </div>
     );
   }
@@ -179,15 +179,14 @@ const APPLIES: Record<PluginHost, string> = {
 export interface EmptyStateProps {
   /** The CLI's command and address, for the MCP lines and the picker. */
   context: ConnectContext | null;
-  /** GET /api/inbox/agents; null while it loads or where it is refused (a tailnet guest's page). */
+  /** GET /api/inbox/agents; null while it loads or when the read failed. */
   agents: InboxAgentsModel | null;
   /**
-   * The agents could not be read: `tailnet`, a tailnet guest's page
-   * (the agents route refuses it); `failed`, a read on this computer that
+   * The agents could not be read: `failed`, a read on this computer that
    * did not answer. The screen then offers the commands without this
    * computer's state.
    */
-  agentsUnavailable: 'tailnet' | 'failed' | null;
+  agentsUnavailable: 'failed' | null;
   /** Read the agents again (after `failed`). */
   onRetry?: () => void;
   /** The live sessions (GET /api/inbox/sessions), for "running now" and "Message <host>". */
@@ -311,7 +310,6 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
         <div className="ib-cn-blk ib-cn-body">
           <InstallBlock key={firstPick} host={firstPick} />
           {context && <McpFold key={`mcp-${firstPick}`} host={firstPick} context={context} />}
-          {agentsUnavailable === 'tailnet' && <p className="ib-cn-hint">Open the Inbox on the computer to connect agents with one click.</p>}
           {agentsUnavailable === 'failed' && (
             <p className="ib-cn-hint" data-agents-failed="">
               The Inbox could not read the agents on this computer.{' '}

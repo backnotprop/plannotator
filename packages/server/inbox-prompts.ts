@@ -36,7 +36,7 @@ import {
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS } from "@plannotator/shared/guide";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
-import { inboxRulesModel } from "./inbox-rules";
+import { inboxRulesModel, type InboxRulesDelivery } from "./inbox-rules";
 
 type Group = InboxPromptItem["group"];
 
@@ -82,15 +82,15 @@ function overCap(value: unknown): number | null {
 
 /**
  * What Settings → Prompts reads. `on`: whether each agent gets a reminder at
- * all; `editable`: this page may change it; `wakes`: false for an agent whose
+ * all; `wakes`: false for an agent whose
  * reply does not come back by itself (OpenCode 1), whose default is the
  * no-wake line.
  */
 export function inboxPromptsModel(
   config: PlannotatorConfig,
   on: Record<InboxPromptHost, boolean>,
-  editable: boolean,
   wakes: Record<InboxPromptHost, boolean> = { "claude-code": true, pi: true, opencode: true },
+  delivery?: Pick<InboxRulesDelivery, "notes" | "mcp">,
 ): InboxPromptsSettings {
   const inbox = record(record(config.prompts)?.inbox);
   const prompts = record(config.prompts);
@@ -120,7 +120,6 @@ export function inboxPromptsModel(
       defaults: { wake: INBOX_REMINDER_TEXT, no_wake: INBOX_REMINDER_TEXT_NO_WAKE },
       max: INBOX_REMINDER_MAX_CHARS,
       on,
-      editable,
       wakes,
       over: {
         shared: overCap(inbox?.reminder),
@@ -131,7 +130,7 @@ export function inboxPromptsModel(
     },
     others,
     guide: { text: readGuideInstructions() || null, max: GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS },
-    rules: inboxRulesModel(config, wakes),
+    rules: inboxRulesModel(config, wakes, delivery ? { notes: delivery.notes, on, mcp: delivery.mcp } : undefined),
   };
 }
 

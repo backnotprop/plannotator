@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DiffTokenEventBaseProps, SelectedLineRange } from "@pierre/diffs";
 import type { CodeGuideData } from "@plannotator/core/guide";
-import { GuideHostProvider, type GuideHostValue } from "@plannotator/guide-viewer/host";
+import { GuideHostProvider, type GuideHostValue, type GuideRevealLines, type GuideRevealTarget } from "@plannotator/guide-viewer/host";
 import { GuideView } from "@plannotator/guide-viewer/GuideView";
 import { engineLabel } from "@plannotator/guide-viewer/GuideViewer";
 import { parseDiffToFiles } from "@plannotator/guide-viewer/diffParser";
@@ -75,7 +75,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
   const [reviewed, setReviewed] = useState<boolean[]>(init.reviewed);
   const [fileTicks, setFileTicks] = useState<Set<string>>(() => new Set(init.fileTicks));
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
-  const [revealFile, setRevealFile] = useState<{ path: string; token: number } | null>(null);
+  const [revealFile, setRevealFile] = useState<GuideRevealTarget | null>(null);
   const revealToken = useRef(0);
   /** A `reveal` arrived: the opening scroll to the first chapter not reviewed no longer runs. */
   const revealedRef = useRef(false);
@@ -108,9 +108,9 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
     [snapshot.guide, reviewed, init.moved],
   );
 
-  const reveal = useCallback((path: string) => {
+  const reveal = useCallback((path: string, lines?: GuideRevealLines) => {
     revealToken.current += 1;
-    setRevealFile({ path, token: revealToken.current });
+    setRevealFile({ path, token: revealToken.current, ...(lines ? { lines } : {}) });
   }, []);
 
   const scrollToChapter = useCallback((index: number) => {
@@ -166,11 +166,12 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
   // The token under the pointer, for F12 / Shift+F12 (as in an editor).
   const pointedRef = useRef<DiffPosition | null>(null);
   const onTokenHoverEnter = useCallback(
-    (props: DiffTokenEventBaseProps, filePath: string) => {
+    (props: DiffTokenEventBaseProps, filePath: string): boolean => {
       const request = buildTokenHoverRequest(props, filePath);
-      if (!request) return;
+      if (!request) return false;
       pointedRef.current = positionOf(request);
       hover.onTokenHoverEnter({ ...request, symbol: `${request.symbol}${POSITION_MARK}${request.line}:${request.charStart}` }, props.tokenElement);
+      return true;
     },
     [hover.onTokenHoverEnter],
   );

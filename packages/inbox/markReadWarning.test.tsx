@@ -1,8 +1,7 @@
 /**
  * The warning before a Mark read that sets questions aside (the owner's ask, 2026-11-10): what it counts and when it
  * asks (pure, always run), and under DOM_TESTS=1 (happy-dom, from tests/dom-test-list.txt) the dialog itself: Enter
- * goes on, Escape and Cancel change nothing, "Don't show this again" is passed on only when ticked, and a guest is not
- * offered it. The whole window over a real Inbox is packages/inbox/markReadWarningWindow.test.tsx (CI).
+ * goes on, Escape and Cancel change nothing, "Don't show this again" is passed on only when ticked. The whole window over a real Inbox is packages/inbox/markReadWarningWindow.test.tsx (CI).
  *
  * What regresses: a warning on a Mark read that closes nothing, a Mark read that goes on after Cancel, a count that
  * disagrees with what the store closes, or a "Don't show this again" that is not kept.
@@ -11,6 +10,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { confirmSetAside, setAsideCount, type SetAsideAnswer, type SetAsideCount } from './markRead';
 
 const hasDom = typeof document !== 'undefined';
@@ -103,7 +103,7 @@ describe.skipIf(!hasDom)('the dialog', () => {
   test('opens with focus on the button that goes on; Enter goes on; nothing is turned off unless ticked', () => {
     const { answers, dialog } = show({});
     const go = dialog.querySelector<HTMLButtonElement>('[data-mark-read-warning-go]')!;
-    expect(document.activeElement).toBe(go);
+    expectFocusOn(go, 'Mark read');
     expect(go.textContent).toBe('Mark read');
     // Enter from the checkbox (a button takes its own Enter natively).
     key(dialog.querySelector('input[type="checkbox"]')!, 'Enter');

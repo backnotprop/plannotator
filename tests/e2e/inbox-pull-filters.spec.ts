@@ -19,7 +19,7 @@
  * Shots land in PLANNOTATOR_E2E_PROOF_DIR/pull-filters (1440 rest, the menu narrowed light and dark, the 390 sheet,
  * 320 narrowed, and sheet.png, the contact sheet). Fails if a "Tell your agents" dialog appears.
  */
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -84,7 +84,7 @@ function writeForge(dir: string) {
     'fi',
     'if [ "$1" = api ] && [ "$4" = graphql ]; then',
     '  case "$*" in *"query InboxPullsOthers"*) record "glab others $*"; cat "$dir/glab-others.json"; exit 0;; esac',
-    '  case "$*" in *reviewRequestedMergeRequests*) record "glab pulls $*"; cat "$dir/glab-pulls.json"; exit 0;; esac',
+    '  case "$*" in *"query InboxPulls "*) record "glab pulls $*"; cat "$dir/glab-pulls.json"; exit 0;; esac',
     '  record "glab graphql-other"; echo \'{"data":null}\'; exit 1',
     'fi',
     'record "glab other $1"; exit 1',
@@ -418,7 +418,8 @@ test('the read: the person\'s own lists, then Others as a call of its own scoped
   const ghOthers = calls.filter((c) => c.startsWith('gh others'));
   const glabOthers = calls.filter((c) => c.startsWith('glab others'));
   expect(gh).toHaveLength(1);
-  expect(glab).toHaveLength(1);
+  // GitLab: a query per list (the four in one are over GitLab's complexity limit).
+  expect(glab).toHaveLength(4);
   expect(ghOthers).toHaveLength(1);
   expect(glabOthers).toHaveLength(1);
   expect(gh[0]).toContain('assigned=is:pr is:open archived:false assignee:@me');
@@ -427,8 +428,8 @@ test('the read: the person\'s own lists, then Others as a call of its own scoped
   expect(ghOthers[0]).toMatch(/others0=is:pr is:open archived:false sort:updated-desc repo:/);
   for (const r of ['northwind/billing-svc', 'northwind/customer-billing-portal-v2', 'northwind/web-app']) expect(ghOthers[0]).toContain(`repo:${r}`);
   expect(ghOthers[0]).not.toContain('others1=');
-  expect(glab[0]).toContain('assignedMergeRequests(state: opened');
-  expect(glab[0]).not.toContain('p0: project');
+  expect(glab.filter((c) => c.includes('assignedMergeRequests(state: opened'))).toHaveLength(1);
+  for (const c of glab) expect(c).not.toContain('p0: project');
   expect(glabOthers[0]).toContain('p0: project(fullPath: "northwind/ledger")');
   expect(calls.filter((c) => c.includes('graphql-other'))).toEqual([]);
 });
@@ -448,7 +449,7 @@ test('1440: "Reviews" and the filter mark; the menu; a view and a project narrow
 
   await trigger.click();
   await expect(page.locator(MENU)).toBeVisible();
-  expect(await menuRows(page, '[data-pulls-filter]')).toEqual(['All 14 ✓', 'Mine 4', 'To review 4', 'Others 6']);
+  expect(await menuRows(page, '[data-pulls-filter]')).toEqual(['Docket 0', 'All 14 ✓', 'Mine 4', 'To review 4', 'Others 6']);
   expect(await menuRows(page, '[data-pulls-filter-project-option]')).toEqual(['All projects 14 ✓', 'billing-svc 4', 'web-app 6', 'ledger 3', `${LONG} 1`]);
   await expect(page.locator(`${MENU} [data-pulls-filter-clear-item]`)).toHaveCount(0);
   await page.mouse.move(1438, 898);
@@ -500,10 +501,11 @@ test('1440, the keys: the mark says its name on keyboard focus; Enter opens, the
   const menu = page.locator(MENU);
   await expect(menu).toBeVisible();
   await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);
-  // The keys walk the rows: from the first, two down is To review.
-  await expect(menu.locator('[data-highlighted]')).toHaveAttribute('data-pulls-filter', 'all');
+  // The keys walk the rows: from the first (Docket), three down is To review.
+  await expect(menu.locator('[data-highlighted]')).toHaveAttribute('data-pulls-filter', 'docket');
   // The first row has focus before the first key (the menu moves focus in after it draws).
-  await expect(menu.locator('[data-pulls-filter="all"]')).toBeFocused();
+  await expect(menu.locator('[data-pulls-filter="docket"]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await expect(menu.locator('[data-highlighted]')).toHaveAttribute('data-pulls-filter', 'review');

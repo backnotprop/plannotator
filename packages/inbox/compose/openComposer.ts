@@ -7,7 +7,8 @@
  * prop threaded from App.tsx; App listens once (`useComposerOpener`) and opens compose (compose/ComposeDialog.tsx).
  */
 import { useEffect, useRef } from 'react';
-import type { ComposeRequest } from './ComposeDialog';
+import type { ComposeHeld, ComposeRequest, ComposeSent } from './ComposeDialog';
+import type { ComposeProjectRequest } from './model';
 
 export interface ComposerPrefill {
   /** The new thread's name, as if the person had typed it. */
@@ -22,6 +23,13 @@ export interface ComposerPrefill {
    * started last. `{ session }`: that running agent. Default `pick`.
    */
   to?: 'pick' | 'new' | { session: string };
+  /** The project the message is about (a project's icon): compose takes it as current, not the open thread's. */
+  project?: ComposeProjectRequest['project'];
+  /**
+   * Told once the message is sent (its new thread): a plan's Send marks its comments sent and keeps the thread. Held
+   * for another machine (`{ held }`, its outbox entry's key): it is told when that entry is delivered.
+   */
+  onSent?: (sent: ComposeSent | { held: ComposeHeld }) => void;
 }
 
 export const OPEN_COMPOSER_EVENT = 'plannotator-inbox:open-composer';
@@ -39,6 +47,8 @@ export function composeRequestOf(prefill: ComposerPrefill, lastAgent: string | n
     ...(prefill.subject ? { threadName: prefill.subject } : {}),
     ...(prefill.files?.length ? { files: prefill.files } : {}),
     ...(to === 'pick' ? { pickTo: true } : to === 'new' ? { launch: { agent: lastAgent } } : { session: to.session }),
+    ...(prefill.onSent ? { onSent: prefill.onSent } : {}),
+    ...(prefill.project ? { project: prefill.project } : {}),
   };
 }
 

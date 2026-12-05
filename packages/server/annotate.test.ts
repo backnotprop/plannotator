@@ -511,6 +511,9 @@ describe("annotate server: source save", () => {
     else process.env.PLANNOTATOR_REMOTE = savedRemote;
   });
 
+  // A file that is not UTF-8 (open-time capability and the save refusal):
+  // annotate-not-utf8.scenarios.ts, both runtimes.
+
   test("recreates a deleted single-file source on save", async () => {
     const docDir = mkdtempSync(join(tmpdir(), "plannotator-source-save-"));
     const sourcePath = join(docDir, "source.md");
@@ -1713,7 +1716,7 @@ describe("annotate server: client lease", () => {
 
       await client.disconnect();
 
-      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true });
+      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true, closedBy: "tab" });
     } finally {
       server.stop();
     }
@@ -1747,7 +1750,7 @@ describe("annotate server: client lease", () => {
 
       // A fresh disconnect starts its own full grace window.
       await secondClient.disconnect();
-      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true });
+      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true, closedBy: "tab" });
     } finally {
       server.stop();
     }
@@ -1811,6 +1814,7 @@ describe("annotate server: client lease", () => {
         feedback: "",
         annotations: [],
         exit: true,
+        closedBy: "tab",
       });
 
       // A tab that never saw the dismissal must not be told its decision was
@@ -1842,6 +1846,7 @@ describe("annotate server: client lease", () => {
         feedback: "",
         annotations: [],
         exit: true,
+        closedBy: "tab",
       });
     } finally {
       server.stop();
@@ -1982,7 +1987,7 @@ describe("annotate server: durable submit records (#678)", () => {
 
       // Draft is gone AFTER the record exists.
       const draft = await fetch(`${server.url}/api/draft`);
-      expect(draft.status).toBe(404);
+      expect(draft.status).toBe(204);
     } finally {
       server.stop();
       rmSync(dir, { recursive: true, force: true });
@@ -2057,7 +2062,7 @@ describe("annotate server: durable submit records (#678)", () => {
       expect(existsSync(join(getPlannotatorDataDir(), "history", project))).toBe(false);
       // Legacy behavior preserved: the draft is still deleted on submit.
       const draft = await fetch(`${server.url}/api/draft`);
-      expect(draft.status).toBe(404);
+      expect(draft.status).toBe(204);
     } finally {
       server.stop();
       rmSync(dir, { recursive: true, force: true });
@@ -2133,7 +2138,7 @@ describe("annotate server: durable submit records (#678)", () => {
       expect(await response.json()).toEqual({ ok: true });
       // Legacy behavior: draft deleted, no record (nothing persistable).
       const draft = await fetch(`${server.url}/api/draft`);
-      expect(draft.status).toBe(404);
+      expect(draft.status).toBe(204);
       expect(existsSync(submissionsDir(project, docPath))).toBe(false);
     } finally {
       server.stop();
@@ -2361,7 +2366,7 @@ describe("annotate server: live app mode (annotate-app)", () => {
 
     async function loadDraft(server: { url: string }): Promise<{ feedback?: string } | null> {
       const res = await fetch(`${server.url}/api/draft`);
-      if (res.status === 404) return null;
+      if (res.status === 204) return null;
       expect(res.status).toBe(200);
       return (await res.json()) as { feedback?: string };
     }
@@ -2421,14 +2426,17 @@ describe("annotate server: live app mode (annotate-app)", () => {
     });
   });
 
-  test("classic file annotate still keys its draft by content", async () => {
-    // The live fix must not move any existing draft: a file session's key is
-    // the hash of its markdown, exactly as before, so drafts written by an
-    // earlier release are still found.
+  test("classic file annotate still finds a draft an earlier release keyed by content", async () => {
+    // The live fix must not strand any existing draft: an earlier release
+    // keyed a file session's draft by the hash of its markdown alone, and a
+    // file session still finds it there.
     const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
     const dataDir = mkdtempSync(join(tmpdir(), "plannotator-file-draft-"));
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     const markdown = "# Doc\n\nbody text\n";
+    const legacyKey = createHash("sha256").update(markdown).digest("hex").slice(0, 16);
+    mkdirSync(join(dataDir, "drafts"), { recursive: true });
+    writeFileSync(join(dataDir, "drafts", `${legacyKey}.json`), JSON.stringify({ feedback: "file note", annotations: [] }));
     const server = await startAnnotateServer({
       markdown,
       filePath: join(dataDir, "doc.md"),
@@ -2436,14 +2444,9 @@ describe("annotate server: live app mode (annotate-app)", () => {
       mode: "annotate",
     });
     try {
-      const res = await fetch(`${server.url}/api/draft`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ feedback: "file note", annotations: [] }),
-      });
+      const res = await fetch(`${server.url}/api/draft`);
       expect(res.status).toBe(200);
-      const expectedKey = createHash("sha256").update(markdown).digest("hex").slice(0, 16);
-      expect(existsSync(join(dataDir, "drafts", `${expectedKey}.json`))).toBe(true);
+      expect((await res.json()).feedback).toBe("file note");
     } finally {
       server.stop();
       if (savedDataDir === undefined) delete process.env.PLANNOTATOR_DATA_DIR;

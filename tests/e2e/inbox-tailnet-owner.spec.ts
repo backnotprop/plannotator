@@ -1,8 +1,8 @@
 /**
  * The owner's phone over the tailnet, in a real Chromium at phone widths
  * (approval "inbox-tailnet-owner"): every section the approval opened is drawn,
- * fits 390 and 320 px, and writes through the real tailnet listener; a guest's
- * phone is offered none of it.
+ * fits 390 and 320 px, and writes through the real tailnet listener. Another
+ * Tailscale account gets the refusal page and nothing of the Inbox.
  *
  * A release-version Inbox from source (as inbox-updates.spec.ts) under a temp
  * HOME and data dir, `tailscale` a script on PATH that keeps its serve config in
@@ -16,13 +16,13 @@
  * Needs the built apps (apps/hook/dist), as the other specs do.
  */
 
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from './inbox-test';
 import { execSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -31,16 +31,18 @@ const shots = resolve(process.env.PLANNOTATOR_TAILNET_OWNER_SHOTS ?? join(repo, 
 
 const MAGIC = 'studio.tail0000.ts.net';
 const OWNER = 'owner@example.com';
-const GUEST = 'guest@example.com';
+const OTHER = 'someone@example.com';
 const KEY = 'sk-phone-e2e-0123456789abcd';
 const NEXT = '0.28.12';
 
 /** The fake CLI: `status --json`, `serve status --json`, serve on and off. */
 const FAKE = `
-const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { existsSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const state = process.argv[2];
 const args = process.argv.slice(3);
 const out = (text) => { process.stdout.write(text); process.exit(0); };
+// Written whole, then renamed into place: a reader (this CLI run again, or the test's proxy) never sees a half-written file.
+const save = (value) => { const next = state + "." + process.pid + ".tmp"; writeFileSync(next, JSON.stringify(value)); renameSync(next, state); };
 const serve = existsSync(state) ? JSON.parse(readFileSync(state, "utf8")) : {};
 if (args[0] === "status") out(JSON.stringify({ Self: { DNSName: "${MAGIC}.", UserID: 1 }, User: { "1": { LoginName: "${OWNER}" } } }));
 if (args[0] === "serve" && args[1] === "status") {
@@ -49,8 +51,8 @@ if (args[0] === "serve" && args[1] === "status") {
   out(JSON.stringify({ TCP: Object.fromEntries(ports.map((p) => [p, { HTTPS: true }])), Web: Object.fromEntries(ports.map((p) => ["${MAGIC}:" + p, { Handlers: { "/": { Proxy: serve[p] } } }])) }));
 }
 const port = (/--https=(\\d+)/.exec(args.join(" ")) || [])[1];
-if (args[0] === "serve" && port && args.includes("off")) { delete serve[port]; writeFileSync(state, JSON.stringify(serve)); out(""); }
-if (args[0] === "serve" && port && args.includes("--bg")) { serve[port] = args[args.length - 1]; writeFileSync(state, JSON.stringify(serve)); out("https://${MAGIC}:" + port + "/\\n"); }
+if (args[0] === "serve" && port && args.includes("off")) { delete serve[port]; save(serve); out(""); }
+if (args[0] === "serve" && port && args.includes("--bg")) { serve[port] = args[args.length - 1]; save(serve); out("https://${MAGIC}:" + port + "/\\n"); }
 process.exit(2);
 `;
 
@@ -106,7 +108,7 @@ test.beforeAll(async () => {
   // Bun counts as the binary the install script manages, so About and the dialog offer Update now.
   const bun = realpathSync(process.env.BUN_BINARY ?? execSync('command -v bun').toString().trim());
   symlinkSync(bun, join(home, '.local', 'bin', 'plannotator'));
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxTailscale: true, inboxTailscaleAllow: [GUEST], inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxTailscale: true, inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   writeFileSync(join(dataDir, 'update-state.json'), JSON.stringify({ latestRelease: { tag: NEXT, fetchedAt: Date.now(), publishedAt: '2026-10-09T15:00:00Z' } }));
   mkdirSync(join(dataDir, 'update-notes'));
   writeFileSync(join(dataDir, 'update-notes', `${NEXT}.json`), JSON.stringify({ version: NEXT, notes: 'A patch release for the Inbox.\n\n### Update notices\n\nOne click.', highlights: [] }));
@@ -140,8 +142,8 @@ test.beforeAll(async () => {
   expect(url, inboxErr).not.toBe('');
   rememberInboxOf(dataDir);
   inboxPort = Number(new URL(url).port);
-  while (!existsSync(join(root, 'serve.json')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-  expect(mapping(), 'published').toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  // Read until it parses and holds this Inbox's port: the file may not exist yet.
+  await expect.poll(() => { try { return mapping() ?? ''; } catch { return ''; } }, { message: 'published', timeout: Math.max(1, deadline - Date.now()) }).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   // One thread, so the list and not the first-run screen is what shows.
   const project = join(root, 'project');
   mkdirSync(project, { recursive: true });
@@ -211,7 +213,7 @@ for (const width of [390, 320]) {
     const { context, page, errors } = await phone(browser, width);
     await go(page, base, '#settings/agents');
     const seen = await page.evaluate(() => fetch('/api/inbox/settings').then((r) => r.json()));
-    expect([seen.via, seen.guest]).toEqual(['tailnet', false]);
+    expect(seen.via).toBe('tailnet');
 
     await expect(page.locator('[data-agent]').first()).toBeVisible();
     await fits(page, 'Settings → Agents', '[data-settings-section]');
@@ -287,9 +289,9 @@ test('the Board at 390 and 320 px: the off page turns it on from the phone, and 
 
 /**
  * Parity (owner ruling 2026-11-11): the owner's phone over the tailnet links a machine as the computer does, on a poor
- * link (400 ms each way, about 400 kbit/s, as a phone on one bar), and a guest's page has the same section disabled.
+ * link (400 ms each way, about 400 kbit/s, as a phone on one bar).
  */
-test('the owner at 390 px on a poor link: Settings → Machines makes a link code as on the computer; a guest’s is disabled', async ({ browser }) => {
+test('the owner at 390 px on a poor link: Settings → Machines makes a link code as on the computer', async ({ browser }) => {
   const owner = await serveFor(OWNER);
   const { context, page, errors } = await phone(browser, 390);
   const cdp = await context.newCDPSession(page);
@@ -298,7 +300,6 @@ test('the owner at 390 px on a poor link: Settings → Machines makes a link cod
   await go(page, owner, '#settings/machines');
   const machines = page.locator('[data-settings-machines]');
   await expect(machines).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('[data-machines-remote]')).toHaveCount(0);
   await expect(page.locator('[data-machine-link]')).toBeEnabled();
   await page.locator('[data-machine-offer-start]').tap();
   // The code and this machine's tailnet address to type on the other computer.
@@ -311,14 +312,6 @@ test('the owner at 390 px on a poor link: Settings → Machines makes a link cod
   await expect(page.locator('[data-settings-tailscale] [role="switch"]')).toBeEnabled();
   expect(errors).toEqual([]);
   await context.close();
-
-  const guestBase = await serveFor(GUEST);
-  const guest = await phone(browser, 390);
-  await go(guest.page, guestBase, '#settings/machines');
-  await expect(guest.page.locator('[data-machines-remote]')).toBeVisible({ timeout: 30_000 });
-  await expect(guest.page.locator('[data-machine-offer-start]')).toBeDisabled();
-  expect(guest.errors).toEqual([]);
-  await guest.context.close();
 });
 
 test('the key typed on the phone reached the file and no log', async () => {
@@ -326,25 +319,23 @@ test('the key typed on the phone reached the file and no log', async () => {
   expect(inboxErr).not.toContain(KEY);
 });
 
-test('a guest’s phone: none of it is offered, and its window works', async ({ browser }) => {
-  const base = await serveFor(GUEST);
-  const { context, page, errors } = await phone(browser, 390);
-  await go(page, base, '#settings/about');
-  await expect(page.locator('[data-settings-section="about"]')).toBeVisible();
-  const seen = await page.evaluate(() => fetch('/api/inbox/settings').then((r) => r.json()));
-  expect([seen.via, seen.guest]).toEqual(['tailnet', true]);
-  await expect(page.getByRole('button', { name: 'Update now' })).toHaveCount(0);
-  await go(page, base, '#settings/agents');
-  await expect(page.locator('[data-settings-section="agents"]')).toBeVisible();
-  await expect(page.locator('[data-agent]')).toHaveCount(0);
-  await go(page, base, '#settings/general');
-  await expect(page.locator('[data-settings-section="general"]')).toBeVisible();
-  await expect(page.locator('[data-general-update]')).toHaveCount(0);
-  await expect(page.locator('[data-settings-cookie-host]')).toHaveCount(0);
-  await go(page, base, '#settings/voice');
-  await expect(page.locator('[data-settings-voice="guest"]')).toBeVisible();
-  await expect(page.locator('input[type="password"]')).toHaveCount(0);
-  await picture(page, 'guest-voice', 390);
-  expect(errors).toEqual([]);
-  await context.close();
+test('another Tailscale account’s phone: the refusal page at 390 and 320 px, and the API answers it the same in JSON', async ({ browser }) => {
+  const base = await serveFor(OTHER);
+  for (const width of [390, 320]) {
+    const { context, page } = await phone(browser, width);
+    const answer = await page.goto(`${base}/#settings/about`);
+    expect(answer?.status()).toBe(403);
+    await expect(page.locator('h1')).toHaveText("This Inbox belongs to this computer's owner");
+    await expect(page.locator('main')).toContainText('only for the Tailscale account that owns this computer');
+    await expect(page.locator('main')).toContainText(OTHER);
+    // Nothing of the Inbox: no window, no script.
+    await expect(page.locator('.pn-inbox, [data-settings-section]')).toHaveCount(0);
+    await fits(page, 'the refusal page', 'main');
+    await picture(page, 'other-account-refused', width);
+    await context.close();
+  }
+  // The page's own policy allows it no fetch, so the API is asked from here, through the same stand-in for serve.
+  const api = await fetch(`${base}/api/inbox/settings`);
+  expect(api.status).toBe(403);
+  expect(((await api.json()) as { code?: string }).code).toBe('tailnet_identity_refused');
 });

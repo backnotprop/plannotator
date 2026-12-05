@@ -7,12 +7,13 @@ import { katexWoff2Only } from '../../build/katex-woff2-only';
 import { packedInboxApp } from '../../build/pack-inbox';
 import { diffsWorkerCatalogs } from '../../build/diffs-worker-catalogs';
 import { inboxPageMarks } from '../../build/inbox-page-marks';
+import { webTreeSitterServedWasm } from '../../build/web-tree-sitter-served-wasm';
+import { excalidrawLocal } from '../../build/excalidraw-local';
 
 /**
- * What the window, the phone's surface (vite.surface.config.ts) and the Shape
- * page (vite.shape.config.ts) build with alike. Each adds how its page is put
- * together: the window packs its code split scripts behind the page (below),
- * the surface and the Shape page inline everything.
+ * What the window and the phone's surface (vite.surface.config.ts) build with
+ * alike. Each adds how its page is put together: the window packs its code
+ * split scripts behind the page (below), the surface inlines everything.
  */
 export const sharedConfig = defineConfig({
   server: {
@@ -33,6 +34,7 @@ export const sharedConfig = defineConfig({
       // highlights with Shiki. See build/pierre-highlights-stub.ts.
       '@pierre/highlights/themes/loader': path.resolve(__dirname, '../../build/pierre-highlights-stub.ts'),
       '@pierre/highlights': path.resolve(__dirname, '../../build/pierre-highlights-stub.ts'),
+      '@pierre/patches': path.resolve(__dirname, '../../build/pierre-patches-stub.ts'),
       '@plannotator/shared': path.resolve(__dirname, '../../packages/shared'),
       '@plannotator/ui': path.resolve(__dirname, '../../packages/ui'),
       '@plannotator/inbox': path.resolve(__dirname, '../../packages/inbox/index.ts'),
@@ -86,6 +88,8 @@ export default mergeConfig(
   defineConfig({
     esbuild: { charset: 'ascii' },
     // The window's sheet keys on page marks, not on :has() anchored on the page (build/inbox-page-marks.ts).
-    plugins: [packedInboxApp(), inboxPageMarks()],
+    plugins: [excalidrawLocal(path.resolve(__dirname, '../..')), packedInboxApp(), inboxPageMarks()],
+    resolve: { alias: { '@pierre/diffs': '@pierre/diffs-sem' } },
+    worker: { plugins: () => [webTreeSitterServedWasm()] },
   }),
 );

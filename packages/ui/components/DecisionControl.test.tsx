@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DecisionControl, type DecisionHandler } from './DecisionControl';
 import { buildDecisionSpec, type DecisionActionId, type DecisionSpecInput } from '../utils/decisionSpec';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -170,6 +171,27 @@ describe('DecisionControl', () => {
     expect(handlers['note-with-feedback']).toHaveBeenCalledWith('ship it');
   });
 
+  // Guards a host that remounts the control (a layout switch) after one
+  // request: the count it mounts with is old and opens nothing.
+  test.skipIf(!hasDom)('a control mounted with a bumped openNoteRequest opens nothing until the next bump', async () => {
+    const handlers = makeHandlers();
+    await mountControl(REVIEW_FEEDBACK, handlers, { openNoteRequest: 1 });
+    expect(popover() === null).toBe(true);
+
+    await act(async () => {
+      root!.render(
+        <DecisionControl
+          spec={buildDecisionSpec(REVIEW_FEEDBACK)}
+          handlers={handlers}
+          busy={false}
+          isLoading={false}
+          openNoteRequest={2}
+        />,
+      );
+    });
+    expect(popover()?.dataset.decisionPopover).toBe('composer');
+  });
+
   // Guards both throwing away a half-typed note and hijacking the host app's
   // own Escape ladder.
   test.skipIf(!hasDom)('Escape ladder: composer keeps the draft, menu consumes, closed propagates', async () => {
@@ -198,9 +220,7 @@ describe('DecisionControl', () => {
       await pressKey(focused ?? popover()!, { key: 'Escape' });
       expect(popover()).toBeNull();
       expect(documentEscapes.length).toBe(0);
-      expect(document.activeElement).toBe(
-        document.querySelector('[data-decision-caret]'),
-      );
+      expectFocusOn(document.querySelector('[data-decision-caret]'), 'the decision caret');
 
       // Rung 3: nothing open → the event is NOT consumed by the control.
       await pressKey(document.body, { key: 'Escape' });
@@ -225,7 +245,7 @@ describe('DecisionControl', () => {
 
     expect(handlers['note-with-feedback']).not.toHaveBeenCalled();
     expect(popover()?.dataset.decisionPopover).toBe('composer');
-    expect(document.activeElement).toBe(noteInput());
+    expectFocusOn(noteInput(), 'the note field');
   });
 
   // Guards a refactor that fires the destructive discard without its one
@@ -348,20 +368,20 @@ describe('DecisionControl', () => {
 
     const items = menuItems();
     expect(items.length).toBe(3);
-    expect(document.activeElement).toBe(items[0]);
+    expectFocusOn(items[0], 'menu item 1');
 
     await pressKey(popover()!, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(items[1]);
+    expectFocusOn(items[1], 'menu item 2');
     await pressKey(popover()!, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(items[2]);
+    expectFocusOn(items[2], 'menu item 3');
     await pressKey(popover()!, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(items[0]);
+    expectFocusOn(items[0], 'menu item 1');
     await pressKey(popover()!, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(items[2]);
+    expectFocusOn(items[2], 'menu item 3');
     await pressKey(popover()!, { key: 'End' });
-    expect(document.activeElement).toBe(items[2]);
+    expectFocusOn(items[2], 'menu item 3');
     await pressKey(popover()!, { key: 'Home' });
-    expect(document.activeElement).toBe(items[0]);
+    expectFocusOn(items[0], 'menu item 1');
   });
 
   // F6: the spec is live. Without the fallback, deleting the annotations that

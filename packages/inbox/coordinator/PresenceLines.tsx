@@ -1,0 +1,74 @@
+/**
+ * The "since you were last here" lines under a coordinator's greeting (docs/agent-guides/inbox-coordinator.md; owner's
+ * yes, 2026-12-03): the coordinator curates them; the person clears them. Pointing at a line, or focusing it, shows a
+ * small × at its end ("Clear this line"; always shown on a touch screen or a phone); with two lines or more, a quiet
+ * "Clear" after the last one clears every line shown. Gone at once; refused, they come back with the Inbox's toast. No
+ * confirmation. What is cleared stays cleared (coordinator-cleared.ts): the coordinator is told, in its `person` view.
+ */
+import { useLayoutEffect, useRef } from 'react';
+import { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import type { InboxToastModel } from '../components/Toast';
+import { Icon } from '../icons';
+import { errorToast } from '../toastError';
+import { SinceLine } from './CoordinatorChat';
+import { coordinatorWrites } from './coordinatorStore';
+import type { CoordinatorLines } from './useCoordinatorLines';
+
+export type CoordinatorToast = (toast: Omit<InboxToastModel, 'id'>) => void;
+
+interface Props {
+  coordinator: InboxCoordinator;
+  /** The summary's lines the person has not cleared, in order (none: nothing is drawn). */
+  shown: readonly string[];
+  lines: CoordinatorLines;
+  onOpen: (thread: string) => void;
+  phone: boolean;
+  onToast?: CoordinatorToast;
+  /** Where focus goes when no line is left (the block itself). */
+  onEmptied: () => void;
+}
+
+export function PresenceLines({ coordinator, shown, lines, onOpen, phone, onToast, onEmptied }: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  // After a press removed a line with focus on its ×: the line now at that place (else the one before) takes it.
+  const refocus = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = refocus.current;
+    if (at === null) return;
+    refocus.current = null;
+    const buttons = box.current?.querySelectorAll<HTMLButtonElement>('[data-co-clear-one]');
+    const next = buttons?.[Math.min(at, buttons.length - 1)];
+    if (next) next.focus();
+    else onEmptied();
+  });
+  const clear = (texts: readonly string[], focusAt: number | null) => {
+    refocus.current = focusAt;
+    coordinatorWrites.clear(coordinator.id, texts, { withCleared, clearedKey }).catch((cause) => onToast?.(errorToast(cause, 'That did not work; try again.')));
+  };
+  // Focus follows only when the press had it (a key, or a click that focused the button).
+  const focused = (event: { detail: number; currentTarget: Element }) => event.detail === 0 || document.activeElement === event.currentTarget;
+  if (shown.length === 0) return null;
+  return (
+    <div className="ib-co-pres-lines" ref={box} data-co-touch={phone ? '' : undefined}>
+      {shown.map((text, i) => (
+        <SinceLine
+          key={`${i}:${text}`}
+          text={text}
+          lines={lines}
+          onOpen={onOpen}
+          end={
+            <button type="button" className="ib-co-x" aria-label="Clear this line" data-co-clear-one="" onClick={(e) => clear([text], focused(e) ? i : null)}>
+              <Icon name="x" size={12} />
+            </button>
+          }
+        />
+      ))}
+      {shown.length >= 2 && (
+        <button type="button" className="ib-co-clearall" data-co-clear-all="" onClick={(e) => clear(shown, focused(e) ? 0 : null)}>
+          Clear
+        </button>
+      )}
+    </div>
+  );
+}

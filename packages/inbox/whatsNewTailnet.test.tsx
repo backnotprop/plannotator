@@ -1,17 +1,14 @@
 /**
  * What's new over the tailnet: a page the owner opened through the tailnet
- * (`via: 'tailnet'`, `guest: false` in the settings read) is offered What's
- * new (the sidebar's quiet link after an update, and Settings → About) and,
- * as on the computer, the update control (approval "inbox-tailnet-owner");
- * another allowed login's page is offered What's new too (owner ruling
- * 2026-11-11: release notes are public) and no update control.
+ * (`via: 'tailnet'` in the settings read) is offered What's new (the
+ * sidebar's quiet link after an update, and Settings → About) and, as on the
+ * computer, the update control (approval "inbox-tailnet-owner").
  *
  * The whole window (InboxApp) over a REAL Inbox server in a temp data dir
  * (tests/helpers/inbox-dom-server.ts `whats-new` mode: this Inbox is 0.28.19,
  * the release API a fake on loopback). The page's fetch goes to that server,
- * with what stands for the tailnet: the settings answer names `via: 'tailnet'`
- * and `guest`, and for a guest any /api/inbox/update* request answers 403
- * local_only. Those requests are counted: the window must make none that acts.
+ * with what stands for the tailnet: the settings answer names `via: 'tailnet'`.
+ * The /api/inbox/update* requests are counted: the window must make none that acts.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -36,16 +33,17 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
-let guest = false;
 /** False: the list says no update, so the sidebar shows the quiet What's new link in the Update button's place, as on the computer. */
 let offered = true;
 let updateCalls: string[] = [];
 /** What the window asked the update routes to DO (it also reads GET /api/inbox/update when Settings opens). */
 const updateActions = () => updateCalls.filter((call) => !call.startsWith('GET '));
 
+/** The page's own request, as the browser sends it: a write carries the window's Origin (the Inbox's window-only writes need it). */
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
-    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}` } }, (res) => {
+    const origin = method === 'GET' ? {} : { Origin: `http://127.0.0.1:${port}` };
+    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}`, ...origin } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => done({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
@@ -97,11 +95,10 @@ beforeEach(() => {
     const route = path.split('?')[0]!;
     if (route === '/api/inbox/update' || route.startsWith('/api/inbox/update/')) {
       updateCalls.push(`${init?.method ?? 'GET'} ${path}`);
-      if (guest) return new Response(JSON.stringify({ error: 'This answers only on this computer, not over the tailnet.', code: 'local_only' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
     }
     const answer = await loopback(path, init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
     let text = answer.text;
-    if (route === '/api/inbox/settings' && answer.status === 200) text = JSON.stringify({ ...JSON.parse(text), via: 'tailnet', guest });
+    if (route === '/api/inbox/settings' && answer.status === 200) text = JSON.stringify({ ...JSON.parse(text), via: 'tailnet' });
     if (route === '/api/inbox/threads' && !offered && answer.status === 200) text = JSON.stringify({ ...JSON.parse(text), update: null });
     return new Response(text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
@@ -133,14 +130,6 @@ async function until(check: () => boolean, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-async function settle(ms = 40) {
-  for (let i = 0; i < 6; i++) {
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, ms));
-    });
-  }
-}
-
 function renderApp() {
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -151,20 +140,20 @@ function renderApp() {
   return host;
 }
 
-// The window's controls by name, as their names (a failed check prints words, never a DOM tree). A list row is a
-// button too, and its grey line is a message's own words (the fixture's "Update: the admin index builds now."):
-// rows are not controls here.
-const buttonsNamed = (el: HTMLElement, pattern: RegExp) =>
-  [...el.querySelectorAll('button:not([data-thread-id])')]
-    .filter((b) => pattern.test(b.textContent ?? '') || pattern.test(b.getAttribute('aria-label') ?? ''))
-    .map((b) => b.getAttribute('aria-label') ?? b.textContent ?? '');
-
 test.skipIf(!hasDom)("the owner over the tailnet: the sidebar link and Settings → About open What's new", async () => {
-  guest = false;
   offered = false;
   const el = renderApp();
   await until(() => !!el.querySelector('[data-whats-new-link="0.28.19"]'), "the sidebar's What's new link");
   expect(el.querySelector('.ib-upd')).toBeNull();
+
+  // The sidebar's link opens the notes; looked at, it goes.
+  act(() => (el.querySelector('[data-whats-new-link="0.28.19"]') as HTMLButtonElement).click());
+  // Looked at means shown: the page marks the release once its notes are on it, never while they load.
+  await until(() => el.querySelector('[data-whats-new-page="0.28.19"]')?.textContent?.includes('What 0.28.19 brings to the Inbox.') ?? false, 'the notes from the sidebar link');
+  act(() => (el.querySelector('[data-whats-new-back]') as HTMLButtonElement).click());
+  await until(() => !el.querySelector('[data-whats-new-page]'), 'the window again');
+  // Gone once the Inbox has the mark (this page's cookies do not stick under happy-dom: the Inbox's answer clears it).
+  await until(() => !el.querySelector('[data-whats-new-link]'), 'the link to go once the notes were looked at');
 
   // Settings → About: the computer's block, with the link to the release this Inbox runs.
   act(() => {
@@ -183,15 +172,10 @@ test.skipIf(!hasDom)("the owner over the tailnet: the sidebar link and Settings 
   act(() => (el.querySelector('[data-whats-new-back]') as HTMLButtonElement).click());
   await until(() => !el.querySelector('[data-whats-new-page]'), 'the window again');
 
-  // The sidebar's link opens them too.
-  act(() => (el.querySelector('[data-whats-new-link="0.28.19"]') as HTMLButtonElement).click());
-  await until(() => !!el.querySelector('[data-whats-new-page="0.28.19"]'), 'the notes from the sidebar link');
-
   expect(updateActions()).toEqual([]);
 });
 
 test.skipIf(!hasDom)("the owner over the tailnet with a release to install: the update control is offered in the sidebar, in About and on that release's What's new page", async () => {
-  guest = false;
   const el = renderApp();
   await until(() => !!el.querySelector('.ib-upd'), "the sidebar's Update button");
   expect(JSON.parse((await loopback('/api/inbox/threads')).text).update).toMatchObject({ state: 'available', version: '0.28.25' });
@@ -210,28 +194,5 @@ test.skipIf(!hasDom)("the owner over the tailnet with a release to install: the 
   await until(() => !!el.querySelector('[data-whats-new-page="0.28.25"]') && !!el.querySelector('.ib-wn-hero'), 'the offered release notes');
   await until(() => !!el.querySelector('[data-whats-new-update]'), "the page's Update button");
 
-  expect(updateActions()).toEqual([]);
-});
-
-test.skipIf(!hasDom)("another allowed login over the tailnet: What's new in the sidebar and Settings → About, and no update control in the sidebar or there", async () => {
-  guest = true;
-  const el = renderApp();
-  await until(() => !!el.querySelector('.ib-listcol, [data-section-id], .pn-inbox'), 'the window');
-  // The sidebar's quiet link after an update, as on every page.
-  await until(() => !!el.querySelector('[data-whats-new-link="0.28.19"]'), "the sidebar's What's new link");
-  // The fixture really offers an update (a page on this computer would show the Update button), and this page shows none of it.
-  expect(JSON.parse((await loopback('/api/inbox/threads')).text).update).toMatchObject({ state: 'available', version: '0.28.25' });
-  expect(el.querySelector('.ib-upd')).toBeNull();
-  expect(buttonsNamed(el, /Update/)).toEqual([]);
-  act(() => {
-    window.location.hash = '#settings/about';
-  });
-  await until(() => !!el.querySelector('[data-settings-about]'), 'Settings → About');
-  await settle();
-  expect(el.querySelector('[data-settings-about]')?.getAttribute('data-settings-about')).toBe('tailnet');
-  expect(el.querySelector('[data-about-whats-new]')).not.toBeNull();
-  expect(el.querySelector('[data-settings-about] [role="switch"]')).toBeNull();
-  expect(buttonsNamed(el, /Check now|Update/)).toEqual([]);
-  expect(el.querySelector('[data-about-update], [data-general-update], [data-general-check]')).toBeNull();
   expect(updateActions()).toEqual([]);
 });

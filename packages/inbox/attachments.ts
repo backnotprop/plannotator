@@ -4,11 +4,13 @@
  * and the feedback text a Send carries after the picks.
  */
 
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
 import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/question-block';
 import { inboxUrl, machineOf } from './inboxUrl';
-import { shouldStripFrontmatter } from '@plannotator/core/annotatable';
+import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
+import { isExcalidrawDrawable } from '@plannotator/core/excalidraw-file';
+import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
 import { cutText, sliceText } from '@plannotator/core/inbox-questions';
 import {
@@ -20,17 +22,20 @@ import {
   type InboxAttachmentKind,
   type InboxAttachmentState,
 } from '@plannotator/core/inbox-types';
+import type { FitAxis } from '@plannotator/ui/components/imageZoom';
 import { AnnotationType, type Annotation, type Block, type CodeAnnotation, type ImageAttachment } from '@plannotator/ui/types';
-import { diagramDocumentBlocks, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
-import { whenTime } from './format';
+import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
+import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
-  const kind = readInboxAttachmentKind(kindValue);
+  // A caller may hand in the view kind it already read (AttachmentPane does).
+  const kind = kindValue === 'excalidraw' ? kindValue : inboxViewKind(kindValue, name);
+  if (kind === 'excalidraw') return excalidrawDocumentBlocks(text, name);
   if (kind === 'html' || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'file') return [];
-  if (kind === 'mermaid' || kind === 'graphviz') return diagramDocumentBlocks(text, kind);
+  if (isDiagramRenderKind(kind)) return diagramDocumentBlocks(text, kind);
   if (kind === 'code') return codeDocumentBlocks(text, name);
   return parseMarkdownToBlocks(text, shouldStripFrontmatter(name) ? undefined : { frontmatter: false });
 }
@@ -44,9 +49,22 @@ export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: 
  */
 const CODE_VIEW_TEXT_EXTENSIONS = new Set(['log', 'yaml', 'yml', 'json', 'jsonc', 'json5', 'toml', 'ini', 'cfg', 'conf', 'properties', 'csv', 'tsv', 'xml']);
 
-/** The kind the window draws a file as: its stored kind, except data and log files, drawn as code. */
-export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string): InboxAttachmentKind {
+/**
+ * How the window draws a file. `excalidraw` is the window's alone, never stored or sent: a `.excalidraw` file (an
+ * agent's, or the one a thread's canvas attaches to a reply) is drawn as its drawing, view-only, in the diagram
+ * viewer. Decided on screen, so files already sent show this way too.
+ */
+export type InboxViewKind = InboxAttachmentKind | 'excalidraw';
+
+/**
+ * The kind the window draws a file as: its stored kind, except data and log files, drawn as code, and drawings.
+ * Given the file's `text`, a `.excalidraw` file that does not parse, or has nothing to draw, takes the view it took
+ * before drawings (the code view, its lines and line comments).
+ */
+export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string, text?: string): InboxViewKind {
   const kind = readInboxAttachmentKind(kindValue);
+  if ((kind === 'text' || kind === 'code') && /\.excalidraw$/i.test(name.trim()) && (text === undefined || isExcalidrawDrawable(text))) return 'excalidraw';
+  if ((kind === 'text' || kind === 'code') && diagramRenderKindForPath(name) === 'plannotator-diagram') return 'plannotator-diagram';
   if (kind !== 'text') return kind;
   const lower = name.toLowerCase();
   if (lower.endsWith('.env.example')) return 'code';
@@ -115,6 +133,34 @@ export function codeDocumentBlocks(text: string, name: string): Block[] {
   ];
 }
 
+/**
+ * A `.excalidraw` file as ONE drawing block (the diagram viewer draws it through the drawing the window registers,
+ * `excalidrawDrawing.ts`), or, when its text is not a drawing within the caps (`isExcalidrawDrawable`), its text as
+ * one code block, with no error shown. Its first line is document line 1, as a whole-file diagram's is.
+ */
+export function excalidrawDocumentBlocks(text: string, name: string): Block[] {
+  // Its text is JSON: highlighted as JSON, never taken for a drawing block (no diagramSourceLineOffset).
+  if (!isExcalidrawDrawable(text)) return codeDocumentBlocks(text, `${name}.json`);
+  return [
+    {
+      id: 'block-0',
+      type: 'code',
+      content: text,
+      language: 'excalidraw',
+      order: 1,
+      startLine: 1,
+      sourceLineCount: text === '' ? 0 : text.replace(/\n$/, '').split('\n').length,
+      diagramSourceLineOffset: 0,
+    },
+  ];
+}
+
+export function fileCommentCounts(records: readonly InboxAnnotationRecord[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const record of records) counts.set(record.path, (counts.get(record.path) ?? 0) + 1);
+  return counts;
+}
+
 export function annotationOf(record: InboxAnnotationRecord): Annotation {
   return record.annotation as unknown as Annotation;
 }
@@ -138,6 +184,16 @@ export function shortLabel(text: string): string {
 /** The quoted text a row shows: the selection, or the element or part it names. */
 export function annotationQuote(annotation: Annotation): string {
   return annotation.originalText ?? '';
+}
+
+/**
+ * The words of a comment on an element of a live html block: the element's text, or its label when it has no
+ * text (a chart's bar). The page's bridge writes such a label as `[element: Pro, W3]`; here it reads "Pro, W3".
+ */
+export function htmlBlockQuote(annotation: Pick<Annotation, 'originalText'>): string {
+  const words = annotation.originalText ?? '';
+  const label = /^\[element: ([^\]]*)\]$/.exec(words.trim());
+  return label ? label[1]!.trim() || words : words;
 }
 
 /** A file's path as the agent knows it: an image in a message's text by its src as written; an attached file relative to its project when inside it, else the absolute path it attached. */
@@ -170,6 +226,17 @@ export function attachmentPageUrl(attachment: Pick<InboxAttachmentState, 'id'>, 
 
 /** Wider than this width-to-height ratio, an image is a panorama: the gallery crops it from the left, the viewer scrolls it sideways. */
 export const WIDE_IMAGE_RATIO = 4;
+
+/**
+ * How Fit fits an image of this size, in the viewer and in the swipe's neighbour picture alike (one rule, so a
+ * picture never slides in at one Fit and snaps to another): a panorama keeps a readable height (read from the left),
+ * except on a phone, where it fits whole (its height there would crop most of it off the right; a pinch reads it
+ * closer); a tall screenshot (taller than twice its width) fits its width (read from the top); anything else fits whole.
+ */
+export function imageFitAxis(natural: { width: number; height: number }, phone: boolean): FitAxis {
+  if (natural.width > natural.height * WIDE_IMAGE_RATIO) return phone ? 'contain' : 'height';
+  return natural.height > natural.width * 2 ? 'width' : 'contain';
+}
 
 /**
  * Whether an image fits in a `box`-pixel square at its own size, by the size
@@ -221,6 +288,24 @@ export function codeHash(text: string): string {
 export function codeRangeMatches(range: InboxCodeRange, lines: string): boolean {
   if (range.hash !== undefined) return lines.length === range.length && codeHash(lines) === range.hash;
   return lines === range.code;
+}
+
+/**
+ * Where a kept line comment's lines are in the file now: where they were when they still read the same, else the
+ * nearest place they do (the file was edited above them), else null (they changed: the words wait, on nothing).
+ */
+export function relocateCodeRange(range: InboxCodeRange, text: string): { lineStart: number; lineEnd: number } | null {
+  const lines = text.split('\n');
+  const count = range.lineEnd - range.lineStart + 1;
+  const matchesAt = (start: number) => start >= 1 && start + count - 1 <= lines.length && codeRangeMatches(range, lines.slice(start - 1, start - 1 + count).join('\n'));
+  // Every start, nearest first: a file cut far shorter still finds lines that moved a long way up.
+  const reach = Math.max(range.lineStart, lines.length);
+  for (let distance = 0; distance <= reach; distance++) {
+    for (const start of distance === 0 ? [range.lineStart] : [range.lineStart - distance, range.lineStart + distance]) {
+      if (matchesAt(start)) return { lineStart: start, lineEnd: start + count - 1 };
+    }
+  }
+  return null;
 }
 
 type CodeCommentAnnotation = Annotation & { inboxCode?: InboxCodeRange };
@@ -375,7 +460,13 @@ export function isGuideGlobalComment(record: InboxAnnotationRecord): boolean {
 export function recordTag(record: InboxAnnotationRecord): string | null {
   if (isGuideGlobalComment(record)) return 'global';
   if (record.guide) return lineRangeLabel(record.guide.line_start, record.guide.line_end);
-  // A comment on a message's words has no tag; one on a diagram part in the message names the part.
+  // A comment on a message's words has no tag; one on a diagram part in the message names the part, and one on an
+  // element of a live html block names the element ("HTML · rect").
+  if (record.message && annotationOf(record).htmlBlockAnchor != null) {
+    const tag = annotationTag(annotationOf(record));
+    // No-break spaces: the tag stays on one line in a narrow list (a phone), and the name beside it is cut instead.
+    return tag ? `HTML\u00a0·\u00a0${tag}` : 'HTML';
+  }
   if (record.message && annotationOf(record).diagramAnchor == null) return null;
   return annotationTag(annotationOf(record));
 }
@@ -383,6 +474,7 @@ export function recordTag(record: InboxAnnotationRecord): string | null {
 /** The quoted text a row shows: a guided-review comment's first commented line, else the annotation's quote. */
 export function recordQuote(record: InboxAnnotationRecord): string {
   const comment = guideCommentOf(record);
+  if (!comment && record.message && annotationOf(record).htmlBlockAnchor != null) return htmlBlockQuote(annotationOf(record));
   if (!comment) return annotationQuote(annotationOf(record));
   const lines = (comment.selectedText ?? comment.anchorText ?? comment.originalCode ?? '').split('\n');
   const first = lines.find((line) => line.trim() !== '')?.trim() ?? '';
@@ -503,7 +595,7 @@ export function guideFeedback(records: readonly InboxAnnotationRecord[]): string
     .join('\n\n');
 }
 
-const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
+export const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
 
 /**
  * The line under the heading. Without global comments it is as it always was;
@@ -528,7 +620,7 @@ function guideFeedbackIntro(title: string, comments: readonly CodeAnnotation[]):
  * two pictures never share one heading.
  */
 export function exportFileLabel(
-  attachment: Pick<InboxAttachmentState, 'path' | 'name' | 'ref' | 'sent_at'> & { message_id?: string },
+  attachment: Pick<InboxAttachmentState, 'path' | 'name' | 'ref' | 'sent_at'> & { message_id?: string; kind?: InboxAttachmentState['kind'] },
   projectRoot: string,
   others: readonly Pick<InboxAttachmentState, 'ref' | 'sent_at' | 'message_id'>[] = [],
   /** The image is in the person's own message: "(image in my … message)", never "your". */
@@ -537,22 +629,31 @@ export function exportFileLabel(
   const label = attachmentLabel(attachment, projectRoot);
   if (attachment.ref === undefined) return label;
   const whose = mine ? 'my' : 'your';
-  const minute = whenTime(attachment.sent_at);
-  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && whenTime(o.sent_at) === minute);
-  if (sameRef.length === 0) return `${label} (image in ${whose} ${minute ? `${minute} ` : ''}message)`;
+  // A sound or video the text plays: "(video in your … message)", "(sound in …)"; a picture keeps "image".
+  const noun = inlineNoun(attachment.kind);
+  // The agent reads these words ("in your 8:47 PM message"): its fixed en-US form, as the seconds below.
+  const minute = agentWhenTime(attachment.sent_at);
+  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && agentWhenTime(o.sent_at) === minute);
+  if (sameRef.length === 0) return `${label} (${noun} in ${whose} ${minute ? `${minute} ` : ''}message)`;
   const secondsOf = (iso: string) => {
     const date = new Date(iso);
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   };
   const second = secondsOf(attachment.sent_at);
   const tied = sameRef.filter((o) => secondsOf(o.sent_at) === second);
-  if (tied.length === 0) return `${label} (image in ${whose} ${second} message)`;
+  if (tied.length === 0) return `${label} (${noun} in ${whose} ${second} message)`;
   const order = [...tied, { sent_at: attachment.sent_at, message_id: attachment.message_id ?? '' }]
     .map((o) => `${o.sent_at}\0${o.message_id ?? ''}`)
     .filter((key, index, all) => all.indexOf(key) === index)
     .sort();
   const place = order.indexOf(`${attachment.sent_at}\0${attachment.message_id ?? ''}`) + 1;
-  return `${label} (image in ${whose} ${second} message ${place})`;
+  return `${label} (${noun} in ${whose} ${second} message ${place})`;
+}
+
+/** What a file a message's text shows is called in the export: a picture "image", a film "video", a recording "sound". */
+function inlineNoun(kind: InboxAttachmentState['kind'] | undefined): 'image' | 'video' | 'sound' {
+  const read = kind === undefined ? 'image' : readInboxAttachmentKind(kind);
+  return read === 'video' ? 'video' : read === 'audio' ? 'sound' : 'image';
 }
 
 /** A comment on the text of an agent's message (approval "inbox-message-comments"), or false for any other annotation. */
@@ -567,7 +668,7 @@ export function isFileComment(record: InboxAnnotationRecord): boolean {
 
 /** The heading of comments on running apps (a question's prototypes), and what each section is ("this site"). */
 export const LIVE_SITE_FEEDBACK_HEADING = {
-  title: 'Feedback on your running app',
+  title: INBOX_LIVE_SITE_FEEDBACK_TITLE,
   intro:
     "The following feedback is on the running app your question's options named as prototypes, made on the live pages through Plannotator's local proxy, one section per prototype. Each comment names the page it was made on and the element it is on.",
   subject: 'site',
@@ -609,7 +710,17 @@ export const MESSAGE_FEEDBACK_HEADING = {
   intro: 'The following feedback is on the text of your messages in this thread, one section per message. Each quote is the words I selected (as shown on screen) in your message.',
   /** Added to the intro only when a comment is on a diagram part. */
   diagrams: 'A quote with a "Diagram" line under it is a part of a diagram in the message; its lines count from the top of the message.',
+  /** Added to the intro only when a comment is on an element of a live html block. */
+  htmlBlocks: 'A quote with an "HTML block" line under it is an element of an HTML block in the message; its lines count from the top of the message.',
 };
+
+/** Where a comment on an element of a live html block sits: "HTML block 2 in the message, lines 14–31". A malformed anchor prints none. */
+export function messageHtmlBlockLocation(annotation: Annotation): string | null {
+  const anchor = annotation.htmlBlockAnchor === undefined ? null : parseHtmlBlockAnchor(annotation.htmlBlockAnchor);
+  if (anchor === null) return null;
+  const lines = htmlBlockAnchorLines(anchor);
+  return `HTML block ${anchor.index} in the message${lines ? `, ${lines}` : ''}`;
+}
 
 /** A Delete on a message's words, as plan review's export words one ("Remove this", "I don't want this in the plan."). */
 export const MESSAGE_DELETION = {
@@ -687,9 +798,12 @@ function messageDiagramLocation(annotation: Annotation): string | null {
   return cutText(diagramAnchorLocationLine(anchor).replace(/\s+/g, ' ').trim().replace(/`+/g, "'"), 600);
 }
 
-/** A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own time zone. */
-export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>, time: (iso: string) => string = whenTime): string {
-  const at = record.message ? time(record.message.at) : '';
+/**
+ * A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own
+ * time zone and always the agent's fixed en-US form (the agent reads it), whatever the person's locale.
+ */
+export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>): string {
+  const at = record.message ? agentWhenTime(record.message.at) : '';
   return `Feedback on your message${at ? ` from ${at}` : ''} (${record.message_id})`;
 }
 
@@ -701,10 +815,14 @@ export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'messag
  * several lines go in a fenced block no line of theirs can close
  * (`codeFenceFor`, as the guided-review export quotes code), so nothing in
  * them reads as a heading or leaves a fence open. A comment on a diagram part
- * has the part's label for its words, and its location line under them.
+ * has the part's label for its words, and its location line under them. A
+ * comment on an element of a live html block has the element's label for its
+ * words, then its block's location line and the element as Plannotator's
+ * export describes one on an attached page (`elementContextExportBlock`: the
+ * fenced outline, the selector and the identity lines), then the comment.
  */
 function messageCommentEntry(annotation: Annotation, number: number, options: { entry?: string; question?: string | null } = {}): string {
-  const words = annotation.originalText ?? '';
+  const words = annotation.htmlBlockAnchor != null ? htmlBlockQuote(annotation) : (annotation.originalText ?? '');
   // A Delete on the words (approval "inbox-toolbar-delete"): plan review's "Remove this", and its "I don't want this" line.
   const deletion = annotation.type === AnnotationType.DELETION;
   const label = annotation.isQuickLabel && annotation.text ? `[${annotation.text}] ` : '';
@@ -716,6 +834,8 @@ function messageCommentEntry(annotation: Annotation, number: number, options: { 
   }
   const location = messageDiagramLocation(annotation);
   if (location !== null) out += `${location}\n\n`;
+  const htmlBlock = messageHtmlBlockLocation(annotation);
+  if (htmlBlock !== null) out += `${htmlBlock}\n${elementContextExportBlock(annotation, { includeRoute: false })}${additionalTargetsExportBlock(annotation)}\n`;
   // A comment on a question's words: which question, and which choice (approval "inbox-annotate-own-and-questions").
   if (options.question) out += `${options.question}\n`;
   // A label's words are its heading; its tip is quoted under it, as the main export writes it (#2626).
@@ -740,7 +860,6 @@ function compareInMessage(a: Annotation, b: Annotation): number {
  */
 export function messageFeedback(
   records: readonly InboxAnnotationRecord[],
-  time: (iso: string) => string = whenTime,
   options: {
     /** The person's own messages: their notes go in a section of their own (approval "inbox-annotate-own-and-questions"). */
     personMessageIds?: ReadonlySet<string>;
@@ -763,11 +882,12 @@ export function messageFeedback(
   const sections: string[] = [];
   if (theirs.length > 0) {
     const onDiagrams = theirs.some(([, entry]) => entry.annotations.some((annotation) => messageDiagramLocation(annotation) !== null));
-    let out = `# ${MESSAGE_FEEDBACK_HEADING.title}\n\n${MESSAGE_FEEDBACK_HEADING.intro}${onDiagrams ? ` ${MESSAGE_FEEDBACK_HEADING.diagrams}` : ''}\n\n`;
+    const onHtmlBlocks = theirs.some(([, entry]) => entry.annotations.some((annotation) => messageHtmlBlockLocation(annotation) !== null));
+    let out = `# ${MESSAGE_FEEDBACK_HEADING.title}\n\n${MESSAGE_FEEDBACK_HEADING.intro}${onDiagrams ? ` ${MESSAGE_FEEDBACK_HEADING.diagrams}` : ''}${onHtmlBlocks ? ` ${MESSAGE_FEEDBACK_HEADING.htmlBlocks}` : ''}\n\n`;
     for (const [id, entry] of theirs) {
       const list = [...entry.annotations].sort(compareInMessage);
       const body = options.bodies?.get(id);
-      out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } }, time)}\n\n`;
+      out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } })}\n\n`;
       out += `I've reviewed this message and have ${list.length} piece${list.length === 1 ? '' : 's'} of feedback:\n\n`;
       list.forEach((annotation, index) => {
         out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : questionCommentLine(annotation, body) });
@@ -778,7 +898,7 @@ export function messageFeedback(
   if (own.length > 0) {
     let out = `# ${OWN_MESSAGE_FEEDBACK.title}\n\n${OWN_MESSAGE_FEEDBACK.intro}\n\n`;
     for (const [id, entry] of own) {
-      const at = time(entry.at);
+      const at = agentWhenTime(entry.at);
       out += `## ${OWN_MESSAGE_FEEDBACK.label(at, id)}\n\n`;
       [...entry.annotations].sort(compareInMessage).forEach((annotation, index) => {
         out += messageCommentEntry(annotation, index + 1, { entry: OWN_MESSAGE_FEEDBACK.entry });
@@ -814,6 +934,19 @@ export const ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING = {
 };
 
 /**
+ * The heading's intro for the files a message's text shows, by what they are: pictures only keep
+ * ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING as it was; with a video or a sound, only the kinds there are ("the images and
+ * videos your messages showed", "the videos and sounds your messages showed or played").
+ */
+function inlineFeedbackHeading(nouns: ReadonlySet<'image' | 'video' | 'sound'>): typeof ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING {
+  if (!nouns.has('video') && !nouns.has('sound')) return ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING;
+  const names = (['image', 'video', 'sound'] as const).filter((noun) => nouns.has(noun)).map((noun) => `${noun}s`);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  const verb = nouns.has('image') || nouns.has('video') ? (nouns.has('sound') ? 'showed or played' : 'showed') : 'played';
+  return { title: ATTACHMENT_FEEDBACK_HEADING.title, intro: `The following feedback is on the files you attached and the ${list} your messages ${verb}, one section per file and version.` };
+}
+
+/**
  * The feedback text a Send carries after the picks: the comments on the text
  * of agents' messages (`messageFeedback`), then Plannotator's export of the
  * files' annotations (the same entry renderer `exportAnnotations` uses), one
@@ -844,8 +977,8 @@ export function attachmentFeedback(
   } = {},
 ): string {
   if (records.length === 0) return '';
-  const messages = messageFeedback(records, whenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
-  let inlineImages = false;
+  const messages = messageFeedback(records, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
+  const inlineNouns = new Set<'image' | 'video' | 'sound'>();
   const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
   for (const record of records) {
     // Comments on a guided review's diff go in their own section, after the files'; a message's text has its own, before them.
@@ -862,7 +995,7 @@ export function attachmentFeedback(
       group.annotations.push(withPictureFiles(annotation as Annotation));
       continue;
     }
-    if (attachment.ref !== undefined) inlineImages = true;
+    if (attachment.ref !== undefined) inlineNouns.add(inlineNoun(attachment.kind));
     const mine = attachment.ref !== undefined && options.personMessageIds?.has(attachment.message_id) === true;
     const sentLabel = attachment.captured === 'on_open' ? SENT_VERSION_SUFFIX.firstSaw : mine ? SENT_VERSION_SUFFIX.mine : SENT_VERSION_SUFFIX.yours;
     const fileLabel = `${exportFileLabel(attachment, projectRoot, attachments, mine)}${sent ? sentLabel : ''}`;
@@ -912,6 +1045,6 @@ export function attachmentFeedback(
     }
   }
   const entries = new Map([...groups].map(([label, group]) => [label, { annotations: group.annotations, globalAttachments: [], blocks: group.blocks }]));
-  const files = records.some(isFileComment) ? exportLinkedDocAnnotations(entries, inlineImages ? ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING : ATTACHMENT_FEEDBACK_HEADING).trim() : '';
+  const files = records.some(isFileComment) ? exportLinkedDocAnnotations(entries, inlineNouns.size > 0 ? inlineFeedbackHeading(inlineNouns) : ATTACHMENT_FEEDBACK_HEADING).trim() : '';
   return [messages, files, liveSiteFeedback(records, options.prototypeNames), guideFeedback(records)].filter(Boolean).join('\n\n');
 }

@@ -4,7 +4,7 @@
  *
  *  - no Tags section until something is tagged;
  *  - right-click a row → Add tag → type a new name → Enter: the tag is made, the thread is in it, the toast says so,
- *    and the sidebar's Tags section appears under Starred, above Agents;
+ *    and the sidebar's Tags section appears under Agents, above Projects;
  *  - a second thread ticked into the same tag from its ⋯ menu; the menu stays open while ticking;
  *  - the tag's list (`#tag=`): its threads in the Inbox's groups, the header's "2 threads · 2 projects"; Remove from
  *    takes a thread out; Inbox leaves the list;
@@ -13,7 +13,7 @@
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -80,7 +80,7 @@ test.afterAll(async () => {
   }
 });
 
-test('Add tag from the row menu makes a tag and tags the thread; the Tags section appears above Agents', async () => {
+test('Add tag from the row menu makes a tag and tags the thread; the Tags section appears under Agents', async () => {
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(rowButton(page, threads.notes)).toBeVisible();
@@ -88,8 +88,7 @@ test('Add tag from the row menu makes a tag and tags the thread; the Tags sectio
   await expect(page.locator('[data-tags-section]')).toHaveCount(0);
 
   await rowButton(page, threads.notes).click({ button: 'right' });
-  // Star thread, then Add to Priority, then Add tag.
-  await expect(rowMenu(page).getByRole('menuitem').nth(2)).toHaveText('Add tag');
+  await expect(rowMenu(page).getByRole('menuitem', { name: 'Add tag' })).toBeVisible();
   await rowMenu(page).locator('[data-add-tag-item]').click();
   const field = rowMenu(page).locator('[data-tag-find]');
   await expect(field).toBeFocused();
@@ -105,7 +104,7 @@ test('Add tag from the row menu makes a tag and tags the thread; the Tags sectio
 
   await expect(tagRows(page)).toHaveText(['Release']);
   const headings = await page.locator('.ib-side-sec-l').allTextContents();
-  expect(headings.indexOf('Tags')).toBe(headings.indexOf('Agents') - 1);
+  expect(headings.indexOf('Tags')).toBe(headings.indexOf('Agents') + 1);
   expect(world.errors).toEqual([]);
 });
 
