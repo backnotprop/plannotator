@@ -21,7 +21,7 @@ import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { presenceClass, stepsAsOf, stepsButtonList, stepsButtonMark, stepsCount, stepsName, stepsWaitingNameTail, type StepsAnsweredSince } from './model';
 import { StepGlyph, StepsPie } from './StepsMarks';
-import { StepsLists } from './StepsList';
+import { StepsLists, type StepsFolds } from './StepsList';
 
 export interface StepsButtonProps {
   /** The lists with steps, newest first (model.ts `shownStepLists`). Empty: no button. */
@@ -43,6 +43,8 @@ export interface StepsButtonProps {
 
 export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
+  // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
+  const [folds, setFolds] = useState<StepsFolds>({});
   const trigger = useRef<HTMLButtonElement>(null);
   /** A jump to the question takes focus there, not back to the button. */
   const jumped = useRef(false);
@@ -106,6 +108,8 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
               <StepsLists
                 lists={lists}
                 onWaiting={waitingFor}
+                folds={folds}
+                onFold={(listId, next) => setFolds((was) => ({ ...was, [listId]: next }))}
                 headExtra={
                   <>
                     {boardCard && (

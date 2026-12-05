@@ -385,6 +385,8 @@ With the Claude Code mod off, or a Claude Code older than 2.1.287, the plugin ad
 
 Coming soon.
 
+If you already use the OpenCode plugin in Kilo and `submit_plan` opens a blank page, see [Blank plan review in Kilo Code](/docs/guides/troubleshooting/#blank-plan-review-in-kilo-code).
+
 ## Codex
 
 Codex plan review is supported through the experimental `Stop` hook.
