@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeGuideData, GuideSection } from '@plannotator/core/guide';
 import type { DiffFile } from './types';
-import { useGuideHost, type GuideFileScrollTarget, type GuideRevealLines } from './host';
+import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget, type GuideRevealLines } from './host';
 import { parseGuideLink } from '@plannotator/core/guide-links';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
 import { GuideSectionCard } from './GuideSectionCard';
@@ -170,16 +170,30 @@ export const GuideView: React.FC<GuideViewProps> = ({
     [resolved],
   );
   const viewRef = useRef<HTMLDivElement>(null);
+  // Every jump to a chapter (a `chapter:` link, a step, the host's chapters menu) unfolds it, files or none; a
+  // chapter folded by hand or by its Reviewed tick stays folded until the reader jumps to it.
+  const chapterJumpTokenRef = useRef(0);
+  const [chapterJump, setChapterJump] = useState<GuideChapterRevealTarget | null>(null);
+  const openChapter = useCallback((index: number) => {
+    chapterJumpTokenRef.current += 1;
+    setChapterJump({ index, token: chapterJumpTokenRef.current });
+  }, []);
+  useEffect(() => {
+    if (host.revealChapter) openChapter(host.revealChapter.index);
+    // Token identifies the jump; a re-render must not replay it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host.revealChapter?.token]);
   const jumpToChapter = useCallback(
     (index: number) => {
-      const first = resolved.sectionFiles[index]?.[0];
+      openChapter(index);
+      const first = (index < guide.sections.length ? resolved.sectionFiles[index] : resolved.unplacedFiles)?.[0];
       if (first) {
         handleRequestReveal(first.path);
         return;
       }
       viewRef.current?.querySelector(`[data-guide-section="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     },
-    [resolved, handleRequestReveal],
+    [openChapter, guide.sections.length, resolved, handleRequestReveal],
   );
   const renderLink = useCallback<GuideLinkRenderer>(
     (href, label, key) => {
@@ -238,13 +252,9 @@ export const GuideView: React.FC<GuideViewProps> = ({
       const next = Math.min(Math.max(current + step, 0), chapterCount - 1);
       const first = (next < guide.sections.length ? resolved.sectionFiles[next] : resolved.unplacedFiles)?.[0];
       lastStepRef.current = { index: next, file: first?.path ?? effectiveFocusedFile };
-      if (first) {
-        handleRequestReveal(first.path);
-        return;
-      }
-      viewRef.current?.querySelector(`[data-guide-section="${next}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      jumpToChapter(next);
     },
-    [chapterCount, effectiveFocusedFile, resolved, guide.sections.length, handleRequestReveal],
+    [chapterCount, effectiveFocusedFile, resolved, guide.sections.length, jumpToChapter],
   );
   useEffect(() => {
     if (!chapterStepRef) return;
@@ -357,6 +367,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             onToggleReviewed={() => onToggleReviewed(index)}
             focusedFile={effectiveFocusedFile}
             revealTarget={revealTarget}
+            chapterJump={chapterJump}
             onActivate={onFocusFile}
             onRequestReveal={handleRequestReveal}
             renderLink={renderLink}
@@ -375,6 +386,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             numbered={false}
             focusedFile={effectiveFocusedFile}
             revealTarget={revealTarget}
+            chapterJump={chapterJump}
             onActivate={onFocusFile}
             onRequestReveal={handleRequestReveal}
             fitFileHeights={fit}
