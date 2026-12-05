@@ -24,6 +24,7 @@ import { HtmlSurfaceControls } from '@plannotator/ui/components/HtmlSurfaceContr
 import { HtmlViewer, type HtmlViewerFrame } from '@plannotator/ui/components/html-viewer';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
+import { RefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport';
 import type { Annotation, EditorMode, InputMethod } from '@plannotator/ui/types';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
@@ -374,6 +375,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [scope, setScope] = useState<AnnotationScope>('all');
   const viewerRef = useRef<ViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
+  const docScrollRef = useRef<HTMLDivElement>(null);
+  const setDocScroll = useCallback((el: HTMLDivElement | null) => {
+    docScrollRef.current = el;
+    setScrollViewport(el);
+  }, []);
   const source = useInboxFileSource();
   const pictures = useCommentPictures();
   const suggestion = source.suggestion?.(attachment) ?? null;
@@ -2761,8 +2767,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               inert={linkedTop ? true : undefined}
               data-look="clean"
               data-contents-gutter={railGutter ? '' : undefined}
-              ref={setScrollViewport}
+              ref={setDocScroll}
             >
+              {/* Hover cards for issue, PR and MR links in rendered Markdown (ui RefHoverCard, same as MessageBody). */}
+              {kind === 'markdown' && <RefHoverCards rootRef={docScrollRef} />}
               <ScrollViewportProvider viewport={scrollViewport}>
               <ImageResolverContext.Provider value={resolveImage}>
               <Viewer
