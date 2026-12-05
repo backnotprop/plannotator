@@ -21,7 +21,7 @@ import { ImageDiffPreview } from './ImageDiffPreview';
 import { primeImageSizes, resetImageSizesForTests, type ImageSizes } from './image-diff/imageSizes';
 import { resetImageDiffSettingsForTests, setImageDiffSettings } from './image-diff/imageDiffSettings';
 import { imagePreviewHeight } from './image-diff/previewHeight';
-import { resetImageMetaRowForTests } from './image-diff/metaRow';
+import { imageMetaRowHeight, resetImageMetaRowForTests } from './image-diff/metaRow';
 import { resetReviewImageCache } from '../utils/reviewImage';
 
 const hasDom = typeof document !== 'undefined';
@@ -36,8 +36,10 @@ describe.if(hasDom)('a picture card takes its final room from the first frame (D
   let snapshot = 0;
   const originalFetch = globalThis.fetch;
   const originalObserver = globalThis.IntersectionObserver;
-  const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
-  const offsetDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+  // describe.if still runs this body without a DOM (unit lanes load every file):
+  // nothing DOM-only may run here unguarded.
+  const widthDescriptor = hasDom ? Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth') : undefined;
+  const offsetDescriptor = hasDom ? Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight') : undefined;
 
   /** The info row lays out `height` px tall in the "browser" (happy-dom has no layout). */
   function rowLaysOutAt(height: number) {
@@ -154,5 +156,63 @@ describe.if(hasDom)('a picture card takes its final room from the first frame (D
       return imagePreviewHeight({ sizes, status: 'modified', width: 1000, mode: 'onion', zoom: 'fit', dpr: 1 })!;
     };
     expect(hint(38) - hint(20)).toBe(18);
+  });
+
+  test('with Show differences on, the "% of pixels differ" room is let go once the percentage is known not to come', async () => {
+    answersImages();
+    // The row takes a second line only when it holds the "% of pixels differ" item.
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.className.includes('flex-wrap')) return 0;
+        return (this.textContent ?? '').includes('pixels differ') ? 40 : 20;
+      },
+    });
+    // This browser can compare, but decoding the pair fails when told to: computeDifferences answers null.
+    const saved = {
+      Worker: (globalThis as Record<string, unknown>).Worker,
+      OffscreenCanvas: (globalThis as Record<string, unknown>).OffscreenCanvas,
+      createImageBitmap: (globalThis as Record<string, unknown>).createImageBitmap,
+    };
+    let fail: () => void = () => {};
+    const decoding = new Promise<never>((_, reject) => {
+      fail = () => reject(new Error('cannot decode'));
+    });
+    Object.assign(globalThis, { Worker: class {}, OffscreenCanvas: class {}, createImageBitmap: () => decoding });
+    try {
+      setImageDiffSettings({ mode: 'onion', differences: true });
+      const el = await render({ old: { bytes: 7, width: 640, height: 300 }, new: { bytes: 8, width: 640, height: 300 } }, 'all-files');
+      const row = () => el.querySelector('[data-image-meta]') as HTMLElement;
+      // While the percentage is computed its line is kept.
+      expect(row().style.minHeight).toBe('40px');
+      await act(async () => {
+        fail();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(row().style.minHeight).toBe('20px');
+    } finally {
+      Object.assign(globalThis, saved);
+    }
+  });
+
+  test('the info row\'s height is laid out again when the theme changes the font', async () => {
+    const family = () => getComputedStyle(document.body).fontFamily;
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.className.includes('flex-wrap') ? (getComputedStyle(this).fontFamily.includes('Wide') ? 40 : 20) : 0;
+      },
+    });
+    const row = { mode: 'swipe' as const, before: '640 × 300 · 7 B', after: '700 × 300 · 8 B', delta: '(+1 B)', sizesDiffer: true, differences: false };
+    const savedFamily = document.body.style.fontFamily;
+    try {
+      document.body.style.fontFamily = 'Narrow Sans';
+      expect(family()).toContain('Narrow');
+      expect(imageMetaRowHeight(row, 500)).toBe(20);
+      document.body.style.fontFamily = 'Wide Sans';
+      expect(imageMetaRowHeight(row, 500)).toBe(40);
+    } finally {
+      document.body.style.fontFamily = savedFamily;
+    }
   });
 });

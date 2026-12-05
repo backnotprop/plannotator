@@ -42,9 +42,6 @@ function span(text: string, className = 'whitespace-nowrap'): HTMLSpanElement {
  */
 export function imageMetaRowHeight(row: ImageMetaRow, width: number): number {
   if (width <= 0 || typeof document === 'undefined' || !document.body) return IMAGE_META_LINE_HEIGHT;
-  const key = `${width}|${row.mode}|${row.before}|${row.after}|${row.delta}|${row.sizesDiffer}|${row.differences}`;
-  const hit = cache.get(key);
-  if (hit != null) return hit;
   if (!measurer || !measurer.isConnected) {
     measurer = document.createElement('div');
     measurer.setAttribute('aria-hidden', 'true');
@@ -52,6 +49,11 @@ export function imageMetaRowHeight(row: ImageMetaRow, width: number): number {
     document.body.appendChild(measurer);
   }
   measurer.className = IMAGE_META_ROW_CLASS;
+  // The font is part of the key: a theme that changes `--font-sans` (or the
+  // text size) lays the same words out differently.
+  const key = `${width}|${fontKey(measurer)}|${row.mode}|${row.before}|${row.after}|${row.delta}|${row.sizesDiffer}|${row.differences}`;
+  const hit = cache.get(key);
+  if (hit != null) return hit;
   measurer.style.width = `${width}px`;
   const items: HTMLElement[] = [span(`Before ${row.before}`)];
   if (row.mode === 'onion') {
@@ -74,16 +76,25 @@ export function imageMetaRowHeight(row: ImageMetaRow, width: number): number {
   return height;
 }
 
+/** The computed font of `el` (family, size, weight): what the text is laid out with. */
+function fontKey(el: HTMLElement): string {
+  const style = getComputedStyle(el);
+  return `${style.fontFamily}|${style.fontSize}|${style.fontWeight}`;
+}
+
 /** A side that cannot be shown: its one-line reason. Its placeholder uses the same classes. */
 export const IMAGE_ERROR_ROW_CLASS = 'py-6 text-xs';
 /** `py-6` around a 16 px line, where nothing can lay it out (the theme's `text-xs` line is taller). */
 const IMAGE_ERROR_ROW_FALLBACK = 64;
-let errorRowHeight: number | null = null;
+let errorRowHeight: { font: string; height: number } | null = null;
 
 /** The drawn height of a side's one-line reason (fractional, as the browser lays it out). */
 export function imageErrorRowHeight(): number {
-  if (errorRowHeight != null) return errorRowHeight;
   if (typeof document === 'undefined' || !document.body) return IMAGE_ERROR_ROW_FALLBACK;
+  // `text-xs` is sized from the root, the family inherited through the body:
+  // read both without adding a probe (a clean style read costs nothing).
+  const font = `${fontKey(document.body)}|${getComputedStyle(document.documentElement).fontSize}`;
+  if (errorRowHeight?.font === font) return errorRowHeight.height;
   const probe = document.createElement('p');
   probe.setAttribute('aria-hidden', 'true');
   probe.className = IMAGE_ERROR_ROW_CLASS;
@@ -93,7 +104,7 @@ export function imageErrorRowHeight(): number {
   const height = probe.getBoundingClientRect().height;
   probe.remove();
   if (height <= 0) return IMAGE_ERROR_ROW_FALLBACK;
-  errorRowHeight = height;
+  errorRowHeight = { font, height };
   return height;
 }
 

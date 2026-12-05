@@ -2131,10 +2131,18 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
           }
           syncHeaderMetrics(itemId);
         };
+        // The first measurement comes from the observer (after layout, before
+        // the frame is painted), never from here: this callback runs inside
+        // React's commit, before the card's own layout effects re-render it
+        // (an image card learns its width there and only then reserves its
+        // picture's room). A height read now is a passing one; handed to
+        // Pierre, it shrinks the card for one layout, Pierre keeps the rows
+        // below still by scrolling up by the difference, and when the real
+        // height lands the card (now the anchor) pushes them back down:
+        // a jump of the card's height.
         const observer = new ResizeObserver(report);
         observer.observe(el);
         headerObserversRef.current.set(itemId, observer);
-        report();
       };
       headerMeasureRefs.current.set(itemId, callback);
       return callback;

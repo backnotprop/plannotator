@@ -249,13 +249,22 @@ async function settle(page: Page) {
 test('scrolling up past picture cards moves the rows on screen by exactly the scroll', async ({ browser }) => {
   test.setTimeout(120_000);
   await withReview(browser, async (page) => {
-    // From the very end, so every picture card is first drawn while scrolling up.
-    for (let i = 0; i < 4; i++) {
-      await page.evaluate(() => {
+    // From the very end, so every picture card is first drawn while scrolling up:
+    // until the list rests at its foot and its height holds.
+    let lastHeight = -1;
+    for (let i = 0; i < 20; i++) {
+      const end = await page.evaluate(() => {
         const list = (window as unknown as ListWindow).__list.scroller();
         list.scrollTop = list.scrollHeight;
+        return list.scrollHeight;
       });
-      await page.waitForTimeout(500);
+      await settle(page);
+      const atFoot = await page.evaluate(() => {
+        const list = (window as unknown as ListWindow).__list.scroller();
+        return list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+      });
+      if (atFoot && end === lastHeight) break;
+      lastHeight = end;
     }
     // Over the diff on the list's left side, well clear of the minimap's margin at its right.
     const box = await page.evaluate(() => {
@@ -274,7 +283,11 @@ test('scrolling up past picture cards moves the rows on screen by exactly the sc
       if (before.scrollTop <= 0) break;
       const cardsBefore = await page.locator('[data-image-diff-preview]').count();
       await page.mouse.wheel(0, -300);
-      await page.waitForTimeout(100);
+      // The step has landed once the list moved (a step that does not move it
+      // is caught below as rows that stayed put), then it settles.
+      await page
+        .waitForFunction((top) => (window as unknown as ListWindow).__list.scroller().scrollTop !== top, before.scrollTop, { timeout: 1_000 })
+        .catch(() => {});
       await settle(page);
       const after = await page.evaluate(() => (window as unknown as ListWindow).__list.read());
       if ((await page.locator('[data-image-diff-preview]').count()) !== cardsBefore) cardsPassed += 1;
@@ -283,10 +296,14 @@ test('scrolling up past picture cards moves the rows on screen by exactly the sc
       // is what the list really scrolled (an engine may scale a wheel step, and a
       // picture box that scrolls inside takes a step itself), or the wheel step
       // when the list corrected scrollTop to keep the rows still (invisible and
-      // fine). A card growing above the reader matches neither.
+      // fine). A card growing above the reader matches neither. The real scroll
+      // counts only when it is no more than one step up: a jump the list makes by
+      // itself is a real scroll too, and must still be caught.
       const moved = after.y - before.y;
       const scrolled = before.scrollTop - after.scrollTop;
-      const shift = Math.abs(moved - scrolled) <= Math.abs(moved - Math.min(300, before.scrollTop)) ? moved - scrolled : moved - Math.min(300, before.scrollTop);
+      const step = Math.min(300, before.scrollTop);
+      const oneStepAtMost = scrolled >= 0 && scrolled <= step + 2;
+      const shift = oneStepAtMost && Math.abs(moved - scrolled) <= Math.abs(moved - step) ? moved - scrolled : moved - step;
       if (Math.abs(shift) > 2) shifts.push(`step ${step}: rows moved ${Math.round(shift)} px beyond the scroll`);
     }
     expect(cardsPassed, 'the walk up must pass picture cards to prove anything').toBeGreaterThan(0);

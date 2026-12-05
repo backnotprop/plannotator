@@ -127,6 +127,12 @@ class FakeResizeObserver {
   }
   observe(el: Element) {
     this.targets.add(el);
+    // A real observer reports a newly observed element once, after layout:
+    // after the commit that mounted it and the re-renders its layout effects asked for.
+    queueMicrotask(() => {
+      if (!this.targets.has(el)) return;
+      this.callback([{ target: el, contentRect: el.getBoundingClientRect() }] as unknown as ResizeObserverEntry[], this as unknown as ResizeObserver);
+    });
   }
   unobserve(el: Element) {
     this.targets.delete(el);
@@ -282,6 +288,29 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     postRender(imageFile.path, instance);
     expect(setMetrics).toHaveBeenCalledTimes(1);
     expect(updatedItemIds).toEqual([]);
+  });
+
+  test('a card that re-mounts is never handed the passing height of its first commit (the list would jump by the difference)', async () => {
+    // As ImageDiffPreview: the first render is short, and the card reserves its
+    // picture's room only after its layout effect has read its width.
+    function SettlingPreview() {
+      const [ready, setReady] = React.useState(false);
+      React.useLayoutEffect(() => setReady(true), []);
+      return ready ? <div data-test-preview="" data-test-ready="" /> : <div data-test-early="" />;
+    }
+    installLayout();
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const height = this.querySelector('[data-test-ready]') ? 420 : this.querySelector('[data-test-early]') ? 81 : HEADER_HEIGHT;
+      return { x: 0, y: 0, top: 0, left: 0, right: 800, bottom: height, width: 800, height, toJSON() {} } as DOMRect;
+    };
+    await render({ renderImagePreview: () => <SettlingPreview /> });
+    // The item is known (it was drawn before) when its header mounts again.
+    const instance = postRender(imageFile.path);
+    await mountHeader(imageFile.path);
+
+    const heights = instance.setMetrics.mock.calls.map((call) => call[0]?.diffHeaderHeight);
+    expect(heights).toContain(420);
+    expect(heights).not.toContain(81);
   });
 
   test('an image card takes its known height before it is ever drawn, laid out at the list\'s own width', async () => {
