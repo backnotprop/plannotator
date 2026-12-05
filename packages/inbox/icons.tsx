@@ -8,7 +8,8 @@
  * otherwise. Only an icon of one agent passes one; a kind of agent (Settings, the tour, "New Claude Code session")
  * keeps its plain mark.
  */
-import { inboxMarkFaceHost, inboxMarkHost, isInboxMarkFace, type InboxAuthor } from '@plannotator/core/inbox-types';
+import { inboxMarkFaceHost, isInboxMarkFace, type InboxAuthor } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { useMarkHost } from './agents/ohMyPiMark';
 import { HostMark as UiHostMark, Icon } from '@plannotator/ui/components/inbox-thread/icons';
 import { isScriptAuthor } from './scriptAuthor';

@@ -535,15 +535,6 @@ export function inboxHostName(host: string, runtime?: unknown): string {
   return INBOX_HOST_NAMES[id] ?? host;
 }
 
-/**
- * The host whose mark an agent draws: `oh-my-pi` for a Pi session that runs in Oh My Pi (its `runtime`, or the name
- * "Oh My Pi" its messages are stored under, `inboxRuntimeAgentName`), else its host as it is.
- */
-export function inboxMarkHost<H extends string | null | undefined>(host: H, runtime?: unknown, name?: unknown): H | typeof INBOX_OH_MY_PI_RUNTIME {
-  if (host !== "pi") return host;
-  return inboxAgentRuntimeOf(host, runtime) ?? (inboxRuntimeNamed(host, typeof name === "string" ? name : null) ? INBOX_OH_MY_PI_RUNTIME : host);
-}
-
 /** An agent's own name that its host alone would not give ("Oh My Pi" on a `pi` session): the window shows that name. */
 export function inboxRuntimeNamed(host: string | null | undefined, name: string | null | undefined): boolean {
   return host === "pi" && name === INBOX_HOST_NAMES[INBOX_OH_MY_PI_RUNTIME];

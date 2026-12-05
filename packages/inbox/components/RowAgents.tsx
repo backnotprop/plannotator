@@ -1,4 +1,5 @@
-import { inboxMarkHost, type InboxListRow, type InboxParticipant } from '@plannotator/core/inbox-types';
+import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
 import { labelOf, shortLabel, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
