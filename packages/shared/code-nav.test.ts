@@ -1311,7 +1311,7 @@ describe("resolveCodeNav from a file full of uses", () => {
   async function resolve(
     first: string[],
     second?: Second,
-    options: { exitCode?: number; timeoutMs?: number; tookMs?: number; symbol?: string; language?: string; origin?: string } = {},
+    options: { exitCode?: number; timeoutMs?: number; tookMs?: number; symbol?: string; language?: string; origin?: string; line?: number } = {},
   ) {
     resetRgCache();
     const calls: { args: string[]; timeoutMs?: number }[] = [];
@@ -1330,6 +1330,7 @@ describe("resolveCodeNav from a file full of uses", () => {
     const request = {
       ...HOVER_REQUEST,
       filePath: options.origin ?? HOVER_REQUEST.filePath,
+      line: options.line ?? HOVER_REQUEST.line,
       symbol: options.symbol ?? "charge",
       language: options.language ?? HOVER_REQUEST.language,
     };
@@ -1435,14 +1436,16 @@ describe("resolveCodeNav from a file full of uses", () => {
   // [where the definition is, its line, the file that asks, found]
   for (const [path, text, origin, found] of [
     ["./lib/a.test.js", "export function charge() {", "src/pay.js", false],
-    ["./lib/a.test.js", "export function charge() {", "src/pay.test.js", true],
+    ["./lib/a.test.js", "export function charge() {", "src/pay.test.js", false],
+    ["./test/helpers.js", "export function charge() {", "src/pay.test.js", true],
     ["./lib/a.js", "  const charge = make();", "src/pay.js", false],
     ["./lib/a.js", "\tlet charge = make();", "src/pay.js", false],
     ["./lib/a.js", "const charge = make();", "src/pay.js", true],
     ["./lib/a.js", "  export const charge = make();", "src/pay.js", true],
     ["./lib/a.js", "  function charge() {", "src/pay.js", true],
     ["./lib/a.test.js", "  const charge = make();", "src/pay.test.js", false],
-    ["./src/pay.js", "  const charge = make();", "src/pay.js", true],
+    ["./src/pay.js", "  const charge = make();", "src/pay.js", false],
+    ["./src/pay.js", "function charge() {", "src/pay.js", true],
     ["./lib/a.js", "  exported; const charge = make();", "src/pay.js", false],
     ["./lib/a.js", "// see function charge in pay.js", "src/pay.js", false],
     ["./lib/a.js", "  /* function charge */", "src/pay.js", false],
@@ -1468,6 +1471,13 @@ describe("resolveCodeNav from a file full of uses", () => {
       expect(both.definitions.toSorted()).toEqual(["lib/d0.js:1", `${path.slice(2)}:900`].toSorted());
     });
   }
+
+  test("a local further up the same file can be the one meant", async () => {
+    const rows = uses(50);
+    const local = row("./src/pay.js", 900, "  const charge = make();");
+    const above = await resolve(rows, { rows: [...rows, local] }, { line: 950 });
+    expect(above.definitions).toEqual(["src/pay.js:900"]);
+  });
 
   test("the second search gets only the time the first left", async () => {
     const { calls } = await resolve([...uses(50), ...defs(1)], { rows: uses(60) }, { timeoutMs: 2000, tookMs: 200 });

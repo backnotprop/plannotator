@@ -690,22 +690,34 @@ async function findDefinitionsIn(
 /** A comment, by how the line starts. `#[` opens a Rust attribute. */
 const COMMENT_LINE = /^\s*(?:\/\/|\/?\*|#(?!\[))/;
 
-/**
- * Can a use in the request's file mean this definition? Not a comment that
- * reads like one, nor one in a test when the file is no test, nor a local of a
- * function in another file.
- */
-function canBeMeant(loc: CodeNavLocation, request: CodeNavRequest): boolean {
-  if (COMMENT_LINE.test(loc.snippet)) return false;
-  if (loc.filePath === request.filePath) return true;
-  if (isTestFile(loc.filePath) && !isTestFile(request.filePath)) return false;
-  if (!/^\s+(?!\s|export\b)/.test(loc.snippet)) return true;
+/** A file named as a test, `a.test.ts` or `a.spec.ts`. Nothing imports from one. */
+const TEST_FILE_NAME = /\.(?:test|spec)\.[^/]*$/i;
+
+/** An indented `const`, `let` or `var` with no `export`: a local of some function. */
+function isLocal(loc: CodeNavLocation, request: CodeNavRequest): boolean {
+  if (!/^\s+(?!\s|export\b)/.test(loc.snippet)) return false;
   const { symbolKind } = classifyMatchDetailed(
     loc.snippet,
     request.symbol,
     request.language,
   );
-  return symbolKind !== "const" && symbolKind !== "variable";
+  return symbolKind === "const" || symbolKind === "variable";
+}
+
+/**
+ * Can a use in the request's file mean this definition? Not a comment that
+ * reads like one, nor one in another test file, nor one in a test when the
+ * file is no test, nor a local of a function in another file, nor a local
+ * further down the same file (a local comes before its uses).
+ */
+function canBeMeant(loc: CodeNavLocation, request: CodeNavRequest): boolean {
+  if (COMMENT_LINE.test(loc.snippet)) return false;
+  if (loc.filePath === request.filePath) {
+    return loc.line < request.line || !isLocal(loc, request);
+  }
+  if (TEST_FILE_NAME.test(loc.filePath)) return false;
+  if (isTestFile(loc.filePath) && !isTestFile(request.filePath)) return false;
+  return !isLocal(loc, request);
 }
 
 /**
