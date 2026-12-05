@@ -122,6 +122,15 @@ describe('event: capabilities', () => {
     expect((grid.settings as { experimental?: unknown }).experimental).toEqual({ ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } });
   });
 
+  test('Work and decisions turned in another window or on a linked computer: this window takes it on and off', () => {
+    const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null }, thread_pane: { on: false, env: null } };
+    const before = { ...OFF, experimental: off } as Held;
+    const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, thread_pane: { on: true, env: null } } }), before);
+    expect((on.settings as { experimental?: { thread_pane?: unknown } }).experimental?.thread_pane).toEqual({ on: true, env: null });
+    const back = hear(JSON.stringify({ board: { on: false }, experimental: off }), on.settings);
+    expect((back.settings as { experimental?: { thread_pane?: unknown } }).experimental?.thread_pane).toEqual({ on: false, env: null });
+  });
+
   test('the coordinator switch rides in the settings (on while carried, off when a frame leaves it out); only its own frame reads the record again', async () => {
     const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } };
     const before = { ...OFF, experimental: off } as Held;

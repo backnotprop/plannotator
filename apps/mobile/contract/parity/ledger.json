@@ -26007,6 +26007,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-enum-inboxmessagewire-coordinator-note-kind-watch",
+      "title": "enum:InboxMessageWire.coordinator_note.kind.watch",
+      "surface": [
+        "enum:InboxMessageWire.coordinator_note.kind.watch"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-05",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

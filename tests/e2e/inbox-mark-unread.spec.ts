@@ -197,7 +197,7 @@ test('the row’s hover action on a read row is Mark unread: the row is bold in 
   await row(page, threads.nightly).hover();
   const action = page.locator(`.ib-lbody [data-row="${threads.nightly}"] [data-row-mark-unread]`);
   await expect(action).toBeVisible();
-  await expect(action).toHaveText('Mark unread');
+  await expect(action).toHaveAccessibleName(/^Mark unread: /);
   await expect(page.locator(`.ib-lbody [data-row="${threads.nightly}"] [data-row-mark-read]`)).toHaveCount(0);
   await action.click();
 
@@ -313,7 +313,7 @@ test('the owner’s ask (2026-11-25): an opened thread whose question waits offe
   await expect(row(page, id)).not.toHaveClass(/\bib-u\b/);
   await row(page, id).hover();
   await expect(action('unread')).toBeVisible();
-  await expect(action('unread')).toHaveText('Mark unread');
+  await expect(action('unread')).toHaveAccessibleName(/^Mark unread: /);
   await expect(action('read')).toHaveCount(0);
   expect(await sectionOf(page, id)).toBe('waiting');
   // The header's ⋯ agrees, with Mark read (set the question aside) still beside it.

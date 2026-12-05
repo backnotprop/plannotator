@@ -113,7 +113,7 @@ export interface MentionSource {
  * word-boundary check that makes `a@b.com` safe is the caller's (below),
  * because a textarea walks the string.
  */
-export const MENTION_QUERY_RE = /@[\w .-]*$/;
+export const MENTION_QUERY_RE = /@[\p{L}\p{M}\p{N}_ .-]*$/u;
 
 /**
  * Sanitize a display label for the inserted token: byte shapes that would

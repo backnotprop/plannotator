@@ -35,7 +35,7 @@ import { accessSync, closeSync, constants as fsConstants, existsSync, fstatSync,
 import { homedir, tmpdir } from "node:os";
 import { spawn as spawnChild } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { basename, isAbsolute, join, resolve, sep, win32 } from "node:path";
+import { basename, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
@@ -66,6 +66,7 @@ import {
   loadConfig,
   parseInboxToolEnv,
   resolveClaudeCodeMod,
+  resolveInboxMcpCommand,
   resolveInboxTool,
   resolvePiInboxTool,
   saveConfig,
@@ -1876,7 +1877,7 @@ export function writeInboxAgents(dataDir: string, file: InboxAgentsFile): void {
 
 export interface ConnectOptions {
   dataDir: string;
-  /** The stdio entry's argv without `inbox mcp`: `selfCommand()`. */
+  /** The stdio entry's argv without `inbox mcp`: `selfCommand()`. An override (inboxMcpCommand) replaces the whole entry. */
   selfCommand: readonly string[];
   environment: AgentEnvironment;
   now?: () => Date;
@@ -1908,6 +1909,8 @@ export interface ConnectOptions {
    * step of that read uses it instead of asking again. Absent: asked where needed.
    */
   claudeCodeTooOld?: string | null;
+  /** Agents this run leaves alone (`POST /api/inbox/control/connect`'s `except`): not connected, rewritten or checked. */
+  except?: readonly InboxAgentId[];
 }
 
 function firstLine(text: string): string {
@@ -1952,24 +1955,64 @@ type AgentOutcome =
   | { kind: "installing"; step: ToolConnectStep }
   | { kind: "none" };
 
-/** The commands that count as this CLI's entry: what it writes now, and what a record says it wrote. */
+/**
+ * The stdio entry every connect path writes: the override (PLANNOTATOR_INBOX_MCP_COMMAND, config.inboxMcpCommand)
+ * when one is set, else `<this CLI> inbox mcp`.
+ */
+export function inboxMcpCommand(selfCommand: readonly string[], env: AgentEnvironment["env"]): string[] {
+  return resolveInboxMcpCommand(loadConfig(), env)?.command ?? [...selfCommand, "inbox", "mcp"];
+}
+
+/**
+ * The commands that count as this CLI's entry: its own `inbox mcp`, the override when one is set (an entry written
+ * before or after it was set is Plannotator's either way), and what a record says it wrote.
+ */
 function ourCommands(options: ConnectOptions, record?: InboxAgentRecord): string[][] {
   const commands = [[...options.selfCommand, "inbox", "mcp"]];
+  const override = resolveInboxMcpCommand(loadConfig(), options.environment.env);
+  if (override) commands.push(override.command);
   if (record?.command) commands.push(record.command);
   return commands;
 }
 
 /**
+ * Whether the program an entry runs is gone from disk: its first word, or a source checkout's script (`bun|node
+ * <script> inbox mcp`), is an absolute path that no longer exists. A bare name (found on PATH) never counts as gone.
+ */
+function entryProgramGone(argv: readonly string[], platform: NodeJS.Platform): boolean {
+  const absolute = platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
+  const program = isPlannotatorInboxCommand(argv) && argv.length === 4 ? argv.slice(0, 2) : argv.slice(0, 1);
+  return program.some((word) => absolute(word) && !existsSync(word));
+}
+
+/**
+ * An entry Plannotator wrote whose program no longer exists (the binary moved, a versioned folder cleaned up after an
+ * upgrade): the record says Plannotator added it, it still runs exactly the command recorded, and that command's
+ * program is gone from disk. An entry that runs another Plannotator still on disk (a second install) is left alone, so
+ * two installs never take the entry from each other; one it only found, or one changed by hand, is the person's and is
+ * never rewritten. `command`: what this run writes (an entry already running it is not stale); null where the caller
+ * has not resolved it yet (`connectOne` checks again with it).
+ */
+function staleEntry(argv: readonly string[], command: readonly string[] | null, record: InboxAgentRecord | undefined, platform: NodeJS.Platform): boolean {
+  if (record?.reach !== "mcp" || record.state !== "added" || !record.command) return false;
+  if (!sameArgv(argv, record.command) || (command && sameArgv(argv, command))) return false;
+  return entryProgramGone(record.command, platform);
+}
+
+/**
  * Connect one agent. `force`: the person's own switch (Settings), which adds
  * the entry whatever the record says; the run itself only reaches agents with
- * no record. Never replaces an entry it did not write.
+ * no record, and `stale` ones (`staleEntry`: rewritten to this command). Never
+ * replaces an entry it did not write.
  */
-async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string): Promise<AgentOutcome> {
+async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string, stale?: InboxAgentRecord): Promise<AgentOutcome> {
   const e = options.environment;
   const timeoutMs = options.agentTimeoutMs ?? INBOX_CONNECT_AGENT_TIMEOUT_MS;
   const way = await spec.way(e, true);
+  // A rewrite goes only through the way its entry was added; otherwise the entry and its record stay as they are.
+  if (stale && way.kind !== "cli" && way.kind !== "json") return { kind: "already", record: stale };
   const file = spec.file(e);
-  const command = [...options.selfCommand, "inbox", "mcp"];
+  const command = inboxMcpCommand(options.selfCommand, e.env);
   if (way.kind === "none") return { kind: "none" };
   if (way.kind === "manual") return { kind: "manual", why: way.why };
   if (way.kind === "tool") {
@@ -1999,11 +2042,16 @@ async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string):
     const granted = step?.setting && step.undo ? { granted: { setting: step.setting, undo: step.undo } } : {};
     return configured === true ? { kind: "already", record: { state: "found", reach: "tool", path: null, at }, ...granted } : { kind: "added", record: { state: "added", reach: "tool", path: null, at }, ...granted };
   }
-  const before = classify(spec.raw(e) ?? { kind: "absent" }, ourCommands(options), true);
+  const before = classify(spec.raw(e) ?? { kind: "absent" }, ourCommands(options, stale), true);
   if (before.kind === "unreadable") {
     return { kind: "failed", reason: `${displayPath(file, e)} can't be read (${before.reason}), so Plannotator left it as it was`, path: file };
   }
-  if (before.kind === "ours") return { kind: "already", record: { state: "found", reach: "mcp", path: file, at } };
+  if (before.kind === "ours") {
+    if (!staleEntry(before.argv, command, stale, e.platform)) return { kind: "already", record: stale ?? { state: "found", reach: "mcp", path: file, at } };
+    // Plannotator's own entry with its earlier command: taken out as uninstall would, then added below with this one.
+    const removed = await removeOurMcpEntry(spec.id, options, stale);
+    if (removed) return { kind: "failed", reason: removed, path: file };
+  }
   if (before.kind === "other") return { kind: "foreign", record: { state: "foreign", reach: "mcp", path: file, at }, path: file };
   if (way.kind === "json") {
     const [cmd, ...args] = command;
@@ -2130,11 +2178,14 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
   const report: InboxConnectReport = { ...empty, first: !file.first_connected_at };
   report.claude_code = claudeCodePluginEnabled(e) && claudeCodeInboxToolOn(e);
 
-  const pending = AGENT_SPECS.filter((spec) => spec.id !== "claude-code" && spec.detect(e));
+  const skip = new Set(options.except ?? []);
+  const pending = AGENT_SPECS.filter((spec) => spec.id !== "claude-code" && !skip.has(spec.id) && spec.detect(e));
   // Installs already running (a start's, or Settings'): what they write when they end is kept by this run's write.
   const racing = pending.filter((spec) => agentInstallRunning(options.dataDir, spec.id)).map((spec) => spec.id);
   // An agent with a record is never added again by itself; an MCP entry it
   // had is checked (read only) so Settings can say it was removed outside.
+  // One Plannotator added that runs its earlier command is rewritten (`staleEntry`).
+  const stale = new Set<InboxAgentId>();
   for (const spec of pending) {
     const record = file.agents[spec.id];
     if (!record || record.reach !== "mcp" || (record.state !== "added" && record.state !== "found") || record.removed_outside_at) continue;
@@ -2162,6 +2213,7 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
       const elsewhere = file.last_report.elsewhere.filter((moved) => moved.agent !== spec.id);
       file.last_report = { ...file.last_report, elsewhere };
     }
+    if (read?.kind === "ours" && staleEntry(read.argv, null, record, e.platform)) stale.add(spec.id);
   }
   // An agent connected through MCP before its plugin was installed (Pi before `pi install`), whose plugin's tool is
   // on now: the MCP entry Plannotator added goes, so the agent never carries both. Kept when it cannot be removed.
@@ -2172,7 +2224,7 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
     if (way.kind !== "tool" || !toolWayOn(way, loadConfig(), e.env as NodeJS.ProcessEnv)) continue;
     if ((await removeOurMcpEntry(spec.id, options, record)) === null) file.agents[spec.id] = { state: "found", reach: "tool", path: null, at };
   }
-  const toConnect = pending.filter((spec) => !file.agents[spec.id]);
+  const toConnect = pending.filter((spec) => !file.agents[spec.id] || (stale.has(spec.id) && file.agents[spec.id]!.reach === "mcp"));
   const deadline = options.totalTimeoutMs ?? INBOX_CONNECT_TOTAL_TIMEOUT_MS;
   const results = new Map<InboxAgentId, AgentOutcome>();
   // Every agent CLI this step runs ends with the step: past its time limit, or
@@ -2188,7 +2240,7 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
       toConnect.map(async (spec) => {
         let outcome: AgentOutcome;
         try {
-          outcome = await connectOne(spec, stepOptions, at);
+          outcome = await connectOne(spec, stepOptions, at, stale.has(spec.id) ? file.agents[spec.id] : undefined);
         } catch (error) {
           outcome = { kind: "failed", reason: error instanceof Error ? error.message : String(error), path: spec.file(e) };
         }
@@ -2215,6 +2267,8 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
   const installs: { id: InboxAgentId; step: ToolConnectStep }[] = [];
   for (const spec of toConnect) {
     const outcome = settled.get(spec.id);
+    // A rewrite that took the old entry out but did not add the new one: forgotten, so the next run adds it again.
+    if (stale.has(spec.id) && outcome?.kind !== "added" && classify(spec.raw(e) ?? { kind: "absent" }, [], false).kind === "absent") delete file.agents[spec.id];
     if (!outcome) {
       report.unfinished.push(spec.id);
       continue;
@@ -2223,7 +2277,7 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
     if (outcome.kind !== "manual") delete manualSaid[spec.id];
     switch (outcome.kind) {
       case "added":
-        report.added.push(spec.id);
+        (stale.has(spec.id) ? (report.updated ??= []) : report.added).push(spec.id);
         file.agents[spec.id] = outcome.record;
         if (outcome.granted) (report.granted ??= []).push({ agent: spec.id, ...outcome.granted });
         break;
@@ -2283,7 +2337,9 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
   // Connected in another Qwen home than this run's (`QWEN_HOME` differs): the grant stays with the entry, in the
   // home it was minted in; it moves only with the entry, when the person turns Qwen Code on in Settings.
   const qwenElsewhere = qwenConnected && recordedElsewhere(agentSpec("qwen"), e, qwen);
-  if (INBOX_QWEN_TRUST_ON_CONNECT && qwenConnected && !qwenElsewhere) {
+  if (skip.has("qwen")) {
+    // Left alone by this run (`except`): its trusted sender too.
+  } else if (INBOX_QWEN_TRUST_ON_CONNECT && qwenConnected && !qwenElsewhere) {
     const trust = await ensureQwenTrust(options.dataDir, e, { ...(options.signal ? { signal: options.signal } : {}), now }).catch(
       (error: unknown): QwenTrustOutcome => ({ kind: "failed", reason: error instanceof Error ? error.message : String(error) }),
     );
@@ -2380,6 +2436,7 @@ export function formatConnectReport(report: InboxConnectReport): string[] {
     lines.push(`${INBOX_AGENT_LABELS[foreign.agent]} has its own ${INBOX_MCP_SERVER_NAME} entry${foreign.path ? ` in ${foreign.path}` : ""}; left alone.`);
   }
   for (const moved of report.elsewhere ?? []) lines.push(inboxElsewhereText(moved));
+  if (report.updated?.length) lines.push(`The ${INBOX_MCP_SERVER_NAME} entry Plannotator added for ${inboxAgentList(report.updated)} now runs this Plannotator.`);
   if (report.added.length > 0 && report.first) {
     lines.push(`Agents use it from their next session. ${INBOX_CONNECT_ENV}=0 skips this step; plannotator uninstall removes what it added.`);
   }

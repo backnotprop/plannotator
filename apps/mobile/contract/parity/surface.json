@@ -710,6 +710,7 @@
       "InboxLiveSiteRef.opened_by.person",
       "InboxMessageWire.coordinator_note.kind.start",
       "InboxMessageWire.coordinator_note.kind.tell",
+      "InboxMessageWire.coordinator_note.kind.watch",
       "InboxMessageWire.deliver_now_by.auto",
       "InboxMessageWire.deliver_now_by.person",
       "InboxMessageWire.sent_from.via.cloudflare",

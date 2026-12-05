@@ -6,6 +6,7 @@ import {
   exportReviewFeedback,
   formatCallFlowAnnotationTargets,
   markdownPreviewQuote,
+  guideProseQuote,
   formatConventionalPrefix,
   OUTDATED_ANNOTATION_LABEL,
 } from '../utils/exportFeedback';
@@ -214,7 +215,8 @@ function buildFileScopedBody(annotations: CodeAnnotation[], withheld: ReadonlySe
     } else if (scope === 'file' && !fileLevel && (a.text || callFlowContext)) {
       parts.push(`**${a.filePath}:** ${a.text ?? ''}${callFlowContext}`.trim());
     } else if (scope === 'general' && (a.text || callFlowContext)) {
-      parts.push(`${a.text ?? ''}${callFlowContext}`.trim());
+      // A comment on the guide's prose quotes the words it was made on.
+      parts.push(`${guideProseQuote(a.guideProse)}${a.text ?? ''}${callFlowContext}`.trim());
     } else if (scope === 'line' && inBody(a, withheld) && (a.text || a.suggestedCode || callFlowContext)) {
       const lines = a.lineStart === a.lineEnd ? `L${a.lineStart}` : `L${a.lineStart}-L${a.lineEnd}`;
       const suggestion = a.suggestedCode ? `\n\nSuggested code:\n\`\`\`\n${a.suggestedCode}\n\`\`\`` : '';

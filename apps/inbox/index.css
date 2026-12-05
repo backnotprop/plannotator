@@ -37,6 +37,8 @@
 @source "../../packages/inbox/grid/**/*.tsx";
 /* Swarm: New message's other agents, a swarm thread's summary row, Ghost button and ghost pane (packages/inbox/swarm/). */
 @source "../../packages/inbox/swarm/**/*.tsx";
+/* The thread pane, "Work and decisions": its header button, the pane and its tabs (packages/inbox/threadPane/). */
+@source "../../packages/inbox/threadPane/**/*.tsx";
 /* Settings → Reviews (packages/inbox/reviewSettings/), and code review's page it hosts (packages/ui/components/settings/). */
 @source "../../packages/inbox/reviewSettings/**/*.tsx";
 /* The shared page frame a plan is drawn in (packages/ui/components/frame: its .tsx and its .ts class recipes, not its
@@ -86,6 +88,8 @@
 @import "../../packages/inbox/swarm/swarm.css";
 @import "../../packages/inbox/swarm/swarmBadge.css";
 @import "../../packages/inbox/swarm/swarmPlan.css";
+/* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
+@import "../../packages/inbox/threadPane/threadPane.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
 /* `:::run` and `:::secret` cards (packages/inbox/parts/RunBlocks/). */
