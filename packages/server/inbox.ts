@@ -3099,7 +3099,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     if (validateOnly) return notificationsState();
     saveConfig({ inboxNotifications: next });
-    if (JSON.stringify(loadConfig().inboxNotifications) !== JSON.stringify(next)) {
+    // Field by field: loadConfig puts state.json's allowedOrigin after config.json's settings, whatever order `next` has.
+    const kept: Record<string, unknown> = loadConfig().inboxNotifications ?? {};
+    if (Object.entries(next).some(([field, value]) => JSON.stringify(kept[field]) !== JSON.stringify(value))) {
       throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
     }
     return notificationsState();
