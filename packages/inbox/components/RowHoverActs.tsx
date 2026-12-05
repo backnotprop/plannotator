@@ -62,7 +62,7 @@ export function RowHoverActs({ row, label, recipient, primary, onPrimary }: { ro
   if (!primary && !offers.archive && !offers.snooze) return null;
   const p = primary ? PRIMARY[primary] : null;
   return (
-    <div className="ib-ract ib-racts" data-row-actions="" data-primary={primary ?? undefined}>
+    <div className="ib-ract ib-racts" data-row-actions="">
       {offers.archive && (
         <ActButton tip={withShortcut('Archive', { scope: inboxThreadShortcuts, action: 'archive' })} label={`Archive: ${label}`} data="data-row-archive" onClick={() => acts!.archive(row)}>
           <Icon name="archive" size={16} className="ib-racts-ic" />

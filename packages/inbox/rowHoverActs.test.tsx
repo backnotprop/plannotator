@@ -1,8 +1,8 @@
 /**
  * A list row's hover actions (components/RowHoverActs.tsx, drawn by rowParts.tsx `RowWithAction`): Archive, Snooze
- * and the row's own action (Mark read, Mark unread, Send now, Unarchive), in each of the draft's looks.
+ * and the row's own action (Mark read, Mark unread, Send now, Unarchive), as plain icon buttons.
  *
- * What every look shares, proved on the real list with rows a real store gives: the buttons exist only while a mouse
+ * Proved on the real list with rows a real store gives: the buttons exist only while a mouse
  * is on the row or focus is in it (a long list holds none), a touch or a phone's row never draws them, picking rows
  * draws none, each button does what the row menu's item does (Archive is the menu's write; the clock opens the menu at
  * its Snooze times and snoozes nothing until a time is picked), and a Tab from the row reaches them by name.
@@ -21,12 +21,10 @@ import { InboxStore } from '../shared/inbox/store';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { hover, settle, unhover } from './testing/tooltip';
 import type { RowMenuAction } from './rowMenu';
-import type { RowActsLook } from './components/rowActs';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { RowActsLookContext } = (hasDom ? await import('./components/rowActs') : {}) as typeof import('./components/rowActs');
 const { RowWithAction } = (hasDom ? await import('./components/rowParts') : {}) as typeof import('./components/rowParts');
 
 const AGENT: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null };
@@ -76,30 +74,28 @@ function mount(node: ReactNode): HTMLElement {
   return host;
 }
 
-function drawList(sections: InboxListSection[], look: RowActsLook, opts: { phone?: boolean } = {}): { el: HTMLElement; calls: Calls } {
+function drawList(sections: InboxListSection[], opts: { phone?: boolean } = {}): { el: HTMLElement; calls: Calls } {
   const calls: Calls = { read: [], unread: [], sendNow: [], menu: [], snoozed: [] };
   const el = mount(
-    <RowActsLookContext.Provider value={look}>
-      <SidebarProvider>
-        <InboxList
-          title="Inbox"
-          path={null}
-          sections={sections}
-          filtered={false}
-          narrow={false}
-          phone={opts.phone}
-          selectedThreadId={null}
-          notice={null}
-          onShowNew={() => {}}
-          onOpen={() => {}}
-          onMarkRead={(row) => calls.read.push(row.thread_id)}
-          onMarkUnread={(row) => calls.unread.push(row.thread_id)}
-          onSendNow={(row) => calls.sendNow.push(row.thread_id)}
-          onRowAction={(row, action) => calls.menu.push([row.thread_id, action])}
-          onSnooze={(row, until) => calls.snoozed.push([row.thread_id, until])}
-        />
-      </SidebarProvider>
-    </RowActsLookContext.Provider>,
+    <SidebarProvider>
+      <InboxList
+        title="Inbox"
+        path={null}
+        sections={sections}
+        filtered={false}
+        narrow={false}
+        phone={opts.phone}
+        selectedThreadId={null}
+        notice={null}
+        onShowNew={() => {}}
+        onOpen={() => {}}
+        onMarkRead={(row) => calls.read.push(row.thread_id)}
+        onMarkUnread={(row) => calls.unread.push(row.thread_id)}
+        onSendNow={(row) => calls.sendNow.push(row.thread_id)}
+        onRowAction={(row, action) => calls.menu.push([row.thread_id, action])}
+        onSnooze={(row, until) => calls.snoozed.push([row.thread_id, until])}
+      />
+    </SidebarProvider>,
   );
   // Quiet (the read row's group) opens, as the person opens it.
   const quiet = el.querySelector<HTMLElement>('.ib-group[data-section-id="quiet"] > button.ib-band');
@@ -117,7 +113,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
   test('a list of 1,000 rows holds no action button until one row is pointed at, then only that row has them', () => {
     const { store } = seed(998);
     // With Quiet open every row is drawn: the question, the read update and 998 more.
-    const { el } = drawList(inboxListSections(store.listRows()), 'a');
+    const { el } = drawList(inboxListSections(store.listRows()));
     const rows = el.querySelectorAll('.ib-lbody .ib-rw[data-row]');
     expect(rows.length).toBeGreaterThanOrEqual(1000);
     expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
@@ -136,130 +132,123 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(second.querySelectorAll(ACTION_BUTTONS).length).toBeGreaterThan(0);
   });
 
-  for (const look of ['a', 'b', 'c'] as const) {
-    describe(`look ${look.toUpperCase()}`, () => {
-      test('a mouse on the row draws Archive, Snooze and its own action; leaving takes them away; a touch draws nothing', () => {
-        const { store, ids } = seed();
-        const { el } = drawList(inboxListSections(store.listRows()), look);
-        expect(names(el, ids.asked)).toEqual([]);
-        hover(rowButton(el, ids.asked));
-        expect(names(el, ids.asked)).toEqual(['Archive', 'Snooze', 'Mark read']);
-        unhover(wrapper(el, ids.asked));
-        expect(names(el, ids.asked)).toEqual([]);
-        hover(rowButton(el, ids.read));
-        expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
-        unhover(wrapper(el, ids.read));
-        // A scroll under a pointer at rest: the row moves away with only the mouse's boundary events.
-        hover(rowButton(el, ids.read));
-        act(() => {
-          rowButton(el, ids.read).dispatchEvent(new MouseEvent('mouseout', { bubbles: true, clientX: 400, clientY: 400 }));
-        });
-        expect(names(el, ids.read)).toEqual([]);
-        // A finger's first tap is a hover on iPadOS: nothing may appear under it.
-        act(() => {
-          rowButton(el, ids.asked).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch', clientX: 10, clientY: 10 }));
-        });
-        expect(names(el, ids.asked)).toEqual([]);
-      });
-
-      test("each button does what the row menu's item does; the clock opens the Snooze times and snoozes nothing by itself", async () => {
-        const { store, ids } = seed();
-        const { el, calls } = drawList(inboxListSections(store.listRows()), look);
-        hover(rowButton(el, ids.asked));
-        act(() => button(el, ids.asked, 'data-row-mark-read')!.click());
-        expect(calls.read).toEqual([ids.asked]);
-        act(() => button(el, ids.asked, 'data-row-archive')!.click());
-        expect(calls.menu).toEqual([[ids.asked, 'archive']]);
-        hover(rowButton(el, ids.read));
-        act(() => button(el, ids.read, 'data-row-mark-unread')!.click());
-        expect(calls.unread).toEqual([ids.read]);
-        act(() => button(el, ids.read, 'data-row-snooze')!.click());
-        await settle(50);
-        const menu = document.querySelector<HTMLElement>(`[data-row-menu="${ids.read}"]`);
-        expect(menu).not.toBeNull();
-        const choices = [...menu!.querySelectorAll<HTMLElement>('[data-snooze-choice]')];
-        expect(choices.length).toBeGreaterThan(0);
-        expect(calls.snoozed).toEqual([]);
-        act(() => choices[0]!.click());
-        expect(calls.snoozed.map(([id]) => id)).toEqual([ids.read]);
-        expect(calls.menu).toEqual([[ids.asked, 'archive']]);
-      });
-
-      test('a Tab from the focused row reaches the first action by name, and focus draws them with no pointer', () => {
-        const { store, ids } = seed();
-        const { el } = drawList(inboxListSections(store.listRows()), look);
-        const row = rowButton(el, ids.read);
-        act(() => row.focus());
-        expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
-        act(() => {
-          row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-        });
-        expectFocusOn(button(el, ids.read, 'data-row-archive'), 'the Archive button');
-        expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(true);
-        // Focus moves on among the actions: they stay drawn and shown.
-        act(() => button(el, ids.read, 'data-row-snooze')!.focus());
-        expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(true);
-        expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
-        // Focus leaves the row: they go.
-        act(() => (document.activeElement as HTMLElement).blur());
-        expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(false);
-        expect(names(el, ids.read)).toEqual([]);
-      });
-
-      test("a phone's rows draw no hover actions", () => {
-        const { store, ids } = seed();
-        const { el } = drawList(inboxListSections(store.listRows()), look, { phone: true });
-        const phoneRow = el.querySelector<HTMLElement>(`[data-thread-id="${ids.asked}"]`)!;
-        hover(phoneRow);
-        act(() => phoneRow.focus());
-        expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
-      });
-
-      test('Send now keeps its place on a reply waiting for a busy agent that can take it now', () => {
-        const { store, send } = seed();
-        const asked = send('ses_busy', 'Shipped. Anything else?', { wakes: true });
-        store.sendReply(asked.id, { words: 'Bump the version too.', idempotency_key: 'k1' });
-        // The server's clock of the wait (inbox.ts): the reply has waited a minute on the agent's turn.
-        const since = new Date(Date.now() - 60_000).toISOString();
-        store.setDeliveryPresence({ connection: (s) => (s === 'ses_busy' ? { busy: true, send_now: true } : null), askerLive: () => true, waitOf: () => ({ since, autoSince: null }) });
-        const { el, calls } = drawList(inboxListSections(store.listRows()), look);
-        hover(rowButton(el, asked.thread_id));
-        expect(names(el, asked.thread_id)).toEqual(['Archive', 'Snooze', 'Send now']);
-        const sendNow = button(el, asked.thread_id, 'data-row-send-now')!;
-        // C keeps the words of the row's own action; A and B name it on the button and in its tooltip.
-        expect(sendNow.textContent?.trim()).toBe(look === 'c' ? 'Send now' : '');
-        act(() => sendNow.click());
-        expect(calls.sendNow).toEqual([asked.thread_id]);
-      });
-
-      test('an archived row offers Unarchive alone, and picking rows draws nothing', () => {
-        const { store, ids } = seed();
-        store.resolveThread(ids.read, true, 'person');
-        const archived = store.listRow(ids.read)! as InboxListRow;
-        const unarchived: string[] = [];
-        const draw = (picking: boolean) =>
-          mount(
-            <RowActsLookContext.Provider value={look}>
-              <RowWithAction row={archived} drawn="archived" menu={false} picking={picking} onUnarchive={(row) => unarchived.push(row.thread_id)}>
-                <button type="button" data-thread-id={archived.thread_id}>
-                  row
-                </button>
-              </RowWithAction>
-            </RowActsLookContext.Provider>,
-          );
-        let el = draw(false);
-        hover(el.querySelector('[data-thread-id]')!);
-        expect([...el.querySelectorAll<HTMLElement>(ACTION_BUTTONS)].map((b) => b.getAttribute('aria-label')!.replace(/:.*$/, ''))).toEqual(['Unarchive']);
-        act(() => el.querySelector<HTMLButtonElement>('[data-row-unarchive]')!.click());
-        expect(unarchived).toEqual([ids.read]);
-        act(() => root?.unmount());
-        host?.remove();
-        host = null;
-        el = draw(true);
-        hover(el.querySelector('[data-thread-id]')!);
-        act(() => el.querySelector<HTMLElement>('[data-thread-id]')!.focus());
-        expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
-      });
+  test('a mouse on the row draws Archive, Snooze and its own action; leaving takes them away; a touch draws nothing', () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()));
+    expect(names(el, ids.asked)).toEqual([]);
+    hover(rowButton(el, ids.asked));
+    expect(names(el, ids.asked)).toEqual(['Archive', 'Snooze', 'Mark read']);
+    unhover(wrapper(el, ids.asked));
+    expect(names(el, ids.asked)).toEqual([]);
+    hover(rowButton(el, ids.read));
+    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    unhover(wrapper(el, ids.read));
+    // A scroll under a pointer at rest: the row moves away with only the mouse's boundary events.
+    hover(rowButton(el, ids.read));
+    act(() => {
+      rowButton(el, ids.read).dispatchEvent(new MouseEvent('mouseout', { bubbles: true, clientX: 400, clientY: 400 }));
     });
-  }
+    expect(names(el, ids.read)).toEqual([]);
+    // A finger's first tap is a hover on iPadOS: nothing may appear under it.
+    act(() => {
+      rowButton(el, ids.asked).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch', clientX: 10, clientY: 10 }));
+    });
+    expect(names(el, ids.asked)).toEqual([]);
+  });
+
+  test("each button does what the row menu's item does; the clock opens the Snooze times and snoozes nothing by itself", async () => {
+    const { store, ids } = seed();
+    const { el, calls } = drawList(inboxListSections(store.listRows()));
+    hover(rowButton(el, ids.asked));
+    act(() => button(el, ids.asked, 'data-row-mark-read')!.click());
+    expect(calls.read).toEqual([ids.asked]);
+    act(() => button(el, ids.asked, 'data-row-archive')!.click());
+    expect(calls.menu).toEqual([[ids.asked, 'archive']]);
+    hover(rowButton(el, ids.read));
+    act(() => button(el, ids.read, 'data-row-mark-unread')!.click());
+    expect(calls.unread).toEqual([ids.read]);
+    act(() => button(el, ids.read, 'data-row-snooze')!.click());
+    await settle(50);
+    const menu = document.querySelector<HTMLElement>(`[data-row-menu="${ids.read}"]`);
+    expect(menu).not.toBeNull();
+    const choices = [...menu!.querySelectorAll<HTMLElement>('[data-snooze-choice]')];
+    expect(choices.length).toBeGreaterThan(0);
+    expect(calls.snoozed).toEqual([]);
+    act(() => choices[0]!.click());
+    expect(calls.snoozed.map(([id]) => id)).toEqual([ids.read]);
+    expect(calls.menu).toEqual([[ids.asked, 'archive']]);
+  });
+
+  test('a Tab from the focused row reaches the first action by name, and focus draws them with no pointer', () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()));
+    const row = rowButton(el, ids.read);
+    act(() => row.focus());
+    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    act(() => {
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expectFocusOn(button(el, ids.read, 'data-row-archive'), 'the Archive button');
+    expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(true);
+    // Focus moves on among the actions: they stay drawn and shown.
+    act(() => button(el, ids.read, 'data-row-snooze')!.focus());
+    expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(true);
+    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    // Focus leaves the row: they go.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(false);
+    expect(names(el, ids.read)).toEqual([]);
+  });
+
+  test("a phone's rows draw no hover actions", () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()), { phone: true });
+    const phoneRow = el.querySelector<HTMLElement>(`[data-thread-id="${ids.asked}"]`)!;
+    hover(phoneRow);
+    act(() => phoneRow.focus());
+    expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
+  });
+
+  test('Send now keeps its place on a reply waiting for a busy agent that can take it now: an icon, its words in its name', () => {
+    const { store, send } = seed();
+    const asked = send('ses_busy', 'Shipped. Anything else?', { wakes: true });
+    store.sendReply(asked.id, { words: 'Bump the version too.', idempotency_key: 'k1' });
+    // The server's clock of the wait (inbox.ts): the reply has waited a minute on the agent's turn.
+    const since = new Date(Date.now() - 60_000).toISOString();
+    store.setDeliveryPresence({ connection: (s) => (s === 'ses_busy' ? { busy: true, send_now: true } : null), askerLive: () => true, waitOf: () => ({ since, autoSince: null }) });
+    const { el, calls } = drawList(inboxListSections(store.listRows()));
+    hover(rowButton(el, asked.thread_id));
+    expect(names(el, asked.thread_id)).toEqual(['Archive', 'Snooze', 'Send now']);
+    const sendNow = button(el, asked.thread_id, 'data-row-send-now')!;
+    expect(sendNow.textContent?.trim()).toBe('');
+    act(() => sendNow.click());
+    expect(calls.sendNow).toEqual([asked.thread_id]);
+  });
+
+  test('an archived row offers Unarchive alone, and picking rows draws nothing', () => {
+    const { store, ids } = seed();
+    store.resolveThread(ids.read, true, 'person');
+    const archived = store.listRow(ids.read)! as InboxListRow;
+    const unarchived: string[] = [];
+    const draw = (picking: boolean) =>
+      mount(
+        <RowWithAction row={archived} drawn="archived" menu={false} picking={picking} onUnarchive={(row) => unarchived.push(row.thread_id)}>
+          <button type="button" data-thread-id={archived.thread_id}>
+            row
+          </button>
+        </RowWithAction>,
+      );
+    let el = draw(false);
+    hover(el.querySelector('[data-thread-id]')!);
+    expect([...el.querySelectorAll<HTMLElement>(ACTION_BUTTONS)].map((b) => b.getAttribute('aria-label')!.replace(/:.*$/, ''))).toEqual(['Unarchive']);
+    act(() => el.querySelector<HTMLButtonElement>('[data-row-unarchive]')!.click());
+    expect(unarchived).toEqual([ids.read]);
+    act(() => root?.unmount());
+    host?.remove();
+    host = null;
+    el = draw(true);
+    hover(el.querySelector('[data-thread-id]')!);
+    act(() => el.querySelector<HTMLElement>('[data-thread-id]')!.focus());
+    expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
+  });
 });

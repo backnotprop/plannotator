@@ -185,7 +185,7 @@ test.skipIf(!hasDom)('Send now on the row: only where it can go in now, a siblin
   // The row draws its hover actions while pointed at (rowParts.tsx `RowWithAction`), beside the row's own button.
   const actionOf = (id: string) => {
     hover(el.querySelector(`[data-row="${id}"] [data-thread-id]`)!);
-    return el.querySelector<HTMLElement>(`[data-row="${id}"] > .ib-ract [data-row-send-now], [data-row="${id}"] > [data-row-send-now]`);
+    return el.querySelector<HTMLElement>(`[data-row="${id}"] > .ib-racts [data-row-send-now]`);
   };
   expect(actionOf(CAN.thread_id)).not.toBeNull();
   expect(actionOf(STUCK.thread_id)).toBeNull();
