@@ -5,7 +5,7 @@ import { capQuestionPrompt, emptyQuestionAnswer, indexQuestionBlocks, type Quest
 import { inboxAskingMessage, type InboxAnnotationRecord, type InboxQuestionState } from '@plannotator/core/inbox-types';
 import { InboxApiError, type OutboxView } from '../api';
 import { annotationOf } from '../attachments';
-import { agentName, clockTime, dayWords } from '../format';
+import { agentName, clockTime, dateTime, dayWords } from '../format';
 import { PILL_BAND_PX, atEnd } from '../seenOnSight';
 import type { AskingSession } from '../components/ReplyRoute';
 import type { ReviewOutcome } from '../components/ReviewCard';
@@ -42,16 +42,33 @@ export const FOLD_STEP = 20;
 /** The part of a run still behind its fold: its oldest messages, all but the `shown` newest. */
 export const stillHidden = (ids: readonly string[], shown = 0): readonly string[] => (shown >= ids.length ? [] : ids.slice(0, ids.length - shown));
 
-/** "Today, 9:12 AM": a moment in the thread's meta line. */
-export function momentWords(iso: string): string {
-  const day = dayWords(iso);
-  return day ? `${day.charAt(0).toUpperCase()}${day.slice(1)}, ${clockTime(iso)}` : '';
+/** The first message whose top is in the thread's view (`body`): what is above it may grow, it stays put. */
+export function topVisibleMessage(body: HTMLElement | null): string | null {
+  if (!body) return null;
+  const top = body.getBoundingClientRect().top;
+  const articles = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
+  const found = articles.find((a) => a.getBoundingClientRect().top >= top - 1) ?? articles[articles.length - 1];
+  return found?.getAttribute('data-message-article') ?? null;
+}
+
+/**
+ * "Today, 9:12 AM" or "Oct 3, 9:12 AM": a moment in the thread's meta line. A dated day goes through `dateTime`, so
+ * the locale joins its day and time its own way ("12月1日 11:03", never "12月1日, 11:03"); English reads as before.
+ * `now` and `locale`: tests pin them; absent, the clock and the runtime's locale.
+ */
+export function momentWords(iso: string, now: Date = new Date(), locale?: string): string {
+  const day = dayWords(iso, now, locale);
+  if (!day) return '';
+  if (day !== 'today' && day !== 'yesterday') return dateTime(iso, now, locale);
+  return `${day.charAt(0).toUpperCase()}${day.slice(1)}, ${clockTime(iso, locale)}`;
 }
 
 /** "Today, 9:12 AM to 5:48 PM", both days when they differ, one moment when the times are the same. */
-export function spanWords(from: string, to: string): string {
-  if (dayWords(from) === dayWords(to)) return clockTime(from) === clockTime(to) ? momentWords(from) : `${momentWords(from)} to ${clockTime(to)}`;
-  return `${momentWords(from)} to ${momentWords(to)}`;
+export function spanWords(from: string, to: string, now: Date = new Date(), locale?: string): string {
+  const moment = (iso: string) => momentWords(iso, now, locale);
+  const clock = (iso: string) => clockTime(iso, locale);
+  if (dayWords(from, now, locale) === dayWords(to, now, locale)) return clock(from) === clock(to) ? moment(from) : `${moment(from)} to ${clock(to)}`;
+  return `${moment(from)} to ${moment(to)}`;
 }
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;

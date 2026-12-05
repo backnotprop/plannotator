@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { startFakeRex, type FakeRex } from "../../tests/helpers/fake-rex";
-import { createInboxRex, inboxAppBundleOf, inboxRexLine, inboxRexSocketOk, inboxRexSocketPath, inboxRexStatusOf, INBOX_REX_MARK_STALE_MS, INBOX_REX_SLOW_BACKOFF_MS, type InboxRex } from "./inbox-rex";
+import { createInboxRex, inboxAppBundleOf, inboxRexLine, inboxRexSocketOk, inboxRexSocketPath, inboxRexStatusOf, INBOX_REX_FRESH_MS, INBOX_REX_MARK_STALE_MS, INBOX_REX_SLOW_BACKOFF_MS, type InboxRex } from "./inbox-rex";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 
 /** Every method the Inbox may call: view (ids and labels), status records (`block.method` `program_status` only), a new session or tab with its command, focus, Stop's close of a pane. */
@@ -254,6 +254,53 @@ describe("the app attached here", () => {
     gone.fake.setApp(false);
     expect(await gone.rex.appAttachedNow()).toBe(false);
     expect(fake.connections().opened).toBe(1);
+  });
+
+  test("New message's ask starts no read: not known (null) until a read comes back, then what that read said", async () => {
+    const { fake, rex } = setup();
+    expect(rex.attachedKnown()).toBeNull();
+    await rex.settled();
+    expect(fake.connections().opened).toBe(0);
+    rex.appAttached();
+    await rex.settled();
+    expect(rex.attachedKnown()).toBe(true);
+    const gone = setup();
+    gone.fake.setApp(false);
+    expect(gone.rex.attachedKnown()).toBeNull();
+    await gone.rex.appAttachedNow();
+    expect(gone.rex.attachedKnown()).toBe(false);
+  });
+
+  test("New message's ask: a read's 'not here' stands only while it is fresh (Rex may be opened since); a 'here' stays", async () => {
+    let clock = 1_000_000;
+    const gone = setup({}, { now: () => clock });
+    gone.fake.setApp(false);
+    expect(await gone.rex.appAttachedNow()).toBe(false);
+    expect(gone.rex.attachedKnown()).toBe(false);
+    gone.fake.setApp(true);
+    clock += INBOX_REX_FRESH_MS - 1;
+    expect(gone.rex.attachedKnown()).toBe(false);
+    clock += 1;
+    expect(gone.rex.attachedKnown()).toBeNull();
+    // Still no read of its own.
+    expect(gone.fake.connections().opened).toBe(1);
+
+    // A "here" however old: a Send in Rex tries Rex either way, so it is never shown as not on this computer.
+    const here = setup({}, { now: () => clock });
+    expect(await here.rex.appAttachedNow()).toBe(true);
+    clock += INBOX_REX_MARK_STALE_MS * 10;
+    expect(here.rex.attachedKnown()).toBe(true);
+  });
+
+  test("New message's ask: a slow first read says nothing, so it stays not known (null), not 'not here'", async () => {
+    let clock = 1_000_000;
+    const { fake, rex } = setup({}, { readTimeoutMs: 100, now: () => clock });
+    fake.setDelay(Infinity);
+    expect(await rex.appAttachedNow()).toBe(false);
+    expect(rex.attachedKnown()).toBeNull();
+    clock += INBOX_REX_FRESH_MS;
+    expect(rex.attachedKnown()).toBeNull();
+    fake.setDelay(0);
   });
 
   test("an app attached over the tailnet (another computer's) is never one", async () => {

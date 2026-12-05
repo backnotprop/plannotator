@@ -96,6 +96,11 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_AGENT_LABELS pi"
     },
+    "agent.oh-my-pi": {
+      "text": "Oh My Pi",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_AGENT_LABELS oh-my-pi"
+    },
     "agent.opencode": {
       "text": "OpenCode",
       "parts": [],
@@ -145,6 +150,16 @@
       "text": "Stopped: goes in when you type in that session",
       "parts": [],
       "source": "packages/core/inbox-delivery-line.ts INBOX_STOPPED_REPLY_TEXT"
+    },
+    "delivery.inbox_off_reply": {
+      "text": "Inbox off in that session: goes in when it's turned back on",
+      "parts": [],
+      "source": "packages/core/inbox-delivery-line.ts INBOX_OFF_REPLY_TEXT"
+    },
+    "label.inbox_off": {
+      "text": "Inbox off",
+      "parts": [],
+      "source": "packages/core/inbox-delivery-line.ts INBOX_OFF_LABEL"
     },
     "delivery.turn_ended": {
       "text": "went in when its turn ended",
@@ -297,6 +312,11 @@
       "text": "Muse Code",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES muse"
+    },
+    "host.mistral-vibe": {
+      "text": "Vibe",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES mistral-vibe"
     },
     "host.openclaw": {
       "text": "OpenClaw",

@@ -6,7 +6,7 @@ import type { DiffFile } from './types';
 import { FILE_KIND_LABELS, FileKindIcon } from './FileKindIcon';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
-import { useGuideHost } from './host';
+import { useGuideHost, type GuideFileScrollTarget } from './host';
 import { GuideFileCard } from './GuideFileCard';
 
 function Checkbox({ checked }: { checked: boolean }) {
@@ -257,7 +257,7 @@ interface GuideSectionCardProps {
   showReviewed?: boolean;
   onToggleReviewed?: () => void;
   focusedFile: string | null;
-  revealTarget: { filePath: string; token: number } | null;
+  revealTarget: GuideFileScrollTarget | null;
   onActivate: (filePath: string) => void;
   onRequestReveal: (filePath: string) => void;
   /** Renders guide links (`chapter:`, `code:`) in the chapter overview. */

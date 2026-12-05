@@ -5,7 +5,9 @@
  * What regresses: a Settings save that turns a switch without stamping its flip (so a linked computer's older flip
  * turns it back); a save that stamps a switch it does not name, or drops another switch's stamp; the set
  * (`capability_set`, every switch with its flip) given to anything but a linked computer's token: this computer's
- * window, a paired phone's list, or any window or phone stream.
+ * window, a paired phone's list, or any window or phone stream. The list's clock (`now`), the same way: a linked
+ * computer's read carries it with Grid off, and this computer's window and a phone, reading an unchanged list, get the
+ * same bytes each time.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -152,4 +154,27 @@ test("the set goes to a linked computer only: never in this computer's window, a
   expect("capability_set" in (await read("/api/inbox/device/threads", { Authorization: `Bearer ${phone}` }))).toBe(false);
   // The linked computer's own read carries it.
   expect((await read("/api/inbox/device/threads", { Authorization: `Bearer ${machine}` })).capability_set?.bro?.on).toBe(true);
+}, 60_000);
+
+test("the list's clock (`now`) goes to a linked computer's read with Grid off; this computer's window and a phone read the same bytes each time", async () => {
+  // Regression caught: `now` on every list read (the Inbox list's Nudge reads a linked thread's quiet length on this
+  // computer's clock) made two reads of an unchanged list differ, the window's and the phone's alike.
+  const w = await world();
+  const phone = await w.pair("ios");
+  const machine = await w.pair("machine");
+  const text = async (path: string, headers: Record<string, string>) => (await fetch(`${w.base}${path}`, { headers })).text();
+  for (const [path, headers] of [
+    ["/api/inbox/threads", w.windowHeaders],
+    ["/api/inbox/device/threads", { Authorization: `Bearer ${phone}` }],
+  ] as const) {
+    const first = await text(path, headers);
+    await Bun.sleep(20);
+    expect("now" in (JSON.parse(first) as Json)).toBe(false);
+    expect(await text(path, headers)).toBe(first);
+  }
+  // The linked computer's read carries this Inbox's clock, Grid off: how far apart the two run (`clock_ms`).
+  const before = Date.now();
+  const linked = JSON.parse(await text("/api/inbox/device/threads", { Authorization: `Bearer ${machine}` })) as Json;
+  expect(Date.parse(linked.now)).toBeGreaterThanOrEqual(before - 1000);
+  expect(Date.parse(linked.now)).toBeLessThanOrEqual(Date.now() + 1000);
 }, 60_000);

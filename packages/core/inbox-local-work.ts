@@ -72,7 +72,8 @@ export interface InboxLocalWorkAnswer {
 /** `GET /api/inbox/reviews/local/diff?project=&branch=` (no branch: the uncommitted changes; `folder=`: a folder's whole work). */
 export interface InboxLocalDiffAnswer {
   project_id: string;
-  kind: "branch" | "uncommitted" | "folder";
+  /** `last`: the checked-out commit's own diff (`?changes=last`; the review page only, never a row). */
+  kind: "branch" | "uncommitted" | "folder" | "last";
   branch: string | null;
   /** What the patch is against: the default branch (a branch's or a folder's whole diff), or `HEAD`. */
   base: string;
@@ -118,8 +119,9 @@ export function inboxLocalFolderName(folder: string): string {
  * A row's words: the branch, or "Uncommitted on main" (on its short commit id when detached; "Uncommitted changes" with
  * no commit); a folder: the branch checked out in it, else its own name.
  */
-export function inboxLocalWorkLabel(work: Pick<InboxLocalWork, "kind" | "branch" | "folder">): string {
+export function inboxLocalWorkLabel(work: { kind: InboxLocalWork["kind"] | "last"; branch: string | null; folder?: string }): string {
   if (work.kind === "branch") return work.branch ?? "";
+  if (work.kind === "last") return work.branch ? `Last commit on ${work.branch}` : "Last commit";
   if (work.kind === "folder") return work.branch ?? inboxLocalFolderName(work.folder ?? "");
   return work.branch ? `Uncommitted on ${work.branch}` : "Uncommitted changes";
 }
@@ -150,8 +152,8 @@ export function inboxLocalKeepOf(key: string): { project: string; branch: string
 }
 
 /** Nothing beyond the default branch: no commit of its own and (a folder) no uncommitted change. */
-export function inboxLocalSameAsBase(work: Pick<InboxLocalWork, "kind" | "ahead" | "uncommitted">): boolean {
-  return work.kind !== "uncommitted" && work.ahead === 0 && !work.uncommitted;
+export function inboxLocalSameAsBase(work: { kind: InboxLocalWork["kind"] | "last"; ahead?: number | null; uncommitted?: boolean }): boolean {
+  return work.kind !== "uncommitted" && work.kind !== "last" && work.ahead === 0 && !work.uncommitted;
 }
 
 /**

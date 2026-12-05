@@ -9,6 +9,7 @@
  */
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
+import { clockTime } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { selfMachineId } from '../inboxUrl';
 import { RunningDots } from './marks';
@@ -21,7 +22,7 @@ export interface RowScheduled {
 
 const marks = new WeakMap<InboxListRow, RowScheduled>();
 const looks = new WeakMap<InboxListRow, { from: InboxScheduledRow; look: InboxListRow }>();
-const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const TIME = { format: (d: Date) => clockTime(d) };
 const CHANGED = { create: 'Made', update: 'Changed', on: 'Turned on', off: 'Turned off', run: 'Run', delete: 'Deleted' } as const;
 /** A routine's computer (`machine`, absent for this one) is the row's (`machine`, absent or this one's id). */
 const sameComputer = (s: InboxScheduledRow, row: InboxListRow) => (s.machine ?? null) === (row.machine && row.machine !== selfMachineId() ? row.machine : null);

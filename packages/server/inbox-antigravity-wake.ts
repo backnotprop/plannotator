@@ -44,19 +44,21 @@
  *  - a hand-over whose agy is gone (its pid, else its port) is removed on each
  *    pass (packages/shared/inbox/antigravity-links.ts).
  *
- * The token never leaves this module: it is passed in the environment of the
- * one `agentapi` run, never in an argument, a log line, an event or a store
- * record.
+ * The token never leaves this module but for the title's read
+ * (inbox-antigravity-title.ts, its one request header): it is passed in the
+ * environment of the one `agentapi` run, never in an argument, a log line, an
+ * event or a store record.
  */
 
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, win32 } from "node:path";
 import {
   INBOX_ANTIGRAVITY_DATA_DIRS,
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_LINKS_FOLDER,
   antigravityConversationOfCall,
   antigravityLoopbackAddress,
+  antigravityPrintRun,
   isAntigravityConversationId,
   isAntigravityToken,
   type InboxAntigravityLink,
@@ -68,6 +70,7 @@ import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
+import { createAntigravityTitles, type AntigravityNames } from "./inbox-antigravity-title";
 
 /** One `agentapi` call may take this long. */
 export const INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS = 30_000;
@@ -115,6 +118,41 @@ function answerOf(stdout: string): { response?: Record<string, unknown>; error?:
   }
 }
 
+/**
+ * Antigravity on Windows writes a two-line `bin/agentapi.bat` forwarding `%*` to
+ * `"<install>\resources\bin\language_server.exe" agentapi %*`. Spawning a `.bat`/`.cmd`
+ * through `cmd.exe` cannot carry multi-line `send-message` text (and `planAgentJobSpawn`
+ * refuses it as unsafe). When the shim is a plain single-line wrapper around an existing
+ * absolute `.exe`, return that native binary and its fixed leading subcommand directly so
+ * `environment.run` spawns it without `cmd.exe`.
+ */
+export function unwrapWindowsAgentApiShim(
+  shimPath: string,
+  exists: (path: string) => boolean = existsSync,
+  readText: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): string[] | null {
+  if (!/\.(?:bat|cmd)$/i.test(shimPath)) return null;
+  let text: string;
+  try {
+    text = readText(shimPath);
+  } catch {
+    return null;
+  }
+  if (text.length > 8192) return null;
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^@?echo\s+off$/i.test(line) && !/^rem(?:\s|$)/i.test(line) && !line.startsWith("::") && !/^@?(?:setlocal|endlocal)\b/i.test(line));
+  if (lines.length !== 1) return null;
+  const line = lines[0]!.replace(/^@/, "").replace(/^call\s+/i, "").trim();
+  const match = /^(?:"([^"\r\n]+\.exe)"|([^\s"\r\n]+\.exe))(?:\s+(agentapi))?\s+%\*$/i.exec(line);
+  if (!match) return null;
+  const exe = match[1] ?? match[2];
+  if (!exe || (!isAbsolute(exe) && !win32.isAbsolute(exe)) || !exists(exe)) return null;
+  return match[3] ? [exe, match[3]] : [exe];
+}
+
 /** The end of a file, as text (at most `max` bytes); null when it cannot be read. */
 function tailOf(path: string, max: number): string | null {
   let fd: number | null = null;
@@ -143,8 +181,21 @@ export interface InboxAntigravityWake {
   /** A send whose outcome is not known and not found in the transcript: saved for the agent's next read. */
   uncertain(session: string, itemId: string): boolean;
   uncertainItems(session: string): string[];
+  /**
+   * Whether a reply waits only on this conversation's hand-over: its calls say it is an agy CLI conversation, not a
+   * print run (`agy -p`), with no hand-over file and no server found for it. False again once it hands over. A
+   * hand-over file that is there but cannot be reached now (no agent API client, a timeout) is not this: the person's
+   * line is the plain saved one and the agent is not told to run the command again. The one rule for both: the
+   * agent's results (`meta`: the call's own `_meta`, noted first) and the window's line.
+   */
+  linkNeeded(session: string, meta?: unknown): boolean;
   /** Whether this Inbox has an agent API client to run (the agents list's row). */
   canWake(): boolean;
+  /**
+   * The conversation's own title (inbox-antigravity-title.ts): from the server a lookup last found holding it, else
+   * its product's files. Null when nothing could be read. Never throws.
+   */
+  title(session: string): Promise<AntigravityNames | null>;
   sweep(): Promise<void>;
   stop(): void;
 }
@@ -155,6 +206,7 @@ export function createInboxAntigravityWake(options: {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   now?: () => number;
   log?: (line: string) => void;
   sendTimeoutMs?: number;
@@ -162,6 +214,10 @@ export function createInboxAntigravityWake(options: {
   waitCheckMs?: number;
   /** The App's own client besides the products' `bin/agentapi`. Default: INBOX_ANTIGRAVITY_APP_CLIENT on macOS, never under the test sandbox. */
   appClients?: readonly string[];
+  /** A lookup found a server holding the conversation (the Inbox reads its title then). */
+  onFound?: (session: string) => void;
+  /** How titles are read (tests: a stand-in fetch). */
+  titles?: Parameters<typeof createAntigravityTitles>[0];
 }): InboxAntigravityWake {
   const { store, environment } = options;
   const now = options.now ?? Date.now;
@@ -173,22 +229,36 @@ export function createInboxAntigravityWake(options: {
   const dataDirOf = (product: InboxAntigravityProduct) => join(gemini, INBOX_ANTIGRAVITY_DATA_DIRS[product]);
   // A test run reads Antigravity's files only in a scratch home (never the person's real ~/.gemini).
   const homeOk = () => agentHomeAllowed(environment);
+  const titles = createAntigravityTitles(options.titles);
 
   // ── The client ──
+  const defaultAppClients = (): string[] => {
+    if (process.env.PLANNOTATOR_TEST_SANDBOX) return [];
+    if (environment.platform === "darwin") return [INBOX_ANTIGRAVITY_APP_CLIENT];
+    if (environment.platform === "win32") {
+      const localAppData =
+        Object.entries(environment.env).find(([key, value]) => key.toLowerCase() === "localappdata" && value?.trim())?.[1]?.trim() ||
+        join(environment.homeDir, "AppData", "Local");
+      return [join(localAppData, "Programs", "antigravity", "resources", "bin", "language_server.exe")];
+    }
+    return [];
+  };
   const clientFor = (product: InboxAntigravityProduct | null): string[] | null => {
-    const shims = environment.platform === "win32" ? ["agentapi.cmd", "agentapi.bat", "agentapi.exe"] : ["agentapi"];
+    const shims = environment.platform === "win32" ? ["agentapi.exe", "agentapi.cmd", "agentapi.bat"] : ["agentapi"];
     const order: InboxAntigravityProduct[] = product ? [product, ...(["cli", "app", "ide"] as const).filter((p) => p !== product)] : ["cli", "app", "ide"];
     if (homeOk()) {
       for (const p of order) {
         for (const name of shims) {
           const path = join(dataDirOf(p), "bin", name);
-          if (existsSync(path)) return environment.platform === "win32" ? [path] : ["/bin/sh", path];
+          if (!existsSync(path)) continue;
+          if (environment.platform === "win32") return unwrapWindowsAgentApiShim(path) ?? [path];
+          return ["/bin/sh", path];
         }
       }
     }
     const agy = environment.which("agy") ?? (homeOk() ? [join(environment.homeDir, ".local", "bin", "agy")].find((path) => existsSync(path)) ?? null : null);
     if (agy) return [agy, "agentapi"];
-    const apps = options.appClients ?? (environment.platform === "darwin" && !process.env.PLANNOTATOR_TEST_SANDBOX ? [INBOX_ANTIGRAVITY_APP_CLIENT] : []);
+    const apps = options.appClients ?? defaultAppClients();
     const app = apps.find((path) => existsSync(path));
     return app ? [app, "agentapi"] : null;
   };
@@ -292,6 +362,8 @@ export function createInboxAntigravityWake(options: {
     }
     return { server: null, linkGone, unreachable, asked: count };
   };
+  /** The server a lookup last found holding each conversation: its title is asked there. */
+  const holder = new Map<string, Server>();
   /** The last lookup's answer per conversation, for its own calls (a short while, while the server files stay the same). */
   const recent = new Map<string, { at: number; mark: string; found: boolean }>();
   /** Conversations the servers answered they do not have: not asked again before `until` while the server files stay the same. */
@@ -304,8 +376,16 @@ export function createInboxAntigravityWake(options: {
     const where = await find(conversation, timeoutMs);
     const mark = serversMark();
     recent.set(conversation, { at: now(), mark, found: !!where.server });
-    if (where.server) missing.delete(conversation);
-    else if (where.asked > 0 && !where.unreachable && !where.linkGone) {
+    // Only the server this lookup found: an old port and token are never asked after a restart.
+    holder.delete(conversation);
+    if (where.server) {
+      missing.delete(conversation);
+      holder.set(conversation, where.server);
+      while (holder.size > 500) holder.delete(holder.keys().next().value as string);
+      try {
+        options.onFound?.(conversation);
+      } catch {}
+    } else if (where.asked > 0 && !where.unreachable && !where.linkGone) {
       // Every server answered (no such conversation, or a token it does not take): back off until the files change.
       const before = missing.get(conversation);
       const wait = before && before.mark === mark ? Math.min(before.wait * 2, MISSING_MAX_MS) : MISSING_FIRST_MS;
@@ -519,6 +599,10 @@ export function createInboxAntigravityWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = keyOf(store.deliveryIdOf(item, session), session);
         pendingKeys.add(key);
+        if (options.hold?.(session)) {
+          retryAt.delete(key);
+          continue;
+        }
         if (claimed.has(key)) continue;
         work.push({ item, session });
       }
@@ -575,7 +659,8 @@ export function createInboxAntigravityWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       if (message.author.host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(message.author.session)) return;
       sweptSessions().add(message.author.session);
     } else {
@@ -591,9 +676,14 @@ export function createInboxAntigravityWake(options: {
   });
   void sweep();
 
+  /** Conversations whose last call came from an agy print run: it ends after its turn, so no hand-over links it. */
+  const printRuns = new Set<string>();
   const remember = (session: string, meta: unknown) => {
     const call = antigravityConversationOfCall(meta);
-    if (call && call.conversation === session && call.product) products.set(session, call.product);
+    if (!call || call.conversation !== session) return;
+    if (call.product) products.set(session, call.product);
+    if (antigravityPrintRun(meta)) printRuns.add(session);
+    else printRuns.delete(session);
   };
 
   return {
@@ -631,7 +721,23 @@ export function createInboxAntigravityWake(options: {
     },
     uncertain: (session, itemId) => uncertain.has(keyOf(itemId, session)),
     uncertainItems: (session) => [...uncertain.keys()].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
+    linkNeeded: (session, meta) => {
+      if (meta !== undefined) remember(session, meta);
+      // The hand-over file decides, not an earlier answer: another conversation's hand-over removes a dead one's file.
+      return products.get(session) === "cli" && !printRuns.has(session) && !dead.has(session) && !existsSync(linkPath(session));
+    },
     canWake: () => clientFor(null) !== null,
+    title: async (session) => {
+      if (!isAntigravityConversationId(session)) return null;
+      const server = holder.get(session) ?? null;
+      const product = products.get(session) ?? server?.product ?? null;
+      const dirs = homeOk() ? (product ? [product] : (["cli", "app", "ide"] as const)).map(dataDirOf) : [];
+      try {
+        return await titles.titleOf(session, { server: server ? { address: server.address, token: server.token } : null, dataDirs: dirs });
+      } catch {
+        return null;
+      }
+    },
     sweep,
     stop: () => {
       stopping.abort();

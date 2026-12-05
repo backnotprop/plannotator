@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor, InboxMessage, InboxQuestionRecord } from "@plannotator/core/inbox-types";
-import { INBOX_ACTED_KEPT_DAYS } from "@plannotator/core/inbox-types";
+import { INBOX_ACTED_KEPT_DAYS, INBOX_RECENT_ACTIVITY_HOURS } from "@plannotator/core/inbox-types";
 import { INBOX_ACTED_FILE, INBOX_ACTED_MAX, createInboxActed, personActOfMessage, personActOfQuestion, readInboxActed } from "./acted";
 import { InboxStore } from "./store";
 // The window's rule for which rows Recent activity shows (its reach is narrower than what the file keeps).
@@ -277,15 +277,16 @@ describe("acted.json: what the log does not hold", () => {
     expect([...readInboxActed(dir).keys()]).toEqual([LINKED]);
   });
 
-  test("an act 5 hours old stays in the file (kept 30 days) though the Recent activity view (3 hours) no longer shows it", () => {
+  test("an act older than the Recent activity view's hours stays in the file (kept 30 days) though the view no longer shows it", () => {
     const dir = dirOf();
     const now = START + 40 * DAY;
+    const old = now - (INBOX_RECENT_ACTIVITY_HOURS + 2) * HOUR;
     const acted = createInboxActed(dir, { flushMs: 60_000, now: () => new Date(now), held: () => true });
-    acted.note(T1, at(now - 5 * HOUR));
+    acted.note(T1, at(old));
     acted.note(T2, at(now - HOUR));
     acted.flush();
     const again = createInboxActed(dir, { now: () => new Date(now), held: () => true });
-    expect(again.at(T1)).toBe(at(now - 5 * HOUR));
+    expect(again.at(T1)).toBe(at(old));
     // The list row carries the file's time as `acted_at`: the view keeps T2's and not T1's.
     const row = (id: string) => ({ thread_id: id, acted_at: again.at(id) ?? undefined });
     expect(rowRecentlyActed(row(T1), now)).toBe(false);

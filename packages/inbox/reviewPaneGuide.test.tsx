@@ -21,6 +21,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 
 const hasDom = typeof document !== 'undefined';
@@ -302,7 +303,7 @@ test.skipIf(!hasDom)('wide, a Code review review with comments: the panel starts
     await act(async () => close.click());
     expect(panel().dataset.reviewPanel).toBe('closed');
     expect(pane()!.classList.contains('ib-rv-shut')).toBe(true);
-    expect(document.activeElement === commentsButton()).toBe(true);
+    expectFocusOn(commentsButton(), 'the comments button');
     // Closed is not gone: the count stays on the button and the verdict still carries them.
     expect(commentsButton().getAttribute('aria-label')).toBe('Comments, 2');
     expect(document.querySelector('[data-review-decision] [data-decision-primary]')?.textContent).toContain('Send Feedback');

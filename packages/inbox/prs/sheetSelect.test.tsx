@@ -18,6 +18,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullStack, InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import type { SheetPageProps } from './SheetPage';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SheetPage } = (hasDom ? await import('./SheetPage') : {}) as typeof import('./SheetPage');
@@ -318,7 +319,7 @@ test('Escape leaves select mode, its picks and boxes gone, focus from Close on S
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.activeElement).toBe($('[data-pr-select="select"]'));
+  expectFocusOn($('[data-pr-select="select"]'), 'Select');
 });
 
 test('Escape closes what is open first: a menu, a field, a dialog or a key already used keep it, and select mode stays', () => {

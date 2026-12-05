@@ -10,6 +10,7 @@ markFirstCodePainted();
 import type { DiffFile } from '../types';
 import type { SinceBaseSections } from '@plannotator/shared/types';
 import { key, searchInput, typeInSearch } from './treeKeys.testing';
+import { expectFocusNotOn, expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let host: HTMLDivElement | null = null;
@@ -260,7 +261,7 @@ describe.skipIf(!hasDom)('The Changes tree on Pierre trees', () => {
       await act(async () => searchInput(host).focus());
       await act(async () => key(searchInput(host), 'Escape'));
       expect(heard).toEqual(['v']);
-      expect(host.shadowRoot!.activeElement).not.toBe(searchInput(host));
+      expectFocusNotOn(searchInput(host), 'the tree search box');
     } finally {
       window.removeEventListener('keydown', listen);
     }
@@ -273,11 +274,26 @@ describe.skipIf(!hasDom)('The Changes tree on Pierre trees', () => {
     await act(async () => key(searchInput(host), 'Escape'));
     await settle();
     expect(searchInput(host).value).toBe('');
-    expect(shadow(el).activeElement).toBe(searchInput(host));
+    expectFocusOn(searchInput(host), 'the tree search box');
     await act(async () => key(searchInput(host), 'Escape'));
     await settle();
-    expect(document.activeElement === host).toBe(true);
+    expectFocusOn(host, 'the changes tree');
     expect(shadow(el).activeElement?.getAttribute('data-item-path')).toEndWith('b.ts');
+  });
+
+  test('Escape out of a search after stepping through its matches lands on the open file, not the last match', async () => {
+    const el = await mount(<Tree files={[file('src/alpha.ts'), file('src/beta.ts'), file('src/gamma.ts')]} activeFileIndex={0} />);
+    const host = el.querySelector('[data-changes-tree]')!;
+    await typeInSearch(host, 'a');
+    await act(async () => key(searchInput(host), 'ArrowDown'));
+    await act(async () => key(searchInput(host), 'ArrowDown'));
+    await settle();
+    expect(shadow(el).querySelector('[data-type="item"][tabindex="0"]')?.getAttribute('data-item-path')).toEndWith('gamma.ts');
+    await act(async () => key(searchInput(host), 'Escape'));
+    await settle();
+    await act(async () => key(searchInput(host), 'Escape'));
+    await settle();
+    expect(shadow(el).activeElement?.getAttribute('data-item-path')).toEndWith('alpha.ts');
   });
 
   test('after a search is cleared, a click on a row moves focus to it and arrows walk the tree', async () => {
@@ -417,7 +433,7 @@ describe.skipIf(!hasDom)('The Changes tree outside the review app', () => {
     const el = await mount(plain(files, { onSelectFile: (...args: unknown[]) => void picks.push(args), handleRef: handle, activePath: 'b.ts' }));
     await act(async () => handle.current!.focus());
     await settle();
-    expect(shadow(el).activeElement).toBe(row(el, 'b.ts'));
+    expectFocusOn(row(el, 'b.ts'), 'the open row b.ts');
     expect(picks).toEqual([]);
     await act(async () => key(row(el, 'b.ts'), 'ArrowDown'));
     await settle();
