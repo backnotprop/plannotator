@@ -126,6 +126,8 @@
 @import "../../packages/inbox/reviewSettings/reviewSettings.css";
 /* The window's font and its row in Settings → General (packages/inbox/inboxFont.ts). */
 @import "../../packages/inbox/inboxFont.css";
+/* An agent's links to threads as chips and cards, behind the temporary `?threadref=` switch (packages/inbox/threadRefs/). */
+@import "../../packages/inbox/threadRefs/threadRefs.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has
    set its variables; its buttons go there. A length once computed, so a host reads a number. Here and not in inbox.css:
