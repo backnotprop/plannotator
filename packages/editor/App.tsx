@@ -5202,6 +5202,18 @@ const App: React.FC = () => {
     if (id && isMobile && !isCompactTouchLayout && wideModeType === null) setIsPanelOpen(true);
   }, [isCompactTouchLayout, isMobile, wideModeType, linkedDocHook.cancelScrollRestore]);
 
+  const handleSelectDocumentAnnotation = useCallback((id: string | null) => {
+    handleSelectAnnotation(id);
+    if (!id || isCompactTouchLayout || wideModeType !== null) return;
+
+    if (agentTerminalPlacement === 'right' && isAgentTerminalVisible) {
+      replaceRightAgentTerminalWithPanel('annotations');
+      return;
+    }
+    setRightSidebarTab('annotations');
+    setIsPanelOpen(true);
+  }, [agentTerminalPlacement, handleSelectAnnotation, isAgentTerminalVisible, isCompactTouchLayout, replaceRightAgentTerminalWithPanel, wideModeType]);
+
   const handleAddCodeAnnotation = React.useCallback((input: CodeFileAnnotationInput) => {
     if (documentReadOnly) return;
     const annotation: CodeAnnotation = {
@@ -8231,7 +8243,7 @@ const App: React.FC = () => {
                     frontmatter={frontmatter}
                     annotations={viewerAnnotations}
                     onAddAnnotation={handleAddAnnotation}
-                    onSelectAnnotation={handleSelectAnnotation}
+                    onSelectAnnotation={handleSelectDocumentAnnotation}
                     selectedAnnotationId={selectedAnnotationId}
                     mode={effectiveEditorMode}
                     inputMethod={effectiveInputMethod}
