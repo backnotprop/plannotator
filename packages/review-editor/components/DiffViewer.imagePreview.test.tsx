@@ -188,6 +188,29 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
     expect(el.querySelector<HTMLElement>('[data-diff-content]')?.hidden).toBe(false);
   });
 
+  test('a Before side missing from the LFS cache shows only its line, with no stray label above After', async () => {
+    installFetch((side) => side === 'old'
+      ? new Response(JSON.stringify({ reason: 'lfs-pointer' }), { status: 415, headers: { 'content-type': 'application/json' } })
+      : image(PNG_B));
+    const el = await render(LFS, 'assets/logo.png', true, true);
+    const before = el.querySelector<HTMLElement>('[data-image-side="old"]')!;
+    expect(before.textContent).toBe('Before: stored in Git LFS');
+    expect(before.querySelector('figcaption')).toBeNull();
+    expect(el.querySelector('[data-image-side="new"] img')).not.toBeNull();
+    expect(el.querySelector('[data-image-side="new"] figcaption')?.textContent).toContain('4 × 3');
+  });
+
+  test('a non-LFS side that cannot be loaded shows only its line too', async () => {
+    installFetch((side) => side === 'old'
+      ? new Response(JSON.stringify({ reason: 'missing' }), { status: 404, headers: { 'content-type': 'application/json' } })
+      : image(PNG_B));
+    const el = await render(MODIFIED, 'assets/logo.png', true);
+    const before = el.querySelector<HTMLElement>('[data-image-side="old"]')!;
+    expect(before.textContent).toBe('Before: not found at this version');
+    expect(before.querySelector('figcaption')).toBeNull();
+    expect(el.querySelector('[data-image-side="new"] img')).not.toBeNull();
+  });
+
   test('an LFS card reports only a settled state, never "shown" while its sides are still loading', async () => {
     // The all-files view remounts cards as they scroll in and out; a "shown"
     // report while loading would hide a pointer diff the card already gave back.

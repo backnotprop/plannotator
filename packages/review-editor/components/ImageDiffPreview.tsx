@@ -247,14 +247,17 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
         ) : (
           <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
         )}
-        <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
-          <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
-          {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
-            <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
-          )}
-          {unchanged && <span className="ml-1 whitespace-nowrap">· contents unchanged</span>}
-          {image && side === 'new' && differencesText && <span className="ml-1 whitespace-nowrap">· {differencesText}</span>}
-        </figcaption>
+        {/* A side that cannot be shown says so in its one line above; a caption would only repeat its label. */}
+        {state.state !== 'error' && (
+          <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
+            <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
+            {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
+              <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
+            )}
+            {unchanged && <span className="ml-1 whitespace-nowrap">· contents unchanged</span>}
+            {image && side === 'new' && differencesText && <span className="ml-1 whitespace-nowrap">· {differencesText}</span>}
+          </figcaption>
+        )}
       </figure>
     );
   };
