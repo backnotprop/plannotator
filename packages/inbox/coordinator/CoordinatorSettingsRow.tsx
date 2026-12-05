@@ -23,7 +23,7 @@ export function CoordinatorSettingsRow({
       <span className="ib-txt">
         <span className="ib-l" id="ib-coordinator-label">Coordinator</span>
         <span className="ib-desc">
-          {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'Make an agent you started from New message a coordinator, from its thread’s … menu: it starts and watches other threads and tells you what needs you.'}
+          {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'An orchestrator for your agents. One chat starts and manages threads across your projects and brings you only what needs you.'}
         </span>
       </span>
       <span className="ib-ctl">
