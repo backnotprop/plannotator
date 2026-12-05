@@ -369,21 +369,32 @@ function renderGeneralComments(annotations: CodeAnnotation[]): string {
   return `## ${GLOBAL_COMMENTS_HEADING}\n\n` + annotations.map(renderGeneralComment).join('');
 }
 
-/** The heading comments on words of a Guided Review's prose (`CodeAnnotation.guideProse`) go under, after the global comments. */
-export const GUIDE_PROSE_COMMENTS_HEADING = 'Comments on the guide';
+/**
+ * Every word the agent reads around comments on a Guided Review's prose
+ * (`CodeAnnotation.guideProse`), in one place so they are easy to change.
+ * `chapter` takes the chapter's number as `chapter:N` links count it (1-based
+ * reading order) and its title.
+ */
+export const GUIDE_PROSE_EXPORT_WORDS = {
+  heading: "Comments on the guide's text",
+  overview: 'Overview',
+  chapter: (n: number, title: string) => `Chapter ${n}: ${title}`,
+} as const;
 
-/** Comments on the guide's prose, grouped by chapter (the overview first), each under its quoted words. */
+/** Comments on the guide's prose, grouped by chapter (the overview first, then reading order), each under its quoted words. */
 function renderGuideProseComments(annotations: CodeAnnotation[]): string {
-  const byChapter = new Map<string, CodeAnnotation[]>();
+  // Keyed by the chapter's place, never its title: two chapters may share one.
+  const byChapter = new Map<number, CodeAnnotation[]>();
   for (const ann of annotations) {
-    const chapter = ann.guideProse?.chapter ?? '';
-    byChapter.set(chapter, [...(byChapter.get(chapter) ?? []), ann]);
+    const at = ann.guideProse?.chapterIndex ?? -1;
+    byChapter.set(at, [...(byChapter.get(at) ?? []), ann]);
   }
-  const chapters = [...byChapter.keys()].sort((a, b) => Number(a !== '') - Number(b !== ''));
-  let output = `## ${GUIDE_PROSE_COMMENTS_HEADING}\n\n`;
-  for (const chapter of chapters) {
-    output += `### ${chapter || 'Overview'}\n\n`;
-    for (const ann of byChapter.get(chapter)!) {
+  let output = `## ${GUIDE_PROSE_EXPORT_WORDS.heading}\n\n`;
+  for (const at of [...byChapter.keys()].sort((a, b) => a - b)) {
+    const comments = byChapter.get(at)!;
+    const title = at < 0 ? GUIDE_PROSE_EXPORT_WORDS.overview : GUIDE_PROSE_EXPORT_WORDS.chapter(at + 1, comments[0]!.guideProse?.chapter ?? '');
+    output += `### ${title}\n\n`;
+    for (const ann of comments) {
       output += `${guideProseQuote(ann.guideProse)}${renderGeneralComment(ann)}`;
     }
   }

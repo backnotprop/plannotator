@@ -25,19 +25,18 @@ function toHighlighterAnnotation(ann: CodeAnnotation, anchor: GuideProseAnchor):
   };
 }
 
-/** What a selection's comment points at, as `CodeAnnotation.guideProse` stores it. */
-function proseAnchor(ann: Annotation, chapter: string | undefined): GuideProseAnchor {
-  return {
-    originalText: ann.originalText,
-    ...(chapter !== undefined ? { chapter } : {}),
-    ...(ann.startMeta && ann.endMeta ? { startMeta: ann.startMeta, endMeta: ann.endMeta } : {}),
-  };
+/** True when `anchor` points into the block of prose at `where` (chapters by place, never by title: two may share one). */
+function isAt(anchor: GuideProseAnchor, where: GuideProseWhere): boolean {
+  return where.kind === 'overview' ? anchor.chapterIndex === undefined : anchor.chapterIndex === where.index;
 }
 
-/** Hands a selection's comment to `onAdd`; false when it was not added (no words, or refused). */
-function addProseComment(ann: Annotation, chapter: string | undefined, onAdd: AddProseComment | undefined): boolean {
-  if (!onAdd || !ann.text?.trim()) return false;
-  return onAdd(ann.text, { id: ann.id, guideProse: proseAnchor(ann, chapter) }) !== false;
+/** What a selection's comment points at, as `CodeAnnotation.guideProse` stores it. */
+function proseAnchor(ann: Annotation, where: GuideProseWhere): GuideProseAnchor {
+  return {
+    originalText: ann.originalText,
+    ...(where.kind === 'chapter' ? { chapterIndex: where.index, chapter: where.title } : {}),
+    ...(ann.startMeta && ann.endMeta ? { startMeta: ann.startMeta, endMeta: ann.endMeta } : {}),
+  };
 }
 
 /**
@@ -56,26 +55,29 @@ const GuideProseComments: React.FC<{
   where: GuideProseWhere;
   /** The review's comments on the guide's prose, every block's; this block shows its own. */
   annotations: readonly CodeAnnotation[];
-  /** Commit a comment; false or absent drops it (a decision is in flight or went). */
-  onAdd?: AddProseComment;
+  /** Commit a comment; false drops it. */
+  onAdd: AddProseComment;
   onSelect?: (id: string | null) => void;
   selectedId: string | null;
   children: React.ReactNode;
 }> = ({ where, annotations, onAdd, onSelect, selectedId, children }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const chapter = where.kind === 'chapter' ? where.title : undefined;
+  const whereKey = where.kind === 'chapter' ? where.index : 'overview';
   const highlighterAnnotations = useMemo(
-    () => annotations.flatMap((ann) => (ann.guideProse && ann.guideProse.chapter === chapter ? [toHighlighterAnnotation(ann, ann.guideProse)] : [])),
-    [annotations, chapter],
+    () => annotations.flatMap((ann) => (ann.guideProse && isAt(ann.guideProse, where) ? [toHighlighterAnnotation(ann, ann.guideProse)] : [])),
+    [annotations, whereKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // The highlighter paints the mark before it hands the comment over; a comment not added takes its mark with it.
   const removeHighlightRef = useRef<(id: string) => void>(() => {});
+  const whereRef = useRef(where);
+  whereRef.current = where;
   const handleAdd = useCallback(
     (ann: Annotation) => {
-      if (!addProseComment(ann, chapter, onAdd)) removeHighlightRef.current(ann.id);
+      const added = !!ann.text?.trim() && onAdd(ann.text, { id: ann.id, guideProse: proseAnchor(ann, whereRef.current) }) !== false;
+      if (!added) removeHighlightRef.current(ann.id);
     },
-    [onAdd, chapter],
+    [onAdd],
   );
 
   const hook = useAnnotationHighlighter({
@@ -103,7 +105,7 @@ const GuideProseComments: React.FC<{
 
   const popover = hook.commentPopover;
   return (
-    <div ref={containerRef} className="contents" data-guide-prose-comments={where.kind === 'chapter' ? where.index : 'overview'}>
+    <div ref={containerRef} className="contents" data-guide-prose-comments={whereKey}>
       {children}
       {popover &&
         createPortal(
@@ -126,6 +128,10 @@ const GuideProseComments: React.FC<{
  * The guide host's `renderProse` for the review app: every block of the
  * guide's prose takes select-to-comment (`GuideProseComments`).
  * `generalAnnotations` are the review's `scope: 'general'` comments.
+ *
+ * Without `onAdd` (a decision is in flight or went) there is no hook at all:
+ * the prose is drawn as it is, with nothing to select into, so no composer
+ * opens only to drop the words on Save.
  */
 export function useGuideProseRenderer(
   generalAnnotations: readonly CodeAnnotation[],
@@ -137,12 +143,15 @@ export function useGuideProseRenderer(
   const onSelect = useCallback((id: string | null) => {
     if (id) onShow?.(id);
   }, [onShow]);
-  return useCallback(
-    (prose: React.ReactNode, where: GuideProseWhere) => (
-      <GuideProseComments where={where} annotations={annotations} onAdd={onAdd} onSelect={onSelect} selectedId={selectedId}>
-        {prose}
-      </GuideProseComments>
-    ),
+  return useMemo(
+    () =>
+      onAdd
+        ? (prose: React.ReactNode, where: GuideProseWhere) => (
+            <GuideProseComments where={where} annotations={annotations} onAdd={onAdd} onSelect={onSelect} selectedId={selectedId}>
+              {prose}
+            </GuideProseComments>
+          )
+        : undefined,
     [annotations, onAdd, onSelect, selectedId],
   );
 }

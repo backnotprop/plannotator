@@ -58,7 +58,7 @@ export const GuideGlobalCommentList: React.FC<{ globalComments: GuideGlobalComme
           const body = (
             <>
               {comment.quote && (
-                <p data-guide-global-comment-quote="" className="mb-1 border-l-2 border-border/60 pl-1.5 text-xs italic text-muted-foreground line-clamp-2">
+                <p data-guide-global-comment-quote="" className="mb-1 text-xs italic text-muted-foreground line-clamp-2">
                   {comment.quote}
                 </p>
               )}

@@ -440,7 +440,8 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
 
             {section.overview && (
-              <GuideProse where={{ kind: 'chapter', index, title: section.title }}>
+              // "Everything else" (not numbered) is the viewer's own words, not the guide's: nothing to comment on.
+              <GuideProse where={numbered ? { kind: 'chapter', index, title: section.title } : null}>
                 <div className="mt-3.5 space-y-2.5 md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
               </GuideProse>
             )}

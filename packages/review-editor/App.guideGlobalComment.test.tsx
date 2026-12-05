@@ -17,6 +17,7 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
+import { GUIDE_PROSE_EXPORT_WORDS } from "./utils/exportFeedback";
 
 // Vite-only virtual module (`?worker&inline`): stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -63,6 +64,8 @@ const GUIDE = {
   ],
   reviewed: [false, false],
 };
+/** The guide /api/guide answers with; a test may swap it (reset after each). */
+let guideBody: typeof GUIDE = GUIDE;
 
 const PR_METADATA = {
   platform: "github",
@@ -179,7 +182,7 @@ function makeFetch(pr: boolean): typeof fetch {
       return Response.json({ ok: true });
     }
     if (url.pathname === "/api/guide/job-1" || url.pathname === "/api/guide/saved:g1") {
-      return Response.json({ ...GUIDE, saved: true });
+      return Response.json({ ...guideBody, saved: true });
     }
     if (url.pathname === "/api/feedback" && method === "POST") {
       calls.feedback.push(body());
@@ -275,6 +278,7 @@ afterEach(async () => {
   StubEventSource.instances = [];
   memory.clear();
   calls = { progress: [], prViewed: [], reviewedPuts: [], feedback: [] };
+  guideBody = GUIDE;
   resetStorageBackend();
 });
 
@@ -284,6 +288,34 @@ afterAll(() => {
 
 function primaryButton(): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>("[data-decision-primary]");
+}
+
+/** Select the start of the paragraph `paragraph` inside `block` up to `words` and lift the mouse: the composer's field. */
+async function selectWords(block: Element, paragraph: string, words: string): Promise<HTMLTextAreaElement> {
+  const text = Array.from(block.querySelectorAll("p")).find((p) => p.textContent === paragraph)!.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, words.length);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  await act(async () => {
+    block.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+  });
+  const field = () => document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea");
+  await waitFor(() => !!field(), "the composer on the selection");
+  return field()!;
+}
+
+async function typeAndSave(field: HTMLTextAreaElement, comment: string): Promise<void> {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(field, comment);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const save = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-comment-popover] button")).find((b) => b.textContent?.trim() === "Save");
+  if (!save) throw new Error("the composer has no Save");
+  await act(async () => save.click());
+  await waitFor(() => !document.querySelector("[data-comment-popover]"), "the composer to close");
 }
 
 describe.if(hasDom)("Guided Review: a global comment", () => {
@@ -326,50 +358,72 @@ describe.if(hasDom)("Guided Review: a global comment", () => {
     await mount(false);
     await openLiveGuide();
     const chapterText = () => document.querySelector('[data-guide-section="0"] [data-guide-prose-comments="0"]');
-    const words = Array.from(chapterText()!.querySelectorAll("p")).find((p) => p.textContent === "Core change.")!.firstChild as Text;
-    const range = document.createRange();
-    range.setStart(words, 0);
-    range.setEnd(words, "Core change".length);
-    window.getSelection()!.removeAllRanges();
-    window.getSelection()!.addRange(range);
-    await act(async () => {
-      chapterText()!.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
-    });
-    await settle(2);
-    const field = document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea");
-    if (!field) throw new Error("the composer did not open on the selection");
+    const field = await selectWords(chapterText()!, "Core change.", "Core change");
     // J typed in the composer is a letter, not the guide's next-chapter key (which takes the event).
     const j = new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true });
     await act(async () => {
       field.dispatchEvent(j);
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
-      setter.call(field, "Which callers break?");
-      field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(j.defaultPrevented).toBe(false);
-    const save = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-comment-popover] button")).find((b) => b.textContent?.trim() === "Save");
-    if (!save) throw new Error("the composer has no Save");
-    await act(async () => save.click());
-    await settle(3);
+    await typeAndSave(field, "Which callers break?");
 
     const list = () => document.querySelector("[data-guide-global-comments]");
-    expect(list()?.querySelector("[data-guide-global-comment-quote]")?.textContent).toBe("Core change");
-    expect(list()?.textContent).toContain("Which callers break?");
+    await waitFor(() => !!list()?.querySelector("[data-guide-global-comment-quote]"), "the quote in the guide's list");
+    expect(list()!.querySelector("[data-guide-global-comment-quote]")!.textContent).toBe("Core change");
+    expect(list()!.textContent).toContain("Which callers break?");
     expect(chapterText()!.querySelector("mark.annotation-highlight")?.textContent).toBe("Core change");
 
     // Fold the chapter (tick it reviewed) and open it again: the mark is painted again.
     await act(async () => tickButtons()[0]!.click());
-    await settle(2);
-    expect(chapterText()).toBeNull();
+    await waitFor(() => chapterText() === null, "the chapter to fold");
     await act(async () => tickButtons()[0]!.click());
-    await settle(3);
-    expect(chapterText()!.querySelector("mark.annotation-highlight")?.textContent).toBe("Core change");
+    await waitFor(() => !!chapterText()?.querySelector("mark.annotation-highlight"), "the mark painted again");
+    expect(chapterText()!.querySelector("mark.annotation-highlight")!.textContent).toBe("Core change");
 
     await act(async () => primaryButton()!.click());
-    await settle(5);
+    await waitFor(() => calls.feedback.length === 1, "the posted feedback");
     const posted = calls.feedback[0]!;
-    expect(posted.annotations?.find((a) => a.scope === "general")).toMatchObject({ text: "Which callers break?", guideProse: { originalText: "Core change", chapter: "Core" } });
-    expect(posted.feedback).toContain("## Comments on the guide\n\n### Core\n\n> Core change\n\nWhich callers break?");
+    expect(posted.annotations?.find((a) => a.scope === "general")).toMatchObject({
+      text: "Which callers break?",
+      guideProse: { originalText: "Core change", chapterIndex: 0, chapter: "Core" },
+    });
+    expect(posted.feedback).toContain(
+      `## ${GUIDE_PROSE_EXPORT_WORDS.heading}\n\n### ${GUIDE_PROSE_EXPORT_WORDS.chapter(1, "Core")}\n\n> Core change\n\nWhich callers break?`,
+    );
     expect(posted.feedback).not.toContain("## Global comments");
+
+    // The decision went: the guide's prose takes no new comment (no layer to select into, so no composer that drops the words).
+    await waitFor(() => document.querySelector("[data-guide-prose-comments]") === null, "the prose layer to go");
+  });
+
+  test("two chapters with the same title keep their own marks and export headings", async () => {
+    guideBody = {
+      ...GUIDE,
+      sections: [
+        // Same title, same words: only the chapter's place tells them apart.
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/a.ts" }] },
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/b.ts" }, { file: "src/c.ts" }] },
+      ],
+    };
+    await mount(false);
+    await openLiveGuide();
+    const textOf = (i: number) => document.querySelector(`[data-guide-section="${i}"] [data-guide-prose-comments="${i}"]`);
+    await typeAndSave(await selectWords(textOf(1)!, "Core words.", "Core words"), "Why a second Core?");
+
+    await waitFor(() => !!textOf(1)?.querySelector("mark.annotation-highlight"), "the mark in chapter 2");
+    // Fold chapter 1 and open it again: it paints its own comments only.
+    await act(async () => tickButtons()[0]!.click());
+    await waitFor(() => textOf(0) === null, "chapter 1 to fold");
+    await act(async () => tickButtons()[0]!.click());
+    await waitFor(() => textOf(0) !== null, "chapter 1 to open");
+    await settle(3);
+    expect(textOf(0)!.querySelector("mark.annotation-highlight")).toBeNull();
+    expect(textOf(1)!.querySelector("mark.annotation-highlight")!.textContent).toBe("Core words");
+
+    await act(async () => primaryButton()!.click());
+    await waitFor(() => calls.feedback.length === 1, "the posted feedback");
+    const feedback = calls.feedback[0]!.feedback!;
+    expect(feedback).toContain(`### ${GUIDE_PROSE_EXPORT_WORDS.chapter(2, "Core")}\n\n> Core words\n\nWhy a second Core?`);
+    expect(feedback).not.toContain(`### ${GUIDE_PROSE_EXPORT_WORDS.chapter(1, "Core")}`);
   });
 });

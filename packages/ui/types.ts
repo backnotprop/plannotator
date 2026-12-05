@@ -469,7 +469,14 @@ export interface MarkdownPreviewAnchor {
 export interface GuideProseAnchor {
   /** The words the reviewer selected. */
   originalText: string;
-  /** The title of the chapter whose text holds them; absent: the guide's overview. */
+  /**
+   * The chapter whose text holds them, by its place in reading order
+   * (0-based; `chapter:N` links count the same chapters from 1). Absent: the
+   * guide's overview. Two chapters may share a title, so this, not the title,
+   * says which chapter.
+   */
+  chapterIndex?: number;
+  /** That chapter's title, for the export's heading. */
   chapter?: string;
   /** web-highlighter positions; when they no longer lead to the words, the guide re-anchors by text. */
   startMeta?: AnnotationTextMeta;

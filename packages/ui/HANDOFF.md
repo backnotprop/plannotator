@@ -3721,4 +3721,4 @@ Pinned by `components/diagram/diagramCamera.test.ts`, `components/diagram/Diagra
 
 ## `CodeAnnotation.guideProse`: comments on a Guided Review's prose (next ui release; additive, no core change)
 
-- **`CodeAnnotation.guideProse?: GuideProseAnchor`** (`types`): code review sets it on a global comment (`scope: 'general'`) made by selecting words in a Guided Review's overview or chapter text: `originalText`, optional `chapter` (the chapter's title; absent for the overview), optional web-highlighter positions. Hosts that never set it see no change.
+- **`CodeAnnotation.guideProse?: GuideProseAnchor`** (`types`): code review sets it on a global comment (`scope: 'general'`) made by selecting words in a Guided Review's overview or chapter text: `originalText`, optional `chapterIndex` (the chapter's 0-based place in reading order; absent for the overview) and `chapter` (its title, for headings), optional web-highlighter positions. Hosts that never set it see no change.

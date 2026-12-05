@@ -235,6 +235,20 @@ describe('renderProse host hook', () => {
     expect(seen).toContainEqual({ kind: 'overview' });
   });
 
+  test.skipIf(!hasDom)("the Everything else card's words are the viewer's, never handed to the host", async () => {
+    const seen: unknown[] = [];
+    const renderProse: GuideHostValue['renderProse'] = (prose, where) => {
+      seen.push(where);
+      return <div data-prose-wrap="">{prose}</div>;
+    };
+    const files = [makeFile('src/deliver.ts'), makeFile('src/backoff.ts'), makeFile('src/extra.ts')];
+    await mount(<View guide={{ ...GUIDE, unplacedFiles: ['src/extra.ts'] }} value={hostValue({ files, renderProse })} />);
+    const everythingElse = host!.querySelector(`[data-guide-section="${GUIDE.sections.length}"]`);
+    expect(everythingElse?.textContent).toContain("Changed files the guide didn't place");
+    expect(everythingElse!.querySelector('[data-prose-wrap]')).toBeNull();
+    expect(seen).not.toContainEqual(expect.objectContaining({ index: GUIDE.sections.length }));
+  });
+
   test.skipIf(!hasDom)('a null answer, or no hook, leaves the prose as drawn', async () => {
     await mount(<View guide={GUIDE} value={hostValue()} />);
     const without = overviewEl()!.innerHTML;
