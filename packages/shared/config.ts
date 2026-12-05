@@ -613,13 +613,6 @@ export interface PlannotatorConfig {
    */
   inboxAgentStatus?: boolean;
   /**
-   * "Repos you forked: only mine" (Settings → Reviews → Pull requests; off by default). On: in a repository the person
-   * forked (a project's `origin` is its fork), Reviews and the Pull requests board list only the person's own PRs (no
-   * Others search of it). Written by `POST /api/inbox/settings` `{ upstream_only_mine: { on } }`
-   * (packages/server/inbox-pull-upstream.ts).
-   */
-  inboxUpstreamOnlyMine?: boolean;
-  /**
    * Floating reply drafts (approval "inbox-reply-floaters"; the owner, 2026-11-08: off by default). On: a reply draft
    * set aside or left behind floats in the Inbox's bottom right corner. Off or unset: it stays in Drafts. Written by
    * Settings → Capabilities → Experimental (`POST /api/inbox/settings` `{ float_drafts: { on } }`), read on every request.

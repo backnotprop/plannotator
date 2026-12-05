@@ -1804,8 +1804,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     showArchivedCopies,
     reactionsCopies,
     /** Each linked machine's PR board (mark `pulls`), for the merged board (inbox-machine-pulls.ts). */
-    pullLists: (refresh: boolean, upstreams = false) => {
-      const snapshot = machinePulls.start(refresh, upstreams);
+    pullLists: (refresh: boolean) => {
+      const snapshot = machinePulls.start(refresh);
       return () => snapshot().map((entry) => ({ ...entry, name: links.get(entry.machine)?.name }));
     },
     pullLinkedThere: (key: string) => machinePulls.linkedThere(key),

@@ -15,7 +15,7 @@
  * TTL runs out.
  *
  * When gh's pick names another remote than `origin` (a fork clone), the read runs one more `git remote get-url origin`
- * and keeps its repository beside the answer (`origin`), for "Repos you forked: only mine" to tell a fork by.
+ * and keeps its repository beside the answer (`origin`), for inbox-pull-upstream.ts to tell a fork by.
  */
 
 import { INBOX_REPO_TTL_MS, type InboxProjectRepo } from "@plannotator/core/inbox-types";

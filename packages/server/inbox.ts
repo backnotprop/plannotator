@@ -407,7 +407,7 @@ import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
-import { createForkUpstreams, createUpstreamOnlyMineSetting, forkedOthersLeftOut, forkParentReader } from "./inbox-pull-upstream";
+import { createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
 import { createInboxPullReviewed, createInboxPullReviewedRoute } from "./inbox-pull-reviewed";
 import { createInboxPullDocket, createInboxPullDocketRoute } from "./inbox-pull-docket";
 import { createShipReader } from "./inbox-ship-read";
@@ -730,8 +730,6 @@ export interface InboxServerOptions {
   scheduled?: boolean;
   /** Code review, decided here instead of config.json `inboxCodeReview` (tests). Absent: config.json decides on every request. */
   codeReview?: boolean;
-  /** "Repos you forked: only mine", decided here instead of config.json `inboxUpstreamOnlyMine` (tests: two Inboxes in one process share config.json). */
-  upstreamOnlyMine?: boolean;
   /** The canvas, decided here instead of config.json `inboxCanvas` (tests). Absent: config.json decides on every request. */
   canvas?: boolean;
   /** Code review only, decided here instead of config.json `inboxReviewOnly` (tests). Takes effect only with Code review on. */
@@ -1893,13 +1891,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!safe) throw new InboxError("validation_error", "path: a file path in the repository.", { field: "path" });
     return candidate;
   };
-  // "Repos you forked: only mine" (inbox-pull-upstream.ts): a repository the person forked, read through their lists.
-  const upstreamOnlyMine = createUpstreamOnlyMineSetting({ loadConfig: () => (options.upstreamOnlyMine === undefined ? loadConfig() : { inboxUpstreamOnlyMine: options.upstreamOnlyMine }), saveConfig });
-  // A check that lands with a fork reads the lists again, as the switch does (a read never waits for one).
+  // A repository the person forked is read through their own lists only (inbox-pull-upstream.ts). A read never waits
+  // for the fork check; one that lands with a fork reads the lists again.
   const forkUpstreams = createForkUpstreams({
     parent: forkParentReader(options.refRunner ?? refCliRunner),
     onFound: () => {
-      if (!upstreamOnlyMine.on()) return;
       lastReviewsRead = null;
       pullHiddenChanged();
     },
@@ -1910,9 +1906,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Every project on a repository (two clones are two projects), and the repositories to ask the forge about: not a
   // hidden one (inbox-pull-hidden-reads.ts). A project's origin is read once before its first list (the cache is
   // read-behind), so the first open after a start is not empty; after that the cache's own refresh keeps it.
-  // `upstreams`: the projects' repositories that the person forked, found while the setting is on or when a linked
-  // machine asks (`ask.upstreams`); only the setting marks them `mine_only`.
-  const pullProjects = async (ask: { upstreams?: boolean } = {}): Promise<{ projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[]; hosts: string[]; upstreams: Set<string> }> => {
+  const pullProjects = async (): Promise<{ projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[]; hosts: string[] }> => {
     const projectsNow = store.allProjects();
     const reposNow = await Promise.all(
       projectsNow.map(async (project) => {
@@ -1929,13 +1923,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const repo = reposNow[i];
       return repo?.host ? [{ project_id: store.canonicalProjectId(project.id), host: repo.host, repo: repo.display, origin: repos.origin(project.root) }] : [];
     });
-    const onlyMine = upstreamOnlyMine.on();
-    const upstreams = onlyMine || ask.upstreams ? forkUpstreams.known(origins) : new Set<string>();
-    const mineOnly = onlyMine ? upstreams : new Set<string>();
+    const mineOnly = forkUpstreams.known(origins);
     const changed = mineOnlyBefore ? reposChangedOf(mineOnlyBefore, mineOnly) : [];
     mineOnlyBefore = mineOnly;
     if (changed.length > 0) pullRiskAuto?.forgetRepos(changed);
-    return { ...pullProjectsOf(origins, (repo) => pullHidden.hasRepo(repo), (repo) => mineOnly.has(repo)), upstreams };
+    return pullProjectsOf(origins, (repo) => pullHidden.hasRepo(repo), (repo) => mineOnly.has(repo));
   };
   /**
    * Keys this Inbox has not read yet (it restarted since the window's list): read the list once, then look again. An
@@ -4721,8 +4713,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     bro: { on: broOn() },
     /** Agent status (config.json `inboxAgentStatus`): off unless the person turned it on. */
     agent_status: { on: agentStatus.on() },
-    /** "Repos you forked: only mine" (config.json `inboxUpstreamOnlyMine`, Settings → Reviews): off unless the person turned it on. */
-    upstream_only_mine: { on: upstreamOnlyMine.on() },
     /** Floating reply drafts (config.json `inboxFloatDrafts`): off unless the person turned it on. */
     float_drafts: { on: floatDraftsOn() },
     /** The warning before a Mark read that sets questions aside (config.json `inboxMarkReadWarning`): on unless turned off. */
@@ -7547,18 +7537,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             throw cause;
           }
         }
-        // `upstreams=1`, a linked machine's board read: the repositories here that the person forked, so its merged
-        // board can leave out their PRs that are not the person's own (inbox-pull-upstream.ts).
-        const farUpstreams = url.searchParams.get("upstreams") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
-        const { projectsByRepo, wanted, hosts, upstreams } = await pullProjects({ upstreams: farUpstreams });
+        const { projectsByRepo, wanted, hosts } = await pullProjects();
         // `others=1`: the person has the Others view open, so Others is read as often as the list. `everywhere=1`: the
         // Pull requests page, the person's own PRs in any repository (approval "inbox-pr-dashboard"). `machines=1` with
         // it: the linked machines' boards too, read beside this one and never waited for (a machine's door never passes
         // `machines`): what each had once this list is done, the rest on the window's next read (`pending`).
         const everywhere = url.searchParams.get("everywhere") === "1";
         const refresh = url.searchParams.get("refresh") === "1";
-        const onlyMine = upstreamOnlyMine.on();
-        const far = everywhere && url.searchParams.get("machines") === "1" ? machines.pullLists(refresh, onlyMine) : null;
+        const far = everywhere && url.searchParams.get("machines") === "1" ? machines.pullLists(refresh) : null;
         const listed = await pulls.list(wanted, { refresh, others: url.searchParams.get("others") === "1", everywhere, hosts });
         // Risk is judged for the projects' PRs only, as before: the page never starts an agent on a repository it doesn't work in.
         pullRisk.assess(everywhere ? listed.pulls.filter((pull) => projectsByRepo.has(`${pull.host}/${pull.repo}`.toLowerCase())) : listed.pulls, { covered: pulls.othersCovered(listed), board: everywhere });
@@ -7577,14 +7563,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         notePullThreads(listed.pulls, links);
         const own = { ...listed, pulls: pullLooked.on(listed.pulls), links, projects: Object.fromEntries(projectsByRepo), cards };
         const farBoards = far ? far() : [];
-        const merged = farBoards.length > 0 ? mergePullBoards(own, farBoards) : own;
-        const forked = new Set([...upstreams, ...farBoards.flatMap((entry) => entry.board?.upstreams ?? [])]);
-        const board = onlyMine && farBoards.length > 0 ? forkedOthersLeftOut(merged, forked, new Set([...Object.keys(pullDocket.all()), ...Object.keys(merged.links)])) : merged;
+        const board = farBoards.length > 0 ? mergePullBoards(own, farBoards) : own;
         if (farBoards.length > 0) settled = pullHidden.settle(board.pulls) || settled;
         if (settled) pullHiddenChanged();
         pullReviewed.settle(board.pulls);
         pullDocket.settle(board.pulls);
-        return json({ serverSession, ...board, ...(byWindow ? { pulls: pullHidden.shown(board.pulls), hidden: hiddenList(), hidden_repos: pullHidden.repos(), marked_reviewed: pullReviewed.all(), docket: pullDocket.all() } : farUpstreams ? { upstreams: [...upstreams] } : {}) });
+        return json({ serverSession, ...board, ...(byWindow ? { pulls: pullHidden.shown(board.pulls), hidden: hiddenList(), hidden_repos: pullHidden.repos(), marked_reviewed: pullReviewed.all(), docket: pullDocket.all() } : {}) });
       }
       // Reviews (approval "inbox-reviews-page"; inbox-reviews.ts and core's inbox-reviews.ts): one row per thread with
       // a review card (the same thread the Inbox lists, never a copy), with the PRs it owns, plus the listed PRs no
@@ -7606,9 +7590,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cached = url.searchParams.get("cached") === "1";
         if (cached && !lastReviewsRead) return json({ serverSession, cold: true });
         const last = cached ? lastReviewsRead : null;
-        const { projectsByRepo, wanted, hosts, upstreams } = last ?? (await pullProjects());
+        const { projectsByRepo, wanted, hosts } = last ?? (await pullProjects());
         const listed = last?.listed ?? (await pulls.list(wanted, { refresh: url.searchParams.get("refresh") === "1", others: url.searchParams.get("others") === "1", hosts }));
-        lastReviewsRead = { projectsByRepo, wanted, hosts, upstreams, listed };
+        lastReviewsRead = { projectsByRepo, wanted, hosts, listed };
         if (!cached) shipWatch.saw(listed.pulls);
         pullRisk.assess(listed.pulls, { covered: pulls.othersCovered(listed) });
         pullRiskAuto?.resume();
@@ -8355,7 +8339,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.steps === undefined &&
           body.bro === undefined &&
           body.agent_status === undefined &&
-          body.upstream_only_mine === undefined &&
           body.float_drafts === undefined &&
           body.mark_read_warning === undefined &&
           body.split_view === undefined &&
@@ -8372,7 +8355,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, upstream_only_mine, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
@@ -8422,7 +8405,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.steps !== undefined) saveSteps(body.steps, true);
         if (body.bro !== undefined) saveBro(body.bro, true);
         if (body.agent_status !== undefined) agentStatus.save(body.agent_status, true);
-        if (body.upstream_only_mine !== undefined) upstreamOnlyMine.save(body.upstream_only_mine, true);
         if (body.float_drafts !== undefined) saveFloatDrafts(body.float_drafts, true);
         if (body.mark_read_warning !== undefined) saveMarkReadWarning(body.mark_read_warning, true);
         if (body.split_view !== undefined) saveSplitView(body.split_view, true);
@@ -8462,13 +8444,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const steps = body.steps === undefined ? { on: stepsOn() } : saveSteps(body.steps);
         const bro = body.bro === undefined ? { on: broOn() } : saveBro(body.bro);
         const agentStatusNow = body.agent_status === undefined ? { on: agentStatus.on() } : agentStatus.save(body.agent_status);
-        const onlyMineWas = upstreamOnlyMine.on();
-        const onlyMineNow = body.upstream_only_mine === undefined ? { on: onlyMineWas } : upstreamOnlyMine.save(body.upstream_only_mine);
-        // Reviews' kept read is not served meanwhile, and every window reads its lists again (as after a hide).
-        if (onlyMineNow.on !== onlyMineWas) {
-          lastReviewsRead = null;
-          pullHiddenChanged();
-        }
         const floatDrafts = body.float_drafts === undefined ? { on: floatDraftsOn() } : saveFloatDrafts(body.float_drafts);
         const markReadWarning = body.mark_read_warning === undefined ? { on: markReadWarningOn() } : saveMarkReadWarning(body.mark_read_warning);
         const splitView = body.split_view === undefined ? { on: splitViewOn() } : saveSplitView(body.split_view);
@@ -8494,7 +8469,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, upstream_only_mine: onlyMineNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {

@@ -1,62 +1,38 @@
 /**
- * "Repos you forked: only mine" (Settings → Reviews → Pull requests; config.json `inboxUpstreamOnlyMine`, off by
- * default). A clone of the person's fork whose `gh repo set-default` is the original repository has the original as
- * its project's repository (inbox-repos.ts), so the Others search lists every open PR of it, and those PRs fill the
- * Others ceiling and the board. On, such a repository is left out of the Others search, the board's only read of other
- * people's PRs there. The person's own lists (requested, authored, assigned, merged) still name it, a search of their
- * reviews there and a read by number of the PRs they chose there (inbox-pulls.ts `MineOnlyReads`) keep the rest of
- * theirs, so those stay in Reviews and on the board. Every other repository reads as before.
+ * A repository the person forked lists only their own PRs. A clone of the person's fork whose `gh repo set-default` is
+ * the original repository has the original as its project's repository (inbox-repos.ts, kept for `#123` links), so the
+ * Others search would list every open PR of it, and those PRs fill the Others ceiling and the board. Such a repository
+ * is read through the person's own lists only (`mine_only`): no Others search names it. Their own lists (requested,
+ * authored, assigned, merged) still name it, and a search of their reviews there and a read by number of the PRs they
+ * chose there (inbox-pulls.ts `MineOnlyReads`) keep the rest of theirs, in Reviews and on the board. Every other
+ * repository reads as before.
  *
  * A project's repository is one the person forked when its `origin` names another repository on the same forge host
- * (SSH aliases folded) and GitHub says that one is a fork whose parent is the project's repository (`gh api
- * repos/<origin>` → `parent.full_name`, case aside). A read never waits for that answer; it is kept for this Inbox's
- * run, and a failure counts as "not a fork" and is asked again after `INBOX_REPO_TTL_MS`. GitLab and Bitbucket are
- * never asked.
- *
- * Linked machines: each machine reads its own projects' PRs under its own setting. With the setting on here, the
- * merged board follows one rule per repository: in one this machine or a linked one knows the person forked
- * (`upstreams=1` on a board read asks that machine), only the person's own PRs and the ones they chose stay.
+ * (SSH aliases folded), GitHub says that one is a fork whose parent is the project's repository (case aside), and the
+ * person cannot push to, triage or maintain the parent: someone who maintains it sees every PR there, fork or not. A
+ * read never waits for that answer; it is kept for this Inbox's run, and a failure counts as "not a fork" and is asked
+ * again after `INBOX_REPO_TTL_MS`. GitLab and Bitbucket are never asked.
  */
 import { classifyForgeHost, normalizeForgeHost } from "@plannotator/core/forge-refs";
-import { inboxPullRepoKey, INBOX_REPO_TTL_MS, type InboxPull } from "@plannotator/core/inbox-types";
-import type { PlannotatorConfig } from "@plannotator/shared/config";
-import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxPullRepoKey, INBOX_REPO_TTL_MS } from "@plannotator/core/inbox-types";
 import type { RefRunner } from "./ref-cards";
 
-export interface InboxUpstreamOnlyMineSetting {
-  on(): boolean;
-  /** A save's `upstream_only_mine`: `{ on: boolean }` exactly, else a `validation_error`. `validateOnly`: checked, nothing written. */
-  save(input: unknown, validateOnly?: boolean): { on: boolean };
-}
-
-export function createUpstreamOnlyMineSetting(deps: {
-  loadConfig: () => Pick<PlannotatorConfig, "inboxUpstreamOnlyMine">;
-  saveConfig: (change: Pick<PlannotatorConfig, "inboxUpstreamOnlyMine">) => void;
-}): InboxUpstreamOnlyMineSetting {
-  const on = () => deps.loadConfig().inboxUpstreamOnlyMine === true;
-  return {
-    on,
-    save(input, validateOnly = false) {
-      if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
-        throw new InboxError("validation_error", "upstream_only_mine: { on: boolean }.", { field: "upstream_only_mine" });
-      }
-      const next = (input as { on: boolean }).on;
-      if (validateOnly) return { on: on() };
-      deps.saveConfig({ inboxUpstreamOnlyMine: next });
-      if (on() !== next) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
-      return { on: on() };
-    },
-  };
-}
-
-/** A repository's parent on GitHub (`owner/repo`), "" when it is no fork; throws when gh could not say. */
+/** A repository's parent on GitHub (`owner/repo`) when the person only reads it, "" otherwise; throws when gh could not say. */
 export type ForkParentReader = (host: string, repo: string) => Promise<string>;
+
+/** Permissions that make the person one who looks after the parent's PRs: its every PR stays listed. */
+const MAINTAINS = new Set(["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"]);
+const FORK_PARENT_QUERY = "query InboxForkParent($o: String!, $n: String!) { repository(owner: $o, name: $n) { parent { nameWithOwner viewerPermission } } }";
 
 export function forkParentReader(run: RefRunner): ForkParentReader {
   return async (host, repo) => {
-    const result = await run("gh", ["api", "--hostname", host, `repos/${repo}`, "--jq", '.parent.full_name // ""']);
-    if (result.exitCode !== 0) throw new Error(`gh api repos/${repo}: exit ${result.exitCode}`);
-    return result.stdout.trim();
+    const [owner, name, extra] = repo.split("/");
+    if (!owner || !name || extra !== undefined) return "";
+    const result = await run("gh", ["api", "graphql", "--hostname", host, "-f", `query=${FORK_PARENT_QUERY}`, "-f", `o=${owner}`, "-f", `n=${name}`]);
+    if (result.exitCode !== 0) throw new Error(`gh api graphql ${repo}: exit ${result.exitCode}`);
+    const parent = (JSON.parse(result.stdout) as { data?: { repository?: { parent?: { nameWithOwner?: unknown; viewerPermission?: unknown } | null } | null } }).data?.repository?.parent;
+    if (!parent || typeof parent.nameWithOwner !== "string" || MAINTAINS.has(String(parent.viewerPermission))) return "";
+    return parent.nameWithOwner;
   };
 }
 
@@ -80,7 +56,7 @@ export interface ForkUpstreams {
 
 export function createForkUpstreams(options: {
   parent: ForkParentReader;
-  /** A check landed that found a fork: the lists read again, as after the switch. */
+  /** A check landed that found a fork: the lists read again. */
   onFound?: () => void;
   now?: () => number;
   retryMs?: number;
@@ -127,17 +103,4 @@ export function createForkUpstreams(options: {
       while (asking.size > 0) await Promise.all([...asking.values()]);
     },
   };
-}
-
-/** One of the person's own PRs: theirs, asked of them, assigned to them, or reviewed by them. */
-const ownPull = (pull: Pick<InboxPull, "mine" | "requested" | "assigned" | "reviewed">) => pull.mine || pull.requested || pull.assigned === true || pull.reviewed === true;
-
-/**
- * The merged board with the setting on: a PR that is not the person's own and not one they chose (`chosen`: docketed,
- * tied to an agent's thread), in a repository this machine or a linked one knows the person forked (`forked`), is left
- * out. One rule for the repository: this machine's rows of one only a linked machine knows too.
- */
-export function forkedOthersLeftOut<T extends { pulls: InboxPull[] }>(board: T, forked: ReadonlySet<string>, chosen: ReadonlySet<string>): T {
-  if (forked.size === 0) return board;
-  return { ...board, pulls: board.pulls.filter((pull) => ownPull(pull) || chosen.has(pull.key) || !forked.has(inboxPullRepoKey(pull.host, pull.repo))) };
 }

@@ -23,10 +23,3 @@ export interface CloudflareAccessSettings {
   allowed: string[];
   tunnel: { state: 'starting' | 'connected' | 'retrying' | 'missing' | 'stopped'; pid: number | null; connections: number; restarts: number; error: string | null } | null;
 }
-
-/** Settings → General's cookie switch (SettingsModel.cookie_host). */
-export interface InboxCookieHost {
-  on: boolean;
-  env: string | null;
-  url_host: string | null;
-}

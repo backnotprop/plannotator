@@ -15,10 +15,10 @@ export function useReviewsShown(settings: SettingsModel | null): boolean {
   return shown;
 }
 
-export function ReviewsSection({ phone, upstreamOnlyMine }: { phone: boolean; upstreamOnlyMine?: { on: boolean } }) {
+export function ReviewsSection({ phone }: { phone: boolean }) {
   return (
     <PanePart loading={<div className="ib-skel" aria-hidden="true" />} onFailed={ReviewsSettingsPart.retry}>
-      <ReviewsSettingsPart.Part phone={phone} upstreamOnlyMine={upstreamOnlyMine} />
+      <ReviewsSettingsPart.Part phone={phone} />
     </PanePart>
   );
 }

@@ -35,8 +35,6 @@ export interface FarBoard {
   cards: Record<string, InboxPullCard>;
   hosts: InboxPullHost[];
   judgments: Record<string, InboxPullRiskJudgment>;
-  /** Its repositories that the person forked (`inboxPullRepoKey`), when asked (`upstreams=1`; inbox-pull-upstream.ts). */
-  upstreams?: string[];
 }
 
 const STATES = new Set(["open", "draft", "merged", "closed"]);
@@ -81,8 +79,7 @@ export function parseFarBoard(list: unknown, risk: unknown, readAt: string): Far
   for (const [key, judgment] of Object.entries(obj(obj(risk)?.judgments) ?? {})) {
     if (keys.has(key) && LEVELS.has(obj(judgment)?.level) && typeof judgment.why === "string") judgments[key] = judgment as InboxPullRiskJudgment;
   }
-  const upstreams = Array.isArray(answer.upstreams) ? answer.upstreams.filter((repo: unknown): repo is string => text(repo, 700)) : null;
-  return { read_at: readAt, pulls, links, projects, cards, hosts, judgments, ...(upstreams ? { upstreams } : {}) };
+  return { read_at: readAt, pulls, links, projects, cards, hosts, judgments };
 }
 
 /** One linked machine's part of the merged board: its board as last read (null before the first), and whether a read runs. */
@@ -148,13 +145,13 @@ export function createMachinePulls(options: { peers: () => Iterable<PeerLink>; n
   };
 
   /** Read that machine's board now (or join the read under way). Never throws: a failed read keeps the last one. */
-  const read = (peer: PeerLink, refresh: boolean, upstreams = false): Promise<void> => {
+  const read = (peer: PeerLink, refresh: boolean): Promise<void> => {
     const running = reading.get(peer.id);
     if (running) return running.done;
     const abort = new AbortController();
     const run = (async () => {
       try {
-        const list = await readJson(peer, "pulls", `?everywhere=1${refresh ? "&refresh=1" : ""}${upstreams ? "&upstreams=1" : ""}`, abort.signal);
+        const list = await readJson(peer, "pulls", `?everywhere=1${refresh ? "&refresh=1" : ""}`, abort.signal);
         if (abort.signal.aborted) return;
         const risk = list ? await readJson(peer, "pulls/risk", "", abort.signal).catch(() => null) : null;
         const board = parseFarBoard(list, risk, now().toISOString());
@@ -176,12 +173,11 @@ export function createMachinePulls(options: { peers: () => Iterable<PeerLink>; n
      * Each linked machine that takes `pulls`: a read of its board starts now while it is online (or joins the one under
      * way), never waited for, so this machine's own board is never held up by another's. The answer is what each had
      * when it is asked (`snapshot`, after this machine's own list): its board as last read (an asleep machine's rows
-     * stay), and `pending` while its read goes on, so the window asks again for it. `upstreams`: each machine is asked
-     * which of its repositories the person forked ("Repos you forked: only mine" is on here).
+     * stay), and `pending` while its read goes on, so the window asks again for it.
      */
-    start(refresh: boolean, upstreams = false): () => FarBoardEntry[] {
+    start(refresh: boolean): () => FarBoardEntry[] {
       const peers = takers();
-      for (const peer of peers) if (peer.state === "online") void read(peer, refresh, upstreams);
+      for (const peer of peers) if (peer.state === "online") void read(peer, refresh);
       return () => peers.map((peer) => ({ machine: peer.id, board: boards.get(peer.id) ?? null, pending: reading.has(peer.id), ...(peer.list?.marks.includes("pulls-looked") ? { looked: true } : {}) }));
     },
     /** The reads under way, done (tests). */

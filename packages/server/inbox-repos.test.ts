@@ -124,7 +124,7 @@ test("a fork checkout links refs to the remote `gh repo set-default` picked, not
   // Without gh's choice, origin wins.
   expect(await readInboxProjectRepo(fork)).toEqual({ display: "me/project", host: "github.com" });
   Bun.spawnSync(["git", "config", "remote.upstream.gh-resolved", "base"], { cwd: fork });
-  // origin's repository comes beside it ("Repos you forked: only mine" tells a fork by it), and the cache
+  // origin's repository comes beside it (inbox-pull-upstream.ts tells a fork by it), and the cache
   // keeps it apart from the repository windows and links are given.
   expect(await readInboxProjectRepo(fork)).toEqual({ display: "org/project", host: "github.com", origin: { display: "me/project", host: "github.com" } });
   const cache = createInboxRepoCache();

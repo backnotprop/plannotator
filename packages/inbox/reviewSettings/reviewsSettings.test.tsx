@@ -14,7 +14,6 @@ import { ReviewSettingsPage } from '@plannotator/ui/components/settings/ReviewSe
 import { CLASSIC_REVIEW_SETTINGS_CONTROLS } from '@plannotator/ui/components/settings/reviewSettingsControls';
 import { CALL_FLOW_WORDS, DISPLAY_WORDS, FILES_WORDS, FONT_WORDS, HOVER_WORDS, POWER_UP_WORDS, SEMANTIC_WORDS } from '@plannotator/ui/components/settings/reviewSettingsWords';
 import ReviewsSettings from './ReviewsSettings';
-import { resetUpstreamOnlyMineForTests } from './UpstreamOnlyMine';
 import { inboxServerSync } from '../theme';
 import { resetPageSessionForTests, setPageSession } from '../api';
 
@@ -101,7 +100,6 @@ afterEach(async () => {
   globalThis.fetch = realFetch;
   configStore.resetServerSync();
   resetPageSessionForTests();
-  resetUpstreamOnlyMineForTests();
 });
 
 test.skipIf(!hasDom)("a change on the Inbox's Reviews page writes code review's stored value, and code review's page reads it", async () => {
@@ -200,57 +198,4 @@ test.skipIf(!hasDom)("a Power Up key saved on the Inbox's page goes to the opini
   // The key worked, so Power Up turns on, and that reaches config.json too.
   await flush();
   expect(settingsPosts(sent).some((body) => (body.diff_options as Record<string, unknown> | undefined)?.power_up === true)).toBe(true);
-});
-
-const ONLY_MINE = 'Repos you forked: only mine';
-/** The save's fetch answers on a later tick: let it land. */
-const landed = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-
-test.skipIf(!hasDom)('Pull requests closes the page: its switch saves "Repos you forked: only mine" and shows the press until a settings read after the save', async () => {
-  const sent = fakeInbox();
-  const before = { on: false };
-  const inbox = await render(<ReviewsSettings upstreamOnlyMine={before} />);
-  const groups = [...inbox.querySelectorAll('section.ib-sgroup > h2')].map((h) => h.textContent);
-  expect(groups.at(-1)).toBe('Pull requests');
-  expect(switchNamed(inbox, ONLY_MINE)!.getAttribute('aria-checked')).toBe('false');
-
-  await act(async () => switchNamed(inbox, ONLY_MINE)!.click());
-  await landed();
-  expect(settingsPosts(sent).filter((body) => 'upstream_only_mine' in body)).toEqual([{ upstream_only_mine: { on: true } }]);
-  expect(switchNamed(inbox, ONLY_MINE)!.getAttribute('aria-checked')).toBe('true');
-  // Drawn again from the same settings, not read since the save (another section, then back): the press still shows.
-  const again = await render(<ReviewsSettings upstreamOnlyMine={before} />);
-  expect(switchNamed(again, ONLY_MINE)!.getAttribute('aria-checked')).toBe('true');
-  // Settings read again after the save say on; the next press turns it off.
-  const reread = await render(<ReviewsSettings upstreamOnlyMine={{ on: true }} />);
-  expect(switchNamed(reread, ONLY_MINE)!.getAttribute('aria-checked')).toBe('true');
-  await act(async () => switchNamed(reread, ONLY_MINE)!.click());
-  expect(settingsPosts(sent).filter((body) => 'upstream_only_mine' in body).at(-1)).toEqual({ upstream_only_mine: { on: false } });
-});
-
-test.skipIf(!hasDom)("another window's flip back wins over a press made here, once a settings read after the save says so", async () => {
-  fakeInbox();
-  const before = { on: false };
-  const inbox = await render(<ReviewsSettings upstreamOnlyMine={before} />);
-  await act(async () => switchNamed(inbox, ONLY_MINE)!.click());
-  await landed();
-  expect(switchNamed(inbox, ONLY_MINE)!.getAttribute('aria-checked')).toBe('true');
-  // Window B turned it off again: this window's next settings read says off, the value it was pressed over.
-  const flippedBack = await render(<ReviewsSettings upstreamOnlyMine={{ on: false }} />);
-  expect(switchNamed(flippedBack, ONLY_MINE)!.getAttribute('aria-checked')).toBe('false');
-  const later = await render(<ReviewsSettings upstreamOnlyMine={before} />);
-  expect(switchNamed(later, ONLY_MINE)!.getAttribute('aria-checked')).toBe('false');
-});
-
-test.skipIf(!hasDom)('a save that fails puts the switch back; an Inbox that does not say the setting draws no Pull requests group', async () => {
-  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'nope' }), { status: 500, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
-  const inbox = await render(<ReviewsSettings upstreamOnlyMine={{ on: false }} />);
-  await act(async () => switchNamed(inbox, ONLY_MINE)!.click());
-  await landed();
-  expect(switchNamed(inbox, ONLY_MINE)!.getAttribute('aria-checked')).toBe('false');
-
-  fakeInbox();
-  const older = await render(<ReviewsSettings />);
-  expect(switchNamed(older, ONLY_MINE)).toBeUndefined();
-  expect(older.textContent).not.toContain('Pull requests');
 });

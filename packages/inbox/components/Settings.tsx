@@ -1078,7 +1078,7 @@ export function SettingsPage(props: SettingsPageProps) {
         body = <RowsSection phone={phone} onAppearance={() => onSection?.('appearance')} {...props.rowsPreview} />;
         break;
       case 'reviews':
-        body = <ReviewsSection phone={phone} upstreamOnlyMine={settings?.upstream_only_mine} />;
+        body = <ReviewsSection phone={phone} />;
         break;
       case 'agents':
         body = <AgentsSection settings={settings} context={context} onToggleTool={onToggleTool} agents={props.agents} onAgents={props.onAgents} />;

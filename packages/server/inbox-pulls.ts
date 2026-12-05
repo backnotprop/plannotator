@@ -405,7 +405,7 @@ export function githubOthersSearches(repos: readonly string[]): { searches: stri
 }
 
 /**
- * The person's reviews in the repositories read through their own lists only ("Repos you forked: only mine"): GitHub
+ * The person's reviews in the repositories read through their own lists only (inbox-pull-upstream.ts): GitHub
  * drops a review request once the review is in, so `review-requested:@me` alone loses a PR they approved.
  */
 export function githubReviewedSearches(repos: readonly string[]): string[] {
@@ -524,14 +524,13 @@ export function parseGithubPulls(stdout: string, host: string, part: PullsPart =
   const login = str(obj(data.viewer).login) || null;
   const out = new Map<string, InboxPull>();
   const avatars: Record<string, string> = {};
-  const read = (list: unknown, flag: "requested" | "assigned" | "reviewed" | null) => {
+  const read = (list: unknown, flag: "requested" | "assigned" | null) => {
     for (const item of nodes(list)) {
       const repo = str(obj(item.repository).nameWithOwner);
       const parts = splitPath(repo);
       const number = num(item.number);
       if (!parts || number < 1) continue;
       const key = forgeRefKey({ platform: "github", host, owner: parts.owner, repo: parts.repo, number, kind: "pull" });
-      const reviewedByMe = flag === "reviewed" || (login !== null && nodes(item.latestReviews).some((r) => str(obj(r.author).login) === login));
       const author = str(obj(item.author).login) || null;
       const avatar = author ? avatarOf(obj(item.author).avatarUrl, host) : "";
       if (author && avatar) avatars[author] = avatar;
@@ -566,7 +565,6 @@ export function parseGithubPulls(stdout: string, host: string, part: PullsPart =
         ...(GH_WRITERS.has(str(item.authorAssociation)) ? { author_member: true as const } : {}),
         requested: flag === "requested" || earlier?.requested === true,
         ...(flag === "assigned" || earlier?.assigned === true ? { assigned: true } : {}),
-        ...(reviewedByMe || earlier?.reviewed === true ? { reviewed: true as const } : {}),
         state,
         base: str(item.baseRefName),
         head: str(item.headRefName),
@@ -604,7 +602,7 @@ export function parseGithubPulls(stdout: string, host: string, part: PullsPart =
   read(list("assigned"), "assigned");
   read(list("requested"), "requested");
   // Scoped to the repositories read through the person's own lists only, so the same rows serve both parts.
-  read(data.reviewed, "reviewed");
+  read(data.reviewed, null);
   read(data.kept, null);
   const capped = cappedOf([list("requested"), list("authored"), list("assigned")], "issueCount");
   return { login, pulls: [...out.values()], avatars, ...(capped ? { capped } : {}), ...budget };
@@ -2201,7 +2199,7 @@ export function createInboxPulls(
           // to show waits for its read.
           // An answer that read no details of a repository hidden then, shown again now, is read again too.
           const shownAgain = (answer: HostAnswer | null) => !!answer?.undetailed?.some((repo) => !options.repoHidden?.(repo));
-          // What is read of the mine-only repositories changed (the switch, a docketing): the board reads again too.
+          // What is read of the mine-only repositories changed (a fork found, a docketing): the board reads again too.
           const mineChanged = !!state.answer && mineOnlyPartOf(state.answer.repos) !== mineOnlyKeyOf(mine);
           const ownDue = everywhere
             ? due(own.answer, state.health, refresh) || ((shownAgain(own.answer) || mineChanged) && backoffAllows(state.health, now(), false))

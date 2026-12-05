@@ -1,24 +1,21 @@
 /**
- * "Repos you forked: only mine" (inbox-pull-upstream.ts). A scripted gh stands in for GitHub and keeps every call; the
- * Inbox is real, its projects' remotes are given. What regresses:
- *  - with the setting on, a repository the person forked still named by an Others search, so other people's PRs there
- *    fill Reviews and the board, or the person's own PRs and the ones they review there leaving with them;
- *  - a plain clone, a repository whose fork check failed, or the setting off losing any PR;
- *  - GitHub asked about a fork on every list read, a failure never asked again, a GitLab host asked at all;
- *  - the setting not kept in config.json, or a malformed value written;
- *  - a merged board keeping a linked machine's PRs, not the person's own, of a repository the person forked, or a far
- *    machine's `upstreams` lost on the way in.
+ * A repository the person forked lists only their own PRs (inbox-pull-upstream.ts). A scripted gh stands in for
+ * GitHub and keeps every call; the Inbox is real, its projects' remotes are given. What regresses:
+ *  - a repository the person forked still named by an Others search, so other people's PRs there fill Reviews and the
+ *    board, or the person's own PRs, the ones they review and the ones they docketed there leaving with them;
+ *  - someone who can push to, triage or maintain that repository losing anyone's PRs there;
+ *  - a plain clone, or a repository whose fork check failed, losing any PR;
+ *  - GitHub asked about a fork on every list read, a failure never asked again, a GitLab host asked at all.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxPull } from "@plannotator/core/inbox-types";
 import type { RefRunner } from "@plannotator/shared/ref-cards";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { parseFarBoard } from "./inbox-machine-pulls";
-import { createForkUpstreams, forkedOthersLeftOut } from "./inbox-pull-upstream";
+import { createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
 import { waitFor } from "../../tests/helpers/inbox-world";
 
 const HOST = "github.com";
@@ -58,14 +55,20 @@ interface FakeGh {
   others: Node[];
   /** `owner/repo` → its parent's `owner/repo` ("" for none); a repository not here fails. */
   parents: Record<string, string>;
+  /** The person's permission on every parent (GitHub's `viewerPermission`). */
+  permission: string;
   /** Holds every parent ask until it resolves (a slow GitHub). */
   gate: Promise<void> | null;
   othersSearches(): string[];
   ownSearches(): string[];
-  parentAsks(): string[][];
+  /** Each fork check: the host asked and the `owner/repo` asked about. */
+  parentAsks(): { host: string | undefined; repo: string }[];
   keptAsks(): string[][];
   run: RefRunner;
 }
+
+const argOf = (args: string[], name: string) => args.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
+const isParentAsk = (args: string[]) => args.some((a) => a.startsWith("query=query InboxForkParent"));
 
 function gh(): FakeGh {
   const g: FakeGh = {
@@ -73,24 +76,25 @@ function gh(): FakeGh {
     own: { requested: [], authored: [], assigned: [], merged: [], reviewed: [] },
     others: [],
     parents: {},
+    permission: "READ",
     gate: null,
     othersSearches: () => g.calls.flatMap((args) => (args.some((a) => a.includes("InboxPullsOthers")) ? args.filter((a) => /^others\d+=/.test(a)) : [])),
     ownSearches: () => g.calls.flatMap((args) => (args.some((a) => a.startsWith("query=query InboxPulls(") || a.startsWith("query=query InboxPulls ")) ? args.filter((a) => /^\w+=is:pr/.test(a) && !/^others/.test(a)) : [])),
-    parentAsks: () => g.calls.filter((args) => args[0] === "api" && args.some((a) => /^repos\/[^/]+\/[^/]+$/.test(a))),
+    parentAsks: () => g.calls.filter(isParentAsk).map((args) => ({ host: args[args.indexOf("--hostname") + 1], repo: `${argOf(args, "o")}/${argOf(args, "n")}` })),
     keptAsks: () => g.calls.filter((args) => args.some((a) => a.startsWith("query=query InboxPullsKept"))),
     run: (async (cli, args) => {
       if (cli !== "gh") return { stdout: "", stderr: "not found", exitCode: 127 };
       if (args[0] === "auth") return { stdout: JSON.stringify({ hosts: { [HOST]: [{ login: "dana", active: true, state: "success" }] } }), stderr: "", exitCode: 0 };
       g.calls.push(args);
-      const repoPath = args[0] === "api" ? args.find((a) => /^repos\/[^/]+\/[^/]+$/.test(a)) : undefined;
-      if (repoPath) {
+      const arg = (name: string) => argOf(args, name);
+      if (isParentAsk(args)) {
         if (g.gate) await g.gate;
-        const parent = g.parents[repoPath.slice(6)];
-        return parent === undefined ? { stdout: "", stderr: "HTTP 502", exitCode: 1 } : { stdout: `${parent}\n`, stderr: "", exitCode: 0 };
+        const parent = g.parents[`${arg("o")}/${arg("n")}`];
+        if (parent === undefined) return { stdout: "", stderr: "HTTP 502", exitCode: 1 };
+        return { stdout: JSON.stringify({ data: { repository: { parent: parent ? { nameWithOwner: parent, viewerPermission: g.permission } : null } } }), stderr: "", exitCode: 0 };
       }
-      const query = args.find((a) => a.startsWith("query="))?.slice(6);
+      const query = arg("query");
       if (!query) return { stdout: "", stderr: "HTTP 404", exitCode: 1 };
-      const arg = (name: string) => args.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
       const data: Record<string, unknown> = { viewer: { login: "dana" }, rateLimit: { cost: 1, remaining: 4000, resetAt: "2026-12-01T01:00:00Z" } };
       if (query.startsWith("query InboxPullsDetails")) {
         const ids = [...query.matchAll(/"(PR_[^"]+)"/g)].map((m) => m[1]!);
@@ -133,17 +137,16 @@ afterEach(async () => {
 
 /**
  * An Inbox with two projects: `ledger`, a clone of the person's fork whose gh default is the repository they forked
- * (`plainLedger`: its origin is that repository too; `originHost`: the origin's host as its URL names it), and `web`, a
- * plain clone. Others: tomas's PRs in each, one the person reviewed; the person's own: their PR in the forked
- * repository and one asking for their review there.
+ * (`plainLedger`: its origin is that repository too; `originHost`: the origin's host as its URL names it;
+ * `permission`: the person's on that repository), and `web`, a plain clone. Others: tomas's PRs in each, one the person
+ * reviewed; the person's own: their PR in the forked repository and one asking for their review there.
  */
-async function world(options: { onlyMine?: boolean; plainLedger?: boolean; origin?: string; originHost?: string; parent?: string; gate?: Promise<void> } = {}) {
+async function world(options: { plainLedger?: boolean; origin?: string; originHost?: string; parent?: string; permission?: string; gate?: Promise<void> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pull-upstream-")));
   roots.push(root);
   const dataDir = join(root, "data");
   mkdirSync(dataDir, { recursive: true });
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
-  if (options.onlyMine) writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxUpstreamOnlyMine: true }));
   const folder = (name: string) => {
     const dir = join(root, name);
     mkdirSync(dir, { recursive: true });
@@ -154,6 +157,7 @@ async function world(options: { onlyMine?: boolean; plainLedger?: boolean; origi
   const web = folder("web");
   const g = gh();
   g.parents[FORK] = options.parent ?? UP;
+  g.permission = options.permission ?? "READ";
   g.gate = options.gate ?? null;
   g.others = [node(UP, 3), node(UP, 5), node(WEB, 9)];
   g.own.authored = [node(UP, 1, "dana")];
@@ -190,8 +194,7 @@ async function world(options: { onlyMine?: boolean; plainLedger?: boolean; origi
       const now = await list(query);
       return !now.pending && JSON.stringify(now.keys) === JSON.stringify(keys) ? now : null;
     });
-  const setOnlyMine = (on: unknown) => fetch(`${base}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ upstream_only_mine: on }) });
-  return { base, dataDir, g, list, shows, setOnlyMine };
+  return { base, dataDir, g, list, shows };
 }
 
 const key = (repo: string, n: number) => `${HOST}/${repo}#${n}`;
@@ -202,61 +205,43 @@ beforeEach(() => {
   delete process.env.PLANNOTATOR_DATA_DIR;
 });
 
-describe("Repos you forked: only mine", () => {
-  test("off: every open PR of the repository the person forked is listed, Others names it, and nothing more is asked", async () => {
+describe("a repository the person forked", () => {
+  test("leaves Others and the board; the person's own PRs there stay, the ones they reviewed too; GitHub is asked once", async () => {
     const w = await world();
-    await w.shows(EVERY);
-    await w.shows(EVERY, "?everywhere=1");
-    expect(w.g.othersSearches().some((s) => s.includes(`repo:${UP}`))).toBe(true);
-    expect(w.g.parentAsks()).toEqual([]);
-    expect(w.g.ownSearches().some((s) => s.includes("reviewed-by:@me"))).toBe(false);
-    expect(w.g.keptAsks()).toEqual([]);
-  });
-
-  test("on: the forked repository leaves Others and the board; the person's own PRs there stay, the ones they reviewed too; GitHub is asked once", async () => {
-    const w = await world({ onlyMine: true });
-    const shown = await w.shows(MINE);
-    expect(shown.pulls.find((p) => p.key === key(UP, 3))?.reviewed).toBe(true);
+    await w.shows(MINE);
     await w.shows(MINE, "?everywhere=1");
     // The last Others search names the plain clone's repository, not the forked one; reviews are searched there only.
     expect(w.g.othersSearches().at(-1)).toContain(`repo:${WEB}`);
     expect(w.g.othersSearches().at(-1)).not.toContain(`repo:${UP}`);
     expect(w.g.ownSearches().filter((s) => s.includes("reviewed-by:@me")).every((s) => s.includes(`repo:${UP}`) && !s.includes(`repo:${WEB}`))).toBe(true);
     await w.shows(MINE, "?refresh=1");
-    expect(w.g.parentAsks().map((args) => args.find((a) => a.startsWith("repos/")))).toEqual([`repos/${FORK}`]);
+    expect(w.g.parentAsks().map((ask) => ask.repo)).toEqual([FORK]);
   });
+
+  for (const permission of ["WRITE", "TRIAGE", "MAINTAIN", "ADMIN"]) {
+    test(`with ${permission} there (a maintainer), every PR there is listed, Others names it, and nothing more is read`, async () => {
+      const w = await world({ permission });
+      await w.shows(EVERY);
+      await w.shows(EVERY, "?everywhere=1");
+      expect(w.g.parentAsks()).toHaveLength(1);
+      expect(w.g.othersSearches().at(-1)).toContain(`repo:${UP}`);
+      expect(w.g.ownSearches().some((s) => s.includes("reviewed-by:@me"))).toBe(false);
+      expect(w.g.keptAsks()).toEqual([]);
+    });
+  }
 
   test("a read never waits for the fork check: until it lands every PR shows, then the lists read again", async () => {
     let release = () => {};
     const gate = new Promise<void>((done) => (release = done));
-    const w = await world({ onlyMine: true, gate });
+    const w = await world({ gate });
     await w.shows(EVERY);
     expect(w.g.parentAsks()).toHaveLength(1);
     release();
     await w.shows(MINE);
   });
 
-  test("turned on, off and on again: config.json keeps it, and a forked repository's other PRs leave at once once known", async () => {
+  test("a PR the person docketed there stays, read by number", async () => {
     const w = await world();
-    await w.shows(EVERY);
-    const on = await w.setOnlyMine({ on: true });
-    expect(on.status).toBe(200);
-    expect(((await on.json()) as { upstream_only_mine: unknown }).upstream_only_mine).toEqual({ on: true });
-    expect(JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8")).inboxUpstreamOnlyMine).toBe(true);
-    expect(((await (await fetch(`${w.base}/api/inbox/settings`)).json()) as { upstream_only_mine: unknown }).upstream_only_mine).toEqual({ on: true });
-    await w.shows(MINE);
-    expect((await w.setOnlyMine({ on: false })).status).toBe(200);
-    await w.shows(EVERY);
-    // Known now: the Others answer read while off still holds tomas's PR there, and the very next list leaves it out.
-    expect((await w.setOnlyMine({ on: true })).status).toBe(200);
-    expect((await w.list()).keys).toEqual(MINE);
-    // A value that is not `{ on: boolean }` is refused and writes nothing.
-    expect((await w.setOnlyMine(true)).status).toBe(422);
-    expect(JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8")).inboxUpstreamOnlyMine).toBe(true);
-  });
-
-  test("on, a PR the person docketed in the forked repository stays, read by number", async () => {
-    const w = await world({ onlyMine: true });
     await w.shows(MINE);
     const docketed = await fetch(`${w.base}/api/inbox/pulls/docket`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: [key(UP, 5)], on: true }) });
     expect(docketed.status).toBe(200);
@@ -265,24 +250,24 @@ describe("Repos you forked: only mine", () => {
     expect(w.g.keptAsks().length).toBeGreaterThan(0);
   });
 
-  test("on, an origin named by an SSH alias of the same host is a fork all the same", async () => {
-    const w = await world({ onlyMine: true, originHost: "github.com-work" });
+  test("an origin named by an SSH alias of the same host is a fork all the same", async () => {
+    const w = await world({ originHost: "github.com-work" });
     await w.shows(MINE);
-    expect(w.g.parentAsks()[0]).toEqual(expect.arrayContaining(["--hostname", HOST, `repos/${FORK}`]));
+    expect(w.g.parentAsks()[0]).toEqual({ host: HOST, repo: FORK });
   });
 
-  test("on, a clone whose origin is the repository itself changes nothing and asks nothing", async () => {
-    const w = await world({ onlyMine: true, plainLedger: true });
+  test("a clone whose origin is the repository itself changes nothing and asks nothing", async () => {
+    const w = await world({ plainLedger: true });
     await w.shows(EVERY);
     expect(w.g.parentAsks()).toEqual([]);
   });
 
-  test("on, a fork check that fails, or a fork of another repository, changes nothing", async () => {
-    const failed = await world({ onlyMine: true, origin: "dana/elsewhere" });
+  test("a fork check that fails, or a fork of another repository, changes nothing", async () => {
+    const failed = await world({ origin: "dana/elsewhere" });
     await failed.shows(EVERY);
     expect(failed.g.parentAsks()).toHaveLength(1);
     await failed.shows(EVERY);
-    const other = await world({ onlyMine: true, parent: "acme/ledger" });
+    const other = await world({ parent: "acme/ledger" });
     await other.shows(EVERY);
     expect(other.g.parentAsks()).toHaveLength(1);
     await other.shows(EVERY);
@@ -325,95 +310,21 @@ describe("fork detection", () => {
     await forks.settled();
     expect(asked).toHaveLength(2);
   });
-});
 
-describe("the merged board", () => {
-  const pull = (repo: string, number: number): InboxPull =>
-    ({ key: `${HOST}/${repo}#${number}`, host: HOST, repo, number, mine: false, requested: false, state: "open", url: `https://github.com/${repo}/pull/${number}`, title: "t" }) as unknown as InboxPull;
-
-  test("in a forked repository, known here or on a linked machine, only the person's own and chosen PRs stay, this machine's rows too", () => {
-    const pulls = [
-      pull(UP, 5),
-      { ...pull(UP, 6), machine: "ibx_far" },
-      { ...pull(UP, 7), machine: "ibx_far", mine: true },
-      { ...pull(UP, 8), machine: "ibx_far", requested: true },
-      { ...pull(UP, 9), machine: "ibx_far", assigned: true },
-      { ...pull(UP, 10), reviewed: true as const },
-      pull(UP, 11),
-      { ...pull(WEB, 3), machine: "ibx_far" },
-    ];
-    const kept = forkedOthersLeftOut({ pulls }, new Set([`${HOST}/${UP}`]), new Set([key(UP, 11)])).pulls.map((p) => p.number);
-    expect(kept).toEqual([7, 8, 9, 10, 11, 3]);
-  });
-
-  test("a far board's `upstreams` is read in, and absent from an older Inbox", () => {
-    const list = { pulls: [], upstreams: [`${HOST}/${UP}`, 7, ""] };
-    expect(parseFarBoard(list, null, "2026-12-04T00:00:00Z")?.upstreams).toEqual([`${HOST}/${UP}`]);
-    expect(parseFarBoard({ pulls: [] }, null, "2026-12-04T00:00:00Z")?.upstreams).toBeUndefined();
-  });
-});
-
-describe("two linked Inboxes", () => {
-  const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
-  beforeEach(() => {
-    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
-  });
-  afterEach(() => {
-    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
-    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
-  });
-
-  /** An Inbox with one fork clone of `upstream` (origin `dana/<name>`): tomas's PR and the person's own there. */
-  async function machine(upstream: string, onlyMine: boolean) {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "pull-upstream-linked-")));
-    roots.push(root);
-    const dataDir = join(root, "data");
-    mkdirSync(dataDir, { recursive: true });
-    // Its own sandboxed data dir: nothing it reads by the environment reaches the real ~/.plannotator.
-    process.env.PLANNOTATOR_DATA_DIR = dataDir;
-    const clone = join(root, "clone");
-    mkdirSync(clone, { recursive: true });
-    Bun.spawnSync(["git", "init", "-q"], { cwd: clone, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
-    const fork = `dana/${upstream.split("/")[1]}`;
+  test("the parent counts only while the person merely reads it; no parent, a maintainer, or a name gh cannot take is no fork", async () => {
     const g = gh();
-    g.parents[fork] = upstream;
-    g.others = [node(upstream, 5)];
-    g.own.authored = [node(upstream, 1, "dana")];
-    const tailscale = (args: string[]) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
-    const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale, codeReview: true, upstreamOnlyMine: onlyMine, refRunner: g.run, readProjectRepo: async (dir) => (dir === clone ? { display: upstream, host: HOST, origin: { display: fork, host: HOST } } : null) });
-    servers.push(server);
-    const base = `http://127.0.0.1:${server.port}`;
-    const client = new Client({ name: "pull-upstream-linked", version: "1.0.0" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
-    clients.push(client);
-    await client.callTool({ name: "send_message", arguments: { project_path: clone, body: "hello", thread: "clone", agent_session: "ses_clone", agent_name: "Claude Code", agent_host: "claude-code" } });
-    return { base, dataDir };
-  }
-
-  test("each window's merged board follows its own setting, for a linked machine's fork clone too", async () => {
-    const API = "acme/api";
-    // A: the setting on, a fork clone of acme/api. B: the setting off, a fork clone of northwind/ledger.
-    const a = await machine(API, true);
-    const b = await machine(UP, false);
-    const offered = (await (await fetch(`${b.base}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as { link: string };
-    const linked = await fetch(`${a.base}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: b.base, back: a.base }) });
-    expect(linked.status).toBe(201);
-    /** The merged board once a far read after `since` is in (a read runs on every ask, so `pending` stays on). */
-    const board = async (base: string, since = "") => {
-      const answer = (await (await fetch(`${base}/api/inbox/pulls?everywhere=1&machines=1`)).json()) as { pulls: InboxPull[]; hosts: { others_pending?: true }[]; machines?: Record<string, { read_at: string | null; pending: boolean }> };
-      const far = Object.values(answer.machines ?? {});
-      const done = !answer.hosts.some((h) => h.others_pending) && far.length > 0 && far.every((m) => m.read_at && m.read_at > since);
-      return done ? answer.pulls.map((p) => `${p.key}${p.machine ? " far" : ""}`).sort() : null;
-    };
-    // On B, the setting off: its forked repository lists everything. A reads no other people's PRs of the repository it
-    // forked, so they are on no board: each machine's board is what it reads.
-    const exactly = (base: string, want: string[], since = "") =>
-      waitFor(`the merged board at ${base}`, async () => {
-        const rows = await board(base, since);
-        return rows && JSON.stringify(rows) === JSON.stringify(want) ? rows : null;
-      });
-    await exactly(b.base, [`${key(API, 1)} far`, key(UP, 1), key(UP, 5)]);
-    // On A, read after B's board lists tomas's PR: both forked repositories lose it; the person's own PRs stay.
-    await exactly(a.base, [key(API, 1), `${key(UP, 1)} far`], new Date().toISOString());
-  }, 60_000);
+    g.parents[FORK] = UP;
+    g.parents["dana/scratch"] = "";
+    const read = forkParentReader(g.run);
+    expect(await read(HOST, FORK)).toBe(UP);
+    for (const permission of ["WRITE", "TRIAGE", "MAINTAIN", "ADMIN"]) {
+      g.permission = permission;
+      expect(await read(HOST, FORK)).toBe("");
+    }
+    expect(await read(HOST, "dana/scratch")).toBe("");
+    await expect(read(HOST, "dana/gone")).rejects.toThrow();
+    const asks = g.parentAsks().length;
+    expect(await read(HOST, "group/sub/project")).toBe("");
+    expect(g.parentAsks()).toHaveLength(asks);
+  });
 });

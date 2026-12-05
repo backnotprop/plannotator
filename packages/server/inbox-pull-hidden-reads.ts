@@ -25,7 +25,7 @@ export interface PullProjectOrigin {
  * the forge about: every one not hidden (`repoHidden`, by `inboxPullRepoKey`), and the projects' hosts, hidden
  * repositories' too: a host whose every repository is hidden is still asked (the person's own lists only), so the
  * list never reads as signed out. `mineOnly`: a repository read through the person's own lists only (one the person
- * forked, with "Repos you forked: only mine" on; inbox-pull-upstream.ts), marked `mine_only`.
+ * forked; inbox-pull-upstream.ts), marked `mine_only`.
  */
 export function pullProjectsOf(origins: readonly PullProjectOrigin[], repoHidden: (repo: string) => boolean, mineOnly: (repo: string) => boolean = () => false): { projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[]; hosts: string[] } {
   const projectsByRepo = new Map<string, string[]>();
