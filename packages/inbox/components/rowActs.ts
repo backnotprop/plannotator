@@ -18,19 +18,3 @@ export interface RowActs {
 }
 
 export const RowActsContext = createContext<RowActs | null>(null);
-
-/**
- * DRAFT: the three looks offered to the owner (PR "Inbox rows: icon actions on hover"), and today's pill to compare.
- * A: icons on the row's hover fill. B: icons on one floating pill. C: the primary action keeps its words, Archive
- * and Snooze as icons beside it. Picked by `?rowacts=a|b|c|today` when the window loads; the final change keeps one
- * look and drops this switch.
- */
-export type RowActsLook = 'a' | 'b' | 'c' | 'today';
-
-function askedLook(): RowActsLook {
-  const asked = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('rowacts');
-  return asked === 'b' || asked === 'c' || asked === 'today' ? asked : 'a';
-}
-
-/** The look this window draws (tests give their own through `RowActsLookContext`). */
-export const RowActsLookContext = createContext<RowActsLook>(askedLook());

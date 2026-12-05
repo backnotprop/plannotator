@@ -3637,21 +3637,17 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* Beside a thread the action sits on line 1, no taller than that line (14 px text at its normal leading, plus
    the 6 px between the action's top and the title's), so at any text size it never reaches the title. */
 .pn-inbox .ib-rw .ib-nrow ~ .ib-ract { top: 8px; transform: none; height: min(26px, calc(var(--ib-fs-14, 14px) * 1.2 + 6px)); }
-/* DRAFT (RowHoverActs.tsx, three looks): the row's actions as small buttons in one box at the row's right end.
-   B is today's pill surface holding them; C the same with the row's own action in words; A has no surface: its ground
-   is the row's own fill (`--ib-racts-fill` over the card, as the row draws it), so the buttons sit on the row. */
-.pn-inbox .ib-racts { padding: 0 1px; gap: 0; }
-.pn-inbox .ib-racts:hover { background: var(--card); }
+/* The row's actions (RowHoverActs.tsx, the owner's look A "Plain icons"): plain icon buttons at the row's right end,
+   with no surface of their own: their ground is the row's own fill (`--ib-racts-fill` over the card, as the row draws
+   it), so the buttons sit on the row. */
 .ib-rw > .ib-racts { --ib-racts-fill: transparent; }
 .ib-rw:has(> .ib-sel) > .ib-racts { --ib-racts-fill: var(--ib-sel); }
 .ib-rw[data-menu] > .ib-racts { --ib-racts-fill: var(--ib-hover); }
 .ib-rw[data-menu]:has(> .ib-sel) > .ib-racts { --ib-racts-fill: var(--ib-sel-hover); }
-.pn-inbox .ib-racts[data-look="a"], .pn-inbox .ib-racts[data-look="a"]:hover { padding: 0; gap: 2px; border-color: transparent; box-shadow: none; background: linear-gradient(var(--ib-racts-fill), var(--ib-racts-fill)) var(--card); }
-.pn-inbox .ib-racts > :is(.ib-racti, .ib-ractl) { display: inline-flex; align-items: center; justify-content: center; height: 100%; max-height: 28px; border-radius: calc(var(--ib-pill-s, 7px) - 1px); color: var(--muted-foreground); }
-.pn-inbox .ib-racts > .ib-racti { width: 28px; flex: none; }
-.pn-inbox .ib-racts > .ib-ractl { gap: 6px; padding: 0 9px 0 7px; color: var(--foreground); white-space: nowrap; }
-.pn-inbox .ib-racts > :is(.ib-racti, .ib-ractl):hover { background: var(--ib-hover); color: var(--foreground); }
-.pn-inbox .ib-racts > :is(.ib-racti, .ib-ractl):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-racts, .pn-inbox .ib-racts:hover { padding: 0; gap: 2px; border-color: transparent; box-shadow: none; background: linear-gradient(var(--ib-racts-fill), var(--ib-racts-fill)) var(--card); }
+.pn-inbox .ib-racts > .ib-racti { display: inline-flex; align-items: center; justify-content: center; width: 28px; flex: none; height: 100%; max-height: 28px; border-radius: calc(var(--ib-pill-s, 7px) - 1px); color: var(--muted-foreground); }
+.pn-inbox .ib-racts > .ib-racti:hover { background: var(--ib-hover); color: var(--foreground); }
+.pn-inbox .ib-racts > .ib-racti:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 /* The Inbox's stroked icons a touch heavier here, so they weigh what Pierre's filled ones beside them do. */
 .pn-inbox .ib-racts svg.ib-racts-ic { stroke-width: 1.9; }
 .pn-inbox .ib-racts svg.ib-racts-pi { flex: none; }
@@ -6627,7 +6623,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-badge.ib-b-wait[data-stuck] { background: color-mix(in oklch, var(--foreground) 7%, transparent); color: var(--muted-foreground); }
 .ib-row .ib-c:has(.ib-b-wait) { display: flex; justify-content: flex-end; align-items: center; }
 .ib-nrow .ib-l3 .ib-c:has(.ib-b-wait), .ib-lend .ib-c:has(.ib-b-wait) { display: inline-flex; align-items: center; }
-.pn-inbox .ib-ract[data-row-send-now] svg { color: var(--ib-wait-fg); }
 /* The band under the reply. */
 .pn-inbox .ib-delivered.ib-undl { width: fit-content; max-width: 100%; margin-top: 12px; padding: 6px 6px 6px 11px; gap: 12px; border-radius: var(--ib-lr-sm, 8px); background: var(--ib-wait-band); border: 1px solid color-mix(in oklab, var(--primary) 22%, var(--border)); color: var(--foreground); font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-delivered.ib-undl .ib-dl-main > svg { color: var(--ib-wait-fg); margin-top: 3px; }

@@ -504,8 +504,8 @@ export function RowWithAction({
         if (event.key !== 'Tab' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
         if (!(event.target instanceof HTMLElement) || !event.target.matches('[data-thread-id]')) return;
         const wrapper = event.currentTarget;
-        const actions = wrapper.querySelector<HTMLElement>(':scope > .ib-ract');
-        const first = actions?.matches('button') ? actions : actions?.querySelector<HTMLElement>('button');
+        const actions = wrapper.querySelector<HTMLElement>(':scope > .ib-racts');
+        const first = actions?.querySelector<HTMLElement>('button');
         if (!actions || !first) return;
         event.preventDefault();
         wrapper.setAttribute('data-action-focus', '');
