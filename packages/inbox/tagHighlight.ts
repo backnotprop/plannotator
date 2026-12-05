@@ -20,20 +20,36 @@ const SKIP = 'pre, code, [data-skills-line], [data-fold-head], [data-open-head],
  * guard), the longest label first so "Claude Code (another session)" wins
  * over "Claude Code".
  */
-export function tagTokenSpans(text: string, labels: readonly string[]): { start: number; end: number }[] {
-  const out: { start: number; end: number }[] = [];
-  const sorted = [...new Set(labels.filter((l) => l.trim() !== ''))].sort((a, b) => b.length - a.length);
+export function tagTokenSpans(text: string, labels: readonly string[]): { start: number; end: number; label: string }[] {
+  const out: { start: number; end: number; label: string }[] = [];
+  const sorted = [...new Set(labels.filter((l) => l.trim() !== ''))].sort((a, b) => b.normalize('NFC').length - a.normalize('NFC').length);
   for (let i = text.indexOf('@'); i !== -1; i = text.indexOf('@', i + 1)) {
     if (i > 0 && !/\s|[(["'“‘]/u.test(text.charAt(i - 1))) continue;
-    const label = sorted.find((l) => text.startsWith(l, i + 1));
+    let end = -1;
+    // The label ends a word: not "@Pilot" for "Pi", nor "@Rene" + a combining accent for "Rene".
+    const endsWord = (at: number) => at !== -1 && (at >= text.length || !/[\p{L}\p{M}\p{N}_]/u.test(text.charAt(at)));
+    const label = sorted.find((l) => endsWord((end = labelEndAt(text, i + 1, l))));
     if (!label) continue;
-    const end = i + 1 + label.length;
-    // The label ends a word: not "@Pilot" for "Pi".
-    if (end < text.length && /[\p{L}\p{N}_]/u.test(text.charAt(end))) continue;
-    out.push({ start: i, end });
+    out.push({ start: i, end, label });
     i = end - 1;
   }
   return out;
+}
+
+/**
+ * Where `label` ends when `text` reads it from `at`, or -1. Compared in NFC, so
+ * a name written with a decomposed accent ("Rene" + U+0301) is the stored
+ * "René" (and back); the offset is into `text` as written.
+ */
+function labelEndAt(text: string, at: number, label: string): number {
+  if (text.startsWith(label, at)) return at + label.length;
+  const want = label.normalize('NFC');
+  for (let end = at + 1; end <= text.length; end++) {
+    const got = text.slice(at, end).normalize('NFC');
+    if (got === want) return end;
+    if (got.length > want.length + 1) break;
+  }
+  return -1;
 }
 
 /** One token under `root`: the range of the whole `@<label>`, the range of its `@`, and the label. */
@@ -78,7 +94,8 @@ export function tagReferences(root: Node, labels: readonly string[], skip?: Elem
       const at = doc.createRange();
       at.setStart(start.node, start.offset);
       at.setEnd(atEnd.node, atEnd.offset);
-      out.push({ range, at, label: text.slice(span.start + 1, span.end) });
+      // The label as the reply's tag carries it (the host's mark is found by it), whatever form the words are in.
+      out.push({ range, at, label: span.label });
     }
     run = [];
     text = '';
