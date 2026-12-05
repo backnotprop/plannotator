@@ -919,7 +919,7 @@ export function groupBlocks(blocks: Block[]): RenderGroup[] {
 export const wrapFeedbackForAgent = (feedback: string): string =>
   planDenyFeedback(feedback);
 
-export interface ExportAnnotationsOptions {
+export interface ExportAnnotationsOptions extends DisplayedContextExportOptions {
   sourceConverted?: boolean;
 }
 
@@ -1073,7 +1073,19 @@ export const elementContextExportBlock = (ann: any, opts: ElementContextExportOp
   return block;
 };
 
-const displayedContextExportLine = (value: unknown, prefix = '\n'): string => {
+/** A host that opted in to displayed context (`HtmlViewer`'s
+ *  `displayedContextAttributes`) asks for its lines with this. Absent, a
+ *  `displayedContext` field is ignored and the export is unchanged. */
+export interface DisplayedContextExportOptions {
+  includeDisplayedContext?: boolean;
+}
+
+const displayedContextExportLine = (
+  value: unknown,
+  opts: DisplayedContextExportOptions | undefined,
+  prefix = '\n',
+): string => {
+  if (opts?.includeDisplayedContext !== true) return '';
   const context = parseHtmlDisplayedContext(value);
   if (!context) return '';
   const entries = context.entries.map(({ key, value }) => `\`${key}: ${safeInline(value)}\``);
@@ -1085,7 +1097,7 @@ const displayedContextExportLine = (value: unknown, prefix = '\n'): string => {
  *  labeled with the semantic hover label plus a short excerpt so the agent
  *  reading the feedback sees every referenced element. Emits nothing for
  *  single-target annotations, keeping their output byte-identical. */
-export const additionalTargetsExportBlock = (ann: any): string => {
+export const additionalTargetsExportBlock = (ann: any, opts?: DisplayedContextExportOptions): string => {
   const targets = ann?.htmlAdditionalTargets;
   if (!Array.isArray(targets) || targets.length === 0) return '';
   // Leading blank line: the preceding comment line is a `> blockquote`, and
@@ -1117,7 +1129,7 @@ export const additionalTargetsExportBlock = (ann: any): string => {
       if (typeof path === 'string' && path) locators.push(`\`${safeInline(path, 512)}\``);
     }
     block += `- ${label}"${clipped}"${locators.length ? ` — ${locators.join(' · ')}` : ''}\n`;
-    block += displayedContextExportLine(target?.displayedContext, '  ');
+    block += displayedContextExportLine(target?.displayedContext, opts, '  ');
   });
   return block;
 };
@@ -1198,7 +1210,10 @@ const commentQuoteLine = (text: unknown): string =>
  * standalone entry has no `## Page:` heading above it. Plannotator's own
  * panel chrome does not use it.
  */
-export const exportAnnotationEntry = (ann: any, opts: ElementContextExportOptions = { includeRoute: true }): string => {
+export const exportAnnotationEntry = (
+  ann: any,
+  opts: ElementContextExportOptions & DisplayedContextExportOptions = { includeRoute: true },
+): string => {
   // An answer to a `:::question` block: the question and the answer lines.
   const answer = ann?.questionAnswer == null ? null : parseQuestionAnswer(ann.questionAnswer);
   if (answer) {
@@ -1227,8 +1242,8 @@ export const exportAnnotationEntry = (ann: any, opts: ElementContextExportOption
     ...(opts.includeOutline !== undefined ? { includeOutline: opts.includeOutline } : {}),
   };
   output += elementContextExportBlock(ann, resolvedOpts);
-  output += displayedContextExportLine(ann?.displayedContext);
-  output += additionalTargetsExportBlock(ann);
+  output += displayedContextExportLine(ann?.displayedContext, opts);
+  output += additionalTargetsExportBlock(ann, opts);
   if (Array.isArray(ann?.images)) output += attachedLines(ann.images);
   return output;
 };
@@ -1451,7 +1466,7 @@ const labelSummaryBlock = (sortedAnns: any[], level: number): string => {
 const renderAnnotationEntries = (
   sortedAnns: any[],
   blocks: Block[] | undefined,
-  opts: { subject: string; level: number; injectedSkills: Set<string> },
+  opts: { subject: string; level: number; injectedSkills: Set<string> } & DisplayedContextExportOptions,
 ): string => {
   const { subject, injectedSkills } = opts;
   const hashes = (n: number) => '#'.repeat(n);
@@ -1589,9 +1604,9 @@ const renderAnnotationEntries = (
     // Raw-HTML / live-app pinpoints describe their element for the agent
     // (the grouped export's `## Page:` heading already carries the route).
     output += elementContextExportBlock(ann, { includeRoute: false });
-    output += displayedContextExportLine(ann.displayedContext);
+    output += displayedContextExportLine(ann.displayedContext, opts);
     // Multi-target raw-HTML comments list every additional covered element.
-    output += additionalTargetsExportBlock(ann);
+    output += additionalTargetsExportBlock(ann, opts);
 
     // Skill references in the comment text (no-op unless a catalog is
     // registered). An annotation carrying a `source` arrived through the
@@ -1662,7 +1677,12 @@ export const exportAnnotations = (
     output += `I've reviewed this ${subject} and have ${annotations.length} piece${annotations.length > 1 ? 's' : ''} of feedback:\n\n`;
   }
 
-  output += renderAnnotationEntries(sortedAnns, blocks, { subject, level: 2, injectedSkills });
+  output += renderAnnotationEntries(sortedAnns, blocks, {
+    subject,
+    level: 2,
+    injectedSkills,
+    includeDisplayedContext: opts.includeDisplayedContext,
+  });
 
   output += `---\n`;
 

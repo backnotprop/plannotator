@@ -1,15 +1,8 @@
 import type { HtmlDisplayedContext } from '@plannotator/core/html-anchor';
-export {
-  parseHtmlDisplayedContext,
-  parseHtmlDisplayedContextAttributes,
-  MAX_DISPLAYED_CONTEXT_ENTRIES,
-  MAX_DISPLAYED_CONTEXT_KEY_LENGTH,
-  MAX_DISPLAYED_CONTEXT_ATTRIBUTE_LENGTH,
-  MAX_DISPLAYED_CONTEXT_VALUE_LENGTH,
-  MAX_DISPLAYED_CONTEXT_BYTES,
-  type HtmlDisplayedContext,
-  type HtmlDisplayedContextAttribute,
-} from '@plannotator/core/html-anchor';
+// Types only: a runtime re-export here would put core's html-anchor module
+// behind every importer of this file. The parsers and limits are exported by
+// `@plannotator/ui/components/html-viewer`.
+export type { HtmlDisplayedContext, HtmlDisplayedContextAttribute } from '@plannotator/core/html-anchor';
 import type { DiagramAnchor } from '@plannotator/core/diagram-anchor';
 import type { ImageRegion } from '@plannotator/core/image-region';
 import type { HtmlBlockAnchor } from '@plannotator/core/html-block-anchor';

@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Annotation } from '../../types';
 import type { HtmlViewerProps } from './HtmlViewer';
@@ -26,7 +27,12 @@ afterEach(async () => {
   if (hasDom) document.body.replaceChildren();
 });
 
-async function mountViewer(rawHtml: string, added: Annotation[], displayedContextAttributes?: HtmlViewerProps['displayedContextAttributes']) {
+async function mountViewer(
+  rawHtml: string,
+  added: Annotation[],
+  displayedContextAttributes?: HtmlViewerProps['displayedContextAttributes'],
+  onAdd: (ann: Annotation) => void = (ann) => { added.push(ann); },
+) {
   const HtmlViewer = htmlViewerModule!.HtmlViewer;
   if (root) await act(async () => root?.unmount());
   host?.remove();
@@ -38,7 +44,7 @@ async function mountViewer(rawHtml: string, added: Annotation[], displayedContex
       <HtmlViewer
         rawHtml={html}
         annotations={[]}
-        onAddAnnotation={(ann) => added.push(ann)}
+        onAddAnnotation={onAdd}
         onSelectAnnotation={() => {}}
         selectedAnnotationId={null}
         mode="selection"
@@ -103,6 +109,27 @@ describe.if(hasDom)('HtmlViewer global comment draft', () => {
 
     // Saved words never come back as a draft.
     expect((await openGlobalComposer()).value).toBe('');
+  });
+
+  test('Save hands the comment to the host before closing, so an add the host refuses leaves the words open', async () => {
+    // A host refuses by throwing from onAddAnnotation, and the composer must
+    // still be open then. A throw from a React handler fails a bun test
+    // (Bun's reportError), so the host here flushes React's pending work
+    // instead and reads what the person would be left with at that moment.
+    const added: Annotation[] = [];
+    const seenDuringAdd: Array<string | null> = [];
+    await mountViewer(PAGE_A, added, undefined, (ann) => {
+      flushSync(() => {});
+      seenDuringAdd.push(document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea')?.value ?? null);
+      added.push(ann);
+    });
+    const composer = await openGlobalComposer();
+    await type(composer, 'keep these words');
+    await press(composer, 'Enter', { metaKey: true });
+    expect(added.map(({ text }) => text)).toEqual(['keep these words']);
+    expect(seenDuringAdd).toEqual(['keep these words']);
+    // Once the host took it, the composer closes.
+    expect(document.querySelector('[data-comment-popover]')).toBeNull();
   });
 });
 

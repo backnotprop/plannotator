@@ -763,7 +763,9 @@ Behavior is pinned by `../core/html-anchor.test.ts` (the wire fingerprint of a c
 attribute }` pairs. These pairs select labels from `document.documentElement`
 (the framed page's `<html>` element), not from the selected element. The page
 owns the label values. No form fields, descendant attributes, or nested state
-are read. With no prop, capture is off. Plannotator's own hosts do not pass it.
+are read. With no prop, capture is off and a `displayedContext` field is
+ignored everywhere, including on a reopened annotation and on a snapshot the
+bridge sends anyway. Plannotator's own hosts do not pass it.
 
 ```tsx
 import { HtmlViewer, type HtmlDisplayedContextAttribute } from '@plannotator/ui/components/html-viewer';
@@ -812,16 +814,24 @@ names as the page when it updates those values.
   one warning per viewer. Configuration is sent after each bridge `ready` for
   inline HTML, a script URL, or a live frame. Older bridges ignore these
   messages; there is no protocol version change.
-- **Persistence.** `buildPersistedHtmlAnchor` and `projectHostThreads` preserve
-  `displayedContext` on the primary annotation and each extra target. The new
+- **Persistence.** With `{ displayedContext: true }` in their options,
+  `buildPersistedHtmlAnchor` and `projectHostThreads` preserve
+  `displayedContext` on the primary annotation and each extra target
+  (`parseHtmlAdditionalTargets` takes the same option as its third argument).
+  Without it they ignore the field and return exactly what they returned
+  before this feature, for any input. The new
   fields serialize after the existing fields. If the row exceeds the 16 KiB
   default byte budget, the helper trims the quote to its 400-unit floor, sheds extra-target
   element context from the end, then primary element context, extra-target
   displayed context from the end, then primary displayed context. It then drops
   targets from the end and only then cuts the rest of the quote. Shedding
   metadata is silent and does not change the target-drop counts.
-- **Export and trust.** Feedback prints an escaped line for each snapshot,
-  including on global comments. Labels are descriptions, not proof of state,
+- **Export and trust.** With `includeDisplayedContext: true` in the options of
+  `exportAnnotationEntry` or `exportAnnotations` (or the second argument of
+  `additionalTargetsExportBlock`), feedback prints an escaped line for each
+  snapshot, including on global comments. Without it the field is ignored and
+  the export is byte-identical to before. Plannotator's own exports never pass
+  it. Labels are descriptions, not proof of state,
   permission, or revision. They do not replay state. The external annotations
   API does not author them; PATCH preserves an existing value. The feedback
   archive keeps them only in exported text. The Inbox store passes annotations
@@ -830,8 +840,8 @@ names as the page when it updates those values.
 `@plannotator/core/html-anchor` owns `HtmlDisplayedContext`,
 `HtmlDisplayedContextAttribute`, `parseHtmlDisplayedContext`,
 `parseHtmlDisplayedContextAttributes`, and the `MAX_DISPLAYED_CONTEXT_*` limits.
-`@plannotator/ui/types` and `@plannotator/ui/components/html-viewer` re-export
-these unchanged. **Publish core before UI**, and update UI's exact core
+`@plannotator/ui/components/html-viewer` re-exports all of these unchanged;
+`@plannotator/ui/types` re-exports the two types only. **Publish core before UI**, and update UI's exact core
 dependency to that release before packing UI.
 
 ## Mermaid 12 (0.40.0)

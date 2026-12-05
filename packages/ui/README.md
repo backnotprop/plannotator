@@ -157,7 +157,9 @@ A selection or pin captures its labels when made, including each shift-clicked
 target. A reopened target draft keeps its original snapshot. A global comment
 captures when its composer opens, even when it restores kept words. Saving never
 waits for a snapshot. The same prop works on inline HTML, a `bridgeScriptUrl`
-asset, and a live frame. Omit the prop to keep capture off.
+asset, and a live frame. Omit the prop to keep capture off. The persistence
+helpers and the feedback export keep or print the field only when asked
+(`{ displayedContext: true }`, `includeDisplayedContext: true`).
 
 Labels are page-controlled descriptions, not proof of state. See [Displayed
 context through the host seam](HANDOFF.md#displayed-context-through-the-host-seam)

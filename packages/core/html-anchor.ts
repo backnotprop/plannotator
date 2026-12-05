@@ -339,6 +339,15 @@ export function parseHtmlDisplayedContextAttributes(value: unknown): HtmlDisplay
   return result;
 }
 
+/**
+ * The host's opt-in for displayed context in the shared helpers. Off (the
+ * default, and every Plannotator caller), a `displayedContext` field on the
+ * input is ignored: nothing is parsed, kept, persisted or projected.
+ */
+export interface DisplayedContextOptIn {
+  displayedContext?: boolean;
+}
+
 /** Drop the entire snapshot if any entry or the serialized size is invalid. */
 export function parseHtmlDisplayedContext(value: unknown): HtmlDisplayedContext | undefined {
   if (!hasExactContextFields(value, ["entries"]) || !Array.isArray(value.entries) ||
@@ -461,6 +470,7 @@ export function parseHtmlElementContext(value: unknown): HtmlElementContext | un
 export function parseHtmlAdditionalTargets(
   value: unknown,
   maxTargets: number = MAX_HTML_ADDITIONAL_TARGETS,
+  options: DisplayedContextOptIn = {},
 ): HtmlAnnotationTarget[] {
   if (!Array.isArray(value)) return [];
   const targets: HtmlAnnotationTarget[] = [];
@@ -471,7 +481,9 @@ export function parseHtmlAdditionalTargets(
     if (typeof text !== "string" || text.length === 0) continue;
     const parsedAnchor = parseHtmlElementAnchor(anchor);
     const parsedContext = parseHtmlElementContext(context);
-    const displayedContext = parseHtmlDisplayedContext(entry.displayedContext);
+    const displayedContext = options.displayedContext === true
+      ? parseHtmlDisplayedContext(entry.displayedContext)
+      : undefined;
     const validLabel =
       typeof label === "string" && label.length > 0 && label.length <= MAX_HTML_TARGET_LABEL_LENGTH
         ? label
@@ -498,7 +510,7 @@ export interface PersistedHtmlAnchor {
   displayedContext?: HtmlDisplayedContext;
 }
 
-export interface BuildPersistedHtmlAnchorOptions {
+export interface BuildPersistedHtmlAnchorOptions extends DisplayedContextOptIn {
   /** Byte budget for the serialized (UTF-8 JSON) anchor. Default 16 KiB. */
   maxBytes?: number;
   /** Product cap on persisted additional targets. Default 16 (the viewer's draft cap). */
@@ -562,10 +574,14 @@ export function buildPersistedHtmlAnchor(
   // enforced on what is written, not only on what is later read back.
   const htmlAnchor = parseHtmlElementAnchor(source.htmlAnchor) ?? undefined;
   let elementContext = parseHtmlElementContext(source.elementContext);
-  let displayedContext = parseHtmlDisplayedContext(source.displayedContext);
+  // Displayed context only when the host opted in; otherwise the field is ignored.
+  const keepDisplayedContext = options.displayedContext === true;
+  let displayedContext = keepDisplayedContext ? parseHtmlDisplayedContext(source.displayedContext) : undefined;
   const drafted = source.htmlAdditionalTargets ?? [];
-  // Keep the host's wire order: text, label, anchor, then optional contexts.
-  // New fields go last so existing serialized anchors and fingerprints do not change.
+  // Kept-target key order is text, label, anchor, context: the order the reference
+  // host implementation persisted, so a stored anchor's serialization (and
+  // any fingerprint over it) does not change when a host adopts this helper.
+  // An opted-in displayed context goes last.
   let kept = drafted.slice(0, Math.max(0, maxTargets)).map((target) => {
     const entry: HtmlAnnotationTarget = {
       text: truncateSurrogateSafe(target.text, MAX_HTML_TARGET_TEXT_LENGTH),
@@ -577,8 +593,10 @@ export function buildPersistedHtmlAnchor(
     if (targetAnchor !== null) entry.anchor = targetAnchor;
     const targetContext = parseHtmlElementContext(target.context);
     if (targetContext !== undefined) entry.context = targetContext;
-    const targetDisplayedContext = parseHtmlDisplayedContext(target.displayedContext);
-    if (targetDisplayedContext) entry.displayedContext = targetDisplayedContext;
+    if (keepDisplayedContext) {
+      const targetDisplayedContext = parseHtmlDisplayedContext(target.displayedContext);
+      if (targetDisplayedContext) entry.displayedContext = targetDisplayedContext;
+    }
     return entry;
   });
   const capDroppedTargets = drafted.length - kept.length;
@@ -609,11 +627,12 @@ export function buildPersistedHtmlAnchor(
     }
   };
 
-  // Byte budget, exact over the serialized JSON:
+  // Byte budget, exact over the serialized JSON, in four stages (five with
+  // an opted-in displayed context):
   // 1. Quote down to its useful floor.
   truncateQuoteWhileOver(Math.min(MIN_USEFUL_QUOTE_LENGTH, originalText.length));
 
-  // 2. Shed element contexts (per-target from the end, then primary).
+  // 2. Shed contexts (per-target first from the end, then primary) before dropping targets.
   for (let i = kept.length - 1; i >= 0 && serializedAnchorBytes(anchor) > maxBytes; i--) {
     if (kept[i]?.context !== undefined) {
       const { context: _, ...rest } = kept[i]!;
@@ -626,17 +645,20 @@ export function buildPersistedHtmlAnchor(
     anchor = compose();
   }
 
-  // 3. Shed displayed contexts in the same order; these labels cannot be recaptured later.
-  for (let i = kept.length - 1; i >= 0 && serializedAnchorBytes(anchor) > maxBytes; i--) {
-    if (kept[i]?.displayedContext !== undefined) {
-      const { displayedContext: _, ...rest } = kept[i]!;
-      kept[i] = rest;
+  // 3. Opted in only: shed displayed contexts in the same order; these labels
+  // cannot be recaptured later.
+  if (keepDisplayedContext) {
+    for (let i = kept.length - 1; i >= 0 && serializedAnchorBytes(anchor) > maxBytes; i--) {
+      if (kept[i]?.displayedContext !== undefined) {
+        const { displayedContext: _, ...rest } = kept[i]!;
+        kept[i] = rest;
+        anchor = compose();
+      }
+    }
+    if (serializedAnchorBytes(anchor) > maxBytes && displayedContext !== undefined) {
+      displayedContext = undefined;
       anchor = compose();
     }
-  }
-  if (serializedAnchorBytes(anchor) > maxBytes && displayedContext !== undefined) {
-    displayedContext = undefined;
-    anchor = compose();
   }
 
   // 4. Targets from the end.
@@ -677,7 +699,7 @@ export interface HostThread {
   images?: Array<{ path: string; name: string }>;
 }
 
-export interface ProjectHostThreadsOptions {
+export interface ProjectHostThreadsOptions extends DisplayedContextOptIn {
   /** Keep only rows whose `state` is `"open"` (or absent). Default false: every row projects. */
   openOnly?: boolean;
   /**
@@ -755,12 +777,17 @@ export function projectHostThreads(
   const out: ProjectedHostAnnotation[] = [];
   const documentLevel = options.documentLevel ?? "global";
   const maxTargets = options.maxTargets ?? MAX_HTML_ADDITIONAL_TARGETS;
+  const keepDisplayedContext = options.displayedContext === true;
   for (const thread of threads) {
     if (options.openOnly && thread.state !== undefined && thread.state !== "open") continue;
     const htmlAnchor = parseHtmlElementAnchor(thread.htmlAnchor);
-    const htmlAdditionalTargets = parseHtmlAdditionalTargets(thread.htmlAdditionalTargets, maxTargets);
+    const htmlAdditionalTargets = parseHtmlAdditionalTargets(
+      thread.htmlAdditionalTargets,
+      maxTargets,
+      { displayedContext: keepDisplayedContext },
+    );
     const elementContext = parseHtmlElementContext(thread.elementContext);
-    const displayedContext = parseHtmlDisplayedContext(thread.displayedContext);
+    const displayedContext = keepDisplayedContext ? parseHtmlDisplayedContext(thread.displayedContext) : undefined;
     const originalText = typeof thread.originalText === "string" ? thread.originalText : "";
     const anchorless = originalText === "" && htmlAnchor === null;
     out.push({

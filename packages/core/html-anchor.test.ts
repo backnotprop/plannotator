@@ -24,6 +24,7 @@ import {
   parseHtmlAnchorStructure,
   parseHtmlElementAnchor,
   parseHtmlElementContext,
+  parseHtmlAdditionalTargets,
   parseHtmlDisplayedContext,
   parseHtmlDisplayedContextAttributes,
   projectHostThreads,
@@ -590,13 +591,37 @@ describe("displayed context host contract", () => {
   };
 
   test("persist and project both context kinds without changing the existing serialized key order", () => {
-    const { anchor: stored } = buildPersistedHtmlAnchor(displayRow);
+    const optIn = { displayedContext: true };
+    const { anchor: stored } = buildPersistedHtmlAnchor(displayRow, optIn);
     expect(JSON.stringify(stored)).toBe(JSON.stringify(displayRow));
-    const [projected] = projectHostThreads([{ id: "cart", ...stored }]);
+    const [projected] = projectHostThreads([{ id: "cart", ...stored }], optIn);
     expect(projected).toMatchObject(displayRow);
-    expect(JSON.stringify(buildPersistedHtmlAnchor(projected!).anchor)).toBe(JSON.stringify(stored));
-    expect(projectHostThreads([{ id: "global", originalText: "", displayedContext: displayedState("empty") }])[0])
+    expect(JSON.stringify(buildPersistedHtmlAnchor(projected!, optIn).anchor)).toBe(JSON.stringify(stored));
+    expect(projectHostThreads([{ id: "global", originalText: "", displayedContext: displayedState("empty") }], optIn)[0])
       .toMatchObject({ type: "GLOBAL_COMMENT", displayedContext: displayedState("empty") });
+    expect(parseHtmlAdditionalTargets(displayRow.htmlAdditionalTargets, undefined, optIn))
+      .toEqual(displayRow.htmlAdditionalTargets);
+  });
+
+  test("without the opt-in, a displayedContext field changes nothing: persist, project and parse return what they did before", () => {
+    const { displayedContext: _primary, ...withoutPrimary } = displayRow;
+    const plainRow = {
+      ...withoutPrimary,
+      htmlAdditionalTargets: displayRow.htmlAdditionalTargets.map(({ displayedContext: _, ...target }) => target),
+    };
+    // Persist: the same bytes as a row that never had the field.
+    expect(JSON.stringify(buildPersistedHtmlAnchor(displayRow).anchor))
+      .toBe(JSON.stringify(buildPersistedHtmlAnchor(plainRow).anchor));
+    // Over budget too: no extra shedding stage runs, the same targets drop.
+    const tight = { maxBytes: bytes(plainRow) - 200 };
+    expect(buildPersistedHtmlAnchor(displayRow, tight)).toEqual(buildPersistedHtmlAnchor(plainRow, tight));
+    // Project: the field never reaches the viewer's annotations.
+    expect(projectHostThreads([{ id: "cart", ...displayRow }]))
+      .toEqual(projectHostThreads([{ id: "cart", ...plainRow }]));
+    expect(projectHostThreads([{ id: "global", originalText: "", displayedContext: displayedState("empty") }])[0])
+      .not.toHaveProperty("displayedContext");
+    // Parse (the external annotations route's parser): extra targets drop it.
+    expect(parseHtmlAdditionalTargets(displayRow.htmlAdditionalTargets)).toEqual(plainRow.htmlAdditionalTargets);
   });
 
   test("byte budget sheds element context, then displayed context, before it sheds a target", () => {
@@ -620,7 +645,7 @@ describe("displayed context host contract", () => {
       { ...noPrimaryState, htmlAdditionalTargets: [firstNoState] },
     ];
     for (const expected of ordered) {
-      const result = buildPersistedHtmlAnchor(source, { maxBytes: bytes(expected) });
+      const result = buildPersistedHtmlAnchor(source, { maxBytes: bytes(expected), displayedContext: true });
       expect(result.anchor).toEqual(expected);
       expect(result.droppedTargets).toBe(2 - expected.htmlAdditionalTargets.length);
       expect(result.sizeDroppedTargets).toBe(result.droppedTargets);

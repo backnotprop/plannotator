@@ -781,7 +781,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // Increment on every bridge-ready event so srcdoc navigations re-send
     // state even though the iframe element and its WindowProxy are reused.
     const [iframeReadyVersion, setIframeReadyVersion] = useState(0);
-    const iframeReadyRef = useRef(0);
+    // Displayed context only: counts bridge-ready events as they arrive, so a
+    // reply from an earlier bridge is told apart before the next render.
+    const readyGenerationRef = useRef(0);
     const displayedContextConfig = useMemo(
       () => parseHtmlDisplayedContextAttributes(displayedContextAttributes),
       [displayedContextAttributes],
@@ -1317,7 +1319,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
           }
           globalContextRef.current = null;
           clearDisplayedContext();
-          setIframeReadyVersion(++iframeReadyRef.current);
+          readyGenerationRef.current += 1;
+          setIframeReadyVersion((version) => version + 1);
           setPrintReady(true);
           setVimBridgePhase("inactive");
           setVimHudCommand(null);
@@ -1338,7 +1341,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         }
         if (isRecord(e.data) && e.data.type === `${PREFIX}displayed-context`) {
           const request = globalContextRef.current;
-          if (!request || request.reply || request.generation !== iframeReadyRef.current || !canCaptureDisplayedContext()) return;
+          if (!request || request.reply || request.generation !== readyGenerationRef.current || !canCaptureDisplayedContext()) return;
           const message = parseBridgeMessage(e.data);
           if (message?.type === `${PREFIX}displayed-context` && message.id === request.id) {
             request.reply = { snapshot: message.displayedContext };
@@ -1522,6 +1525,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         timers.clear();
       };
     }, []);
+    const iframeReadyRef = useRef(iframeReadyVersion);
+    iframeReadyRef.current = iframeReadyVersion;
     useEffect(() => {
       if (iframeReadyVersion === 0 || !pendingReopenRef.current) return;
       const message = pendingReopenRef.current;
@@ -1822,8 +1827,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     const handleGlobalCommentSubmit = useCallback(
       (text: string, images?: ImageAttachment[], mentions?: readonly string[]) => {
         if (readOnly) return;
-        const displayedContext = globalContextRef.current?.reply?.snapshot;
-        closeGlobalComment();
+        const displayedContext = captureDisplayedContextRef.current
+          ? globalContextRef.current?.reply?.snapshot
+          : undefined;
         onAddAnnotation({
           id: `global-${Date.now()}`,
           blockId: "",
@@ -1838,11 +1844,14 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
           ...(mentions && mentions.length > 0 ? { mentions } : {}),
           ...(displayedContext ? { displayedContext } : {}),
         });
+        // Closed only after the host took the comment: an add that throws
+        // leaves the composer open with the words.
+        closeGlobalComment();
       },
       [closeGlobalComment, onAddAnnotation, readOnly],
     );
 
-    useLayoutEffect(() => {
+    useEffect(() => {
       if (readOnly) closeGlobalComment();
     }, [closeGlobalComment, readOnly]);
 
@@ -1889,7 +1898,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
               globalContextRef.current = null;
               if (canCaptureDisplayedContext()) {
                 const id = `global-context-${++globalContextSequenceRef.current}`;
-                globalContextRef.current = { id, generation: iframeReadyRef.current };
+                globalContextRef.current = { id, generation: readyGenerationRef.current };
                 postToBridge({ type: `${PREFIX}displayed-context-request`, id });
               }
             }}
@@ -2134,7 +2143,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
               draftKey={globalCommentPopover.draftKey}
               onSubmit={handleGlobalCommentSubmit}
               allowImages={allowCommentImages}
-              onClose={closeGlobalComment}
+              onClose={() => closeGlobalComment()}
               mentionSource={mentionSource}
               skillReferences
               onAskAI={onAskAI}

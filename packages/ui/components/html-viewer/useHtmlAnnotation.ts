@@ -1006,9 +1006,11 @@ export function useHtmlAnnotation({
         setDraftTargets([]); // a new selection always starts a fresh draft
         const reopen = message.restoreId && reopenRef.current?.id === message.restoreId ? reopenRef.current : null;
         if (reopen) reopenRef.current = null;
-        const displayedContext = reopen
-          ? reopen.displayedContext
-          : canCaptureDisplayedContext?.() ? message.displayedContext : undefined;
+        // A host that has not opted in gets no snapshot at all: neither the
+        // bridge's nor a reopened annotation's saved one.
+        const displayedContext = canCaptureDisplayedContext?.() !== true
+          ? undefined
+          : reopen ? reopen.displayedContext : message.displayedContext;
         pendingDisplayedContextRef.current = displayedContext;
         const reportDraft = onHostDraftRef.current;
         if (reportDraft) {

@@ -564,8 +564,8 @@ describe.if(hasDom)('pinpoint click-to-pin flow', () => {
     // produce the same labeled-comment shape the markdown surface produces,
     // never a DELETION and never a bare comment.
     const added: Annotation[] = [];
-    const { postSelection } = await mountViewer({ mode: 'selection', onAdd: (ann) => added.push(ann), displayedContextAttributes: DISPLAY_ATTRIBUTES });
-    await postSelection({ ...selectionMessage, anchor: undefined, displayedContext: displayedState('empty') });
+    const { postSelection } = await mountViewer({ mode: 'selection', onAdd: (ann) => added.push(ann) });
+    await postSelection({ ...selectionMessage, anchor: undefined });
     const toolbar = document.querySelector('.annotation-toolbar');
     if (!toolbar) throw new Error('toolbar missing');
     const thumbs = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button')).find(
@@ -577,7 +577,19 @@ describe.if(hasDom)('pinpoint click-to-pin flow', () => {
     expect(added[0]?.type).toBe(AnnotationType.COMMENT);
     expect(added[0]?.isQuickLabel).toBe(true);
     expect(added[0]?.text).toBe('Looks good');
-    expect(added[0]?.displayedContext).toEqual(displayedState('empty'));
+  });
+
+  test('opted in: the toolbar thumbs-up keeps the selection snapshot', async () => {
+    const added: Annotation[] = [];
+    const { postSelection } = await mountViewer({ mode: 'selection', onAdd: (ann) => added.push(ann), displayedContextAttributes: DISPLAY_ATTRIBUTES });
+    await postSelection({ ...selectionMessage, anchor: undefined, displayedContext: displayedState('empty') });
+    const thumbs = Array.from(document.querySelectorAll<HTMLButtonElement>('.annotation-toolbar button')).find(
+      (b) => b.title === 'Looks good',
+    );
+    if (!thumbs) throw new Error('thumbs-up missing');
+    await act(async () => thumbs.click());
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ isQuickLabel: true, text: 'Looks good', displayedContext: displayedState('empty') });
   });
 
   function composerThumbsUp(): HTMLButtonElement | null {
@@ -592,12 +604,11 @@ describe.if(hasDom)('pinpoint click-to-pin flow', () => {
     // must mint the same labeled comment the toolbar 👍 does, on the pinned
     // element, carrying the anchor and element context a typed comment would.
     const added: Annotation[] = [];
-    const { postSelection } = await mountViewer({ mode: 'selection', onAdd: (ann) => added.push(ann), displayedContextAttributes: DISPLAY_ATTRIBUTES });
+    const { postSelection } = await mountViewer({ mode: 'selection', onAdd: (ann) => added.push(ann) });
     await postSelection({
       ...selectionMessage,
       pinpoint: true,
       context: { tag: 'p', path: 'body > p' },
-      displayedContext: displayedState('full'),
     });
     const thumbs = composerThumbsUp();
     if (!thumbs) throw new Error('composer thumbs-up missing');
@@ -610,10 +621,83 @@ describe.if(hasDom)('pinpoint click-to-pin flow', () => {
     expect(added[0]!.text).toBe(THUMBS_UP_LABEL.text);
     expect(added[0]!.quickLabelTip).toBe(THUMBS_UP_LABEL.tip);
     expect(added[0]!.originalText).toBe('Pinpoint target');
-    expect(added[0]!.displayedContext).toEqual(displayedState('full'));
     expect(added[0]!.htmlAnchor).toEqual(selectionMessage.anchor);
     expect(added[0]!.elementContext).toMatchObject({ tag: 'p', path: 'body > p' });
     expect(document.querySelector('[data-comment-popover]')).toBeNull();
+  });
+
+  test('opted in: the pinpoint composer thumbs-up keeps the pin snapshot', async () => {
+    const added: Annotation[] = [];
+    const { postSelection } = await mountViewer({ mode: 'selection', onAdd: (ann) => added.push(ann), displayedContextAttributes: DISPLAY_ATTRIBUTES });
+    await postSelection({
+      ...selectionMessage,
+      pinpoint: true,
+      context: { tag: 'p', path: 'body > p' },
+      displayedContext: displayedState('full'),
+    });
+    const thumbs = composerThumbsUp();
+    if (!thumbs) throw new Error('composer thumbs-up missing');
+    await act(async () => thumbs.click());
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({
+      isQuickLabel: true,
+      originalText: 'Pinpoint target',
+      displayedContext: displayedState('full'),
+    });
+  });
+
+  test('not opted in: a valid snapshot from the bridge, and a saved one on reopen, never reach an annotation', async () => {
+    // Every Plannotator screen mounts HtmlViewer without displayedContextAttributes.
+    const added: Annotation[] = [];
+    const { postSelection, handle, iframe } = await mountViewer({ mode: 'selection', onAdd: (ann) => added.push(ann) });
+    // A text selection through the toolbar's Comment, and a pinpoint with a shift-clicked extra target.
+    await postSelection({ ...selectionMessage, anchor: undefined, displayedContext: displayedState('empty') });
+    const comment = document.querySelector<HTMLButtonElement>('.annotation-toolbar button[title="Comment"]');
+    if (!comment) throw new Error('Comment button missing');
+    await act(async () => comment.click());
+    await typeComment('Selection note');
+    await saveComment();
+    await postSelection({ ...selectionMessage, pinpoint: true, targetKey: 'primary', displayedContext: displayedState('full') });
+    await postSelection({
+      type: 'plannotator-bridge-multi-target-added', key: 'extra', text: 'Extra',
+      anchor: { selector: '#extra', tagName: 'span' }, displayedContext: displayedState('loaded'),
+    });
+    const peek = handle.current?.peekComment?.();
+    expect(peek).not.toHaveProperty('displayedContext');
+    expect(peek?.htmlAdditionalTargets?.[0]).not.toHaveProperty('displayedContext');
+    await typeComment('Pin note');
+    await saveComment();
+    // Reopening an annotation that carries a saved snapshot does not bring it back.
+    const restored: Record<string, unknown>[] = [];
+    iframe.contentWindow!.postMessage = (message: Record<string, unknown>) => {
+      if (message.type === 'plannotator-bridge-restore-draft') restored.push(message);
+    };
+    await postSelection({ type: 'plannotator-bridge-ready', protocolVersion: BRIDGE_PROTOCOL_VERSION });
+    expect(handle.current?.reopenComment?.({
+      id: 'saved', blockId: '', startOffset: 0, endOffset: 0, createdA: 0,
+      type: AnnotationType.COMMENT, text: 'Previously drafted', originalText: selectionMessage.text,
+      htmlAnchor: selectionMessage.anchor, displayedContext: displayedState('empty'),
+    })).toBe(true);
+    await postSelection({ ...selectionMessage, pinpoint: true, restoreId: restored.at(-1)?.id, displayedContext: displayedState('full') });
+    expect(handle.current?.peekComment?.()).not.toHaveProperty('displayedContext');
+    await saveComment();
+    expect(added.map(({ text }) => text)).toEqual(['Selection note', 'Pin note', 'Previously drafted']);
+    expect(added[1]?.htmlAdditionalTargets).toHaveLength(1);
+    for (const annotation of added) {
+      expect(annotation).not.toHaveProperty('displayedContext');
+      for (const target of annotation.htmlAdditionalTargets ?? []) expect(target).not.toHaveProperty('displayedContext');
+    }
+  });
+
+  test('not opted in: the host composer draft carries no snapshot', async () => {
+    const drafts: HostDraft[] = [];
+    const { postSelection } = await mountViewer({
+      mode: 'selection', onAdd: () => {},
+      onHostDraft: (draft) => { if (draft) drafts.push(draft); },
+    });
+    await postSelection({ ...selectionMessage, pinpoint: true, displayedContext: displayedState('empty') });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]!.annotation).not.toHaveProperty('displayedContext');
   });
 
   test('Mod+Enter still saves the typed comment; the thumbs-up takes no key and disables once typed', async () => {
@@ -2014,14 +2098,18 @@ describe.if(hasDom)('parseHtmlElementContext (validated DTO)', () => {
 
 
 describe.if(hasDom)('HTML hook deletion output', () => {
-  test('explicit deletion keeps the selection snapshot without enabling HTML redline UI', () => {
+  test.each([
+    { optedIn: true },
+    { optedIn: false },
+  ])('a deletion keeps the selection snapshot only when the host opted in (%j)', ({ optedIn }) => {
     const added: Annotation[] = [];
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
     mountedRoots.push(root);
     const actions: { deleteSelection?: () => void } = {};
-    const capture = () => true;
+    // Not opted in is how HtmlViewer calls the hook without displayedContextAttributes.
+    const capture = optedIn ? () => true : undefined;
     function Harness() {
       const iframeRef = useRef<HTMLIFrameElement>(null);
       const hook = hookModule!.useHtmlAnnotation({
@@ -2040,6 +2128,9 @@ describe.if(hasDom)('HTML hook deletion output', () => {
       },
     })));
     act(() => actions.deleteSelection!());
-    expect(added[0]).toMatchObject({ type: AnnotationType.DELETION, originalText: 'Empty cart items', displayedContext: displayedState('empty') });
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ type: AnnotationType.DELETION, originalText: 'Empty cart items' });
+    if (optedIn) expect(added[0]!.displayedContext).toEqual(displayedState('empty'));
+    else expect(added[0]).not.toHaveProperty('displayedContext');
   });
 });

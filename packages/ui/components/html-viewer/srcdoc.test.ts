@@ -513,13 +513,9 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
       bubbles: true,
       cancelable: true,
     });
-    document.documentElement.setAttribute("data-demo-state", "keyboard");
-    postBridge({ type: "plannotator-bridge-set-displayed-context", attributes: [{ key: "state", attribute: "data-demo-state" }] });
     document.body.dispatchEvent(comment);
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     window.removeEventListener("message", capture);
-    document.documentElement.removeAttribute("data-demo-state");
-    postBridge({ type: "plannotator-bridge-set-displayed-context", attributes: [] });
     expect(comment.defaultPrevented).toBe(true);
     expect(bridgeMessages.at(-1)).toMatchObject({
       type: "plannotator-bridge-selection",
@@ -764,7 +760,53 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     });
     expect(document.body.hasAttribute("tabindex")).toBe(false);
     document.body.replaceChildren();
-    expect(bridgeMessages.at(-1)?.displayedContext).toEqual({ entries: [{ key: "state", value: "keyboard" }] });
+  });
+
+  test("a Vim comment carries the root labels only once the parent configured them", async () => {
+    const root = document.documentElement;
+    root.setAttribute("data-demo-state", "keyboard");
+    const selections: Array<Record<string, unknown>> = [];
+    const capture = (event: MessageEvent) => {
+      const data = bridgeMessageData(event);
+      if (data?.type === "plannotator-bridge-selection") selections.push(data);
+    };
+    // A fresh Vim session on the same fixture for each press.
+    const commentOnFirstParagraph = async () => {
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+      document.body.innerHTML = "<h1>Keyboard document</h1><p>First paragraph</p>";
+      postBridge({ type: "plannotator-bridge-set-input-method", method: "pinpoint" });
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: true });
+      postBridge({ type: "plannotator-bridge-focus-vim" });
+      for (const key of ["j", "c"]) {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      return selections.at(-1);
+    };
+    window.addEventListener("message", capture);
+    try {
+      // Not configured (every Plannotator screen): the attribute is on the page, the message has no snapshot.
+      const unconfigured = await commentOnFirstParagraph();
+      expect(unconfigured).toMatchObject({ text: "First paragraph", modeOverride: "comment" });
+      expect(unconfigured).not.toHaveProperty("displayedContext");
+      postBridge({
+        type: "plannotator-bridge-set-displayed-context",
+        attributes: [{ key: "state", attribute: "data-demo-state" }],
+      });
+      const configured = await commentOnFirstParagraph();
+      expect(configured).toMatchObject({
+        text: "First paragraph",
+        modeOverride: "comment",
+        displayedContext: { entries: [{ key: "state", value: "keyboard" }] },
+      });
+    } finally {
+      window.removeEventListener("message", capture);
+      postBridge({ type: "plannotator-bridge-set-displayed-context", attributes: [] });
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+      root.removeAttribute("data-demo-state");
+      document.body.replaceChildren();
+    }
   });
 
   test("Vim HUD mode suppresses the iframe badge and emits handled command DTOs", async () => {
@@ -3206,7 +3248,10 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     const exportSelection = (message: unknown) => {
       const selection = parseBridgeMessage(message);
       if (selection?.type !== "plannotator-bridge-selection") throw new Error("Selection missing");
-      return exportAnnotationEntry({ ...selection, type: "COMMENT", originalText: selection.text, text: "Clarify this" });
+      return exportAnnotationEntry(
+        { ...selection, type: "COMMENT", originalText: selection.text, text: "Clarify this" },
+        { includeDisplayedContext: true },
+      );
     };
     window.addEventListener("message", collect);
     try {
