@@ -1,7 +1,7 @@
 {
   "name": "plannotator",
-  "version": "0.29.8",
-  "description": "Interactive plan and code review for Codex: annotate plans, diffs, and markdown in the browser, then send structured feedback back to the agent. Ships the core Plannotator skills and an optional Stop hook for plan review.",
+  "version": "0.29.18",
+  "description": "Interactive plan and code review for Codex: annotate plans, diffs, and markdown in the browser, then send structured feedback back to the agent. Ships the core Plannotator skills, which need the plannotator command installed.",
   "author": {
     "name": "backnotprop",
     "url": "https://github.com/backnotprop"
@@ -13,15 +13,13 @@
     "planning",
     "review",
     "annotations",
-    "hooks",
     "collaboration"
   ],
   "skills": "./core/",
-  "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "Plannotator",
     "shortDescription": "Browser-based plan and code review for Codex",
-    "longDescription": "Open plans, git diffs, and documents in Plannotator's annotation UI. Approve, request changes, or send structured feedback back to Codex. Includes $plannotator-review, $plannotator-annotate, $plannotator-last, $plannotator-inbox, and the plannotator reference skill, plus an optional Stop hook that opens plan review when a Codex turn ends with a plan.",
+    "longDescription": "Open plans, git diffs, and documents in Plannotator's annotation UI. Approve, request changes, or send structured feedback back to Codex. Includes $plannotator-review, $plannotator-annotate, $plannotator-last, $plannotator-inbox, $diagram, and the plannotator reference skill. The skills run the plannotator command: install it first with the Plannotator install script, which also sets up plan review for Codex.",
     "category": "Productivity",
     "developerName": "backnotprop",
     "websiteUrl": "https://plannotator.ai",
