@@ -9,7 +9,9 @@
  * The header's icons keep their 44 px. When the row is short it gives way in
  * this order, trying each way in turn and keeping the first that fits:
  *   tight  the way back's end padding gets smaller
- *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name)
+ *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too
+ *   pane   the thread pane's header button leaves the bar for the ⋯ sheet (threadPane/PaneMenuItem.tsx): the bar is
+ *          then the one it was before that button came, so every rule above holds as it did
  *   back   the way back shows its chevron alone ("Back to Inbox" stays its name)
  * A way fits when nothing is past the edge, the way back's label shows whole
  * or at least its floor, and the subject has room to be read (`SUBJECT_FLOOR`).
@@ -29,13 +31,13 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** One way the header gives way. */
-export type PhoneHeadStep = 'tight' | 'count' | 'back';
+export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'back';
 
 /**
  * The ways to try, best first, as the header's `data-fit` tokens: the count
- * goes before the way back's label, which goes last.
+ * goes, then the thread pane's button, before the way back's label, which goes last.
  */
-export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [[], ['tight'], ['tight', 'count'], ['tight', 'count', 'back']];
+export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [[], ['tight'], ['tight', 'count'], ['tight', 'count', 'pane'], ['tight', 'count', 'pane', 'back']];
 
 /** The least of a long way-back label (a project's name) shown before it goes: about six letters at 16 px. */
 export const BACK_LABEL_FLOOR = 56;

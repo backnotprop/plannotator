@@ -25,6 +25,9 @@ describe("a phone's thread header", () => {
     const first = (step: string) => PHONE_HEAD_FITS.findIndex((fit) => fit.includes(step as never));
     expect(first('count')).toBeGreaterThan(-1);
     expect(first('count')).toBeLessThan(first('back'));
+    // The thread pane's button leaves the bar after the count and before "Inbox" does: at 320 px "‹ Inbox" stays whole.
+    expect(first('pane')).toBeGreaterThan(first('count'));
+    expect(first('pane')).toBeLessThan(first('back'));
     // The way back keeps its label in every way but the last.
     expect(PHONE_HEAD_FITS.filter((fit) => fit.includes('back'))).toHaveLength(1);
     expect(PHONE_HEAD_FITS.at(-1)).toContain('back');

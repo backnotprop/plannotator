@@ -85,6 +85,10 @@ button.ib-tp-item:hover .ib-tp-me { background: var(--ib-tp-me-bg); }
 
 /* ── The header button: pressed while the pane is open (the Artifacts button's look) ── */
 .pn-inbox .ib-iconbtn.ib-tp-btn .ib-artbtn-n { color: var(--primary); }
+/* A phone's bar short of room gives the button away to the ⋯ sheet (headFit.ts `pane`): the bar is drawn as it was
+   before the button came, the next button without the gap it keeps after it. */
+.pn-inbox .ib-phead[data-fit~="pane"] .ib-iconbtn.ib-tp-btn { display: none; }
+.pn-inbox .ib-phead[data-fit~="pane"] .ib-iconbtn.ib-tp-btn + .ib-iconbtn { margin-left: 0; }
 
 /* ── The popovers' ways in ── */
 .ib-oq-skipmode.ib-oq-pane { gap: 6px; }

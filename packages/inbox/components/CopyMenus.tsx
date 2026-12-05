@@ -20,6 +20,7 @@ import { useMessageArm } from '../messageArming';
 import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
+import { PaneMenuItem } from '../threadPane/PaneMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
@@ -311,7 +312,8 @@ export interface ThreadMoreLaunch {
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
  * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
  * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
- * computer, only on a thread whose rail has ticks to show.
+ * computer, only on a thread whose rail has ticks to show. On a phone whose bar gave the thread pane's header button
+ * away for room (headFit.ts `pane`), "Work and decisions" comes before the read actions (threadPane/PaneMenuItem.tsx).
  */
 export function ThreadMore(
   props: CopyMenuHost & {
@@ -615,6 +617,7 @@ export function ThreadMore(
                   </>
                 )}
                 <PaneMenuItems />
+                {phone && <PaneMenuItem trigger={ref} />}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
                 {canRenameThread(thread.thread_id) && (

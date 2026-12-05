@@ -708,6 +708,27 @@ test.skipIf(!hasDom)('the pane closing by itself with focus inside (the thread c
   }
 });
 
+test.skipIf(!hasDom)('a phone\'s bar short of room gives the button to the ⋯ sheet, whose item opens the pane as the button does', async () => {
+  await render(THREAD, { phone: true });
+  const head = q('section.ib-pane .ib-phead')!;
+  const more = () => q('section.ib-pane [data-thread-more]');
+  // The bar with its button: the sheet has no item for it.
+  await press(more());
+  expect(q('[data-thread-menu]')).not.toBeNull();
+  expect(q('[data-thread-pane-menu-item]')).toBeNull();
+  escape(q('[data-thread-menu]')!);
+  await settle();
+  // The bar gave it away (headFit.ts `pane`; happy-dom lays nothing out, so the step is set by hand).
+  head.setAttribute('data-fit', 'tight count pane');
+  await press(more());
+  const item = q('[data-thread-pane-menu-item]')!;
+  expect(item).not.toBeNull();
+  expect(item.getAttribute('aria-label')).toBe('Work and decisions, 1 waiting on you');
+  await press(item);
+  expect(pane()!.classList.contains('ib-phone')).toBe(true);
+  expect(selectedTab()).toBe('waiting');
+});
+
 test.skipIf(!hasDom)('a part of the thread drawn while the pane covers it is out of reach too, and back in reach once it closes', async () => {
   await render(THREAD);
   await press(paneButton());
