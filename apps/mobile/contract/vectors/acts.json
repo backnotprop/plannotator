@@ -526,6 +526,43 @@
       }
     },
     {
+      "thread_id": "msg_R0000000000000000000000021",
+      "mark_read": {
+        "open": {
+          "lead": "Marked read",
+          "phoneLead": "Read",
+          "detail": "Moves to Quiet",
+          "warn": false
+        },
+        "held": {
+          "lead": "Marked read",
+          "phoneLead": "Read",
+          "detail": "“Guided review of the retry change”",
+          "warn": false
+        },
+        "list": {
+          "lead": "Moved to Quiet",
+          "detail": "“Guided review of the retry change”",
+          "warn": false
+        }
+      },
+      "mark_unread": {
+        "stays": {
+          "lead": "Marked unread",
+          "detail": "“Guided review of the retry change”"
+        },
+        "moved": {
+          "lead": "Marked unread",
+          "detail": "“Guided review of the retry change” · back in New"
+        }
+      },
+      "set_aside": {
+        "title": "Set aside 0 open questions?",
+        "body": "Mark read closes them unanswered and tells the agent not to wait on them.",
+        "go": "Mark read"
+      }
+    },
+    {
       "thread_id": "msg_R0000000000000000000000015",
       "mark_read": {
         "open": {

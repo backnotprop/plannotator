@@ -306,7 +306,7 @@ describe("to.launch.folder on another drive", () => {
     };
     const list = (path: string) =>
       launch.route(new Request(`http://localhost/api/inbox/launch/folders?path=${encodeURIComponent(path)}`, { headers: { "sec-fetch-site": "same-origin" } }), "/api/inbox/launch/folders", "local", null);
-    return { volumes, prepare, list, launch, chosen };
+    return { volumes, prepare, list, launch, chosen, store };
   }
 
   test("starts in a folder on a drive, and in the drive's own root", async () => {
@@ -331,6 +331,23 @@ describe("to.launch.folder on another drive", () => {
     expect([answer.status, await answer.json()]).toEqual([504, { error: "Backup isn't responding.", code: "folder_slow", drive: "Backup" }]);
     // Another drive still reads.
     expect(await (await list(`${join(volumes, "Studio SSD")}/`))!.json()).toMatchObject({ exists: true, folders: ["footage"] });
+  });
+
+  test("Starts in's places of a project on a drive that doesn't answer: unread at once, and a pick is refused by the drive's name", async () => {
+    const { volumes, launch, store } = drives();
+    // A git repository with a branch: read in this process, the list would name it.
+    const jobs = join(volumes, "Backup", "jobs");
+    const gitEnv = { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    for (const args of [["init", "-q", "-b", "main"], ["-c", "user.name=Bob Tully", "-c", "user.email=bob@example.com", "commit", "-q", "--allow-empty", "-m", "one"], ["branch", "fix-deploy"]]) expect(Bun.spawnSync(["git", ...args], { cwd: jobs, env: gitEnv }).exitCode).toBe(0);
+    const project = store.ensureProject({ name: "jobs", root: jobs });
+    const started = Date.now();
+    const answer = (await launch.route(new Request(`http://localhost/api/inbox/launch/places?start_in=t3&project=${project.id}`, { headers: { "sec-fetch-site": "same-origin" } }), "/api/inbox/launch/places", "local", null))!;
+    expect(await answer.json()).toEqual({ start_in: "t3", places: [], unavailable: true });
+    expect(Date.now() - started).toBeLessThan(2500);
+    // The pick is asked of its runtime only once the drive answered: the drive's refusal comes first.
+    const target = launch.target({ launch: { agent: FAKE, project_id: project.id, start_in: "rex", place: { rex_session: "session:11111111-1111-4111-8111-111111111111" } } })!;
+    await expect(launch.prepare(target, { name: "x", body: "x", resolveProject: async () => project })).rejects.toMatchObject({ code: "folder_unavailable", message: "Backup isn't responding. Nothing was sent." });
+    expect(store.listRows()).toHaveLength(0);
   });
 
   test("Choose in Finder: this computer's own window only; the folder picked, or cancelled", async () => {

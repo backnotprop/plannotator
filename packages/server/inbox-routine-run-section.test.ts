@@ -5,7 +5,8 @@
  * linked computer's list reads give). What regresses: a run's thread that drops into folded Quiet the moment its session
  * takes the divider (the person's message, so Sent, then Quiet once delivered), on the first run and on every later
  * one; a run that ends and stays in New with nothing new in it; a question during a run demoted to New; a running row
- * that raises a count (bold, unseen, waiting on the person, the phone's badge).
+ * that raises a count (bold, unseen, waiting on the person, the phone's badge) by itself; and the next run's divider
+ * read as the person's look, so an earlier run's result they never opened went read and the thread fell to Quiet.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxRowWaitsOnPerson, type InboxMessage } from "@plannotator/core/inbox-types";
+import { lookBoundary, newSinceLook } from "@plannotator/core/inbox-folding";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxScheduled } from "./inbox-scheduled";
@@ -181,5 +183,50 @@ describe("a routine's run going is under New", () => {
     await w.start(record.id);
     const row = w.row(thread);
     expect([row.section, row.back_from_archive]).toEqual(["quiet", false]);
+  });
+});
+
+/**
+ * The owner, on routine threads: "they always seem to show up in the quiet ... They don't seem to be in the new since
+ * you looked". The next run's divider is the person's message, and it counted as a look: the earlier run's result the
+ * person never opened went read the moment the next run started.
+ */
+describe("the next run's start is not a look", () => {
+  test("an unread result stays New and bold through the next run and after it; the New line sits above it; opening the thread reads it", async () => {
+    const w = world();
+    const record = await w.make();
+    const first = await w.start(record.id);
+    const result = w.say(first.divider, first.session, "Done: two exports differ.").message;
+    w.end(first.session);
+    const thread = first.divider.thread_id;
+    const second = await w.start(record.id);
+    const running = w.row(thread);
+    expect([running.section, running.unread, running.unseen, running.scheduled_running]).toEqual(["new", true, 1, true]);
+    w.end(second.session);
+    const ended = w.row(thread);
+    expect([ended.section, ended.unread, ended.unseen, ended.scheduled_running]).toEqual(["new", true, 1, undefined]);
+    // The thread opens with "New since you looked" above run 1's result, not past run 2's divider.
+    const wire = w.store.windowThread(thread)!;
+    expect([...newSinceLook(wire.messages, lookBoundary(wire))]).toEqual([result.id]);
+    w.store.markSeen(thread);
+    const read = w.row(thread);
+    expect([read.section, read.unread, read.unseen]).toEqual(["quiet", false, 0]);
+  });
+
+  test("an archived routine thread its unread result brought back stays back when the next run starts", async () => {
+    const w = world();
+    const record = await w.make();
+    const first = await w.start(record.id);
+    w.say(first.divider, first.session, "Done.");
+    w.end(first.session);
+    const thread = first.divider.thread_id;
+    w.store.markSeen(thread);
+    w.store.resolveThread(thread, true, "person");
+    const second = await w.start(record.id);
+    w.say(second.divider, second.session, "Done: one export is late.");
+    w.end(second.session);
+    expect(w.row(thread)).toMatchObject({ section: "new", back_from_archive: true, unread: true, unseen: 1 });
+    await w.start(record.id);
+    expect(w.row(thread)).toMatchObject({ section: "new", back_from_archive: true, unread: true, unseen: 1 });
   });
 });

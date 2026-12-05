@@ -44,6 +44,7 @@ function Line({ kind, label, main, meta, onOpen, thread }: { kind: string; label
 export function LaunchpadLines({
   link,
   named,
+  threads = [],
   untiedThread,
   page,
   pictureOnTheWay,
@@ -55,6 +56,8 @@ export function LaunchpadLines({
 }: {
   link: InboxPullLink | null;
   named: InboxPullLink | null;
+  /** With no `link` or `named`: several review threads that each hold part of a stack, a Thread line each. */
+  threads?: readonly InboxPullLink[];
   untiedThread: string | null;
   page: LaunchPicturePage | null;
   pictureOnTheWay: boolean;
@@ -100,20 +103,21 @@ export function LaunchpadLines({
   } else if (link && guideAsked && ended) {
     lines.push(<Line key="guide" kind="guide" label="Guided review" meta={REVIEW_ROW_AUTO_STOPPED.guide} />);
   }
+  const threadLine = (thread: InboxPullLink) => (
+    <Line
+      key={`thread:${thread.thread_id}`}
+      kind="thread"
+      label="Thread"
+      thread={thread.thread_id}
+      main={thread.last ? `“${thread.last.preview}”` : undefined}
+      meta={thread.agent?.ended ? <>{agentOf(thread)} ended</> : thread.last ? agentOf(thread) : <>{agentOf(thread)} · No answer yet</>}
+      onOpen={() => onThread(thread.thread_id)}
+    />
+  );
   const thread = link ?? named;
-  if (thread) {
-    lines.push(
-      <Line
-        key="thread"
-        kind="thread"
-        label="Thread"
-        thread={thread.thread_id}
-        main={thread.last ? `“${thread.last.preview}”` : undefined}
-        meta={thread.agent?.ended ? <>{agentOf(thread)} ended</> : thread.last ? agentOf(thread) : <>{agentOf(thread)} · No answer yet</>}
-        onOpen={() => onThread(thread.thread_id)}
-      />,
-    );
-  } else if (untiedThread) {
+  if (thread) lines.push(threadLine(thread));
+  else if (threads.length > 0) lines.push(...threads.map(threadLine));
+  else if (untiedThread) {
     lines.push(<Line key="thread" kind="untied-thread" label="Thread" main={THREAD_UNTIED_LINE} onOpen={() => onThread(untiedThread)} />);
   }
   return lines.length ? <div className="ib-lp-lines">{lines}</div> : null;

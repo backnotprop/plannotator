@@ -109,6 +109,15 @@ export function countLine(count: number, project: string | null, action: NewsLin
   return project ? line(`${count} new in`, action, project) : line(`${count} new`, action);
 }
 
+/**
+ * Reviews' held list (pulls/heldReviews.ts): rows the latest read added and rows it no longer has, "2 new", "1 gone",
+ * "2 new, 1 gone"; null when the rows on screen are the read's.
+ */
+export function heldCountLine(added: number, gone: number): NewsLine | null {
+  if (gone === 0) return added > 0 ? countLine(added, null) : null;
+  return line(added > 0 ? `${added} new, ${gone} gone` : `${gone} gone`, 'Show');
+}
+
 function oneProject(arrivals: readonly Arrival[]): string | null {
   const ids = new Set(arrivals.map((a) => a.projectId));
   return ids.size === 1 ? arrivals[0]!.project : null;

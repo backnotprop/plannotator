@@ -6,6 +6,7 @@
 // drop or reorder either line.
 import '@plannotator/ui/utils/math-eager';
 import '@plannotator/ui/utils/identity-tater';
+import { countToolbarAction, flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
 import { primeImageSizes, type ImageSizes } from './components/image-diff/imageSizes';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { type Origin, getAgentName } from '@plannotator/shared/agents';
@@ -39,6 +40,8 @@ import { RefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { refCardRouteTransport, setRefCardTransport } from '@plannotator/ui/utils/refCard';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { linearLinkCardProvider } from '@plannotator/ui/utils/linearLinkCards';
+import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { CompletionOverlay } from '@plannotator/ui/components/CompletionOverlay';
 import { useStarAskDoneScreen } from '@plannotator/ui/components/StarAskDoneScreen';
 import { useLaunchAnnouncement } from '@plannotator/ui/components/LaunchAnnouncement';
@@ -60,7 +63,7 @@ import { monoFontStack, normalizeCssFontSize } from '@plannotator/ui/utils/cssFo
 import { getAgentSwitchSettings, getEffectiveAgentName } from '@plannotator/ui/utils/agentSwitch';
 import { adoptServerSession, currentServerSession, noteServerSessionMismatch, withServerSession, withServerSessionQuery } from '@plannotator/ui/utils/serverSession';
 import { aiChatStorageKey } from '@plannotator/ui/utils/aiChatPersistence';
-import { assertSendOk, sendErrorAfterAgentGone, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
+import { assertSendOk, decisionSendSignal, sendErrorAfterAgentGone, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
 import { dismissSendFailureToast, sendSettled, sendStarted, showSendFailureToast } from '@plannotator/ui/components/SendFailureToast';
 import { agentGoneReasonFor, dismissAgentGoneNotice, noteSendFailureForAgentGone, showAgentGoneNotice } from './components/AgentGoneNotice';
 import { ServerSessionReplacedBanner } from '@plannotator/ui/components/ServerSessionReplacedBanner';
@@ -79,15 +82,18 @@ import { useResizablePanel } from '@plannotator/ui/hooks/useResizablePanel';
 import { useCodeAnnotationDraft, type CodeDraftMergeItems, type CodeDraftTargetState } from '@plannotator/ui/hooks/useCodeAnnotationDraft';
 import { useGitAdd } from './hooks/useGitAdd';
 import { useHasSavedGuides } from './hooks/guide/useHasSavedGuides';
+import { useOpenGuideFromUrl } from './hooks/guide/useOpenGuideFromUrl';
 import { generateId } from './utils/generateId';
 import { parseDiagramEngineUrls } from './utils/diagramEngine';
 import { parseSemDiffAdvert } from './semDiff/protocol';
 import { createSemDiffClient } from './semDiff/semDiffClient';
+import { createSemanticChoices } from './semDiff/semanticChoices';
 import { loadSemDiffWorker } from './semDiff/loadSemDiffWorker';
 import { readPowerUpRejected, writePowerUpRejected, type PowerUpConfig, type PowerUpStatus } from './semDiff/powerUp';
 import { PowerUpStatusSlot } from './semDiff/PowerUpStatusSlot';
 import { usePowerUpConfig } from './semDiff/usePowerUpConfig';
 import { computeReviewSemanticDiff, loadReviewSemanticDiff, setSemanticDiffSource, type ReadFileContents } from './semDiff/semanticDiffSource';
+import { loadReviewFileContents } from './utils/loadReviewFileContents';
 import type { SemanticDiffChange, SemanticDiffResponse } from '@plannotator/shared/semantic-diff-types';
 
 import type { SemDiffAdvert } from '@plannotator/shared/sem-diff-assets';
@@ -174,7 +180,12 @@ import { useSidebar } from '@plannotator/ui/hooks/useSidebar';
 import { useViewportEnvironment } from '@plannotator/ui/hooks/useViewportEnvironment';
 import { opensNavigatorOnLoad, phoneDiffStyle } from './utils/phoneLayout';
 import { CompactLayoutQueryProvider, PHONE_REVIEW_LAYOUT_MEDIA_QUERY, useCompactTouchLayout } from '@plannotator/ui/hooks/useIsMobile';
+import { useEdgeSwipe } from '@plannotator/ui/hooks/useEdgeSwipe';
+import { usePanelDrag } from '@plannotator/ui/hooks/usePanelDrag';
+import { usePanelPresence } from '@plannotator/ui/hooks/usePanelPresence';
+import { usePanelScrollLock } from '@plannotator/ui/hooks/usePanelScrollLock';
 import { FileTree } from './components/FileTree';
+import { newTreeMemory } from './components/treeMemory';
 import { StackedPRLabel } from './components/StackedPRLabel';
 import { PRSelector } from './components/PRSelector';
 import { PRSwitchOverlay } from './components/PRSwitchOverlay';
@@ -188,6 +199,7 @@ import { useReviewFileFilter } from './hooks/useReviewFileFilter';
 import { useAutoViewed } from './hooks/useAutoViewed';
 import { useGroupByKind } from './hooks/useGroupByKind';
 import type { AllFilesLineTarget, AllFilesOrder } from './components/AllFilesCodeView';
+import type { GuideRevealLines, GuideRevealTarget } from '@plannotator/guide-viewer/host';
 import { useReviewProgress } from './hooks/useReviewProgress';
 import { resolveDiffSwitchUnviews } from './utils/autoViewed';
 import { toggleAutoViewed } from './utils/autoViewedNotice';
@@ -287,6 +299,7 @@ import {
   type ReviewSubmissionRecovery,
   type ReviewRecoveryStorage,
 } from './utils/reviewSubmissionRecovery';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 declare const __APP_VERSION__: string;
 
@@ -384,23 +397,28 @@ type ReviewHistoryAction =
 const reviewItemId = (item: { id: string }): string => item.id;
 
 interface CompactReviewOverlayProps {
+  closing?: boolean;
   title: string;
   context?: React.ReactNode;
   children: React.ReactNode;
 }
 
 /** Full-stage transient surface used for review navigation on touch layouts. */
-function CompactReviewOverlay({ title, context, children }: CompactReviewOverlayProps) {
+function CompactReviewOverlay({ title, context, children, closing = false }: CompactReviewOverlayProps) {
   const sheetRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    sheetRef.current?.focus({ preventScroll: true });
-  }, []);
+    if (!closing) sheetRef.current?.focus({ preventScroll: true });
+  }, [closing]);
   return (
     <section
       ref={sheetRef}
       tabIndex={-1}
       data-pn-review-transient-overlay
-      data-review-navigation-sheet=""
+      data-review-navigation-sheet={closing ? undefined : ''}
+      data-pn-panel-side="left"
+      data-pn-panel-state={closing ? 'closed' : 'open'}
+      aria-hidden={closing || undefined}
+      inert={closing || undefined}
       role="dialog"
       aria-label={title}
       className="absolute inset-0 z-40 flex min-w-0 flex-col bg-background outline-none"
@@ -414,6 +432,7 @@ function CompactReviewOverlay({ title, context, children }: CompactReviewOverlay
 }
 
 interface ReviewNavigatorContainerProps {
+  closing?: boolean;
   isCompactTouchLayout: boolean;
   onClose: () => void;
   context?: React.ReactNode;
@@ -422,6 +441,7 @@ interface ReviewNavigatorContainerProps {
 }
 
 function ReviewNavigatorContainer({
+  closing = false,
   isCompactTouchLayout,
   context,
   resizeHandle,
@@ -429,7 +449,7 @@ function ReviewNavigatorContainer({
 }: ReviewNavigatorContainerProps) {
   if (isCompactTouchLayout) {
     return (
-      <CompactReviewOverlay title="Review navigation" context={context}>
+      <CompactReviewOverlay title="Review navigation" context={context} closing={closing}>
         {children}
       </CompactReviewOverlay>
     );
@@ -627,8 +647,19 @@ const ReviewApp: React.FC = () => {
   const [isFileTreeOpen, setIsFileTreeOpen] = useState(true);
   const closeFileTree = useCallback(() => setIsFileTreeOpen(false), []);
   const [isCompactNavigatorOpen, setIsCompactNavigatorOpen] = useState(false);
+  const navigationScrollPositions = useRef(new Map<string, number>());
+  const [changesTreeMemory] = useState(newTreeMemory);
   const isNavigatorOpen = isCompactTouchLayout ? isCompactNavigatorOpen : isFileTreeOpen;
   useOneSidePanelWhenNarrow(isFileTreeOpen && !isCompactTouchLayout, reviewSidebar.isOpen && !isCompactTouchLayout, closeFileTree, closeReviewSidebar);
+  const navigatorSelector = '[data-pn-review-transient-overlay][aria-label="Review navigation"]';
+  const navigatorDrag = usePanelDrag({
+    selector: navigatorSelector,
+    onClose: () => setIsCompactNavigatorOpen(false),
+  });
+  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, isCompactTouchLayout);
+  const sidebarPresence = usePanelPresence(reviewSidebar.isOpen, isCompactTouchLayout);
+  usePanelScrollLock(isCompactTouchLayout && (navigatorPresence.present || sidebarPresence.present));
+  const isNavigatorPresented = isCompactTouchLayout ? navigatorPresence.present : isFileTreeOpen;
   const isCompactTransientSurfaceOpen = isCompactTouchLayout && (isCompactNavigatorOpen || reviewSidebar.isOpen);
   const toggleNavigator = useCallback(() => {
     if (isCompactTouchLayout) {
@@ -656,7 +687,7 @@ const ReviewApp: React.FC = () => {
   // Guide-mode reveal channel (see ReviewStateContext.guideRevealFile): sidebar
   // jumps while the guide is open route here instead of mutating the hidden
   // dock. Cleared on guide close below so reopening doesn't replay the reveal.
-  const [guideRevealFile, setGuideRevealFile] = useState<{ path: string; token: number } | null>(null);
+  const [guideRevealFile, setGuideRevealFile] = useState<GuideRevealTarget | null>(null);
   // The top bar's place for an open guide's diff controls (GuideDiffControls):
   // the guide hides the dock and with it the dock strip's controls.
   const [guideBarSlot, setGuideBarSlot] = useState<HTMLElement | null>(null);
@@ -669,10 +700,11 @@ const ReviewApp: React.FC = () => {
     setGuideRevealFile(null);
   }, [guideOpen, activeGuideJobId]);
   // Reveal entry point for jumps originating inside the guide itself (section
-  // file chips) — same fresh-token contract as the sidebar reveal sites below
-  // so repeat jumps to the same file re-fire the expand/focus/scroll effects.
-  const handleGuideRevealFile = useCallback((filePath: string) => {
-    setGuideRevealFile(prev => ({ path: filePath, token: (prev?.token ?? 0) + 1 }));
+  // file chips, `code:` links with their lines) — same fresh-token contract as
+  // the sidebar reveal sites below so repeat jumps to the same file re-fire the
+  // expand/focus/scroll effects.
+  const handleGuideRevealFile = useCallback((filePath: string, lines?: GuideRevealLines) => {
+    setGuideRevealFile(prev => ({ path: filePath, token: (prev?.token ?? 0) + 1, ...(lines ? { lines } : {}) }));
   }, []);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [copyRawDiffStatus, setCopyRawDiffStatus] = useState<'idle' | 'success' | 'error'>('idle');
@@ -742,6 +774,7 @@ const ReviewApp: React.FC = () => {
   // Echoed on every freshness probe so the server can answer per-client:
   // "your snapshot moved" is independent of whether the VCS changed.
   const [snapshotId, setSnapshotId] = useState<string | undefined>(undefined);
+  const repoTreeMemory = useMemo(() => newTreeMemory(), [snapshotId]);
   const [localDraftTarget, setLocalDraftTarget] = useState<string | null>(null);
   // A fresh id per mount: a reloaded page no longer holds other targets' comments.
   const [localDraftClientId] = useState(() => `${Date.now()}-${generateId()}`);
@@ -846,6 +879,10 @@ const ReviewApp: React.FC = () => {
   useEffect(() => () => semDiffClient?.dispose(), [semDiffClient]);
   const semanticDiffUsable = semDiffClient != null;
   const diffSemanticOn = useConfigValue('diffSemantic');
+  // Each file's "Show in the diff" switch, one for All changes and the file's tab; switching
+  // "Show moved & renamed code" starts every file again from that setting.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const semanticChoices = useMemo(() => createSemanticChoices(), [diffSemanticOn]);
   const diffPowerUpOn = useConfigValue('diffPowerUp');
   const [powerUpRejected, setPowerUpRejected] = useState<readonly string[]>(() => readPowerUpRejected());
   const rejectPowerUpLink = useCallback((candidateId: string) => {
@@ -882,21 +919,16 @@ const ReviewApp: React.FC = () => {
       setSemanticDiffSource(null);
       return;
     }
-    const read: ReadFileContents = async (file, signal) => {
-      const params = new URLSearchParams({ path: file.path });
-      if (file.oldPath) params.set('oldPath', file.oldPath);
-      const { base, snapshot } = semContentRef.current;
-      if (base) params.set('base', base);
-      if (snapshot) params.set('snapshot', snapshot);
-      const res = await fetch(`/api/file-content?${params}`, { signal });
-      return res.ok ? res.json() : null;
-    };
     let cached: { key: string; promise: Promise<SemanticDiffResponse> } | null = null;
     setSemanticDiffSource(() => {
       const { files, base, snapshot, generated, powerUp: current } = semContentRef.current;
       const opinion = current?.active ? current : undefined;
       const key = `${base ?? ''}|${snapshot ?? ''}|${[...generated].join(',')}|${opinion ? `power:${opinion.settingsRevision}:${opinion.rejected.join(',')}:${opinion.retry}` : 'plain'}|${files.map((file) => `${file.path}#${file.patch.length}`).join('|')}`;
       if (cached?.key === key) return cached.promise;
+      // Shared with the all-files view's read of the same file (#4147).
+      const patchOf = new Map(files.map((file) => [file.path, file.patch]));
+      const read: ReadFileContents = (file, signal) =>
+        loadReviewFileContents({ path: file.path, oldPath: file.oldPath, base, snapshot, patch: patchOf.get(file.path) ?? '' }, signal);
       const promise = computeReviewSemanticDiff(files, semDiffClient, read, new AbortController().signal, generated, opinion);
       cached = { key, promise };
       return promise;
@@ -917,6 +949,10 @@ const ReviewApp: React.FC = () => {
   // Linear issue links get Linear's card too (ui linearLinkCards; the server reads them with the Linear API key,
   // and without one the link stays plain). Nothing is asked until the transport below is installed.
   useEffect(() => registerRefCardProvider(linearLinkCardProvider), []);
+  // A person's or an organisation's link on GitHub or GitLab: their card, only once the forge answered (ui profileLinkCards).
+  useEffect(() => registerRefCardProvider(profileLinkCardProvider), []);
+  // An X profile link: a small card from the link alone, nothing fetched (ui xProfileCards).
+  useEffect(() => registerRefCardProvider(xProfileCardProvider), []);
 
   // Settings → General → "Hide the repository owner": the tab title and the
   // header's repository label; the header's hover keeps the full owner/repo.
@@ -936,8 +972,8 @@ const ReviewApp: React.FC = () => {
   useEffect(() => {
     if (navigatorOpenedOnLoad.current || isLoading || files.length === 0 || reviewProgressStatus === 'loading') return;
     navigatorOpenedOnLoad.current = true;
-    if (opensNavigatorOnLoad(isCompactTouchLayout, viewedFiles.size)) setIsCompactNavigatorOpen(true);
-  }, [isLoading, files.length, reviewProgressStatus, isCompactTouchLayout, viewedFiles.size]);
+    if (opensNavigatorOnLoad(isCompactTouchLayout, viewedFiles.size, !!prMetadata)) setIsCompactNavigatorOpen(true);
+  }, [isLoading, files.length, reviewProgressStatus, isCompactTouchLayout, viewedFiles.size, prMetadata]);
   const reviewHistoryContext = snapshotId ?? prMetadata?.url ?? diffData?.gitRef ?? 'loading';
   const applyReviewHistory = useCallback((action: ReviewHistoryAction, direction: HistoryDirection) => {
     switch (action.kind) {
@@ -1147,6 +1183,10 @@ const ReviewApp: React.FC = () => {
   const filesRef = useRef(files);
   filesRef.current = files;
   const needsInitialDiffPanel = useRef(true);
+  // The PR url the dock last landed on, and the tab that was active when a
+  // PR response (refresh, scope switch, full diff) asked for a new landing.
+  const landedPrUrl = useRef<string | null>(null);
+  const activePanelBeforeLanding = useRef<string | null>(null);
   const semanticDiffAutoFallbackPending = useRef(false);
 
   // PR context (lifted from sidebar so center dock PR panels can access it)
@@ -1400,6 +1440,18 @@ const ReviewApp: React.FC = () => {
     (reviewMode === 'workspace' && !!workspaceDiffOptions?.length) ||
     !!gitContext?.diffOptions?.length ||
     !!gitContext?.worktrees?.length;
+
+  useEdgeSwipe({
+    enabled: isCompactTouchLayout && (!guideOpen || isCompactTransientSurfaceOpen),
+    drag: { left: navigatorDrag.gesture },
+    panel: isCompactNavigatorOpen ? {
+      side: 'left', selector: navigatorSelector, trackDrag: true,
+      onClose: () => setIsCompactNavigatorOpen(false),
+    } : reviewSidebar.isOpen ? {
+      side: 'right', selector: '[data-pn-review-transient-overlay][aria-label="Review sidebar"]',
+      onClose: reviewSidebar.close,
+    } : undefined,
+  });
 
   // Merge local + SSE annotations, deduping draft-restored externals against
   // live SSE versions. Prefer the SSE version when both exist (same source,
@@ -2492,6 +2544,11 @@ const ReviewApp: React.FC = () => {
     }
   }, [guideOpen, origin, activeGuideJobId]);
 
+  // `review --guide <id>`: open on that saved guide once the first diff has
+  // loaded. Declared after the context-switch clear above, which runs in the
+  // same commit and must not undo it.
+  useOpenGuideFromUrl(!!origin, handleOpenGuide, window.location.search);
+
   // Open the combined PR overview (summary + checks + comments) as a center dock panel
   const openPROverviewPanel = useCallback(() => {
     const api = dockApi;
@@ -2582,13 +2639,18 @@ const ReviewApp: React.FC = () => {
   }, [dockApi, openAllFilesPanel, semanticDiffUsable]);
 
   const [semanticChanges, setSemanticChanges] = useState<readonly SemanticDiffChange[] | undefined>(undefined);
+  // The Semantic diff row's count: every row its list shows, binary files included.
+  const [semanticRowCount, setSemanticRowCount] = useState<number | undefined>(undefined);
   useEffect(() => {
     setSemanticChanges(undefined);
+    setSemanticRowCount(undefined);
     if (!semanticDiffUsable || !diffData?.rawPatch) return;
     let cancelled = false;
     loadReviewSemanticDiff()
       .then((data) => {
-        if (!cancelled) setSemanticChanges(data.changes);
+        if (cancelled) return;
+        setSemanticChanges(data.changes);
+        setSemanticRowCount(data.changes.length + data.binaryChanges.length);
       })
       .catch(() => {});
     return () => {
@@ -2751,16 +2813,33 @@ const ReviewApp: React.FC = () => {
   useEffect(() => {
     if (!dockApi || !needsInitialDiffPanel.current || files.length === 0) return;
     needsInitialDiffPanel.current = false;
-    // Wide PR reviews keep the combined overview landing. Compact-touch
-    // sessions arrive directly in the review artifact; PR context remains one
-    // tap away in the transient navigator.
-    if (prMetadata && !isCompactTouchLayout) openPROverviewPanel();
-    else openAllFilesPanel();
+    const keepId = activePanelBeforeLanding.current;
+    activePanelBeforeLanding.current = null;
+    const firstLanding = !!prMetadata && landedPrUrl.current !== prMetadata.url;
+    if (prMetadata) landedPrUrl.current = prMetadata.url;
+    // A PR review lands on its overview, so the description is read first, on
+    // a phone too (#3667). A phone shows one pane, so there All changes opens
+    // as the tab beside PR Overview: the diff is one visible tap away. Only the
+    // first landing on a PR does that on a phone: a later PR response for the
+    // same PR (Refresh, Layer / Full stack, Load full diff) keeps the tab the
+    // reader was on, or opens All changes, and never brings back a closed tab.
+    if (!prMetadata) openAllFilesPanel();
+    else if (!isCompactTouchLayout) openPROverviewPanel();
+    else if (firstLanding) {
+      openPROverviewPanel();
+      openAllFilesPanel();
+      openPROverviewPanel();
+    } else {
+      const kept = keepId ? dockApi.getPanel(keepId) : undefined;
+      if (kept) kept.api.setActive();
+      else openAllFilesPanel();
+    }
   }, [dockApi, files, isCompactTouchLayout, openAllFilesPanel, openPROverviewPanel, prMetadata]);
 
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isImeCompositionKey(e)) return;
       // Cmd/Ctrl+F to focus file search when diff files are available.
       // Bail while the guide takeover is open (file tree isn't rendered) and
       // don't intercept in the Commits view (its rail has no search input) —
@@ -3250,6 +3329,7 @@ const ReviewApp: React.FC = () => {
   const handleAddFileCommentForFile = useCallback((filePath: string, text: string, images?: ImageAttachment[]) => {
     const newAnnotation = newFileComment({ id: generateId(), filePath, text, images, createdAt: Date.now(), author: identity });
     if (!newAnnotation) return;
+    countToolbarAction('file_comment');
     addCodeAnnotationsWithHistory([withPRContext(newAnnotation)]);
   }, [identity, withPRContext, addCodeAnnotationsWithHistory]);
 
@@ -3503,6 +3583,25 @@ const ReviewApp: React.FC = () => {
     });
   }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
 
+  // A folder's right-click "Mark N files viewed" (or "not viewed"): the per-file
+  // Viewed checkbox's gesture for each file it changes (persist, auto-view
+  // suppression, the platform's Viewed state in PR mode).
+  const handleSetFilesViewed = useCallback((paths: string[], viewed: boolean) => {
+    const changed = paths.filter(path => viewedFilesRef.current.has(path) !== viewed);
+    if (changed.length === 0) return;
+    setViewedFiles(prev => {
+      const next = new Set(prev);
+      for (const path of changed) {
+        if (viewed) next.add(path);
+        else next.delete(path);
+      }
+      return next;
+    });
+    for (const path of changed) applyAutoViewSuppression(path, viewed);
+    persistViewed(changed, viewed);
+    syncPlatformViewed(changed, viewed);
+  }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
+
   // Auto-mark-viewed. The marker never decides anything the reviewer can't
   // undo: it only ADDS to viewedFiles, exactly like the `v` shortcut, and
   // gates nothing on submit.
@@ -3749,6 +3848,7 @@ const ReviewApp: React.FC = () => {
     if (data.markdownPreviewSupported !== undefined) setMarkdownPreviewSupported(data.markdownPreviewSupported === true);
     if (data.repoFilesSupported !== undefined) setRepoFilesSupported(data.repoFilesSupported === true);
     const nextFiles = parseDiffToFiles(data.rawPatch);
+    activePanelBeforeLanding.current = dockApi?.activePanel?.id ?? null;
     dockApi?.getPanel(REVIEW_DIFF_PANEL_ID)?.api.close();
     needsInitialDiffPanel.current = true;
     setDiffData(prev => prev ? { ...prev, rawPatch: data.rawPatch, gitRef: data.gitRef, aiReviewContext: data.aiReviewContext } : prev);
@@ -4697,6 +4797,7 @@ const ReviewApp: React.FC = () => {
     markdownPreview,
     diagramEngine,
     semDiffClient,
+    semanticChoices,
     revealInAllChanges: semDiffClient ? revealInAllChanges : undefined,
     semanticChanges,
     powerUp,
@@ -4837,7 +4938,7 @@ const ReviewApp: React.FC = () => {
   }), [
     files, filteredDiffFiles, matchesFileFilter, fileFilter.input, diffData?.rawPatch, activeFileIndex, guideOpen, isDiffPanelActive, effectiveDiffStyle, handleDiffStyleChange, isCompactTouchLayout, diffOverflow, diffIndicators,
     diffLineDiffType, diffShowLineNumbers, diffShowBackground,
-    diffExpandUnchanged, diffFontFamily, diffFontSize, activeDiffBase, committedBase, feedbackDiffContext, prReviewScopeLabel, prDiffScope, agentCwd, canUseLiveWorkspaceActions, isStaticPatch, imagePreviewSupported, lfsImagePreviewSupported, snapshotId, markdownPreview, diagramEngine, semDiffClient, revealInAllChanges, semanticChanges, allFilesLineTarget, jumpTo, powerUp, rejectPowerUpLink, handleAddMarkdownPreviewComment, handleAskAIForMarkdownPreview,
+    diffExpandUnchanged, diffFontFamily, diffFontSize, activeDiffBase, committedBase, feedbackDiffContext, prReviewScopeLabel, prDiffScope, agentCwd, canUseLiveWorkspaceActions, isStaticPatch, imagePreviewSupported, lfsImagePreviewSupported, snapshotId, markdownPreview, diagramEngine, semDiffClient, semanticChoices, revealInAllChanges, semanticChanges, allFilesLineTarget, jumpTo, powerUp, rejectPowerUpLink, handleAddMarkdownPreviewComment, handleAskAIForMarkdownPreview,
     diffAnnotations, externalAnnotations,
     visibleDescriptionAnnotations, selectedDescriptionAnnotationId, handleAddDescriptionAnnotation,
     handleSelectDescriptionAnnotation, handleDeleteDescriptionAnnotation, handleAskAIForDescription,
@@ -4952,8 +5053,10 @@ const ReviewApp: React.FC = () => {
       const agentSwitchSettings = getAgentSwitchSettings('review');
       const effectiveAgent = getEffectiveAgentName(agentSwitchSettings);
 
+      flushToolbarCounts();
       const res = await fetch(feedbackUrl, {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession({
           draftGeneration: getDraftGeneration(),
@@ -4995,6 +5098,7 @@ const ReviewApp: React.FC = () => {
     setIsExiting(true);
     try {
       await flushReviewProgress();
+      flushToolbarCounts();
       const res = await fetch(withServerSessionQuery(`${exitUrl}draftGeneration=${getDraftGeneration()}`), { method: 'POST' });
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
@@ -5023,8 +5127,10 @@ const ReviewApp: React.FC = () => {
     sendStarted();
     try {
       await flushReviewProgress();
+      flushToolbarCounts();
       const res = await fetch(feedbackUrl, {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(buildReviewApprovalBody({
           draftGeneration: getDraftGeneration(),
@@ -5152,6 +5258,7 @@ const ReviewApp: React.FC = () => {
     if (!note) return false;
     if (localDraftTarget) note.localReviewTarget = localDraftTarget;
     addCodeAnnotationsWithHistory([note]);
+    countToolbarAction('global_comment');
     return true;
   }, [identity, addCodeAnnotationsWithHistory, busyWithDecision, submitted, localDraftTarget]);
 
@@ -5345,6 +5452,7 @@ const ReviewApp: React.FC = () => {
           ? `Changes requested on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`
           : `${mrLabel === 'MR' ? 'Merge request' : 'Pull request'} reviewed on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`;
       await flushReviewProgress();
+      flushToolbarCounts();
       fetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5945,6 +6053,7 @@ const ReviewApp: React.FC = () => {
         ref={refCardRootRef}
         className="pn-app-viewport flex flex-col bg-background overflow-hidden"
         data-pn-compact-touch-layout={isCompactTouchLayout ? 'true' : undefined}
+        data-pn-swipe-surface={isCompactTouchLayout || undefined}
         data-pn-compact-review-shell={isCompactTouchLayout || undefined}
         data-pn-browser-canvas="background"
       >
@@ -6339,13 +6448,15 @@ const ReviewApp: React.FC = () => {
 
         {/* Main content */}
         <div className={`relative flex-1 flex overflow-hidden ${isResizing ? 'select-none' : ''}`}>
-          {!guideOpen && shouldShowFileTree && isNavigatorOpen && showCommitsPanel && (
+          {!guideOpen && shouldShowFileTree && isNavigatorPresented && showCommitsPanel && (
             <ReviewNavigatorContainer
+              closing={navigatorPresence.closing}
               isCompactTouchLayout={isCompactTouchLayout}
               onClose={() => setIsCompactNavigatorOpen(false)}
               resizeHandle={fileTreeResizeHandle}
             >
               <CommitsPanel
+                scrollMemory={isCompactTouchLayout ? { positions: navigationScrollPositions.current, key: 'commits' } : undefined}
                 header={panelHeader}
                 width={fileTreeResize.width}
                 commits={commitsView.commits}
@@ -6362,8 +6473,9 @@ const ReviewApp: React.FC = () => {
               />
             </ReviewNavigatorContainer>
           )}
-          {!guideOpen && shouldShowFileTree && isNavigatorOpen && !showCommitsPanel && (
+          {!guideOpen && shouldShowFileTree && isNavigatorPresented && !showCommitsPanel && (
             <ReviewNavigatorContainer
+              closing={navigatorPresence.closing}
               isCompactTouchLayout={isCompactTouchLayout}
               onClose={() => setIsCompactNavigatorOpen(false)}
               context={compactNavigatorContext}
@@ -6371,6 +6483,8 @@ const ReviewApp: React.FC = () => {
             >
               <FileTree
                 visiblePaths={visiblePaths}
+                changesMemory={isCompactTouchLayout ? changesTreeMemory : undefined}
+                repoMemory={isCompactTouchLayout ? repoTreeMemory : undefined}
                 header={panelHeader}
                 treeScope={repoFilesSupported ? treeScope : 'changes'}
                 repoFiles={filteredRepoFiles}
@@ -6396,7 +6510,7 @@ const ReviewApp: React.FC = () => {
                 onSelectSemanticDiff={() => completeNavigatorSelection(openSemanticDiffPanel)}
                 isSemanticDiffActive={isSemanticDiffActive}
                 semanticDiffAvailable={semanticDiffUsable}
-                semanticDiffCount={semanticChanges?.length}
+                semanticDiffCount={semanticRowCount}
                 onSelectCallFlow={() => completeNavigatorSelection(openCallFlowPanel)}
                 isCallFlowActive={isCallFlowActive}
                 callFlowEnabled={callFlowEnabled}
@@ -6410,6 +6524,7 @@ const ReviewApp: React.FC = () => {
                 onDoubleClickFile={(index) => completeNavigatorSelection(() => handleFilePinned(index))}
                 annotations={allAnnotations}
                 viewedFiles={viewedFiles}
+                onSetFilesViewed={handleSetFilesViewed}
                 hideViewedFiles={hideViewedFiles}
                 onToggleHideViewed={() => setHideViewedFiles(prev => !prev)}
                 showViewedControls={reviewShowViewedControls}
@@ -6590,12 +6705,13 @@ const ReviewApp: React.FC = () => {
           </div>
 
           {/* Resize Handle + Sidebar */}
-          {reviewSidebar.isOpen && (
+          {sidebarPresence.present && (
             <div className="contents group/sidebar">
               {!isCompactTouchLayout && (
                 <ResizeHandle {...panelResize.handleProps} className="z-10" side="right" hideHoverTrack tooltip={RESIZE_HANDLE_TOOLTIP} onCollapse={() => reviewSidebar.close()} />
               )}
               <ReviewSidebar
+                closing={sidebarPresence.closing}
                 isOpen
                 onClose={reviewSidebar.close}
                 onSelectTab={reviewSidebar.open}

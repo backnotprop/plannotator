@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { LetterMark, ProjectMark, showsProjects, showsThreads, useRowMarks } from '../letterMarks';
+import { RowAvatar, RowProjectMark, useAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
@@ -31,7 +31,7 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty, leadParts } from './rowLead';
 import { TidyMenu, type TidyController } from './Tidy';
-import { ListFilterButton, RecentViewBar, RecentViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
+import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
 import { awayLine, machineTakes, type MachinesModel } from '../machines';
 import { listLookClasses, useListLook } from '../listLook';
 import { flatRows, useListView, type ListPlaces, type ListSort } from '../listView';
@@ -41,7 +41,7 @@ import type { PinnedAction } from './PinnedRow';
 import { useListGroups } from '../listGroups';
 import type { ListEdge, UnseenRow } from '../showLight';
 import { ListNewPill } from './ListNewPill';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import { useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { RowSlot } from './RowSlot';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
@@ -58,7 +58,7 @@ import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
@@ -142,10 +142,10 @@ export interface InboxListProps {
   /** The column's id: the Inbox's own list is `ib-list`, the skip link's target (App.tsx). */
   columnId?: string;
   /**
-   * The live stream is dead (liveStream.ts): one quiet muted line under the list, "Reconnecting…", gone with the
-   * stream's next frame. The live region says it (App.tsx), so the line itself is not live.
+   * The live stream is dead (liveStream.ts): one quiet muted line under the list, "Reconnecting…" with its Reload
+   * (ReconnectingLine.tsx), gone with the stream's next frame. The live region says it (App.tsx), so the line itself is not live.
    */
-  reconnecting?: boolean;
+  reconnecting?: ReactNode;
   /** The project shown (null: every project). A phone opens another project's list at its top, as a mail app opens another mailbox. */
   scope?: string | null;
   /** Opens search: on a phone, the list header's search icon (inbox.css shows it there only). */
@@ -164,7 +164,7 @@ export interface InboxListProps {
   lit?: ReadonlySet<string>;
   /**
    * The row's right-click menu (Copy link, Copy thread ID, Mark read or
-   * Move back, Archive). Absent: no menu, the browser's own.
+   * Mark unread, Archive). Absent: no menu, the browser's own.
    */
   onRowAction?: (row: InboxListRow, action: RowMenuAction) => unknown;
   /** The picks' actions (bulkWrites.ts): rows can be picked, from the row menu, the ⋮ or ⌘ / Shift and a click. Absent: no picking. */
@@ -228,33 +228,6 @@ export interface InboxListProps {
 }
 
 
-/** Letter marks, style "Avatar": one mark per row in a column of its own, the thread's with the project's on its corner. */
-function RowAvatar({ row, size }: { row: InboxListRow; size: 24 | 30 }) {
-  const { marks } = useRowMarks();
-  if (marks.style !== 'avatar' || marks.what === 'off') return null;
-  const project = row.project?.name ?? '';
-  const threads = showsThreads(marks.what);
-  const projects = showsProjects(marks.what);
-  return (
-    <span className="ib-lm-av" data-size={size} aria-hidden="true">
-      {threads ? <LetterMark name={titleOf(row)} seed={row.thread_id} size={size} solid /> : <ProjectMark projectId={row.project_id} name={project} size={size} solid />}
-      {threads && projects && project && <ProjectMark projectId={row.project_id} name={project} size={size === 30 ? 14 : 12} solid className="ib-lm-badge" />}
-    </span>
-  );
-}
-
-/** Letter marks, style "Inline": the project's mark before its name in a row. */
-function RowProjectMark({ row }: { row: InboxListRow }) {
-  const { marks } = useRowMarks();
-  if (marks.style !== 'inline' || !showsProjects(marks.what) || !row.project?.name) return null;
-  return <ProjectMark projectId={row.project_id} name={row.project.name} size={16} className="ib-lm-rowp" />;
-}
-
-/** Whether the row leads with an avatar (style "Avatar", some marks on): three-line and phone rows make room for it. */
-function useAvatarRow(): boolean {
-  const { marks } = useRowMarks();
-  return marks.style === 'avatar' && marks.what !== 'off';
-}
 
 /**
  * The grey preview under or after the title (approval "inbox-row-latest-preview"): the thread's latest message as
@@ -329,8 +302,8 @@ export function ThreadChip({ name }: { name: string | null }) {
 }
 
 /** A three-line row's grey preview (`previewOf`), cut with "…" (its tooltip shows it whole), or nothing. */
-function Preview({ row }: { row: InboxListRow }) {
-  const preview = previewOf(row);
+function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
+  const preview = useListPreview(row) ?? (off ? null : previewOf(row));
   return preview ? <ClipText className="ib-pv" text={preview} /> : null;
 }
 
@@ -356,7 +329,7 @@ function GuideMark({ row }: { row: InboxListRow }) {
  * tooltip. The mark drops its label to its icon.
  */
 function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow; pill?: boolean; noPreview?: boolean }) {
-  const preview = noPreview ? null : previewOf(row);
+  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   return (
     <>
       <RowTitle row={row} className="ib-title" pill={pill} tip />
@@ -571,7 +544,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
           and the count (inbox-row-byline's line 2 without the marks). Nothing to show: no line. */}
       {!twoLines && (
         <div className="ib-l3">
-          {!noPreview && <Preview row={row} />}
+          <Preview row={row} off={noPreview} />
           <GuideMark row={row} />
           {!timeBelow && end}
         </div>
@@ -603,7 +576,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
   const wordsId = useId();
   // A phone: the marks only, no card (the thread shows the details).
   const guide = row.guide && row.section !== 'sent';
-  const preview = noPreview ? null : previewOf(row);
+  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   // A pin with nothing else for line 3 (no preview, book, badge or count) stays on line 1, before the time, so the
   // row never grows a line for the pin alone.
   const avatarRow = useAvatarRow();
@@ -886,11 +859,11 @@ export function InboxList(props: InboxListProps) {
     return [...keys].sort().join(' ');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pinColumn, settled, sections, closedKey, asList]);
-  const textSize = useInboxTextSize();
+  const typeKey = useInboxTypeKey();
   // ThemeProvider puts the palette's classes on <html> while it renders, before this list's layout effects run.
   const { colorTheme, resolvedMode } = useTheme();
   const zoom = useDevicePixelRatio();
-  const fitKey = `${pinColumn}|${fullWords}|${noProject}|${listLookClasses(look)}|${textSize}|${colorTheme}|${resolvedMode}|${zoom}|${countsKey}`;
+  const fitKey = `${pinColumn}|${fullWords}|${noProject}|${listLookClasses(look)}|${typeKey}|${colorTheme}|${resolvedMode}|${zoom}|${countsKey}`;
   const fitted = useRef<string | null>(null);
   const pinColumnRef = useRef(pinColumn);
   pinColumnRef.current = pinColumn;
@@ -1134,7 +1107,7 @@ export function InboxList(props: InboxListProps) {
           />
         )}
       </div>
-      {props.listFilter && <RecentViewBar place={props.listFilter.place ?? ''} picking={pick.on} />}{titleField}{props.listFilter && <RecentViewSaid place={props.listFilter.place ?? ''} />}
+      {props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
       {starredAbove && props.starred && (
         <StarredPills
           rows={props.starred.rows}
@@ -1191,7 +1164,7 @@ export function InboxList(props: InboxListProps) {
             <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
           </HoldViewOnBar>
           {/* The band alone is an empty list with a band under it: nothing else says the list is clear. */}
-          {/* So is a list whose rows are all archived, waiting for the list to settle without them (Archive all). */}
+          {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => section.id === 'snoozed' || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
@@ -1242,11 +1215,7 @@ export function InboxList(props: InboxListProps) {
         </ThreadRowMenu>
       {pick.sheet}
       <HeldNoticeSaid words={bar.words} place={`${props.scope ?? ''}\n${props.title}`} />
-      {props.reconnecting && (
-        <p className="ib-relink" data-inbox-reconnecting="">
-          Reconnecting…
-        </p>
-      )}
+      {props.reconnecting}
       {resizable && <ListColumnEdge controls={columnId} onCollapse={props.onHide} />}
     </section>
   );
@@ -1261,12 +1230,12 @@ export const ListRow = memo(
   function ListRow({ row, project, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, pinColumn, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps) {
     const open = () => onOpen(row), pickState = { picking, picked };
     const unstarRow = onUnstar && pinned ? () => onUnstar(row) : undefined;
-    const rowLook: RowLook = { noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls };
+    const rowLook: RowLook = { noPreview: !useListPreview(row) && noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls }; // Last sent's line (`useListPreview`) is never folded away: the row takes a preview line for it, as with Preview on.
     const tagName = <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />;
     if (shape === 'line' || shape === 'phone-line') return <LineRow row={row} drawn={drawn} phone={shape === 'phone-line'} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} relative={relative} statusMark={statusMark} picking={picking} picked={picked} tint={tint} tagName={tagName} onOpen={open} onUnstar={unstarRow} onPick={onPick} onMarkRead={onMarkRead} onMarkUnread={onMarkUnread} onSendNow={onSendNow} />;
     if (shape === 'phone') return <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
     return (
-      <RowWithAction row={row} drawn={drawn} menu={menu} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
+      <RowWithAction row={row} drawn={drawn} menu={menu} picking={picking} tint={tint} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
         {picking && onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => onPick(row, event)} />}
         {shape === 'narrow' ? (
           <NarrowRow row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} keys={keys} selected={selected} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />

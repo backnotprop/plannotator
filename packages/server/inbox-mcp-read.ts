@@ -38,6 +38,7 @@
  * text alone; an older one appends this trimmed JSON as well.
  */
 
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { INBOX_ROWS_ASK_BLOCK } from "@plannotator/core/inbox-types";
 import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxAgentName, inboxBoardRequestBlock, inboxSentFromLine, isInboxNote, type InboxMessageWire, type InboxMovedTo, type InboxQuestion } from "@plannotator/core/inbox-types";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
@@ -49,7 +50,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxSearchBodyText, inboxSearchReplyText } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_TIDY_WITHDRAWN_HOST } from "@plannotator/shared/inbox/tidy";
-import { inboxViewingLine } from "@plannotator/shared/inbox/uploads";
+import { inboxSketchBlock, inboxViewingLine } from "@plannotator/shared/inbox/uploads";
 import { reviewAnchorBlock, reviewAnchorPlace } from "@plannotator/core/review-threads";
 import type { AgentFile } from "./inbox-agent-files";
 import { inboxMessageForReader, type InboxSentFromReader } from "./inbox-sent-from-reader";
@@ -102,6 +103,7 @@ export interface AgentQuestionRef {
   answer?: AgentAnswer;
   /** `<message id>/<key>` of the question that replaced it, or `<message id>` when nothing did. */
   superseded_by?: string;
+  answered_in_reply?: { reply: string; quote: string };
   /**
    * On an action item (`kind: "action"`, key `a-…`, numbered A1, A2…): what came of
    * it, in words: `done`, `done, note: "…"`, `can't do it: "…"`, or `you saw
@@ -167,6 +169,8 @@ export interface AgentMessage {
   viewing?: string;
   /** `inboxSentFromLine`, on a message the person wrote away from this computer. `body` stays the person's words. */
   sent_from?: string;
+  /** `inboxSketchBlock`, on a reply sent from the thread's canvas. */
+  sketch?: string;
   review_comment?: string;
 }
 
@@ -218,6 +222,8 @@ export interface AgentMessageLine {
   board_request?: true;
   viewing?: string;
   sent_from?: string;
+  /** `inboxSketchBlock`, on a reply sent from the thread's canvas. */
+  sketch?: string;
   review_comment?: string;
   /** The sections a reply carries after its words (action items, feedback), named so the reader knows to expand it. */
   carries?: string[];
@@ -238,6 +244,8 @@ export interface ThreadReadInput {
   filesOf?: (message: InboxMessageWire) => AgentFile[];
   /** A far read's reader (inbox-sent-from-reader.ts): where the person wrote each message, as its computer sees it. */
   farReader?: InboxSentFromReader;
+  /** A read that marks nothing (a linked computer's): an answer that can still be taken back reads not sent yet. */
+  heldBack?: boolean;
 }
 
 export interface ThreadWindowResult {
@@ -423,6 +431,7 @@ function questionRef(q: InboxQuestion, n: number): AgentQuestionRef {
     ...(answer ? { answer } : {}),
     ...(result ? { result } : {}),
     ...(q.superseded_by ? { superseded_by: q.superseded_by.key ? `${q.superseded_by.message_id}/${q.superseded_by.key}` : q.superseded_by.message_id } : {}),
+    ...(q.answered_in_reply ? { answered_in_reply: { reply: q.answered_in_reply.reply_id, quote: q.answered_in_reply.quote } } : {}),
   };
 }
 
@@ -439,6 +448,7 @@ export function questionWords(q: AgentQuestionRef, withPrompt = false): string {
   // An action item (key `a-…`) reads A1, A2…: the reply's "Action items you asked for" numbers it so.
   const head = `${q.key.startsWith("a-") ? "A" : "Q"}${q.q}${q.file ? ` in your file ${q.file}` : ""} ${q.key}${withPrompt && q.prompt ? ` (${JSON.stringify(q.prompt)})` : ""}`;
   if (q.result) return `${head} ${q.result}`;
+  if (q.state === "answered_in_reply") return `${head} answered in the person's reply ${q.answered_in_reply?.reply ?? ""}: ${JSON.stringify(q.answered_in_reply?.quote ?? "")}`;
   if (q.state === "superseded") return `${head} ${q.superseded_by?.includes("/") ? `replaced by ${q.superseded_by}` : "no longer applies"}`;
   const answer = answerWords(q.answer);
   if (q.state === "picked") return `${head} picked, not sent${answer ? `: ${answer}` : ""}`;
@@ -520,6 +530,7 @@ export function agentMessage(message: InboxMessageWire, form: AgentMessageForm =
     ...(message.rows_ask === true ? { rows_ask: true as const } : {}),
     ...(inboxViewingLine(message) ? { viewing: inboxViewingLine(message) } : {}),
     ...(inboxSentFromLine(message) ? { sent_from: inboxSentFromLine(message) } : {}),
+    ...(inboxSketchBlock(message) ? { sketch: inboxSketchBlock(message) } : {}),
     ...(message.review_anchor ? { review_comment: reviewCommentText(message) } : {}),
   };
 }
@@ -572,6 +583,7 @@ export function agentMessageLine(message: InboxMessageWire, caller: string | nul
     ...(message.board_request === true ? { board_request: true as const } : {}),
     ...(inboxViewingLine(message) ? { viewing: inboxViewingLine(message) } : {}),
     ...(inboxSentFromLine(message) ? { sent_from: inboxSentFromLine(message) } : {}),
+    ...(inboxSketchBlock(message) ? { sketch: inboxSketchBlock(message) } : {}),
     ...(message.review_anchor ? { review_comment: reviewCommentLine(message) } : {}),
     ...(carriesOf(message).length > 0 ? { carries: carriesOf(message) } : {}),
   };
@@ -621,7 +633,7 @@ export function windowedThread(
   url: string,
 ): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number } {
   // With the reader, so a reply that tags it reads `tagged_you` (approval "inbox-tag-agents").
-  const thread = store.agentThread(threadId, input.caller ?? null);
+  const thread = store.agentThread(threadId, input.caller ?? null, input.heldBack);
   if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
   // A reply that tags agents names its owner as `to` (the session it goes to anyway), so the transcript says who it is for.
   // A Tidy run whose wake to a session was withdrawn (steps turned off, only steps listed) asked it nothing: its notes are left out.
@@ -740,6 +752,7 @@ export function windowedThread(
 
   const participants = new Map<string, { kind: "person" | "agent"; name: string; messages: number; you?: true }>();
   for (const message of all) {
+    if (message.author.kind === "agent" && isInboxPermissionSession(message.author.session)) continue;
     const author = agentAuthor(message.author, caller);
     const name = authorName(author);
     const you = author.kind === "agent" && author.you === true;
@@ -832,6 +845,7 @@ export function messageLineText(line: AgentMessageLine, context: TranscriptConte
   if (carries?.length) mid.push(`with ${carries.join(", ")} (expand shows them)`);
   if (line.viewing) mid.push(line.viewing);
   if (line.sent_from) mid.push(line.sent_from);
+  if (line.sketch) mid.push(line.sketch);
   if (line.review_comment) mid.push(line.review_comment);
   const tail: string[] = [];
   if (line.attachments?.length) tail.push(`files: ${line.attachments.join(", ")}`);
@@ -883,6 +897,7 @@ export function messageText(message: AgentMessage, context: TranscriptContext): 
   const lines = [`[${head.join(" · ")}]`, message.body.trimEnd()];
   if (message.viewing) lines.push(message.viewing);
   if (message.sent_from) lines.push(message.sent_from);
+  if (message.sketch) lines.push(message.sketch);
   if (message.review_comment) lines.push(message.review_comment);
   if (message.questions?.length) lines.push(`Questions: ${message.questions.map((q) => questionWords(q)).join("; ")}`);
   if (message.files?.length) lines.push(`Files: ${message.files.map((f) => `${f.name} (${f.kind}, ${sizeText(f.size)}): ${f.path} (to your machine: ${f.fetch})`).join("; ")}`);

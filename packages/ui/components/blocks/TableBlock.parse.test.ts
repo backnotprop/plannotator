@@ -6,10 +6,35 @@
  * cell), so every header sits over the wrong values.
  */
 import { describe, expect, test } from 'bun:test';
-import { parseTableContent } from './TableBlock';
+import { buildCsv, buildCsvFromRows, parseTableContent } from './TableBlock';
 import { parseMarkdownToBlocks } from '../../utils/parser';
 
 describe('parseTableContent', () => {
+  const markdown = [
+    '| Name | Value |',
+    '| :--- | ---: |',
+    '| - | - |',
+    '| | |',
+    '| alpha | 1 |',
+  ].join('\n');
+
+  test('keeps separator-like body rows in a Markdown table block', () => {
+    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
+    expect(table).toBeDefined();
+    expect(parseTableContent(table!.content)).toEqual({
+      headers: ['Name', 'Value'],
+      rows: [['-', '-'], ['', ''], ['alpha', '1']],
+    });
+  });
+
+  test('copies separator-like body rows to CSV from Markdown and parsed rows', () => {
+    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
+    expect(table).toBeDefined();
+    const { headers, rows } = parseTableContent(table!.content);
+    const csv = 'Name,Value\n-,-\n,\nalpha,1';
+    expect([buildCsv(table!.content), buildCsvFromRows(headers, rows)]).toEqual([csv, csv]);
+  });
+
   test('an indented table keeps its header cells over their columns', () => {
     const { headers, rows } = parseTableContent(
       ['  | Name | Value |', '  | --- | --- |', '  | alpha | 1 |'].join('\n'),

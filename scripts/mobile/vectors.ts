@@ -26,7 +26,7 @@ import type { InboxListRow, InboxQuestion } from '../../packages/core/inbox-type
 import { choiceAnswer, inboxPickBody, otherAnswer, skipAnswer, textAnswer } from '../../packages/core/inbox-answers';
 import { formatInboxAppHeader, inboxDoorOffers, parseInboxAppHeader, readInboxDoorHealth, type InboxDoorClient } from '../../packages/core/inbox-door-version';
 import { tabBadgeLabel, inboxTabCount } from '../../packages/inbox/tabCount';
-import { inboxArchivedRows, inboxListSections, inboxRowDraftOnly, inboxRowUnread, inboxSectionOf, type InboxSectionFacts } from '../../packages/shared/inbox/list';
+import { inboxArchivedRows, inboxListSections, inboxRowShownOnly, inboxRowUnread, inboxSectionOf, type InboxSectionFacts } from '../../packages/shared/inbox/list';
 import { inboxRowArchived, type InboxListGroupId } from '../../packages/core/inbox-types';
 import { inboxSectionsAsOf, inboxSnoozeDelay, inboxSplitSnoozed } from '../../packages/core/inbox-snooze';
 import { listGroups, waitingCount } from '../../packages/inbox/held';
@@ -90,8 +90,8 @@ export function listVectors(): unknown {
   const fixture = JSON.parse(readRepoText(FIXTURES.list)) as { rows: FixtureRow[] };
   const rows = fixture.rows.map((row) => {
     const section = inboxSectionOf(row);
-    const draftOnly = inboxRowDraftOnly(section, row.unseen, row.answered_not_sent, row.unsent);
-    return { row, section, unread: inboxRowUnread(section, row.unseen, draftOnly) };
+    const shownOnly = inboxRowShownOnly(section, row.unseen, row.answered_not_sent, row.unsent, row.guide_unanswered);
+    return { row, section, unread: inboxRowUnread(section, row.unseen, shownOnly) };
   });
   const listRows = rows.map(({ row, section }) => ({ ...row, section }) as unknown as InboxListRow);
   const sections = inboxListSections(listRows);
@@ -371,7 +371,7 @@ export async function generateVectors(): Promise<Output[]> {
     },
     {
       path: VECTORS.quote,
-      text: jsonText(quoteVectors(about('The lead the Inbox writes in front of a quoting reply\'s words (inboxReplyQuoteLead), each body with it and what the window draws of it (withoutInboxReplyQuoteLead), and in each thread which messages ↩ quotes whole (arrowQuotesWhole).', QUOTE_FIXTURE))),
+      text: jsonText(quoteVectors(about('The lead the Inbox writes in front of a quoting reply\'s words (inboxReplyQuoteLead), each body with it and what the window draws of it (withoutInboxReplyQuoteLead), and in each thread which messages ↩ quotes whole (arrowQuotesWhole), and what a quote\'s line shows for a diagram\'s part (inboxDiagramPartQuoteShown).', QUOTE_FIXTURE))),
     },
     {
       path: VECTORS.writing,

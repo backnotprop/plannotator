@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import {
   FIRST_LINES_PX,
   FIRST_LINE_PX,
@@ -31,6 +32,7 @@ import {
   requiredLines,
   samplePoints,
   unseenArrivals,
+  useSeenOnSight,
 } from './seenOnSight';
 
 const hasDom = typeof document !== 'undefined';
@@ -359,6 +361,26 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     expect(seen).toEqual([6]);
   });
 
+  // The failure this guards: a cover skipped the pane-scope read, so the thread
+  // pane's hooks changed order each time a file opened over it or closed.
+  test('a cover coming and going keeps the hooks in the same order', () => {
+    const errors: string[] = [];
+    stub(console, 'error', { writable: true, value: (...args: unknown[]) => errors.push(args.map(String).join(' ')) });
+    function UnderCover({ covered }: { covered: boolean }) {
+      useSeenOnSight({ bodyRef: { current: null }, candidates: [], covered, pill: false, onSeen: () => {} });
+      return null;
+    }
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    act(() => {
+      root = createRoot(host!);
+      root.render(<UnderCover covered />);
+    });
+    act(() => root!.render(<UnderCover covered={false} />));
+    act(() => root!.render(<UnderCover covered />));
+    expect(errors.filter((e) => e.includes('order of Hooks'))).toEqual([]);
+  });
+
   test('a cover from the window (a dialog, a guided review) holds it the same way', async () => {
     boxes = { msg_A2: { top: 400, height: 200 } };
     const seen: number[] = [];
@@ -390,7 +412,7 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     act(() => pill.click());
     // The first new message below: the arrival, here also the first new one, so it lands at its divider.
     expect(scrolled.at(-1)).toBe('divider');
-    expect(document.activeElement).toBe(el.querySelector('[data-message-article="msg_A2"] [data-fold-head]'));
+    expectFocusOn(el.querySelector('[data-message-article="msg_A2"] [data-fold-head]'), "msg_A2's head");
     // The person reaches it: the scroll brings its first lines into view.
     boxes.msg_A2 = { top: 500, height: 200 };
     act(() => void el.querySelector('.ib-pbody')!.dispatchEvent(new Event('scroll')));
@@ -453,7 +475,7 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     // One click lands on the arrival, not the first new message.
     act(() => pill.click());
     expect(scrolled).toEqual(['msg_C']);
-    expect(document.activeElement).toBe(el.querySelector('[data-message-article="msg_C"] [data-fold-head]'));
+    expectFocusOn(el.querySelector('[data-message-article="msg_C"] [data-fold-head]'), "msg_C's head");
     // Seen there; scrolled back up, the pill falls back to what was new at the open, and goes to its divider.
     boxes.msg_C = { top: 400, height: 200 };
     act(() => void el.querySelector('.ib-pbody')!.dispatchEvent(new Event('scroll')));

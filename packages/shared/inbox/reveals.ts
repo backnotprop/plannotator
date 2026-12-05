@@ -7,7 +7,7 @@
  *
  * In the line, in this order (the owner's, 2026-11-10): Code review's day-0 offer (`CODE_REVIEW_OFFER`, while `CODE_REVIEW_OFFER_SHOWN`), the
  * same-day group (the tab icon, themes, the view choice, list options "Rows", the sound, voice: no tenure, the
- * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, the Board, the Checklist, Bro mode,
+ * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, the Board, Bro mode,
  * "Set the rules"). The agent note is a setup dialog: never in the queue, but it keeps the gap
  * (`revealLineFree("setup")`). The tour and the notification ask are not in the line: day 0 is theirs.
  *
@@ -29,7 +29,7 @@
  *  - Spacing (changed 2026-11-09: about 40 minutes; it was one day): `REVEAL_SPACING_MS` (40 minutes) after the last
  *    dialog of any kind: the line's own (`lastShownAt`), the agent note (`dayShownAt`), the ones that stand aside
  *    (`asideShownAt`: the star ask, the grill-me tip) and the tips outside the line (`tipShownAt`: the Sidebar tip,
- *    the Launch tip), so none stacks on another (`revealGapFree`). The tips keep the gap themselves the same way
+ *    the Launch tip, the Search tip), so none stacks on another (`revealGapFree`). The tips keep the gap themselves the same way
  *    (the server asks `revealLineFree("setup")` before it reports or claims one).
  *    `REVEAL_NOT_NOW_SPACING_MS` (3 days) after an offer closed with Not now (`inboxReveals.notNowAt`; offers only, an
  *    update-day dialog's Not now keeps the 40 minutes; the agent note does not wait for it). The clock also
@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "code_review" | "sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "steps" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -103,24 +103,32 @@ export interface RevealEntry {
  * gap and waits for a later load. Only for someone who used an earlier Inbox (approval "inbox-code-review-offer"; the
  * server marks who at a release start, as the tab icon's, packages/server/inbox-code-review-offer.ts: a fresh install
  * never gets it), and only while Code review was never decided (config.json `inboxCodeReview` unset). To move the
- * slot, change this entry (its `tenureMs`) or its place in `INBOX_REVEALS`.
+ * slot, change this entry (its `tenureMs`) or its place in `INBOX_REVEALS`. Its `enabled` is the offer's one switch
+ * (`CODE_REVIEW_OFFER_SHOWN` follows it).
  */
-export const CODE_REVIEW_OFFER: RevealEntry = { id: "code_review", kind: "offer", tenureMs: 0, minThreads: 0, enabled: true };
+// Off since 0.29.6 at the owner's word (27 Nov 2026: not advertised to normal users yet); flip to true to show it again.
+export const CODE_REVIEW_OFFER: RevealEntry = { id: "code_review", kind: "offer", tenureMs: 0, minThreads: 0, enabled: false };
 
 /**
- * Whether Code review's one-time offer is ever shown. Held back from 2026-11-17 (the owner: "keep code review, no need
- * for the code review dialogue, but enable it in the capabilities"); shown again from the release after 2026-11-23,
- * with its four new lines (approval "inbox-code-review-offer"; the owner: "show it in the next release? Yes, in the
- * next release"). True: the server lists the offer as open for someone who used an earlier Inbox while config.json
- * `inboxCodeReview` is unset (packages/server/inbox.ts `codeReviewUndecided`), so it takes its slot
- * (`CODE_REVIEW_OFFER`) under the line's rules.
- * False: never next and never claimed, and any stamp already in config.json is kept as it is.
+ * Whether Code review's one-time offer is ever shown: `CODE_REVIEW_OFFER.enabled`, so one line switches it. Held back
+ * from 2026-11-17 (the owner: "keep code review, no need for the code review dialogue, but enable it in the
+ * capabilities"); shown again from the release after 2026-11-23, with its four new lines (approval
+ * "inbox-code-review-offer"); off again from 0.29.6 (the owner, 2026-11-27: "I will eventually, just not yet"). True:
+ * the server marks who it is for at a release start and lists the offer as open for someone who used an earlier Inbox
+ * while config.json `inboxCodeReview` is unset (packages/server/inbox.ts `codeReviewUndecided`), so it takes its slot
+ * (`CODE_REVIEW_OFFER`) under the line's rules. False: never next and never claimed, it holds no other dialog back,
+ * nothing new is written at a release start (so switched on again, it is still asked once of everyone who never saw
+ * it), and any stamp already in config.json is kept as it is. Code review's Settings switch is unchanged either way.
  */
-export const CODE_REVIEW_OFFER_SHOWN = true;
+export const CODE_REVIEW_OFFER_SHOWN: boolean = CODE_REVIEW_OFFER.enabled;
 
 /** The queue, in order. */
 export const INBOX_REVEALS: readonly RevealEntry[] = [
-  // Code review's offer (shown again, `CODE_REVIEW_OFFER_SHOWN`): first, ahead of the owner's order below.
+  // The welcome to the code review Inbox (docs/agent-guides/inbox-review-only.md; the owner's mocks, rounds 2-3,
+  // 2026-11-23): open only while code review only and `plannotator inbox --review` asked for it on a first run, so it
+  // is the person's first dialog; an update-day dialog (no tenure, never retires), claimed and spaced as every other.
+  { id: "review_welcome", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
+  // Code review's offer (while `CODE_REVIEW_OFFER_SHOWN`; off since 0.29.6): first, ahead of the owner's order below.
   CODE_REVIEW_OFFER,
   // The order below is the owner's (2026-11-10, "Alright, let's ship it"). First the same-day group: no tenure, so each
   // may show on a person's first day, the line's gap apart (`REVEAL_SPACING_MS`), as each one's own "who" holds. Then
@@ -176,13 +184,12 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // them 20min or so"; it had a local day of its own). Opt-in, as the Board: the claim only stamps it, `RoutinesIntro`
   // opens, and only its "Turn on" writes inboxScheduledThreads.
   { id: "routines", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: true },
-  // 11. The Checklist (thread steps), approval "inbox-checklist-reveal" (2026-11-04): 5 days ("lands around day 6") and
-  // the Board's 5 threads; the Board need not be on. Opt-in, as the Board: the claim only stamps it, `ChecklistIntro`
-  // opens, and only its "Turn it on" writes inboxSteps (unset -> true). Until then no word of it reaches an agent.
-  { id: "steps", kind: "offer", tenureMs: 5 * DAY_MS, minThreads: 5, enabled: true },
+  // 11. The Checklist's dialog (`steps`, approval "inbox-checklist-reveal") is retired: the checklist is on for everybody
+  // (the owner, 2026-12-04), so there is nothing to offer. Its old `inboxReveals.steps` and `waitingSince.steps` stamps
+  // stay in config.json, read by nothing.
   // 12. Bro mode (approval "bro-mode"; its moment, approval "inbox-one-time-dialogs"): only for heavy use
   // (`revealHeavyUse`: 10 or more threads read in 7 days, on 2 or more days), never on day 0 or 1 (2 days' tenure).
-  // After the Checklist in order since 2026-11-10 (it was after Snooze). Opt-in, as the Board: the claim only stamps
+  // After the Checklist's retired place in order since 2026-11-10 (it was after Snooze). Opt-in, as the Board: the claim only stamps
   // it, `BroIntro` opens, and only its "Turn it on" writes inboxBro (unset -> true).
   { id: "bro", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, heavyUse: true, enabled: true },
   { id: "agent_rules", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 10, enabled: true },
@@ -200,6 +207,15 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // stamps anything; starred already, nothing shows.
   { id: "star", kind: "offer", tenureMs: 0, minThreads: 0, laterDay: true, aside: true, enabled: true },
 ];
+
+/**
+ * The queue with Code review's offer shown (`shown`) or not, every other entry as it is: how a test exercises either
+ * state of `CODE_REVIEW_OFFER.enabled` whichever way the release has it (and the Inbox's `codeReviewOffer` test option).
+ */
+export function revealsWithCodeReviewOffer(shown: boolean, table: readonly RevealEntry[] = INBOX_REVEALS): readonly RevealEntry[] {
+  if (table.every((entry) => entry.id !== CODE_REVIEW_OFFER.id || entry.enabled === shown)) return table;
+  return table.map((entry) => (entry.id === CODE_REVIEW_OFFER.id ? { ...entry, enabled: shown } : entry));
+}
 
 /**
  * Never two dialogs within this long on one machine: 40 minutes (the owner, 2026-11-09: "the user can wait 20, 40
@@ -236,7 +252,7 @@ export interface RevealState {
   /** Per entry: when it first became next, or an `ahead` offer first armed (config.json `inboxReveals.waitingSince`, `revealWaitStarts`). Patience and retirement count from it. */
   waitingSince?: Partial<Record<RevealId, string>>;
   /**
-   * When a tip outside the line was last shown (config.json `inboxReveals.sidebar_tip.shownAt`, `launch_tip.shownAt`):
+   * When a tip outside the line was last shown (config.json `inboxReveals.sidebar_tip.shownAt`, `launch_tip.shownAt`, `search_tip.shownAt`):
    * the gap counts from it too, so no dialog follows a tip within 40 minutes, and a tip waits out the gap after a dialog.
    */
   tipShownAt?: string | null;

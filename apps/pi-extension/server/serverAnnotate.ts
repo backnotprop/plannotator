@@ -19,7 +19,6 @@ import {
 import { startLiveAppProxyNode } from "../generated/live-proxy-node.ts";
 import type { LiveAppProxy } from "../generated/live-proxy-core.ts";
 
-import { contentHash } from "../generated/draft.ts";
 import { annotateDraftFilePath, annotateSessionHasRootlessDocuments, createAnnotateDraftSession } from "../generated/annotate-draft.ts";
 import { isDocServeAllowed, isPathAllowed } from "../generated/doc-resolve.ts";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "../generated/host-control.ts";
@@ -62,6 +61,7 @@ import {
 	handleAnnotateMediaRequest,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleUsageCountRequest,
 	handleLaunchSwitchRequest,
 	piLaunchSwitch,
 	handleReferenceSkillsRequest,
@@ -132,7 +132,7 @@ export interface AnnotateServerResult {
 	liveProxyPort?: number;
 	portSource: "env" | "remote-default" | "random";
 	url: string;
-	waitForDecision: () => Promise<{ feedback: string; annotations: unknown[]; exit?: boolean; approved?: boolean; selectedMessageId?: string; feedbackScope?: "message" | "messages"; closedBy?: "agent"; unsentAnnotations?: number }>;
+	waitForDecision: () => Promise<{ feedback: string; annotations: unknown[]; exit?: boolean; approved?: boolean; selectedMessageId?: string; feedbackScope?: "message" | "messages"; closedBy?: "agent" | "tab"; unsentAnnotations?: number }>;
 	stop: () => void;
 	/** Host-only status and close (packages/shared/host-control.ts), for Pi to call in-process. */
 	hostControl: HostControl;
@@ -341,6 +341,11 @@ export async function startAnnotateServer(options: {
 	rawHtml?: string;
 	renderHtml?: boolean;
 	convertHtml?: boolean;
+	/**
+	 * The Pi session's folder (`ctx.cwd`), which can differ from the folder Pi
+	 * was started in (#2438): the agent terminal, the Files tab, relative links
+	 * and images resolve against it; absent, the process's folder.
+	 */
 	agentCwd?: string;
 	/** Project name for keying per-file version history (powers the annotate version diff). */
 	project?: string;
@@ -358,6 +363,7 @@ export async function startAnnotateServer(options: {
 		annotationCss: string;
 	};
 }): Promise<AnnotateServerResult> {
+	const sessionRoot = (): string => options.agentCwd ?? process.cwd();
 	// The daily ping (server/daily-ping.ts): in the background, never awaited.
 	schedulePiDailyPing(options.mode === "annotate-last" ? "last" : "annotate");
 	// Remote hard-off, defense in depth behind the command-side check: a live
@@ -393,8 +399,10 @@ export async function startAnnotateServer(options: {
 		feedbackScope?: "message" | "messages";
 		/** A Done with nothing to send (see isNothingToSendFeedbackBody). */
 		nothingToSend?: boolean;
-		/** The host closed the session: an `exit` that keeps the draft. */
-		closedBy?: "agent";
+		/** An `exit` that keeps the draft: the host closed the session ("agent"),
+		 *  or the gate's tab went away with no decision and the client lease
+		 *  expired ("tab"). */
+		closedBy?: "agent" | "tab";
 		/** With `closedBy`: the reviewer's unsent comments kept in the draft. */
 		unsentAnnotations?: number;
 	}) => void;
@@ -407,8 +415,10 @@ export async function startAnnotateServer(options: {
 		feedbackScope?: "message" | "messages";
 		/** A Done with nothing to send (see isNothingToSendFeedbackBody). */
 		nothingToSend?: boolean;
-		/** The host closed the session: an `exit` that keeps the draft. */
-		closedBy?: "agent";
+		/** An `exit` that keeps the draft: the host closed the session ("agent"),
+		 *  or the gate's tab went away with no decision and the client lease
+		 *  expired ("tab"). */
+		closedBy?: "agent" | "tab";
 		/** With `closedBy`: the reviewer's unsent comments kept in the draft. */
 		unsentAnnotations?: number;
 	}>((r) => {
@@ -452,8 +462,9 @@ export async function startAnnotateServer(options: {
 		renderHtml: options.renderHtml,
 		sourceConverted: options.sourceConverted,
 	});
+	// Marked closedBy "tab", as on Bun: an accidental close, not the reviewer's Close.
 	const clientLease = createAnnotateClientLeaseTracker(
-		() => decision.settle({ feedback: "", annotations: [], exit: true }),
+		() => decision.settle({ feedback: "", annotations: [], exit: true, closedBy: "tab" }),
 		{ graceMs: clientLeaseGraceMs },
 	);
 
@@ -472,7 +483,6 @@ export async function startAnnotateServer(options: {
 				: bundleFiles
 					? `bundle:\0${bundlePaths.join("\0")}`
 					: options.renderHtml && options.rawHtml ? options.rawHtml : options.markdown;
-	const draftKey = contentHash(draftSource);
 	// Drafts follow the file as well as its text: mirror of the Bun server
 	// (packages/server/annotate.ts), logic in annotate-draft.ts. Not governed
 	// by PLANNOTATOR_ANNOTATE_HISTORY: drafts are crash recovery.
@@ -487,7 +497,7 @@ export async function startAnnotateServer(options: {
 		filePath: options.filePath,
 	});
 	const annotateDrafts = createAnnotateDraftSession({
-		contentKey: draftKey,
+		draftSource,
 		filePath: draftFilePath,
 		documents:
 			draftFilePath !== null || (options.mode === "annotate-folder" && options.folderPath) || bundleFiles || rootlessDocuments
@@ -708,17 +718,17 @@ export async function startAnnotateServer(options: {
 
 	// Repo identity follows the annotated source when it is on disk and in a repo.
 	// A source outside any repo and rootless sessions (URLs, agent messages, live
-	// apps) keep the launch directory.
+	// apps) keep the session's folder.
 	const repoInfoCwd =
 		options.mode === "annotate-folder" && options.folderPath
 			? options.folderPath
 			: bundleRoot ?? (draftFilePath ? dirname(draftFilePath) : undefined);
-	const repoInfo = getSourceRepoInfo(repoInfoCwd);
+	const repoInfo = getSourceRepoInfo(repoInfoCwd, sessionRoot());
 
 	const externalAnnotations = createExternalAnnotationHandler("plan");
 	// Set once bound: "Ask this session" answers only a loopback Host with this port.
 	let boundPort: number | undefined;
-	const aiRuntime = resolveAIEnabled() ? await createPiAIRuntime({ sessionBridge: options.sessionBridge, getServerPort: () => boundPort, ...(options.liveApp ? { localHostname: null } : {}) }) : null;
+	const aiRuntime = resolveAIEnabled() ? await createPiAIRuntime({ cwd: sessionRoot(), sessionBridge: options.sessionBridge, getServerPort: () => boundPort, ...(options.liveApp ? { localHostname: null } : {}) }) : null;
 	const htmlAssets = createHtmlAssetRegistry(
 		options.mode === "annotate-folder" ? options.folderPath : undefined,
 		(htmlFilePath) => isPathAllowed(htmlFilePath, getReferenceRootPaths()),
@@ -912,6 +922,7 @@ export async function startAnnotateServer(options: {
 	};
 
 	const getReferenceRootPaths = () => getAnnotateReferenceRootPaths({
+		cwd: sessionRoot(),
 		mode: options.mode || "annotate",
 		filePath: options.filePath,
 		folderPath: options.folderPath,
@@ -1002,7 +1013,7 @@ export async function startAnnotateServer(options: {
 				sharingEnabled: false,
 				convertHtml: false,
 				repoInfo,
-				projectRoot: process.cwd(),
+				projectRoot: sessionRoot(),
 				serverConfig: getServerConfig(gitUser, currentPiHost(), { cookieHost: !isRemoteSession() }),
 				...piUpdateAdvert(options.origin),
 				agentTerminal: agentTerminalCapabilityFor(req),
@@ -1074,7 +1085,7 @@ export async function startAnnotateServer(options: {
 				shareBaseUrl,
 				pasteApiUrl,
 				repoInfo,
-				projectRoot: options.folderPath || bundleRoot || process.cwd(),
+				projectRoot: options.folderPath || bundleRoot || sessionRoot(),
 				// The bundle's files in review order (annotate-bundle only).
 				...(bundleFiles ? { bundle: bundleFiles } : {}),
 				...(notionAvailable ? { notion: true } : {}),
@@ -1209,7 +1220,7 @@ export async function startAnnotateServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; quickLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -1230,6 +1241,7 @@ export async function startAnnotateServer(options: {
 				// The agent tool switch: boolean only; it applies to the next session.
 				if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
 				if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
+				if (body.quickLabels !== undefined) toSave.quickLabels = body.quickLabels;
 				if (isAgentTerminalSide(body.agentTerminalSide)) toSave.agentTerminalSide = body.agentTerminalSide;
 				if (typeof body.agentTerminalDefaultAgent === "string") toSave.agentTerminalDefaultAgent = body.agentTerminalDefaultAgent;
 				// The cookie switch (#2184): its own write, which never replaces another urlHost;
@@ -1245,11 +1257,13 @@ export async function startAnnotateServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "annotate", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (await handleUsageCountRequest(req, res, url, "annotate")) {
+			// The toolbar's counts for the anonymous usage totals (generated/usage-report.ts).
 		} else if (url.pathname.startsWith("/api/launch-switch/")) {
 			// The launch switch's one-time dialog (generated/launch-switch.ts).
 			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);
 		} else if (url.pathname === "/api/image") {
-			handleImageRequest(res, url);
+			handleImageRequest(res, url, sessionRoot());
 		} else if (url.pathname === "/api/annotate-media" && req.method === "GET") {
 			handleAnnotateMediaRequest(req, res, url, servedMediaDocuments);
 		} else if (htmlAssets.handle(req, res, url)) {
@@ -1605,7 +1619,7 @@ export async function startAnnotateServer(options: {
 	try {
 		agentTerminal = await createNodeAgentTerminalBridge({
 			enabled: supportsAnnotateAgentTerminalMode(options.mode || "annotate"),
-			cwd: options.agentCwd ?? process.cwd(),
+			cwd: sessionRoot(),
 			server,
 		});
 	} catch (error) {
@@ -1654,7 +1668,7 @@ export async function startAnnotateServer(options: {
 	}
 
 	// Mirror the Bun server: bind first, then warm through the async shared walk.
-	void warmFileListCache(process.cwd(), "code");
+	void warmFileListCache(sessionRoot(), "code");
 
 	return {
 		port,

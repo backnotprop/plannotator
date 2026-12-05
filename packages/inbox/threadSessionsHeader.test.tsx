@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { setInboxAgents } from './agentsList';
 import { machinesModel } from './machines';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -153,7 +154,7 @@ test.skipIf(!hasDom)('three Claude Code sessions: one mark and "3 sessions", ope
   window.removeEventListener('keydown', onKey);
   expect(closesThread).toBe(false);
   expect(opened(el)).toBeNull();
-  expect(document.activeElement).toBe(toggle(el));
+  expectFocusOn(toggle(el), 'the sessions toggle');
 });
 
 test.skipIf(!hasDom)('a touch screen: the first tap opens it (a tap is not a hover), a second closes it, a tap outside closes it', async () => {

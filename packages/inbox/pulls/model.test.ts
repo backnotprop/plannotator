@@ -182,6 +182,14 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     expect(notice).toMatchObject({ head: 'Showing 100 of 133', link: { href: 'https://github.com/pulls' } });
   });
 
+  test("a cut notice links the search the server says stopped at its ceiling; anything not https keeps the forge's own list", () => {
+    const url = 'https://github.com/northwind/ledger/pulls?q=is%3Apr%20is%3Aopen';
+    const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 300, total: 320, of: 'others', url } }] });
+    expect(pullsNotices(model)[0]!.link?.href).toBe(url);
+    const odd = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 300, total: 320, of: 'others', url: 'javascript:alert(1)' } }] });
+    expect(pullsNotices(odd)[0]!.link?.href).toBe('https://github.com/pulls');
+  });
+
   test("Others failing alone is said of Others only: its last read shown, else pull requests by others aren't; never \"Nothing open\"", () => {
     const none = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', others_error: 'unavailable' }] });
     expect(pullsNotices(none).map((n) => n.line)).toEqual(["GitHub didn't answer; pull requests by others aren't shown."]);
@@ -209,6 +217,12 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     const [notice] = pullsNotices(model);
     expect(notice).toMatchObject({ line: 'Not every merge request on gitlab.com was read: it has more than one read takes.', link: { href: 'https://gitlab.com/dashboard/merge_requests' } });
     expect(pullsEmptyWords(model).kind).toBe('unread');
+  });
+
+  test("a search of the person's own the forge refused: not every PR was read, said in Mine too, with no claim that there were too many", () => {
+    const url = 'https://github.com/pulls?q=repo%3Anorthwind%2Fledger';
+    const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 4, total: null, partly: true, url } }] });
+    expect(pullsNotices(model, 'mine')).toEqual([{ key: 'capped:github.com', head: 'Not every pull request was read', line: 'Not every pull request on github.com was read.', link: { href: url, label: 'Open on GitHub' } }]);
   });
 });
 

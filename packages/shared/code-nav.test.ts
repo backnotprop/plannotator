@@ -11,6 +11,7 @@ import {
   classifyMatchDetailed,
   rankLocations,
   parseRgJsonOutput,
+  normalizeRgPath,
   resolveCodeNavHover,
   resetRgCache,
   scanDocComment,
@@ -350,6 +351,20 @@ describe("buildRgArgs", () => {
   });
 });
 
+describe("normalizeRgPath", () => {
+  test("converts Windows rg paths to forward slashes without the leading .\\", () => {
+    expect(normalizeRgPath(".\\src\\definition.ts", "win32")).toBe("src/definition.ts");
+  });
+
+  test("leaves backslashes alone on other platforms", () => {
+    expect(normalizeRgPath("./src/a\\b.ts", "linux")).toBe("src/a\\b.ts");
+  });
+
+  test("still strips a leading ./", () => {
+    expect(normalizeRgPath("./src/a.ts", "win32")).toBe("src/a.ts");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // parseRgJsonOutput
 // ---------------------------------------------------------------------------
@@ -417,6 +432,62 @@ describe("parseRgJsonOutput", () => {
     const line = JSON.stringify({ type: "begin", data: { path: { text: "a.ts" } } });
     const result = parseRgJsonOutput(line, "x");
     expect(result).toHaveLength(0);
+  });
+
+  // Both platforms are named, so the Windows rows run on every CI host.
+  for (const [platform, printed, origin] of [
+    ["win32", ".\\src\\pay\\charge.js", "src/pay/charge.js"],
+    ["win32", "./src/pay/charge.js", "src/pay/charge.js"],
+    ["linux", "./src/pay/charge.js", "src/pay/charge.js"],
+    ["linux", "./src/pay\\charge.js", "src/pay\\charge.js"],
+  ]) {
+    test(`keeps the origin file past the cap when rg prints ${printed} on ${platform}`, () => {
+      const row = (text: string, line_number: number) =>
+        JSON.stringify({
+          type: "match",
+          data: {
+            path: { text },
+            lines: { text: "  charge(total);\n" },
+            line_number,
+            submatches: [{ start: 2, end: 8, match: { text: "charge" } }],
+          },
+        });
+      const separator = printed.startsWith("./") ? "/" : "\\";
+      const others = Array.from({ length: 600 }, (_, i) =>
+        row([".", "other", `f${i}.js`].join(separator), 1),
+      );
+      const stdout = [...others, row(printed, 7), row(printed, 9)].join("\n");
+
+      const result = parseRgJsonOutput(stdout, "charge", "javascript", origin, platform);
+      expect(result).toHaveLength(500);
+      expect(result.slice(0, 2).map((loc) => [loc.filePath, loc.line])).toEqual([
+        [origin, 7],
+        [origin, 9],
+      ]);
+      expect(result[2].filePath).toBe("other/f0.js");
+    });
+  }
+
+  // Line 5 names the origin with forward slashes, so it is parsed here with or
+  // without the backslash form; lines 3 and 4 only with it.
+  test("a row that is not valid UTF-8 past the cap leaves the rest of the search on Windows", () => {
+    const row = (path: object, lines: object, line_number: number) =>
+      JSON.stringify({
+        type: "match",
+        data: { path, lines, line_number, submatches: [{ start: 2, end: 8 }] },
+      });
+    const text = { text: "  charge(total);\n" };
+    const others = Array.from({ length: 600 }, (_, i) => row({ text: `.\\other\\f${i}.js` }, text, 1));
+    const origin = [
+      // `// café` in Latin-1, as rg reports it.
+      row({ text: ".\\src\\pay.js" }, { bytes: "Ly8gY2Fm6Qo=" }, 3),
+      row({ text: ".\\src\\pay.js" }, text, 4),
+      row({ bytes: "LlxzcmNccGF56S5qcw==" }, { text: "// ./src/pay.js charge\n" }, 5),
+      row({ text: ".\\src\\pay.js" }, text, 6),
+    ];
+    const result = parseRgJsonOutput([...others, ...origin].join("\n"), "charge", "javascript", "src/pay.js", "win32");
+    expect(result).toHaveLength(500);
+    expect(result.filter((loc) => loc.filePath === "src/pay.js").map((loc) => loc.line)).toEqual([4, 6]);
   });
 
   test("truncates long snippets", () => {

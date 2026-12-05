@@ -36,9 +36,105 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
   'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
   'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts'],
 };
-export const UNIT_SHARDS = 3;
+/**
+ * Bun's --shard deals files out one by one, not by time, so the lanes differ
+ * by about a quarter. At 3 the sweep (about 45 min of tests on 2026-11-30)
+ * gave lanes of 12-20 min and one hit the job's 20 min limit; 5 keeps the
+ * slowest near 11 min.
+ */
+export const UNIT_SHARDS = 5;
 export const DOM_SHARDS = 4;
 export const DOM_LIST = 'tests/dom-test-list.txt';
+
+/**
+ * A lane stops itself, naming the test file it was in, when its output or its
+ * time runs away, so the job fails like any failing test instead of being
+ * cancelled with no summary. On 2026-11-30 one failing `toBe` on a DOM node
+ * printed 2.9 million lines and ran a DOM lane past the job's 20 min limit.
+ * A full lane prints about 6-18k lines and its test step takes up to 14 min;
+ * the jobs' limit is 20 min, setup included.
+ */
+export const LANE_OUTPUT_LIMIT_LINES = 200_000;
+export const LANE_TIME_LIMIT_MS = 18 * 60_000;
+/** After the run exits, how long its output may still arrive (a process a test left behind can hold the pipes open). */
+export const PIPE_GRACE_MS = 5_000;
+
+/** The line Bun prints before a file's results: `path/to/x.test.ts:`. */
+const FILE_HEADING = /^(?:\.\/)?([\w@+.\-/]+\.(?:test|spec)\.[cm]?[jt]sx?):\s*$/;
+
+export interface WatchedRun {
+  exitCode: number;
+  /** Why the run was stopped, naming the test file it was in; unset when it ended by itself. */
+  stopped?: string;
+}
+
+export interface WatchOptions {
+  cwd: string;
+  env: Record<string, string | undefined>;
+  maxLines: number;
+  /** Epoch ms. */
+  deadline: number;
+  /** Names the run in the error line: `lane dom-2`. */
+  label: string;
+  graceMs?: number;
+  /** Where the run's output and the error line go; the lane's own stdout and stderr by default. */
+  write?: (stream: 'stdout' | 'stderr', chunk: Uint8Array | string) => void;
+}
+
+const writeThrough: NonNullable<WatchOptions['write']> = (stream, chunk) => {
+  (stream === 'stdout' ? process.stdout : process.stderr).write(chunk);
+};
+
+/**
+ * Runs `cmd`, passing its output through as it comes, and stops it when it has
+ * printed more than `maxLines` lines in all, or at `deadline`. The error line
+ * is printed the moment it stops. It returns once the run has exited and its
+ * output has drained, or `graceMs` after the exit when something the run left
+ * behind still holds the pipes open.
+ */
+export async function runWatched(cmd: string[], options: WatchOptions): Promise<WatchedRun> {
+  const { cwd, env, maxLines, deadline, label, graceMs = PIPE_GRACE_MS, write = writeThrough } = options;
+  const child = Bun.spawn(cmd, { cwd, env, stdin: 'inherit', stdout: 'pipe', stderr: 'pipe' });
+  let lines = 0;
+  let file: string | undefined;
+  let stopped: string | undefined;
+  const stop = (why: string) => {
+    if (stopped) return;
+    stopped = `${why} while running ${file ?? 'its first test file'}`;
+    write('stderr', `\n::error::${label}: stopped because ${stopped}\n`);
+    child.kill('SIGTERM');
+    setTimeout(() => child.kill('SIGKILL'), 10_000).unref();
+  };
+  const timer = setTimeout(() => stop("it reached the lane's time limit"), Math.max(0, deadline - Date.now()));
+  const readers = [child.stdout.getReader(), child.stderr.getReader()] as const;
+  const pump = async (reader: ReadableStreamDefaultReader<Uint8Array>, stream: 'stdout' | 'stderr') => {
+    const decoder = new TextDecoder();
+    let partial = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (stopped) continue;
+      const text = partial + decoder.decode(value, { stream: true });
+      const parts = text.split('\n');
+      partial = (parts.pop() ?? '').slice(-500);
+      lines += parts.length;
+      for (const line of parts) {
+        const heading = FILE_HEADING.exec(line.replace(/\x1b\[[0-9;]*m/g, ''));
+        if (heading) file = heading[1];
+      }
+      if (lines > maxLines) stop(`it printed more than ${maxLines} lines (a failing expect printing a whole object?)`);
+      else write(stream, value);
+    }
+  };
+  const drained = Promise.all([pump(readers[0], 'stdout'), pump(readers[1], 'stderr')]).catch(() => {});
+  await child.exited;
+  clearTimeout(timer);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([drained, new Promise<void>((resolve) => (grace = setTimeout(resolve, graceMs)))]);
+  clearTimeout(grace);
+  await Promise.all(readers.map((reader) => reader.cancel().catch(() => {})));
+  return { exitCode: stopped ? 1 : (child.exitCode ?? 1), stopped };
+}
 
 export function heavyFiles(): string[] {
   return Object.values(HEAVY_LANES).flat();
@@ -155,14 +251,18 @@ if (import.meta.main) {
     }
   }
   let failed = false;
+  const deadline = Date.now() + LANE_TIME_LIMIT_MS;
   for (const run of runs) {
     console.log(`lane ${lane}: bun ${run.args.slice(0, 3).join(' ')}${run.args.length > 3 ? ` (+${run.args.length - 3} args)` : ''}`);
-    const child = Bun.spawnSync([process.execPath, ...run.args], {
+    const result = await runWatched([process.execPath, ...run.args], {
       cwd: repoRoot,
       env: { ...process.env, ...run.env },
-      stdio: ['inherit', 'inherit', 'inherit'],
+      maxLines: LANE_OUTPUT_LIMIT_LINES,
+      deadline,
+      label: `lane ${lane}`,
     });
-    if (child.exitCode !== 0) failed = true;
+    if (result.exitCode !== 0) failed = true;
+    if (result.stopped) break;
   }
   process.exit(failed ? 1 : 0);
 }

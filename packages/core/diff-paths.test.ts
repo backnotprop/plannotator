@@ -107,6 +107,17 @@ describe("diff path parsing", () => {
     });
   });
 
+  test("preserves U+FEFF characters in git-quoted filenames", () => {
+    expect(parseDiffFilePathLines([
+      '--- "a/\\357\\273\\277notes.md"',
+      '+++ "b/draft-\\357\\273\\277notes.md"',
+      "@@ -1 +1 @@",
+    ])).toEqual({
+      oldPath: "\uFEFFnotes.md",
+      newPath: "draft-\uFEFFnotes.md",
+    });
+  });
+
   test("preserves escaped tabs inside quoted file paths", () => {
     expect(parseDiffFilePathLines([
       '--- "a/my\\tfile"',
@@ -116,6 +127,14 @@ describe("diff path parsing", () => {
       oldPath: "my\tfile",
       newPath: "my\tfile",
     });
+  });
+
+  test("reads git's tab-terminated, C-quoted file markers for a non-ASCII name with a space", () => {
+    expect(parseDiffFilePathLines([
+      '--- "a/caf\\303\\251 notes.md"\t',
+      '+++ "b/caf\\303\\251 notes.md"\t',
+      "@@ -1 +1 @@",
+    ])).toEqual({ oldPath: "café notes.md", newPath: "café notes.md" });
   });
 
   test("preserves dev null paths with tab metadata", () => {

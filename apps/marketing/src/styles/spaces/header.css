@@ -1,5 +1,5 @@
 /* The Spaces header ("header B", src/components/spaces/SpacesTopStrip.astro), on top of page.css.
-   Left to right: the name block, "Open source ★ 20.4k" (a drop-down), Pricing, the light/dark
+   Left to right: the name block, "Open source ★ 20.4k" (a drop-down), the light/dark
    switch and Book a call, the last block, padded to the page edge as the name block is.
    760 to 899 wide drops the count; under 760 the words and Book a call fold into one menu;
    under 420 the switch moves into the menu as a row. Rows are set apart by space and fills;
@@ -56,7 +56,7 @@ html:not(.light) .lk-p{box-shadow:0 3px 6px rgba(0,0,20,.3),0 40px 80px -20px rg
 }
 .os-card:focus-visible,.os-row:focus-visible,.os-all:focus-visible{outline:2px solid var(--iris);outline-offset:-2px}
 
-/* The switch: the site's own, one quiet cell between Pricing and Book a call. */
+/* The switch: the site's own, one quiet cell before Book a call. */
 .nav .thm{width:50px;height:50px;color:var(--soft)}
 .nav .thm:hover{background:var(--q2);color:var(--ink)}
 .nav .thm:focus-visible{outline-offset:-8px}

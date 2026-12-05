@@ -281,7 +281,7 @@ test.skipIf(!hasDom)('a file no longer on disk: the apps are disabled and say Mi
   expect(launches().length).toBe(before);
 });
 
-test.skipIf(!hasDom)('through the tailnet: a new tab for HTML and images and Copy path, Copy path alone for the rest, no app and no tile ⋯', async () => {
+test.skipIf(!hasDom)('through the tailnet: a new tab for HTML and images and Copy path, Copy path alone for the rest, no app; the file tile keeps its ⋯', async () => {
   viaTailnet = true;
   const el = await renderApp(fileHash('page.html'));
   const ids = world.openIn.ids;
@@ -292,7 +292,8 @@ test.skipIf(!hasDom)('through the tailnet: a new tab for HTML and images and Cop
   expect(itemsOf(await openMenu(pane(el), '[data-open-in-caret]', ids['page.html']!))).toEqual(['browser', 'copy-path']);
   await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await until(() => menuOf(ids['page.html']!) === null || !menuOf(ids['page.html']!)!.isConnected, 'the menu closed');
-  expect(el.querySelector('[data-open-in-more]')).toBeNull();
+  // A message's file tile has its ⋯ off this computer too (Download in it: tileMenuEverywhere.test.tsx).
+  expect(el.querySelector(`[data-open-in-tile="${ids['page.html']}"] button[data-open-in-more="${ids['page.html']}"]`)).not.toBeNull();
   // An image: its own route in a new tab; markdown: Copy path alone, which copies the record's path and launches nothing.
   window.location.hash = fileHash('shot.png');
   await until(() => pane(el).querySelector('a[data-open-in-primary="browser"]')?.getAttribute('href') === `/api/inbox/attachments/${ids['shot.png']}/image`, 'the image tab');

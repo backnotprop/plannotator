@@ -11,6 +11,7 @@ import { focusLost } from '../backFocus';
 import { focusFirst } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf, writeRoute } from './writeRoute';
+import { closeToWall } from './wallReturn';
 
 /**
  * Leave the screen on top for the one under it (a thread for the list, a
@@ -23,6 +24,10 @@ export function closeTo(route: Route): void {
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
 }
 
+export function closeByPerson(route: Route): void {
+  if (!closeToWall(route)) closeTo(route);
+}
+
 /**
  * The close as the browser's Back (returns true), or nothing and the caller writes a new entry (false). A layer's
  * diff opened from Reviews' list (a layer's row) goes back to that list, as a phone's swipe back does, and the list
@@ -32,6 +37,22 @@ export function backOnClose(route: Route, phone: boolean, history: HistoryLike):
   const list = listUnder(route);
   if (list && (phone || covering.thread) && backTo(backHashOf(list), history, sameScreen, () => writeRoute(list, { replace: true }))) return true;
   return (phone || leavesCoveringPane(route)) && backTo(backHashOf(route), history, sameScreen);
+}
+
+/**
+ * Reviews' PR pane or diff closed by the person (×, Escape, `‹ Reviews`, a verdict sent): never a new history entry,
+ * so Back never reopens what was just closed. When this entry was opened from the screen it closes to, the close is
+ * the browser's Back to it (so Back from an open pane closes it, and closing leaves Forward to reopen it). A diff goes
+ * back to where it was opened: a layer's row in the list (its list, that layer selected) or the PR's page. Otherwise
+ * (a link, a reload) the screen under it takes this entry's place. The entry Back lands on is then written as the
+ * close wants it: an old `&back=` there never shows another layer selected.
+ */
+export function closeInPlace(route: Route, history: HistoryLike = window.history): void {
+  const list = listUnder(route);
+  for (const screen of list ? [list, route] : [route]) {
+    if (backTo(backHashOf(screen), history, sameScreen, () => writeRoute(screen, { replace: true }))) return;
+  }
+  writeRoute(route, { replace: true });
 }
 
 /** The entry a close goes back to: the layer a diff closed from (`backLayer`) is only the list's selection, not a screen. */

@@ -18,6 +18,7 @@ import type { RecipientRow } from './replyRecipients';
 import { replyRecipientList } from './thread/recipientList';
 import { followedSession } from './thread/replyAim';
 import { threadParticipants } from './tags';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -164,9 +165,9 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   await settle();
   for (const [session, name] of [['ses_claude', 'Claude Code'], ['ses_pi', 'Pi']] as const) {
     const row = el.querySelector(`[data-recipient-row="${session}"]`) as HTMLElement;
-    const parts = [...row.children].map((c) => (c.matches('.ib-rpick-name') ? 'name' : c.matches('[data-recipient-remove]') ? 'remove' : c.matches('[data-recipient-tick]') ? 'circle' : '?'));
-    // The circle stays the row's end; Remove is between, in the Tab order (name, Remove, circle).
-    expect(parts).toEqual(['name', 'remove', 'circle']);
+    const parts = [...row.children].map((c) => (c.matches('.ib-rpick-name') ? 'name' : c.matches('[data-recipient-more]') ? 'more' : c.matches('[data-recipient-remove]') ? 'remove' : c.matches('[data-recipient-tick]') ? 'circle' : '?'));
+    // The circle stays the row's end; Remove is right before it, in the Tab order (name, its Rename… ⋯, Remove, circle).
+    expect(parts).toEqual(['name', 'more', 'remove', 'circle']);
     const remove = row.querySelector('[data-recipient-remove]') as HTMLButtonElement;
     expect(remove.textContent).toBe('Remove');
     expect(remove.getAttribute('aria-label')).toBe(`Remove ${name} from this thread`);
@@ -193,7 +194,7 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).getAttribute('aria-label')).toBe('Reply to Claude Code');
   // Focus that was on Remove goes back to the words.
   await settle(20);
-  expect(document.activeElement === el.querySelector('textarea:not([data-question-other])')).toBe(true);
+  expectFocusOn(el.querySelector('textarea:not([data-question-other])'), 'the reply box');
   // Undo puts it back as it was.
   await act(async () => toasts[0]!.onUndo!());
   await settle();
@@ -276,6 +277,14 @@ test('the list: Remove only on the thread\'s own agents, never with one agent le
   // A tag of Pi's after the removal brings it back.
   const back: InboxThread = { ...out, messages: [...out.messages, message('msg_01M4H7DDDDDDDDDDDDDDDDDDDD', { kind: 'person' }, 52, { reply_to: M1, tags: [{ host: 'pi', session: 'ses_pi', wakes: true }] })] };
   expect(threadParticipants(back).map((p) => p.session)).toEqual(['ses_claude', 'ses_pi']);
+});
+
+test('a permission prompt (perm: session) is never a thread participant or a second row in the recipient list', () => {
+  const base = { askerEnded: false, asking: null, live: null, taggable: null, gone: new Map(), rcptDefault: 'ses_claude', start: null };
+  const perm = { kind: 'agent' as const, host: 'claude-code', session: 'perm:ses_claude', name: 'Claude Code' };
+  const thread: InboxThread = { ...threadOf(), messages: [message(M1, CLAUDE, 41), message(M2, perm, 42)] };
+  expect(threadParticipants(thread).map((p) => p.session)).toEqual(['ses_claude']);
+  expect(replyRecipientList({ ...base, thread, participants: threadParticipants(thread), removeOn: true }).map((r) => [r.session, r.label])).toEqual([['ses_claude', 'Claude Code']]);
 });
 
 test('the reply follows the latest live agent once the newest writer is removed, else the latest', () => {

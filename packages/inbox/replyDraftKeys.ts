@@ -9,9 +9,8 @@ import type { ReplyDraftFileOps, ReplyDraftFileRef } from '@plannotator/core/inb
 export type ReplyDraftFiles = readonly ReplyDraftFileRef[];
 export const NO_FILES: ReplyDraftFiles = [];
 
-/** A refusal's code, whichever store refused (the seam's errors carry `code`). */
-export const codeOf = (cause: unknown): string | null =>
-  cause && typeof cause === 'object' && typeof (cause as { code?: unknown }).code === 'string' ? (cause as { code: string }).code : null;
+/** A refusal's code, whichever store refused: in ui with the reply box's controller (inbox-thread/reply/codeOf.ts). */
+export { codeOf } from '@plannotator/ui/components/inbox-thread/reply';
 export const messageOf = (cause: unknown): string => (cause instanceof Error ? cause.message : '');
 
 /** What the box holds, as one string to compare: the words, and each long paste with its place. */
