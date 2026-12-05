@@ -4656,6 +4656,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     version,
     port,
     url: baseUrl,
+    /** The address the person set for links agents are handed (`inboxPublicUrl`), so the window knows links to it as its own. */
+    public_url: publicUrl ?? null,
     mcp_url: `http://127.0.0.1:${port}/mcp`,
     /**
      * This CLI as argv, `<this CLI> inbox mcp`: the window builds the commands it shows people from it (the connect

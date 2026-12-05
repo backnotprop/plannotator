@@ -2,8 +2,8 @@
  * A link to a thread in an agent's message, drawn as the thread it names (marked by threadRefs/text.ts): a chip in a
  * sentence, a card when the link stands on a line of its own.
  *
- * - Chip, in the words: the person's own mention chip (its href ends `&mention`, so inbox.css paints it exactly as a
- *   sent mention: the thread mark and the tint), holding the thread's name as the list shows it now, then its state
+ * - Chip, in the words: the person's own mention chip (threadRefs.css paints it exactly as inbox.css paints a sent
+ *   mention: the thread mark and the tint), holding the thread's name as the list shows it now, then its state
  *   (threadRefs/state.ts) as a small mark with a few words. Its tooltip (ui's `Tip`) gives the state in full, the
  *   project and the computer.
  * - Card, for a link alone on its line: one compact row with the thread mark, the name and the state, then the project
@@ -112,7 +112,8 @@ export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
   const found = useThreadRef(target.id);
   const now = useRelativeClock(found.status === 'found' && !!found.row?.steps_progress?.doing);
   if (found.status === 'missing' && target.from) return <AsWritten target={target} />;
-  const href = `${hashOf(target)}&mention`;
+  // A clean thread link, so Copy link address gives the thread's address and nothing of the window's own.
+  const href = hashOf(target);
   if (found.status !== 'found') {
     const words = target.said ?? (found.status === 'missing' ? NOT_FOUND : 'Thread');
     const chip = (

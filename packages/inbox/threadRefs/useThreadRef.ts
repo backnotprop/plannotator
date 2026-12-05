@@ -5,7 +5,7 @@
  * any number of links to it share one read), and only after the list has arrived, so a window that just opened
  * starts no reads of its own. A chip follows the list: a rename, an answer or an archive draws it again.
  */
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { displayInboxSubject, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { ListModel } from '../api';
@@ -95,7 +95,11 @@ export function useThreadRef(id: string): ThreadRefFound {
     },
     client,
   );
-  const found = known ?? read.data ?? null;
+  // A thread that leaves the list (archived, say) is read again; until that read answers, the chip keeps what it last
+  // showed, so it does not go grey and change width twice (nor when that read fails: offline is no news of the thread).
+  const last = useRef<{ id: string; read: Read } | null>(null);
+  const found = known ?? read.data ?? (read.data === undefined && last.current?.id === id ? last.current.read : null);
+  if (found) last.current = { id, read: found };
   const mark = useRexMarkOf(found?.row ? slotSession(found.row) : null);
   // The agents the window last read, heard without asking for them (agents read on their own schedule).
   const groups = useSyncExternalStore(onInboxAgentsSet, inboxAgentsNow, inboxAgentsNow);

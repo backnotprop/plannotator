@@ -3,11 +3,12 @@
    these rules add its state mark and its quiet forms. The card is the starred pills' raised face, one compact row. */
 
 /* ── The chip ── */
-.pn-inbox .ib-body a.ib-tref { white-space: normal; }
+/* A sent mention's paint (inbox.css, `a[href$="&mention"]`), by class: the chip's href is the clean thread link. */
+.pn-inbox .ib-body a.ib-tref[href] { white-space: normal; color: var(--primary); text-decoration-line: none; font-weight: 550; background: color-mix(in oklch, var(--primary) 13%, transparent); border-radius: 5px; padding: 0 5px 0 3px; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.pn-inbox .ib-body a.ib-tref[href]:hover { background: color-mix(in oklch, var(--primary) 20%, transparent); }
 /* The mark and the name's first word, the name's last word and the state's pill: runs the line never breaks inside
-   (ThreadRef.tsx `ChipName`). The mark is drawn there, in place of the mention's `::before`, so it never ends a line. */
+   (ThreadRef.tsx `ChipName`). The mark is drawn there, not as a `::before`, so it never ends a line. */
 .pn-inbox .ib-body a.ib-tref .ib-tref-glue { white-space: nowrap; }
-.pn-inbox .ib-body a.ib-tref.ib-tref[href]::before { content: none; }
 /* Inline text too (a no-break space after the mark's room), not a box: a line that breaks before the chip takes the
    chip's start with it. */
 .pn-inbox .ib-body a.ib-tref .ib-tref-mark { display: inline; padding-left: 13px; background: currentColor; -webkit-mask: var(--ib-thread-mark) left center / 13px 13px no-repeat; mask: var(--ib-thread-mark) left center / 13px 13px no-repeat; }
@@ -53,8 +54,5 @@
 /* Archived, looked up, not found: the card steps back. */
 .pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]) .ib-tref-cmark { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
 .pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="missing"]) .ib-tref-cname { color: var(--muted-foreground); }
-/* A narrow card (a phone, a slim pane): the state goes under the name, so the name keeps its room. */
-@container (max-width: 380px) {
-  .ib-tref-cl1 { flex-wrap: wrap; row-gap: 1px; }
-  .ib-tref-cl1 .ib-tref-cname { flex-basis: 100%; }
-}
+/* At every width the state shares the name's line (the name gives way, with an ellipsis), so a card is the same two
+   lines tall whether its state has arrived or not, and never moves the words under it. */

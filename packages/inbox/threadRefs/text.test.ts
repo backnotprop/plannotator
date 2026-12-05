@@ -6,6 +6,9 @@
  * rewritten.
  */
 import { expect, test } from 'bun:test';
+import { checkInboxAnswer, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { emptyQuestionAnswer, indexQuestionBlocks } from '@plannotator/core/question-block';
+import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { markThreadRefs, threadRefOfHref, threadTargetOf } from './text';
 
 const ORIGIN = 'http://127.0.0.1:4810';
@@ -44,9 +47,8 @@ test('a link on a line of its own is a card: the whole line, or the whole of a l
     `2. <${ORIGIN}/#thread=${B}>`,
     `> ${ORIGIN}/#thread=${A}`,
     `- Fern routes: ${ORIGIN}/#thread=${B}`,
-    `| harbor | ${ORIGIN}/#thread=${A} |`,
   ].join('\n');
-  expect(refs(text).map((r) => r?.kind)).toEqual(['card', 'card', 'card', 'card', 'card', 'chip', 'chip']);
+  expect(refs(text).map((r) => r?.kind)).toEqual(['card', 'card', 'card', 'card', 'card', 'chip']);
 });
 
 test('the thread url send_message returns, pasted as it is, is the thread: a card alone, a chip in a sentence', () => {
@@ -86,4 +88,96 @@ test('an Inbox address names a thread only at its root with a thread and nothing
   expect(threadTargetOf(`${ORIGIN}/?x=1#thread=${A}`, ORIGIN)).toBeNull();
   expect(threadTargetOf(`${ORIGIN}/#thread=${A}&mention`, ORIGIN)).toBeNull();
   expect(threadTargetOf(`javascript:alert(1)#thread=${A}`, ORIGIN)).toBeNull();
+});
+
+const URL_A = `${ORIGIN}/#thread=${A}`;
+
+test('a fenced block is code at any indent, as the renderer reads it: its thread url stays as written', () => {
+  const fenced = [
+    // In a list item.
+    ['- The command:', '  ```', `  open ${URL_A}`, '  ```'].join('\n'),
+    // Indented deeper than a list item's.
+    ['1. Step one', '      ```', `      ${URL_A}`, '      ```'].join('\n'),
+    // With a language tag.
+    ['```sh', `curl ${URL_A}`, '```'].join('\n'),
+    // Never closed: code to the end, as it draws.
+    ['Before.', '```', `${URL_A}`, '', `and ${URL_A} again`].join('\n'),
+  ];
+  for (const text of fenced) expect(markThreadRefs(text, ORIGIN)).toBe(text);
+  // After a fence closes, words are words again.
+  const [ref] = refs(['  ```', '  code', '  ```', `See ${URL_A} now.`].join('\n'));
+  expect(ref).toMatchObject({ id: A, kind: 'chip' });
+});
+
+/** A question whose prompt, context, a choice, its `Prototype:` and the `Shows:` line all hold a thread url. */
+const QUESTION = [
+  'Before the question, a card:',
+  '',
+  URL_A,
+  '',
+  ':::question',
+  `Merge the berth plan from ${URL_A} into harbor?`,
+  `Shows: [the plan](${URL_A})`,
+  '',
+  `The numbers are in ${URL_A}.`,
+  '',
+  `- [ ] Yes, as in ${URL_A}`,
+  `  Prototype: ${URL_A}`,
+  '- [ ] Not yet',
+  '',
+  'Recommended: Not yet',
+  ':::',
+  '',
+  ':::action',
+  `Read ${URL_A} and say so`,
+  ':::',
+].join('\n');
+
+test('a question or an action block is left exactly as the agent wrote it, so its prompt and choices post back as asked', () => {
+  const marked = markThreadRefs(QUESTION, ORIGIN);
+  const lines = marked.split('\n');
+  const start = lines.indexOf(':::question');
+  expect(lines.slice(start).join('\n')).toBe(QUESTION.split('\n').slice(start).join('\n'));
+  // The card before it is still drawn.
+  expect(threadRefOfHref(/\]\((#thread=[^)]+)\)/.exec(lines[2]!)![1]!)).toMatchObject({ id: A, kind: 'card' });
+});
+
+test('answering a question that holds a thread link is accepted: the card the window draws posts the prompt and choice the store holds', () => {
+  const [record] = parseInboxQuestionBlocks(QUESTION);
+  // What the window draws the card from: the blocks of the marked words (useBodyText → BlockRenderer → QuestionBlock).
+  const [indexed] = indexQuestionBlocks(parseMarkdownToBlocks(markThreadRefs(QUESTION, ORIGIN), { frontmatter: false }));
+  const answer = { ...emptyQuestionAnswer(indexed!), selected: [indexed!.question.choices[0]!.label] };
+  expect(checkInboxAnswer(record!, answer, 'answer')).toMatchObject({ ok: true });
+});
+
+test('a table row and a link definition are left as written (a table copies its own text)', () => {
+  const untouched = [
+    ['| Thread | Why |', '| --- | --- |', `| ${URL_A} | the plan |`].join('\n'),
+    [`See [the plan][p].`, '', `[p]: ${URL_A}`].join('\n'),
+  ];
+  for (const text of untouched) expect(markThreadRefs(text, ORIGIN)).toBe(text);
+});
+
+test('a link the marker cannot read whole is left as a plain link, never broken', () => {
+  const untouched = [
+    `Read [the plan](${URL_A} "the berth plan") first.`,
+    `Read [the plan [v2]](${URL_A}) first.`,
+    `Read [the plan](<${URL_A}> "v2") first.`,
+  ];
+  for (const text of untouched) expect(markThreadRefs(text, ORIGIN)).toBe(text);
+});
+
+test('a bold url is the thread, inside the bold', () => {
+  const marked = markThreadRefs(`Start with **${URL_A}** today.`, ORIGIN);
+  expect(marked).toMatch(/^Start with \*\*\[thread\]\(#thread=[^)]+\)\*\* today\.$/);
+});
+
+test("a link at an address this Inbox advertises (its tailnet's, its public one) is this Inbox's", () => {
+  const tailnet = 'https://studio.tailnet-0000.ts.net';
+  const text = `In ${tailnet}/#thread=${A} and https://inbox.example.test/#thread=${B}.`;
+  const marked = markThreadRefs(text, ORIGIN, [tailnet, null, 'https://inbox.example.test/']);
+  const found = [...marked.matchAll(/\]\((#thread=[^)]+)\)/g)].map((m) => threadRefOfHref(m[1]!));
+  expect(found).toMatchObject([{ id: A, from: null }, { id: B, from: null }]);
+  // Without them, each is another Inbox's.
+  expect(refs(text)).toMatchObject([{ id: A, from: `${tailnet}/#thread=${A}` }, { id: B, from: `https://inbox.example.test/#thread=${B}` }]);
 });
