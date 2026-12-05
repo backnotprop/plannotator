@@ -1373,9 +1373,21 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   }, [hostFileNotes]);
   const hostFileNotesByPathRef = useRef(hostFileNotesByPath);
   hostFileNotesByPathRef.current = hostFileNotesByPath;
+  // The width file cards are laid out in: the list less the minimap's margin.
+  // An image card's picture height depends on it, so its hint must use it.
+  const [listWidth, setListWidth] = useState(0);
+  useEffect(() => {
+    if (!scrollEl || !headerHeightHint) return;
+    const read = () => setListWidth(scrollEl.clientWidth);
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(read);
+    observer.observe(scrollEl);
+    return () => observer.disconnect();
+  }, [scrollEl, headerHeightHint]);
   const headerHeightHints = useMemo(
-    () => collectHeaderHeightHints([...itemIdToFile].map(([itemId, file]) => [itemId, file.path] as const), headerHeightHint),
-    [itemIdToFile, headerHeightHint],
+    () => collectHeaderHeightHints([...itemIdToFile].map(([itemId, file]) => [itemId, file.path] as const), headerHeightHint, listWidth),
+    [itemIdToFile, headerHeightHint, listWidth],
   );
   const headerHeightHintsRef = useRef(headerHeightHints);
   headerHeightHintsRef.current = headerHeightHints;
@@ -2030,6 +2042,33 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     },
     [refreshItem],
   );
+
+  // A card whose height is known before it is drawn (an image card: its sizes
+  // come with the diff) takes that height on every item up front, not at its
+  // first draw. Otherwise a card that first draws while the reader scrolls up
+  // enters as a bare header and grows, dropping everything below it.
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
+  const seededHintsRef = useRef<{ hints: ReadonlyMap<string, number>; viewer: object; identity: ItemIdentity } | null>(null);
+  const seedHintedHeaderMetrics = useCallback(() => {
+    const viewer = viewerRef.current?.getInstance();
+    const hints = headerHeightHintsRef.current;
+    const currentIdentity = identityRef.current;
+    if (viewer == null || hints.size === 0) return;
+    const seeded = seededHintsRef.current;
+    if (seeded && seeded.hints === hints && seeded.viewer === viewer && seeded.identity === currentIdentity) return;
+    seededHintsRef.current = { hints, viewer, identity: currentIdentity };
+    for (const itemId of hints.keys()) {
+      if (!imagePreviewItemIdsRef.current.has(itemId)) continue;
+      const instance = itemInstance(viewer, itemId);
+      if (!isHeaderMetricsTarget(instance)) continue;
+      headerMetricsInstancesRef.current.set(itemId, instance);
+      syncHeaderMetrics(itemId);
+    }
+  }, [syncHeaderMetrics]);
+  useEffect(() => {
+    seedHintedHeaderMetrics();
+  }, [headerHeightHints, identity, seedHintedHeaderMetrics]);
 
   // A ref callback per item id, so a header re-render does not re-observe.
   const headerMeasureRefs = useRef(new Map<string, (el: HTMLElement | null) => void>());
@@ -2838,6 +2877,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       // syncHeaderMetrics). Capture the instance and (re)apply: a change to
       // the shared itemMetrics resets every instance, and this is the first
       // point after that reset where the item renders again.
+      seedHintedHeaderMetrics();
       if (imagePreviewItemIdsRef.current.has(context.id) && isHeaderMetricsTarget(_instance)) {
         headerMetricsInstancesRef.current.set(context.id, _instance);
         syncHeaderMetrics(context.id);

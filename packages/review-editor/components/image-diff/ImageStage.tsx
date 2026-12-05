@@ -134,11 +134,14 @@ function Viewport({ layout, maxHeight, children, onScrollPosition, scrollTo }: {
   }, [scrollTo]);
   const nudge = useDevicePixelNudge(ref);
   const scrolls = layout.stage.height > maxHeight;
+  // No overscroll containment: a picture box with nothing left to scroll hands
+  // the wheel to the list. Chromium kept the wheel in a contained box even when
+  // it had nothing to scroll, so the list stopped under the pointer.
   return (
     <div
       ref={ref}
       data-image-viewport=""
-      className="relative max-w-full overflow-auto overscroll-contain"
+      className="relative max-w-full overflow-auto"
       style={{ maxHeight: scrolls ? maxHeight : undefined, paddingLeft: layout.offsetX + nudge.x, paddingTop: nudge.y }}
       onScroll={onScrollPosition ? (event) => onScrollPosition(event.currentTarget.scrollLeft, event.currentTarget.scrollTop) : undefined}
     >
