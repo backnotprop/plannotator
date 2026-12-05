@@ -14,12 +14,13 @@
  *
  * DOM-gated (DOM_TESTS=1).
  */
-import { afterEach, describe, expect, test } from 'bun:test';
-import React, { useRef } from 'react';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
+import React, { useRef, useState } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseMarkdownToBlocks } from '../utils/parser';
 import { BlockRenderer } from '../components/BlockRenderer';
+import { LINK_HOLD_PIN_MS, LINK_HOLD_SLOP_PX } from '../utils/followableLink';
 
 const hasDom = typeof document !== 'undefined';
 const mod = hasDom ? await import('./usePinpoint') : null;
@@ -33,14 +34,19 @@ let pinned: string[] = [];
 let linkedDocs: string[] = [];
 let anchors: string[] = [];
 
-function Harness() {
+/** `disarmOnPin`: a pin opens the composer, which disarms Pinpoint, as in the Viewer. */
+function Harness({ disarmOnPin = false }: { disarmOnPin?: boolean }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [enabled, setEnabled] = useState(true);
   const blocks = parseMarkdownToBlocks(DOC);
   usePinpoint({
     containerRef,
     inputMethod: 'pinpoint',
-    enabled: true,
-    onSelectRange: (range) => { pinned.push(range.toString()); },
+    enabled,
+    onSelectRange: (range) => {
+      pinned.push(range.toString());
+      if (disarmOnPin) setEnabled(false);
+    },
     onCodeBlockClick: () => {},
   });
   return (
@@ -61,6 +67,7 @@ let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 
 afterEach(async () => {
+  jest.useRealTimers();
   window.getSelection()?.removeAllRanges();
   if (root) await act(async () => root!.unmount());
   host?.remove();
@@ -71,11 +78,11 @@ afterEach(async () => {
   anchors = [];
 });
 
-async function mount() {
+async function mount(props: { disarmOnPin?: boolean } = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<Harness />));
+  await act(async () => root!.render(<Harness {...props} />));
   return host;
 }
 
@@ -198,6 +205,135 @@ describe('usePinpoint link navigation', () => {
     const { event } = await click(link);
     expect(event.defaultPrevented).toBe(true);
     expect(linkedDocs).toEqual([]);
+    expect(pinned).toEqual([]);
+  });
+});
+
+// Touch has no Cmd/Ctrl. What regresses if these fail: on a phone a link in a
+// Markdown document can never be pinned for a comment, or a press-and-hold
+// pins the link AND opens it, or a tap or a scroll that starts on a link pins
+// it, or a mouse press starts a hold.
+type TouchType = 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel';
+const AT = { x: 5, y: 5 };
+
+/** One finger's touch event at `point`, as a browser sends it (touches empty once lifted). */
+function touch(node: Element, type: TouchType, point = AT): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+  const list = [{ identifier: 0, clientX: point.x, clientY: point.y, target: node }];
+  const lifted = type === 'touchend' || type === 'touchcancel';
+  Object.defineProperty(event, 'touches', { value: lifted ? [] : list });
+  Object.defineProperty(event, 'changedTouches', { value: list });
+  node.dispatchEvent(event);
+  return event;
+}
+
+async function touchAct(node: Element, type: TouchType, point = AT): Promise<Event> {
+  const sent: { event?: Event } = {};
+  await act(async () => { sent.event = touch(node, type, point); });
+  return sent.event!;
+}
+
+const wait = async (ms: number) => {
+  await act(async () => { jest.advanceTimersByTime(ms); });
+};
+
+describe('usePinpoint links on touch: tap opens, press-and-hold pins', () => {
+  test.skipIf(!hasDom)('a tap on a link opens it and does not pin it', async () => {
+    const el = await mount();
+    jest.useFakeTimers();
+    const link = linkNamed(el, 'Other');
+    await touchAct(link, 'touchstart');
+    await wait(100);
+    const end = await touchAct(link, 'touchend');
+    expect(end.defaultPrevented).toBe(false);
+    await click(link);
+    await wait(LINK_HOLD_PIN_MS * 2);
+    expect(linkedDocs).toEqual(['./other.md']);
+    expect(pinned).toEqual([]);
+  });
+
+  test.skipIf(!hasDom)('a press-and-hold on a link pins it and its release does not open it', async () => {
+    const el = await mount();
+    jest.useFakeTimers();
+    const link = linkNamed(el, 'Other');
+    await touchAct(link, 'touchstart');
+    // While the finger is down the link's callout and text selection are off (theme.css).
+    expect(link.hasAttribute('data-pinpoint-link-hold')).toBe(true);
+    await wait(LINK_HOLD_PIN_MS - 50);
+    expect(pinned).toEqual([]);
+    await wait(50);
+    expect(pinned).toEqual(['Other']);
+    const end = await touchAct(link, 'touchend');
+    expect(end.defaultPrevented).toBe(true);
+    expect(link.hasAttribute('data-pinpoint-link-hold')).toBe(false);
+    // A browser that still sends the release's click: swallowed, not opened, not pinned twice.
+    const { event } = await click(link);
+    expect(event.defaultPrevented).toBe(true);
+    expect(pinned).toEqual(['Other']);
+    expect(linkedDocs).toEqual([]);
+    // The next tap is its own: it opens the link.
+    await touchAct(link, 'touchstart');
+    await touchAct(link, 'touchend');
+    await click(link);
+    expect(linkedDocs).toEqual(['./other.md']);
+    expect(pinned).toEqual(['Other']);
+  });
+
+  test.skipIf(!hasDom)('the release of a hold does not open the link when the pin disarmed Pinpoint', async () => {
+    const el = await mount({ disarmOnPin: true });
+    jest.useFakeTimers();
+    const link = linkNamed(el, 'Other');
+    await touchAct(link, 'touchstart');
+    await wait(LINK_HOLD_PIN_MS);
+    expect(pinned).toEqual(['Other']);
+    const end = await touchAct(link, 'touchend');
+    expect(end.defaultPrevented).toBe(true);
+    await click(link);
+    expect(linkedDocs).toEqual([]);
+  });
+
+  test.skipIf(!hasDom)('a finger that moves (a scroll) cancels the hold', async () => {
+    const el = await mount();
+    jest.useFakeTimers();
+    const link = linkNamed(el, 'Other');
+    await touchAct(link, 'touchstart');
+    await touchAct(link, 'touchmove', { x: AT.x, y: AT.y + LINK_HOLD_SLOP_PX + 20 });
+    await wait(LINK_HOLD_PIN_MS * 2);
+    expect(pinned).toEqual([]);
+    expect(link.hasAttribute('data-pinpoint-link-hold')).toBe(false);
+    const end = await touchAct(link, 'touchend');
+    expect(end.defaultPrevented).toBe(false);
+    expect(linkedDocs).toEqual([]);
+  });
+
+  test.skipIf(!hasDom)('Android\'s long-press contextmenu during a hold pins at once and shows no menu', async () => {
+    const el = await mount();
+    jest.useFakeTimers();
+    const link = linkNamed(el, 'Other');
+    await touchAct(link, 'touchstart');
+    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: AT.x, clientY: AT.y });
+    await act(async () => { link.dispatchEvent(menu); });
+    expect(menu.defaultPrevented).toBe(true);
+    expect(pinned).toEqual(['Other']);
+    await wait(LINK_HOLD_PIN_MS * 2);
+    expect(pinned).toEqual(['Other']);
+  });
+
+  test.skipIf(!hasDom)('a mouse is unaffected: a long press does not pin, right-click keeps its menu, a click opens', async () => {
+    const el = await mount();
+    jest.useFakeTimers();
+    const link = linkNamed(el, 'Other');
+    await act(async () => {
+      link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: AT.x, clientY: AT.y }));
+    });
+    await wait(LINK_HOLD_PIN_MS * 2);
+    expect(pinned).toEqual([]);
+    expect(link.hasAttribute('data-pinpoint-link-hold')).toBe(false);
+    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: AT.x, clientY: AT.y });
+    await act(async () => { link.dispatchEvent(menu); });
+    expect(menu.defaultPrevented).toBe(false);
+    await click(link);
+    expect(linkedDocs).toEqual(['./other.md']);
     expect(pinned).toEqual([]);
   });
 });

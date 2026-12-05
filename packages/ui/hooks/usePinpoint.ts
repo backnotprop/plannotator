@@ -12,7 +12,12 @@ import {
   resolveSemanticTargetAtPoint,
   type SemanticTarget,
 } from '../utils/blockTargeting';
-import { followableLinkOf } from '../utils/followableLink';
+import { followableLinkOf, LINK_HOLD_PIN_MS, LINK_HOLD_SLOP_PX } from '../utils/followableLink';
+
+/** After a hold pinned, how long its release may still send a click that is swallowed (the bridge's 800 ms). */
+const HOLD_RELEASE_CLICK_MS = 800;
+/** A hold's release never seen (the bridge's `HOLD_SWALLOW_MAX_MS`). */
+const HOLD_SWALLOW_MAX_MS = 10000;
 
 /** Inputs for pointer Pinpoint targeting within one rendered document. */
 export interface UsePinpointOptions {
@@ -49,6 +54,30 @@ function dragSelectionReaches(link: Element): boolean {
   }
 }
 
+/** Pin a resolved target: a code block through its own path, anything else as a text range. */
+function pinResolved(
+  container: HTMLElement,
+  resolved: SemanticTarget,
+  onSelectRange: (range: Range) => void,
+  onCodeBlockClick: (blockId: string, element: HTMLElement) => void,
+) {
+  if (resolved.kind === 'code') {
+    // Route to existing code block annotation path
+    const codeBlockContainer = container.querySelector(`[data-block-id="${resolved.blockId}"]`) as HTMLElement;
+    if (codeBlockContainer) {
+      onCodeBlockClick(resolved.blockId, codeBlockContainer);
+    }
+    return;
+  }
+
+  // Create a text-level Range spanning the target element's content.
+  // web-highlighter needs ranges anchored to text nodes, not elements.
+  const range = createSemanticTargetRange(resolved);
+  if (!range) return;
+
+  onSelectRange(range);
+}
+
 /**
  * Resolve pointer hover and clicks through the canonical semantic target graph.
  *
@@ -66,6 +95,13 @@ export function usePinpoint({
   const hoverElementRef = useRef<HTMLElement | null>(null);
 
   const isActive = inputMethod === 'pinpoint' && enabled;
+  // Read by the touch hold, whose listeners outlive a disarm (see below).
+  const activeRef = useRef(isActive);
+  activeRef.current = isActive;
+  const onSelectRangeRef = useRef(onSelectRange);
+  onSelectRangeRef.current = onSelectRange;
+  const onCodeBlockClickRef = useRef(onCodeBlockClick);
+  onCodeBlockClickRef.current = onCodeBlockClick;
   const clearHover = useCallback(() => {
     hoverElementRef.current?.removeAttribute('data-pinpoint-hover');
     hoverElementRef.current = null;
@@ -155,23 +191,212 @@ export function usePinpoint({
       clearHover();
     };
 
+    // Cmd/Ctrl released in another window (Cmd-Tab away) sends no keyup here:
+    // drop the held modifier so a link's pin outline does not stay drawn.
+    const handleBlur = () => {
+      if (!modifierHeld) return;
+      modifierHeld = false;
+      if (lastPointer) updateHover(lastPointer.clientX, lastPointer.clientY, lastPointer.target);
+    };
+
+    // Armed: on a screen without hover, theme.css turns off the link callout so
+    // a press-and-hold on a link can pin it (the touch hold below).
+    container.setAttribute('data-pinpoint-armed', '');
     container.addEventListener('mousemove', handleMouseMove);
     container.addEventListener('mouseleave', handleMouseLeave);
     container.addEventListener('touchstart', handleTouchStart, { passive: true });
     window.addEventListener('keydown', handleModifierKey);
     window.addEventListener('keyup', handleModifierKey);
+    window.addEventListener('blur', handleBlur);
 
     return () => {
       observer.disconnect();
       hoverElementRef.current?.removeAttribute('data-pinpoint-hover');
       hoverElementRef.current = null;
+      container.removeAttribute('data-pinpoint-armed');
       container.removeEventListener('mousemove', handleMouseMove);
       container.removeEventListener('mouseleave', handleMouseLeave);
       container.removeEventListener('touchstart', handleTouchStart);
       window.removeEventListener('keydown', handleModifierKey);
       window.removeEventListener('keyup', handleModifierKey);
+      window.removeEventListener('blur', handleBlur);
     };
   }, [clearHover, isActive, containerRef]);
+
+  // Touch: a tap on a followable link follows it (the click handler below takes
+  // it as a plain click) and a press-and-hold of LINK_HOLD_PIN_MS pins it, as a
+  // Cmd/Ctrl-click does: the HTML viewer bridge's rule (the owner's amendment
+  // to `html-link-click`). A finger that moves past LINK_HOLD_SLOP_PX (a
+  // scroll), a second finger or a scroll cancels the hold. While a hold is in
+  // progress its link carries `data-pinpoint-link-hold` (theme.css: no link
+  // callout, no native selection under the finger), and Android's contextmenu,
+  // its long-press signal, fires the hold at once. The release of a hold that
+  // pinned never follows the link: its touchend is cancelled so no click is
+  // synthesized, and a click that still arrives is swallowed once. Not tied to
+  // `isActive`: the pin opens the composer, which disarms Pinpoint while the
+  // finger is still down, and that release must still not open the link.
+  // Touch events only, so a mouse is never affected.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let hold: {
+      timer: ReturnType<typeof setTimeout>;
+      x: number;
+      y: number;
+      id: number;
+      target: HTMLElement;
+      link: Element;
+    } | null = null;
+    // After a hold pinned, until its release's click (if any) is swallowed or
+    // the next gesture starts.
+    let held: { link: Element; released: boolean; until: number } | null = null;
+
+    const cancelHold = () => {
+      if (!hold) return;
+      clearTimeout(hold.timer);
+      hold.link.removeAttribute('data-pinpoint-link-hold');
+      hold = null;
+    };
+    const endHeld = () => {
+      held?.link.removeAttribute('data-pinpoint-link-hold');
+      held = null;
+    };
+    const releaseHeld = () => {
+      if (!held || held.released) return;
+      held.released = true;
+      held.until = Date.now() + HOLD_RELEASE_CLICK_MS;
+      held.link.removeAttribute('data-pinpoint-link-hold');
+    };
+
+    const fireHold = () => {
+      const pending = hold;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      hold = null;
+      const resolved = activeRef.current && pending.target.isConnected
+        ? resolveSemanticTargetAtPoint(
+          buildSemanticTargetGraph(container),
+          pending.target,
+          { clientX: pending.x, clientY: pending.y },
+        )
+        : null;
+      if (!resolved) {
+        pending.link.removeAttribute('data-pinpoint-link-hold');
+        return;
+      }
+      held = { link: pending.link, released: false, until: Date.now() + HOLD_SWALLOW_MAX_MS };
+      // The same pin a Cmd/Ctrl-click makes; a selection the long press began
+      // is dropped so the touch selection code does not also highlight it.
+      window.getSelection()?.removeAllRanges();
+      clearHover();
+      pinResolved(container, resolved, onSelectRangeRef.current, onCodeBlockClickRef.current);
+    };
+
+    // On the window: any new touch, inside the document or not, ends the last
+    // hold's swallow, so it never eats an unrelated tap.
+    const handleTouchStart = (e: TouchEvent) => {
+      cancelHold();
+      endHeld();
+      if (!activeRef.current || e.touches?.length !== 1) return;
+      const target = e.target as HTMLElement;
+      const link = followableLinkOf(target);
+      if (!link || !container.contains(link)) return;
+      const touch = e.touches[0];
+      link.setAttribute('data-pinpoint-link-hold', '');
+      hold = {
+        x: touch.clientX,
+        y: touch.clientY,
+        id: touch.identifier,
+        target,
+        link,
+        timer: setTimeout(fireHold, LINK_HOLD_PIN_MS),
+      };
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (!hold) return;
+      const touches = e.touches ?? [];
+      let touch: Touch | null = null;
+      for (let i = 0; i < touches.length; i += 1) {
+        if (touches[i].identifier === hold.id) touch = touches[i];
+      }
+      if (
+        !touch
+        || touches.length !== 1
+        || Math.abs(touch.clientX - hold.x) > LINK_HOLD_SLOP_PX
+        || Math.abs(touch.clientY - hold.y) > LINK_HOLD_SLOP_PX
+      ) {
+        cancelHold();
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (held && !held.released) {
+        // The release of the hold that pinned: no click, so the link stays shut.
+        if (e.cancelable) e.preventDefault();
+        releaseHeld();
+        return;
+      }
+      cancelHold(); // a tap: the click that follows it follows the link
+    };
+
+    const handleTouchCancel = () => {
+      cancelHold();
+      releaseHeld();
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      if (hold) {
+        e.preventDefault();
+        fireHold();
+        return;
+      }
+      if (held && Date.now() < held.until) e.preventDefault();
+    };
+
+    // A mouse or pen press, or a key, after the release: the next click is its own.
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && held?.released) endHeld();
+    };
+    const handleKeyDown = () => {
+      if (held?.released) endHeld();
+    };
+
+    // On the window, before the pinpoint click handler and the link's own.
+    const handleClick = (e: MouseEvent) => {
+      if (!held) return;
+      const swallow = Date.now() < held.until;
+      endHeld();
+      if (!swallow) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+
+    window.addEventListener('touchstart', handleTouchStart, { capture: true, passive: true });
+    container.addEventListener('touchmove', handleTouchMove, { capture: true, passive: true });
+    container.addEventListener('touchend', handleTouchEnd, { capture: true, passive: false });
+    container.addEventListener('touchcancel', handleTouchCancel, true);
+    container.addEventListener('contextmenu', handleContextMenu, true);
+    window.addEventListener('scroll', cancelHold, true);
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('click', handleClick, true);
+
+    return () => {
+      cancelHold();
+      endHeld();
+      window.removeEventListener('touchstart', handleTouchStart, true);
+      container.removeEventListener('touchmove', handleTouchMove, true);
+      container.removeEventListener('touchend', handleTouchEnd, true);
+      container.removeEventListener('touchcancel', handleTouchCancel, true);
+      container.removeEventListener('contextmenu', handleContextMenu, true);
+      window.removeEventListener('scroll', cancelHold, true);
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('click', handleClick, true);
+    };
+  }, [clearHover, containerRef]);
 
   // Click — create Range and trigger web-highlighter
   useEffect(() => {
@@ -225,21 +450,7 @@ export function usePinpoint({
       resolved.element.removeAttribute('data-pinpoint-hover');
       setHoverTarget(null);
 
-      if (resolved.kind === 'code') {
-        // Route to existing code block annotation path
-        const codeBlockContainer = container.querySelector(`[data-block-id="${resolved.blockId}"]`) as HTMLElement;
-        if (codeBlockContainer) {
-          onCodeBlockClick(resolved.blockId, codeBlockContainer);
-        }
-        return;
-      }
-
-      // Create a text-level Range spanning the target element's content.
-      // web-highlighter needs ranges anchored to text nodes, not elements.
-      const range = createSemanticTargetRange(resolved);
-      if (!range) return;
-
-      onSelectRange(range);
+      pinResolved(container, resolved, onSelectRange, onCodeBlockClick);
     };
 
     // Use capture phase so we get the click before a link's own handler
