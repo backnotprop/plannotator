@@ -1,6 +1,6 @@
 import { generateId } from '@plannotator/ui/utils/generateId';
 import type { DecisionActionId, DecisionMenuItem, DecisionPrimary } from '@plannotator/ui/utils/decisionSpec';
-import type { CodeAnnotation } from '@plannotator/ui/types';
+import type { CodeAnnotation, GuideProseAnchor } from '@plannotator/ui/types';
 import type { PRReviewAction } from '@plannotator/shared/pr-types';
 import type { CompactReviewAction } from './components/ReviewHeaderMenu';
 
@@ -218,12 +218,15 @@ export function compactPrimaryIdForReviewDecision(
  *
  * Returns null for a whitespace-only note: the composers never commit an
  * empty comment.
+ *
+ * `prose`: a comment on words of the guide's prose (`CodeAnnotation.guideProse`),
+ * keeping the id the text highlighter gave its mark.
  */
-export function createGeneralReviewComment(text: string, author?: string): CodeAnnotation | null {
+export function createGeneralReviewComment(text: string, author?: string, prose?: GuideProseComment): CodeAnnotation | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
   return {
-    id: generateId('review-note'),
+    id: prose?.id ?? generateId('review-note'),
     type: 'comment',
     scope: 'general',
     filePath: '',
@@ -233,5 +236,13 @@ export function createGeneralReviewComment(text: string, author?: string): CodeA
     text: trimmed,
     createdAt: Date.now(),
     ...(author ? { author } : {}),
+    ...(prose ? { guideProse: prose.guideProse } : {}),
   };
+}
+
+/** A global comment on words of a Guided Review's prose, as its composer hands it over. */
+export interface GuideProseComment {
+  /** The id the text highlighter gave the selection's mark. */
+  id: string;
+  guideProse: GuideProseAnchor;
 }

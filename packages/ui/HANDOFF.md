@@ -3718,3 +3718,7 @@ Pinned by `components/GlobalCommentLabels.test.tsx` (each place with the host's 
 - **Words.** The canvas's `aria-label` under `always` no longer says the wheel zooms ("pinch or plus and minus to zoom"); the native viewer's says "Drag, scroll or use arrow keys to pan. Pinch or use plus and minus to zoom." outside a page.
 
 Pinned by `components/diagram/diagramCamera.test.ts`, `components/diagram/DiagramCanvas.motion.test.tsx` and `components/DiagramBlock.anchor.test.tsx` (the wheel). Tests that check where a Fit or zoom step lands ask for reduced motion (happy-dom's `settings.device.prefersReducedMotion`).
+
+## `CodeAnnotation.guideProse`: comments on a Guided Review's prose (next ui release; additive, no core change)
+
+- **`CodeAnnotation.guideProse?: GuideProseAnchor`** (`types`): code review sets it on a global comment (`scope: 'general'`) made by selecting words in a Guided Review's overview or chapter text: `originalText`, optional `chapter` (the chapter's title; absent for the overview), optional web-highlighter positions. Hosts that never set it see no change.

@@ -7,6 +7,7 @@ import { FILE_KIND_LABELS, FileKindIcon } from './FileKindIcon';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
 import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget } from './host';
+import { GuideProse } from './GuideProse';
 import { GuideFileCard } from './GuideFileCard';
 
 function Checkbox({ checked }: { checked: boolean }) {
@@ -439,7 +440,9 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
 
             {section.overview && (
-              <div className="mt-3.5 space-y-2.5 md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
+              <GuideProse where={{ kind: 'chapter', index, title: section.title }}>
+                <div className="mt-3.5 space-y-2.5 md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
+              </GuideProse>
             )}
 
             {section.diffs.length > 0 && (

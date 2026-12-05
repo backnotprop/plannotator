@@ -31,9 +31,11 @@ type InAppRendererProps = Omit<
 export const ReviewGuideHost: React.FC<{
   children: React.ReactNode;
   globalComments?: GuideGlobalComments;
+  /** The select-to-comment layer over the guide's prose (GuideProseComments). */
+  renderProse?: GuideHostValue['renderProse'];
   /** The top bar's Collapse all (GuideDiffControls): folds or opens every file card. */
   collapseAll?: GuideHostValue['collapseAll'];
-}> = ({ children, globalComments, collapseAll }) => {
+}> = ({ children, globalComments, renderProse, collapseAll }) => {
   const state = useReviewState();
 
   const getDiffRendererProps = useCallback(
@@ -106,9 +108,10 @@ export const ReviewGuideHost: React.FC<{
       // A chapter diagram's fold outlives the review server's random port (cookies, or a host's own backend).
       diagramFoldStore: storage,
       ...(globalComments ? { globalComments } : {}),
+      ...(renderProse ? { renderProse } : {}),
       ...(collapseAll ? { collapseAll } : {}),
     }),
-    [state.files, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll],
+    [state.files, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, renderProse, collapseAll],
   );
 
   return <GuideHostProvider value={value}>{children}</GuideHostProvider>;

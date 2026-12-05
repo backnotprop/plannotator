@@ -250,6 +250,11 @@ const GeneralCommentComposer: React.FC<{
 
 const SCOPE_ORDER = { general: 0, file: 1, line: 2 } as const;
 
+/** The rendered words a comment was made on: in a Markdown preview, or in a guide's prose. */
+function quotedText(annotation: CodeAnnotation): string | undefined {
+  return (annotation.markdownPreview ?? annotation.guideProse)?.originalText;
+}
+
 function getAnnotationScope(annotation: CodeAnnotation): CodeAnnotationScope {
   return annotation.scope ?? 'line';
 }
@@ -499,9 +504,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           author={annotation.author}
           createdAt={annotation.createdAt}
         />
-        {annotation.markdownPreview && (
+        {quotedText(annotation) && (
           <div className="mt-1 mb-1 border-l-2 border-border/40 pl-1.5 text-xs italic text-muted-foreground/80 line-clamp-2">
-            {annotation.markdownPreview.originalText}
+            {quotedText(annotation)}
           </div>
         )}
         {editingOutdated?.id === annotation.id ? (
