@@ -12,6 +12,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { inboxAgentsNow, setInboxAgents } from '../agentsList';
 import { useMarkHost } from './ohMyPiMark';
+import { RowAgentTiles, RowAgents } from '../components/RowAgents';
+import { OH_MY_PI_MARK_DATA_URI } from '@plannotator/ui/components/icons/ohMyPiMark';
+
+/** Pi's own mark's fill (inbox-thread/hostMarkBrands.test.tsx). */
+const PI_FILL = '#F09082';
 
 const agent = (over: Partial<InboxAgent> = {}): InboxAgent => ({ id: 'omp-1', session: 'omp-1', host: 'pi', project: { id: 'prj_harbor', name: 'harbor' }, state: 'idle', waiting: 0, live: true, started_at: null, last_seen_at: null, ...over });
 
@@ -33,6 +38,35 @@ test("an icon of an Oh My Pi session (host `pi`) draws Oh My Pi's mark, from the
     expect(markOf('pi', 'pi-1')).toBe('<i>pi</i>');
     expect(markOf('pi', null)).toBe('<i>pi</i>');
     expect(markOf('codex', 'omp-1')).toBe('<i>codex</i>');
+  } finally {
+    setInboxAgents(was);
+  }
+});
+
+// A list row's tiles get only the row's agent or participants, never the agents list, once the session ended: the
+// name "Oh My Pi" its replies are stored under (the author, a participant, or the row's `last_agent`) picks the mark.
+test("a list row of an ended Oh My Pi session that replied draws Oh My Pi's mark; a plain Pi row keeps Pi's", () => {
+  const was = inboxAgentsNow();
+  try {
+    setInboxAgents([]);
+    const html = (props: Parameters<typeof RowAgents>[0]) =>
+      renderToStaticMarkup(createElement('div', null, createElement(RowAgents, { ...props, tip: false }), createElement(RowAgentTiles, { ...props, tip: false })));
+    const addressee = { kind: 'agent', host: 'pi', session: 'omp-gone', name: null };
+    const omp = [
+      // A thread the person started: the addressee has no name; its reply's (`last_agent`) does.
+      html({ participants: undefined, agent: addressee, lastAgent: { host: 'pi', name: 'Oh My Pi' } }),
+      // A thread the agent started: its author's name.
+      html({ participants: undefined, agent: { ...addressee, name: 'Oh My Pi' } }),
+      // Two agents: the participant's name.
+      html({ participants: [{ host: 'claude-code', session: 'cc-1' }, { host: 'pi', session: 'omp-gone', name: 'Oh My Pi' }], agent: addressee }),
+    ];
+    for (const row of omp) {
+      expect(row.split(`src="${OH_MY_PI_MARK_DATA_URI}"`).length).toBe(3);
+      expect(row).not.toContain(PI_FILL);
+    }
+    const pi = html({ participants: undefined, agent: { ...addressee, session: 'pi-1' } });
+    expect(pi).toContain(PI_FILL);
+    expect(pi).not.toContain(OH_MY_PI_MARK_DATA_URI);
   } finally {
     setInboxAgents(was);
   }
