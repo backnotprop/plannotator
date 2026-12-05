@@ -267,8 +267,11 @@ test('a ⌘ or Ctrl click, then a Shift click 599 rows further, picks exactly th
   for (const place of [100, 400, 699]) await expect(row(place)).toHaveAttribute('aria-pressed', 'true');
   for (const place of [99, 700]) await expect(row(place)).toHaveAttribute('aria-pressed', 'false');
   await expect(pane()).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.ib-listcol[data-picking]')).toHaveCount(0);
+  // Escape closes one layer at a time: a row's tooltip that opened under the pointer goes first, then the picks.
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.ib-listcol[data-picking]')).toHaveCount(0, { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await expect(page.locator('.ib-lbody [data-thread-id][aria-pressed]')).toHaveCount(0);
 });
 
