@@ -446,7 +446,8 @@ test('a pick is saved at once and the agent reads it through read_thread', async
       const count = rect(el.querySelector('.ib-c .ib-cs')!);
       const time = rect(el.querySelector('.ib-t')!);
       // A three-line row's count ends line 3 (approval "list-rows-mail-icons"), under the time: it must end inside that line.
-      const l2 = el.querySelector('.ib-l3');
+      // A row with no preview is two lines: the count ends the title's line instead.
+      const l2 = el.querySelector(':scope > .ib-l3, :scope > .ib-l2 > .ib-lend');
       const lineEnd = l2 ? Math.round(l2.getBoundingClientRect().right - count.right) : null;
       return { shape: el.className.split(' ')[0], list: document.querySelector('.ib-lbody')!.clientWidth, text: el.querySelector('.ib-c .ib-cs')!.textContent, full: el.querySelector('.ib-c')!.getAttribute('data-count-words'), gap: time.left - count.right, sameLine: Math.abs(count.top - time.top) < 4, lineEnd, last: l2 ? l2.lastElementChild === el.querySelector('.ib-c') : null };
     });

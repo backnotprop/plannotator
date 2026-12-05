@@ -1,0 +1,39 @@
+/* A row with no preview to show (Settings → Rows' Grey line "None", or a row whose preview would repeat its title) is
+   two lines, every one the same height: line 1 the agents, the project and the time; line 2 the title, one line cut
+   with "…" (its tooltip shows it whole), and at its right end the guided review mark, the pin, the PR mark, the badge
+   and the counts (InboxList.tsx `twoLines`, `.ib-lend`), never cut. Before, those marks took a third line of their
+   own, so rows with counts stood a line taller than rows without. Line 2 is the badge's 22 px whatever it holds, so a
+   row with the action pill is no taller than one with nothing at its end. The hover actions sit on line 1 only. */
+.ib-nrow > .ib-l2:has(> .ib-lend) { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) > :not(.ib-lend) { flex: 0 1 auto; min-width: 0; }
+.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) :is(.ib-title, .ib-keyt) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) > .ib-lm-tt { align-items: center; }
+.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) > .ib-lm-tt > :is(.ib-lm, .ib-lm-dot) { margin-top: 0; }
+/* Held for Combine (listDrops.tsx): with no line 3 its words sit at the row's right end, over the time and the marks. */
+.ib-lbody .ib-nrow[data-thread-combine="on"]:has(> .ib-l2 > .ib-lend) :is(.ib-lend, .ib-l1 .ib-t) { visibility: hidden; }
+
+/* A phone's row with no preview (inbox.css moves its marks beside the title): the title is one line cut with "…" too,
+   and the badge (22 px) gives back what it is taller than the title's line, so every such row is the same height. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-mrow:not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)) > .ib-m2,
+  .ib-mrow:not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)) > .ib-lm-tt > .ib-m2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; line-height: 21px; }
+  .ib-mrow:not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)) > .ib-lm-tt { flex-wrap: nowrap; align-items: center; }
+  /* Level with the title's one line (inbox.css sets them at its foot, for a title that wraps). */
+  .ib-listcol .ib-lbody > .ib-group > .ib-mrow:not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt)) > .ib-m3 { align-self: center; margin-block: -2px; }
+  /* Thread name first: the marks beside the agents and the project, the same way. */
+  .ib-mrow > .ib-m1-lead > .ib-lend { margin-block: -3px; }
+}
+
+/* Their unrendered rows' estimates (the list draws rows off screen at this height until it has measured them): the
+   whole row, as inbox.css's three-line estimates. Name first: 10 + 17 + 4 + 22 + 10 px and the 1 px rule; roomy adds
+   its padding. Thread name first: line 1 is the title's 18 px. */
+.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2:not(.ib-l2-lead) > .ib-lend) { contain-intrinsic-size: auto none auto 64px; }
+.ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2:not(.ib-l2-lead) > .ib-lend) { contain-intrinsic-size: auto none auto 74px; }
+.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2-lead > .ib-lend) { contain-intrinsic-size: auto none auto 67.2px; }
+.ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2-lead > .ib-lend) { contain-intrinsic-size: auto none auto 77.2px; }
+/* A phone's: the content box inside the row's padding and rule (64 px in all; roomy 75 px, or 73 px with the thread
+   name first), as inbox.css's. */
+.ib-listcol .ib-lbody > .ib-group > .ib-mrow:not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt)):has(> .ib-m1:not(.ib-m1-lead)) { contain-intrinsic-size: auto none auto 40px; }
+.ib-listcol.ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow:not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt)):has(> .ib-m1:not(.ib-m1-lead)) { contain-intrinsic-size: auto none auto 43px; }
+.ib-listcol .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend) { contain-intrinsic-size: auto none auto 40px; }
+.ib-listcol.ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend) { contain-intrinsic-size: auto none auto 41px; }

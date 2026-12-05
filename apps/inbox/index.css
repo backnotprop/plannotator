@@ -108,6 +108,8 @@
 @import "../../packages/inbox/agentsView/agentsView.css";
 /* Thread tags: the sidebar's Tags, Add tag, a tag's list header (packages/inbox/threadTags.css). */
 @import "../../packages/inbox/threadTags.css";
+/* A row with no preview is two lines, the counts at the title's right end (packages/inbox/rowTwoLines.css). */
+@import "../../packages/inbox/rowTwoLines.css";
 @import "../../packages/inbox/cloudflare.css";
 /* Picking thread rows: the boxes, the picks' bar and a phone's sheet (packages/inbox/picks.css). */
 @import "../../packages/inbox/picks.css";

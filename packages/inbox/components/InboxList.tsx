@@ -464,9 +464,10 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
       <LineCount row={row} tip status={statusMark} card={cardOf(row)} open={kbd} />
     </>
   );
-  // First line "Thread name" with Preview off too (approval "inbox-customize-rows"): two lines, the guided
+  // No preview to show (Preview off, or none for this row): two lines (approval "inbox-customize-rows"), the guided
   // review mark and the row's end at line 2's right end. With the time under the preview the end has its own line.
-  const twoLines = titleFirst && noPreview && !compact && !timeBelow;
+  const twoLines = !(useListPreview(row) ?? (noPreview ? null : previewOf(row))) && !compact && !timeBelow;
+  const lineEnd = <span className="ib-lend"><GuideMark row={row} />{end}</span>;
   return (
     <>
     <button
@@ -508,10 +509,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
           {twoLines ? (
             <div className="ib-l2 ib-l2-lead">
               {lead}
-              <span className="ib-lend">
-                <GuideMark row={row} />
-                {end}
-              </span>
+              {lineEnd}
             </div>
           ) : (
             !compact && (
@@ -529,10 +527,12 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
             {tagName}
             {!timeBelow && time}
           </div>
-          {/* Line 2: the title, never cut: a long one wraps (in its pill, one line cut with "…"). */}
+          {/* Line 2: the title, never cut: a long one wraps (in its pill, one line cut with "…"). With no preview
+              (`twoLines`) one line cut with "…", the row's end at its right (rowTwoLines.css). */}
           {!compact && (
             <div className="ib-l2">
-              <RowTitle row={row} className="ib-title" pill={pill} tip={pill} />
+              <RowTitle row={row} className="ib-title" pill={pill} tip={pill || twoLines} />
+              {twoLines && lineEnd}
             </div>
           )}
         </>
