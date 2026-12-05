@@ -25,6 +25,7 @@ import type { InboxAuthor, InboxListSection } from '@plannotator/core/inbox-type
 import { inboxListSections } from '../shared/inbox/list';
 import { InboxStore } from '../shared/inbox/store';
 import { markHeldRowLooked } from './held';
+import { hover, unhover } from './testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -75,6 +76,18 @@ function draw(sections: InboxListSection[]): HTMLElement {
   return host;
 }
 
+/**
+ * The row's own hover action, Mark read or Mark unread (never both), as the pointer on the row draws it: the row
+ * draws its actions only while pointed at or focused (rowParts.tsx `RowWithAction`).
+ */
+function action(el: HTMLElement, id: string): 'read' | 'unread' | 'both' | null {
+  hover(el.querySelector(`[data-row="${id}"] [data-thread-id]`)!);
+  const read = el.querySelector(`[data-row="${id}"] [data-row-mark-read]`) !== null;
+  const unread = el.querySelector(`[data-row="${id}"] [data-row-mark-unread]`) !== null;
+  unhover(el.querySelector(`[data-row="${id}"]`)!);
+  return read && unread ? 'both' : read ? 'read' : unread ? 'unread' : null;
+}
+
 /** What the person sees of a row: bold or not, the group it is drawn in, and its chips. */
 function look(el: HTMLElement, id: string) {
   const row = el.querySelector<HTMLElement>(`.ib-row[data-thread-id="${id}"]`);
@@ -103,9 +116,8 @@ describe.if(hasDom)('a thread you have read', () => {
     expect(look(el, ids.waiting)).toEqual({ bold: false, group: 'waiting', mark: 'open', open: '1' });
     expect(look(el, ids.holding)!.bold).toBe(true);
     // The opened row offers Mark unread at once; the one not opened keeps Mark read.
-    expect(el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-unread]`)).not.toBeNull();
-    expect(el.querySelector(`[data-row="${ids.holding}"] [data-row-mark-read]`)).not.toBeNull();
-    expect(el.querySelector(`[data-row="${ids.holding}"] [data-row-mark-unread]`)).toBeNull();
+    expect(action(el, ids.waiting)).toBe('unread');
+    expect(action(el, ids.holding)).toBe('read');
 
     // The look lands for all three: the server's list draws them read, each where it was.
     for (const id of Object.values(ids)) store.markSeen(id);
@@ -116,8 +128,7 @@ describe.if(hasDom)('a thread you have read', () => {
     // Read, like every other opened thread (the owner, 2026-11-25): the hover action is Mark unread, in every group;
     // Mark read (set the questions aside) stays in the row menu and the header. Not opened: Mark read.
     for (const id of Object.values(ids)) {
-      expect(el.querySelector(`[data-row="${id}"] [data-row-mark-unread]`)).not.toBeNull();
-      expect(el.querySelector(`[data-row="${id}"] [data-row-mark-read]`)).toBeNull();
+      expect(action(el, id)).toBe('unread');
     }
 
     // The agent writes again in the Waiting thread: bold again, still in Waiting; the others stay read.
@@ -127,7 +138,6 @@ describe.if(hasDom)('a thread you have read', () => {
     expect(look(el, ids.holding)!.bold).toBe(false);
     expect(look(el, ids.stopped)!.bold).toBe(false);
     // Bold again: Mark read is its action again.
-    expect(el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`)).not.toBeNull();
-    expect(el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-unread]`)).toBeNull();
+    expect(action(el, ids.waiting)).toBe('read');
   });
 });
