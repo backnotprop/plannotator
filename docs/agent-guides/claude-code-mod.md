@@ -514,7 +514,9 @@ in it, and T3 Code stops each thread's scope
 the wrapper runs in some unit other than a login session (an agent host's
 scope, a user service, a desktop app's or terminal's scope), it starts the CLI
 and its exit waiter in a scope of their own with
-`systemd-run --user --scope`. It reads that from `/proc/self/cgroup`: a
+`systemd-run --user --scope`, and in a session of their own (`setsid`, when
+installed), because T3 Code also kills its Claude's whole process group
+(`kill -KILL 0`) when it stops the thread. It reads that from `/proc/self/cgroup`: a
 `0::` or `name=systemd` line ending in `session-*.scope` (SSH, a console, and
 screen or tmux started there), a file that cannot be read, or no systemd-run
 keeps the plain launch exactly as before. The reason: a server in a login

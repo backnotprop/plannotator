@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawn as spawnChild } from 'node:child_process'
 import { NO_BROWSER } from '../../../../tests/helpers/no-browser'
+import { EXPANDING_SYSTEMD_RUN, HOSTILE_WORDS } from './testing/fake-systemd-run'
 import { cleanupArgv, launchArgv } from './launch'
 
 const systemd = process.platform === 'linux' ? Bun.which('systemd-run') : null
@@ -96,6 +98,42 @@ describe.skipIf(process.platform !== 'linux')('detached launch without a usable 
   })
 })
 
+const setsidBin = process.platform === 'win32' ? null : Bun.which('setsid')
+
+// T3 Code starts its Claude as a process-group leader and, when it stops the
+// thread, kills that whole group (`kill -KILL 0`) as well as stopping its scope.
+describe.skipIf(!setsidBin)('detached launch from an agent whose process group is killed', () => {
+  test("the server and its exit waiter survive a SIGKILL to the agent's process group", async () => {
+    const { root, dir } = sandbox()
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'uname'), '#!/bin/sh\necho Linux\n')
+    // `systemd-run --scope` runs its command in its own process, as this exec does.
+    writeFileSync(join(bin, 'systemd-run'), '#!/bin/sh\nshift 5\nexec "$@"\n')
+    writeFileSync(join(bin, 'setsid'), `#!/bin/sh\nexec '${setsidBin}' "$@"\n`)
+    for (const name of ['uname', 'systemd-run', 'setsid']) chmodSync(join(bin, name), 0o755)
+    const worker = ['/bin/sh', '-c', 'while [ ! -e "$1/release" ]; do sleep 0.05; done; echo done; exit 7', 'worker', root]
+    // The agent: a process-group leader that runs the launch and stays.
+    const agent = spawnChild('/bin/sh', ['-c', '"$@"; sleep 60', 'agent', ...launchArgv(dir, worker)], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, PLANNOTATOR_DATA_DIR: root, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_MOD_CGROUP_FILE: cgroupFile(root, AGENT_SCOPE) },
+    })
+    try {
+      await waitFor(join(dir, 'scope-started'))
+      await waitFor(join(dir, 'pid'))
+      process.kill(-agent.pid!, 'SIGKILL')
+      writeFileSync(join(root, 'release'), '')
+      await waitFor(join(dir, 'exit'))
+      expect(readFileSync(join(dir, 'exit'), 'utf8').trim()).toBe('7')
+      expect(readFileSync(join(dir, 'stdout'), 'utf8').trim()).toBe('done')
+    } finally {
+      writeFileSync(join(root, 'release'), '')
+      try { process.kill(-agent.pid!, 'SIGKILL') } catch {}
+    }
+  }, 20_000)
+})
+
 describe.skipIf(!supportsScope)('detached launch inside a systemd user scope', () => {
   test('server and its exit waiter survive the old scope stopping', async () => {
     const { root, dir } = sandbox()
@@ -160,51 +198,6 @@ function dumpArgv(root: string, words: readonly string[]): string[] {
 function dumped(root: string): { argv: string[]; leaked: string[] } {
   return JSON.parse(readFileSync(join(root, 'argv.json'), 'utf8'))
 }
-
-// A systemd-run that does what `systemd-run --scope` does with its command
-// (systemd's replace_env_argv, then exec): a word that is `$NAME` becomes the
-// variable split on whitespace (or nothing), `${NAME}` inside a word becomes
-// the variable, and `$$` becomes `$`.
-const EXPANDING_SYSTEMD_RUN = [
-  "const { appendFileSync } = require('node:fs')",
-  "const { spawnSync } = require('node:child_process')",
-  "appendFileSync(process.env.FAKE_CALLS, 'called\\n')",
-  'const env = process.env',
-  'const valid = (n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)',
-  'function inWord(w) {',
-  "  let out = ''",
-  '  for (let i = 0; i < w.length;) {',
-  "    if (w[i] === '$' && w[i + 1] === '$') { out += '$'; i += 2; continue }",
-  "    if (w[i] === '$' && w[i + 1] === '{') {",
-  "      const end = w.indexOf('}', i + 2)",
-  '      const name = end < 0 ? null : w.slice(i + 2, end)',
-  "      if (name !== null && !name.includes(':')) { out += env[name] ?? ''; i = end + 1; continue }",
-  '    }',
-  '    out += w[i]; i += 1',
-  '  }',
-  '  return out',
-  '}',
-  'const args = process.argv.slice(2)',
-  "const command = args.slice(args.indexOf('--') + 1)",
-  'const run = []',
-  'for (const w of command) {',
-  "  if (w[0] === '$' && w[1] !== '{' && w[1] !== '$') {",
-  '    const name = w.slice(1)',
-  '    if (valid(name) && env[name] !== undefined) run.push(...env[name].split(/\\s+/).filter(Boolean))',
-  '    continue',
-  '  }',
-  '  run.push(inWord(w))',
-  '}',
-  "process.exit(spawnSync(run[0], run.slice(1), { stdio: 'inherit', env }).status ?? 1)",
-].join('\n')
-
-// Words a person can type into a file name or a request, each of which some
-// layer between the mod and the CLI has mangled at one time or another.
-const HOSTILE_WORDS = [
-  '$HOME', '$TODO.md', 'a$$b', '${HOME}/x', '$', '$$', 'price-$5', '$(touch pwned)', '`touch pwned`',
-  "it's", '"quoted"', 'two words', 'line\nbreak', 'trailing\n', '', '-x', '--', '--version',
-  '%n %u %h', 'naïve 文字 🚀', '\\back\\slash', 'tab\there', '*', '~', ';', '|',
-]
 
 interface FakeLaunch {
   /** What the fake `uname -s` prints. */
