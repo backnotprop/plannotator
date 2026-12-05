@@ -17,7 +17,9 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
+import { resetCommentDrafts } from "@plannotator/ui/components/CommentPopover";
 import { GUIDE_PROSE_EXPORT_WORDS } from "./utils/exportFeedback";
+import { useGuideProseRenderer } from "./components/guide/GuideProseComments";
 
 // Vite-only virtual module (`?worker&inline`): stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -279,6 +281,7 @@ afterEach(async () => {
   memory.clear();
   calls = { progress: [], prViewed: [], reviewedPuts: [], feedback: [] };
   guideBody = GUIDE;
+  resetCommentDrafts();
   resetStorageBackend();
 });
 
@@ -306,12 +309,16 @@ async function selectWords(block: Element, paragraph: string, words: string): Pr
   return field()!;
 }
 
-async function typeAndSave(field: HTMLTextAreaElement, comment: string): Promise<void> {
+async function typeInto(field: HTMLTextAreaElement, comment: string): Promise<void> {
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     setter.call(field, comment);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+async function typeAndSave(field: HTMLTextAreaElement, comment: string): Promise<void> {
+  await typeInto(field, comment);
   const save = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-comment-popover] button")).find((b) => b.textContent?.trim() === "Save");
   if (!save) throw new Error("the composer has no Save");
   await act(async () => save.click());
@@ -425,5 +432,58 @@ describe.if(hasDom)("Guided Review: a global comment", () => {
     const feedback = calls.feedback[0]!.feedback!;
     expect(feedback).toContain(`### ${GUIDE_PROSE_EXPORT_WORDS.chapter(2, "Core")}\n\n> Core words\n\nWhy a second Core?`);
     expect(feedback).not.toContain(`### ${GUIDE_PROSE_EXPORT_WORDS.chapter(1, "Core")}`);
+  });
+
+  test("words typed on a chapter's text survive Escape: the same words there show them again, the same words in another chapter do not", async () => {
+    guideBody = {
+      ...GUIDE,
+      sections: [
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/a.ts" }] },
+        { title: "Core", overview: "Core words.", diffs: [{ file: "src/b.ts" }, { file: "src/c.ts" }] },
+      ],
+    };
+    await mount(false);
+    await openLiveGuide();
+    const textOf = (i: number) => document.querySelector(`[data-guide-section="${i}"] [data-guide-prose-comments="${i}"]`);
+    const escape = async (field: HTMLTextAreaElement) => {
+      await act(async () => {
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      await waitFor(() => !document.querySelector("[data-comment-popover]"), "the composer to close");
+    };
+
+    const first = await selectWords(textOf(1)!, "Core words.", "Core words");
+    await typeInto(first, "Why a second Core?");
+    await escape(first);
+
+    const elsewhere = await selectWords(textOf(0)!, "Core words.", "Core words");
+    expect(elsewhere.value).toBe("");
+    await escape(elsewhere);
+
+    expect((await selectWords(textOf(1)!, "Core words.", "Core words")).value).toBe("Why a second Core?");
+  });
+
+  test("a comment on the guide's text that is refused keeps its words for the next open on those words", async () => {
+    let tries = 0;
+    function RefusingProse() {
+      const renderProse = useGuideProseRenderer([], () => {
+        tries += 1;
+        return false;
+      }, undefined, null);
+      return <>{renderProse!(<p>Core change.</p>, { kind: "chapter", index: 0, title: "Core" })}</>;
+    }
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<RefusingProse />);
+    });
+    const block = document.querySelector('[data-guide-prose-comments="0"]')!;
+
+    await typeAndSave(await selectWords(block, "Core change.", "Core change"), "Which callers break?");
+    expect(tries).toBe(1);
+    expect(block.querySelector("mark.annotation-highlight")).toBeNull();
+
+    expect((await selectWords(block, "Core change.", "Core change")).value).toBe("Which callers break?");
   });
 });

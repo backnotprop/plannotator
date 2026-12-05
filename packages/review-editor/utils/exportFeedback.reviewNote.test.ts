@@ -108,4 +108,14 @@ describe('exportReviewFeedback - comments on the guide', () => {
     expect(output).not.toContain(`## ${GLOBAL_COMMENTS_HEADING}`);
     expect(output).toContain(`## ${W.heading}`);
   });
+
+  it('a chapter without a title is headed by its number alone, with no dangling colon', () => {
+    const output = exportReviewFeedback([
+      onGuide('g1', 'Blank title.', 'some words', [1, '']),
+      { ...onGuide('g2', 'No title at all.', 'other words'), guideProse: { originalText: 'other words', chapterIndex: 3 } },
+    ]);
+    expect(output).toContain('### Chapter 2\n\n> some words\n\nBlank title.');
+    expect(output).toContain('### Chapter 4\n\n> other words\n\nNo title at all.');
+    expect(output).not.toMatch(/### Chapter \d+:/);
+  });
 });

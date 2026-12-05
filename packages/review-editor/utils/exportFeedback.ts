@@ -373,12 +373,12 @@ function renderGeneralComments(annotations: CodeAnnotation[]): string {
  * Every word the agent reads around comments on a Guided Review's prose
  * (`CodeAnnotation.guideProse`), in one place so they are easy to change.
  * `chapter` takes the chapter's number as `chapter:N` links count it (1-based
- * reading order) and its title.
+ * reading order) and its title (none: the number alone).
  */
 export const GUIDE_PROSE_EXPORT_WORDS = {
   heading: "Comments on the guide's text",
   overview: 'Overview',
-  chapter: (n: number, title: string) => `Chapter ${n}: ${title}`,
+  chapter: (n: number, title: string) => (title.trim() ? `Chapter ${n}: ${title}` : `Chapter ${n}`),
 } as const;
 
 /** Comments on the guide's prose, grouped by chapter (the overview first, then reading order), each under its quoted words. */

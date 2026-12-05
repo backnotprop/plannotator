@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Annotation, CodeAnnotation, GuideProseAnchor } from '@plannotator/ui/types';
 import { AnnotationType } from '@plannotator/ui/types';
-import { CommentPopover } from '@plannotator/ui/components/CommentPopover';
+import { CommentPopover, restoreCommentDraft } from '@plannotator/ui/components/CommentPopover';
 import { useAnnotationHighlighter } from '@plannotator/ui/hooks/useAnnotationHighlighter';
 import type { GuideHostValue, GuideProseWhere } from '@plannotator/guide-viewer/host';
 import type { GuideProseComment } from '../../reviewDecision';
@@ -72,10 +72,15 @@ const GuideProseComments: React.FC<{
   const removeHighlightRef = useRef<(id: string) => void>(() => {});
   const whereRef = useRef(where);
   whereRef.current = where;
+  // The open composer's draft key: the highlighter closes the composer before it hands the comment over.
+  const draftKeyRef = useRef<string | null>(null);
   const handleAdd = useCallback(
     (ann: Annotation) => {
       const added = !!ann.text?.trim() && onAdd(ann.text, { id: ann.id, guideProse: proseAnchor(ann, whereRef.current) }) !== false;
-      if (!added) removeHighlightRef.current(ann.id);
+      if (added) return;
+      removeHighlightRef.current(ann.id);
+      // A refused add puts the words back as the draft, so the composer on those words shows them again.
+      if (draftKeyRef.current && ann.text) restoreCommentDraft(draftKeyRef.current, ann.text);
     },
     [onAdd],
   );
@@ -104,6 +109,10 @@ const GuideProseComments: React.FC<{
   }, [highlighterAnnotations]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const popover = hook.commentPopover;
+  // The words typed survive a close (Escape, a click outside, the chapter folded) until they are saved. The
+  // highlighter's key places the words inside this block, so the block's place is part of the key.
+  const draftKey = popover ? `guide-prose:${whereKey}:${popover.draftKey}` : null;
+  draftKeyRef.current = draftKey;
   return (
     <div ref={containerRef} className="contents" data-guide-prose-comments={whereKey}>
       {children}
@@ -113,6 +122,7 @@ const GuideProseComments: React.FC<{
             anchorEl={popover.anchorEl}
             contextText={popover.contextText}
             initialText={popover.initialText}
+            draftKey={draftKey ?? undefined}
             isGlobal={false}
             allowImages={false}
             onSubmit={hook.handleCommentSubmit}
