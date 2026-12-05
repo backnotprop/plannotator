@@ -55,7 +55,8 @@ export function tagReferences(root: Node, labels: readonly string[], skip?: Elem
   const out: TagReference[] = [];
   if (labels.length === 0) return out;
   const doc = root.ownerDocument ?? document;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  // Elements too, for a line break: a reply's own words draw each newline as a `<br>` and no text.
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   // One run: the text nodes that read on as one line of words, with where each starts in `text`.
   let run: { node: Text; from: number }[] = [];
   let text = '';
@@ -82,7 +83,13 @@ export function tagReferences(root: Node, labels: readonly string[], skip?: Elem
     run = [];
     text = '';
   };
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+  for (let next = walker.nextNode(); next; next = walker.nextNode()) {
+    // A line break ends the run: "@Pi" on one line and "can you" on the next never read as "@Pican you".
+    if (next.nodeType !== next.TEXT_NODE) {
+      if ((next as Element).tagName === 'BR') flush();
+      continue;
+    }
+    const node = next as Text;
     // Code, a head row, a form field, the marks' layer: skipped, and the words on either side do not join.
     if (node.parentElement?.closest(SKIP) || (skip && skip.contains(node))) {
       flush();

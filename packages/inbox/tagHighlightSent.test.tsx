@@ -9,7 +9,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { InlineMarkdown, SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
 import { tagReferences } from './tagHighlight';
 
 const hasDom = typeof document !== 'undefined';
@@ -23,12 +23,17 @@ afterEach(() => {
 });
 
 /** The reply's words as the Viewer draws them, and the tokens painted in them. */
-async function painted(words: string, labels: readonly string[]): Promise<{ token: string; at: string }[]> {
+async function painted(words: string, labels: readonly string[], ownReply = false): Promise<{ token: string; at: string }[]> {
   const host = document.createElement('p');
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host);
-    root.render(<InlineMarkdown text={words} />);
+    // The person's own reply draws each newline as a `<br>` (MessageBody's SoftLineBreaksContext).
+    root.render(
+      <SoftLineBreaksContext.Provider value={ownReply}>
+        <InlineMarkdown text={words} />
+      </SoftLineBreaksContext.Provider>,
+    );
   });
   return tagReferences(host, labels).map((r) => ({ token: r.range.toString(), at: r.at.toString() }));
 }
@@ -50,4 +55,11 @@ test.skipIf(!hasDom)('a name that starts another is painted only where it stands
 test.skipIf(!hasDom)('an email, and words split by code, are never a tag', async () => {
   expect(await painted(`mail a@${NAME} now`, [NAME])).toEqual([]);
   expect(await painted('@Offload `bridge` sessions to boxd', [NAME])).toEqual([]);
+});
+
+test.skipIf(!hasDom)('a tag at the end of a line is painted, and the next line never joins it', async () => {
+  expect(await painted('@Pi\ncan you check the retry?', ['Pi'], true)).toEqual([{ token: '@Pi', at: '@' }]);
+  expect(await painted('@Pi  \ncan you check the retry?', ['Pi'])).toEqual([{ token: '@Pi', at: '@' }]);
+  // A name with spaces mid-line, on a later line, is still painted whole.
+  expect(await painted(`Before you start\nThanks @${NAME}, see the log`, [NAME], true)).toEqual([{ token: `@${NAME}`, at: '@' }]);
 });
