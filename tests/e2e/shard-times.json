@@ -343,6 +343,7 @@
   "review-explorer.spec.ts": 20,
   "review-file-list-stays-put.spec.ts": 21,
   "review-guide-plus-button-firefox.spec.ts": 45,
+  "review-image-scroll.spec.ts": 30,
   "review-image-swipe.spec.ts": 6,
   "review-launch-pad.spec.ts": 3,
   "review-layout.spec.ts": 16,
