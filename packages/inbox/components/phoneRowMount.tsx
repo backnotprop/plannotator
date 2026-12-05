@@ -13,7 +13,8 @@
  *   frame paints. A scroll down further than that at once to the drawn end (the scroll indicator dragged) is drawn ahead
  *   by its jump too; the list's own scroll (to its top on another project) is no jump. Such a jump that lands at the
  *   very end of the rows drawn (the indicator dragged to the bottom) keeps the view at the end while the steps go on,
- *   to the last row, as a computer's list goes there in one drag; any scroll up, touch or wheel stops that at once.
+ *   to the last row, as a computer's list goes there in one drag; any scroll up, touch or wheel stops that at once (not
+ *   the browser's own drop to the end of a list that got shorter as rows in view took their real height).
  *   Otherwise it never draws the whole list by itself: fewer rows keep opening a thread and Back fast.
  * - A step that adds rows to a run ending above the view (a fling went past it into the next group) holds a row in the
  *   view where it is, as a phone's list has no scroll anchoring.
@@ -152,6 +153,12 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
    */
   let pinned = false;
   const undrawn = () => [...runs.values()].some((run) => run.n < run.ids.length);
+  /**
+   * The view went up from where it was left and is no longer at the end: the person scrolled up (the indicator, a key).
+   * Not a drop that leaves it at the very end: rows that came into view took their real height, shorter than their
+   * estimate (inbox.css), and the browser kept the scroll position inside the shorter list.
+   */
+  const leftEnd = (root: HTMLElement) => lastTop !== null && root.scrollTop < lastTop - 1 && root.scrollTop < root.scrollHeight - root.clientHeight - 1;
 
   const lastRow = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(id)}"]`);
   /** A row in the middle of the view and its top, when a run about to grow ends above it (its new rows would push it down). */
@@ -180,6 +187,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   const step = (horizon: number, rowsTo = 0) => {
     const root = body.current;
     if (!now.on || !root) return false;
+    // A scroll up whose event has not come yet: the view is not pulled back to the end.
+    if (pinned && leftEnd(root)) pinned = false;
     const view = now.paused ? null : root.getBoundingClientRect();
     let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
@@ -302,7 +311,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
         // Down, far, to the drawn end at once: the scroll indicator dragged. Not the list sent to its top (another
         // project) or a jump that stops short of the end (a row brought into view).
         const moved = lastTop === null ? 0 : root.scrollTop - lastTop;
-        if (moved < -1) pinned = false; // Up (not a fraction of a pixel the browser rounded).
+        if (leftEnd(root)) pinned = false;
         const atEnd = root.scrollTop >= root.scrollHeight - 2 * root.clientHeight;
         if (moved > URGENT * root.clientHeight && atEnd) {
           jump = Math.max(jump, moved);
