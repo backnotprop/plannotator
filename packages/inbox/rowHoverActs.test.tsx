@@ -74,7 +74,7 @@ function mount(node: ReactNode): HTMLElement {
   return host;
 }
 
-function drawList(sections: InboxListSection[], opts: { phone?: boolean } = {}): { el: HTMLElement; calls: Calls } {
+function drawList(sections: InboxListSection[], opts: { phone?: boolean; selected?: string } = {}): { el: HTMLElement; calls: Calls } {
   const calls: Calls = { read: [], unread: [], sendNow: [], menu: [], snoozed: [] };
   const el = mount(
     <SidebarProvider>
@@ -85,7 +85,7 @@ function drawList(sections: InboxListSection[], opts: { phone?: boolean } = {}):
         filtered={false}
         narrow={false}
         phone={opts.phone}
-        selectedThreadId={null}
+        selectedThreadId={opts.selected ?? null}
         notice={null}
         onShowNew={() => {}}
         onOpen={() => {}}
@@ -198,6 +198,50 @@ describe.if(hasDom)("a list row's hover actions", () => {
     act(() => (document.activeElement as HTMLElement).blur());
     expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(false);
     expect(names(el, ids.read)).toEqual([]);
+  });
+
+  test('Archive by keyboard beside an open thread: the row leaves and focus goes to the row in its slot, not the page', () => {
+    const { store, ids } = seed(3);
+    const rows = store.listRows();
+    const { el, calls } = drawList(inboxListSections(rows), { selected: ids.asked });
+    const order = [...el.querySelectorAll<HTMLElement>('.ib-lbody .ib-rw[data-row]')].map((w) => w.dataset.row!);
+    const at = order.findIndex((id, i) => id !== ids.asked && i + 1 < order.length);
+    const target = order[at]!;
+    act(() => rowButton(el, target).focus());
+    act(() => {
+      rowButton(el, target).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    const archive = button(el, target, 'data-row-archive')!;
+    expectFocusOn(archive, 'the Archive button');
+    act(() => archive.click());
+    expect(calls.menu).toEqual([[target, 'archive']]);
+    // The row leaves the list at once (archiveLeave.ts), the thread beside it still open.
+    drawList(inboxListSections(rows.filter((row) => row.thread_id !== target)), { selected: ids.asked });
+    expect(wrapper(el, target)).toBeNull();
+    expectFocusOn(rowButton(el, order[at + 1]!), 'the row now in its slot');
+  });
+
+  test("a tap's focus draws no actions (its hover sticks on a touch screen that hovers); a key after it does", () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()));
+    const row = rowButton(el, ids.read);
+    act(() => {
+      row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 10, clientY: 10 }));
+      row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', clientX: 10, clientY: 10 }));
+    });
+    act(() => row.focus());
+    expect(names(el, ids.read)).toEqual([]);
+    act(() => {
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true, cancelable: true }));
+    });
+    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    // Focus a mouse press gives still draws them.
+    act(() => row.blur());
+    act(() => {
+      row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: 10, clientY: 10 }));
+    });
+    act(() => row.focus());
+    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
   });
 
   test("a phone's rows draw no hover actions", () => {

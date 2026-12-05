@@ -264,7 +264,9 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
         return { archive: offered.includes('archive'), snooze: offered.includes('snooze') };
       },
       archive: (row) => {
-        latestActs.current.follow(row.thread_id);
+        // The row leaves at once even beside an open thread (archiveLeave.ts), and no menu close puts focus back:
+        // focus that fell with the button goes to the row in its slot.
+        latestActs.current.follow(row.thread_id, true);
         latestActs.current.props.onAction(row, 'archive');
       },
       snooze: (row, from) => {

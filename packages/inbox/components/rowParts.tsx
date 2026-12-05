@@ -3,7 +3,7 @@
  * marks, its hover action. Moved out of InboxList.tsx unchanged so the Agents view's one-line row (agentsView/) draws
  * them the same.
  */
-import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRowMarks, type MarksChoice } from '../letterMarks';
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
@@ -464,9 +464,10 @@ export function RowWithAction({
     setHover(false);
     if (pointedRow === me.current) pointedRow = null;
   };
-  useEffect(() => () => {
-    if (pointedRow === me.current) pointedRow = null;
-  }, []);
+  // No effect per row: a row gone while pointed leaves `pointedRow` a drop that does nothing, until the next row.
+  // Focus a touch gave (Chromium focuses a tapped button, after the lift) draws nothing: with the tap's `:hover` that
+  // sticks on a touch screen that also hovers, the buttons would stay up. Reset when focus leaves the row.
+  const touched = useRef(false);
   // A menu opened while the pointer was on the row (the clock's Snooze times, a right-click) keeps them drawn until
   // it closes, as it keeps the row's hover fill (`data-menu`).
   const keep = useRef(false);
@@ -492,11 +493,23 @@ export function RowWithAction({
       // A scroll under a pointer at rest moves the row away with only the mouse's boundary events (Chrome sends no
       // pointerleave then), or none at all: the row lets its actions go on either, and on the next row's entry.
       onMouseLeave={unpoint}
-      onFocus={() => setFocus(true)}
+      onPointerDown={(event) => {
+        touched.current = event.pointerType === 'touch';
+      }}
+      onFocus={() => {
+        if (!touched.current) setFocus(true);
+      }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocus(false);
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        touched.current = false;
+        setFocus(false);
       }}
       onKeyDown={(event) => {
+        // A key on a row a touch focused: the keyboard's now.
+        if (touched.current) {
+          touched.current = false;
+          setFocus(true);
+        }
         // Tab from the row onto its first action (focus fix 1): the actions show only while the row has keyboard focus,
         // and focus leaves the row before it reaches them, so the browser's own Tab finds them gone and drops
         // focus on the page. The wrapper holds them shown (`data-action-focus`) until focus leaves them; Tab between

@@ -3656,7 +3656,12 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    the actions show, the only clock is Snooze's: the queued tick hides with the time, and the actions keep the time
    cell's right edge. A reply waiting on a busy agent still says so: its "Undelivered" badge stays, and Send now (a paper
    plane, in the wait's blue) is its action. Every other tick stays reachable beside the actions, as before. */
-.ib-rw:has(> .ib-racts) .ib-t .ib-tick[data-tick="queued"] { visibility: hidden; }
+/* Only while they SHOW (focus or a pointer can draw them unshown: a click's focus, a menu's close), and transparent
+   rather than hidden, so the row's name still says "Queued for …". */
+.ib-rw:is(:has(:focus-visible), [data-action-focus], [data-menu]):has(> .ib-racts) .ib-t .ib-tick[data-tick="queued"] { opacity: 0; pointer-events: none; }
+@media (hover: hover) {
+  .ib-rw:hover:has(> .ib-racts) .ib-t .ib-tick[data-tick="queued"] { opacity: 0; pointer-events: none; }
+}
 .pn-inbox .ib-rw:has(> :is(.ib-row, .ib-nrow)):has(.ib-t .ib-tick[data-tick="queued"]) > .ib-racts { right: 12px; }
 /* Its menu open (the clock's Snooze times): the actions stay over the time, as the row keeps its hover fill. They are
    drawn then only if the pointer was on the row (rowParts.tsx `keep`), never for a touch's long press. */
