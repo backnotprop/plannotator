@@ -19,10 +19,12 @@
  * - the pane open again when the person comes back to a thread;
  * - a prototype window making the pane flip between beside and over on each resize, or losing its Escape to the pane;
  * - a key from the page itself acting on a covered thread; an Escape from the page closing a pane in another slot;
- * - focus dropped to the page when the pane closes by itself; a part of the thread drawn while covered left in reach.
+ * - focus dropped to the page when the pane closes by itself; a part of the thread drawn while covered left in reach;
+ * - focus put on the hidden header button (so dropped to the page) when a phone's bar had given it away to the ⋯ sheet.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -727,6 +729,25 @@ test.skipIf(!hasDom)('a phone\'s bar short of room gives the button to the ⋯ s
   await press(item);
   expect(pane()!.classList.contains('ib-phone')).toBe(true);
   expect(selectedTab()).toBe('waiting');
+});
+
+test.skipIf(!hasDom)('the sheet closing on a phone whose bar gave the button away puts focus on the header\'s ⋯, not on the hidden button or the page', async () => {
+  // The pane's own rules, so the given-away button is not drawn here as on the page.
+  const style = document.createElement('style');
+  style.textContent = readFileSync(new URL('./threadPane.css', import.meta.url), 'utf8');
+  document.head.appendChild(style);
+  try {
+    await render(THREAD, { phone: true });
+    q('section.ib-pane .ib-phead')!.setAttribute('data-fit', 'tight count pane');
+    await press(q('section.ib-pane [data-thread-more]'));
+    await press(q('[data-thread-pane-menu-item]'));
+    expectFocusOn(q('[data-thread-pane-tab="waiting"]'), 'Waiting on you, opened from the ⋯ sheet');
+    await press(q('[data-thread-pane-back]'));
+    expect(pane()).toBeNull();
+    expectFocusOn(q('section.ib-pane [data-thread-more]'), "the header's ⋯ after ‹ Thread");
+  } finally {
+    style.remove();
+  }
 });
 
 test.skipIf(!hasDom)('a part of the thread drawn while the pane covers it is out of reach too, and back in reach once it closes', async () => {

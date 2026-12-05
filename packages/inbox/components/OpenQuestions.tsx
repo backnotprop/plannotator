@@ -149,6 +149,12 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   const [skipAllIds, setSkipAllIds] = useState<ReadonlySet<string>>(new Set());
   /** After entering or leaving select mode, where focus goes: the first row, or "Skip…". */
   const focusAfter = useRef<'row' | 'skip' | null>(null);
+  /**
+   * Back at rest from select mode, until the list next opens: no "Work and decisions". At rest it sits where the bar's
+   * Apply was, so a second press there (a double click on "Skip N") would open the pane; without it the last row is
+   * as it was before the pane came, "Skip…" in that place.
+   */
+  const [fromSelect, setFromSelect] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const [places, setPlaces] = useState<ReadonlyMap<string, OpenQuestionPlace>>(new Map());
   const trigger = useRef<HTMLButtonElement>(null);
@@ -291,12 +297,14 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
     setTickedIds(new Set());
     setSkipAllIds(new Set());
     focusAfter.current = 'skip';
+    setFromSelect(true);
     setSelecting(false);
   };
   /** The list closes and starts at rest next time: no select mode, no ticks, no focus to move. */
   const resetSelect = () => {
     setSaid('');
     setSelecting(false);
+    setFromSelect(false);
     setTickedIds(new Set());
     setSkipAllIds(new Set());
     focusAfter.current = null;
@@ -375,24 +383,6 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         ? popup?.querySelector<HTMLElement>('[data-open-question]:not([data-disabled])')
         : popup?.querySelector<HTMLElement>('[data-open-questions-skip-mode]');
     target?.focus();
-    if (where !== 'skip' || !target || !popup) return;
-    // Back at rest, the menu can move focus a frame or two later to the item now where Apply was (the last row's
-    // third, Work and decisions, by its index or under a resting pointer): "Skip…" keeps it for those frames, until
-    // the person presses a key or presses the pointer.
-    let frames = 0;
-    let frame = requestAnimationFrame(function hold() {
-      if (!target.isConnected || !popup.contains(document.activeElement)) return;
-      if (document.activeElement !== target) target.focus();
-      if (++frames < 6) frame = requestAnimationFrame(hold);
-    });
-    const stop = () => cancelAnimationFrame(frame);
-    popup.addEventListener('keydown', stop, { capture: true, once: true });
-    popup.addEventListener('pointerdown', stop, { capture: true, once: true });
-    return () => {
-      stop();
-      popup.removeEventListener('keydown', stop, { capture: true });
-      popup.removeEventListener('pointerdown', stop, { capture: true });
-    };
   }, [selecting, open]);
 
   return (
@@ -732,8 +722,9 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                         </Menu.Item>
                       </Tip>
                     )}
-                    {/* The thread pane's way in (its Waiting on you tab): quiet, at the row's end. */}
-                    {onPane && (
+                    {/* The thread pane's way in (its Waiting on you tab): quiet, at the row's end; not back from
+                        select mode (`fromSelect`). */}
+                    {onPane && !fromSelect && (
                       <Menu.Item
                         className="ib-oq-skipmode ib-oq-pane"
                         data-open-questions-pane=""

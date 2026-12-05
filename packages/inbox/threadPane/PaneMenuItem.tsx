@@ -1,9 +1,10 @@
 /**
  * The thread pane's way in from the header's ⋯ sheet, only while a phone's bar gave its header button away for room
  * (headFit.ts, step `pane`): the button is still there, hidden, and the item presses it, so the pane opens exactly as
- * from the bar (on the tab last used, focus on that tab). Read when the sheet opens, from the bar it was opened from.
+ * from the bar (on the tab last used, focus on that tab). Read once as the sheet opens, from the bar it was opened
+ * from: a fit that changes while the sheet is open neither adds nor drops the item under the person's finger.
  */
-import type { RefObject } from 'react';
+import { useLayoutEffect, useState, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { ListCheckGlyph } from './ListCheckGlyph';
 
@@ -14,10 +15,22 @@ export function givenAwayPaneButton(head: Element | null | undefined): HTMLButto
 }
 
 export function PaneMenuItem({ trigger }: { trigger: RefObject<HTMLElement | null> }) {
-  const button = givenAwayPaneButton(trigger.current?.closest('.ib-phead'));
-  if (!button) return null;
+  // The sheet's items mount as it opens: read the bar then, before paint, never while it is open.
+  const [shown, setShown] = useState<{ label: string | undefined } | null>(null);
+  useLayoutEffect(() => {
+    const button = givenAwayPaneButton(trigger.current?.closest('.ib-phead'));
+    setShown(button ? { label: button.getAttribute('aria-label') ?? undefined } : null);
+  }, [trigger]);
+  if (!shown) return null;
   return (
-    <Menu.Item className="ib-pmi" label="Work and decisions" aria-label={button.getAttribute('aria-label') ?? undefined} onClick={() => button.click()} data-thread-pane-menu-item="">
+    <Menu.Item
+      className="ib-pmi"
+      label="Work and decisions"
+      aria-label={shown.label}
+      // The bar's button as it is now: pressed the same whether or not the bar still gives it away.
+      onClick={() => trigger.current?.closest('.ib-phead')?.querySelector<HTMLButtonElement>('[data-thread-pane-button]')?.click()}
+      data-thread-pane-menu-item=""
+    >
       <ListCheckGlyph size={15} />
       Work and decisions
     </Menu.Item>

@@ -164,7 +164,8 @@ for (const size of [12, 14, 15]) {
           // or, short of room, the bar gave it to the ⋯ sheet before it gave up "Inbox" (headFit.ts `pane`).
           const given = ((await head.getAttribute('data-fit')) ?? '').split(' ').includes('pane');
           if (given) await expect(head.locator('[data-thread-pane-button]')).toBeHidden();
-          else expect(m.buttons.map((b) => b.name)).toContain('Work and decisions, 1 waiting on you');        } finally {
+          else expect(m.buttons.map((b) => b.name)).toContain('Work and decisions, 1 waiting on you');
+        } finally {
           await context.close();
         }
       });

@@ -1129,6 +1129,41 @@ test.skipIf(!hasDom)('"Skip…" enters select mode; ticks save nothing; "Skip 2"
   expect(button()!.textContent?.trim()).toBe('1 question, 1 action item');
 });
 
+test.skipIf(!hasDom)('back at rest after "Skip N", the place Apply had holds "Skip…", not Work and decisions: a second press there never opens the pane; the list opened again has it', async () => {
+  await renderLive();
+  await openList();
+  const lastItem = () => [...(list()?.querySelectorAll<HTMLElement>('.ib-oq-last [role="menuitem"]') ?? [])].at(-1) ?? null;
+  const paneItem = () => list()?.querySelector<HTMLElement>('[data-open-questions-pane]') ?? null;
+  expect(lastItem() === paneItem() && paneItem() !== null).toBe(true);
+  await press(skipMode()!);
+  await until(selecting, 'select mode');
+  await press(rowOf(M6)!);
+  await until(() => applyButton()!.textContent === 'Skip 1', 'the tick');
+  // Apply is the bar's last item, at the row's end.
+  expect([...list()!.querySelectorAll<HTMLElement>('.ib-oq-selbar [role="menuitem"]')].at(-1) === applyButton()).toBe(true);
+  await press(applyButton()!);
+  await until(() => !selecting() && !!skipMode(), 'back at rest');
+  await settle();
+  // The row's end is "Skip…" again, focused and the menu's one highlighted item; no way into the pane on this row.
+  expect(paneItem()).toBeNull();
+  expect(lastItem() === skipMode()).toBe(true);
+  expectFocusOn(skipMode(), '"Skip…" after Skip 1');
+  const highlighted = [...list()!.querySelectorAll('[data-highlighted]')];
+  expect(highlighted.length === 1 && highlighted[0] === skipMode()).toBe(true);
+  // The second press of a double click lands on what is there now: select mode again, never the pane.
+  await press(lastItem()!);
+  await until(selecting, 'select mode again');
+  expect(document.querySelector('[data-thread-pane]')).toBeNull();
+  await keyOn('Escape');
+  await until(() => !selecting() && !!skipMode(), 'back at rest after Escape');
+  expect(paneItem()).toBeNull();
+  await keyOn('Escape');
+  await until(() => !list(), 'the list closed');
+  // Opened again at rest: Work and decisions is back at the row's end.
+  await openList();
+  expect(lastItem() === paneItem() && paneItem() !== null).toBe(true);
+});
+
 test.skipIf(!hasDom)('Cancel and Escape drop the ticks; Escape leaves select mode before it closes the list', async () => {
   const escapes: boolean[] = [];
   const onKey = (e: KeyboardEvent) => {

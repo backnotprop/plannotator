@@ -34,6 +34,12 @@ export const THREAD_BESIDE_PANE_MIN = 380;
 /** A reply in progress in the thread: its box open, or a field of the thread holding focus. */
 const replyInProgress = (thread: HTMLElement) => !!thread.querySelector('.ib-rbox') || (thread.contains(document.activeElement) && isEditableTarget(document.activeElement));
 
+/**
+ * Whether the element is drawn, so it can take focus: a phone's bar short of room keeps the header button but hides it
+ * (headFit.ts `pane`), and focus put on it would drop to the page.
+ */
+const drawn = (el: HTMLElement) => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0);
+
 /** Whether the pane covers the thread whose section this is: drawn over it, or as a phone's sheet. */
 export const paneOverThread = (section: HTMLElement | null): boolean =>
   !!section && (!!section.querySelector(':scope > [data-thread-pane-covers]') || !!section.parentElement?.querySelector(':scope > [data-thread-pane-covers]'));
@@ -129,7 +135,7 @@ export function useThreadSidePane(input: {
    * Focus moves into the pane only on the person's own way in (`ask`, once each); a pane drawn again (beside ↔ over
    * the thread) keeps focus where it was, inside the pane if it was there (`carried`). A close with focus inside, by
    * the person or by itself (the slot narrowed, something covered the thread), puts focus on the header button, else
-   * the subject, unless something else took it meanwhile.
+   * (a phone's bar gave it away) the header's ⋯, else the subject, unless something else took it meanwhile.
    */
   const focus = useRef<PaneFocus>({ ask: 0, taken: 0, carried: false }).current;
   const [, setAsk] = useState(0);
@@ -144,7 +150,8 @@ export function useThreadSidePane(input: {
     focus.carried = false;
     if (!returning) return;
     const thread = host.current;
-    (thread?.querySelector<HTMLElement>('[data-thread-pane-button]') ?? thread?.querySelector<HTMLElement>('.ib-subject'))?.focus({ preventScroll: true });
+    const ways = ['[data-thread-pane-button]', '.ib-phead [data-thread-more]', '.ib-subject'].map((s) => thread?.querySelector<HTMLElement>(s) ?? null);
+    ways.find((el) => el !== null && drawn(el))?.focus({ preventScroll: true });
   }, [openOn, host, focus]);
 
   const { closeFile, threadId } = input;
