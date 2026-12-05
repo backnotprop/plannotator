@@ -1,10 +1,11 @@
 /**
- * An agent's link to another thread, drawn as that thread behind the temporary `?threadref=` look switch
- * (threadRefs/ThreadRef.tsx), in a real MessageBody over the window's own list data.
+ * An agent's link to another thread, drawn as that thread (threadRefs/ThreadRef.tsx): a chip in a sentence, a card on a
+ * line of its own, in a real MessageBody over the window's own list data.
  *
  * What regresses if this fails: a thread link shows as a raw URL or the agent's stale words instead of the thread's
  * current name and state; a rename does not reach the chip; a link that is not a thread's changes; a link alone on its
- * line is not a card; a thread that is not there breaks the message (or another Inbox's link turns into a dead chip).
+ * line is not a card; a card grows when the thread arrives late; a thread that is not there breaks the message (or
+ * another Inbox's link turns into a dead chip).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -78,10 +79,12 @@ function listOf(rows: InboxListRow[]): ListModel {
 const waitingRow = (name: string) => row(WAITING, { thread_name: name, section: 'waiting', questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: 'Which window?' }, waiting_on_person: true });
 const doneRow = row(DONE, { thread_name: 'Fern nightly checks', project: { id: 'prj_01K7QQQQQQQQQQQQQQQQQQQQQQ', name: 'fern-api' }, latest_preview: 'All 212 routes answered.\nSecond line.' });
 
-async function render(body: string, look: string | null, client: QueryClient) {
-  happy().setURL(look ? `http://localhost:4000/?threadref=${look}` : 'http://localhost:4000/');
+/** `answers: false`: a read of a thread never answers (the thread stays looked up). */
+async function render(body: string, client: QueryClient, answers = true) {
+  happy().setURL('http://localhost:4000/');
   globalThis.fetch = ((input: RequestInfo | URL) => {
     asked.push(String(input instanceof Request ? input.url : input));
+    if (!answers) return new Promise<Response>(() => {});
     return Promise.resolve(new Response(JSON.stringify({ error: 'thread_not_found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }));
   }) as typeof fetch;
   const message = { id: MSG, thread_id: MSG, project_id: 'prj_01K7PPPPPPPPPPPPPPPPPPPPPP', author: { kind: 'agent', host: 'claude-code', session: 'ses_2', name: null }, body, attachments: [], questions: [], created_at: '2026-12-05T10:00:00.000Z' } as unknown as InboxMessageWire;
@@ -109,7 +112,7 @@ const origin = () => 'http://localhost:4000';
 test.skipIf(!hasDom)('a thread link in a sentence is a chip with the thread’s current name and state, and a rename reaches it', async () => {
   const client = createInboxQueryClient();
   putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
-  const body = await render(`What I need is in [the old name](${origin()}/#thread=${WAITING}), pick a window there.`, 'card', client);
+  const body = await render(`What I need is in [the old name](${origin()}/#thread=${WAITING}), pick a window there.`, client);
   const chip = body.querySelector<HTMLAnchorElement>(`a[data-tref-chip="${WAITING}"]`);
   expect(chip).not.toBeNull();
   expect(chip!.querySelector('.ib-tref-n')?.textContent).toBe('Rate limiter rollout');
@@ -117,6 +120,7 @@ test.skipIf(!hasDom)('a thread link in a sentence is a chip with the thread’s 
   expect(chip!.getAttribute('href')).toBe(`#thread=${WAITING}&mention`);
   expect(chip!.getAttribute('data-tref-state')).toBe('wait');
   expect(chip!.textContent).toContain('1 question waiting on you');
+  expect(body.querySelector('[data-tref-card]')).toBeNull();
   // Nothing was read: the list had it.
   expect(asked).toEqual([]);
 
@@ -127,43 +131,43 @@ test.skipIf(!hasDom)('a thread link in a sentence is a chip with the thread’s 
 test.skipIf(!hasDom)('a thread link alone on its line is a card: name, project, state and the latest message’s first line', async () => {
   const client = createInboxQueryClient();
   putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
-  const body = await render(`The numbers are settled here:\n\n#thread=${DONE}\n\nThanks.`, 'card', client);
+  const body = await render(`The numbers are settled here:\n\n${origin()}/#thread=${DONE}\n\nThanks.`, client);
   const card = body.querySelector<HTMLAnchorElement>(`a[data-tref-card="${DONE}"]`);
   expect(card).not.toBeNull();
+  expect(body.querySelector('[data-tref-chip]')).toBeNull();
   expect(card!.getAttribute('href')).toBe(`#thread=${DONE}`);
   expect(card!.querySelector('.ib-tref-cname')?.textContent).toBe('Fern nightly checks');
   expect(card!.querySelector('.ib-tref-cstate')?.textContent).toBe('Done');
   expect(card!.querySelector('.ib-tref-cwhere')?.textContent).toBe('fern-api');
   expect(card!.querySelector('[data-tref-preview]')?.textContent).toBe('All 212 routes answered.');
-  // The chip look draws the same link as a chip.
-  act(() => root?.unmount());
-  host?.remove();
-  const chipped = await render(`The numbers are settled here:\n\n#thread=${DONE}\n\nThanks.`, 'chip', client);
-  expect(chipped.querySelector(`a[data-tref-card="${DONE}"]`)).toBeNull();
-  expect(chipped.querySelector(`a[data-tref-chip="${DONE}"] .ib-tref-n`)?.textContent).toBe('Fern nightly checks');
 });
 
-test.skipIf(!hasDom)('links that are not thread links, code, and every link under the today look stay as they are', async () => {
+test.skipIf(!hasDom)('a card keeps its second line while its thread is looked up, so nothing moves when it arrives', async () => {
+  const client = createInboxQueryClient();
+  putList(client, listOf([doneRow]));
+  const body = await render(`The plan:\n\n#thread=${WAITING}`, client, false);
+  const card = body.querySelector<HTMLAnchorElement>(`a[data-tref-card="${WAITING}"]`);
+  expect(card?.getAttribute('data-tref-state')).toBe('looking');
+  expect(card!.querySelectorAll('.ib-tref-cl2').length).toBe(1);
+});
+
+test.skipIf(!hasDom)('links that are not thread links and code stay as they are', async () => {
   const client = createInboxQueryClient();
   putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
-  const text = `Read [the docs](https://example.com/docs) and \`#thread=${WAITING}\` in code.`;
-  const body = await render(text, 'card', client);
+  const text = `Read [the docs](https://example.com/docs) and \`#thread=${WAITING}\` in code.\n\n\`\`\`\n${origin()}/#thread=${DONE}\n\`\`\``;
+  const body = await render(text, client);
   const docs = body.querySelector<HTMLAnchorElement>('a[href="https://example.com/docs"]');
   expect(docs?.textContent).toBe('the docs');
   expect(body.querySelector('code')?.textContent).toBe(`#thread=${WAITING}`);
+  // A fenced block stays code, the address in it as written.
+  expect(body.textContent).toContain(`${origin()}/#thread=${DONE}`);
   expect(body.querySelector('[data-tref-chip], [data-tref-card]')).toBeNull();
-
-  act(() => root?.unmount());
-  host?.remove();
-  const today = await render(`What I need is in ${origin()}/#thread=${WAITING}.`, null, client);
-  expect(today.querySelector('[data-tref-chip], [data-tref-card]')).toBeNull();
-  expect(today.textContent).toContain(`${origin()}/#thread=${WAITING}`);
 });
 
 test.skipIf(!hasDom)('a thread that is not there: one read, then a quiet chip on this Inbox, and another Inbox’s link as written', async () => {
   const client = createInboxQueryClient();
   putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
-  const body = await render(`Gone: [the berth plan](#thread=${GONE}), twice: #thread=${GONE}. Elsewhere: [the Laptop thread](https://laptop.example.test/#thread=${ELSEWHERE}).`, 'card', client);
+  const body = await render(`Gone: [the berth plan](#thread=${GONE}), twice: #thread=${GONE}. Elsewhere: [the Laptop thread](https://laptop.example.test/#thread=${ELSEWHERE}).`, client);
   const chips = body.querySelectorAll<HTMLAnchorElement>(`a[data-tref-chip="${GONE}"]`);
   expect(chips.length).toBe(2);
   expect([...chips].map((chip) => chip.getAttribute('data-tref-state'))).toEqual(['missing', 'missing']);
@@ -180,7 +184,7 @@ test.skipIf(!hasDom)('a thread that is not there: one read, then a quiet chip on
   // card for it says so.
   act(() => root?.unmount());
   host?.remove();
-  const later = await render(`The plan was here:\n\n#thread=${GONE}`, 'card', client);
+  const later = await render(`The plan was here:\n\n#thread=${GONE}`, client);
   const card = later.querySelector<HTMLAnchorElement>(`a[data-tref-card="${GONE}"]`);
   expect(card?.getAttribute('data-tref-state')).toBe('missing');
   expect(card?.querySelector('.ib-tref-cname')?.textContent).toBe('Thread not found');

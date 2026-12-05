@@ -1,6 +1,6 @@
 /**
- * A link to a thread in an agent's message, drawn as the thread it names (marked by threadRefs/text.ts, behind the
- * temporary `?threadref=` look switch, threadRefs/look.ts).
+ * A link to a thread in an agent's message, drawn as the thread it names (marked by threadRefs/text.ts): a chip in a
+ * sentence, a card when the link stands on a line of its own.
  *
  * - Chip, in the words: the person's own mention chip (its href ends `&mention`, so inbox.css paints it exactly as a
  *   sent mention: the thread mark and the tint), holding the thread's name as the list shows it now, then its state
@@ -51,6 +51,47 @@ function StateIcon({ state }: { state: ThreadRefState }) {
   }
 }
 
+/**
+ * The chip's thread mark, its name, then its state's pill. The mark and the name's first word are one unbreakable run,
+ * and so are the name's last word and the pill, so neither the mark nor the pill ever sits on a line alone; the pill
+ * is plain inline text (its words are its `::after`, threadRefs.css), never a box the line may break after, so the
+ * sentence's comma after the chip stays on its line.
+ */
+function ChipName({ name, state }: { name: string; state: ThreadRefState | null }) {
+  const firstEnd = /^\s*\S+/.exec(name)?.[0].length ?? name.length;
+  const lastAt = Math.max(name.search(/\S+\s*$/), 0);
+  const mark = <span className="ib-tref-mark" aria-hidden="true" />;
+  const pill = state && (
+    <span className="ib-tref-st" data-k={state.kind} data-short={state.short ?? ''} aria-hidden="true">
+      {state.kind === 'new' ? null : <StateIcon state={state} />}
+    </span>
+  );
+  if (lastAt < firstEnd) {
+    return (
+      <bdi className="ib-tref-n">
+        <span className="ib-tref-glue">
+          {mark}
+          {name}
+          {pill}
+        </span>
+      </bdi>
+    );
+  }
+  return (
+    <bdi className="ib-tref-n">
+      <span className="ib-tref-glue">
+        {mark}
+        {name.slice(0, firstEnd)}
+      </span>
+      {name.slice(firstEnd, lastAt)}
+      <span className="ib-tref-glue">
+        {name.slice(lastAt)}
+        {pill}
+      </span>
+    </bdi>
+  );
+}
+
 function ChipTip({ name, state, project, machine }: { name: string; state: ThreadRefState | null; project: string | null; machine: string | null }) {
   const where = [project, machine].filter(Boolean).join(' · ');
   return (
@@ -76,7 +117,7 @@ export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
     const words = target.said ?? (found.status === 'missing' ? NOT_FOUND : 'Thread');
     const chip = (
       <a href={href} className="ib-tref" data-tref-chip={target.id} data-tref-state={found.status}>
-        {words}
+        <ChipName name={words} state={null} />
       </a>
     );
     return found.status === 'missing' ? <Tip content="This thread is not in this Inbox">{chip}</Tip> : chip;
@@ -85,13 +126,7 @@ export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
   return (
     <Tip content={<ChipTip name={found.name} state={state} project={found.project} machine={found.machine} />}>
       <a href={href} className="ib-tref" data-tref-chip={target.id} data-tref-state={state?.kind ?? 'found'} data-unread={found.row?.unread ? '' : undefined}>
-        <bdi className="ib-tref-n">{found.name}</bdi>
-        {state && state.kind !== 'calm' && (
-          <span className="ib-tref-st" data-k={state.kind} aria-hidden="true">
-            <StateIcon state={state} />
-            {state.short}
-          </span>
-        )}
+        <ChipName name={found.name} state={state && state.kind !== 'calm' ? state : null} />
         {state && <span className="ib-sr">{`, ${state.words}`}</span>}
       </a>
     </Tip>
@@ -131,7 +166,8 @@ export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
             </span>
           )}
         </span>
-        {(where || preview) && <span className="ib-tref-cl2">{second}</span>}
+        {/* Always there (a blank line while the thread is looked up), so the card keeps its height when it arrives. */}
+        <span className="ib-tref-cl2">{where || preview ? second : ' '}</span>
       </span>
       <span className="ib-tref-cgo" aria-hidden="true">
         <Icon name="chevR" size={14} />

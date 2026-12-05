@@ -1,7 +1,9 @@
 /**
- * Which words of an agent's message become a thread's chip or card (threadRefs/text.ts), behind the `?threadref=` look
- * switch. What regresses if this fails: a thread link an agent writes stays a raw URL (or a link to a heading that is
- * not there), a link that is not a thread's turns into a chip, or code an agent quoted is rewritten.
+ * Which words of an agent's message become a thread's chip or card (threadRefs/text.ts): a chip in a sentence, a card
+ * on a line of its own. What regresses if this fails: a thread link an agent writes stays a raw URL (or a link to a
+ * heading that is not there), the thread `url` send_message returns (which `plannotator inbox --help` tells agents to
+ * paste) is not drawn as the thread, a link that is not a thread's turns into a chip, or code an agent quoted is
+ * rewritten.
  */
 import { expect, test } from 'bun:test';
 import { markThreadRefs, threadRefOfHref, threadTargetOf } from './text';
@@ -11,7 +13,7 @@ const A = 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA';
 const B = 'msg_01K7BBBBBBBBBBBBBBBBBBBBBB';
 
 /** The marked links of a text, read back. */
-const refs = (text: string, look: 'chip' | 'card' = 'card') => [...markThreadRefs(text, look, ORIGIN).matchAll(/\]\((#thread=[^)]+)\)/g)].map((m) => threadRefOfHref(m[1]!));
+const refs = (text: string) => [...markThreadRefs(text, ORIGIN).matchAll(/\]\((#thread=[^)]+)\)/g)].map((m) => threadRefOfHref(m[1]!));
 
 test('every form an agent writes a thread link in becomes a chip in a sentence', () => {
   const forms = [
@@ -27,15 +29,31 @@ test('every form an agent writes a thread link in becomes a chip in a sentence',
     expect(ref).toMatchObject({ id: A, kind: 'chip', from: null });
   }
   // The sentence's own marks stay outside the link.
-  expect(markThreadRefs(forms[0]!, 'chip', ORIGIN)).toEndWith('&threadref=chip), so read it first.');
+  expect(markThreadRefs(forms[0]!, ORIGIN)).toEndWith('&threadref=chip), so read it first.');
   // The agent's words are kept, to show while the thread is looked up or when it is not found.
   expect(refs(forms[2]!)[0]?.said).toBe('the berth plan');
 });
 
-test('a link alone on its line is a card under the card look, a chip under the chip look', () => {
-  const text = `The tide numbers are settled there:\n${ORIGIN}/#thread=${A}\n\n[Fern routes](#thread=${B})`;
-  expect(refs(text, 'card').map((r) => r?.kind)).toEqual(['card', 'card']);
-  expect(refs(text, 'chip').map((r) => r?.kind)).toEqual(['chip', 'chip']);
+test('a link on a line of its own is a card: the whole line, or the whole of a list item or a quote line', () => {
+  const text = [
+    'The tide numbers are settled there:',
+    `${ORIGIN}/#thread=${A}`,
+    '',
+    `[Fern routes](#thread=${B})`,
+    `- ${ORIGIN}/#thread=${A}`,
+    `2. <${ORIGIN}/#thread=${B}>`,
+    `> ${ORIGIN}/#thread=${A}`,
+    `- Fern routes: ${ORIGIN}/#thread=${B}`,
+    `| harbor | ${ORIGIN}/#thread=${A} |`,
+  ].join('\n');
+  expect(refs(text).map((r) => r?.kind)).toEqual(['card', 'card', 'card', 'card', 'card', 'chip', 'chip']);
+});
+
+test('the thread url send_message returns, pasted as it is, is the thread: a card alone, a chip in a sentence', () => {
+  // inbox-mcp.ts `threadUrl`: the Inbox's base address, then `#thread=<id>`.
+  const url = `${ORIGIN}/#thread=${A}`;
+  expect(refs(`Done. The result is in that thread:\n\n${url}\n`)).toEqual([{ id: A, msg: null, kind: 'card', said: null, from: null }]);
+  expect(refs(`Done; the result is in ${url}.`)).toEqual([{ id: A, msg: null, kind: 'chip', said: null, from: null }]);
 });
 
 test('a message link keeps the message it points at', () => {
@@ -60,12 +78,7 @@ test('links that are not thread links, code and pictures are left exactly as wri
     `word#thread=${A}`,
     ['```', `${ORIGIN}/#thread=${A}`, '```'].join('\n'),
   ];
-  for (const text of untouched) expect(markThreadRefs(text, 'card', ORIGIN)).toBe(text);
-});
-
-test('the today look, or no switch, changes nothing', () => {
-  const text = `What I need is in ${ORIGIN}/#thread=${A}.`;
-  expect(markThreadRefs(text, 'today', ORIGIN)).toBe(text);
+  for (const text of untouched) expect(markThreadRefs(text, ORIGIN)).toBe(text);
 });
 
 test('an Inbox address names a thread only at its root with a thread and nothing else', () => {

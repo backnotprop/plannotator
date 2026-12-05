@@ -11,13 +11,12 @@
  *
  * Each one becomes `[thread](#thread=<id>[&msg=<id>]&threadref=<chip|card>[&said=<words>][&from=<url>])`: `said` is the
  * agent's own link text (shown while the thread is looked up, or when it is not found). A link alone on its line is a
- * card when the look is `card`; otherwise a chip.
+ * card; one inside a sentence is a chip.
  */
 import { isInboxId } from '@plannotator/core/inbox-types';
 import { isInboxThreadMentionId } from '@plannotator/core/inbox-thread-mention';
 import { isLocalLinkTarget } from '@plannotator/ui/components/LocalLinkContext';
 import { inboxLinkHash } from '../links';
-import type { ThreadRefLook } from './look';
 
 export type ThreadRefKind = 'chip' | 'card';
 
@@ -69,7 +68,7 @@ const MARK = /^#thread=[^&]+(?:&msg=[^&]+)?&threadref=(?:chip|card)(?:&|$)/;
 /** Whether an href is a marked link (`markThreadRefs`). */
 export const isThreadRefHref = (href: string): boolean => MARK.test(href);
 
-/** The links a message's resolver is asked about while the look switch is on: local paths, as always, and marked links. */
+/** The links an agent message's resolver is asked about: local paths, as always, and marked links. */
 export const threadRefLinkMatch = (href: string): boolean => isThreadRefHref(href) || isLocalLinkTarget(href);
 
 /** A marked link's target, or null for any other href. */
@@ -119,10 +118,14 @@ function markSegment(segment: string, origin: string, kindFor: (token: string) =
   });
 }
 
+/** A quote's marks and a list item's marker at a line's start. */
+const LINE_LEAD = /^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+)?/;
+
 /** A line with its code spans left out: the words between them, each marked. */
-function markLine(line: string, origin: string, look: Exclude<ThreadRefLook, 'today'>): string {
-  const alone = line.trim();
-  const kindFor = (token: string): ThreadRefKind => (look === 'card' && token === alone ? 'card' : 'chip');
+function markLine(line: string, origin: string): string {
+  // A line of its own: the whole line, or the whole of a quote's or a list item's line.
+  const alone = line.replace(LINE_LEAD, '').trim();
+  const kindFor = (token: string): ThreadRefKind => (token === alone ? 'card' : 'chip');
   let out = '';
   let from = 0;
   const spans = /(`+)(?!`).*?[^`]\1(?!`)/g;
@@ -135,9 +138,9 @@ function markLine(line: string, origin: string, look: Exclude<ThreadRefLook, 'to
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-/** An agent's words with every link to a thread marked (see the file's comment). `look` 'today' changes nothing. */
-export function markThreadRefs(text: string, look: ThreadRefLook, origin: string): string {
-  if (look === 'today' || !/#thread=/.test(text)) return text;
+/** An agent's words with every link to a thread marked (see the file's comment). */
+export function markThreadRefs(text: string, origin: string): string {
+  if (!/#thread=/.test(text)) return text;
   const lines = text.split('\n');
   let fence: string | null = null;
   for (let i = 0; i < lines.length; i += 1) {
@@ -151,7 +154,7 @@ export function markThreadRefs(text: string, look: ThreadRefLook, origin: string
       fence = opens[1]!;
       continue;
     }
-    if (line.includes('#thread=')) lines[i] = markLine(line, origin, look);
+    if (line.includes('#thread=')) lines[i] = markLine(line, origin);
   }
   return lines.join('\n');
 }

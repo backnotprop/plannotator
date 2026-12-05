@@ -1,13 +1,25 @@
-/* A link to a thread in an agent's message, drawn as the thread (packages/inbox/threadRefs/ThreadRef.tsx; temporary
-   look switch `?threadref=chip|card`). The chip's paint is the sent mention's (inbox.css, its href ends `&mention`);
+/* A link to a thread in an agent's message, drawn as the thread (packages/inbox/threadRefs/ThreadRef.tsx): a chip in a
+   sentence, a card on a line of its own. The chip's paint is the sent mention's (inbox.css, its href ends `&mention`);
    these rules add its state mark and its quiet forms. The card is the starred pills' raised face, one compact row. */
 
 /* ── The chip ── */
 .pn-inbox .ib-body a.ib-tref { white-space: normal; }
-.pn-inbox .ib-body a.ib-tref .ib-tref-st { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; padding: 0 5px 0 4px; height: 16px; vertical-align: 1px; border-radius: 999px; font-size: var(--ib-fs-11-5, 11.5px); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted-foreground); background: color-mix(in oklch, var(--card) 70%, transparent); }
+/* The mark and the name's first word, the name's last word and the state's pill: runs the line never breaks inside
+   (ThreadRef.tsx `ChipName`). The mark is drawn there, in place of the mention's `::before`, so it never ends a line. */
+.pn-inbox .ib-body a.ib-tref .ib-tref-glue { white-space: nowrap; }
+.pn-inbox .ib-body a.ib-tref.ib-tref[href]::before { content: none; }
+/* Inline text too (a no-break space after the mark's room), not a box: a line that breaks before the chip takes the
+   chip's start with it. */
+.pn-inbox .ib-body a.ib-tref .ib-tref-mark { display: inline; padding-left: 13px; background: currentColor; -webkit-mask: var(--ib-thread-mark) left center / 13px 13px no-repeat; mask: var(--ib-thread-mark) left center / 13px 13px no-repeat; }
+.pn-inbox .ib-body a.ib-tref .ib-tref-mark::before { content: "\00a0"; }
+/* The pill is inline text, not a box, so the line never breaks after it: its words are its `::after`. */
+.pn-inbox .ib-body a.ib-tref .ib-tref-st { display: inline; margin-left: 5px; padding: 1px 5px 1px 4px; vertical-align: 1px; border-radius: 999px; font-size: var(--ib-fs-11-5, 11.5px); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: color-mix(in oklch, var(--card) 70%, transparent); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st::after { content: attr(data-short); }
 .pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="wait"], .pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="stop"], .pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="hold"] { color: var(--ib-wait-fg); background: var(--ib-wait-bg); }
-.pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="new"] { padding: 0 2px; background: transparent; }
-.pn-inbox .ib-body a.ib-tref .ib-tref-st svg { flex: none; }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="new"] { padding: 0 2px; background: transparent; color: var(--primary); }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="new"]::after { content: "\2022"; font-size: 15px; }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st :is(svg, .ib-tref-ring) { display: inline-block; margin-right: 3px; vertical-align: -1.5px; }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st .ib-tref-ring { width: 8px; height: 8px; }
 /* Archived, looked up, not found: the same chip in grey, as the composer greys an archived mention. */
 .pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]) { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
 .pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]):hover { background: color-mix(in oklch, var(--foreground) 11%, transparent); }
@@ -24,6 +36,9 @@
 .pn-inbox .ib-body a.ib-tref-card:hover { background: linear-gradient(to bottom, var(--ib-pill-hover-top), var(--ib-pill-hover-bot)); box-shadow: var(--ib-pill-shadow-hover); }
 .pn-inbox .ib-body a.ib-tref-card:active { background: var(--ib-pill-down); box-shadow: var(--ib-pill-shadow-down); transition-duration: 60ms; }
 .pn-inbox .ib-body a.ib-tref-card:focus-visible { outline-offset: 2px; }
+/* A list item's words sit in a shrink-to-fit flex item, which the card (sized by its container) would squeeze to
+   nothing: the item takes the row's width when it holds a card. */
+.pn-inbox .ib-body span:has(> a.ib-tref-card) { flex: 1 1 auto; min-width: 0; }
 .ib-tref-cmark { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
 .ib-tref-cmark::before { content: ""; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--ib-thread-mark) center / contain no-repeat; mask: var(--ib-thread-mark) center / contain no-repeat; }
 .ib-tref-cmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
