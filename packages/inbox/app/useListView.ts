@@ -6,6 +6,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
+import { useListLook } from '../listLook';
 import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/core/inbox-types';
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
@@ -103,9 +104,10 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // The Agents section's filter (`#agent=<id>`): one agent's threads, named by its row's name.
   const filterAgent = useAgentListFilter(route.page === 'inbox' ? (route.agent ?? null) : null, machines, windowRows);
   const { tagsOfRow, filterTagsOfRow, filterTag, shownTagId, threadTagsHost, sidebarTags, listColours } = useThreadTagsHost({ ...tags, routeTag: route.page === 'inbox' ? (route.tag ?? null) : null, machines, windowRows, openRow: threadRow, latestSections, tagColours: latest?.tag_colours ?? null, projects });
+  const [look] = useListLook();
   const projectNames = useMemo(
-    () => machineProjectNames({ projects, sidebar: shownProjects(projects, sidebarKeeps), sections: shown ?? [], pins: pinRows }, machines, !filterMachine),
-    [projects, sidebarKeeps, shown, pinRows, machines, filterMachine],
+    () => machineProjectNames({ projects, sidebar: shownProjects(projects, sidebarKeeps), sections: shown ?? [], pins: pinRows }, machines, !filterMachine, look.hideMachineNames),
+    [projects, sidebarKeeps, shown, pinRows, machines, filterMachine, look.hideMachineNames],
   );
   /** The sidebar's Machines counts: rows waiting on the person per machine, as Projects counts them. */
   const sidebarMachineCounts = useMemo(() => machineCounts(latestSections, machines), [latestSections, machines]);
@@ -139,7 +141,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   useRecentViewLeaves(viewPlace);
   const recentView = useRecentView(viewPlace);
   const recent = useRecentActivity(recentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
-  // "Show last sent", Recent activity's sibling (listSentView.ts), the same way: the threads the person sent something
+  // Last sent, Recent activity's sibling (listSentView.ts), the same way: the threads the person sent something
   // in, one list, newest send first, within the filter's picks. The two never show together.
   useSentViewLeaves(viewPlace);
   const sentView = useSentView(viewPlace);
@@ -234,19 +236,21 @@ function layerShows(layer: Element): boolean {
   return getComputedStyle(layer).visibility !== 'hidden';
 }
 
+/** A modal, or a layer (a dialog, a menu, a listbox…) showing anywhere: the funnel's hover list waits (useViewPeek.ts). */
+export const aLayerShows = (): boolean => modalOpen() || [...document.querySelectorAll(LAYERS)].some(layerShows);
+
 /**
  * Something else may own this Escape: a field, a layer showing anywhere (some listen on the window after App, so they
  * never get to mark the key used first), or a popup open from where focus is (a tooltip).
  */
 export function escapeOwnedElsewhere(from: Element | null): boolean {
-  if (modalOpen()) return true;
   if (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[aria-expanded="true"], [data-popup-open]'))) return true;
-  return [...document.querySelectorAll(LAYERS)].some(layerShows);
+  return aLayerShows();
 }
 
 /**
  * Escape's last rung on the Inbox list (App's ladder, after an open thread closes; no shortcut of its own): Recent
- * activity's view goes, or Show last sent's. Not while something else may own the key or used it already, and not on a
+ * activity's view goes, or Last sent's. Not while something else may own the key or used it already, and not on a
  * held key's repeats (the press that closed a thread runs on no further). Focus that the swap back to the groups would
  * drop goes to the same thread's row where they draw it, else to the filter button.
  */

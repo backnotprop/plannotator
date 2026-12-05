@@ -193,7 +193,7 @@
 .ib-prpop-x { margin-left: 4px; }
 /* A phone: a bottom sheet over a scrim, 44 px targets. */
 .ib-prpop-scrim { position: fixed; inset: 0; z-index: 59; background: color-mix(in oklch, oklch(0 0 0) 28%, transparent); }
-.ib-prpop[data-phone] { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; padding: 14px 16px calc(16px + var(--pn-safe-bottom, 0px)); border-radius: 12px 12px 0 0; animation: ib-prpop-up 200ms var(--ib-prs-ease); }
+.ib-prpop[data-phone] { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; padding: 14px 16px calc(16px + var(--pn-safe-bottom, 0px)); border-radius: 12px 12px 0 0; animation: ib-prpop-up 120ms var(--ib-prs-ease); }
 @keyframes ib-prpop-up { from { transform: translateY(16px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ib-prpop[data-phone] { animation: none; } }
 .ib-prpop[data-phone] .ib-prpop-btn,
@@ -206,6 +206,12 @@
 .ib-prst-crumb { display: flex; align-items: center; gap: 4px; padding: 16px 0 0; margin-left: -4px; font-size: var(--ib-fs-14, 14px); }
 .ib-prst-repo { color: var(--muted-foreground); }
 .ib-prst-head { padding: 8px 0 14px; border-bottom: 1px solid var(--ib-line); }
+/* The PR page's row for the whole stack (StackActions.tsx), right after the header: the header's rule moves under the
+   row and its lines, so one rule sits between them and the list, never two. */
+.ib-prst-head:has(+ .ib-prst-acts) { padding-bottom: 0; border-bottom: 0; }
+.ib-prst-acts { padding-bottom: 14px; border-bottom: 1px solid var(--ib-line); }
+.ib-prst-acts .ib-lp-row { margin-top: 14px; }
+.ib-prst-acts .ib-lp-line:last-child { border-bottom: 0; padding-bottom: 0; }
 .ib-prst-head code,
 .ib-prst-basen code { font-family: var(--font-mono); font-size: 0.95em; }
 .ib-prst-list { list-style: none; margin: 8px 0 0; padding: 0; max-width: 1100px; }
@@ -494,8 +500,10 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-prst-range-end { display: inline-flex; gap: 8px; margin-left: auto; }
 .ib-prs-btn[data-primary] { background: var(--primary); color: var(--primary-foreground); }
 .ib-prs-btn[data-primary]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
-.ib-prst-row[data-picked],
-.ib-prst-row[data-picked]:hover { background: var(--ib-cur-bg); }
+/* Picked layers take the list's selected-row fill (picks.css), never the sidebar's current-page card: under Soft that
+   card is the page's own surface, so a picked layer read as unpicked in dark. */
+.ib-prst-row[data-picked] { background: var(--ib-sel); }
+.ib-prst-row[data-picked]:hover { background: var(--ib-sel-hover); }
 .ib-prst-list[data-picking] .ib-prst-row[data-lands]:not([data-picked]) { background: none; }
 .ib-prst-list[data-picking] .ib-prst-row[aria-disabled] { cursor: default; }
 .ib-prst-list[data-picking] .ib-prst-row[aria-disabled]:hover { background: none; }

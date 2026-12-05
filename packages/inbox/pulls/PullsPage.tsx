@@ -77,7 +77,7 @@ import { canStartPullThread, isPullThread } from './startThread';
 import { PULL_THREAD_TAKEN, PullThreadStart } from './PullThreadStart';
 import { untiedPullThread } from './threadStarts';
 import { usePhoneHeadFit } from '../headFit';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import { filterReviewRows, readRiskFilter, riskLevelWord, saveRiskFilter, stackRisk, stackRiskFailure, type RiskFailures, type RiskFilterValue, type RiskJudgments } from './risk';
 import { askRiskPlaces, placesWord, riskPlaceCount } from '../contextNotes/model';
 import { RiskFilter } from './RiskFilter';
@@ -87,7 +87,7 @@ import { usePullRisk } from './usePullRisk';
 import { RISK_ASKED, RiskWaitingDialog } from './RiskWaitingDialog';
 import { useClearUnfoundStack, useFocusBackToRow } from './paneClose';
 import { useUnsentPaneWords } from './paneWords';
-import { landsNextLayer, layerBaseWords, stackLink, startLayer } from './topology';
+import { landsNextLayer, layerBaseWords, linkOnlyNamed, stackLink, startLayer } from './topology';
 import type { PullsState } from './usePulls';
 import type { SystemProjectRow } from '@plannotator/core/inbox-system';
 import { SystemButton } from '../system/SystemButton';
@@ -575,9 +575,9 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
   const many = open.length > 1;
   // A phone's bar gives way as a thread's header does (headFit.ts; the launchpad's bar too).
   const bar = useRef<HTMLDivElement>(null);
-  usePhoneHeadFit(bar, phone, [!!props.stacked, stack.id, useInboxTextSize()].join('|'));
+  usePhoneHeadFit(bar, phone, [!!props.stacked, stack.id, useInboxTypeKey()].join('|'));
   // A thread that only named the PR isn't a review of it: the page's rows say so, the stack stays Open, not reviewed.
-  const mentioned = !!link && !ended && props.state.reviews?.rows.find((row) => row.stacks.some((s) => s.id === stack.id))?.reviewed === false;
+  const mentioned = linkOnlyNamed(stack, link, props.state.reviews);
   // One review thread at a time: the picker opens only while there is none, or its agent has ended.
   const canStart = open.length > 0 && (!link || ended || mentioned);
   const primary = canStart ? (

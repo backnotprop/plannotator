@@ -13,7 +13,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,6 +25,12 @@ import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
 
 const hasDom = typeof document !== 'undefined';
+
+// Every test draws the whole window against a real Inbox in another process and waits on its answers many times: 2 to
+// 3.5 s each on a CI runner, more for the two tidies of Mark read. Bun's 5 s default timed one out there (dom-4, job
+// 145601245768), and a timed-out test's body is not stopped: its act() calls ran on into the next tests, which never
+// drew their list ("timed out waiting for the list") and timed out in turn. Each `until` still gives up after about 5 s.
+setDefaultTimeout(20_000);
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { threadLink, rowMenuActions } = await import('./rowMenu');
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
@@ -274,7 +280,7 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
 test.skipIf(!hasDom)('a right-click opens the menu on that row, without opening the thread; Copy link writes its address', async () => {
   await renderApp();
   await openMenu(ids.waiting);
-  expect(items()).toEqual(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   expect(menu()!.querySelector('[role="separator"]')).not.toBeNull();
   // The row keeps a muted background while its menu is open; nothing opened, nothing selected.
   expect(rowWrap(ids.waiting)!.hasAttribute('data-menu')).toBe(true);
@@ -342,7 +348,7 @@ test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; i
   await until(() => !!rowButton(ids.waiting), 'the row in Quiet');
   await openMenu(ids.waiting);
   // No Move back (the owner, 2026-12-01): Mark unread is the way back to the top.
-  expect(items()).toEqual(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Archive']);
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Archive']);
   const before = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as { thread: { messages: { questions?: { state: string }[] }[] } };
   await choose('mark-unread');
   expect(posted.some((p) => p.path === `/api/inbox/threads/${ids.waiting}/mark-unread`)).toBe(true);

@@ -96,7 +96,7 @@ export const SITE_GUARDS = [
 export const KNOWN_TOP = [
   'apps', 'packages', 'scripts', 'tests', 'build', 'docs', 'adr', 'spec', 'bin', 'patches', 'vendor', '.github', '.agents',
   '.claude-plugin', '.factory-plugin', '.product', '.adr-dir', '.gitignore', '.gitattributes', '.gitleaks.toml', '.semgrep.yml', '.semgrepignore',
-  'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md', 'SECURITY.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'bun.lock', 'bunfig.toml',
+  'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md', 'README.zh-CN.md', 'README.vi.md', 'SECURITY.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'bun.lock', 'bunfig.toml',
   'openpackage.yml', 'package.json',
 ];
 
@@ -264,7 +264,8 @@ export const GATES: Record<string, Gate[]> = {
     { key: 'claude_code_mod', title: 'Claude Code mod (Windows)', paths: ['apps/hook/hooks/mod/**'] },
     {
       key: 'pi_runtime', title: 'Pi extension AI runtime (Windows)',
-      paths: ['apps/pi-extension/server/**', 'apps/pi-extension/vendor.sh', 'packages/ai/**', 'packages/server/agent-jobs*', 'packages/server/review-workspace*', 'packages/server/inbox-launch*', 'scripts/smoke-pi-extension-ai-runtime.ts'],
+      paths: ['apps/pi-extension/server/**', 'apps/pi-extension/vendor.sh', 'packages/ai/**', 'packages/server/agent-jobs*', 'packages/server/review-workspace*', 'packages/server/inbox-launch*', 'scripts/smoke-pi-extension-ai-runtime.ts',
+        'packages/server/browser*', 'packages/server/windows-system-programs*', 'tests/helpers/windows-browser-stub.ts', 'tests/helpers/windows-console-probe.ts'],
     },
     { key: 'install_cmd', title: 'install.cmd (Windows integration)', paths: ['scripts/install.cmd'] },
     { key: 'install_ps1', title: 'install.ps1 (Windows integration)', paths: ['scripts/install.ps1', 'scripts/check-data-dir-windows.ps1'] },
@@ -312,7 +313,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'inbox-login-session.yml': { build: 'paths', 'login-session-macos': 'paths' },
   'relay.yml': { relay: 'paths' },
   'mobile-ios.yml': { ios: 'paths', 'ios-nightly': 'no-pr' },
-  'mobile-contract.yml': { contract: 'paths', ledger: 'paths' },
+  'mobile-contract.yml': { contract: 'paths' },
   'e2e-slice.yml': { plan: 'slice', slice: 'slice' },
   'inbox-e2e.yml': { head: 'label', build: 'label', plan: 'label', 'inbox-window-e2e': 'label', blame: 'label', 'full-ci': 'label' },
   'dast.yml': { 'passive-baseline': 'no-pr' },

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import type { FileKind } from '@plannotator/core/file-kind';
 import type { DiffFile } from './types';
 import { FileKindIcon } from './FileKindIcon';
-import { useGuideHost } from './host';
+import { useGuideHost, type GuideFileScrollTarget } from './host';
 import { renderInlineMarkdown } from './renderInlineMarkdown';
 import { useGuideFileWindow } from './GuideViewportManager';
 
@@ -94,7 +94,7 @@ interface GuideFileCardProps {
   /** The file's kind: a generated file starts folded, a test shows the flask while unmounted. */
   kind?: FileKind;
   focused: boolean;
-  revealTarget: { filePath: string; token: number } | null;
+  revealTarget: GuideFileScrollTarget | null;
   onActivate: (filePath: string) => void;
   /**
    * Size the box to the diff's content (GuideView `fitFileHeights`: the Inbox), with no limit and no scroller of its
@@ -132,7 +132,7 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   const [mountKey, setMountKey] = useState(0);
   // The reveal a later Collapse all overrides. The renderer opens a folded file for the reveal it mounts with, so a
   // renderer mounted again (below, or back in the outer window) gets no stale reveal; a new reveal still passes.
-  const [overriddenReveal, setOverriddenReveal] = useState<{ filePath: string; token: number } | null>(null);
+  const [overriddenReveal, setOverriddenReveal] = useState<GuideFileScrollTarget | null>(null);
   if (collapseAll && collapseAll.token !== collapseToken) {
     setCollapseToken(collapseAll.token);
     setOverriddenReveal(revealTarget);

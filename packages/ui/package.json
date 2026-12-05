@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/ui",
-  "version": "0.71.1",
+  "version": "0.71.2",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -97,7 +97,7 @@
     "@lezer/highlight": "^1.2.5",
     "@pierre/diffs": "1.7.2",
     "@plannotator/atomic-editor": "^0.9.0",
-    "@plannotator/core": "0.25.40",
+    "@plannotator/core": "0.25.41",
     "@plannotator/diagrams": "0.1.0",
     "@plannotator/markdown-editor": "^0.5.0",
     "@plannotator/web-highlighter": "^0.8.2",
@@ -106,7 +106,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "diff": "^8.0.4",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "katex": "^0.19.0",
     "lucide-react": "^1.59.0",
     "marked": "^17.0.6",

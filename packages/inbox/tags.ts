@@ -11,6 +11,7 @@
  * "Claude Code (plannotator)" in another one, and a number after those when
  * two would still read the same.
  */
+import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
@@ -353,7 +354,7 @@ export function threadParticipants(thread: InboxThread): InboxParticipant[] {
   const out: InboxParticipant[] = [];
   const removed = inboxRemovedNow(thread.messages);
   const add = (host: string | null, session: string | null | undefined, name?: string | null) => {
-    if (!session || removed.has(session) || out.some((p) => p.session === session)) return;
+    if (!session || isInboxPermissionSession(session) || removed.has(session) || out.some((p) => p.session === session)) return;
     out.push({ host, session, ...(name ? { name } : {}) });
   };
   for (const message of thread.messages) {
@@ -395,19 +396,20 @@ export function tagsOnlyToWords(recipients: readonly { host: string | null; name
  * target's file still sends the whole reply to that agent, and an agent
  * tagged twice (a comment and the words) gets one reply and one wake. The
  * last reply's own owner is never tagged (it is handed the reply anyway).
+ * `options` null: a chat whose tags go to no one (a coordinator's, the pane's `tagSeam`): no reply carries any.
  */
 export function sendTagsByTarget(
   targets: readonly { id: string; owner: string | null }[],
   wordTags: readonly string[],
   commentTags: ReadonlyMap<string, readonly string[]>,
-  options: readonly TagOption[],
+  options: readonly TagOption[] | null,
   /** The reply box line's mode, for the agents tagged in the words (a comment's tag is an Ask). */
   wordMode: TagMode = 'ask',
 ): Map<string, TagToSend[]> {
   const out = new Map<string, TagToSend[]>();
   for (const t of targets) out.set(t.id, []);
   const last = targets.at(-1);
-  if (!last) return out;
+  if (!last || !options) return out;
   const ids = [...wordTags, ...targets.flatMap((t) => commentTags.get(t.id) ?? [])];
   const modes = new Map(wordMode === 'ask' ? [] : wordTags.map((id) => [id, wordMode] as const));
   out.set(last.id, tagsToSend(ids, options, last.owner, modes));

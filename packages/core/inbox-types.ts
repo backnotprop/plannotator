@@ -45,6 +45,7 @@ export * from "./inbox-delivery";
 export * from "./inbox-codex";
 export * from "./inbox-qwen";
 export * from "./inbox-muse";
+export * from "./inbox-vibe";
 export * from "./inbox-t3";
 export * from "./inbox-antigravity";
 // The Board's cards (approval "inbox-board"), the same way.
@@ -357,11 +358,13 @@ export function isInboxNote(message: {
   tidy?: InboxTidyMark | null;
   scheduled_run?: { run?: number } | null;
   ship_note?: { ship: string } | null;
+  coordinator_note?: { kind: string } | null;
 }): boolean {
   return (
     message.author.kind === "person" &&
     ((message.set_aside?.length ?? 0) > 0 ||
       !!message.ship_note ||
+      message.coordinator_note?.kind === "tell" ||
       !!message.moved_note ||
       (!!message.scheduled_run && message.scheduled_run.run === undefined) ||
       (message.reopened?.length ?? 0) > 0 ||
@@ -496,6 +499,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   antigravity: "Antigravity",
   cline: "Cline",
   muse: "Muse Code",
+  "mistral-vibe": "Vibe",
   openclaw: "OpenClaw",
   hermes: "Hermes Agent",
   orca: "Orca",
@@ -705,6 +709,13 @@ export interface InboxMessage {
    * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
    */
   ship_note?: { ship: string; kind: "watch" | "stop" };
+  /**
+   * Written by a coordinator (experimental switch `coordinator`, this computer only), not by the person: the first
+   * message of a thread it started (`start`), or its words into a thread it coordinates (`tell`, an Inbox note). Stored
+   * as the person's message so it reaches the agent as any reply does; the window names `name` as its author, never
+   * "You", and the agent's wake says it is the coordinator's, naming its agent from `host` (inbox.ts).
+   */
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "tell" };
   /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,
@@ -1398,14 +1409,16 @@ export interface InboxAddressee {
 /**
  * Launch (start an agent from compose): the agents the Inbox can start a
  * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Codex
- * (`codex app-server`, owned by the Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox). Each can also start
- * in Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
+ * (`codex app-server`, owned by the Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe
+ * (`vibe-acp`, owned by the Inbox). Each but Mistral Vibe can also start in Rex or in T3 Code instead of in the
+ * background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
   | "claude-code"
   | "pi"
   | "codex"
-  | "opencode";
+  | "opencode"
+  | "mistral-vibe";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
 export interface InboxCodexLimit {
@@ -1491,6 +1504,16 @@ export interface InboxLaunchRecord {
    */
   adopted_session?: string;
   error?: InboxLaunchError | null;
+  /**
+   * The person pressed Stop: when. Kept so that after an Inbox restart the line still reads "You stopped" and nothing
+   * but the person's own reply starts it again. Cleared once the session starts again. Absent on an older record: read
+   * as not stopped by the person.
+   */
+  stopped_by_person_at?: string;
+  /** A coordinator stopped it (and the person had not): when. Kept and cleared as `stopped_by_person_at` is. */
+  stopped_by_coordinator_at?: string;
+  /** With either Stop: the reply that waited when it was stopped, held for the person's next reply. */
+  held_reply?: string;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */
   deleted_at?: string;
   /** Started from a linked machine's window (remote launch): which one. Where the click came from, never a credential. Absent: this computer. */
@@ -2343,7 +2366,7 @@ export interface InboxListRow extends InboxThreadSummary {
   acted_at?: string;
   /**
    * The person's latest send in the thread (core inbox-last-sent.ts: their reply or New message, never the Inbox's
-   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's "Show last sent"
+   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's Last sent
    * view sorts by it and shows it. Like `acted_at`, only on the list model the window and the phone read, never on
    * anything an agent reads; absent when the person never sent anything there (or from an older Inbox).
    */
@@ -2931,6 +2954,24 @@ export function isInboxTextSize(value: unknown): value is InboxTextSize {
 }
 
 /**
+ * The Inbox window's font (config.json `inboxFont`, through GET and POST
+ * /api/inbox/settings `font`): `''` is the theme's font (the window as it has
+ * always been drawn), `serif`, `sans-serif` or `monospace` a generic stack, any
+ * other value the family name of a font installed on the computer showing the
+ * window. Only a name, never a URL or a stack: nothing is fetched for it.
+ */
+export const INBOX_FONT_MAX_LENGTH = 200;
+
+/** A font as the Inbox keeps it (control characters dropped, trimmed, capped), or null when it is not a string. */
+export function normalizeInboxFont(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.replace(INBOX_FONT_CONTROL_CHARS, "").trim().slice(0, INBOX_FONT_MAX_LENGTH).trim();
+}
+
+/** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators (U+2028, U+2029). */
+const INBOX_FONT_CONTROL_CHARS = new RegExp(`[\\x00-\\x1f\\x7f-\\x9f${String.fromCharCode(0x2028, 0x2029)}]`, "g");
+
+/**
  * The person's reaction tray (approval "inbox-reaction-tray"): an emoji and
  * the name they gave it (optional). An ack's `reaction`, and each of the
  * saved emoji (config.json `inboxReactions`, through GET and POST
@@ -3133,6 +3174,10 @@ export const INBOX_ROWS_OPTIONS = [
   // list, threads and pickers. A face picked for one agent stays. Agent icons is one three-way choice: each agent's
   // own (neither), from the project name (this), or hidden (`hideAgents`, which wins).
   "agentProjectIcons",
+  // "Computer names on projects" off (the owner, 2026-12-01: a setting, on by default), off by default, so a look saved
+  // before it keeps every linked computer's name on its projects: a project on another computer reads bare unless
+  // another project reads the same name (`projectMachineLabels`). No rival.
+  "hideMachineNames",
 ] as const;
 export type InboxRowsOption = (typeof INBOX_ROWS_OPTIONS)[number];
 
@@ -3304,6 +3349,8 @@ export interface InboxConnectReport {
   skipped?: "env" | "sandbox";
   /** Connected by this run. */
   added: InboxAgentId[];
+  /** Whose entry Plannotator added earlier this run rewrote to its current command (the binary moved, another install). */
+  updated?: InboxAgentId[];
   /** Already reached the Inbox before this run (found, or connected earlier). */
   already: InboxAgentId[];
   /** Could not be connected; nothing was changed. Tried again at the next run. */
@@ -3890,18 +3937,18 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * is listed only while Routines are on, so the default entry and the Board's are unchanged by it (re-measured the same
  * way before the `ship` change, 16,141 bytes either way); with the Board, the Checklist and Routines on it took
  * 20,601 → 20,439 bytes and the description 2,200 → 2,039 characters.
+ * Thread steps for every agent (the owner, 2026-12-04: the checklist is on for everybody; the person's switch only
+ * hides it in the window): the `steps` action and send_message's `steps` field are in every entry now. Re-measured on
+ * the entry as the tool builds it from a real Inbox's tool list (Pi's request shape, the tool list made in process and
+ * checked byte-equal to the bundled default list before the change), with main as of 2026-12-04: 16,490 bytes without
+ * steps, 17,391 with them (+901, the approved text on the field, its line on when to start one, and a short action
+ * line); Board on 18,465 → 19,366. The description stays under Claude Code's 2,048 characters: 2,037, 2,039 with the
+ * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
+ * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
  */
-const INBOX_TOOL_COST_NOW = { bytes: 15890, tokens: 4275 };
+const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 17819, tokens: 4864 } as const;
-/**
- * What thread steps add to the entry when the person turns them on (the
- * `steps` action and send_message's `steps` field; approval
- * "inbox-thread-steps"), for the switch's words. Measured on Pi's request
- * shape from a real Inbox, steps on minus steps off (checked within 5% by
- * inbox-steps-agent.test.ts): 901 bytes (the approved text on the field, with its line on when to start one, and a short action line); tokens scaled from the entry's bytes per token and stated high. Off, they add nothing.
- */
-export const INBOX_TOOL_COST_STEPS = { bytes: 901, tokens: 248 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19366, tokens: 5287 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,

@@ -21,7 +21,8 @@ import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { presenceClass, stepsAsOf, stepsButtonList, stepsButtonMark, stepsCount, stepsName, stepsWaitingNameTail, type StepsAnsweredSince } from './model';
 import { StepGlyph, StepsPie } from './StepsMarks';
-import { StepsLists } from './StepsList';
+import { StepsLists, type StepsFolds } from './StepsList';
+import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 
 export interface StepsButtonProps {
   /** The lists with steps, newest first (model.ts `shownStepLists`). Empty: no button. */
@@ -39,10 +40,14 @@ export interface StepsButtonProps {
    * a list they answered no longer waits, by the row's rule, so the button and the row agree.
    */
   answeredSince?: StepsAnsweredSince;
+  /** Opens the thread pane on Working on (threadPane/), when the thread offers it: an icon in the head, beside the Board's. */
+  onPane?: (() => void) | null;
 }
 
-export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince }: StepsButtonProps) {
+export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
+  // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
+  const [folds, setFolds] = useState<StepsFolds>({});
   const trigger = useRef<HTMLButtonElement>(null);
   /** A jump to the question takes focus there, not back to the button. */
   const jumped = useRef(false);
@@ -106,6 +111,8 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
               <StepsLists
                 lists={lists}
                 onWaiting={waitingFor}
+                folds={folds}
+                onFold={(listId, next) => setFolds((was) => ({ ...was, [listId]: next }))}
                 headExtra={
                   <>
                     {boardCard && (
@@ -126,6 +133,24 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
                         </button>
                       </Tip>
                     )}
+                    {onPane && (
+                      <Tip content="Work and decisions">
+                        <button
+                          type="button"
+                          className="ib-st-card"
+                          aria-label="Work and decisions"
+                          data-steps-pane=""
+                          onClick={() => {
+                            // Focus goes into the pane, not back to this button.
+                            jumped.current = true;
+                            setOpen(false);
+                            onPane();
+                          }}
+                        >
+                          <ListCheckGlyph size={phone ? 18 : 15} />
+                        </button>
+                      </Tip>
+                    )}
                     {phone && (
                       <Popover.Close className="ib-st-x" aria-label="Close" data-steps-close="">
                         <Icon name="x" size={16} />
@@ -143,11 +168,11 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
 }
 
 /**
- * What the button shows (the real one, and the intro's picture of it): the current step's mark (the amber pause, the
- * spinner, else the pie), the count, "· as of 2:40 PM" once the list's session ended, "+1" for another session's list
- * (the owner said yes to both, approval addendum), and the chevron.
+ * What the button shows: the current step's mark (the amber pause, the spinner, else the pie), the count, "· as of
+ * 2:40 PM" once the list's session ended, "+1" for another session's list (the owner said yes to both, approval
+ * addendum), and the chevron.
  */
-export function StepsButtonFace({ list, more = 0, now, answeredSince }: { list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>; more?: number; now?: Date; answeredSince?: StepsAnsweredSince }) {
+function StepsButtonFace({ list, more = 0, now, answeredSince }: { list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>; more?: number; now?: Date; answeredSince?: StepsAnsweredSince }) {
   const { done, total, text } = stepsCount(list);
   const mark = stepsButtonMark(list, answeredSince);
   const asOf = stepsAsOf(list, now);

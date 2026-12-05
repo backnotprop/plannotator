@@ -90,7 +90,7 @@ export interface SliceInput {
   diffLines?: Record<string, string[]>;
   /** Source of each spec and helper under tests/e2e and tests/helpers, for a changed helper. */
   sources?: Record<string, string>;
-  /** Specs another workflow already runs on this PR, left out with this reason. */
+  /** Specs handled by another workflow when applicable, left out unless named on the e2e: line. */
   elsewhere?: { specs: string[]; why: string };
   /** Leave out WebKit-only specs (a machine with Chromium only). */
   skipWebkit?: boolean;
@@ -272,11 +272,13 @@ export function selectSlice(input: SliceInput): Slice {
   const kept: typeof ordered = [];
   const quarantine = new Map(rules.quarantine.map((q) => [q.spec, q]));
   const elsewhere = new Set(input.elsewhere?.specs ?? []);
+  const namedSet = new Set(named.map((c) => c.spec));
   for (const c of ordered) {
     // The slice quarantine never drops a spec the PR edits: the PR may be the fix.
     const q = editedSet.has(c.spec) ? undefined : quarantine.get(basename(c.spec));
     if (q) dropped.push({ spec: c.spec, why: `quarantined for the slice (#${q.issue}): ${q.why}` });
-    else if (elsewhere.has(c.spec)) dropped.push({ spec: c.spec, why: input.elsewhere!.why });
+    // Browser smoke is path-gated and can skip the PR. Keep an author's explicit request in the slice.
+    else if (elsewhere.has(c.spec) && !namedSet.has(c.spec)) dropped.push({ spec: c.spec, why: input.elsewhere!.why });
     else if (input.skipWebkit && /-webkit\.spec\.ts$/.test(c.spec)) dropped.push({ spec: c.spec, why: 'needs WebKit, and this run has Chromium only' });
     else kept.push(c);
   }
