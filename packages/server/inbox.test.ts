@@ -841,6 +841,27 @@ describe("the window's routes: settings, restart, favicon", () => {
     }
   });
 
+  test("turning notifications off saves when the origin is already in state.json and config.json has no record yet", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      // The record loads as the settings first, then the origin: a save that adds `enabled` must still be confirmed.
+      const origin = "http://localhost:51234";
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "state.json"), JSON.stringify({ inboxNotifications: { allowedOrigin: origin } }));
+      const server = await start(dataDir);
+      const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, notifications: { enabled: false } });
+      expect(saved.status).toBe(200);
+      expect((await saved.json()).notifications).toEqual({ enabled: false, dismissed: false, allowed_origin: origin });
+      expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxNotifications).toEqual({ enabled: false });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
   test("the theme saves into config.json `theme`, the value plan review reads, keeping the palettes", async () => {
     const root = tempRoot();
     const dataDir = join(root, "data");
