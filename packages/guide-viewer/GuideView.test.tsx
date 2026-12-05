@@ -13,6 +13,7 @@ function FakeDiffRenderer(props: Record<string, unknown>) {
   return <div data-testid="file-code-view" data-file={files[0]?.path} />;
 }
 import { GuideView, resolveGuideSectionFiles } from './GuideView';
+import { endPagePlaceHold, holdPagePlace } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -937,6 +938,22 @@ describe('GuideView bare (the Inbox PR page)', () => {
         expect(inView.top()).toBe(5_000);
       } finally {
         inView.restore();
+      }
+    }, 15_000);
+
+    // Guards Whole file in the review app's guide: every box changes at once and the hold alone puts the page back
+    // (pagePlace.ts); a box adding its growth too sent the reader to the end of the page. After it, boxes keep the place.
+    test.skipIf(!hasDom)('while Whole file holds the reader\'s line a box above the viewport moves nothing, and after it moves the page again', async () => {
+      const above = await placed(-900, 500);
+      try {
+        const release = holdPagePlace(above.page, () => release());
+        above.grow(620);
+        expect(above.top()).toBe(5_000);
+        endPagePlaceHold(above.page);
+        above.grow(700);
+        expect(above.top()).toBe(5_080);
+      } finally {
+        above.restore();
       }
     }, 15_000);
 
