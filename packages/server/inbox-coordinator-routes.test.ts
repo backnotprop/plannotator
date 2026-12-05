@@ -365,6 +365,18 @@ describe("a coordinator whose own session is not running (coordinator-wake.ts)",
     expect(await call(path, { body: {} })).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
   });
 
+  test("every press's answer carries it as the read does, so the warning never goes until it is no longer true", async () => {
+    const { call, coordinators, state } = setup();
+    const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;
+    state.notRunning = DOWN;
+    const instructions = await call(`/api/inbox/coordinators/${id}/instructions`, { body: { instructions: "Keep it short." } });
+    expect(instructions!.json.coordinator.not_running).toEqual(DOWN);
+    const settings = await call(`/api/inbox/coordinators/${id}/settings`, { body: { settings: { looks_after: "all" } } });
+    expect(settings!.json.coordinator.not_running).toEqual(DOWN);
+    const cleared = await call(`/api/inbox/coordinators/${id}/clear`, { body: { lines: ["Ledger is waiting on review."] } });
+    expect(cleared!.json.coordinator.not_running).toEqual(DOWN);
+  });
+
   test("off, and through a device door: Restart is the plain 404 and starts nothing", async () => {
     const { call, coordinators, state } = setup();
     const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;

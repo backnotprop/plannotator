@@ -18,6 +18,7 @@ import type { CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-
 import { COORDINATOR_DIGEST_NOTICE, COORDINATOR_REMINDER_NOTICE, COORDINATOR_WATCH_NOTICE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { COORDINATOR_WAKE_CAP } from "@plannotator/shared/inbox/coordinator-wake";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
@@ -44,7 +45,7 @@ interface Shape {
   mergedMany?: string[];
   pull?: { state: "open" | "merged"; checks?: "passing" | "failing" | null };
   /** `byCoordinator`: the launch record keeps the coordinator's own stop (`stopped_by_coordinator_at`). */
-  run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string };
+  run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string; noRetry?: boolean };
   takenOver?: boolean;
 }
 
@@ -59,7 +60,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
   const coordinators = createInboxCoordinators(dir);
   const runOf = (id: string): InboxRun | null => {
     const r = id === "msg_chat" ? state.chatRun : state.shapes.get(id)?.run;
-    return r ? ({ state: r.state, launch_id: `lch_${id}`, agent: "codex", project: "ledger", folder: "/x", since: iso(r.since ?? T0), again: false, stopped_by_person: !!r.byPerson, cause: r.cause ?? null, untrusted: false, attach_command: null } as InboxRun) : null;
+    return r ? ({ state: r.state, launch_id: `lch_${id}`, agent: "codex", project: "ledger", folder: "/x", since: iso(r.since ?? T0), again: false, stopped_by_person: !!r.byPerson, cause: r.cause ?? null, untrusted: false, attach_command: null, ...(r.noRetry ? { no_retry: true } : {}) } as InboxRun) : null;
   };
   const threadIn = (entry: CoordinatorThreadIn["entry"]): CoordinatorThreadIn => {
     const id = entry.thread_id;
@@ -851,7 +852,7 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.coordinators.get(w.id)!.watched?.woke).toBeUndefined();
   });
 
-  test("the pace's limit spent (4 an hour): it says so, then wakes once the gap allows", () => {
+  test("the pace's limit spent (4 an hour): nothing is said (the wake goes by itself), then it wakes once the gap allows", () => {
     const w = setup();
     ended(w);
     asks(w, "msg_q1");
@@ -861,7 +862,9 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     asks(w, "msg_q2", w.state.now + MIN);
     later(w, 5 * MIN);
     expect(w.watch.check()).toBe(0);
-    expect(w.watch.notRunning(w.id)).toMatchObject({ why: "limit", threads: 1 });
+    // Not the person's to do: no warning (the wake goes by itself below).
+    expect(w.watch.notRunning(w.id)).toBeNull();
+    expect(w.state.notRunningMoved).toBe(0);
     later(w, 5 * MIN);
     expect(w.watch.check()).toBe(0);
     later(w, COORDINATOR_WATCH_GAP_MS - 10 * MIN);
@@ -877,7 +880,8 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     later(w, 2 * COORDINATOR_WATCH_GAP_MS);
     w.state.noteFails = true;
     expect(w.watch.check()).toBe(0);
-    expect(w.watch.notRunning(w.id)?.why).toBe("failed");
+    // Its run line is no failure (it stopped by itself), so the run line offers nothing: Restart is the window's.
+    expect(w.watch.notRunning(w.id)?.why).toBe("not_woken");
     const v = setup();
     ended(v);
     const waiting = v.watch.wait(v.id, { thread: "msg_quill", on: ["finished"] }, 30 * MIN);
@@ -886,6 +890,87 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(v.watch.check()).toBe(0);
     expect(v.watch.notRunning(v.id)).toBeNull();
     expect(await settled(waiting)).toBe("pending");
+  });
+
+  test("a failed start that cannot be tried again (no_retry): never woken, said as `cannot` with its cause", () => {
+    const w = setup();
+    ended(w, { state: "failed", noRetry: true, since: T0, cause: "T3 Code never connected." });
+    asks(w);
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+    expect(w.notes).toHaveLength(0);
+    expect(w.watch.notRunning(w.id)).toEqual({ why: "cannot", threads: 1, reminders: 0, cause: "T3 Code never connected.", agent: "codex" });
+  });
+
+  test("Restart with nothing said while its chat is live or starting writes nothing (two windows, a double press)", () => {
+    const w = setup();
+    later(w, MIN);
+    expect(w.watch.restart(w.id)).toBe(true);
+    w.state.chatLive = false;
+    w.state.chatRun = { state: "starting", since: T0 };
+    expect(w.watch.restart(w.id)).toBe(true);
+    expect(w.notes).toHaveLength(0);
+    // A second press right after a Restart that worked: its session starts, nothing more is written.
+    const v = setup();
+    ended(v, { state: "stopped", byPerson: true, since: T0 });
+    asks(v);
+    later(v, 2 * COORDINATOR_WATCH_GAP_MS);
+    v.watch.check();
+    expect(v.watch.restart(v.id)).toBe(true);
+    v.state.chatRun = { state: "starting", since: v.state.now };
+    expect(v.watch.restart(v.id)).toBe(true);
+    expect(v.notes).toHaveLength(1);
+  });
+
+  test("started another way (the person's Try again): the warning goes at once and the windows hear it", () => {
+    const w = setup();
+    ended(w);
+    asks(w);
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    w.state.wakePending = true;
+    w.state.chatRun = { state: "failed", since: w.state.now, cause: "Claude Code isn't signed in." };
+    w.watch.check();
+    expect(w.watch.notRunning(w.id)?.why).toBe("failed");
+    const moved = w.state.notRunningMoved;
+    w.watch.started(w.id);
+    expect(w.watch.notRunning(w.id)).toBeNull();
+    expect(w.state.notRunningMoved).toBe(moved + 1);
+  });
+
+  test("it ends again after each of 6 wakes with no word from the person: no 7th wake, said as `keeps_ending` until they write or Restart", () => {
+    const w = setup();
+    ended(w);
+    let n = 0;
+    const wakeOnce = () => {
+      asks(w, `msg_q${++n}`, w.state.now + MIN);
+      later(w, COORDINATOR_WATCH_GAP_MS + 2 * MIN);
+      return w.watch.check();
+    };
+    for (let i = 0; i < COORDINATOR_WAKE_CAP; i++) expect(wakeOnce()).toBe(1);
+    expect(w.coordinators.get(w.id)!.watched?.streak?.count).toBe(COORDINATOR_WAKE_CAP);
+    expect(wakeOnce()).toBe(0);
+    expect(w.notes).toHaveLength(COORDINATOR_WAKE_CAP);
+    expect(w.watch.notRunning(w.id)).toMatchObject({ why: "keeps_ending", threads: 1 });
+    // Its streak is kept over an Inbox restart.
+    const again = w.make();
+    again.check();
+    expect(again.notRunning(w.id)?.why).toBe("keeps_ending");
+    again.close();
+    // The person writes in its chat: a new count, and the news wakes it.
+    w.state.chat.push({ id: "msg_p1", by: "person", at: w.state.now });
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.watch.notRunning(w.id)).toBeNull();
+    expect(w.coordinators.get(w.id)!.watched?.streak?.count).toBe(1);
+    // Their Restart also starts a new count.
+    for (let i = 1; i < COORDINATOR_WAKE_CAP; i++) expect(wakeOnce()).toBe(1);
+    expect(wakeOnce()).toBe(0);
+    expect(w.watch.notRunning(w.id)?.why).toBe("keeps_ending");
+    expect(w.watch.restart(w.id)).toBe(true);
+    expect(w.watch.notRunning(w.id)).toBeNull();
+    expect(w.coordinators.get(w.id)!.watched?.streak).toBeUndefined();
+    expect(wakeOnce()).toBe(1);
   });
 
   test("the switch off: nothing wakes, nothing is said, Restart does nothing", () => {

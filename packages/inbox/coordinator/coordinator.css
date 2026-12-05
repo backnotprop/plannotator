@@ -222,9 +222,10 @@
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-nav .ib-co-navn { margin-left: auto; }
 .ib-co-nav > .ib-co-face { margin: 0 -2px; }
-/* Its own session not running while something needs it: icon and words in the count's place. */
-.ib-co-navdown { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
+/* Its own session not running while something needs it: the warning icon before its count ("Not running" its Tip). */
+.ib-co-navdown { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 .ib-co-navdown > svg { color: var(--warning); }
+.ib-co-nav .ib-co-navdown + .ib-co-navn { margin-left: 0; }
 /* The same at the top of its chat, in the run line's look, above its presence. */
 .ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
 .pn-inbox h3.ib-co-sec { margin-bottom: 0; line-height: inherit; letter-spacing: normal; }

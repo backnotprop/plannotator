@@ -16,6 +16,15 @@ export interface CoordinatorWoke {
   reminders: number;
 }
 
+/**
+ * The Inbox's wakes of a coordinator in a row that each ended again with no word from the person in its chat
+ * (coordinator-wake.ts, `COORDINATOR_WAKE_CAP`): how many, and when the first went. Gone once they Restart it or write there.
+ */
+export interface CoordinatorWakeStreak {
+  count: number;
+  since: string;
+}
+
 /** One thread a coordinator holds. Live while it has neither `done_at` nor `released_at` and its coordinator has not ended. */
 export interface InboxCoordinatorThread {
   thread_id: string;
@@ -124,7 +133,7 @@ export interface InboxCoordinator {
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the 15-minute gap holds and a digest says since when). */
-  watched?: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null };
+  watched?: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
 }
 
 /** Events a reminder or a `wait` can be for (coordinator-events.ts). */

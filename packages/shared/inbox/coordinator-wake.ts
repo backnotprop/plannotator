@@ -13,8 +13,30 @@
  */
 import type { InboxLaunchAgent, InboxRun } from "@plannotator/core/inbox-types";
 
-/** Why a coordinator that has urgent news is not running and was not (or could not be) woken. */
-export type CoordinatorNotRunningWhy = "stopped_by_you" | "failed" | "missing" | "limit";
+/**
+ * Why a coordinator that has urgent news is not running and was not (or could not be) woken. The window's action lives
+ * in one place: the run line under its chat for a failed start (its Try again) and an agent that is gone; the line at
+ * the top of its chat offers Restart only where the run line offers nothing.
+ */
+export type CoordinatorNotRunningWhy =
+  /** The person stopped it: their choice; the window offers Restart. */
+  | "stopped_by_you"
+  /** Its start failed and can be tried again: the run line under its chat offers Try again. */
+  | "failed"
+  /** Its start failed and cannot be tried again (`no_retry`): nothing to press. */
+  | "cannot"
+  /** Its agent's CLI is gone: the run line says so; nothing to press. */
+  | "missing"
+  /** The Inbox could not write the note that starts it, or the note was never taken: the window offers Restart. */
+  | "not_woken"
+  /** It ended again after each of its last `COORDINATOR_WAKE_CAP` wakes with no word from the person: not woken until they Restart it or write there. */
+  | "keeps_ending";
+
+/** Wakes in a row, each ended again with no word from the person in its chat, after which the Inbox stops waking it. */
+export const COORDINATOR_WAKE_CAP = 6;
+
+/** The why for a wake that did not start it: a failed start the run line can try again, else a note not written or not taken. */
+export const coordinatorNotWokenWhy = (run: Pick<InboxRun, "state"> | null): CoordinatorNotRunningWhy => (run?.state === "failed" || run?.state === "clone_failed" ? "failed" : "not_woken");
 
 /** On `GET /api/inbox/coordinators` only (never stored): the coordinator's session is not running and something needs it. */
 export interface CoordinatorNotRunning {
@@ -33,8 +55,11 @@ export interface CoordinatorNotRunning {
 export type CoordinatorWakeStep =
   /** Write its news now: the note starts its session again. */
   | { wake: true }
-  /** Nothing now. `not_running`: what the window shows (null: nothing). `forget`: its last wake took, drop it. */
-  | { wake: false; not_running: CoordinatorNotRunning | null; forget: boolean };
+  /**
+   * Nothing now. `not_running`: what the window shows (null: nothing). `forget`: its last wake took, drop it. `later`:
+   * the pace holds the wake, which goes by itself once the gap allows (nothing needs the person, so nothing is said).
+   */
+  | { wake: false; not_running: CoordinatorNotRunning | null; forget: boolean; later?: true };
 
 /**
  * The step for a coordinator whose chat agent is not live, from:
@@ -42,12 +67,13 @@ export type CoordinatorWakeStep =
  * - `urgent`: the held threads with urgent news it was not told; `due`: its reminders due now;
  * - `woke`: the Inbox's last wake of it, and whether that note still waits untaken (`wokePending`);
  * - `gapLeft`: how long until the watch's pace allows another wake (0: now; the watch's own 15-minute gap, so at most
- *   4 an hour); `target`: its chat has a session to write to; `waiting`: a `wait` of its is open (proof it lives).
+ *   4 an hour); `target`: its chat has a session to write to; `waiting`: a `wait` of its is open (proof it lives);
+ * - `streak`: its wakes in a row that each ended again with no word from the person (`COORDINATOR_WAKE_CAP` stops them).
  * Never a wake on news it was told: what a wake delivered is `told`, so it is not urgent again.
  */
 export function coordinatorWakeStep(input: {
   chat: ReturnType<typeof coordinatorChatWake>;
-  run: Pick<InboxRun, "cause" | "agent"> | null;
+  run: Pick<InboxRun, "cause" | "agent" | "state"> | null;
   urgent: readonly string[];
   due: number;
   woke: { threads: readonly string[]; reminders: number } | null;
@@ -55,6 +81,7 @@ export function coordinatorWakeStep(input: {
   gapLeft: number;
   target: boolean;
   waiting: boolean;
+  streak?: number;
 }): CoordinatorWakeStep {
   const { chat, run, woke, wokePending } = input;
   // Starting (after a wake), at work, at rest with no line, or inside a `wait`: nothing to do and nothing to say.
@@ -64,18 +91,25 @@ export function coordinatorWakeStep(input: {
   const reminders = input.due + (pendingWake?.reminders ?? 0);
   const say = (why: CoordinatorNotRunningWhy): CoordinatorWakeStep => ({
     wake: false,
-    not_running: { why, threads, reminders, cause: why === "failed" ? (run?.cause ?? null) : null, agent: run?.agent ?? null },
+    not_running: { why, threads, reminders, cause: why === "failed" || why === "cannot" ? (run?.cause ?? null) : null, agent: run?.agent ?? null },
     forget: false,
   });
+  const notWoken = coordinatorNotWokenWhy(run);
+  if (chat === "stopped_by_you" || chat === "missing" || chat === "cannot") {
+    if (input.urgent.length === 0 && input.due === 0 && !pendingWake) return { wake: false, not_running: null, forget: !!woke };
+    return say(chat);
+  }
   if (input.urgent.length === 0 && input.due === 0) {
     // Nothing new. A wake whose note was never taken did not start it: say so. One that took is done with.
-    if (pendingWake) return say(chat === "stopped_by_you" ? "stopped_by_you" : chat === "missing" ? "missing" : "failed");
+    if (pendingWake) return say(notWoken);
     return { wake: false, not_running: null, forget: !!woke };
   }
-  if (chat === "stopped_by_you") return say("stopped_by_you");
-  if (chat === "missing") return say("missing");
-  if (chat === "cannot" || !input.target) return say("failed");
-  if (input.gapLeft > 0) return say("limit");
+  if (!input.target) return say(notWoken);
+  // Woken that many times in a row and ended each time: the person's to start (a failed start: the run line's Try again).
+  if ((input.streak ?? 0) >= COORDINATOR_WAKE_CAP) return say(notWoken === "failed" ? "failed" : "keeps_ending");
+  // The pace holds it: the wake goes by itself within the gap, so nothing needs the person yet. A wake that was never
+  // taken did not start it, though: that is said.
+  if (input.gapLeft > 0) return pendingWake ? say(notWoken) : { wake: false, not_running: null, forget: false, later: true };
   return { wake: true };
 }
 

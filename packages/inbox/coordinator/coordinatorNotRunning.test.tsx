@@ -3,8 +3,8 @@
  * (`not_running` on the record's read; CoordinatorNotRunning.tsx, the sidebar entry in CoordinatorParts.tsx), no
  * server: the record set as a read would leave it. What this catches: the person not told where they look (the sidebar
  * entry and the top of its chat), the count of threads that need it missing, no way to start it again right there (or
- * a Restart offered when its agent CLI is gone), the run line's "Try again" not used for a start that failed, and the
- * warning staying after a Restart the server answered.
+ * a button offered that cannot work), the action or the cause said twice (the run line under the chat owns a failed
+ * start and a CLI gone), and the warning staying after a Restart the server answered.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -70,8 +70,9 @@ const down = (over: Partial<CoordinatorNotRunning> = {}): CoordinatorNotRunning 
 const chatThread = (c: InboxCoordinator) =>
   ({ thread_id: c.thread_id, thread_name: 'Release week', subject: 'Keep the release week moving', messages: [{ id: c.thread_id, author: { kind: 'user' }, launch: { agent: 'claude-code' } }] }) as unknown as InboxThread;
 
-test.skipIf(!hasDom)('the sidebar entry says "Not running" with its icon in place of the count, and only while it is not running', async () => {
+test.skipIf(!hasDom)('the sidebar entry shows the warning icon ("Not running" its name) before its count, and only while it is not running', async () => {
   const { CoordinatorNavEntries } = await import('./CoordinatorParts');
+  const { COORDINATOR_NOT_RUNNING_NAV } = await import('./notRunningWords');
   const { putList } = await import('../data/queries/list');
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
   const client = new QueryClient();
@@ -84,9 +85,11 @@ test.skipIf(!hasDom)('the sidebar entry says "Not running" with its icon in plac
   await draw(coordinator({ not_running: down() }));
   await until(host, '[data-coordinator-nav]');
   const status = host.querySelector('[data-co-nav-not-running]');
-  expect(status?.textContent).toBe('Not running');
+  expect(status?.getAttribute('aria-label')).toBe(COORDINATOR_NOT_RUNNING_NAV);
   expect(status?.querySelector('svg')).not.toBeNull();
-  expect(host.querySelector('[data-coordinator-nav]')?.textContent).toBe('Release weekNot running');
+  // No native title (its words are the Tip's), and no words beside the name to cut it further.
+  expect(host.querySelector('[title]')).toBeNull();
+  expect(host.querySelector('[data-coordinator-nav]')?.textContent).toBe('Release week');
   await draw(coordinator());
   expect(host.querySelector('[data-co-nav-not-running]')).toBeNull();
 });
@@ -102,7 +105,8 @@ test.skipIf(!hasDom)('the top of its chat says it is not running and how many th
   const host = await render(<Live />);
   await until(host, '[data-co-not-running]');
   const line = host.querySelector('[data-co-not-running]')!;
-  expect(line.textContent).toContain("This coordinator isn't running, so nothing is watching its threads.");
+  const { COORDINATOR_NOT_RUNNING } = await import('./notRunningWords');
+  expect(line.textContent).toContain(COORDINATOR_NOT_RUNNING);
   expect(line.textContent).toContain('2 threads need it.');
   // Above its presence, not under its messages.
   expect(line.compareDocumentPosition(host.querySelector('[data-co-presence]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -114,16 +118,28 @@ test.skipIf(!hasDom)('the top of its chat says it is not running and how many th
   expect(host.querySelector('[data-co-not-running]')).toBeNull();
 });
 
-test.skipIf(!hasDom)("a start that failed offers the run line's Try again with its cause; its CLI gone offers nothing to press", async () => {
+test.skipIf(!hasDom)("one place for the action: a failed start, a start that cannot be tried again and a CLI gone leave it to the run line (no button, no second cause); Restart where the run line offers nothing", async () => {
   const { CoordinatorNotRunning } = await import('./CoordinatorNotRunning');
-  const host = await render(<CoordinatorNotRunning coordinator={coordinator({ not_running: down({ why: 'failed', threads: 1, cause: "Claude Code isn't signed in." }) })} />);
-  expect(host.querySelector('[data-co-restart]')?.textContent).toBe('Try again');
-  expect(host.textContent).toContain("Claude Code isn't signed in.");
-  expect(host.textContent).toContain('1 thread needs it.');
-  act(() => root?.unmount());
-  document.body.innerHTML = '';
-  const gone = await render(<CoordinatorNotRunning coordinator={coordinator({ not_running: down({ why: 'missing', threads: 0, reminders: 1 }) })} />);
-  expect(gone.querySelector('[data-co-restart]')).toBeNull();
-  expect(gone.textContent).toContain("Claude Code isn't on this computer any more.");
+  const draw = async (over: Partial<CoordinatorNotRunning>) => {
+    act(() => root?.unmount());
+    document.body.innerHTML = '';
+    return render(<CoordinatorNotRunning coordinator={coordinator({ not_running: down(over) })} />);
+  };
+  // The run line under the chat says the cause and offers Try again: not repeated here.
+  const failed = await draw({ why: 'failed', threads: 1, cause: "Claude Code isn't signed in." });
+  expect(failed.querySelector('button')).toBeNull();
+  expect(failed.textContent).not.toContain("Claude Code isn't signed in.");
+  expect(failed.textContent).toContain('1 thread needs it.');
+  // Nothing can start it again (`no_retry`): no button that cannot work.
+  const cannot = await draw({ why: 'cannot', threads: 1, cause: 'T3 Code never connected.' });
+  expect(cannot.querySelector('button')).toBeNull();
+  const gone = await draw({ why: 'missing', threads: 0, reminders: 1 });
+  expect(gone.querySelector('button')).toBeNull();
+  expect(gone.textContent).not.toContain("isn't on this computer any more");
   expect(gone.textContent).toContain('A reminder it set is due.');
+  // The run line offers nothing for these: Restart is here.
+  for (const why of ['stopped_by_you', 'not_woken', 'keeps_ending'] as const) {
+    const host = await draw({ why });
+    expect(host.querySelector('[data-co-restart]')?.textContent).toBe('Restart');
+  }
 });

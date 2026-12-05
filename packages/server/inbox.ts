@@ -6247,7 +6247,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The person's Restart: a start that never ran is Try again (the run line's own); else the watch's note starts it again.
     restart: async (c) => {
       const run = launch.threadRun(c.thread_id)?.run ?? null;
-      if (run?.state === "failed" && !run.again && !run.turn_error) return void (await launch.retryThread(c.thread_id));
+      if (run?.state === "failed" && !run.again && !run.turn_error) {
+        await launch.retryThread(c.thread_id);
+        // Started: the warning goes at once (the route's answer reads it), not at the watch's next look.
+        return void coordinatorWatch?.started(c.id);
+      }
       if (!coordinatorWatch?.restart(c.id)) throw new InboxError("not_restarted", "It could not be started again; try again in a moment.");
     },
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),

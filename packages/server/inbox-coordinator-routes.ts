@@ -131,7 +131,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     if (!isWindowRequest(req, body, options.serverSession)) return windowOnly();
     if (one) {
       const [, id, action] = one as unknown as [string, string, (typeof ACTIONS)[number]];
-      const done = (coordinator: InboxCoordinator) => json({ serverSession: options.serverSession, ok: true, coordinator: view(coordinator) });
+      // Every answer is the list's own read of it, so what the window shows (a stopped thread, `not_running`) holds across a press.
+      const done = (coordinator: InboxCoordinator) => json({ serverSession: options.serverSession, ok: true, coordinator: listed(coordinator) });
       if (action === "end") {
         const ended = options.coordinators.end(id);
         if (!ended) throw new InboxError("coordinator_not_found", "No such coordinator.");
@@ -157,7 +158,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         if (!options.restart) throw new InboxError("not_restarted", "It could not be started again.");
         await options.restart(c);
         // Its state now (starting: nothing to warn of), so the window's warning goes with the answer.
-        return json({ serverSession: options.serverSession, ok: true, coordinator: listed(options.coordinators.get(id) ?? c) });
+        return done(options.coordinators.get(id) ?? c);
       }
       const decision = body.decision;
       if (decision !== "dismissed" && decision !== "kept") throw new InboxError("validation_error", 'decision: "dismissed" or "kept".', { field: "decision" });
@@ -176,7 +177,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     } catch (error) {
       process.stderr.write(`[inbox] coordinator ${made.id}: the note to its agent was not written: ${error instanceof Error ? error.message : String(error)}\n`);
     }
-    return json({ serverSession: options.serverSession, ok: true, coordinator: view(made) });
+    return json({ serverSession: options.serverSession, ok: true, coordinator: listed(made) });
   };
 
   return async (req: Request, path: string): Promise<Response | null> => {

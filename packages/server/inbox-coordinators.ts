@@ -17,6 +17,7 @@ import { ulid } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
   CoordinatorEvent,
+  CoordinatorWakeStreak,
   CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorActivity,
@@ -85,7 +86,7 @@ export interface InboxCoordinatorStore {
   /** When the watch first saw each of these threads' current stop or finish (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null }): void;
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
   addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
   forgetReminders(id: string, ids: readonly string[]): string[];
@@ -127,6 +128,13 @@ function wokeOf(value: unknown): CoordinatorWoke | null {
   if (!w || typeof w !== "object" || !isText(w.at) || !Array.isArray(w.threads)) return null;
   const reminders = typeof w.reminders === "number" && Number.isInteger(w.reminders) && w.reminders >= 0 ? Math.min(w.reminders, 999) : 0;
   return { at: w.at, threads: w.threads.filter(isText).slice(0, 999), reminders };
+}
+
+/** Its wakes in a row that ended again (`watched.streak`); null when it is not one. */
+function streakOf(value: unknown): CoordinatorWakeStreak | null {
+  const s = value as Partial<CoordinatorWakeStreak> | null;
+  if (!s || typeof s !== "object" || !isText(s.since) || typeof s.count !== "number" || !Number.isInteger(s.count) || s.count < 1) return null;
+  return { count: Math.min(s.count, 999), since: s.since };
 }
 
 /** A `{ text, at }` field, cleaned and cut as written; null when it is not one. */
@@ -220,7 +228,8 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
   const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(woke ? { woke } : {}) } : {};
+  const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null).slice(-COORDINATOR_REMINDERS_MAX) : [];
   const pass = passOf(rawPass);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
@@ -520,6 +529,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (!c || c.ended_at) return;
       const next = { ...c.watched, ...watched };
       if (!next.woke) delete next.woke;
+      if (!next.streak) delete next.streak;
       c.watched = next;
       save();
     },

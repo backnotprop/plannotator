@@ -419,4 +419,12 @@ test("the person stopped the coordinator's session: the watch writes nothing and
   // Their Restart: the note goes, and the same session is resumed.
   expect(watch.restart(c.id)).toBe(true);
   await until(() => w.fake.calls.includes("resume f1"));
+  expect(watch.notRunning(c.id)).toBeNull();
+  // A second press (another window, a double click) once it runs: nothing more is written, nothing started again.
+  const watchNotes = () => w.store.windowThread(w.thread.id)!.messages.filter((m) => m.coordinator_note?.kind === "watch").length;
+  const before = watchNotes();
+  expect(watch.restart(c.id)).toBe(true);
+  await Bun.sleep(20);
+  expect(watchNotes()).toBe(before);
+  expect(startsOf(w.fake.calls)).toEqual(["start Ledger rounding bug", "resume f1"]);
 });

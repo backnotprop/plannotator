@@ -25,6 +25,7 @@ import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName,
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
+import { Tip } from '../components/Tip';
 import { coordinatorFaceOf } from './CoordinatorPeek';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
@@ -136,15 +137,16 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
-      {/* Its own session not running while something needs it (coordinator-wake.ts): said in place of the count. */}
-      {coordinator.not_running ? (
-        <span className="ib-co-navdown" data-co-nav-not-running={coordinator.not_running.why}>
-          <Icon name="warn" size={13} />
-          {COORDINATOR_NOT_RUNNING_NAV}
-        </span>
-      ) : (
-        waiting > 0 && <span className="ib-n ib-co-navn">{formatCount(waiting)}</span>
+      {/* Its own session not running while something needs it (coordinator-wake.ts): the warning icon before its count,
+          its words the Tip and the accessible name, so the name is not cut further and the count stays. */}
+      {coordinator.not_running && (
+        <Tip content={COORDINATOR_NOT_RUNNING_NAV} side="right">
+          <span className="ib-co-navdown" role="img" aria-label={COORDINATOR_NOT_RUNNING_NAV} data-co-nav-not-running={coordinator.not_running.why}>
+            <Icon name="warn" size={13} />
+          </span>
+        </Tip>
       )}
+      {waiting > 0 && <span className="ib-n ib-co-navn">{formatCount(waiting)}</span>}
     </button>
   );
 }
