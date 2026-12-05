@@ -18,6 +18,7 @@ import { MessagesBrowser, type PickerMessage } from "./MessagesBrowser";
 import { MessagesIcon } from "../icons/MessagesIcon";
 import { OverlayScrollArea } from "../OverlayScrollArea";
 import { ReviewAgentsIcon } from "../ReviewAgentsIcon";
+import { Tooltip } from "../Tooltip";
 import { observeWidth } from "../../utils/textFit";
 
 interface SidebarContainerProps {
@@ -485,23 +486,27 @@ const TabButton: React.FC<{
   touch?: boolean;
   iconOnly?: boolean;
 }> = ({ active, onClick, icon, label, badge, touch = false, iconOnly = false }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    title={iconOnly ? label : undefined}
-    data-pn-touch-target={touch ? "true" : undefined}
-    className={`relative flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors min-w-0${iconOnly ? " flex-1 justify-center" : " shrink-0"}${touch ? " h-9" : ""} ${
-      active
-        ? "bg-primary/10 text-primary"
-        : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-    }`}
-  >
-    {icon}
-    <span className={iconOnly ? "sr-only" : undefined}>{label}</span>
-    {badge && (
-      <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary" />
-    )}
-</button>
+  // The tooltip opens only while the label is hidden. It always wraps the
+  // button, so the button is not remounted (and keeps focus) when the bar
+  // switches between labels and icons.
+  <Tooltip content={label} side="bottom" shouldOpen={() => iconOnly}>
+    <button
+      type="button"
+      onClick={onClick}
+      data-pn-touch-target={touch ? "true" : undefined}
+      className={`relative flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors min-w-0${iconOnly ? " flex-1 justify-center" : " shrink-0"}${touch ? " h-9" : ""} ${
+        active
+          ? "bg-primary/10 text-primary"
+          : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+      }`}
+    >
+      {icon}
+      <span className={iconOnly ? "sr-only" : undefined}>{label}</span>
+      {badge && (
+        <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary" />
+      )}
+    </button>
+  </Tooltip>
 );
 
 const ActionButton: React.FC<{

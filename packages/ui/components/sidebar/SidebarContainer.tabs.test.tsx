@@ -86,7 +86,8 @@ describe('SidebarContainer desktop tab bar', () => {
       const button = tab(label);
       expect(button).toBeDefined();
       expect(button?.querySelector('span.sr-only')?.textContent).toBe(label);
-      expect(button?.title).toBe(label);
+      // The hidden label shows in the component tooltip, never a native title.
+      expect(button?.hasAttribute('title')).toBe(false);
     }
   });
 
