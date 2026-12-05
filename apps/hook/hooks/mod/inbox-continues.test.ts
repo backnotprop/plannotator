@@ -255,13 +255,13 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(await found.read()).toEqual([A])
   })
 
-  // An old transcript may go on growing after the hand-over (bookkeeping rows, or the person going back to it):
-  // the record was looked for only in its last 8 KB, and one conversation could then be listed as two agents.
-  test('a record deep in a large transcript is found', async () => {
+  // A hand-over buried beyond the bounded read window is intentionally skipped; scanning the entire transcript
+  // would make every session pay for large project folders, even when no hand-over exists.
+  test('a hand-over older than the bounded read window is not matched', async () => {
     const later = (line({ type: 'system', subtype: 'informational', sessionId: A, content: 'x'.repeat(4_000) })).repeat(3_000)
     expect(later.length).toBeGreaterThan(12_000_000)
     const dir = project({ [A]: turn(A, 'One.') + reply(A, 'Two.') + handover(A, B) + later, [B]: compacted(B) })
-    expect(await finder(dir, B).found.read()).toEqual([A])
+    expect(await finder(dir, B).found.read()).toEqual([])
   })
 
   test('real turns after the record do not undo it, but it is no hand-over: the person went back to the old session', async () => {
@@ -438,7 +438,7 @@ describe('the sessions whose transcripts say they were continued in this one', (
     const found = new TranscriptContinuedIn({
       now: host.now,
       run: async (argv) => {
-        if (Number(argv.at(-2)) > 1024 * 1024) {
+        if (Number(argv.at(-2)) >= TRANSCRIPT_CONTINUED_IN_READ_BYTES) {
           timeouts += 1
           throw new Error('timed out')
         }
@@ -465,7 +465,7 @@ describe('the sessions whose transcripts say they were continued in this one', (
     const found = new TranscriptContinuedIn({
       now: host.now,
       run: async (argv) => {
-        if (Number(argv.at(-2)) <= 1024 * 1024) {
+        if (Number(argv.at(-2)) < TRANSCRIPT_CONTINUED_IN_READ_BYTES) {
           looks.push('recent')
           return host.run(argv)
         }
