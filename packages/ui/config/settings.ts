@@ -1113,10 +1113,6 @@ export const SETTINGS = {
     toServer: (v: string) => ({ agentTerminalDefaultAgent: v }),
   },
   /**
-   * The one-time dialogs seen, as the server keeps them (#1052; utils/firstRunSeen.ts). No cookie of its own: each
-   * dialog keeps its own cookie, and either one saying "seen" is enough. Server writes add to the kept ones.
-   */
-  /**
    * The permission mode last chosen on this computer (#1052; config.json `permissionMode`), or '' when none was. No
    * cookie of its own: the browser's own choice keeps its cookies, and it wins in that browser
    * (utils/permissionMode.ts). Written only when a person chooses a mode (the first-run setup or Settings).
@@ -1129,6 +1125,10 @@ export const SETTINGS = {
     fromServer: (sc: Record<string, unknown>) => parsePermissionMode(sc.permissionMode),
     toServer: (v: PermissionMode | '') => ({ permissionMode: v }),
   },
+  /**
+   * The one-time dialogs seen, as the server keeps them (#1052; utils/firstRunSeen.ts). No cookie of its own: each
+   * dialog keeps its own cookie, and either one saying "seen" is enough. Server writes add to the kept ones.
+   */
   firstRunSeen: {
     defaultValue: {} as FirstRunSeen,
     fromCookie: (): FirstRunSeen | undefined => undefined,
