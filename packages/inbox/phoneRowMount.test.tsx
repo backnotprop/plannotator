@@ -47,6 +47,8 @@ const AHEAD_PX = 8 * VIEW;
 const SHORT = 300;
 /** The timeout of a test that steps through many frames (each a real 20 ms): over a second here, more on a loaded runner. */
 const LONG = 20_000;
+/** The list a jump crosses: more rows past the settled drawn end (at most about 200) than 3 of the biggest steps. */
+const JUMP_ROWS = 600;
 
 function row(n: number | string, section = 'new'): InboxListRow {
   return {
@@ -279,18 +281,24 @@ test.skipIf(!hasDom)('a step renders its new rows only: not the list, not one ro
 });
 
 test.skipIf(!hasDom)('a jump far past the drawn rows (the scroll indicator dragged down) draws in bounded steps, a frame each, until the view is reached', async () => {
-  draw({ phone: true });
+  // A step's size follows how long rows took to render, so a slow runner draws smaller steps, more frames of a real
+  // 20 ms each: 1,000 rows took 5.2 s on a loaded CI runner (0.3 s here). 600 rows still leave at least 400 to draw
+  // after the drawn end settles (it is at most about 200), more than 3 of the biggest steps.
+  const rows = ROWS.slice(0, JUMP_ROWS);
+  draw({ phone: true, sections: [{ id: 'new', label: 'New', threads: rows }, SECTIONS[1]!] });
   scrollTo(0);
   await settle();
+  const left = JUMP_ROWS - drawnIds().length;
+  expect(left).toBeGreaterThan(3 * MAX_STEP);
   const watch = watchSteps();
-  scrollTo(N * ROW - VIEW);
+  scrollTo(JUMP_ROWS * ROW - VIEW);
   const counts = await settle();
   watch.stop();
   expect(rising(counts)).toBe(true);
   expect(watch.steps.length).toBeGreaterThan(3);
   for (const added of watch.steps) expect(added).toBeLessThanOrEqual(MAX_STEP);
-  expect(drawnIds().length).toBe(N);
-});
+  expect(drawnIds()).toEqual(rows.map((r) => r.thread_id));
+}, LONG);
 
 test.skipIf(!hasDom)('a scroll that jumps to a row from the drawn end at once draws ahead by its jump too, so the next jump goes about twice as far', async () => {
   draw({ phone: true });
@@ -383,7 +391,7 @@ test.skipIf(!hasDom)('groups → Simple list → groups keeps the list’s place
   draw({ phone: true });
   expect(host!.querySelector('[data-flat-list]')).toBeNull();
   expect(drawnIds().length).toBeGreaterThanOrEqual(simple);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('a project switch from deep in the list is no jump of the person’s: the new list draws its usual rows, not a jump’s worth', async () => {
   draw({ phone: true, scope: 'prj_a' });
@@ -521,7 +529,7 @@ test.skipIf(!hasDom)('the scroll indicator dragged to the bottom at once: the li
   for (const added of watch.steps) expect(added).toBeLessThanOrEqual(MAX_STEP);
   // One drag: the view is at the true end, the last row in view.
   expect(scrolledTo).toBe(N * ROW - VIEW);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('a scroll that stops short of the drawn end, or a slow one down to it, keeps the view where it is', async () => {
   draw({ phone: true });
