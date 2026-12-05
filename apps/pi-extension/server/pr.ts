@@ -98,6 +98,9 @@ const nodeCommandRuntime: PRRuntime = {
 			proc.on("close", (exitCode) => {
 				resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
 			});
+			// A gh that exits before reading its input (signed out, a bad flag) closes the pipe: the write then fails
+			// with EPIPE. Unhandled, that error ends the process; its exit code and stderr are the real answer.
+			proc.stdin?.on("error", () => {});
 			proc.stdin?.write(input);
 			proc.stdin?.end();
 		});

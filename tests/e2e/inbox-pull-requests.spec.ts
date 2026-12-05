@@ -1183,6 +1183,9 @@ test('compact rows: one row with every mark at once in the narrowest list, and a
     await expect(short.locator('.ib-rvr-t')).not.toHaveAttribute('title', /./);
     await expect(short).not.toHaveAttribute('title', /./);
   } finally {
+    // Routes off first, waiting for a handler still running (the list refetches its rows and risk on its own), so none
+    // reads its fetched answer after the context is gone ("Response has been disposed").
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close();
   }
 });
