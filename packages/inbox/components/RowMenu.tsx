@@ -19,6 +19,8 @@ import { hideKeysWords } from '../pulls/hiddenPulls';
 import { useThreadRowDrag } from './useThreadRowDrag';
 import type { BandMenuAction } from '../markAllRead';
 import { ListDrops, RowDragHelp, THREAD_DRAG_HELP_ID, useRowsDraggable } from './listDrops';
+import { canRenameThread } from '../data/actions/renameThread';
+import { startThreadRename } from '../thread/threadRename';
 export { useRowDragA11y } from './listDrops';
 
 export interface ThreadRowMenuProps {
@@ -27,7 +29,7 @@ export interface ThreadRowMenuProps {
   rowOf: (threadId: string) => InboxListRow | null;
   /** The group a listed row sits in on screen (a held list can draw a row where its state no longer puts it). */
   sectionOf?: (threadId: string) => InboxListGroupId | null;
-  /** Mark read and Move back are offered (the list has the row's hover action). */
+  /** Mark read and Mark unread are offered (the list has the row's hover action). */
   canMarkRead: boolean;
   /** Snooze the row until a moment (approval "inbox-snooze"). Absent (an older Inbox keeps no snoozes): no item. */
   onSnooze?: (row: InboxListRow, until: string) => void;
@@ -101,6 +103,7 @@ const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?:
   unpin: { label: 'Unstar thread', icon: 'star', iconClass: 'ib-star-on' },
   'priority-add': { label: 'Add to Priority', icon: 'toTop' },
   'priority-remove': { label: 'Remove from Priority', icon: 'toBottom' },
+  rename: { label: 'Rename thread…', icon: 'pen' },
   'copy-thread': { label: 'Copy thread', icon: 'stack' },
   'copy-link': { label: 'Copy link', icon: 'link' },
   'copy-id': { label: 'Copy thread ID', icon: 'hash' },
@@ -108,7 +111,6 @@ const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?:
   unsnooze: { label: 'Unsnooze', icon: 'inbox' },
   read: { label: 'Mark read', icon: 'checkCircle' },
   'mark-unread': { label: 'Mark unread', icon: 'envelope' },
-  unread: { label: 'Move back', icon: 'inbox' },
   'hide-pulls': { label: 'Hide pull request', icon: 'eyeOff' },
   archive: { label: 'Archive', icon: 'archive' },
   unarchive: { label: 'Unarchive', icon: 'archive' },
@@ -134,7 +136,7 @@ function bandElementOf(target: EventTarget | null): HTMLElement | null {
  * the trigger), aimed at the row the right-click (or the platform's
  * context-menu key, or Shift+F10, on a focused row) lands on. Pin thread (or
  * Unpin thread), Add to Priority (or Remove from Priority) and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
- * (the menu swaps in place for its times), Mark read (or Mark unread, or Move back) and Archive where they apply.
+ * (the menu swaps in place for its times), Mark read (or Mark unread) and Archive where they apply.
  * Anywhere else in the list the browser's own menu shows. Opening it never
  * opens the thread or moves the selection. Escape, Tab and an item put focus
  * on the row (wherever focus was before the right-click); a write that takes
@@ -170,7 +172,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     // A row that left the rows on screen: the row now in its slot, else the first band. A band that left: the band now
     // in its slot.
     slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : rowOrder(), fallback: firstBand }),
-    // What a write (Mark read, Mark unread, Move back, Archive, Remove from) changes on a row: once it differs, the write has landed.
+    // What a write (Mark read, Mark unread, Archive, Remove from) changes on a row: once it differs, the write has landed.
     stateOf: (id) => {
       const band = bandOf(id);
       if (band !== null) return bands?.stateOf(band) ?? '';
@@ -202,7 +204,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   const picked = target && props.picks?.has(target.thread_id) ? props.picks : null;
   const pinning = actions.filter((a) => a === 'pin' || a === 'unpin' || a === 'priority-add' || a === 'priority-remove');
   const copies = actions.filter((a) => a === 'copy-thread' || a === 'copy-link' || a === 'copy-id');
-  const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'unread' || a === 'hide-pulls' || a === 'archive' || a === 'unarchive');
+  const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'hide-pulls' || a === 'archive' || a === 'unarchive');
   // Snooze swaps the menu in place for its times (approval "inbox-snooze"), and Add tag for its tags; the next menu
   // opens as the menu again.
   const [snoozeView, setSnoozeView] = useState<SnoozeView | null>(null);
@@ -269,6 +271,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
           // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; Priority
           // moves it even then, as a snooze does (App.tsx `movePriorityRow`).
           if (action === 'priority-add' || action === 'priority-remove') menu.follow(target.thread_id, true);
+          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx).
+          else if (action === 'rename') startThreadRename(target.thread_id);
           else if (action !== 'copy-thread' && action !== 'copy-link' && action !== 'copy-id' && action !== 'pin' && action !== 'unpin') menu.follow(target.thread_id);
           props.onAction(target, action);
         }}
@@ -417,6 +421,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                 {(pinning.length > 0 || (target && tags?.can(target.thread_id))) && <Menu.Separator className="ib-pm-sep" />}
                 {/* Mention in reply (approval "inbox-drag-threads"): first in the group on a phone's sheet, last on a computer. */}
                 {props.phone && target && <MentionMenuItem rows={[target]} phone />}
+                {/* Rename… leads the copies, as in the thread's ⋯ (CopyMenus.tsx), where the thread's machine takes it. */}
+                {target && canRenameThread(target.thread_id) && item('rename')}
                 {copies.map(item)}
                 {!props.phone && target && <MentionMenuItem rows={[target]} phone={false} />}
                 {writes.length > 0 && <Menu.Separator className="ib-pm-sep" />}

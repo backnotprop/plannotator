@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { inboxRunInRex, type InboxRun } from '@plannotator/core/inbox-types';
-import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
+import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
+import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
+import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
@@ -96,7 +97,7 @@ export function RunLine({
       else await inboxApi.launchOpen(run.launch_id);
       onChanged();
     } catch (cause) {
-      if (what === 'retry' && cause instanceof InboxApiError && cause.code === 'launch_in_rex') {
+      if (what === 'retry' && cause instanceof InboxApiError && (cause.code === 'launch_in_rex' || cause.code === 'launch_in_t3')) {
         setNote(cause.message);
         return;
       }
@@ -123,7 +124,12 @@ export function RunLine({
     else setError('Could not copy; select the command and copy it.');
   };
 
-  const stop = (
+  // Started in T3 Code: T3 runs its thread and has no Stop from outside, so no Stop here.
+  const inT3 = inboxRunInT3(run);
+  // Started in Orca: the same, its chat is Orca's (no public command stops it).
+  const inOrca = !!run.orca && !run.orca.unavailable && !run.orca.refused;
+  const orcaAway = run.state === 'starting' || run.state === 'working' ? inboxOrcaFallbackWords(run.orca) : null;
+  const stop = inT3 || inOrca ? null : (
     <Tip content={STOP_TIP}>
       <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('stop')} data-run-stop="">
         Stop
@@ -162,7 +168,15 @@ export function RunLine({
   const stopHere = inRex && !run.rex!.stops ? null : stop;
   switch (run.state) {
     case 'starting':
-      text = run.again ? `Starting ${name} again…` : inRex ? (
+      text = run.again ? `Starting ${name} again…` : inOrca ? (
+        run.orca!.started ? <span data-run-orca="">{INBOX_ORCA_STARTED}</span> : inboxOrcaStartingWords(name)
+      ) : inT3 ? (
+        run.t3!.started ? (
+          <span data-run-t3="">Started in T3 Code</span>
+        ) : (
+          `Starting ${name} in T3 Code…`
+        )
+      ) : inRex ? (
         rexLine ? (
           <span data-run-rex="">
             Started in <bdi>{rexLine}</bdi>
@@ -386,7 +400,17 @@ export function RunLine({
       }
       text = (
         <>
-          {inRex && run.cause === INBOX_RUN_REX_NOT_CONNECTED ? <b>{name} opened in Rex but hasn't connected to the Inbox.</b> : <b>{name} didn't start.</b>} {run.cause ?? ''} Your message is kept.
+          {inRex && run.cause === INBOX_RUN_REX_NOT_CONNECTED ? (
+            <b>{name} opened in Rex but hasn't connected to the Inbox.</b>
+          ) : inT3 && run.cause === INBOX_RUN_T3_NOT_CONNECTED ? (
+            <b>{name} opened in T3 Code but hasn't connected to the Inbox.</b>
+          ) : inOrca && run.cause === INBOX_ORCA_IN_TERMINAL ? (
+            <b>{inboxOrcaInTerminalWords(name)}</b>
+          ) : inOrca && run.cause === INBOX_ORCA_TOO_OLD ? (
+            <b>{inboxOrcaNotPassedWords(name)}</b>
+          ) : (
+            <b>{name} didn't start.</b>
+          )} {run.cause ?? ''} Your message is kept.
           {/* Create a folder (E8): the folder the Send made is not taken away when the agent doesn't start. */}
           {run.made_folder ? (
             <span className="ib-run-sub" data-run-made-folder="">
@@ -418,10 +442,13 @@ export function RunLine({
               Trust folder
             </button>
           )}
-          {canOpen && !inRex && openTerminal}
-          <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
-            Try again
-          </button>
+          {canOpen && !inRex && !inT3 && openTerminal}
+          {/* An agent T3 Code runs that never connected: the Inbox can start nothing again, so no Try again. */}
+          {!run.no_retry && (
+            <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
+              Try again
+            </button>
+          )}
         </>
       );
       break;
@@ -449,6 +476,21 @@ export function RunLine({
           {note && (
             <span className="ib-run-sub" data-run-note="">
               {note}
+            </span>
+          )}
+          {run.t3?.unavailable && (run.state === 'starting' || run.state === 'working') && (
+            <span className="ib-run-sub" data-run-t3-away="">
+              {INBOX_T3_NOT_HERE}
+            </span>
+          )}
+          {orcaAway && (
+            <span className="ib-run-sub" data-run-orca-away="">
+              {orcaAway}
+            </span>
+          )}
+          {run.t3?.refused && (run.state === 'starting' || run.state === 'working') && (
+            <span className="ib-run-sub" data-run-t3-refused="">
+              {inboxT3RefusedWords(run.t3)}
             </span>
           )}
           {run.rex?.refused && (run.state === 'starting' || run.state === 'working') && (

@@ -22,14 +22,16 @@ While code review only:
 - The MCP server's instructions are `INBOX_MCP_INSTRUCTIONS` with the same swap, and carry none of the person's own reminder or rules.
 - No session-start reminder (`resolveInboxReminder` is false), whatever `inboxReminder` says. Settings → Agents hides the Reminder switch.
 - `plannotator inbox --help` carries `INBOX_HELP_REVIEW_ONLY_LINE` (WORDS B3) right under "When to use it", and no Cards or Steps section.
-- No one-time dialog offers a full-Inbox feature (`INBOX_FULL_INBOX_REVEALS`: Board, Checklist, Routines, Snooze, Priority, Personal agents, Bro): `revealState` holds them closed.
+- No one-time dialog offers a full-Inbox feature (`INBOX_FULL_INBOX_REVEALS`: Board, Routines, Snooze, Priority, Personal agents, Bro; the Checklist's was retired 2026-12-04): `revealState` holds them closed.
 - No Inbox note in agents' instructions files (below).
 
 No word of the reminder or the note changes.
 
 ### The notes
 
-`createAgentNotes` (`packages/server/inbox-review-only-notes.ts`) is the one queue for every writer of agent notes: the automatic add, the mode's pass, Settings → Agents' switch and the note dialog. The automatic add asks again right before each write whether code review only began.
+`createAgentNotes` (`packages/server/inbox-review-only-notes.ts`) is the one queue for every writer of agent notes: the automatic add, the mode's pass, Settings → Agents' switch and the note dialog, and the refresh a save of the person's rules runs (`refresh`, Settings → Prompts). The automatic add asks again right before each write whether code review only began.
+
+The person's rules in the note ("The person's rules in the note" in `inbox-foundation.md`): while code review only no write puts them in a file (`noteRulesConfig` gives no rules then: an add by hand or a refresh writes today's block). A note with the rules counts as Plannotator's own when it comes out (`isOwnNoteBlock` with the file: the record naming it), so it is never saved as the person's edit, and it goes back with the rules set by then, as the plain note does. A section the person edited in a note with the rules is saved and put back as they left it, recorded as their edit, so no refresh writes over it.
 
 The pass records intent first (machine state `inboxReviewOnlyNotes: { for, back, out, edited? }`, read back before it goes on), then makes the files match. It runs at every start and every Full Inbox save, and while anything is left (a file kept read-only or hard-linked) on a timer: a minute, then twice as long each time up to an hour (`RETRY_MAX_MS`), back to a minute once the files match. It logs nothing.
 
@@ -47,7 +49,7 @@ The pass records intent first (machine state `inboxReviewOnlyNotes: { for, back,
 `packages/inbox/reviewOnly.ts`. While code review only:
 
 - Reviews is home: when the mode starts, a load on the Inbox (no thread) or on a page only the full Inbox has (Board, Artifacts, Routines, Plans, Grid, the tour) goes to Reviews in place.
-- The sidebar (`drawnSidebarItems`, `FULL_INBOX_ITEMS` in `sidebarItems.ts`) hides Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message and Copy prompt. The Inbox row comes back while its count says something waits on the person. Starred, Tags and Grid stay.
+- The sidebar (`drawnSidebarItems`, `FULL_INBOX_ITEMS` in `sidebarItems.ts`) hides Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message and Connect agent. The server still turns Connect agent's switch off a day after the first agent wrote ("It switches itself off once" in `inbox-window.md`; review agents count), so someone who goes back to the full Inbox after that finds it off, and turns it on in Customize sidebar. The Inbox row comes back while its count says something waits on the person. Starred, Tags and Grid stay. Reviews cannot be hidden here: hiding it elsewhere turns Code review off, which this mode holds on, so Customize sidebar shows its lock and the right-click menu leaves it out (`sidebarItemLocked` in `sidebarShow.ts`).
 - The tour's entry screen does not open.
 - Settings → Capabilities hides Code review, Board, Checklist and Routines, and shows the **Full Inbox** row on top (`components/FullInboxRow.tsx`, `data-settings-full-inbox`) while code review only or when `chosen`. Settings' back link reads "Reviews".
 
@@ -57,6 +59,7 @@ The welcome (`components/ReviewWelcome.tsx`, `dialog[data-dialog="review-welcome
 
 - `packages/server/inbox-review-only-words.test.ts`: the mode's difference in the tool, the MCP instructions, the reminder and `--help` (never a copy of the unchanged words); the mod's parity; the host guard.
 - `packages/server/inbox-review-only.test.ts`: the notes pass (partial failure, a failed list save, put-backs that fail, edited sections, the person's switch, the guards, the queue's race); the switch; the welcome's line; two linked computers.
+- `packages/server/inbox-review-only-note-rules.test.ts`: the person's rules in the note through the mode (out as Plannotator's, back with the rules of the day, none written while in it), an edited section of a note with the rules, a rules save waiting its turn in the queue, a CRLF refresh.
 - `apps/hook/server/inbox-review-command.test.ts`: a first run, a failed save or mark, someone who switched back, an existing user.
 - `packages/inbox/reviewOnly.test.tsx` (DOM): the sidebar, home, the welcome and the Settings rows.
 - `tests/e2e/inbox-review-only.spec.ts`: the whole flow in a real browser, with pictures in `.local/proof/review-only/`.

@@ -363,7 +363,8 @@ describe("the device door, on the binary", () => {
 
   test("7.5 to 7.9: the list, projects, a thread, seen (key required), the event stream", async () => {
     const list = (await (await door("threads")).json()) as Json;
-    expect(Object.keys(list).sort()).toEqual(["agents", "cursor", "marks", "notice", "pins", "project", "projects", "restart_agents", "restart_claude_code", "sections", "serverSession", "session_labels", "session_titles", "snoozes", "tags", "update", "update_check_failing", "updated", "version"]);
+    expect(Object.keys(list).sort()).toEqual(["agents", "cursor", "marks", "notice", "pins", "project", "projects", "restart_agents", "restart_claude_code", "sections", "serverSession", "session_labels", "session_titles", "snoozes", "tags", "update", "update_check_failing", "updated", "version", "whats_new_seen"]);
+    // The door forwards the list unchanged, the window-only fields too (`updated`, `whats_new_seen`): the phone ignores what it does not use.
     // This Inbox's own agents, one group (inbox-agents-list.ts): the list a linked machine reads them from.
     expect(list.agents).toEqual([{ agents: expect.any(Array), total: expect.any(Number), ended_today: expect.any(Number) }]);
     // A paired phone is the owner's: the door forwards the list's `session_labels` (issue #2450) unchanged.
@@ -1058,7 +1059,7 @@ describe("the device door, in process", () => {
         expect(states(t.first)).toEqual(["open", "open"]);
         // Pinned word for word on purpose: the still-open line is the approved agent wording (approval "inbox-words-only-reply").
         expect(people(t.first).map((m) => [m.reply_to, m.body])).toEqual([
-          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.`],
+          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`],
         ]);
       }
 

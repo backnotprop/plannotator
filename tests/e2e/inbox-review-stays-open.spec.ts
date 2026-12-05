@@ -53,7 +53,11 @@ const KEY = `github.com/${REPO}#412`;
 const HEAD = 'c'.repeat(40);
 const FILE = 'src/retry.ts';
 const PATCH = `diff --git a/${FILE} b/${FILE}\n--- a/${FILE}\n+++ b/${FILE}\n@@ -1,3 +1,4 @@\n export function retry() {\n-  return schedule(3);\n+  const tries = 5;\n+  return schedule(tries);\n }\n`;
-/** The window reads the list again on focus once 20 s have passed since its last read (usePulls `PULLS_FOCUS_MS`). */
+/**
+ * The window reads the list again on focus once 20 s have passed since its last read (usePulls `PULLS_FOCUS_MS`): from
+ * the server, which asks the forge again once its answer is a minute old; the window itself forces a forge read at most
+ * once a minute (`PULLS_FOCUS_REFRESH_MS`).
+ */
 const FOCUS_READ_MS = 21_000;
 
 type Who = { number: number; title: string; author: string; head: string };
@@ -270,8 +274,10 @@ test('a merged PR’s diff stays open with the comment being written, and its he
   // forge again first (as the Reviews page's own refresh would), then the window's focus read brings that answer.
   listAs('MERGED');
   await page.waitForTimeout(FOCUS_READ_MS);
-  const served = (await (await page.request.get(`${url}api/inbox/pulls?refresh=1`)).json()) as { pulls: { key: string; state: string }[] };
-  expect(served.pulls.find((p) => p.key === KEY)?.state).toBe('merged');
+  await page.request.get(`${url}api/inbox/pulls?refresh=1`);
+  // The last answer is served at once while that read runs: ask until it has landed.
+  const stateOnServer = async () => ((await (await page.request.get(`${url}api/inbox/pulls`)).json()) as { pulls: { key: string; state: string }[] }).pulls.find((p) => p.key === KEY)?.state;
+  await expect.poll(stateOnServer, { timeout: 30_000, intervals: [250] }).toBe('merged');
   // Focus reads the list at most every 20 s (a background read may have just run): focus again until it lands.
   const mark = review.locator('[data-pull-review-title] .ib-refmark');
   await expect
@@ -345,7 +351,10 @@ async function serverLists(): Promise<Map<string, string>> {
   return new Map(served.pulls.map((p) => [p.key, p.state]));
 }
 
-/** Focus the window until `check` holds (a focus reads again at most every 20 s, a background read may have just run). */
+/**
+ * Focus the window until `check` holds (a focus reads again at most every 20 s, and forces the forge at most once a
+ * minute; a background read may have just run): the 90 s covers a minute's wait for the forge.
+ */
 async function focusUntil<T>(check: () => Promise<T>, want: T): Promise<void> {
   await expect
     .poll(

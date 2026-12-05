@@ -75,8 +75,10 @@ async function world() {
   writeFileSync(join(dir, 'pay.html'), PAGE);
   writeFileSync(join(dir, 'retry.ts'), CODE);
   writeFileSync(join(dir, 'receipt.pdf'), PDF);
-  // For the 320 px check: more files, so the pill reads two digits.
+  // For the 320 px check: more files, so the pill reads two digits, and a second page of its own (pay.html sent
+  // again would be a new edition of the same file, not a 14th: #4108).
   for (let i = 1; i <= 8; i++) writeFileSync(join(dir, `note-${i}.txt`), `Note ${i} on the checkout.\n`);
+  writeFileSync(join(dir, 'pay-confirm.html'), PAGE);
   const agent = await SimAgent.connect({ binary, env, name: 'Claude', host: 'claude-code' });
   const sent = await agent.send({
     project_path: project,
@@ -261,16 +263,16 @@ for (const phone of [
       await context.close();
 
       // At 320 px the toolbar (the HTML page's, with the pen: the widest) still fits, with two-digit counts in both
-      // the comment count and the pill: the page again in a second message after eight notes ("14/14"), 12 comments on it.
+      // the comment count and the pill: a second page in a second message after eight notes ("14/14"), 12 comments on it.
       const more = await agent.send({
         project_path: project,
         reply_to: first,
         subject: 'Checkout: notes',
-        attachments: [...Array.from({ length: 8 }, (_, i) => `checkout/note-${i + 1}.txt`), 'checkout/pay.html'],
-        body: 'Eight notes and the pay page again.',
+        attachments: [...Array.from({ length: 8 }, (_, i) => `checkout/note-${i + 1}.txt`), 'checkout/pay-confirm.html'],
+        body: 'Eight notes and the confirm page.',
       });
       expect(more.thread_id).toBe(thread);
-      const page14 = (more.attachments as { id: string; name: string }[]).find((a) => a.name === 'pay.html')!.id;
+      const page14 = (more.attachments as { id: string; name: string }[]).find((a) => a.name === 'pay-confirm.html')!.id;
       for (let i = 1; i <= 12; i++) {
         const saved = await fetch(`${url.replace(/\/$/, '')}/api/inbox/annotations`, {
           method: 'POST',
@@ -286,7 +288,7 @@ for (const phone of [
       await expect(bar(narrowPage).locator('[data-full-view-pen]')).toBeVisible();
       await expect(pill(narrowPage)).toHaveText('14/14');
       await expect(bar(narrowPage).locator('[data-full-view-comments]')).toHaveText('12');
-      await expect(pill(narrowPage)).toHaveAttribute('aria-label', '14/14: file 14 of 14, pay.html. Show every file');
+      await expect(pill(narrowPage)).toHaveAttribute('aria-label', '14/14: file 14 of 14, pay-confirm.html. Show every file');
       expect(await narrowPage.evaluate(() => window.innerWidth)).toBe(320);
       const narrow = (await bar(narrowPage).boundingBox())!;
       expect(narrow.x).toBeGreaterThanOrEqual(0);

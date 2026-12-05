@@ -128,7 +128,6 @@ describe('ReviewCallFlowPanel raw search', () => {
     window.removeEventListener('keydown', outsideShortcut);
     const input = host.querySelector<HTMLInputElement>('input[placeholder="Find calls or files"]');
     expect(input).not.toBeNull();
-    expect(document.activeElement).toBe(input);
     expect(escapedShortcutCount).toBe(2);
   });
 

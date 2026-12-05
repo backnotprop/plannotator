@@ -38,13 +38,16 @@
  * a torn last line is skipped). Only small JSON is held here, never a file's
  * bytes. A file the window sends (`uploads`, `markups`) never enters the
  * outbox: it streams through while the machine is online. An agent's answer
- * in another computer's thread waits with its files: its entry names this
- * Inbox's own pending uploads (`files`), whose bytes stay in the store's blob
- * folder, kept while the entry waits or its notice stands. They go up in
- * their own lane (inbox-outbox-file-lane.ts), each id there saved on the
- * entry as it comes (`sent_files`); the write queue passes the entry by until
- * they are all there (`outboxWaitsForFiles`), then sends the write once under
- * its key (inbox-outbox-files.ts).
+ * in another computer's thread waits with its files, and so does a new
+ * message or a reply of the person's that names this Inbox's own uploads
+ * (New message uploads here whatever its To says): its entry names those
+ * pending uploads (`files`), whose bytes stay in the store's blob folder,
+ * kept while the entry waits or its notice stands. They go up in their own
+ * lane (inbox-outbox-file-lane.ts), each id there saved on the entry as it
+ * comes (`sent_files`); the write queue passes the entry by until they are
+ * all there (`outboxWaitsForFiles`), then sends the write once under its key
+ * (inbox-outbox-files.ts). The person's later writes in that thread wait
+ * behind it.
  */
 
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -145,8 +148,9 @@ export interface OutboxEntry {
    */
   notify?: true;
   /**
-   * That answer's files (inbox-outbox-files.ts): this Inbox's own pending uploads, sent to the machine's `uploads` route
-   * just before the write, their ids there put in `body.args.attachments`. Never on the wire as they are.
+   * That answer's files, or the person's files a new message or a reply names (inbox-outbox-files.ts): this Inbox's own
+   * pending uploads, sent to the machine's `uploads` route just before the write, their ids there put in
+   * `body.args.attachments` (an answer) or in place of these in `body.uploads` (the person's). Never on the wire as they are.
    */
   files?: OutboxFile[];
   /** Their ids on that machine so far, saved as each one lands, so a retry sends no file twice. */
@@ -205,6 +209,12 @@ export function reliedOn(waiting: readonly OutboxEntry[], route: string, body: R
 /** An agent's answers in one thread of that machine keep their order among themselves: their session and thread. */
 function answerLane(entry: OutboxEntry): string | null {
   return entry.route === "agent-reply" && typeof entry.body.session === "string" ? `${entry.body.session}\u0000${entry.thread ?? ""}` : null;
+}
+
+/** The person's writes in one thread keep their order, a reply still sending its files included: the thread. */
+function personLane(entry: OutboxEntry): string | null {
+  const thread = entry.auto ? null : (entry.thread ?? routeThread(entry.route));
+  return thread ? `\u0001${thread}` : null;
 }
 
 export type AnswerClass = "delivered" | "refused" | "revoked" | "retry";
@@ -293,6 +303,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
   "POST grid/seen": "set",
+  // Grid's Hide and Unhide (inbox-grid-hidden.ts): each time keeps its larger value, so a held one lands as of then.
+  "POST grid/hidden": "set",
   "POST threads/:id/read": "set",
   "POST threads/:id/unread": "set",
   "POST threads/:id/mark-unread": "set",
@@ -336,19 +348,34 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/pulls": "set",
   // A pinned artifact lives on its thread's machine (mark `artifact-pins`): a pin or an unpin puts a state there.
   "POST artifact-pins": "set",
+  // A thread's canvas lives on the thread's machine (mark `canvas`). A save names only what the person changed
+  // (`partial`), each element under its version, and the higher version wins there: a copy puts the same state again.
+  // An Undo names the revision it takes back; a second one is answered `already` and changes nothing. A window holds
+  // one save at a time for that machine (packages/inbox/canvas/farSave.ts). Pictures' files (sent ahead of the save
+  // that names them), the board's picture and an answer to a drawing job are bytes or useful only now: never held.
+  "POST threads/:id/canvas": "set",
+  "POST threads/:id/canvas/undo": "set",
+  "POST threads/:id/canvas/files": "file",
+  "POST threads/:id/canvas/picture": "file",
+  "POST canvas/jobs/:id": "file",
   "POST messages/:id/picks": "set",
+  "POST messages/:id/reopen": "set",
   "POST messages/:id/reply": "append",
   "POST messages/:id/resolve": "set",
   "POST messages/:id/to": "set",
   "POST messages/:id/ack": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
+  // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.
+  "POST messages/:id/resume": "set",
   "POST messages/:id/reask": "append",
   "POST messages/:id/handoff/undo": "set",
   // Remove an agent from a thread and its Undo (approval "inbox-remove-agent-from-thread"): a mark on the thread's
   // own machine; a second press writes nothing.
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
+  // A thread's Rename… (mark `thread-name`): the root's name, the last one written wins; the same name writes nothing.
+  "POST threads/:id/name": "set",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "set",
   // A run starts, stops or opens a terminal now, and a secret's value is never written to the outbox: sent now from a
   // press in a window there, or not at all (inbox-run-routes.ts).
@@ -398,6 +425,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST far-wake": "set",
   "POST agent-reply": "append",
   "POST far-delivered": "set",
+  // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
+  // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
+  "POST swarm": "now",
+  // The ghost pane's press on another computer's thread: the person's words to the agents, Turn off, or "looked at".
+  "POST threads/:id/swarm": "now",
+  // Swarm's Add an agent: the person's message to the agent, written once under its key, so it waits for a computer
+  // that is away and goes when it is back, as a reply does.
+  "POST threads/:id/swarm/add": "append",
   // A routine on a linked computer (mark `routines`), from a press in a window here. A create carries its
   // `idempotency_key`, which that computer keeps on the routine (one key, one routine); an edit, a turn, a delete
   // and a restore put a state; a Stop names the run it was pressed for (`run`), so a late one never ends a later run.
@@ -412,6 +447,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/stop": "set",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/delete": "set",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
+  // The person looked at a cloud agent's change there: a state (that change, seen), taken when that computer is back.
+  "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
   "POST link-back": "set",
@@ -426,9 +463,39 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST update": "set",
 };
 
+/** How the forward treats a door write beyond its kind, read by the forward for any route that has it. */
+export interface DoorWritePolicy {
+  /**
+   * A write made while one of the same route waits and never left is folded into that one (`InboxOutbox.amend`), unless
+   * a write of the same thread is queued behind it. Only a `set` route whose body says a state (a canvas save names
+   * each element under its version, inbox-canvas-fold.ts): the folded write's own key is never stored, so a retried
+   * copy of it is queued again, and only a state makes that copy change nothing.
+   */
+  fold?: true;
+  /** A landed write changes nothing in that machine's list: the forward reads its list again after none of them. */
+  refreshList?: false;
+  /**
+   * One past OUTBOX_MAX_BODY_BYTES goes now, while that machine is online and nothing of its thread is queued for it;
+   * otherwise 503, and the window sends it later (a canvas save of one large element: a long stroke, a page of words).
+   */
+  oversizeDirect?: true;
+}
+
+/** DOOR_WRITES' routes the forward treats in more than their kind (inbox-outbox.test.ts: each is on that table). */
+export const DOOR_WRITE_POLICY: Readonly<Record<string, DoorWritePolicy>> = {
+  "POST threads/:id/canvas": { fold: true, refreshList: false, oversizeDirect: true },
+  "POST threads/:id/canvas/undo": { refreshList: false },
+};
+
 const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
-  kind === "local" ? [] : [{ kind, route: new RegExp(`^${name.slice("POST ".length).replaceAll(":id", "[^/]+")}$`) }],
+  kind === "local" ? [] : [{ kind, policy: DOOR_WRITE_POLICY[name] ?? {}, route: new RegExp(`^${name.slice("POST ".length).replaceAll(":id", "[^/]+")}$`) }],
 );
+
+/** A forwarded door write's kind and policy by its route; null when no forwarded door write has that route. */
+export function doorWrite(route: string): { kind: Exclude<DoorWriteKind, "local">; policy: DoorWritePolicy } | null {
+  const found = DOOR_WRITE_ROUTES.find((entry) => entry.route.test(route));
+  return found ? { kind: found.kind, policy: found.policy } : null;
+}
 
 /**
  * The forward's one decision, by route and never by Content-Type: a `file`,
@@ -438,7 +505,17 @@ const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
  * reach another machine).
  */
 export function doorWriteKind(route: string): Exclude<DoorWriteKind, "local"> | null {
-  return DOOR_WRITE_ROUTES.find((entry) => entry.route.test(route))?.kind ?? null;
+  return doorWrite(route)?.kind ?? null;
+}
+
+/** The thread a write's route names (`threads/<id>/…`), or null. */
+export function routeThread(route: string): string | null {
+  return /^threads\/([^/]+)\//.exec(route)?.[1] ?? null;
+}
+
+/** A write of `thread` (by its route, or the thread the window named for it): nothing of that thread goes past it. */
+export function writeOfThread(entry: Pick<OutboxEntry, "route" | "thread">, thread: string): boolean {
+  return routeThread(entry.route) === thread || entry.thread === thread;
 }
 
 /**
@@ -555,13 +632,18 @@ export class InboxOutbox {
   /**
    * A held answer's file that stalled or met a server error there: counted as a 5xx is. Nothing of the answer reached
    * that machine, so after OUTBOX_MAX_SERVER_ERRORS it ends refused (its notice says why), never "may have been delivered".
+   * True when this try ended it so.
    */
-  filesFailed(key: string, answer: { status: number; body: unknown }): void {
+  filesFailed(key: string, answer: { status: number; body: unknown }): boolean {
     const entry = this.entries.get(key);
-    if (!entry || !pending(entry)) return;
+    if (!entry || !pending(entry)) return false;
     const errors = entry.errors + 1;
-    if (errors >= OUTBOX_MAX_SERVER_ERRORS) this.settle({ ...entry, errors }, answer, "refused");
-    else this.save({ ...entry, errors });
+    if (errors < OUTBOX_MAX_SERVER_ERRORS) {
+      this.save({ ...entry, errors });
+      return false;
+    }
+    this.settle({ ...entry, errors }, answer, "refused");
+    return true;
   }
 
   /** A held answer's file that machine refused (or that is no longer here): the answer is refused, a notice. */
@@ -653,10 +735,27 @@ export class InboxOutbox {
       ...(auto && own.follows ? { follows: own.follows } : {}),
       ...(auto && own.send_by ? { send_by: own.send_by } : {}),
       ...(auto && own.notify ? { notify: true as const } : {}),
-      ...(auto && own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
+      ...(own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
       ...(after.length > 0 ? { after } : {}),
     });
     return { entry, fresh: true };
+  }
+
+  /**
+   * A write that waits and never left, given a new body (a canvas save folded into it, inbox-canvas-fold.ts), so the
+   * two go as one under its key. Null when it left, settled or is gone, or the body is past the bound: the caller then
+   * queues its own.
+   *
+   * Only a `set` write may be amended (it throws for any other). The later write's own key is stored nowhere, so a
+   * retry of it (a page that lost the answer) is folded or queued again: safe only because a set says a state, and
+   * the same state again changes nothing there. An `append` amended this way would run twice.
+   */
+  amend(key: string, body: Record<string, unknown>): OutboxEntry | null {
+    const entry = this.entries.get(key);
+    if (entry && doorWriteKind(entry.route) !== "set") throw new Error(`outbox: only a set write is amended, not ${entry.route}`);
+    if (!entry || entry.state !== "queued" || entry.left || this.inFlight.has(key)) return null;
+    if (JSON.stringify(body).length > OUTBOX_MAX_BODY_BYTES) return null;
+    return this.save({ ...entry, body: { ...body, idempotency_key: key } });
   }
 
   /**
@@ -791,13 +890,14 @@ export class InboxOutbox {
     // try, and the person's writes behind them go now.
     let ownFailed = false;
     for (;;) {
-      // A held answer whose files are still going up (their own lane, inbox-outbox-file-lane.ts) is not this queue's
-      // yet, and nor is a later answer of the same agent in the same thread: it stays behind the one before it.
+      // A write whose files are still going up (their own lane, inbox-outbox-file-lane.ts) is not this queue's yet, and
+      // nor is a later answer of the same agent in the same thread, or a later write of the person's in that thread: it
+      // stays behind the one before it.
       const waiting = new Set<string>();
       const head = this.list(machine, "pending").find((e) => {
-        const lane = answerLane(e);
-        if (outboxWaitsForFiles(e) || (lane !== null && waiting.has(lane))) {
-          if (lane !== null) waiting.add(lane);
+        const lanes = [answerLane(e), personLane(e)].filter((lane): lane is string => lane !== null);
+        if (outboxWaitsForFiles(e) || lanes.some((lane) => waiting.has(lane))) {
+          for (const lane of lanes) waiting.add(lane);
           return false;
         }
         return !(ownFailed && e.auto);

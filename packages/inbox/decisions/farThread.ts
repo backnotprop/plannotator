@@ -9,6 +9,7 @@ import { InboxApiError } from '../api';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { outboxLine } from '../machines';
 import type { HeldPick } from '../heldPicks';
+import { questionChanged } from './questionChanged';
 
 /** A linked computer by id, as the merged list last named it: its name and state (null: not one known here). */
 export function farMachine(id: string): Pick<MachineView, 'name' | 'state'> | null {
@@ -24,7 +25,8 @@ export function farMachine(id: string): Pick<MachineView, 'name' | 'state'> | nu
 export function heldSendLine(held: readonly string[] | undefined, outbox: ReadonlyMap<string, OutboxView> | undefined): { tone: 'waiting' | 'failed'; text: string } | null {
   const lines = (held ?? []).flatMap((key) => {
     const entry = outbox?.get(key);
-    const line = entry ? outboxLine(entry, farMachine(entry.machine)) : null;
+    // Refused because a question changed: never that refusal's own words (its key and revision); the dialog says why.
+    const line = entry ? (questionChanged(entry) ? { tone: 'failed' as const, text: 'Not sent' } : outboxLine(entry, farMachine(entry.machine))) : null;
     return line ? [line] : [];
   });
   return lines.find((line) => line.tone === 'failed') ?? lines[0] ?? null;

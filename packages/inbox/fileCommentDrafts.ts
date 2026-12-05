@@ -43,6 +43,12 @@ export function keepFileDrafts(key: string, kept: readonly FileCommentDraft[]): 
   else drafts.set(key, [...kept]);
 }
 
+/** Whether a comment written in a file waits here for it (a reload would lose it: this window's memory only). */
+export function fileDraftsWaiting(): boolean {
+  for (const kept of drafts.values()) if (kept.some(draftHasWords)) return true;
+  return false;
+}
+
 /** Whether a draft holds anything worth keeping. */
 export function draftHasWords(draft: FileCommentDraft): boolean {
   switch (draft.kind) {

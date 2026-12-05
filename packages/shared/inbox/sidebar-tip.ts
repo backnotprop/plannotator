@@ -9,19 +9,19 @@
  * saved: config.json `inboxSidebarRev` counts the saves, so a layout set back to the default still counts), a day or
  * more after the person's first use, until it was shown once. It stands outside the order of the line of one-time
  * dialogs (reveals.ts), but keeps its 40-minute gap both ways (the server: `tipFree`, `RevealState.tipShownAt`): it
- * never shows within the gap of a dialog, and no dialog follows it within the gap. The claim stamps only
- * config.json `inboxReveals.sidebar_tip`, when it shows (every way out is final), with the page's key so that page's
- * retry after a lost answer is shown it again and no other window is.
+ * never shows within the gap of a dialog, and no dialog follows it within the gap. It writes only
+ * `inboxReveals.sidebar_tip`. Shown means seen, as the message rail tip (seen-tip.ts): today's page holds it for its
+ * key (`step: "hold"`) and says when it was seen (`step: "seen"`); the third hold is final. A page from before the split
+ * sends no step: its claim stamps it at once, with the page's key so that page's retry after a lost answer is shown it
+ * again and no other window is.
  */
+import { seenTipClaim, seenTipSeen, type SeenTipSaved, type SeenTipStep } from "./seen-tip";
 
 /** A day after first use: never on a first-run day. */
 export const SIDEBAR_TIP_TENURE_MS = 24 * 60 * 60 * 1000;
 
-/** What config.json keeps: `inboxReveals.sidebar_tip`. */
-export interface SidebarTipSaved {
-  shownAt?: string;
-  key?: string;
-}
+/** What the Inbox keeps: `inboxReveals.sidebar_tip`. */
+export type SidebarTipSaved = SeenTipSaved;
 
 export interface SidebarTipState {
   /** A sidebar layout was saved at least once (config.json `inboxSidebarRev` above 0, or a saved `inboxSidebar`). */
@@ -31,6 +31,8 @@ export interface SidebarTipState {
   /** This Inbox keeps first use (a release build). A dev build keeps none, so it asks for no tenure. */
   tenure: boolean;
   saved: SidebarTipSaved | undefined;
+  /** The message rail tip's record (`inboxReveals.ticks_tip`): no new drawing while a window holds that card unseen. */
+  other?: SeenTipSaved;
 }
 
 function tenured(state: SidebarTipState, now: number): boolean {
@@ -45,13 +47,16 @@ export function sidebarTipDue(state: SidebarTipState, at: string): boolean {
 }
 
 /**
- * A page about to show the tip claims it at `at`. `show`: the page draws it. `save`: what to write to config.json
- * (`inboxReveals.sidebar_tip`), or null for nothing. The same page's key again (a retry after a lost answer) is shown
- * it again without a write, unless the sidebar was customized meanwhile; any other claim once it is stamped gets no.
+ * A page about to show the tip claims it at `at` (seen-tip.ts `seenTipClaim`). `show`: the page draws it. `save`: what
+ * to write (`inboxReveals.sidebar_tip`), or null for nothing. Never once the sidebar was customized, not even the same
+ * page's retry.
  */
-export function sidebarTipClaim(state: SidebarTipState, key: string | null, at: string): { show: boolean; save: SidebarTipSaved | null } {
+export function sidebarTipClaim(state: SidebarTipState, key: string | null, at: string, step: SeenTipStep | null = null): { show: boolean; save: SidebarTipSaved | null } {
   if (state.customized) return { show: false, save: null };
-  if (key && state.saved?.shownAt && state.saved.key === key) return { show: true, save: null };
-  if (!sidebarTipDue(state, at)) return { show: false, save: null };
-  return { show: true, save: { ...state.saved, shownAt: at, ...(key ? { key } : {}) } };
+  return seenTipClaim(state.saved, sidebarTipDue(state, at), key, at, step, state.other);
+}
+
+/** The page that holds the tip says at `at` it was seen (seen-tip.ts `seenTipSeen`). */
+export function sidebarTipSeen(state: SidebarTipState, key: string, at: string): { seen: boolean; save: SidebarTipSaved | null } {
+  return seenTipSeen(state.saved, key, at);
 }

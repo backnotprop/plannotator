@@ -33,6 +33,7 @@ import {
   type ReplyDraftFileOps,
   type ReplyDraftFileRef,
 } from "@plannotator/core/inbox-reply-draft";
+import { inboxDiagramPartQuoteShown } from "@plannotator/core/inbox-diagram-part-quote";
 import { inboxHasUnsent, inboxMarksHave, inboxRowArchived, type InboxDraftFile, type InboxListRow, type InboxReplyDraft, type InboxReplyDraftRow, type InboxUpload } from "@plannotator/core/inbox-types";
 import { checkInboxReplyDraftInput } from "@plannotator/shared/inbox/reply-drafts";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -93,7 +94,8 @@ export interface LostDraft {
 /** A lost draft's words as the "Not sent" list holds them, each part small enough for one held write (40,000 characters). */
 export function lostDraftParts(lost: LostDraft, size = 40_000): string[] {
   const lines = [lost.words.trim() === "" ? "" : lost.words];
-  if (lost.quote) lines.push(lost.quote.words ? `Replying to words in a message: “${lost.quote.words}”` : "Replying to a message");
+  // A diagram's part shows as the window's quote line does ("Part · Drawing"), not as the words its agent gets.
+  if (lost.quote) lines.push(lost.quote.words ? `Replying to words in a message: “${inboxDiagramPartQuoteShown(lost.quote.words) ?? lost.quote.words}”` : "Replying to a message");
   if (lost.files.length > 0) lines.push(`Attached: ${lost.files.join(", ")}`);
   const text = lines.filter(Boolean).join("\n\n");
   const parts: string[] = [];

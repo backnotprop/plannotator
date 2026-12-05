@@ -56,8 +56,8 @@ export function KeyboardSettings() {
               Show keys on buttons
             </span>
             <span className="ib-desc" id="ib-key-hints-desc">
-              The key beside a button or in its tooltip, like the E on Mark read. Every key is listed under {map} and behind the keyboard button by the light and dark
-              switch.
+              The key beside a button or in its tooltip, like the E on Mark read. Every key is listed under {map} and in the sidebar&apos;s Help menu, under Keyboard
+              shortcuts.
             </span>
           </span>
           <span className="ib-ctl">

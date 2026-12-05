@@ -24,13 +24,14 @@ import {
   realpathSync,
 } from "fs";
 import { execSync } from "child_process";
+import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
 import { isFaviconStyle, type FaviconStyle } from './favicon';
 import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './agent-terminal';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
-import { INBOX_TOOL_NAME, inboxAgentWords, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
+import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
 import { parseAnnotateView, type AnnotateView } from '@plannotator/core/config-types';
 export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
 
@@ -325,6 +326,12 @@ export interface PlannotatorConfig {
    */
   autoUpdate?: boolean;
   /**
+   * Anonymous daily usage totals (packages/shared/usage-report.ts): false turns
+   * them off (Settings → About → Privacy). Default: on. DO_NOT_TRACK,
+   * NO_ANON_PING and CI turn them off whatever this says; nothing turns them on.
+   */
+  usageMetrics?: boolean;
+  /**
    * Update notices: whether Plannotator asks GitHub (every few minutes per machine,
    * from the machine, never the browser) whether a newer stable release
    * exists, and tells you in the Inbox, the review windows and the terminal.
@@ -428,6 +435,13 @@ export interface PlannotatorConfig {
    */
   inboxTextSize?: number;
   /**
+   * The Plannotator Inbox window's font: '' (unset) the theme's, `serif`,
+   * `sans-serif`, `monospace`, or an installed family's name. Written by the
+   * Inbox's Settings → General → Appearance through POST /api/inbox/settings
+   * `{ font }`.
+   */
+  inboxFont?: string;
+  /**
    * The Inbox reaction tray's saved emoji (approval "inbox-reaction-tray"):
    * up to 5, each with the person's name for it (optional), in the order
    * saved, each with its skill (optional: a skill name, approval
@@ -482,11 +496,20 @@ export interface PlannotatorConfig {
    * (core `INBOX_SIDEBAR_ITEMS`): the order of the top and bottom stacks, and the items hidden. Unset: today's
    * sidebar. Written by the sidebar's right-click menu and its Customize panel through POST /api/inbox/settings
    * `{ sidebar }`. Read leniently (core `inboxSidebarRead`): a name this build does not know is dropped, and an item
-   * the layout does not name takes its default place.
+   * the layout does not name takes its default place. `v: 2` marks a layout stored by a build from 2026-12-01 on
+   * (core `INBOX_SIDEBAR_STORE_VERSION`); one without it in the old default order reads with Drafts under Inbox.
    */
-  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[] };
+  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[]; v?: number };
   /** How many times `inboxSidebar` was saved: windows take a layout only when it is newer than the last they took. */
   inboxSidebarRev?: number;
+  /**
+   * The Connect agent pill's one switch-off (packages/server/inbox-connect-pill-off.ts): when the server turned the
+   * sidebar's `copy-prompt` item off by itself, a day after the first agent connected. Once set it never runs again,
+   * so a person who turns the pill back on keeps it. `rev`: the `inboxSidebarRev` that switch-off saved (absent when
+   * the item was already hidden); `first`: that save was the first layout ever saved (the Sidebar tip still counts
+   * the sidebar as never customized). Written by the server only, to state.json (MACHINE_STATE_KEYS).
+   */
+  inboxSidebarConnectOff?: { at?: string; rev?: number; first?: boolean };
   /**
    * The Inbox's onboarding tour, per machine (approval "inbox-onboarding-tour"):
    * when it was started, finished or skipped, and whether the first real thread
@@ -503,9 +526,10 @@ export interface PlannotatorConfig {
    * `{ experimental: { grid } }`. `grid`: the Inbox's Grid page
    * (approval "inbox-agent-grid"). `decisionMode`: the old place of Decision
    * mode's switch, now `inboxDecisionMode`; read only as its fallback
-   * (`inboxDecisionModeOn`), never written.
+   * (`inboxDecisionModeOn`), never written. `coordinator`: this computer's
+   * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -608,6 +632,12 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
+   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
+   * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
+   * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
+   */
+  inboxThreadTicks?: boolean;
+  /**
    * The "Star the repo" ask (approval "star-ask", 2026-11-06), once across
    * every surface (packages/shared/star-ask.ts reads and writes it, nothing
    * else does). `shownAt`: a surface showed it, so none shows it again.
@@ -685,6 +715,12 @@ export interface PlannotatorConfig {
    * `POST /api/inbox/settings` `{ chapter_diagrams: { on } }`, read on every request (`inboxChapterDiagramsOn`).
    */
   inboxChapterDiagrams?: boolean;
+  /**
+   * The canvas in every thread (docs/agent-guides/inbox-canvas.md): on unless `false`; Settings has no row for it.
+   * On: Canvas in the reply box's + menu, and `plannotator inbox canvas` for agents. Off: none of it, and every stored
+   * canvas is kept. Written by `POST /api/inbox/settings` `{ canvas: { on } }` (`plannotator inbox capability canvas`).
+   */
+  inboxCanvas?: boolean;
   /**
    * Plans in the Inbox (packages/shared/plans/switch.ts): the plan library of every plan plan review handled. Off
    * unless the person turns it on (`plannotator plans`, or `POST /api/inbox/settings` `{ plans: { on } }` from the
@@ -770,6 +806,7 @@ export interface PlannotatorConfig {
     /** The welcome to the code review Inbox (reveals.ts `review_welcome`): claimed once, as the Board's. */
     review_welcome?: { shownAt?: string; key?: string };
     board?: { shownAt?: string; key?: string };
+    /** The Checklist's dialog, retired (the checklist is on for everybody, 2026-12-04): kept as written, read by nothing. */
     steps?: { shownAt?: string; key?: string };
     agent_rules?: { shownAt?: string; key?: string };
     /** The personal agents dialog (core/inbox-personal-agents.ts): claimed once, as the Board's; nothing to turn on. */
@@ -800,12 +837,21 @@ export interface PlannotatorConfig {
     theme_chooser?: { shownAt?: string; key?: string };
     /** The Launch tip (approval "launch-tip"; packages/shared/inbox/launch-tip.ts): stamped once when shown, outside the line. */
     launch_tip?: { shownAt?: string; key?: string; launchedAt?: string };
-    /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): stamped once when shown, outside the line. */
-    sidebar_tip?: { shownAt?: string; key?: string };
+    /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): held while unseen, stamped once seen, outside the line. */
+    sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
+    /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
+    swarm_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
+    /**
+     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
+     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     */
+    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string; holds?: number };
+    /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
+    old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };
   /** `enabled` / `volume` are settings (config.json); `dialogDueFor` / `dialogShownFor` are machine state (state.json). */
   inboxSound?: {
@@ -861,6 +907,19 @@ export interface PlannotatorConfig {
    * a tagged machine, which has no owner. Config only. Default: none.
    */
   inboxTailscaleAllow?: string[];
+  /**
+   * The address the person opens the Plannotator Inbox at when it is not this
+   * computer's localhost (a reverse proxy, a tunnel, another device), e.g.
+   * `https://inbox.example.com/`. The base of every link the Inbox hands to
+   * agents (MCP tool results, the replies the bridge delivers), so a link an
+   * agent pastes opens from where the person reads it. Without it, those links
+   * use the Inbox's tailnet address while "Over your tailnet" serves it, else
+   * localhost. The registry, the startup line and the window keep the local
+   * address. An http(s) URL with an optional path; no query, fragment or
+   * credentials. PLANNOTATOR_INBOX_PUBLIC_URL wins over this key. Read once
+   * when the Inbox starts. Default: unset.
+   */
+  inboxPublicUrl?: string;
   inboxCloudflareAccess?: {
     on?: boolean;
     host?: string;
@@ -897,10 +956,11 @@ export interface PlannotatorConfig {
    * "Scratch folders", where "New scratch folder" makes each new folder (an
    * absolute path; default `<dataDir>/scratch`). Moving it applies to new
    * folders only. `startIn`: Settings → Agents' "Start new agents in": `rex` starts each new agent that can run in
-   * Rex in a tab of Rex (superlogical.com/rex) when Rex is on this computer; anything else (the default) runs it in
+   * Rex in a tab of Rex (superlogical.com/rex) when Rex is on this computer; `t3` starts each new agent that T3 Code
+   * can run as a thread of T3 Code when T3 Code is open on this computer; anything else (the default) runs it in
    * the background.
    */
-  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" };
+  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" };
   /**
    * Inject a Plannotator Flavored Markdown reminder into every EnterPlanMode
    * call so the agent is aware it can enrich plans with code-file links,
@@ -1160,7 +1220,7 @@ function getStatePath(): string {
 const MACHINE_STATE_KEYS = [
   "inboxAgentNotes", "inboxTour", "inboxBoardIntro", "inboxListIntro", "inboxVoiceIntro", "inboxSnoozeIntro",
   "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
-  "inboxNoteSectionsKept",
+  "inboxNoteSectionsKept", "inboxSidebarConnectOff",
 ] as const;
 type MachineStateKey = (typeof MACHINE_STATE_KEYS)[number];
 /** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`). */
@@ -1276,7 +1336,8 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | inboxReveals                            | stamps: later spacing clocks, earliest `waitingSince`, `shownFor` union |
  * | inboxSnoozeIntro                        | stamps, earliest `firstUseAt`                                           |
  * | inboxBoardIntro, inboxVoiceIntro,       | stamps: shown, skipped, used or not-needed anywhere stays so            |
- * | inboxThemeChooser, inboxPriorityIntro   |                                                                         |
+ * | inboxThemeChooser, inboxPriorityIntro,  |                                                                         |
+ * | inboxSidebarConnectOff                  |                                                                         |
  * | launch                                  | stamps per campaign: shown anywhere stays shown                         |
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |
@@ -1436,6 +1497,17 @@ function copyJson<T>(value: T): T {
     return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, copyJson(inner)])) as T;
   }
   return value;
+}
+
+/**
+ * config.json for a caller that must not act on a failed read: null when the
+ * file is there but cannot be read or is not a JSON object (loadConfig answers
+ * `{}` then, which reads as "nothing set"). Missing or blank: `{}`. The note
+ * refresh uses it, so an unreadable file never rewrites notes without rules.
+ */
+export function loadConfigOrNull(): PlannotatorConfig | null {
+  const read = readConfigForSave(getConfigPath());
+  return read.ok ? withMachineState(read.config as Record<string, unknown>, readState().state) : null;
 }
 
 function loadSettings(options: { quiet?: boolean }): Record<string, unknown> {
@@ -2091,12 +2163,12 @@ function parseLaunchFlag(value: unknown): boolean | undefined {
  * so as the default. `model` only when it is a plain model name;
  * `settingsFile` (Claude settings file) as typed, read at each start;
  * `scratchDir` only when it is an absolute path other than `/` (null: the default, `<dataDir>/scratch`);
- * `startIn` `rex` only when it says exactly that (anything else: `inbox`).
+ * `startIn` `rex`, `t3` or `orca` only when it says exactly that (anything else: `inbox`).
  */
 export function resolveInboxLaunch(
   config: PlannotatorConfig,
   platform: NodeJS.Platform = process.platform,
-): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" } {
+): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" } {
   const raw: unknown = config.inboxLaunch;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as NonNullable<PlannotatorConfig["inboxLaunch"]>) : {};
   // `"inboxLaunch": false` (or "off") by hand: the whole feature off.
@@ -2108,7 +2180,7 @@ export function resolveInboxLaunch(
     model: typeof value.model === "string" && LAUNCH_MODEL.test(value.model) ? value.model : null,
     settingsFile: typeof value.settingsFile === "string" && value.settingsFile.trim() ? value.settingsFile.trim() : null,
     scratchDir: typeof value.scratchDir === "string" && isAbsolute(value.scratchDir) && resolve(value.scratchDir) !== resolve("/") ? resolve(value.scratchDir) : null,
-    startIn: value.startIn === "rex" ? "rex" : "inbox",
+    startIn: value.startIn === "rex" || value.startIn === "t3" || value.startIn === "orca" ? value.startIn : "inbox",
   };
 }
 
@@ -2249,6 +2321,9 @@ export function resolveAutoUpdate(
  * Env `0` / `false` / `off` / `disabled` turn it off and `1` / `true` / `on`
  * turn it on; an empty or unrecognized value counts as unset.
  */
+/** Whether config.json has the canvas on: on unless `inboxCanvas` is false (the Inbox and the agent's `--help` both ask this). */
+export const inboxCanvasOn = (config: { inboxCanvas?: boolean }): boolean => config.inboxCanvas !== false;
+
 export function resolveUpdateCheck(
   config: PlannotatorConfig,
   env: NodeJS.ProcessEnv = process.env,
@@ -2259,21 +2334,18 @@ export function resolveUpdateCheck(
 }
 
 /** What in the environment turns the daily ping off (it can only turn it off). */
-export type TelemetryEnvOff = "DO_NOT_TRACK" | "NO_ANON_PING" | "CI";
+export type TelemetryEnvOff = "NO_ANON_PING" | "CI";
 
 /** The CI variables that turn the daily ping off when set (CI itself: unless "0" or "false"). */
 export const TELEMETRY_CI_VARS = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD", "CODEBUILD_BUILD_ID"] as const;
 
 /**
  * The environment's hard off for the daily ping, or undefined. In order:
- * DO_NOT_TRACK set to anything but empty, 0, false, no or off (donottrack.sh);
  * NO_ANON_PING set to any non-empty value other than "0" (the NO_COLOR
- * convention); a CI variable. No value turns the ping on.
+ * convention); a CI variable. No value turns the ping on. DO_NOT_TRACK is not
+ * read here: the ping's one off switch is NO_ANON_PING (see doNotTrackSet).
  */
 export function parseTelemetryEnvOff(env: NodeJS.ProcessEnv = process.env): TelemetryEnvOff | undefined {
-  // DO_NOT_TRACK is the shared developer convention (donottrack.sh): honoured quietly, never named to users.
-  const dnt = env.DO_NOT_TRACK?.trim().toLowerCase();
-  if (dnt && !["0", "false", "no", "off"].includes(dnt)) return "DO_NOT_TRACK";
   const noPing = env.NO_ANON_PING;
   if (noPing !== undefined && noPing !== "" && noPing.trim() !== "0") return "NO_ANON_PING";
   for (const name of TELEMETRY_CI_VARS) {
@@ -2281,6 +2353,18 @@ export function parseTelemetryEnvOff(env: NodeJS.ProcessEnv = process.env): Tele
     if (v && v !== "0" && v !== "false") return "CI";
   }
   return undefined;
+}
+
+/**
+ * Whether DO_NOT_TRACK (the donottrack.sh convention) is set: any value but
+ * empty, 0, false, no or off. For usage metrics only. The anonymous daily ping
+ * deliberately ignores it and obeys only NO_ANON_PING (owner decision,
+ * 2026-12-01: "DO_NOT_TRACK stops only the new metrics; the ping obeys only
+ * NO_ANON_PING").
+ */
+export function doNotTrackSet(env: NodeJS.ProcessEnv = process.env): boolean {
+  const dnt = env.DO_NOT_TRACK?.trim().toLowerCase();
+  return !!dnt && !["0", "false", "no", "off"].includes(dnt);
 }
 
 /** The PLANNOTATOR_UPDATE_CHECK override, or undefined when it does not decide. */
@@ -2382,10 +2466,15 @@ export const AUTO_RELOAD_DEFAULT = true;
  * empty or unrecognized value counts as unset.
  */
 export function resolveAutoReload(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseAutoReloadEnv(env) ?? parseConfigBoolean(config.autoReload) ?? AUTO_RELOAD_DEFAULT;
+}
+
+/** The PLANNOTATOR_AUTO_RELOAD override, or undefined when it does not decide. */
+export function parseAutoReloadEnv(env: NodeJS.ProcessEnv = process.env): boolean | undefined {
   const v = env.PLANNOTATOR_AUTO_RELOAD?.trim().toLowerCase();
   if (v === "1" || v === "true" || v === "on") return true;
   if (v === "0" || v === "false" || v === "off" || v === "disabled") return false;
-  return parseConfigBoolean(config.autoReload) ?? AUTO_RELOAD_DEFAULT;
+  return undefined;
 }
 
 /**
@@ -2428,7 +2517,8 @@ export function resolvePlanReview(config: PlannotatorConfig, env: NodeJS.Process
 /**
  * The hosts that register the Inbox's `plannotator_inbox` tool. The Pi
  * extension registers it as `pi` in Oh My Pi too: OMP has no Inbox host key
- * of its own (yet), so `inboxTool.pi` and the Pi default decide there.
+ * of its own (yet), so `inboxTool.pi` decides there, with OMP's own default
+ * (on: resolvePiInboxTool).
  * `dsh` is the DeepSeek Harness plugin (`@plannotator/dsh`), `cline` the
  * Cline plugin (`@plannotator/cline`).
  */
@@ -2538,9 +2628,30 @@ export function resolveInboxReminder(
   config: PlannotatorConfig,
   env: NodeJS.ProcessEnv,
   host: InboxToolHost,
+  toolOn: boolean = resolveInboxTool(config, env, host),
 ): boolean {
   // Code review only (inboxAgentWords): no reminder, whatever the person's own switch says.
-  return INBOX_REMINDER_HOSTS.includes(host) && resolveInboxTool(config, env, host) && inboxAgentWords(config).reminder && (configuredInboxReminder(config, host) ?? true);
+  return INBOX_REMINDER_HOSTS.includes(host) && toolOn && inboxAgentWords(config).reminder && (configuredInboxReminder(config, host) ?? true);
+}
+
+/** The Inbox tool's default in Oh My Pi (resolvePiInboxTool): on. Its own value, not the agent tool's, so either can change alone. */
+export const INBOX_TOOL_OMP_DEFAULT = true;
+
+/**
+ * Whether the Pi extension registers the Inbox tool, and so polls for the
+ * person's replies (the wake), in Pi or in Oh My Pi. Both read `inboxTool.pi`
+ * and PLANNOTATOR_INBOX_TOOL exactly as resolveInboxTool does; only the
+ * default differs, as the `plannotator` agent tool's does: off on Pi, on in
+ * Oh My Pi (INBOX_TOOL_OMP_DEFAULT). The Inbox's connect step installs the extension in OMP with
+ * `omp plugin install` and writes no `inboxTool` key for it, since that key
+ * is Pi's too (inbox-agents.ts, the "oh-my-pi" agent).
+ */
+export function resolvePiInboxTool(
+  config: PlannotatorConfig,
+  env: NodeJS.ProcessEnv,
+  piHost: "pi" | "oh-my-pi",
+): boolean {
+  return parseInboxToolEnv(env) ?? configuredInboxTool(config, "pi") ?? (piHost === "oh-my-pi" ? INBOX_TOOL_OMP_DEFAULT : INBOX_TOOL_DEFAULTS.pi);
 }
 
 /**
@@ -2554,9 +2665,126 @@ export function resolveInboxReminder(
 export function resolveInboxReminderText(
   config: PlannotatorConfig,
   host: InboxToolHost,
-  options: { wakes?: boolean; toolName?: string } = {},
+  options: { wakes?: boolean; toolName?: string; rules?: string | null } = {},
 ): string {
-  return inboxReminderFor(inboxReminderCustomText(config, host), options.toolName ?? INBOX_TOOL_NAME, { wakes: options.wakes, rules: inboxReminderRulesText(config, host) });
+  const rules = options.rules === undefined ? inboxReminderRulesText(config, host) : options.rules;
+  return inboxReminderFor(inboxReminderCustomText(config, host), options.toolName ?? INBOX_TOOL_NAME, { wakes: options.wakes, rules });
+}
+
+/**
+ * The file a host's agent reads the Inbox note from, as the Inbox writes it
+ * (`noteTarget` in packages/server/inbox-agent-notes.ts; inbox-note-rules.test.ts
+ * keeps the two equal): Claude Code's `rules/plannotator-inbox.md` in its
+ * config folder, Pi's first instructions file that exists (it reads one),
+ * OpenCode's `AGENTS.md`. Null for any other host.
+ */
+export function inboxNoteFileOf(host: string, env: Readonly<Record<string, string | undefined>>, homeDir: string): string | null {
+  const dir = (name: string): string | null => {
+    const value = env[name]?.trim();
+    if (!value) return null;
+    const path = value === "~" ? homeDir : value.startsWith("~/") ? join(homeDir, value.slice(2)) : value;
+    return isAbsolute(path) ? path : null;
+  };
+  if (host === "claude-code") return join(dir("CLAUDE_CONFIG_DIR") ?? join(homeDir, ".claude"), "rules", "plannotator-inbox.md");
+  if (host === "opencode") return join(dir("OPENCODE_CONFIG_DIR") ?? join(dir("XDG_CONFIG_HOME") ?? join(homeDir, ".config"), "opencode"), "AGENTS.md");
+  if (host === "pi") {
+    const pi = dir("PI_CODING_AGENT_DIR") ?? join(homeDir, ".pi", "agent");
+    const names = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
+    return names.map((name) => join(pi, name)).find((path) => existsSync(path)) ?? null;
+  }
+  return null;
+}
+
+/**
+ * The rules a host's reminder carries this session: the person's rules
+ * (inboxReminderRulesText), or null when the agent's own instructions file
+ * already holds the Inbox note with exactly these rules (inboxNoteHoldsRules):
+ * the agent reads them there, so they reach it once. Note off, no file, a file
+ * Plannotator could not update, an older Inbox that has not written them yet,
+ * or a note edited so the rules are gone: the reminder carries them, as before.
+ * Read once per session start, with the switch; the file only when there are rules.
+ */
+export function inboxReminderRulesFor(
+  config: PlannotatorConfig,
+  host: InboxToolHost,
+  place: { env: Readonly<Record<string, string | undefined>>; homeDir: string } = { env: process.env, homeDir: homedir() },
+): string | null {
+  const rules = inboxReminderRulesText(config, host);
+  if (rules === null) return null;
+  const file = inboxNoteFileOf(host, place.env, place.homeDir);
+  try {
+    if (file && inboxNoteHoldsRules(readFileSync(file, "utf8"), rules)) return null;
+  } catch {
+    // No file, or not readable: the reminder carries them.
+  }
+  return rules;
+}
+
+/** A file's size, time and inode (a key that changes when the file does), or `none`. */
+function statKey(path: string | null): string {
+  try {
+    if (path) {
+      const stat = statSync(path);
+      return `${path}:${stat.size}:${stat.mtimeMs}:${stat.ino}`;
+    }
+  } catch {
+    // No file.
+  }
+  return `${path}:none`;
+}
+
+/**
+ * config.json as it is now, for a process that runs for long: read again only
+ * when the file's size, time or inode changed (one stat per call), so a save in
+ * Settings reaches it. `initial` is the config the process just loaded. A read
+ * that fails (loadConfigOrNull: the file there but unreadable, a save half
+ * done) keeps the last good one, and is tried again at the next change.
+ */
+export function inboxConfigWatch(initial: PlannotatorConfig, path: string = getConfigPath(), read: () => PlannotatorConfig | null = loadConfigOrNull): () => PlannotatorConfig {
+  let seen = statKey(path);
+  let current = initial;
+  return () => {
+    const key = statKey(path);
+    if (key !== seen) {
+      const next = read();
+      if (next !== null) {
+        seen = key;
+        current = next;
+      }
+    }
+    return current;
+  };
+}
+
+/**
+ * inboxReminderRulesFor asked again on every request, for a host that builds
+ * its system prompt per request (OpenCode reads its AGENTS.md then): the note
+ * file is stat'ed each time and read again only when its path, size or
+ * modification time changed, or the rules did, so the answer follows the note
+ * and the rules as they change (the person saves new rules, the Inbox writes
+ * them into the note, the note is turned off) and costs one stat. `config`: a
+ * getter (inboxConfigWatch) for the rules as config.json holds them now, so
+ * the note is compared with the current rules, never the ones of the start.
+ */
+export function inboxReminderRulesWatch(
+  config: PlannotatorConfig | (() => PlannotatorConfig),
+  host: InboxToolHost,
+  place: { env: Readonly<Record<string, string | undefined>>; homeDir: string } = { env: process.env, homeDir: homedir() },
+): () => string | null {
+  const configNow = typeof config === "function" ? config : () => config;
+  let seen: string | null = null;
+  let answer: string | null = null;
+  return () => {
+    const now = configNow();
+    const rules = inboxReminderRulesText(now, host);
+    if (rules === null) return null;
+    const key = `${statKey(inboxNoteFileOf(host, place.env, place.homeDir))}\0${rules}`;
+    if (key !== seen) {
+      seen = key;
+      answer = inboxReminderRulesFor(now, host, place);
+    }
+    return answer;
+  };
 }
 
 /**
@@ -2580,6 +2808,55 @@ export function resolveInboxPhones(
   return coerceConfigBoolean(config.inboxPhones, false);
 }
 
+const warnedInvalidInboxPublicUrls = new Set<string>();
+
+/**
+ * Resolve the address the person set for the links the Plannotator Inbox
+ * hands to agents (`inboxAgentBaseUrl` in packages/server/inbox-agent-links.ts
+ * puts it first).
+ *
+ * Priority (highest wins):
+ *   PLANNOTATOR_INBOX_PUBLIC_URL env var  →  config.inboxPublicUrl  →  undefined
+ *
+ * An empty env var turns a config value off. The result always ends in one
+ * slash so `#thread=<id>` appends to it. A value that is not an http(s) URL,
+ * or carries a query, fragment or credentials, warns once on stderr and
+ * resolves to undefined: agents then get the next address in the order.
+ */
+export function resolveInboxPublicUrl(
+  config: PlannotatorConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const envVal = env.PLANNOTATOR_INBOX_PUBLIC_URL;
+  const raw = envVal !== undefined ? envVal : config.inboxPublicUrl;
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim();
+  if (text === "") return undefined;
+  const parsed = text.length <= INBOX_PUBLIC_URL_MAX && URL.canParse(text) ? new URL(text) : null;
+  if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.search && !parsed.hash && !parsed.username && !parsed.password) {
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}/`;
+  }
+  if (!warnedInvalidInboxPublicUrls.has(text)) {
+    warnedInvalidInboxPublicUrls.add(text);
+    process.stderr.write(
+      `[plannotator] Warning: invalid Inbox public URL ${JSON.stringify(inboxPublicUrlForLog(text))}: expected an http(s) URL of at most ${INBOX_PUBLIC_URL_MAX} characters with no query, fragment or credentials; agents get the Inbox's own address\n`,
+    );
+  }
+  return undefined;
+}
+
+/** The longest address `resolveInboxPublicUrl` takes. */
+export const INBOX_PUBLIC_URL_MAX = 2048;
+
+/**
+ * A refused address as the warning shows it: never its credentials (`user:password@` becomes `***@`, parsed or not),
+ * and at most 200 characters.
+ */
+export function inboxPublicUrlForLog(text: string): string {
+  const redacted = text.replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#]*@/i, "$1***@");
+  return redacted.length > 200 ? `${redacted.slice(0, 200)}…` : redacted;
+}
+
 /**
  * The experimental features this build knows: the name PLANNOTATOR_EXPERIMENTAL
  * lists (kebab case) and the key it is saved under in config.json
@@ -2588,6 +2865,8 @@ export function resolveInboxPhones(
  */
 export const EXPERIMENTAL_FEATURES = {
   grid: "grid",
+  swarm: "swarm",
+  coordinator: "coordinator",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
@@ -3274,7 +3553,7 @@ export function resolveBitbucketApiUrl(env: Record<string, string | undefined> =
   if (!warnedBitbucketApiUrls.has(raw)) {
     warnedBitbucketApiUrls.add(raw);
     console.error(
-      `[plannotator] Ignoring PLANNOTATOR_BITBUCKET_API_URL: must be an https URL (or http on localhost). Using ${DEFAULT_BITBUCKET_API_URL}.`,
+      `[plannotator] Ignoring PLANNOTATOR_BITBUCKET_API_URL: must be an https URL (or http on localhost). Using ${DEFAULT_BITBUCKET_API_URL}`,
     );
   }
   return DEFAULT_BITBUCKET_API_URL;

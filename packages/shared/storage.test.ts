@@ -37,6 +37,22 @@ describe("storage data directory", () => {
   });
 });
 
+test("a resubmit that only changes line endings keeps the latest version and its bytes (#3800)", () => {
+  env.reset();
+  process.env.PLANNOTATOR_DATA_DIR = env.makeTempDir();
+  const windows = "# Harbor rollout\r\n\r\n- [ ] First step\r\n";
+  const editor = "# Harbor rollout\n\n- [ ] First step\n";
+  const first = saveToHistory("harbor", "harbor-rollout", windows);
+  expect(saveToHistory("harbor", "harbor-rollout", editor)).toEqual({ ...first, isNew: false });
+  expect(readFileSync(first.path, "utf-8")).toBe(windows);
+  expect(getVersionCount("harbor", "harbor-rollout")).toBe(1);
+
+  // A real change is still a new version.
+  const edited = saveToHistory("harbor", "harbor-rollout", `${editor}- [ ] Second step\n`);
+  expect(edited).toMatchObject({ version: 2, isNew: true });
+  expect(getVersionCount("harbor", "harbor-rollout")).toBe(2);
+});
+
 describe("the agent that submitted a version", () => {
   test("written beside it, before it; none known, none written (and none left from a version number used before)", () => {
     env.reset();

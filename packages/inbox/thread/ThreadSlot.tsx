@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
-import { closeTo } from '../app/focus';
+import { useThreadCanvas } from '../canvas/useThreadCanvas';
+import { closeByPerson } from '../app/focus';
+import { openedFromWall } from '../app/wallReturn';
 import { writeRoute } from '../app/writeRoute';
 import { CardChip } from '../board/CardChip';
 import { NotificationAsk } from '../components/NotificationAsk';
@@ -17,13 +19,15 @@ import { useFarStepsReread } from './useFarStepsReread';
 import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
 import { MAIN_PANE, type PaneId } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
-import { PaneScopeContext } from '../panes/scope';
+import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { priorityAction } from '../priority';
 import { threadLink } from '../rowMenu';
 import { threadBoardCard } from '../steps/model';
 import { openTakenBack } from '../takenBackCompose';
 import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
+import { useFocusSubject } from './focusSubject';
+import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotHost } from './slotHost';
 
 export interface ThreadSlotProps {
@@ -63,17 +67,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
-  /** Focus was in the thread's place when it gave way to the thread: it goes to the thread's subject. */
-  const focusSubject = useRef(false);
-  useEffect(() => {
-    focusSubject.current = false;
-  }, [threadId]);
-  // The thread landed while focus was in its place: focus goes to its subject, never to the page.
-  useLayoutEffect(() => {
-    if (!focusSubject.current || !thread || thread.thread_id !== threadId) return;
-    focusSubject.current = false;
-    document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(thread.thread_id)}"] .ib-subject`)?.focus();
-  }, [thread, threadId]);
+  const focusSubject = useFocusSubject(thread, threadId);
   // What the thread says of itself on screen, held back while the pane waits off the page.
   const screen = useRef<PaneOnScreen | null>(null);
   const reportScreen = () => {
@@ -88,16 +82,19 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
     reportScreen();
   });
   const onClose = fromCard ? host.backToCard : () => close({ ...route, thread: null, file: null });
+  const side = threadId === route.thread && !machineOf(threadId) && !phone ? host.ask.side : undefined;
   const stepsRead = thread ? threadStepsRead(thread.thread_id, settings?.steps) : null;
   useFarStepsReread(thread?.thread_id, (id) => host.stepsBus.emit(id));
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;
+  // The thread's canvas (canvas/useThreadCanvas.tsx): over the whole window while open; its pens only while it is on.
+  const canvas = useThreadCanvas(thread, host);
   // A thread that throws while it draws says so in the pane; the sidebar and the list stay (ui's RegionBoundary). Try
   // again mounts the pane afresh, which reads its reply draft back from the server (replyDraft.ts flushes on unmount).
-  // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back,
-  // in the header's words, closes the pane (on a phone, back to the list).
+  // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
   return (
-    <PaneScopeContext.Provider value={scope}>
+    <DiagramThreadScope scope={scope} thread={thread} side={side} showToast={host.showToast} afterWrite={host.afterWrite}>
       <RegionBoundary name="Thread pane" className="ib-pane ib-pempty" resetKey={threadId} onClose={onClose} closeLabel={`Back to ${backLabel}`}>
+      {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
           and a stacked window keep the list until there is a thread to show, or the thread's machine is away. */}
       {threadId && !ready && ((!phone && !stack.thread) || awayWait) && (
@@ -116,7 +113,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onClose={onClose}
         />
       )}
-      {threadId && thread && ready && (
+      {threadId && thread && ready && withCoordinator({ thread, phone, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
         <ThreadPane
           notice={
             <>
@@ -142,6 +139,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
               ) : null}
             </>
           }
+          // No list beside it either: the list's "Reconnecting…" line (and its Reload) is at the thread's foot instead.
+          footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
           thread={thread}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
           codeReview={settings?.code_review?.on === true}
@@ -215,7 +214,10 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           draftSignal={host.draftSignals.of(thread.thread_id)}
           filesSignal={host.filesSignals.of(thread.thread_id)}
           onReplyOpened={() => host.setReplyFor(null)}
-          onSide={host.ask.side}
+          onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} onReplyPartOutcome={canvas.outcome}
+          replyPart={host.canvasReply?.threadId === thread.thread_id ? host.canvasReply : null}
+          onReplyPartTaken={() => host.setCanvasReply(null)}
+          onSide={side}
           onSideWords={host.ask.sideWords}
           replyWords={host.askReply?.threadId === thread.thread_id ? host.askReply.words : null}
           onReplyWordsTaken={() => host.setAskReply(null)}
@@ -223,7 +225,6 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onPickSaves={(ids, paneClosed) => host.onPickSaves(ids, paneClosed, threadId)}
           onChanged={host.afterWrite}
           onTakenBack={(draft) => openTakenBack(draft, host.openCompose, host.afterWrite)}
-          readPending={host.rowPatches.get(thread.thread_id)?.read_at !== undefined}
           onSentRead={async (model) => {
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
@@ -270,6 +271,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             reportScreen();
           }}
           backLabel={backLabel}
+          fileBackLabel={openedFromWall() ? 'Artifacts' : undefined}
           cardChip={fromCard ? <CardChip card={host.cards?.cards.find((c) => c.id === fromCard) ?? null} onOpen={host.backToCard} /> : undefined}
           phone={phone}
           stacked={stack.thread || !!fromCard}
@@ -288,11 +290,11 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             // ‹ Inbox beside a file opened from full screen ends full screen too: the list comes back.
             host.setThreadFull(false);
             host.backFromFile.current = { thread: thread.thread_id, name: fileName, label: listTitle };
-            closeTo({ ...routeRef.current, file: null });
+            closeByPerson({ ...routeRef.current, file: null });
           }}
         />
-      )}
+      ))}
       </RegionBoundary>
-    </PaneScopeContext.Provider>
+    </DiagramThreadScope>
   );
 }

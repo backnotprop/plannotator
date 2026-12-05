@@ -1,5 +1,5 @@
 /**
- * One spacing rule for the sidebar's Pinned, Tags, Agents and Projects, proved in a
+ * One spacing rule for the sidebar's Pinned, Agents, Tags and Projects, proved in a
  * real Chromium against the compiled binary under a temp HOME and data dir: a
  * header sits 2 px under a closed section with no row left and 12 px (8 on a
  * phone) under rows, a closed section's kept row included, and rows sit directly
@@ -181,10 +181,10 @@ test('the gap above Projects is no hover: the row around its header is exactly t
   expect([row.y, row.height]).toEqual([header.y, header.height]);
 });
 
-// Last: a tag adds a Tags header, which the layouts above do not list. Tags' New tag and Agents' Add agent sit in
+// Last: a tag adds a Tags header, which the layouts above do not list. Agents' Add agent and Tags' New tag (under it) sit in
 // one column, and each heading shows its buttons exactly when it shows its chevron, open or closed: on its hover or
 // keyboard focus.
-test("Tags' New tag sits right above Agents' Add agent, and the headings' buttons show with their chevron, open or closed", async () => {
+test("Agents' Add agent and Tags' New tag share one column, and the headings' buttons show with their chevron, open or closed", async () => {
   const { page, thread } = world;
   const status = await page.evaluate(async (id) => {
     const list = (await (await fetch('/api/inbox/threads?archived=exclude')).json()) as { serverSession: string };
@@ -254,16 +254,17 @@ const columns = (page: Page, scope: string) =>
   }, scope);
 
 // Last, with the tag the test above made (a thread tagged with it, so open Tags holds one row): Tags folds like the
-// other sections. Its heading and its rows sit one level deeper (.ib-tagsec), which the rule once missed: a closed Tags
-// left 12 px over Agents, and a closed Starred 12 px over Tags, beside Agents' 2 px over Projects.
+// other sections, under Agents (the owner, 2026-12-01: Agents above Tags). Its heading and its rows sit one level deeper
+// (.ib-tagsec), which the rule once missed: a closed Tags left 12 px over the next heading.
 for (const [device, phone, set, shut] of [['desktop', false, 12, 2], ['phone', true, 8, 8]] as const) {
   test(`${device}: Tags sits like the other sections, closed or open, and every header shares Inbox's columns`, async () => {
     const { page } = world;
-    expect(await layout(page, await open(['pinned', 'tags', 'agents', 'projects'], phone))).toBe(`Pin -${shut}- Tag -${shut}- Ag -${shut}- Proj`);
-    expect(await layout(page, await open(['tags'], phone))).toBe(`Pin -0- rows -${set}- Tag -${shut}- Ag -0- rows -${set}- Proj -0- rows`);
-    expect(await layout(page, await open(['pinned'], phone))).toBe(`Pin -${shut}- Tag -0- rows -${set}- Ag -0- rows -${set}- Proj -0- rows`);
+    expect(await layout(page, await open(['pinned', 'agents', 'tags', 'projects'], phone))).toBe(`Pin -${shut}- Ag -${shut}- Tag -${shut}- Proj`);
+    expect(await layout(page, await open(['tags'], phone))).toBe(`Pin -0- rows -${set}- Ag -0- rows -${set}- Tag -${shut}- Proj -0- rows`);
+    expect(await layout(page, await open(['agents'], phone))).toBe(`Pin -0- rows -${set}- Ag -${shut}- Tag -0- rows -${set}- Proj -0- rows`);
+    expect(await layout(page, await open(['pinned'], phone))).toBe(`Pin -${shut}- Ag -0- rows -${set}- Tag -0- rows -${set}- Proj -0- rows`);
     const scope = await open([], phone);
-    expect(await layout(page, scope)).toBe(`Pin -0- rows -${set}- Tag -0- rows -${set}- Ag -0- rows -${set}- Proj -0- rows`);
+    expect(await layout(page, scope)).toBe(`Pin -0- rows -${set}- Ag -0- rows -${set}- Tag -0- rows -${set}- Proj -0- rows`);
     const { want, headers } = await columns(page, scope);
     expect(headers).toEqual(headers.map(() => want));
   });

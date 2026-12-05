@@ -9,6 +9,7 @@
  */
 import type { MachineView, OutboxView } from '@plannotator/core/inbox-wire-models';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { QUESTION_CHANGED_WORDS, questionChanged } from './decisions/questionChanged';
 import { outboxLine } from './machines';
 
 /** One held pick: its question (`<message id>/<key>`), the answer, and the revision it was saved at. */
@@ -55,7 +56,11 @@ export function createHeldPicks(revisions: Map<string, number>): HeldPicks {
   };
 }
 
-/** What the person is told of a held pick that never applied there. */
+/**
+ * What the person is told of a held pick that never applied there. Refused because the question changed there: the
+ * approved line, never the refusal's key or revision (questionChanged.ts).
+ */
 export function heldPickLostWords(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null): string {
+  if (questionChanged(entry)) return QUESTION_CHANGED_WORDS;
   return `Pick not saved. ${outboxLine(entry, machine)?.text ?? `Not delivered to ${machine?.name ?? 'the other machine'}.`}`;
 }

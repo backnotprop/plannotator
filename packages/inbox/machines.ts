@@ -9,7 +9,8 @@
 import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
-import { windowProjectNames } from './projectLabels';
+import { projectMachineLabels, windowProjectNames } from './projectLabels';
+import { QUESTION_CHANGED_WORDS, questionChanged } from './decisions/questionChanged';
 
 export interface MachinesModel {
   /** This Inbox's own id, or null (an Inbox that cannot link). */
@@ -189,14 +190,15 @@ type NamedProject = { id: string; root: string; name: string; display_name?: unk
 /**
  * The window's one name per project (`windowProjectNames`), told apart within each machine only: the same folder
  * on two machines is not a clash of names, it is two machines. A project of another machine carries that
- * machine's name the way a clash carries its parent folder ("billing-svc · MacBook"), so a row reads its machine
- * where it reads its project. `label` false (one machine's list is shown): no machine name, as one project's list
- * drops the project.
+ * machine's name the way a clash carries its parent folder ("billing-svc · MacBook"); with `short` (Settings → Rows
+ * "Computer names on projects" off) only while another project reads the same name (`projectMachineLabels`).
+ * `label` false (one machine's list is shown): no machine name, as one project's list drops the project.
  */
 export function machineProjectNames(
   input: Parameters<typeof windowProjectNames>[0] & { projects: readonly NamedProject[] },
   model: MachinesModel,
   label: boolean,
+  short = false,
 ): Map<string, string> {
   if (model.linked.length === 0) return windowProjectNames(input);
   const groups = new Map<string, NamedProject[]>();
@@ -204,13 +206,10 @@ export function machineProjectNames(
     const owner = project.machine ?? model.self ?? '';
     groups.set(owner, [...(groups.get(owner) ?? []), project]);
   }
-  const out = new Map<string, string>();
-  for (const [owner, projects] of groups) {
-    const names = windowProjectNames({ ...input, projects });
-    const machine = label ? model.names.get(owner) : undefined;
-    for (const [id, name] of names) out.set(id, machine ? `${name} · ${machine}` : name);
-  }
-  return out;
+  return projectMachineLabels([...groups].map(([owner, projects]) => ({
+    names: windowProjectNames({ ...input, projects }),
+    machine: label ? model.names.get(owner) : undefined,
+  })), short);
 }
 
 /** A held write's thread-scoped id: the message (`messages/<id>/…`) or the thread (`threads/<id>/…`) it is for. */
@@ -274,6 +273,8 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
   if (entry.dismissed || !entry.notice) return null;
   switch (entry.notice.kind) {
     case 'refused': {
+      // A question that changed meanwhile: the approved line, never the refusal's key or revision (by its code).
+      if (questionChanged(entry)) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
       const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
       return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
     }

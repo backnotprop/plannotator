@@ -29,7 +29,7 @@
  *
  * Only drawn while the menu is open: its state (the words, the pins) starts afresh with each open.
  */
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, isValidElement, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
@@ -41,11 +41,14 @@ export interface FilterRow {
   key: string;
   label: string;
   on: boolean;
+  /** Null on a pick: no count drawn (Recent activity's view). */
   count: number | null;
   onToggle: () => void;
   mark: React.ReactNode;
   data: Record<string, string>;
   opens?: string;
+  /** A pick that closes the menu (Recent activity: turns its view on or off). */
+  closes?: boolean;
 }
 export interface FilterSection {
   id: string;
@@ -76,11 +79,51 @@ function lit(label: string, hit: readonly [number, number] | null) {
   );
 }
 
+/** Presses a row by its id (`rowId`): the newest `onToggle` its section handed, so a row not drawn again never presses a stale one. */
+type Fire = (id: string) => void;
+const rowId = (section: string, key: string) => `${section}\n${key}`;
+
 /** A row; `first`: the section's first match, the row Enter in its field acts on (`showFirstMatch` keeps it in view). */
-function drawRow({ row, hit }: FilterSearchRow<FilterRow>, first = false) {
+function drawRow(item: FilterSearchRow<FilterRow>, section: string, fire: Fire, first = false) {
+  return <MenuRow key={item.row.key} item={item} id={rowId(section, item.row.key)} fire={fire} first={first} />;
+}
+
+/** The same mark: equal elements, prop by prop (a mark is drawn afresh with each draw of the menu). */
+function sameNode(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameNode(x, b[i]));
+  if (!isValidElement(a) || !isValidElement(b) || a.type !== b.type || a.key !== b.key) return false;
+  const pa = a.props as Record<string, unknown>;
+  const pb = b.props as Record<string, unknown>;
+  const keys = Object.keys(pa);
+  return keys.length === Object.keys(pb).length && keys.every((k) => k in pb && sameNode(pa[k], pb[k]));
+}
+const sameData = (a: Record<string, string>, b: Record<string, string>) => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+};
+/** What a row draws is unchanged (its press is read through `fire`, never from the row). */
+function sameMenuRow(a: MenuRowProps, b: MenuRowProps): boolean {
+  const [x, y] = [a.item.row, b.item.row];
+  const hits = a.item.hit === b.item.hit || (!!a.item.hit && !!b.item.hit && a.item.hit[0] === b.item.hit[0] && a.item.hit[1] === b.item.hit[1]);
+  return a.id === b.id && a.fire === b.fire && a.first === b.first && hits && x.key === y.key && x.label === y.label && x.on === y.on && x.count === y.count && x.opens === y.opens && x.closes === y.closes && sameData(x.data, y.data) && sameNode(x.mark, y.mark);
+}
+interface MenuRowProps {
+  item: FilterSearchRow<FilterRow>;
+  id: string;
+  fire: Fire;
+  first: boolean;
+}
+
+/**
+ * One row, drawn again only when what it shows changes: a pick redraws the rows whose tick or count it changed, not
+ * every row of the menu.
+ */
+const MenuRow = memo(function MenuRow({ item: { row, hit }, id, fire, first }: MenuRowProps) {
+  const press = () => fire(id);
   if (row.opens) {
     return (
-      <Menu.Item key={row.key} className="ib-pmi" label={row.opens} onClick={row.onToggle} data-checked={row.on ? '' : undefined} {...row.data}>
+      <Menu.Item className="ib-pmi" label={row.opens} onClick={press} data-checked={row.on ? '' : undefined} {...row.data}>
         {row.mark}
         <span className="ib-pmi-l">{row.label}</span>
         {row.count !== null && <span className="ib-pmi-n">{formatCount(row.count)}</span>}
@@ -88,16 +131,15 @@ function drawRow({ row, hit }: FilterSearchRow<FilterRow>, first = false) {
       </Menu.Item>
     );
   }
-  const count = row.count ?? 0;
+  const count = row.count;
   return (
     <Menu.CheckboxItem
-      key={row.key}
       className="ib-pmi"
       label={row.label}
-      aria-label={labelStart(row.label, hit) > 0 ? `${row.label} ${formatCount(count)}` : undefined}
+      aria-label={labelStart(row.label, hit) > 0 ? (count === null ? row.label : `${row.label} ${formatCount(count)}`) : undefined}
       checked={row.on}
-      onCheckedChange={row.onToggle}
-      closeOnClick={false}
+      onCheckedChange={press}
+      closeOnClick={!!row.closes}
       data-list-filter-first={first ? '' : undefined}
       {...row.data}
     >
@@ -106,11 +148,11 @@ function drawRow({ row, hit }: FilterSearchRow<FilterRow>, first = false) {
       <span className="ib-pmi-l" dir="auto" data-hit={hit ? '' : undefined}>
         {lit(row.label, hit)}
       </span>
-      <span className="ib-pmi-n">{formatCount(count)}</span>
+      {count !== null && <span className="ib-pmi-n">{formatCount(count)}</span>}
       {tick(row.on)}
     </Menu.CheckboxItem>
   );
-}
+}, sameMenuRow);
 
 const plain = (row: FilterRow): FilterSearchRow<FilterRow> => ({ row, hit: null });
 
@@ -405,6 +447,13 @@ export function FilterMenuRows({
   /** The section whose words changed: its first match is brought into view once its rows are drawn. */
   const changed = useRef<string | null>(null);
 
+  /** Each row's newest `onToggle`, by `rowId`, as of the last draw: what a press (`fire`) runs. */
+  const toggles = useRef(new Map<string, () => void>());
+  useLayoutEffect(() => {
+    toggles.current = new Map(sections.flatMap((section) => section.rows.map((row) => [rowId(section.id, row.key), row.onToggle] as const)));
+  });
+  const fire = useCallback<Fire>((id) => toggles.current.get(id)?.(), []);
+
   const setQuery = (id: string, text: string) => {
     held.current = status.current?.closest<HTMLElement>('[data-list-filter-menu]')?.scrollTop ?? null;
     changed.current = id;
@@ -442,7 +491,7 @@ export function FilterMenuRows({
           <Fragment key={section.id}>
             {i > 0 && <Menu.Separator className="ib-pm-sep" />}
             {section.title === null ? (
-              section.rows.map((row) => drawRow(plain(row)))
+              section.rows.map((row) => drawRow(plain(row), section.id, fire))
             ) : f && section.find ? (
               <Menu.Group
                 data-list-filter-group={section.id === 'projects' ? undefined : section.id}
@@ -488,11 +537,11 @@ export function FilterMenuRows({
                 >
                   {f.pinned.length > 0 && (
                     <div className="ib-lflt-pins" data-list-filter-pins="">
-                      {f.pinned.map((item) => drawRow(item, item === first))}
+                      {f.pinned.map((item) => drawRow(item, section.id, fire, item === first))}
                     </div>
                   )}
                   {parted && <div className="ib-pm-sep" aria-hidden="true" />}
-                  <div data-list-filter-rows="">{f.rows.map((item) => drawRow(item, item === first))}</div>
+                  <div data-list-filter-rows="">{f.rows.map((item) => drawRow(item, section.id, fire, item === first))}</div>
                 </div>
                 {f.searching && f.matches === 0 && (
                   <div className="ib-lflt-none" data-list-filter-none="">
@@ -503,7 +552,7 @@ export function FilterMenuRows({
             ) : (
               <Menu.Group data-list-filter-group={section.id === 'projects' ? undefined : section.id}>
                 <Menu.GroupLabel className="ib-pm-glabel">{section.title}</Menu.GroupLabel>
-                {section.rows.map((row) => drawRow(plain(row)))}
+                {section.rows.map((row) => drawRow(plain(row), section.id, fire))}
               </Menu.Group>
             )}
           </Fragment>
