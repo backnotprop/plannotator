@@ -180,11 +180,20 @@ function shapesInView(): Promise<{ wide: number; narrow: number }> {
   });
 }
 
-/** Scroll the list so the row at `place` is in the middle of it. */
+/**
+ * Scroll the list so the row at `place` is in the middle of it. Rows never drawn take an estimated height
+ * (content-visibility: auto), so the rows the jump draws can move the target: it is scrolled again, a frame
+ * apart, until it holds still in the middle.
+ */
 async function middle(place: number): Promise<void> {
-  await body().evaluate((el, id) => {
+  await body().evaluate(async (el, id) => {
     const target = el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!;
-    el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 2;
+    for (let tries = 0; tries < 20; tries++) {
+      const off = target.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 2;
+      if (Math.abs(off) < 2 && tries > 0) return;
+      el.scrollTop += off;
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    }
   }, world.order[place]!);
   await expect(row(place)).toBeInViewport();
 }
@@ -234,13 +243,14 @@ test('J walks the list’s rows past the first screen to a row far down, and K w
   // A thread open: J opens the next thread in the list's order, K the one before; focus stays on the rows.
   await row(0).click();
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[0]!);
-  await pressTimes('j', 25);
-  // The list does not scroll after it: focus moves with preventScroll (App.tsx threadStepKey), so row 25 is
+  // 15 three-line rows reach past the first screen (each is about 84 px).
+  await pressTimes('j', 15);
+  // The list does not scroll after it: focus moves with preventScroll (App.tsx threadStepKey), so row 15 is
   // focused below the view. Not asserted either way.
-  await expect(pane()).toHaveAttribute('data-thread-id', world.order[25]!);
-  await expect(row(25)).toBeFocused();
-  await expect(row(25)).toHaveAttribute('aria-current', 'true');
-  await pressTimes('k', 25);
+  await expect(pane()).toHaveAttribute('data-thread-id', world.order[15]!);
+  await expect(row(15)).toBeFocused();
+  await expect(row(15)).toHaveAttribute('aria-current', 'true');
+  await pressTimes('k', 15);
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[0]!);
   await expect(row(0)).toBeFocused();
   await page.keyboard.press('Escape');
