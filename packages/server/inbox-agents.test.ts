@@ -644,12 +644,36 @@ describe("an entry Plannotator added, once its command changed", () => {
     expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers).toEqual({ other: { command: "x" }, "plannotator-inbox": { command: SELF[0], args: ["inbox", "mcp"] } });
     expect(readInboxAgents(dataDir).agents.codex).toMatchObject({ state: "added", command: OURS });
     expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: OURS });
-    // And back: the record names what it wrote last, so a return to the earlier command rewrites it again.
-    expect((await connectAs(OLD)).updated).toEqual(["codex", "cursor"]);
-    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: [...OLD, "inbox", "mcp"] });
     // Uninstall still removes it, the file back to the person's own entries.
-    for (const item of planInboxAgentRemoval(dataDir, environment(), [...OLD, "inbox", "mcp"]).items) expect(await item.apply()).toBeNull();
+    for (const item of planInboxAgentRemoval(dataDir, environment(), OURS).items) expect(await item.apply()).toBeNull();
     expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers).toEqual({ other: { command: "x" } });
+  });
+
+  test("an entry that runs another Plannotator still on disk (a second install) is left alone, so two installs never fight", async () => {
+    // The owner's rule: rewrite only when the old program no longer exists.
+    const second = join(fake.root, "second-install", "plannotator");
+    mkdirSync(dirname(second), { recursive: true });
+    writeFileSync(second, "");
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    await connectAs([second]);
+    const cursorBefore = readFileSync(cursorFile(), "utf8");
+    const calls = fake.calls().length;
+    const report = await connectAs(SELF);
+    expect(report.updated).toBeUndefined();
+    expect(fake.calls().slice(calls).filter((call) => call.args[0] === "mcp")).toEqual([]);
+    expect(readFileSync(cursorFile(), "utf8")).toBe(cursorBefore);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: [second, "inbox", "mcp"] });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: [second, "inbox", "mcp"] });
+  });
+
+  test("an entry that already runs what this run writes is never taken out and added again, even when its program is gone", async () => {
+    fake.install("codex");
+    await connectAs(OLD);
+    const calls = fake.calls().length;
+    const report = await connectAs(OLD);
+    expect(report.updated).toBeUndefined();
+    expect(fake.calls().slice(calls).filter((call) => call.args[0] === "mcp")).toEqual([]);
   });
 
   test("an entry the person made or changed (even to run another plannotator) is never rewritten", async () => {

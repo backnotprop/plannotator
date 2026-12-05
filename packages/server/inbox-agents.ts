@@ -35,7 +35,7 @@ import { accessSync, closeSync, constants as fsConstants, existsSync, fstatSync,
 import { homedir, tmpdir } from "node:os";
 import { spawn as spawnChild } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { basename, isAbsolute, join, resolve, sep, win32 } from "node:path";
+import { basename, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
@@ -1962,13 +1962,27 @@ function ourCommands(options: ConnectOptions, record?: InboxAgentRecord): string
 }
 
 /**
- * An entry Plannotator wrote that runs another command than the one it writes now (the binary moved, another install
- * method, another command): the record says Plannotator added it, and it still runs exactly the command recorded. An
- * entry it only found, or one changed by hand, is the person's and is never rewritten.
+ * Whether the program an entry runs is gone from disk: its first word, or a source checkout's script (`bun|node
+ * <script> inbox mcp`), is an absolute path that no longer exists. A bare name (found on PATH) never counts as gone.
  */
-function staleEntry(argv: readonly string[], options: ConnectOptions, record: InboxAgentRecord | undefined): boolean {
+function entryProgramGone(argv: readonly string[], platform: NodeJS.Platform): boolean {
+  const absolute = platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
+  const program = isPlannotatorInboxCommand(argv) && argv.length === 4 ? argv.slice(0, 2) : argv.slice(0, 1);
+  return program.some((word) => absolute(word) && !existsSync(word));
+}
+
+/**
+ * An entry Plannotator wrote whose program no longer exists (the binary moved, a versioned folder cleaned up after an
+ * upgrade): the record says Plannotator added it, it still runs exactly the command recorded, and that command's
+ * program is gone from disk. An entry that runs another Plannotator still on disk (a second install) is left alone, so
+ * two installs never take the entry from each other; one it only found, or one changed by hand, is the person's and is
+ * never rewritten. `command`: what this run writes (an entry already running it is not stale); null where the caller
+ * has not resolved it yet (`connectOne` checks again with it).
+ */
+function staleEntry(argv: readonly string[], command: readonly string[] | null, record: InboxAgentRecord | undefined, platform: NodeJS.Platform): boolean {
   if (record?.reach !== "mcp" || record.state !== "added" || !record.command) return false;
-  return sameArgv(argv, record.command) && !sameArgv(argv, ourCommands(options)[0]!);
+  if (!sameArgv(argv, record.command) || (command && sameArgv(argv, command))) return false;
+  return entryProgramGone(record.command, platform);
 }
 
 /**
@@ -1981,10 +1995,10 @@ async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string, 
   const e = options.environment;
   const timeoutMs = options.agentTimeoutMs ?? INBOX_CONNECT_AGENT_TIMEOUT_MS;
   const way = await spec.way(e, true);
-  const file = spec.file(e);
-  const command = [...options.selfCommand, "inbox", "mcp"];
   // A rewrite goes only through the way its entry was added; otherwise the entry and its record stay as they are.
   if (stale && way.kind !== "cli" && way.kind !== "json") return { kind: "already", record: stale };
+  const file = spec.file(e);
+  const command = [...options.selfCommand, "inbox", "mcp"];
   if (way.kind === "none") return { kind: "none" };
   if (way.kind === "manual") return { kind: "manual", why: way.why };
   if (way.kind === "tool") {
@@ -2019,7 +2033,7 @@ async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string, 
     return { kind: "failed", reason: `${displayPath(file, e)} can't be read (${before.reason}), so Plannotator left it as it was`, path: file };
   }
   if (before.kind === "ours") {
-    if (!staleEntry(before.argv, options, stale)) return { kind: "already", record: stale ?? { state: "found", reach: "mcp", path: file, at } };
+    if (!staleEntry(before.argv, command, stale, e.platform)) return { kind: "already", record: stale ?? { state: "found", reach: "mcp", path: file, at } };
     // Plannotator's own entry with its earlier command: taken out as uninstall would, then added below with this one.
     const removed = await removeOurMcpEntry(spec.id, options, stale);
     if (removed) return { kind: "failed", reason: removed, path: file };
@@ -2185,7 +2199,7 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
       const elsewhere = file.last_report.elsewhere.filter((moved) => moved.agent !== spec.id);
       file.last_report = { ...file.last_report, elsewhere };
     }
-    if (read?.kind === "ours" && staleEntry(read.argv, options, record)) stale.add(spec.id);
+    if (read?.kind === "ours" && staleEntry(read.argv, null, record, e.platform)) stale.add(spec.id);
   }
   // An agent connected through MCP before its plugin was installed (Pi before `pi install`), whose plugin's tool is
   // on now: the MCP entry Plannotator added goes, so the agent never carries both. Kept when it cannot be removed.
