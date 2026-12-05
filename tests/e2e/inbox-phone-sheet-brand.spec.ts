@@ -39,7 +39,7 @@ test.afterAll(async () => {
 });
 
 test("the phone's sheet shows the whole Tater mark", async () => {
-  browser = await webkit.launch();
+  browser = await webkit.launch({ args: [] });
   const page = await (await browser.newContext({ ...devices['iPhone 15'] })).newPage();
   await page.goto(url);
   await page.locator('.ib-lhead .ib-sb-trigger').click();
