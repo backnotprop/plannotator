@@ -14,14 +14,17 @@
  *    open do not step the open thread there and back;
  *  - End does not focus the last row of the last open group (folded Quiet is not drawn), or Home the first;
  *  - Shift and a click across about 600 rows does not pick exactly those threads;
- *  - opening a thread 1,000 rows down moves the list's scrollTop, or does not keep focus on its row, or going back
- *    does not hand focus back to its row;
+ *  - opening a thread 1,000 rows down does not keep focus on its row, or going back does not hand focus back to it;
  *  - beside an open thread a row in view is still in the wide shape, or after Back one is still in the three-line one;
  *  - the "N new" pill does not count the new rows Show brought in below the view.
  *
- * What today's list does NOT do at this size, recorded and left unasserted so a later change can improve it: the
- * opened row 1,000 down leaves the view when the rows above it grow to three lines, Back brings the list back
- * short of where it was, and J with a thread open moves focus down the rows without scrolling the list.
+ * What today's list does NOT do, recorded as annotations and left unasserted on purpose, because each is likely a
+ * bug a later change is expected to fix (so no test may require it): the scrollTop is kept on open while the rows
+ * above grow to three lines, so the opened row leaves the view (also in a short list, for a row in the lower half
+ * of the screen); Back brings the list back short of where it was (from a few hundred rows up); End with a thread
+ * open stops at the last row laid out near the view (listKeys.ts `listStops` keeps rows with client rects, and rows
+ * made again off screen under `content-visibility: auto` have none yet); and J with a thread open moves focus down
+ * the rows without scrolling the list.
  *
  * It also records a timing baseline, never a pass or fail (CI machines differ): with the CPU slowed 4x over CDP,
  * opening a row (Enter on it, which is its click) to the thread drawn (`pn:thread-open`), Escape to the list drawn again (`pn:list-back`), the
@@ -168,6 +171,15 @@ function view(): Promise<{ scrollTop: number; first: string | null }> {
   });
 }
 
+/** Whether some of the row's box shows in the list's scroll box. */
+function inView(target: Locator): Promise<boolean> {
+  return target.evaluate((el) => {
+    const box = el.closest('.ib-lbody')!.getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    return rect.bottom > box.top && rect.top < box.bottom;
+  });
+}
+
 /** The rows whose box shows in the list, by shape: the wide row (`.ib-row`) and the three-line row (`.ib-nrow`). */
 function shapesInView(): Promise<{ wide: number; narrow: number }> {
   return body().evaluate((el) => {
@@ -216,8 +228,8 @@ test('every one of the 1,500 rows is in the document in the list’s order, so f
 
 // Before any thread opens. Home and End go to the first and last row that has a box (listKeys.ts `listStops`
 // keeps rows with client rects), and a row element made while its wrapper is off screen (content-visibility: auto
-// skips it) has none until the browser lays it out: once a thread has opened and closed, which makes every row
-// element again, End can stop at the last row laid out near the view (row 44 in one local run, 1499 in others).
+// skips it) has none until something lays it out. Opening a thread makes every row element again, so End with a
+// thread open stops at the last row laid out near the view (recorded in the J and K test, not asserted).
 test('End focuses the last row of the last open group, past folded Quiet; Home the first row', async () => {
   await row(0).focus();
   await page.keyboard.press('End');
@@ -232,11 +244,13 @@ test('End focuses the last row of the last open group, past folded Quiet; Home t
 test('J walks the list’s rows past the first screen to a row far down, and K walks back; with a thread open they step the open thread', async () => {
   await row(0).focus();
   await expect(row(0)).toBeFocused();
-  await pressTimes('j', 40);
-  await expect(row(40)).toBeFocused();
-  await expect(row(40)).toBeInViewport();
+  // 25 wide rows (about 50 px each) reach past the first screen of an 832 px list. Each press costs about 150 ms
+  // here at 1,500 rows (more on a CI runner), so the walk is kept short.
+  await pressTimes('j', 25);
+  await expect(row(25)).toBeFocused();
+  await expect(row(25)).toBeInViewport();
   expect((await view()).scrollTop).toBeGreaterThan(0);
-  await pressTimes('k', 40);
+  await pressTimes('k', 25);
   await expect(row(0)).toBeFocused();
   await expect(row(0)).toBeInViewport();
 
@@ -245,13 +259,24 @@ test('J walks the list’s rows past the first screen to a row far down, and K w
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[0]!);
   // 15 three-line rows reach past the first screen (each is about 84 px).
   await pressTimes('j', 15);
-  // The list does not scroll after it: focus moves with preventScroll (App.tsx threadStepKey), so row 15 is
-  // focused below the view. Not asserted either way.
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[15]!);
   await expect(row(15)).toBeFocused();
   await expect(row(15)).toHaveAttribute('aria-current', 'true');
+  // Today the list does not scroll after it: focus moves with preventScroll (App.tsx threadStepKey), so row 15 is
+  // focused below the view. Likely a bug a later change fixes: recorded, never asserted either way.
+  const keys: Record<string, unknown> = { jWithThreadOpenRowInView: await inView(row(15)) };
   await pressTimes('k', 15);
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[0]!);
+  await expect(row(0)).toBeFocused();
+  // End with the thread open, before anything else reads the rows' boxes: today it stops at the last row laid out
+  // near the view (about row 42) instead of the last row. Recorded only; that focus lands on a row is certain.
+  await page.keyboard.press('End');
+  await expect(page.locator('.ib-lbody [data-thread-id]:focus')).toHaveCount(1);
+  keys.endWithThreadOpen = world.order.indexOf((await page.evaluate(() => document.activeElement?.getAttribute('data-thread-id'))) ?? '');
+  keys.lastRow = ROWS - 1;
+  console.log(`list-scale keys ${JSON.stringify(keys)}`);
+  test.info().annotations.push({ type: 'list-scale-keys', description: JSON.stringify(keys) });
+  await row(0).focus();
   await expect(row(0)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(pane()).toHaveCount(0);
@@ -277,22 +302,17 @@ test('a ⌘ or Ctrl click, then a Shift click 599 rows further, picks exactly th
 
 /**
  * Where the list was, around an open and a Back, by place: the list's scrollTop, the first row in view and
- * whether the opened row is in view. Recorded with the baseline; only the scrollTop kept on open is asserted.
+ * whether the opened row is in view. Recorded with the baseline, never asserted: today's values are likely bugs.
  */
 const scrollFacts: Record<string, { scrollTop: number; firstPlace: number; openedInView: boolean }> = {};
 
-test('opening a thread 1,000 rows down draws the rows in view in the three-line shape and keeps the scrollTop; Back gives focus to its row and the wide rows', async () => {
+test('opening a thread 1,000 rows down draws the rows in view in the three-line shape with focus on its row; Back gives focus back to its row and the wide rows', async () => {
   const fact = async (name: string) => {
     const now = await view();
-    scrollFacts[name] = { scrollTop: Math.round(now.scrollTop), firstPlace: world.order.indexOf(now.first ?? ''), openedInView: await row(1000).evaluate((el) => {
-      const box = el.closest('.ib-lbody')!.getBoundingClientRect();
-      const rect = el.getBoundingClientRect();
-      return rect.bottom > box.top && rect.top < box.bottom;
-    }) };
-    return now;
+    scrollFacts[name] = { scrollTop: Math.round(now.scrollTop), firstPlace: world.order.indexOf(now.first ?? ''), openedInView: await inView(row(1000)) };
   };
   await middle(1000);
-  const before = await fact('before');
+  await fact('before');
   expect(await shapesInView()).toMatchObject({ narrow: 0 });
 
   await row(1000).click();
@@ -300,19 +320,18 @@ test('opening a thread 1,000 rows down draws the rows in view in the three-line 
   await expect(row(1000)).toBeFocused();
   await expect.poll(shapesInView).toMatchObject({ wide: 0 });
   expect((await shapesInView()).narrow).toBeGreaterThan(0);
-  // The scrollTop is kept (within a row): no code moves the list on open. The rows above grow to three lines
-  // under it, so today the first row in view is far above row 1,000 (about place 630 in a local run) and the
-  // opened row is below the view; recorded, not asserted.
-  const opened = await fact('opened');
-  expect(Math.abs(opened.scrollTop - before.scrollTop)).toBeLessThanOrEqual(50);
+  // Today the scrollTop is kept (no code moves the list on open) while the rows above grow to three lines under
+  // it, so the first row in view is far above row 1,000 (about row 608 locally) and the opened, focused row is far
+  // below the view. Likely a bug a later change fixes (the opened row should stay in view): recorded only.
+  await fact('opened');
 
   await page.keyboard.press('Escape');
   await expect(pane()).toHaveCount(0);
   await expect(row(1000)).toBeFocused();
   await expect.poll(shapesInView).toMatchObject({ narrow: 0 });
   expect((await shapesInView()).wide).toBeGreaterThan(0);
-  // Back does not restore the place exactly today: in a local run the scrollTop came back about 580 px short
-  // and the first row in view 11 rows above where it was, row 1,000 just below the view. Recorded, not asserted.
+  // Today Back does not restore the place: locally the scrollTop came back about 580 px short, the first row in
+  // view 11 rows above where it was, and row 1,000 (focused) just below the view. Likely a bug: recorded only.
   await fact('back');
   console.log(`list-scale scroll ${JSON.stringify(scrollFacts)}`);
   test.info().annotations.push({ type: 'list-scale-scroll', description: JSON.stringify(scrollFacts) });
