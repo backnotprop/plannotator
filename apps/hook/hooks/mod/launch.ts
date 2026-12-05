@@ -58,6 +58,17 @@ export const SCOPED_WORKER = [
   ...LAUNCH_WORKER,
 ].join('\n')
 
+// The plain launch's worker when it starts in a session of its own: the
+// launch directory, then the CLI argv. It sits in single quotes in
+// LAUNCH_SCRIPT, so it must never contain a single quote (launch.test.ts checks).
+export const PLAIN_WORKER = ['dir=$1; shift', ...LAUNCH_WORKER].join('\n')
+
+// Perl's setsid for the plain launch (macOS has no setsid command): a session
+// of its own, then exec in place. `exec { $ARGV[0] }` never hands a lone word
+// to a shell, and a setsid that fails leaves the launch as it was before. In
+// single quotes in LAUNCH_SCRIPT too: never a single quote (launch.test.ts checks).
+export const OWN_SESSION_PERL = 'POSIX::setsid(); exec { $ARGV[0] } @ARGV; exit 127'
+
 /**
  * The wrapper. `$1` is the launch directory; the CLI argv follows.
  *
@@ -69,16 +80,26 @@ export const SCOPED_WORKER = [
  * present): T3 Code kills its Claude's whole process group too, apart from
  * stopping the scope. In a login session (`session-*.scope`: SSH, a console, screen or
  * tmux started there) or when /proc/self/cgroup cannot be read, it takes the
- * plain launch exactly as before: a server there survives logout, which a
- * scope in the user manager would not without lingering.
+ * plain launch: a server there survives logout, which a scope in the user
+ * manager would not without lingering.
  * PLANNOTATOR_MOD_CGROUP_FILE stands in for /proc/self/cgroup in tests.
+ *
+ * The plain launch (macOS, Linux without systemd, a login session, a failed
+ * systemd-run) starts the CLI and its exit waiter in a session of their own
+ * too, so a killed agent process group (T3 Code on a Mac) does not take them
+ * along: `setsid --wait` when that works, else perl's setsid (macOS ships
+ * /usr/bin/perl), else exactly as before. Either replaces this shell in place
+ * (it is no group leader, so setsid never forks), and the worker is the same
+ * text, so the pid file, the exit file and the stop script are unchanged. Git
+ * Bash runs this script too and keeps the old launch.
  */
 export const LAUNCH_SCRIPT = [
   'dir=$1; shift',
   '(',
   "  trap '' HUP",
+  '  os=$(uname -s 2>/dev/null)',
   '  scoped=',
-  '  if [ "$(uname -s 2>/dev/null)" = Linux ] && command -v systemd-run >/dev/null 2>&1; then',
+  '  if [ "$os" = Linux ] && command -v systemd-run >/dev/null 2>&1; then',
   '    cg=${PLANNOTATOR_MOD_CGROUP_FILE:-/proc/self/cgroup}',
   '    if [ -r "$cg" ]; then',
   '      while IFS= read -r line; do',
@@ -100,6 +121,15 @@ export const LAUNCH_SCRIPT = [
   '    ) && exit 0',
   '    { [ -e "$dir/scope-started" ] || [ ! -e "$dir/stdin" ]; } && exit 0',
   '  fi',
+  '  case $os in',
+  '    MINGW*|MSYS*|CYGWIN*) ;;',
+  '    *)',
+  '      if setsid --wait true >/dev/null 2>&1; then',
+  `        exec setsid --wait /bin/sh -c '${PLAIN_WORKER}' plannotator-worker "$dir" "$@"`,
+  "      elif perl -MPOSIX -e 'POSIX::setsid() or exit 1' >/dev/null 2>&1; then",
+  `        exec perl -MPOSIX -e '${OWN_SESSION_PERL}' -- /bin/sh -c '${PLAIN_WORKER}' plannotator-worker "$dir" "$@"`,
+  '      fi ;;',
+  '  esac',
   ...LAUNCH_WORKER,
   ') < /dev/null > /dev/null 2>&1 &',
 ].join('\n')

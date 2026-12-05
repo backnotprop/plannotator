@@ -529,7 +529,17 @@ a CLI that already started from being launched a second time. The launch
 directory and the CLI's words reach the scope in `PLANNOTATOR_SCOPE_ARG_<n>`
 variables, never on systemd-run's command line, because systemd-run 254 and
 later expands `$NAME`, `${NAME}` and `$$` there. macOS, Git Bash and
-PowerShell never take this path. Tests: `launch-systemd.test.ts`. They do not
+PowerShell never take this path. The plain launch (macOS, Linux without
+systemd, a login session, a systemd-run that failed) also starts the CLI and
+its exit waiter in a session of their own (`PLAIN_WORKER`), so a killed agent
+process group (T3 Code on a Mac) does not take the review along:
+`setsid --wait` when `setsid --wait true` works, else perl's `POSIX::setsid`
+(every macOS has `/usr/bin/perl`; the probe adds about 8 ms, inside the
+background subshell), else exactly as before. Either replaces the wrapper's
+subshell in place, so the pid file, the `exit` file and the stop script work
+as before; the words go through `"$@"` and perl's `exec { $ARGV[0] } @ARGV`,
+never a shell. Git Bash (`uname` `MINGW*`/`MSYS*`/`CYGWIN*`) keeps the old
+launch. Tests: `launch-systemd.test.ts`. They do not
 outlive the session for long: every lease
 write names the Claude Code process (`pid`, asked once per instance through
 the `host-pid` script, `$PPID` / the PowerShell parent; recorded only when two
