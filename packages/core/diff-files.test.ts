@@ -120,6 +120,36 @@ describe("parseDiffToFiles", () => {
     expect(files[0].oldPath).toBe("api/foo b/old.bin");
   });
 
+  it("drops a CRLF patch's line ending from every path it reads", () => {
+    // A patch saved on Windows (`--patch-file` takes the bytes as they are)
+    // ends every line with CRLF. The CR is a line ending, never part of a
+    // filename: git quotes a name that really holds one.
+    const files = parseDiffToFiles([
+      "diff --git a/src/real.ts b/src/real.ts",
+      "--- a/src/real.ts",
+      "+++ b/src/real.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      'diff --git "a/old caf\\303\\251.ts" "b/new caf\\303\\251.ts"',
+      "similarity index 90%",
+      'rename from "old caf\\303\\251.ts"',
+      'rename to "new caf\\303\\251.ts"',
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "diff --git a/bin old.bin b/bin old.bin",
+      "index 1234567..89abcde 100644",
+      "Binary files a/bin old.bin and b/bin old.bin differ",
+    ].join("\r\n"));
+
+    expect(files.map((f) => [f.path, f.oldPath])).toEqual([
+      ["src/real.ts", undefined],
+      ["new café.ts", "old café.ts"],
+      ["bin old.bin", undefined],
+    ]);
+  });
+
   it("does not treat hunk body lines as file headers", () => {
     const files = parseDiffToFiles([
       "diff --git a/api/file.txt b/api/file.txt",
