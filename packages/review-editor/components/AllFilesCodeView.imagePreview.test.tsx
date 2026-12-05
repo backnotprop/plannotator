@@ -23,6 +23,12 @@ import { HUNK_SEPARATOR_HEIGHT } from '../utils/diffChromeMetrics';
 
 let lastCodeViewProps: Record<string, unknown> | null = null;
 const updatedItemIds: string[] = [];
+/** The item CodeView holds now, by id (what it would draw). */
+const heldItems = new Map<string, { id: string; fileDiff?: { hunks: unknown[] } }>();
+/** What the view asked CodeView to scroll to. */
+const scrollTargets: Array<Record<string, unknown>> = [];
+/** CodeView's records by id, each with the instance that lays its item out (made for every item, drawn or not). */
+const viewerItems = new Map<string, { instance: { setMetrics: ReturnType<typeof mock> } }>();
 
 const realPierreDiffs = { ...(await import('@pierre/diffs')) };
 const realPierreDiffsReact = { ...(await import('@pierre/diffs/react')) };
@@ -41,7 +47,8 @@ mock.module('../hooks/usePierreTheme', () => ({
 
 mock.module('@pierre/diffs', () => ({
   DEFAULT_CODE_VIEW_FILE_METRICS: realPierreDiffs.DEFAULT_CODE_VIEW_FILE_METRICS,
-  getSingularPatch: (patch: string) => ({
+  // A Git LFS pointer change is parsed for real so its hunks exist to hide.
+  getSingularPatch: (patch: string) => patch.includes('git-lfs.github.com') ? realPierreDiffs.getSingularPatch(patch) : ({
     name: /diff --git a\/(\S+)/.exec(patch)?.[1] ?? 'file.ts',
     type: 'change',
     hunks: [],
@@ -60,6 +67,7 @@ mock.module('@pierre/diffs/react', () => ({
     ref: React.ForwardedRef<unknown>,
   ) {
     const itemsRef = useRef(new Map((props.initialItems ?? []).map((item) => [item.id, item])));
+    for (const [id, item] of itemsRef.current) heldItems.set(id, item);
     lastCodeViewProps = props as unknown as Record<string, unknown>;
     useImperativeHandle(ref, () => ({
       addItems: () => {},
@@ -67,14 +75,18 @@ mock.module('@pierre/diffs/react', () => ({
       updateItem: (item: { id: string }) => {
         updatedItemIds.push(item.id);
         itemsRef.current.set(item.id, item);
+        heldItems.set(item.id, item);
         return true;
       },
       updateItemId: () => true,
-      scrollTo: () => {},
+      scrollTo: (target: Record<string, unknown>) => {
+        scrollTargets.push(target);
+      },
       setSelectedLines: () => {},
       getSelectedLines: () => null,
       clearSelectedLines: () => {},
       getInstance: () => ({
+        idToItem: viewerItems,
         getRenderedItems: () => [],
         getScrollTop: () => 0,
         getScrollHeight: () => 0,
@@ -170,7 +182,35 @@ const codeFile: DiffFile = {
   status: 'modified',
 };
 
+const lfsFile: DiffFile = {
+  path: 'assets/harbor-map.png',
+  patch: [
+    'diff --git a/assets/harbor-map.png b/assets/harbor-map.png',
+    'index 1111111..2222222 100644',
+    '--- a/assets/harbor-map.png',
+    '+++ b/assets/harbor-map.png',
+    '@@ -1,3 +1,3 @@',
+    ' version https://git-lfs.github.com/spec/v1',
+    `-oid sha256:${'1'.repeat(64)}`,
+    `-size 5661`,
+    `+oid sha256:${'2'.repeat(64)}`,
+    `+size 6038`,
+    '',
+  ].join('\n'),
+  additions: 2,
+  deletions: 2,
+  status: 'modified',
+};
+
 const renderImagePreview = () => <div data-test-preview="" />;
+
+/** The preview's report hook for the last header it was rendered into. */
+let reportPreview: ((shown: boolean) => void) | undefined;
+const renderReportingPreview = ({ onPreviewChange }: { onPreviewChange?: (shown: boolean) => void }) => {
+  reportPreview = onPreviewChange;
+  return <div data-test-preview="" />;
+};
+const drawnHunks = (id: string) => heldItems.get(id)?.fileDiff?.hunks.length ?? -1;
 
 type Props = Partial<React.ComponentProps<typeof AllFilesCodeView>>;
 let root: Root | null = null;
@@ -178,10 +218,12 @@ let host: HTMLElement | null = null;
 let headerRoot: Root | null = null;
 let headerHost: HTMLElement | null = null;
 
-async function render(overrides: Props = {}) {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+async function render(overrides: Props = {}, reuseRoot = false) {
+  if (!reuseRoot) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
   await act(async () => {
     root!.render(
       <AllFilesCodeView
@@ -240,6 +282,9 @@ afterEach(async () => {
   host = headerHost = null;
   lastCodeViewProps = null;
   updatedItemIds.length = 0;
+  scrollTargets.length = 0;
+  heldItems.clear();
+  viewerItems.clear();
   observers.clear();
   previewHeaderHeight = 0;
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver = originalResizeObserver;
@@ -273,6 +318,30 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     postRender(imageFile.path, instance);
     expect(setMetrics).toHaveBeenCalledTimes(1);
     expect(updatedItemIds).toEqual([]);
+  });
+
+  test('an image card takes its known height before it is ever drawn, laid out at the list\'s own width', async () => {
+    // Scrolling up, a card first draws as it enters at the top. Modeled as a bare
+    // header until then, it would grow there and drop everything below it.
+    installLayout();
+    const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    // The list is narrower than its pane (the minimap keeps a margin).
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1160 });
+    try {
+      const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+      const code = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+      viewerItems.set(imageFile.path, { instance: image });
+      viewerItems.set(codeFile.path, { instance: code });
+      const hint = mock((_id: string, path: string, listWidth: number) => (path === imageFile.path && listWidth > 0 ? 32 + listWidth / 4 : undefined));
+      await render({ renderImagePreview, headerHeightHint: hint });
+      // No header mounted, no item drawn: the height is already the card's.
+      expect(image.setMetrics.mock.calls.at(-1)?.[0]?.diffHeaderHeight).toBe(32 + 1160 / 4);
+      expect(code.setMetrics).not.toHaveBeenCalled();
+      expect(updatedItemIds).toContain(imageFile.path);
+    } finally {
+      if (widthDescriptor) Object.defineProperty(HTMLElement.prototype, 'clientWidth', widthDescriptor);
+      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    }
   });
 
   test('the card growing after its images load, and collapsing to a bare header, both re-size the item', async () => {
@@ -319,5 +388,99 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     await render(); // no renderImagePreview
     await mountHeader(imageFile.path);
     expect(postRender(imageFile.path).setMetrics).not.toHaveBeenCalled();
+  });
+});
+
+describe.if(hasDom)('a Git LFS image preview hides its pointer diff in all files, as the single-file view does (#1665)', () => {
+  test('the pointer hunks stay hidden while the preview shows and come back when it falls back', async () => {
+    installLayout();
+    reportPreview = undefined;
+    await render({ files: [lfsFile, codeFile], renderImagePreview: renderReportingPreview, lfsImagePreviewAvailable: true });
+    // Hidden from the first paint: the pointer text never flashes under a loading card.
+    expect(drawnHunks(lfsFile.path)).toBe(0);
+
+    await mountHeader(lfsFile.path);
+    expect(reportPreview).toBeDefined();
+
+    // Nothing in the local cache: the preview gives up and the pointer diff returns.
+    await act(async () => reportPreview!(false));
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+
+    // The objects arrive (a later snapshot): the images show and the pointer goes again.
+    await act(async () => reportPreview!(true));
+    expect(drawnHunks(lfsFile.path)).toBe(0);
+  });
+
+  test('a card known to fall back draws its pointer diff straight away when it scrolls back in, until the file set changes', async () => {
+    installLayout();
+    let previews = 0;
+    const countingPreview = (props: { onPreviewChange?: (shown: boolean) => void }) => {
+      previews += 1;
+      return renderReportingPreview(props);
+    };
+    const files = [lfsFile, codeFile];
+    await render({ files, renderImagePreview: countingPreview, lfsImagePreviewAvailable: true });
+    await mountHeader(lfsFile.path);
+    await act(async () => reportPreview!(false));
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+
+    // Scrolled away and back: the header slot mounts again. No preview (and so
+    // no loading placeholder above the hunks), and the pointer diff stays.
+    if (headerRoot) await act(async () => headerRoot?.unmount());
+    headerHost?.remove();
+    headerRoot = null;
+    headerHost = null;
+    previews = 0;
+    await mountHeader(lfsFile.path);
+    expect(previews).toBe(0);
+    expect(headerHost!.querySelector('[data-test-preview]')).toBeNull();
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+
+    // A new file set (a refreshed diff) asks the preview again, pointer hidden from the start.
+    await render({ files: [{ ...lfsFile }, codeFile], renderImagePreview: countingPreview, lfsImagePreviewAvailable: true }, true);
+    expect(drawnHunks(lfsFile.path)).toBe(0);
+    await mountHeader(lfsFile.path);
+    expect(previews).toBeGreaterThan(0);
+    expect(headerHost!.querySelector('[data-test-preview]')).not.toBeNull();
+  });
+
+  test('a card the sizes answer knows has nothing in the local cache draws its pointer diff from the first paint, with no preview', async () => {
+    installLayout();
+    let previews = 0;
+    const countingPreview = (props: { onPreviewChange?: (shown: boolean) => void }) => {
+      previews += 1;
+      return renderReportingPreview(props);
+    };
+    await render({ files: [lfsFile, codeFile], renderImagePreview: countingPreview, lfsImagePreviewAvailable: true, lfsFallbackPaths: new Set([lfsFile.path]) });
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+    await mountHeader(lfsFile.path);
+    expect(previews).toBe(0);
+    expect(headerHost!.querySelector('[data-test-preview]')).toBeNull();
+  });
+
+  test('a search hit in the hidden pointer lines brings the card into view, not a line that is not drawn', async () => {
+    installLayout();
+    const match = { id: 'm1', filePath: lfsFile.path, side: 'addition' as const, lineNumber: 2, text: 'sha256', matchStart: 0, matchEnd: 6, snippet: 'oid sha256' };
+    await render({ files: [lfsFile, codeFile], renderImagePreview: renderReportingPreview, lfsImagePreviewAvailable: true, activeSearchMatch: match });
+    expect(scrollTargets.some((target) => target.type === 'line')).toBe(false);
+    expect(scrollTargets).toContainEqual({ type: 'item', id: lfsFile.path, align: 'start' });
+
+    // Fallen back, the pointer lines are drawn again and the hit scrolls to its line.
+    await mountHeader(lfsFile.path);
+    scrollTargets.length = 0;
+    await act(async () => {
+      reportPreview!(false);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(scrollTargets).toContainEqual({ type: 'line', id: lfsFile.path, lineNumber: 2, side: 'additions', align: 'center' });
+  });
+
+  test('an old server without the LFS advert keeps the pointer diff and asks the preview nothing', async () => {
+    installLayout();
+    reportPreview = undefined;
+    await render({ files: [lfsFile, codeFile], renderImagePreview: renderReportingPreview });
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+    await mountHeader(lfsFile.path);
+    expect(reportPreview).toBeUndefined();
   });
 });

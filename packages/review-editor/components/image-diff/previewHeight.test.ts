@@ -31,3 +31,20 @@ describe('the reserved height of an SVG preview matches what it draws', () => {
     expect(svg('<svg width="100%" height="100%"></svg>')).toMatchObject({ width: 300, height: 150 });
   });
 });
+
+describe('a Git LFS side the sizes answer marks unavailable is reserved as the one line it becomes', () => {
+  const after = { bytes: 6400, width: 640, height: 360 };
+  const gone = { bytes: 6100, unavailable: true };
+
+  test('Before unavailable: its line, the row gap, then After at full size with its caption (labels over a 360 px picture)', () => {
+    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { old: gone, new: after } })).toBe(25 + 64 + 12 + 360 + 24);
+  });
+
+  test('every side unavailable: no card height at all (the card shows its pointer diff instead)', () => {
+    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { old: gone, new: gone } })).toBeUndefined();
+  });
+
+  test('a side with no size yet is still unknown, not a line', () => {
+    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { new: after } })).toBeUndefined();
+  });
+});

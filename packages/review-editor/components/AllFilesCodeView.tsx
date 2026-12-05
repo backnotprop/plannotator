@@ -73,7 +73,7 @@ import {
   type ChangePlacement,
   type DiffChange,
 } from '../utils/changeNavigation';
-import { isContentlessBinaryPatch, isImagePreviewCandidate, isOversizedReviewStubPatch } from '@plannotator/shared/diff-paths';
+import { isContentlessBinaryPatch, isImagePreviewCandidate, isOversizedReviewStubPatch, parseLfsPointerDiff } from '@plannotator/shared/diff-paths';
 import { OversizedFileNotice } from './OversizedFileNotice';
 import { ToolbarHost, type ToolbarHostHandle } from './ToolbarHost';
 import type { DiffSelectionActions } from './SelectionChooser';
@@ -281,7 +281,13 @@ export interface AllFilesCodeViewProps {
     /** The notice to show when every side is over the byte cap. */
     tooLargeFallback?: React.ReactNode;
     onHeightChange: () => void;
+    /** Set for a Git LFS pointer change: the preview reports whether it shows
+     *  images (`true`, pointer hunks hidden) or fell back (`false`, they return). */
+    onPreviewChange?: (shown: boolean) => void;
   }) => React.ReactNode;
+  lfsImagePreviewAvailable?: boolean;
+  /** Git LFS image files known to have no side in the local cache: drawn as their pointer diff from the start. */
+  lfsFallbackPaths?: ReadonlySet<string>;
   /**
    * Package changes under a package.json or lockfile header. A render prop
    * like `renderImagePreview`, so read-only hosts (the guide chain,
@@ -946,6 +952,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   contextExpansionAvailable = true,
   fetchFileContent,
   renderImagePreview,
+  lfsImagePreviewAvailable = false,
+  lfsFallbackPaths,
   renderImageViewControl,
   renderPackageChanges,
   headerHeightHint,
@@ -1333,7 +1341,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const ids = new Set<string>();
     if (renderImagePreview) {
       for (const [id, file] of itemIdToFile) {
-        if (isImagePreviewCandidate(file.patch, file.path, file.oldPath)) ids.add(id);
+        if (isImagePreviewCandidate(file.patch, file.path, file.oldPath, lfsImagePreviewAvailable)) ids.add(id);
       }
     }
     // Package changes cards are measured the same way.
@@ -1341,7 +1349,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       for (const [id, file] of itemIdToFile) if (packageFileKind(file.path)) ids.add(id);
     }
     return ids;
-  }, [itemIdToFile, renderImagePreview, renderPackageChanges]);
+  }, [itemIdToFile, renderImagePreview, renderPackageChanges, lfsImagePreviewAvailable]);
 
   // Markdown files shown as a rendered preview (see the `markdownPreview` prop).
   const markdownPreviewRef = useRef(markdownPreview);
@@ -1359,6 +1367,64 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const previewItemIdsRef = useRef(previewItemIds);
   previewItemIdsRef.current = previewItemIds;
 
+  // A Git LFS pointer change whose images preview hides its pointer hunks, as
+  // the single-file view does: hidden until the preview settles, back when it
+  // falls back (nothing in the local cache).
+  const lfsItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!renderImagePreview || !lfsImagePreviewAvailable) return ids;
+    for (const [id, file] of itemIdToFile) {
+      if (isImagePreviewCandidate(file.patch, file.path, file.oldPath, true) && parseLfsPointerDiff(file.patch)) ids.add(id);
+    }
+    return ids;
+  }, [itemIdToFile, renderImagePreview, lfsImagePreviewAvailable]);
+  const lfsItemIdsRef = useRef(lfsItemIds);
+  lfsItemIdsRef.current = lfsItemIds;
+  // Known per file set and snapshot (a new snapshot's `renderImagePreview`): a
+  // card known to fall back draws its pointer diff straight away when it scrolls
+  // back in, instead of a loading placeholder that then drops. A new file set or
+  // snapshot asks every preview again.
+  const lfsFallbackScope = useMemo(() => ({}), [itemIdToFile, renderImagePreview]);
+  const lfsFallbackScopeRef = useRef(lfsFallbackScope);
+  lfsFallbackScopeRef.current = lfsFallbackScope;
+  const [lfsFallback, setLfsFallback] = useState<{ scope: object; ids: ReadonlySet<string> }>(() => ({ scope: lfsFallbackScope, ids: new Set() }));
+  const lfsFallbackItemIds = useMemo<ReadonlySet<string>>(() => {
+    const reported = lfsFallback.scope === lfsFallbackScope ? lfsFallback.ids : new Set<string>();
+    if (!lfsFallbackPaths || lfsFallbackPaths.size === 0) return reported;
+    const ids = new Set(reported);
+    for (const id of lfsItemIds) {
+      const path = itemIdToFile.get(id)?.path;
+      if (path != null && lfsFallbackPaths.has(path)) ids.add(id);
+    }
+    return ids;
+  }, [lfsFallback, lfsFallbackScope, lfsFallbackPaths, lfsItemIds, itemIdToFile]);
+  const lfsPreviewChangeRef = useRef(new Map<string, (shown: boolean) => void>());
+  const lfsPreviewChange = useCallback((id: string) => {
+    let report = lfsPreviewChangeRef.current.get(id);
+    if (!report) {
+      report = (shown: boolean) => setLfsFallback((previous) => {
+        const scope = lfsFallbackScopeRef.current;
+        const ids = previous.scope === scope ? previous.ids : new Set<string>();
+        if (ids.has(id) === !shown) return previous.scope === scope ? previous : { scope, ids };
+        const next = new Set(ids);
+        if (shown) next.delete(id);
+        else next.add(id);
+        return { scope, ids: next };
+      });
+      lfsPreviewChangeRef.current.set(id, report);
+    }
+    return report;
+  }, []);
+  const lfsFallbackItemIdsRef = useRef(lfsFallbackItemIds);
+  lfsFallbackItemIdsRef.current = lfsFallbackItemIds;
+  // Items drawn without hunks: Markdown/SVG previews and LFS image previews.
+  const hunklessItemIds = useMemo(() => {
+    if (lfsItemIds.size === 0) return previewItemIds;
+    const ids = new Set(previewItemIds);
+    for (const id of lfsItemIds) if (!lfsFallbackItemIds.has(id)) ids.add(id);
+    return ids;
+  }, [previewItemIds, lfsItemIds, lfsFallbackItemIds]);
+
   // Items whose header slot reports its real height: image previews and
   // Markdown preview cards.
   // The host's notes on whole files, by path; their files' headers are measured too (the notes grow the header).
@@ -1373,9 +1439,21 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   }, [hostFileNotes]);
   const hostFileNotesByPathRef = useRef(hostFileNotesByPath);
   hostFileNotesByPathRef.current = hostFileNotesByPath;
+  // The width file cards are laid out in: the list less the minimap's margin.
+  // An image card's picture height depends on it, so its hint must use it.
+  const [listWidth, setListWidth] = useState(0);
+  useEffect(() => {
+    if (!scrollEl || !headerHeightHint) return;
+    const read = () => setListWidth(scrollEl.clientWidth);
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(read);
+    observer.observe(scrollEl);
+    return () => observer.disconnect();
+  }, [scrollEl, headerHeightHint]);
   const headerHeightHints = useMemo(
-    () => collectHeaderHeightHints([...itemIdToFile].map(([itemId, file]) => [itemId, file.path] as const), headerHeightHint),
-    [itemIdToFile, headerHeightHint],
+    () => collectHeaderHeightHints([...itemIdToFile].map(([itemId, file]) => [itemId, file.path] as const), headerHeightHint, listWidth),
+    [itemIdToFile, headerHeightHint, listWidth],
   );
   const headerHeightHintsRef = useRef(headerHeightHints);
   headerHeightHintsRef.current = headerHeightHints;
@@ -1490,7 +1568,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     semTextsRef.current = new Map();
     powerUpFilesRef.current = new Map();
     for (const item of identity.items) {
-      if (item.type !== 'diff' || !previewItemIds.has(item.id)) continue;
+      if (item.type !== 'diff' || !hunklessItemIds.has(item.id)) continue;
       fullDiffsRef.current.set(item.id, item.fileDiff);
       item.fileDiff = markdownPreviewFileDiff(item.fileDiff);
       previewAppliedRef.current.add(item.id);
@@ -2030,6 +2108,33 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     },
     [refreshItem],
   );
+
+  // A card whose height is known before it is drawn (an image card: its sizes
+  // come with the diff) takes that height on every item up front, not at its
+  // first draw. Otherwise a card that first draws while the reader scrolls up
+  // enters as a bare header and grows, dropping everything below it.
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
+  const seededHintsRef = useRef<{ hints: ReadonlyMap<string, number>; viewer: object; identity: ItemIdentity } | null>(null);
+  const seedHintedHeaderMetrics = useCallback(() => {
+    const viewer = viewerRef.current?.getInstance();
+    const hints = headerHeightHintsRef.current;
+    const currentIdentity = identityRef.current;
+    if (viewer == null || hints.size === 0) return;
+    const seeded = seededHintsRef.current;
+    if (seeded && seeded.hints === hints && seeded.viewer === viewer && seeded.identity === currentIdentity) return;
+    seededHintsRef.current = { hints, viewer, identity: currentIdentity };
+    for (const itemId of hints.keys()) {
+      if (!imagePreviewItemIdsRef.current.has(itemId)) continue;
+      const instance = itemInstance(viewer, itemId);
+      if (!isHeaderMetricsTarget(instance)) continue;
+      headerMetricsInstancesRef.current.set(itemId, instance);
+      syncHeaderMetrics(itemId);
+    }
+  }, [syncHeaderMetrics]);
+  useEffect(() => {
+    seedHintedHeaderMetrics();
+  }, [headerHeightHints, identity, seedHintedHeaderMetrics]);
 
   // A ref callback per item id, so a header re-render does not re-observe.
   const headerMeasureRefs = useRef(new Map<string, (el: HTMLElement | null) => void>());
@@ -2838,6 +2943,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       // syncHeaderMetrics). Capture the instance and (re)apply: a change to
       // the shared itemMetrics resets every instance, and this is the first
       // point after that reset where the item renders again.
+      seedHintedHeaderMetrics();
       if (imagePreviewItemIdsRef.current.has(context.id) && isHeaderMetricsTarget(_instance)) {
         headerMetricsInstancesRef.current.set(context.id, _instance);
         syncHeaderMetrics(context.id);
@@ -2995,7 +3101,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     if (handle == null) return;
     const applied = previewAppliedRef.current;
     for (const { id } of identity.items) {
-      const want = previewItemIds.has(id);
+      const want = hunklessItemIds.has(id);
       if (want === applied.has(id)) continue;
       const item = handle.getItem(id);
       if (item == null || item.type !== 'diff') continue;
@@ -3019,7 +3125,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     }
     // editingItemId: a swap held back for the editing file runs once it ends.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewItemIds, identity, editSession.editingItemId]);
+  }, [hunklessItemIds, identity, editSession.editingItemId]);
 
   // A search hit in a previewed file shows that file as Source (v1: hits are
   // in the diff text).
@@ -3027,7 +3133,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // it out from under the editor), so a hit there scrolls, whatever its view.
   const activeMatchItemId = activeSearchMatch != null ? filePathToItemId.get(activeSearchMatch.filePath) ?? '' : '';
   const activeMatchPreviewed = activeSearchMatch != null
-    && previewItemIds.has(activeMatchItemId)
+    && hunklessItemIds.has(activeMatchItemId)
     && activeMatchItemId !== editSession.editingItemId;
 
   useEffect(() => {
@@ -3035,7 +3141,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     if (activeSearchMatch == null) return;
     const itemId = filePathToItemId.get(activeSearchMatch.filePath);
     if (itemId == null) return;
-    if (activeMatchPreviewed) {
+    // A Git LFS image card's pointer lines are hidden under its preview: the hit
+    // brings the card into view rather than scrolling to a line that is not drawn.
+    const hiddenLfsLines = activeMatchPreviewed && !previewItemIdsRef.current.has(itemId);
+    if (activeMatchPreviewed && !hiddenLfsLines) {
       markdownPreviewRef.current?.show(activeSearchMatch.filePath, 'source');
       return;
     }
@@ -3060,7 +3169,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const raf = requestAnimationFrame(() => {
       const viewer = viewerRef.current;
       if (viewer == null) return;
-      viewer.scrollTo({ type: 'line', id: itemId, lineNumber, side, align: 'center' });
+      if (hiddenLfsLines) viewer.scrollTo({ type: 'item', id: itemId, align: 'start' });
+      else viewer.scrollTo({ type: 'line', id: itemId, lineNumber, side, align: 'center' });
     });
     return () => cancelAnimationFrame(raf);
   }, [activeSearchMatch, filePathToItemId, isActive, syncAllCollapsedMirror, reportFileCollapsed, activeMatchPreviewed]);
@@ -4189,7 +4299,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const fileHeaderInputs = useMemo(
     () => ({}),
     [
-      itemIdToFilePath, itemIdToFile, markdownPreview, previewItemIds, fileCommentsByPath, renderImagePreview, editEnabled,
+      itemIdToFilePath, itemIdToFile, markdownPreview, previewItemIds, fileCommentsByPath, renderImagePreview, lfsImagePreviewAvailable, lfsFallbackItemIds, editEnabled,
       editSession.editingItemId, measuredHeaderItemIds, compactTouchLayout, headerKeepsFolder, readOnly, commentOnly, fileOpenIn,
       viewedFiles, generatedFiles, onToggleViewed, showViewedControls, stagedFiles, stagingFile, onStage, canStagePath,
       canStageFiles, showStageControls, stageError, onAddFileCommentForFile, hostFileNotesByPath, renderPackageChanges,
@@ -4222,16 +4332,21 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const isBinaryNotice = !isOversizedStub && isContentlessBinaryPatch(file.patch);
     const notice = isOversizedStub || isBinaryNotice ? null : changeNotice(file.patch);
     const remeasure = () => refreshItem(item.id);
-    const imagePreview = !collapsed && renderImagePreview && isImagePreviewCandidate(file.patch, file.path, file.oldPath)
-      ? renderImagePreview({
+    const imageFallback = isOversizedStub
+      ? <OversizedFileNotice onHeightChange={remeasure} />
+      : isBinaryNotice ? <BinaryFileNotice onHeightChange={remeasure} /> : null;
+    const imagePreview = collapsed || !renderImagePreview || !isImagePreviewCandidate(file.patch, file.path, file.oldPath, lfsImagePreviewAvailable)
+      ? null
+      // Already known to fall back in this snapshot: no placeholder flashing above the pointer diff again.
+      : lfsFallbackItemIdsRef.current.has(item.id)
+        ? imageFallback
+        : renderImagePreview({
           file,
-          fallback: isOversizedStub
-            ? <OversizedFileNotice onHeightChange={remeasure} />
-            : isBinaryNotice ? <BinaryFileNotice onHeightChange={remeasure} /> : null,
+          fallback: imageFallback,
           tooLargeFallback: isOversizedStub ? <OversizedFileNotice onHeightChange={remeasure} /> : undefined,
           onHeightChange: remeasure,
-        })
-      : null;
+          ...(lfsItemIdsRef.current.has(item.id) ? { onPreviewChange: lfsPreviewChange(item.id) } : {}),
+        });
     // Edit-to-suggestion affordance (flag-gated). Slot portals republish on
     // updateItem BEFORE React commits state, so read the session's refs.
     const isEditingThis = editEnabled && editSession.editingItemIdRef.current === item.id;

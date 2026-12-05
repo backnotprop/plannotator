@@ -6,8 +6,10 @@ import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
 import { peekImageSizes } from './image-diff/imageSizes';
+import { failingSides, IMAGE_ERROR_ROW_HEIGHT } from './image-diff/previewHeight';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
+import { parseLfsPointerDiff } from '@plannotator/core/diff-paths';
 
 
 export interface ImageDiffPreviewProps {
@@ -20,6 +22,8 @@ export interface ImageDiffPreviewProps {
   tooLargeFallback?: React.ReactNode;
   onHeightChange?: () => void;
   patch?: string;
+  lfsSupported?: boolean;
+  onPreviewChange?: (shown: boolean) => void;
   /**
    * Where the image reads go: absent, code review's own `/api/review-image`. A host with its own routes (the Inbox)
    * passes a fetch that sends `/api/review-image?path=…&side=…&snapshot=…` there; `snapshotId` must then be its own.
@@ -62,16 +66,23 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   tooLargeFallback,
   onHeightChange,
   patch,
+  lfsSupported = false,
+  onPreviewChange,
   fetchImpl,
 }) => {
+  const lfs = lfsSupported && patch ? parseLfsPointerDiff(patch) : null;
+  const lfsUnchanged = !!lfs?.old && lfs.old.oid === lfs.new?.oid;
   const sides = sidesFor(status);
   const [rootRef, visible] = useNearViewport();
   const knownEntry = peekImageSizes(snapshotId)?.[filePath];
+  // Git LFS sides the sizes answer already knows cannot be shown: drawn in their final shape from the start.
+  const failing = lfs && !lfsUnchanged ? failingSides(knownEntry, status) : [];
+  const allFailing = failing.length > 0 && failing.length === sides.length;
   const { states, markDecodeError } = useImageSides({
     snapshotId,
     filePath,
     status,
-    visible,
+    visible: visible && !lfsUnchanged && !allFailing,
     patch,
     knownBytes: { old: knownEntry?.old?.bytes, new: knownEntry?.new?.bytes },
     ...(fetchImpl ? { fetchImpl } : {}),
@@ -102,7 +113,9 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const afterSize = sizeOf('new', after);
   const beforeBytes = bytesOf('old', before);
   const afterBytes = bytesOf('new', after);
-  const unchanged = sides.length === 2 && !!before && !!after && before.digest === after.digest;
+  const unchanged = lfsUnchanged || (sides.length === 2 && (
+    (!!before && !!after && before.digest === after.digest) || sides.every((side) => states[side].state === 'unchanged')
+  ));
   const comparable = sides.length === 2 && !unchanged && !!beforeSize && !!afterSize && states.old.state !== 'error' && states.new.state !== 'error';
   const mode = comparable ? settings.mode : 'side';
   const maxHeight = variant === 'all-files' ? ALL_FILES_IMAGE_MAX_HEIGHT : 640;
@@ -142,11 +155,17 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     };
   }, [wantDifferences, diffKey]);
 
-  let shown: 'preview' | 'fallback' | 'too-large' = snapshotId ? 'preview' : 'fallback';
+  let shown: 'preview' | 'fallback' | 'too-large' = snapshotId && !allFailing ? 'preview' : 'fallback';
   if (shown === 'preview' && errors.length === sides.length) {
-    if (errors.every((e) => e.error.reason === 'not-image')) shown = 'fallback';
+    if (lfs || errors.every((e) => e.error.reason === 'not-image')) shown = 'fallback';
     else if (tooLargeFallback && errors.every((e) => e.error.reason === 'too-large' && !(e.error as { width?: number }).width)) shown = 'too-large';
   }
+  // Reported only once settled (a side shown, or the fallback), so a card that
+  // remounts while loading never hides a pointer diff it already gave back.
+  const previewSettled = shown !== 'preview' || lfsUnchanged || loaded.length > 0 || sides.some((side) => states[side].state === 'unchanged');
+  useEffect(() => {
+    if (previewSettled) onPreviewChange?.(shown === 'preview');
+  }, [shown, previewSettled, onPreviewChange]);
 
   const heightChangeRef = React.useRef(onHeightChange);
   heightChangeRef.current = onHeightChange;
@@ -188,7 +207,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     const label = sideLabel(side);
     return (
       <figure key={side} className="m-0 min-w-0" data-image-side={side}>
-        {image && layout ? (
+        {lfsUnchanged || state.state === 'unchanged' ? null : image && layout ? (
           <SinglePane
             image={stageImage(side, image, label)}
             side={side}
@@ -215,6 +234,9 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             }}
             onError={() => markDecodeError(side)}
           />
+        ) : state.state === 'loading' && failing.includes(side) ? (
+          // Known to fail: holds exactly the one line it becomes, not a picture-sized box.
+          <div style={{ height: IMAGE_ERROR_ROW_HEIGHT }} aria-label="Loading image" data-image-reserved="" />
         ) : layout && state.state === 'loading' ? (
           <>
           {labelsAboveImage && <StageLabelRow left={label} />}
@@ -226,20 +248,25 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
           />
           </>
         ) : state.state === 'error' ? (
-          <p className="py-6 text-xs text-muted-foreground" data-image-error={state.error.reason}>
+          // A fixed row height (not padding around the font's line), so the card's
+          // height is known before this line is drawn.
+          <p className="m-0 flex items-center text-xs text-muted-foreground" style={{ minHeight: IMAGE_ERROR_ROW_HEIGHT }} data-image-error={state.error.reason}>
             {label}: {describeImageError(state.error)}
           </p>
         ) : (
           <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
         )}
-        <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
-          <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
-          {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
-            <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
-          )}
-          {unchanged && <span className="ml-1 whitespace-nowrap">· contents unchanged</span>}
-          {image && side === 'new' && differencesText && <span className="ml-1 whitespace-nowrap">· {differencesText}</span>}
-        </figcaption>
+        {/* A side that cannot be shown says so in its one line above; a caption would only repeat its label. */}
+        {state.state !== 'error' && !(state.state === 'loading' && failing.includes(side)) && (
+          <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
+            <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
+            {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
+              <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
+            )}
+            {unchanged && <span className="ml-1 whitespace-nowrap">· contents unchanged</span>}
+            {image && side === 'new' && differencesText && <span className="ml-1 whitespace-nowrap">· {differencesText}</span>}
+          </figcaption>
+        )}
       </figure>
     );
   };

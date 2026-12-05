@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 export interface ImageSideSize {
   bytes: number;
   width?: number;
   height?: number;
+  /** A Git LFS side with no verified object in the local cache: it cannot be shown. */
+  unavailable?: boolean;
 }
 
 export type ImageSizes = Record<string, Partial<Record<'old' | 'new', ImageSideSize>>>;
@@ -12,31 +14,46 @@ export const IMAGE_SIZES_WAIT_MS = 400;
 
 const loaded = new Map<string, ImageSizes>();
 const inflight = new Map<string, Promise<ImageSizes>>();
+/** Snapshots whose inline answer left some sizes to the route (Git LFS reads ran late). */
+const partial = new Set<string>();
+const listeners = new Set<() => void>();
+
+function store(snapshotId: string, sizes: ImageSizes, partialAnswer: boolean): void {
+  loaded.clear();
+  partial.clear();
+  loaded.set(snapshotId, sizes);
+  if (partialAnswer) partial.add(snapshotId);
+  for (const listener of [...listeners]) listener();
+}
 
 export function peekImageSizes(snapshotId: string | undefined): ImageSizes | undefined {
   return snapshotId ? loaded.get(snapshotId) : undefined;
 }
 
-export function primeImageSizes(snapshotId: string | undefined, sizes: ImageSizes | undefined): void {
+/**
+ * The sizes that came with the diff. `partialAnswer`: the server sent what it
+ * had read within its budget; the rest follows from the sizes route.
+ */
+export function primeImageSizes(snapshotId: string | undefined, sizes: ImageSizes | undefined, partialAnswer?: boolean): void {
   if (!snapshotId || !sizes) return;
-  loaded.clear();
-  loaded.set(snapshotId, sizes);
   inflight.delete(snapshotId);
+  store(snapshotId, sizes, partialAnswer === true);
 }
 
 export function loadImageSizes(snapshotId: string): Promise<ImageSizes> {
   const done = loaded.get(snapshotId);
-  if (done) return Promise.resolve(done);
+  if (done && !partial.has(snapshotId)) return Promise.resolve(done);
   const running = inflight.get(snapshotId);
   if (running) return running;
   const task = fetch(`/api/review-image-sizes?snapshot=${encodeURIComponent(snapshotId)}`)
     .then((response) => (response.ok ? response.json() : { sizes: {} }))
     .then((body: { sizes?: ImageSizes }) => body.sizes ?? {})
     .catch(() => ({}) as ImageSizes)
-    .then((sizes) => {
-      loaded.clear();
-      loaded.set(snapshotId, sizes);
+    .then((answer) => {
       inflight.delete(snapshotId);
+      // The route answers for every image; a failed one keeps what the diff already brought.
+      const sizes = { ...loaded.get(snapshotId), ...answer };
+      store(snapshotId, sizes, false);
       return sizes;
     });
   inflight.set(snapshotId, task);
@@ -46,12 +63,27 @@ export function loadImageSizes(snapshotId: string): Promise<ImageSizes> {
 export function resetImageSizesForTests(): void {
   loaded.clear();
   inflight.clear();
+  partial.clear();
 }
 
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+/** The current sizes for `snapshotId`; re-renders when a later answer (the sizes route) replaces them. */
+export function useImageSizes(snapshotId: string | undefined): ImageSizes | undefined {
+  return useSyncExternalStore(subscribe, () => peekImageSizes(snapshotId), () => peekImageSizes(snapshotId));
+}
+
+const settled = (snapshotId: string) => loaded.has(snapshotId) && !partial.has(snapshotId);
+
 export function useImageSizesReady(snapshotId: string | undefined, needed: boolean): boolean {
-  const [ready, setReady] = useState(() => !needed || !snapshotId || loaded.has(snapshotId));
+  const [ready, setReady] = useState(() => !needed || !snapshotId || settled(snapshotId));
   useEffect(() => {
-    if (!needed || !snapshotId || loaded.has(snapshotId)) {
+    if (!needed || !snapshotId || settled(snapshotId)) {
       setReady(true);
       return;
     }

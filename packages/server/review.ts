@@ -82,6 +82,7 @@ import {
   handleReviewImageRequest,
   handleReviewImageSizesRequest,
   readPRImageSide,
+  createLocalLfsImageReader,
   reviewImageSizesAdvert,
 } from "@plannotator/shared/review-image";
 import {
@@ -89,7 +90,7 @@ import {
   handleReviewMarkdownImageRequest,
 } from "@plannotator/shared/review-markdown-image";
 import type { DiffSide, FileBytesRead } from "@plannotator/shared/review-core";
-import { listGitSideFiles, readDiffSideBytes, compareRepoPaths, type RepoFileListing } from "@plannotator/shared/review-core";
+import { listGitSideFiles, readDiffSideBytes, resolveDiffSideSources, compareRepoPaths, type RepoFileListing } from "@plannotator/shared/review-core";
 import {
   REPO_FILE_ENDPOINT,
   REPO_FILES_ENDPOINT,
@@ -472,6 +473,7 @@ export async function startReviewServer(
   // cannot list, a listing that failed); the tree then says why.
   const repoFilesSupported = !isStaticPatchMode && gitContext?.vcsType !== "p4";
   const runImageRead = createConcurrencyLimiter(REVIEW_IMAGE_READ_CONCURRENCY);
+  const readLocalLfsImage = createLocalLfsImageReader(gitRuntime);
   const sourceKindAdvert = isStaticPatchMode
     ? ({ sourceKind: "patch" } as const)
     : ({} as Record<string, never>);
@@ -484,6 +486,10 @@ export async function startReviewServer(
   const isWorkspaceMode = !!workspace;
   const hasLocalAccess = !!gitContext;
   const sessionVcsType = gitContext?.vcsType;
+  // Git LFS previews read the local LFS object store: a PR checkout and a
+  // workspace's child repositories are always git, even when the launch repo
+  // is jj. Same condition as the Pi server.
+  const lfsImagePreviewSupported = imagePreviewSupported && (isPRMode || !!workspace || !sessionVcsType || sessionVcsType === "git");
   let clientGitContext = gitContext;
   const liveRoute = createReviewLiveRoute({
     ...(options.liveReviewDataDir ? { dataDir: options.liveReviewDataDir } : {}),
@@ -2185,11 +2191,31 @@ export async function startReviewServer(
     }
     return { kind: "unavailable" };
   };
+  const readReviewLfs: NonNullable<Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"]> = async (pointer, side, filePath, oldPath, signal) => {
+    if (workspace) {
+      const target = workspace.resolveFileTarget(filePath, oldPath);
+      const sources = await resolveDiffSideSources(gitRuntime, target.diffType, target.defaultBranch, target.filePath, target.oldPath, target.cwd);
+      return readLocalLfsImage({ cwd: sources?.cwd ?? target.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+    }
+    if (isPRMode) {
+      const cwd = resolvePRLocalCwd();
+      if (!cwd) return { kind: "missing" };
+      const head = side === "new" ? await gitRuntime.runGit(["rev-parse", "HEAD"], { cwd }) : null;
+      return readLocalLfsImage({ cwd, pointer, worktreePath: head?.stdout.trim() === prMetadata?.headSha ? filePath : undefined, signal });
+    }
+    const sources = await resolveDiffSideSources(gitRuntime, currentDiffType as DiffType, currentBase, filePath, oldPath, gitContext?.cwd);
+    return readLocalLfsImage({ cwd: sources?.cwd ?? gitContext?.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+  };
+  // One function for the session: the image sizes keep the LFS objects it verified by it.
+  const readLfsSide: Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"] = lfsImagePreviewSupported
+    ? (pointer, side, path, oldPath, signal) => runImageRead(() => readReviewLfs(pointer, side, path, oldPath, signal), signal)
+    : undefined;
   const imageSizesAdvert = (patch: string) =>
     reviewImageSizesAdvert({
       available: imagePreviewSupported,
       patch,
       readSide: (side, filePath, oldPath, maxBytes, signal) => runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
+      readLfsSide,
     });
 
   // Package changes under package.json and lockfile diffs. The server reads
@@ -2611,6 +2637,7 @@ export async function startReviewServer(
 
               serverSession,
               imagePreviewSupported,
+              lfsImagePreviewSupported,
               ...(await imageSizesAdvert(servedPatch)),
               markdownPreviewSupported,
               repoFilesSupported,
@@ -3030,6 +3057,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3210,6 +3238,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3279,6 +3308,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3344,6 +3374,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3400,6 +3431,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3537,6 +3569,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3686,6 +3719,7 @@ export async function startReviewServer(
               patch: currentPatch,
               isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
               signal: req.signal,
+              readLfsSide,
               readSide: (side, filePath, oldPath, maxBytes, signal) =>
                 runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
             });
@@ -3700,6 +3734,7 @@ export async function startReviewServer(
               patch: currentPatch,
               isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
               signal: req.signal,
+              readLfsSide,
               readSide: (side, filePath, oldPath, maxBytes, signal) =>
                 runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
             });

@@ -858,6 +858,7 @@ const ReviewApp: React.FC = () => {
   // bytes of changed images? Absent (old server, demo) reads as false, so no
   // preview renders and no /api/review-image request is ever issued.
   const [imagePreviewSupported, setImagePreviewSupported] = useState(false);
+  const [lfsImagePreviewSupported, setLfsImagePreviewSupported] = useState(false);
   // Markdown preview capability advert: the server can hand both sides of a
   // file in full (and serve a Markdown file's own images). Absent (old
   // server, demo) reads as false: no preview UI at all.
@@ -2947,6 +2948,7 @@ const ReviewApp: React.FC = () => {
         approvalNotesSupported?: boolean;
         serverSession?: string;
         imagePreviewSupported?: boolean;
+        lfsImagePreviewSupported?: boolean;
         markdownPreviewSupported?: boolean;
         repoFilesSupported?: boolean;
         diagramEngine?: unknown;
@@ -2973,6 +2975,7 @@ const ReviewApp: React.FC = () => {
         openStatePinned?: boolean;
         snapshotId?: string;
         imageSizes?: ImageSizes;
+        imageSizesPartial?: boolean;
         localDraftTarget?: string | null;
         serverConfig?: Record<string, unknown> & { displayName?: string; gitUser?: string; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean };
         autoUpdateNotice?: unknown;
@@ -2996,7 +2999,7 @@ const ReviewApp: React.FC = () => {
         updateCheckSetting.adopt(data.serverConfig as Record<string, unknown> | undefined);
         cookieHostSetting.adopt(data.serverConfig as Record<string, unknown> | undefined);
         adoptPackageChangesConfig(data.serverConfig as Record<string, unknown> | undefined);
-        primeImageSizes(data.snapshotId, data.imageSizes);
+        primeImageSizes(data.snapshotId, data.imageSizes, data.imageSizesPartial);
         setSnapshotId(data.snapshotId);
         setLocalDraftTarget(data.localDraftTarget ?? null);
         setAiEnabled(data.aiEnabled !== false);
@@ -3036,6 +3039,7 @@ const ReviewApp: React.FC = () => {
         // Stale-tab guard: every decision echoes this server's nonce.
         adoptServerSession(data.serverSession);
         setImagePreviewSupported(data.imagePreviewSupported === true);
+        setLfsImagePreviewSupported(data.lfsImagePreviewSupported === true);
         setMarkdownPreviewSupported(data.markdownPreviewSupported === true);
         setRepoFilesSupported(data.repoFilesSupported === true);
         setDiagramEngine(parseDiagramEngineUrls(data.diagramEngine));
@@ -3818,18 +3822,20 @@ const ReviewApp: React.FC = () => {
     aiReviewContext?: string;
     snapshotId?: string;
     imageSizes?: ImageSizes;
+    imageSizesPartial?: boolean;
     repoInfo?: { display: string; branch?: string };
     viewedFiles?: string[]; error?: string;
     callFlow?: CallFlowAdvert;
     agentCwd?: string | null;
     approvalNotesSupported?: boolean;
     imagePreviewSupported?: boolean;
+    lfsImagePreviewSupported?: boolean;
     markdownPreviewSupported?: boolean;
     repoFilesSupported?: boolean;
     draftState?: CodeDraftTargetState;
   }) {
     const isPRSwitch = !!data.prMetadata;
-    primeImageSizes(data.snapshotId, data.imageSizes);
+    primeImageSizes(data.snapshotId, data.imageSizes, data.imageSizesPartial);
     setSnapshotId(data.snapshotId);
     // In-place PR / scope switch (#1590): the draft target moved. Adopt the
     // new target's generation floor and offer any draft it holds.
@@ -3840,6 +3846,7 @@ const ReviewApp: React.FC = () => {
       setApprovalNotesSupported(readApprovalNotesAdvert(data.approvalNotesSupported));
     }
     if (data.imagePreviewSupported !== undefined) setImagePreviewSupported(data.imagePreviewSupported === true);
+    if (data.lfsImagePreviewSupported !== undefined) setLfsImagePreviewSupported(data.lfsImagePreviewSupported === true);
     if (data.markdownPreviewSupported !== undefined) setMarkdownPreviewSupported(data.markdownPreviewSupported === true);
     if (data.repoFilesSupported !== undefined) setRepoFilesSupported(data.repoFilesSupported === true);
     const nextFiles = parseDiffToFiles(data.rawPatch);
@@ -3943,6 +3950,7 @@ const ReviewApp: React.FC = () => {
         aiReviewContext?: string;
         snapshotId?: string;
         imageSizes?: ImageSizes;
+        imageSizesPartial?: boolean;
         diffType: string;
         base?: string;
         gitContext?: GitContext;
@@ -3955,6 +3963,7 @@ const ReviewApp: React.FC = () => {
         baseBehindRemote?: boolean;
         approvalNotesSupported?: boolean;
         imagePreviewSupported?: boolean;
+        lfsImagePreviewSupported?: boolean;
         markdownPreviewSupported?: boolean;
         repoFilesSupported?: boolean;
         superseded?: boolean;
@@ -3979,7 +3988,7 @@ const ReviewApp: React.FC = () => {
       // newer commit switch still needs — correct by construction. Failed
       // switches never get here either, keeping the memo for a later retry.
       if (!isCommitDiffType(data.diffType)) preCommitDiffRef.current = null;
-      primeImageSizes(data.snapshotId, data.imageSizes);
+      primeImageSizes(data.snapshotId, data.imageSizes, data.imageSizesPartial);
       setSnapshotId(data.snapshotId);
       setLocalDraftTarget(data.localDraftTarget ?? null);
       if (localDraftTarget || data.localDraftTarget) {
@@ -3994,6 +4003,7 @@ const ReviewApp: React.FC = () => {
         setApprovalNotesSupported(readApprovalNotesAdvert(data.approvalNotesSupported));
       }
       if (data.imagePreviewSupported !== undefined) setImagePreviewSupported(data.imagePreviewSupported === true);
+      if (data.lfsImagePreviewSupported !== undefined) setLfsImagePreviewSupported(data.lfsImagePreviewSupported === true);
       if (data.markdownPreviewSupported !== undefined) setMarkdownPreviewSupported(data.markdownPreviewSupported === true);
       if (data.repoFilesSupported !== undefined) setRepoFilesSupported(data.repoFilesSupported === true);
 
@@ -4785,6 +4795,7 @@ const ReviewApp: React.FC = () => {
     canUseLiveWorkspaceActions,
     contextExpansionAvailable: !isStaticPatch,
     imagePreviewAvailable: imagePreviewSupported && !isStaticPatch,
+    lfsImagePreviewAvailable: lfsImagePreviewSupported && !isStaticPatch,
     snapshotId,
     markdownPreview,
     diagramEngine,
@@ -4930,7 +4941,7 @@ const ReviewApp: React.FC = () => {
   }), [
     files, filteredDiffFiles, matchesFileFilter, fileFilter.input, diffData?.rawPatch, activeFileIndex, guideOpen, isDiffPanelActive, effectiveDiffStyle, handleDiffStyleChange, isCompactTouchLayout, diffOverflow, diffIndicators,
     diffLineDiffType, diffShowLineNumbers, diffShowBackground,
-    diffExpandUnchanged, diffFontFamily, diffFontSize, activeDiffBase, committedBase, feedbackDiffContext, prReviewScopeLabel, prDiffScope, agentCwd, canUseLiveWorkspaceActions, isStaticPatch, imagePreviewSupported, snapshotId, markdownPreview, diagramEngine, semDiffClient, semanticChoices, revealInAllChanges, semanticChanges, allFilesLineTarget, jumpTo, powerUp, rejectPowerUpLink, handleAddMarkdownPreviewComment, handleAskAIForMarkdownPreview,
+    diffExpandUnchanged, diffFontFamily, diffFontSize, activeDiffBase, committedBase, feedbackDiffContext, prReviewScopeLabel, prDiffScope, agentCwd, canUseLiveWorkspaceActions, isStaticPatch, imagePreviewSupported, lfsImagePreviewSupported, snapshotId, markdownPreview, diagramEngine, semDiffClient, semanticChoices, revealInAllChanges, semanticChanges, allFilesLineTarget, jumpTo, powerUp, rejectPowerUpLink, handleAddMarkdownPreviewComment, handleAskAIForMarkdownPreview,
     diffAnnotations, externalAnnotations,
     visibleDescriptionAnnotations, selectedDescriptionAnnotationId, handleAddDescriptionAnnotation,
     handleSelectDescriptionAnnotation, handleDeleteDescriptionAnnotation, handleAskAIForDescription,

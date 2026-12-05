@@ -9,6 +9,7 @@ import {
   MAX_CACHED_IMAGE_BYTES,
   fetchReviewImage,
   peekReviewImage,
+  peekSettledReviewImage,
   resetReviewImageCache,
   retainReviewImageUrl,
   reviewImageCacheStats,
@@ -47,6 +48,12 @@ afterEach(() => {
 const signal = () => new AbortController().signal;
 
 describe('review image cache', () => {
+  test('204 is unchanged, without an empty image Blob or cache entry', async () => {
+    globalThis.fetch = (async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
+    expect(await fetchReviewImage('snap', 'a.png', 'new', signal())).toEqual({ ok: true, image: null });
+    expect(urlCounter).toBe(0);
+    expect(reviewImageCacheStats().entries).toBe(0);
+  });
   test('total cached bytes stay under the byte cap', async () => {
     const size = 10 * 1024 * 1024;
     serveBytes(size);
@@ -84,7 +91,7 @@ describe('review image cache', () => {
       fetchReviewImage('snap', 'a.png', 'new', signal()),
       fetchReviewImage('snap', 'a.png', 'new', signal()),
     ]);
-    if (!first.ok || !second.ok) throw new Error('expected ok');
+    if (!first.ok || !first.image || !second.ok || !second.image) throw new Error('expected images');
     expect(second.image.url).toBe(first.image.url);
     expect(revoked).not.toContain(first.image.url);
     expect(peekReviewImage('snap', 'a.png', 'new')?.url).toBe(first.image.url);
@@ -94,7 +101,7 @@ describe('review image cache', () => {
   test('an evicted URL a mounted image still uses is revoked only on release', async () => {
     serveBytes(64 * 1024 * 1024);
     const first = await fetchReviewImage('snap', 'a.png', 'new', signal());
-    if (!first.ok) throw new Error('expected ok');
+    if (!first.ok || !first.image) throw new Error('expected an image');
     const release = retainReviewImageUrl(first.image.url);
     // Two more 64 MB sides push the first out of the 128 MB cache.
     await fetchReviewImage('snap', 'b.png', 'new', signal());
@@ -103,5 +110,53 @@ describe('review image cache', () => {
     expect(revoked).not.toContain(first.image.url);
     release();
     expect(revoked).toContain(first.image.url);
+  });
+});
+
+describe('a side already answered without a picture is known for the rest of its snapshot', () => {
+  let requests = 0;
+  const answer = (status: number, reason?: string) => {
+    requests = 0;
+    globalThis.fetch = (async () => {
+      requests += 1;
+      return status === 204
+        ? new Response(null, { status })
+        : new Response(JSON.stringify({ reason }), { status, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch;
+  };
+
+  test('a side that cannot be shown is answered from memory, so a card scrolling back draws its line at once', async () => {
+    answer(502, 'lfs-mismatch');
+    const first = await fetchReviewImage('snap', 'chart.png', 'old', signal());
+    expect(first).toMatchObject({ ok: false, error: { status: 502, reason: 'lfs-mismatch' } });
+    expect(peekSettledReviewImage('snap', 'chart.png', 'old')).toEqual(first);
+    expect(await fetchReviewImage('snap', 'chart.png', 'old', signal())).toEqual(first);
+    expect(requests).toBe(1);
+  });
+
+  test('an unchanged side is remembered too', async () => {
+    answer(204);
+    await fetchReviewImage('snap', 'chart.png', 'new', signal());
+    expect(peekSettledReviewImage('snap', 'chart.png', 'new')).toEqual({ ok: true, image: null });
+  });
+
+  test('a stale, aborted, failed or busy answer is asked again', async () => {
+    for (const [status, reason] of [[409, 'stale'], [499, 'aborted'], [502, 'fetch-failed'], [503, 'busy'], [429, 'busy'], [500, undefined]] as const) {
+      answer(status, reason);
+      await fetchReviewImage('snap', 'chart.png', 'old', signal());
+      expect(peekSettledReviewImage('snap', 'chart.png', 'old')).toBeUndefined();
+      await fetchReviewImage('snap', 'chart.png', 'old', signal());
+      expect(requests).toBe(2);
+    }
+  });
+
+  test('a new snapshot forgets every answer of the old one', async () => {
+    answer(415, 'lfs-pointer');
+    await fetchReviewImage('snap-1', 'chart.png', 'old', signal());
+    expect(peekSettledReviewImage('snap-1', 'chart.png', 'old')).toBeDefined();
+    await fetchReviewImage('snap-2', 'chart.png', 'old', signal());
+    // Back on the first snapshot (a diff switched back), its sides are asked again.
+    await fetchReviewImage('snap-1', 'chart.png', 'old', signal());
+    expect(requests).toBe(3);
   });
 });
