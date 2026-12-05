@@ -4,7 +4,7 @@ import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { capturePlace, holdPlace, landingBlock, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, holdPlace, landingBlock, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -209,11 +209,11 @@ import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
 import { useThreadSteps } from '../steps/useThreadSteps';
 import { keepEqualByKey } from '../thread/keepEqual';
 import { useKeptScroll } from '../thread/keptScroll';
-import { latestInViewTop } from '../threadPlace';
+import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePane';
 import { sentActionsOf } from '../thread/sentActions';
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendTargetAnswerIds, sendTargetsOf, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
-import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, messageAuthorName, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
+import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, messageAuthorName, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { isPermissionPrompt, permissionAnswerReplies } from '../thread/drawnMessages';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
@@ -1980,10 +1980,12 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // and Space are the buttons' own. None while typing, composing, under a dialog or menu, with single keys off
   // (guards.ts `bareKeyAllowed`), nor while words selected in a message show their toolbar. Keys aimed at the
   // thread count, and at the open file for R; from the list (the open thread's row for R and O, any row for
-  // Shift+J / Shift+K / n: the `readFromList` extra) they reach this thread too.
+  // Shift+J / Shift+K / n: the `readFromList` extra) they reach this thread too. Not while the thread pane covers
+  // the thread (threadPane/): a key in it or from the page itself is not the thread's.
   const keyOrigin = (event: KeyboardEvent): 'thread' | 'file' | 'row' | 'list' | null => {
     const target = keyTarget(event);
-    if (!target || target === document.body || sectionRef.current?.contains(target)) return 'thread';
+    if (!target || target === document.body) return paneOverThread(sectionRef.current) ? null : 'thread';
+    if (sectionRef.current?.contains(target) && !target.closest('[data-thread-pane]')) return 'thread';
     if (target.closest('[data-attachment-pane]')) return 'file';
     const row = target.closest('.ib-listcol [data-thread-id]');
     if (row) return row.getAttribute('data-thread-id') === thread.thread_id ? 'row' : 'list';
@@ -1999,24 +2001,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const origin = keyOrigin(event);
     return origin === 'thread' || (INBOX_SHORTCUT_EXTRAS.readFromList && !file && (origin === 'row' || origin === 'list'));
   };
-  const moveMessage = (step: 1 | -1) => {
-    const body = bodyRef.current;
-    if (!body) return;
-    const heads = [...body.querySelectorAll<HTMLElement>('[data-fold-head]')];
-    if (heads.length === 0) return;
-    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const home = active?.closest('[data-message-article], [data-middle-fold]') ?? null;
-    let index = body.contains(active) ? heads.findIndex((h) => h === active || (home !== null && h.closest('[data-message-article], [data-middle-fold]') === home)) : -1;
-    if (index < 0) {
-      const top = body.getBoundingClientRect().top;
-      index = heads.findIndex((h) => h.getBoundingClientRect().top >= top) - (step === 1 ? 1 : 0);
-    }
-    const next = heads[Math.max(0, Math.min(heads.length - 1, index + step))];
-    if (next) {
-      next.focus({ preventScroll: true });
-      next.scrollIntoView?.({ block: 'nearest' });
-    }
-  };
+  const moveMessage = (step: 1 | -1) => moveMessageFocus(bodyRef.current, step);
   /** The Reply button's path, from a key: from a file in full screen, back beside the thread first (the strip's Write a reply). */
   const replyByKey = () => {
     // From a file in full screen, back beside the thread first, even with the box open (the composer opens it behind the file).
@@ -4242,6 +4227,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const latestDiagram = openAttachment?.kind === 'plannotator-diagram' ? latestDiagramFor(artifactList, openAttachment) : null;
   const fileOpen = openAttachment !== null || (namedFile !== null && file === null);
   const swarmUi = useThreadSwarm({ thread, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged });
+  const sidePane = useThreadSidePane({ threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
   // The questions inside the open Markdown file (issue #2828): its cards answer like the body's, through the same
   // pick, draft and Send. A version changed since it was sent may ask otherwise: only the sent text takes answers then.
   const fileOwner = openAttachment ? thread.messages.find((m) => m.id === openAttachment.message_id) : undefined;
@@ -4377,7 +4363,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
   const typeKey = useInboxTypeKey();
-  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey].join('|');
+  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
@@ -4613,7 +4599,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 review={pullReview}
               />
             )}
-            {sketchHeader}{artifactsButton && (
+            {!artifactsOn && sidePane.button}{sketchHeader}{artifactsButton && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
@@ -5386,6 +5372,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                       : null
                   }
                   decide={decide}
+                  onPane={sidePane.into('waiting')}
                   triggerRef={reaskRef}
                   phone={phone}
                   measure={measureOpenQuestions}
@@ -5410,6 +5397,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     return target ? () => jumpTo(target) : null;
                   }}
                   boardCard={threadSteps?.boardCard ?? null}
+                  onPane={sidePane.into('working')}
                   answeredSince={stepsAnswered}
                 />
               )}
@@ -5472,7 +5460,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         {lineError && !errorAbove && errorLine}
       </div>
     </section>
-    {protoWindow}{swarmUi.pane}
+    {protoWindow}{swarmUi.pane}{sidePane.pane}
     {openAttachment && (
       <ThreadSkillFilter.Provider value={skillFilter}>
       <AttachmentPane

@@ -7,6 +7,7 @@ import { saveFullInbox } from './fullInbox';
 import { onInboxReconnected } from '../../sessionAdopt';
 import { noteDeletedHere } from '../deletedHere';
 import { setCodeReviewSwitch } from '../../sidebarShow';
+import type { ExperimentalSwitch } from '../../capabilities';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -107,8 +108,8 @@ export function useSettingsSaves(
   const toggleDecisionMode = (next: boolean) =>
     saveSetting((s) => ({ ...s, decision_mode: { ...s.decision_mode, on: next } }), () => inboxApi.saveDecisionMode(next), (s, saved) => ({ ...s, decision_mode: { ...s.decision_mode, ...saved.decision_mode } }));
 
-  /** One experimental switch: Grid (approval "inbox-agent-grid") or Swarm; the other keeps what it was. */
-  const toggleExperimental = (next: boolean, feature: 'grid' | 'swarm' = 'grid') =>
+  /** One experimental switch: Grid (approval "inbox-agent-grid"), Swarm or Work and decisions; the others keep what they were. */
+  const toggleExperimental = (next: boolean, feature: ExperimentalSwitch = 'grid') =>
     saveSetting(
       (s) => ({ ...s, experimental: { ...s.experimental, [feature]: { on: next, env: s.experimental?.[feature]?.env ?? null } } }),
       () => inboxApi.saveExperimental({ [feature]: next }),

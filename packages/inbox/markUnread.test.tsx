@@ -34,6 +34,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { resetListGroupsForTests } from './listGroups';
+import { hover } from './testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -211,7 +212,12 @@ async function openQuiet() {
   });
 }
 
-const rowAction = (threadId: string, kind: 'read' | 'unread') => document.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${threadId}"] [data-row-mark-${kind}]`);
+/** The row's hover action, with the pointer on the row: its buttons are drawn only then (rowParts.tsx `RowWithAction`). */
+const rowAction = (threadId: string, kind: 'read' | 'unread') => {
+  const row = document.querySelector(`.ib-lbody [data-row="${threadId}"] [data-thread-id]`);
+  if (row) hover(row);
+  return document.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${threadId}"] [data-row-mark-${kind}]`);
+};
 
 /** Base UI opens on the pointer's press, as a person's click does. */
 async function press(el: HTMLElement) {
