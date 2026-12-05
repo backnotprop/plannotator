@@ -24,7 +24,7 @@
  * short of where it was, and J with a thread open moves focus down the rows without scrolling the list.
  *
  * It also records a timing baseline, never a pass or fail (CI machines differ): with the CPU slowed 4x over CDP,
- * a click on a row to the thread drawn (`pn:thread-open`), Escape to the list drawn again (`pn:list-back`), the
+ * opening a row (Enter on it, which is its click) to the thread drawn (`pn:thread-open`), Escape to the list drawn again (`pn:list-back`), the
  * longest task after each, the elements under the list's body narrow and wide, and the scroll facts above. The
  * numbers are the test's `list-scale-baseline` annotation, a JSON attachment, and a `list-scale baseline` log line.
  *
@@ -315,7 +315,7 @@ test('opening a thread 1,000 rows down draws the rows in view in the three-line 
   test.info().annotations.push({ type: 'list-scale-scroll', description: JSON.stringify(scrollFacts) });
 });
 
-test('timing baseline at 4x CPU slowdown: a click to the thread drawn, Escape to the list drawn (recorded, never judged)', async () => {
+test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Escape to the list drawn (recorded, never judged)', async () => {
   const cdp = await context.newCDPSession(page);
   const recorded = () => page.evaluate(() => (window as unknown as { __scale: Recorded }).__scale);
   const nodes = () => body().evaluate((el) => el.querySelectorAll('*').length);
@@ -328,14 +328,18 @@ test('timing baseline at 4x CPU slowdown: a click to the thread drawn, Escape to
   const lastInput = async (type: string) => (await recorded()).inputs.filter(([t]) => t === type).pop()![1];
   const wideNodes = await nodes();
   await middle(900);
+  await row(900).focus();
+  await expect(row(900)).toBeFocused();
   await page.waitForTimeout(500);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
   try {
-    // Open: a row not opened before, so its read is a real one.
-    await row(900).click();
-    await expect(pane()).toHaveAttribute('data-thread-id', world.order[900]!);
-    const clickAt = await lastInput('pointerdown');
-    const [, openStart, openEnd] = await markAfter('pn:thread-open', clickAt - 1);
+    // Open: a row not opened before, so its read is a real one. Enter on the focused row is the row's click
+    // (a pointer click on a CI runner slowed 4x opened nothing twice: the row can move under the pointer while
+    // the rows around it are first drawn).
+    await page.keyboard.press('Enter');
+    await expect(pane()).toHaveAttribute('data-thread-id', world.order[900]!, { timeout: 30_000 });
+    const openAt = await lastInput('keydown');
+    const [, openStart, openEnd] = await markAfter('pn:thread-open', openAt - 1);
     await page.waitForTimeout(2_000);
     const narrowNodes = await nodes();
     const afterOpen = await recorded();
@@ -352,9 +356,9 @@ test('timing baseline at 4x CPU slowdown: a click to the thread drawn, Escape to
       rows: ROWS,
       cpuThrottle: THROTTLE,
       open: {
-        clickToThreadDrawnMs: Math.round(openEnd - clickAt),
+        enterToThreadDrawnMs: Math.round(openEnd - openAt),
         threadOpenMarkMs: Math.round(openEnd - openStart),
-        longestTaskMs: longest(afterOpen, clickAt, openEnd + 1_000),
+        longestTaskMs: longest(afterOpen, openAt, openEnd + 1_000),
       },
       back: {
         escapeToListDrawnMs: Math.round(backEnd - escapeAt),
