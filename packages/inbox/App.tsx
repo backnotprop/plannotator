@@ -1730,11 +1730,12 @@ function Inbox() {
           setStreamDead(!live);
         },
         // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync after a
-        // reconnect never does), and the open thread follows when it is that machine's. Its row moves once this Inbox
+        // reconnect never does), and the thread it names follows when it is on screen (every one of that machine's
+        // on screen when it names none). Its row moves once this Inbox
         // has read that machine's list again, which the `machines` frame says.
         onMachine: (frame) => {
           if (frame.live && frame.record) observeEvent(frame.record);
-          shownReads.machineFrame(frame.machine);
+          shownReads.machineFrame(frame.machine, frame.record);
         },
         onMachines: (next) => {
           machineViewsGate.frame(next);
