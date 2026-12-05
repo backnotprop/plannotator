@@ -317,7 +317,7 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
 
   // Hover: Send now on the row that can go in now, never on the one that cannot.
   await heroRow.hover();
-  const action = page.locator(`[data-row="${hero.thread}"] > [data-row-send-now]`);
+  const action = page.locator(`[data-row="${hero.thread}"] > .ib-racts [data-row-send-now]`);
   await expect(action).toBeVisible();
   // "Undelivered 3 min" sits left of the marks (approval "inbox-row-byline", the one-line row), clear of the
   // action, so it stays on screen beside Send now.
@@ -325,7 +325,7 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
   expect((await heroRow.locator('.ib-c').boundingBox())!.x + (await heroRow.locator('.ib-c').boundingBox())!.width).toBeLessThanOrEqual((await action.boundingBox())!.x);
   await shot(page, 'list-hover', sentGroup);
   await stuckRow.hover();
-  await expect(page.locator(`[data-row="${stuck.thread}"] > [data-row-send-now]`)).toHaveCount(0);
+  await expect(page.locator(`[data-row="${stuck.thread}"] [data-row-send-now]`)).toHaveCount(0);
   // Keyboard focus shows it too.
   await page.mouse.move(1, 1);
   await heroRow.focus();

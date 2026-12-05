@@ -8107,7 +8107,7 @@ export class InboxStore {
   private everyParticipantOf(messages: readonly InboxMessage[]): InboxParticipant[] {
     const out: InboxParticipant[] = [];
     const add = (host: string | null, session: string | null | undefined, name?: string | null) => {
-      if (!session || out.some((p) => p.session === session)) return;
+      if (!session || isInboxPermissionSession(session) || out.some((p) => p.session === session)) return;
       out.push({ host, session, ...(name ? { name } : {}) });
     };
     for (const message of messages) {

@@ -94,7 +94,7 @@ interface Trigger {
 /** The `#query` the caret is at the end of, or null. */
 export function findHashtagTrigger(text: string, caret: number): Trigger | null {
   let i = caret;
-  while (i > 0 && /[\p{L}\p{N}_-]/u.test(text[i - 1]!)) i--;
+  while (i > 0 && /[\p{L}\p{M}\p{N}_-]/u.test(text[i - 1]!)) i--;
   if (i === 0 || text[i - 1] !== '#') return null;
   const start = i - 1;
   // The store's own rule for where a tag starts, so what the list writes is a tag.
