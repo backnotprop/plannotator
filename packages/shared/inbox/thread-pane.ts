@@ -6,7 +6,8 @@
  *   its note and the time it took that status (`at`: a step the agent rewords starts its time again). Offered only
  *   while the window shows checklists (Settings → Checklist); offered with no list, it is the empty state.
  * - Waiting on you: the foot's open questions and open action items (`threadOpenQuestions`, `threadOpenActions`,
- *   handed in exactly as the foot has them, so the two counts agree), oldest first.
+ *   handed in exactly as the foot has them, so the two lists hold the same rows), oldest first. A question picked in
+ *   the person's draft stays listed (`draft`); the window's counts leave it out, as the foot's button does.
  * - Decided: the questions the person answered, newest answer first: an answer sent (choices, Other, words, a note,
  *   Skip) by Decision data's fate (`decisionFateOf`, the decision export's rule), and an answer the asking agent took
  *   from the person's own reply (`answered_in_reply`), its quoted sentence the answer. Replaced, withdrawn, set aside
@@ -100,6 +101,7 @@ export interface ThreadPaneWaitingItem {
 }
 
 export interface ThreadPaneWaiting {
+  /** The rows listed, draft picks included (the foot's button counts those not picked: `threadPaneWaitingCount`). */
   count: number;
   /** Oldest first; a message's asks in their order. */
   items: ThreadPaneWaitingItem[];
@@ -164,7 +166,11 @@ export interface ThreadPaneModel {
 }
 
 const agentOf = (message: InboxMessageWire | undefined): ThreadPaneAgent | null => (message?.author.kind === "agent" ? message.author : null);
-const isPermission = (message: InboxMessageWire | undefined): boolean => message?.author.kind === "agent" && isInboxPermissionSession(message.author.session);
+/**
+ * A launched agent's permission prompt, by the foot's own rule (OpenQuestions.tsx: the question's `asked_by_agent_id`,
+ * the asking session as the store wrote it), so the pane and the foot can differ by exactly these prompts.
+ */
+const isPermission = (q: InboxQuestion): boolean => isInboxPermissionSession(q.asked_by_agent_id);
 /** A time to sort by: an unreadable one sorts as the oldest. */
 const sortTime = (at: string | null): number => ms(at) ?? Number.NEGATIVE_INFINITY;
 
@@ -206,7 +212,7 @@ export function threadPaneWaiting(messages: readonly InboxMessageWire[], open: T
       stopped: q.stopped,
       holdsUp: [...q.holds_up],
       draft,
-      permission: isPermission(message),
+      permission: isPermission(q),
       // A message's questions before its action items, as the thread draws them.
       order: [place.get(ask.messageId) ?? Number.MAX_SAFE_INTEGER, (kind === "action" ? 10_000 : 0) + q.position],
     };
@@ -215,6 +221,14 @@ export function threadPaneWaiting(messages: readonly InboxMessageWire[], open: T
     .sort((a, b) => sortTime(a.askedAt) - sortTime(b.askedAt) || a.order[0] - b.order[0] || a.order[1] - b.order[1])
     .map(({ order: _order, ...rest }) => rest);
   return { count: items.length, items };
+}
+
+/**
+ * What waits on the person, as the foot's button counts it: every row but a draft pick (its answer is the draft's to
+ * send). Handed the rows the window shows (permission prompts left out), it is the foot's count less exactly those.
+ */
+export function threadPaneWaitingCount(items: readonly Pick<ThreadPaneWaitingItem, "draft">[]): number {
+  return items.filter((item) => !item.draft).length;
 }
 
 /** The decision a question is, or null when it is not one. */
@@ -228,7 +242,7 @@ function decisionOf(message: InboxMessageWire, q: InboxQuestion, byId: ReadonlyM
     questionKind: kind,
     askedAt: message.created_at,
     askedBy: agentOf(message),
-    permission: isPermission(message),
+    permission: isPermission(q),
   };
   const fate = decisionFateOf(q, q.set_aside_at != null, () => false);
   const marked = q.answered_in_reply;

@@ -55,7 +55,7 @@ export function useThreadSwarm(input: {
   onToast?: SwarmRemoveHost['onToast'];
   /** Read the thread again (after Add an agent or Remove). */
   changed?: SwarmRemoveHost['changed'];
-}): { open: boolean; beside: boolean; button: ReactNode; row: ReactNode; pane: ReactNode } {
+}): { open: boolean; beside: boolean; button: ReactNode; row: ReactNode; pane: ReactNode; close: () => void } {
   const switchOn = useSwarmSwitch();
   const swarm = switchOn ? (input.thread.swarm ?? null) : null;
   const threadId = input.thread.thread_id;
@@ -79,8 +79,9 @@ export function useThreadSwarm(input: {
     shareThreadSwarm(threadId, swarm ? { swarm, openGhost, phone: input.phone } : null);
   }, [threadId, swarm, openGhost, input.phone]);
   useLayoutEffect(() => () => shareThreadSwarm(threadId, null), [threadId]);
-  if (!swarm) return { open: false, beside: false, button: null, row: null, pane: null };
+  if (!swarm) return { open: false, beside: false, button: null, row: null, pane: null, close };
   return {
+    close,
     open: shown,
     beside: shown && !input.phone && !covers,
     button: <GhostButton unread={swarm.ghost_unread ?? 0} open={shown} onToggle={() => (shown ? close() : show())} />,

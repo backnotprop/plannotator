@@ -539,9 +539,10 @@ export interface PlannotatorConfig {
    * (approval "inbox-agent-grid"). `decisionMode`: the old place of Decision
    * mode's switch, now `inboxDecisionMode`; read only as its fallback
    * (`inboxDecisionModeOn`), never written. `coordinator`: this computer's
-   * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one.
+   * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one. `threadPane`: the thread's side
+   * pane, "Work and decisions" (docs/agent-guides/inbox-window.md), named `thread-pane` in PLANNOTATOR_EXPERIMENTAL.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -2912,6 +2913,7 @@ export const EXPERIMENTAL_FEATURES = {
   grid: "grid",
   swarm: "swarm",
   coordinator: "coordinator",
+  "thread-pane": "threadPane",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
