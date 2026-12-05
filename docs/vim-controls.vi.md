@@ -1,3 +1,7 @@
+[English](vim-controls.md) | Tiếng Việt
+
+> Đây là bản dịch của cộng đồng; bản tiếng Anh [vim-controls.md](vim-controls.md) là tài liệu tham chiếu mới nhất.
+
 # Điều khiển Vim
 
 Điều khiển Vim cung cấp khả năng chú thích Select và Pinpoint hoàn toàn bằng bàn phím, tùy chọn bật,
@@ -25,8 +29,8 @@ trong các ứng dụng plan và annotate.
    nó.
 2. Khi chế độ Vim tắt, không handler phím Vim nào được tiêu thụ hay thay đổi một
    phím không có phím bổ trợ.
-3. Lệnh Vim không bao giờ chạy khi tiêu điểm nằm trong một ô nhập, textarea, vùng contenteditable
-   , hộp thoại, trình soạn chú thích, bộ chọn label, trình sửa ảnh, hoặc một
+3. Lệnh Vim không bao giờ chạy khi tiêu điểm nằm trong một ô nhập, textarea, vùng contenteditable,
+   hộp thoại, trình soạn chú thích, bộ chọn label, trình sửa ảnh, hoặc một
    editor nhúng khác.
 4. `Tab` và `Shift+Tab` giữ nguyên hành vi điều hướng tiêu điểm gốc.
 5. Select bằng con trỏ, Pinpoint bằng con trỏ, giữ Alt, và chạm đúp Alt tiếp tục
@@ -81,8 +85,8 @@ bản đồ phím đầy đủ. Đóng bản đồ sẽ quay lại HUD chỉ có
 
 Pinpoint bằng con trỏ và điều hướng bằng bàn phím phân giải qua cùng một đồ thị
 chuẩn, nơi sở hữu danh tính target, phân cấp, nhãn, khoảng chú thích, và
-các phần tử lớp phủ. Hàng bảng, ô, và định dạng nội tuyến vẫn tới được bằng bàn phím
-: `l` vào một cấp, `j` / `k` di chuyển giữa các sibling, và `h` quay lại
+các phần tử lớp phủ. Hàng bảng, ô, và định dạng nội tuyến vẫn tới được bằng bàn phím:
+`l` vào một cấp, `j` / `k` di chuyển giữa các sibling, và `h` quay lại
 target cha trước khi điều hướng theo block tiếp tục.
 
 ### Hành động
@@ -129,6 +133,6 @@ dành cho tham chiếu gán phím.
 
 Ma trận hành trình người dùng và bản ghi lần chạy trên app thật mới nhất nằm trong
 [`tests/manual/vim-ux-smoke.md`](../tests/manual/vim-ux-smoke.md). Nó bao phủ
-phục hồi tiêu điểm, điều hướng theo cấu trúc và theo văn bản chính xác, mọi điểm vào của chú thích
-, học HUD, hành vi sao chép, đua nhập nhanh, và khả năng tương thích với control gốc
+phục hồi tiêu điểm, điều hướng theo cấu trúc và theo văn bản chính xác, mọi điểm vào của chú thích,
+học HUD, hành vi sao chép, đua nhập nhanh, và khả năng tương thích với control gốc
 trên Markdown và HTML thô trong sandbox.

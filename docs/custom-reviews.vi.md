@@ -1,3 +1,7 @@
+[English](custom-reviews.md) | Tiếng Việt
+
+> Đây là bản dịch của cộng đồng; bản tiếng Anh [custom-reviews.md](custom-reviews.md) là tài liệu tham chiếu mới nhất.
+
 # Review tùy chỉnh
 
 Review tùy chỉnh là một Agent Skill. Trỏ Plannotator vào một skill và nó chạy
