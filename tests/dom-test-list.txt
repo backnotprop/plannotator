@@ -713,6 +713,7 @@ packages/ui/components/ComposerTokenTextarea.perKey.test.tsx
 packages/ui/components/CommentPopover.multiTarget.test.tsx
 packages/ui/aiProviderConfigPersistence.test.tsx
 packages/ui/components/sidebar/SidebarContainer.mobile.test.tsx
+packages/ui/components/sidebar/SidebarContainer.tabs.test.tsx
 packages/ui/components/sidebar/FileBrowser.fileLimit.test.tsx
 packages/ui/components/ui/mobile-foundation.test.tsx
 packages/ui/components/Settings.vim.test.tsx
