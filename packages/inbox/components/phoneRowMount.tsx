@@ -4,7 +4,7 @@
  * the rows drawn and nothing else: no placeholder, so no empty area can show.
  *
  * - Each run of rows (an open group, or Simple list's one run) is its own small component (`Run`). It draws its first
- *   `FIRST_ROWS` (about two screens) and holds how many it draws, so a step renders the run and its new rows only:
+ *   `FIRST_ROWS` (about six screens) and holds how many it draws, so a step renders the run and its new rows only:
  *   not the list, and no row already drawn (their elements are kept).
  * - One driver keeps each run's last drawn row `AHEAD` screens past the view's foot, a step at a time (about
  *   `STEP_MS` of render, measured as it goes), at most one a frame, each in its
@@ -36,8 +36,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 
-/** The rows a run draws at first: about two screens of phone rows (70 to 90 px each on an 844 px screen). */
-export const FIRST_ROWS = 24;
+/** The rows a run draws at first: about six screens of phone rows (70 to 90 px each on an 844 px screen). */
+export const FIRST_ROWS = 60;
 /** Rows drawn past a row something must reach (the open thread's, Show's, the focused one), for J, an archive or Back. */
 export const AROUND = 30;
 /** How far past the view's foot each run's last row is kept: screens. */
@@ -120,10 +120,15 @@ export function runEndPast(body: ParentNode | null | undefined, id: string): str
   return null;
 }
 
-/** The rows of `ids` a run draws: its mark's count, more when rows arrived above its last row, never more because a sort moved that row down. */
+/**
+ * The rows of `ids` a run draws: its mark's count (which may be more than the rows it had: a short run draws every
+ * row that comes, up to it), more when rows arrived above its last row, never more because a sort moved that row
+ * down. A run that drew every row it had draws the rows that arrive too (a step's worth at most), as a computer's.
+ */
 function capOf(mark: Mark, ids: readonly string[]): number {
+  const came = Math.max(0, ids.length - mark.len);
   const at = mark.last ? ids.indexOf(mark.last) + 1 : 0;
-  const grown = Math.min(at, mark.n + Math.max(0, ids.length - mark.len));
+  const grown = mark.n >= mark.len ? mark.len + Math.min(MAX_STEP, came) : Math.min(at, mark.n + came);
   return Math.min(ids.length, Math.max(mark.n, grown));
 }
 const markOf = (n: number, ids: readonly string[]): Mark => ({ n, last: ids[n - 1] ?? null, len: ids.length });
@@ -346,8 +351,9 @@ type Driver = ReturnType<typeof makeDriver>;
  */
 function Run({ driver, name, items, idOf, draw, seed, carry, keep }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean; carry: number; keep: boolean }) {
   const ids = items.map(idOf);
-  const first = () => markOf(Math.min(ids.length, Math.max(FIRST_ROWS, keep ? (driver.kept.get(name) ?? 0) : 0, carry)), ids);
-  const [mark, setMark] = useState<Mark>(() => (seed ? markOf(ids.length, ids) : first()));
+  // Not cut to the rows there are now: a run shorter than its count draws the rows that come later, up to it.
+  const first = () => markOf(Math.max(FIRST_ROWS, keep ? (driver.kept.get(name) ?? 0) : 0, carry), ids);
+  const [mark, setMark] = useState<Mark>(() => (seed ? markOf(Math.max(FIRST_ROWS, ids.length), ids) : first()));
   const [keptAs, setKeptAs] = useState(keep);
   let now = mark;
   if (keptAs !== keep) {

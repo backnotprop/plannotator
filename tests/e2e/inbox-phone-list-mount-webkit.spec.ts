@@ -35,7 +35,7 @@ const { defaultBrowserType: _webkit, ...iphone } = devices['iPhone 15'];
 const QUIET = 600;
 const WAITING = 4;
 /** packages/inbox/components/phoneRowMount.tsx `FIRST_ROWS`. */
-const FIRST_ROWS = 24;
+const FIRST_ROWS = 60;
 const QUESTION = ':::question\nShip this step now?\n- Yes\n- Next week\n:::';
 
 /** The store, written before the Inbox starts. Returns Quiet's thread ids in the order the list draws them, newest first. */

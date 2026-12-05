@@ -418,11 +418,11 @@ test.skipIf(!hasDom)('a thread opened far down by its link opens first; its row 
 });
 
 test.skipIf(!hasDom)('nothing more is drawn for the view while a thread covers the list; it grows once the list shows', async () => {
-  draw({ phone: true, selected: 'msg_3', covered: true });
+  draw({ phone: true, selected: 'msg_40', covered: true });
   scrollTo(0);
   await settle();
-  // The open thread's row and the rows past it only.
-  expect(drawnIds().length).toBe(4 + AROUND);
+  // The open thread's row and the rows past it only (fewer than the view and its 8 screens ahead would draw).
+  expect(drawnIds().length).toBe(41 + AROUND);
   draw({ phone: true, selected: null, covered: false });
   await settle();
   expect(drawnIds().length * ROW).toBeGreaterThanOrEqual(VIEW + AHEAD_PX);
