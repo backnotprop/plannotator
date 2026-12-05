@@ -119,7 +119,6 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
     refreshDecisions,
     refreshList: async () => null,
     route: { page: 'inbox', thread: paneOpen ? T : null, file: null, ref: null },
-    listShown: true,
   });
   const entry = paneOpen ? decideInThread(T) : null;
   return (

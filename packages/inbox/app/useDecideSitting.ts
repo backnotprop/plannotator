@@ -4,16 +4,21 @@
  * one (focus back on what opened it). App holds the state.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { InboxDecision } from '@plannotator/core/inbox-types';
+import type { InboxDecision, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from '../api';
+import type { OpenQuestionsDecide } from '../components/OpenQuestions';
 import type { Route } from './route';
 import { decideEntryShown } from '../decisions/entry';
 import { batchTouches, threadDecisions, type DecisionWatch } from '../decisions/model';
 import { readWithRetries } from '../decisions/readRetry';
+import { useWarmQueue } from '../warmTurn';
 
 /** A sitting waiting on its thread's decisions: tries, and the wait before the next (longer each time), as the sitting's thread read. */
 export const SITTING_DECISIONS_TRIES = 3;
 const SITTING_DECISIONS_RETRY_MS = 1_500;
+
+/** A person's Re-ask note is in the thread: the decisions read leaves out what it lists (the store's `openDecisions`). */
+const reaskNoteWaits = (messages: readonly InboxMessageWire[]) => messages.some((m) => m.author.kind === 'person' && (m.reask?.length ?? 0) > 0);
 
 /** The sitting: its thread, open or tucked into its pill; `startNonce`: a new start while it is open moves it to that card. */
 export interface DecideSitting {
@@ -37,11 +42,8 @@ export function useDecideSitting({
   refreshDecisions,
   refreshList,
   route,
-  listShown,
 }: {
   route: Pick<Route, 'page' | 'thread' | 'file' | 'ref'>;
-  /** The first list read was tried (firstListGate.tsx): the read at load waits for it unless a thread already asked. */
-  listShown: boolean;
   settings: SettingsModel | null;
   decisions: InboxDecision[] | null;
   setDecisions: Dispatch<SetStateAction<InboxDecision[] | null>>;
@@ -57,17 +59,36 @@ export function useDecideSitting({
   // Decision mode is on unless Settings → Capabilities turned it off; with it off, nothing of it renders and nothing is read.
   const decisionModeOn = settings?.decision_mode?.on === true;
   decisionWatch.current.on = decisionModeOn;
-  // The read at load waits for the list (it lists every open decision in the store), unless a thread on screen or a
-  // sitting already needs it: then at once, as before.
-  const readNow = listShown || decisionWatch.current.threads.size > 0 || decide !== null;
+  // The read at load is the first of the window's warm-ups (warmQueue.ts): after the first list, alone. Decision mode
+  // turned on later reads at once. A thread or a sitting that needs it sooner reads it itself (`personRead`).
+  const queue = useWarmQueue();
+  const loadRead = useRef<Promise<unknown> | null>(null);
+  const wasOn = useRef(false);
   useEffect(() => {
-    if (decisionModeOn) {
-      if (readNow) void refreshDecisions();
-    } else {
+    if (!decisionModeOn) {
       setDecisions(null);
       setDecide(null);
+      return;
     }
-  }, [decisionModeOn, readNow, refreshDecisions]);
+    const again = wasOn.current;
+    wasOn.current = true;
+    // No queue (outside InboxApp): at once. Turned on again later: at once. On for the first time with the read
+    // already taken by a thread: that read does it.
+    if (!queue) return void refreshDecisions();
+    if (queue.done('decisions')) return void (again && refreshDecisions());
+    return queue.offer('decisions', () => (loadRead.current = refreshDecisions().finally(() => (loadRead.current = null))));
+  }, [decisionModeOn, refreshDecisions, queue]);
+  /**
+   * A read the person waits on (a thread's "Decide these N", a sitting): at once, ahead of the warm-ups, which start
+   * nothing new until it is in. The read at load on its way keeps every thread watched by the time it lands, so this
+   * one goes after it, never beside it on the same link.
+   */
+  const personRead = (): Promise<boolean> => {
+    if (!queue) return refreshDecisions();
+    queue.claim('decisions');
+    const ahead = loadRead.current;
+    return queue.hold(ahead ? ahead.then(refreshDecisions, refreshDecisions) : refreshDecisions());
+  };
   // A file a card opened beside the thread: once it closes (the thread on screen, no file), the dialog is back on the
   // same card. Opened elsewhere since (another thread), the pill's Resume is the way back.
   const fileSeen = useRef(false);
@@ -95,7 +116,7 @@ export function useDecideSitting({
     // Bounded: past 64 the set starts over, and the threads still on screen join again (one read each).
     if (watched.size >= 64) watched.clear();
     watched.add(threadId);
-    queueMicrotask(() => void refreshDecisions());
+    queueMicrotask(() => void personRead());
   };
   const decisionsTouched = useCallback((records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }) => {
     return decisionWatch.current.on && batchTouches(records, decisionWatch.current.threads);
@@ -103,9 +124,13 @@ export function useDecideSitting({
   // The sitting's thread is always one of them.
   if (decisionModeOn && decide) watch(decide.thread);
   /** A thread's "Decide these N": decision mode on, no sitting going, and two or more of its decisions waiting. */
-  const decideInThread = (threadId: string) => {
+  const decideInThread = (threadId: string, messages?: readonly InboxMessageWire[]): OpenQuestionsDecide | null => {
     if (decisionModeOn) watch(threadId);
-    if (!decisionModeOn || !decisions || decide) return null;
+    if (!decisionModeOn || decide) return null;
+    // No read landed yet (`watch` just asked for it): the thread's own open questions and action items stand in for
+    // its count (OpenQuestions.tsx `decideCountOf`), so the entry is in the menu from its first frame, never popping in.
+    // Not while a Re-ask note waits in the thread: the read leaves out what the note lists, so only the read knows.
+    if (!decisions) return messages && !reaskNoteWaits(messages) ? { count: null, onDecide: () => openDecide(threadId) } : null;
     // From the last read's counts: a thread just watched has its count at once, before its decisions are held.
     const count = decisionWatch.current.counts.get(threadId) ?? 0;
     return decideEntryShown(count) ? { count, onDecide: () => openDecide(threadId) } : null;
@@ -126,7 +151,7 @@ export function useDecideSitting({
     if (!waiting) return;
     setReadFailed(false);
     const read = async () => {
-      if (!(await refreshDecisions())) throw new Error('decisions not read');
+      if (!(await personRead())) throw new Error('decisions not read');
     };
     return readWithRetries(read, { onRead: () => setLanded((n) => n + 1), onFailed: () => setReadFailed(true) }, { tries: SITTING_DECISIONS_TRIES, waitMs: SITTING_DECISIONS_RETRY_MS });
   }, [waiting, decide?.thread, readRound, refreshDecisions]);
@@ -143,7 +168,7 @@ export function useDecideSitting({
     const first = decisions ? threadDecisions(decisions, threadId)[0] : undefined;
     setDecide((current) => ({ thread: threadId, title: first ? (first.thread.subject ?? first.thread.thread_name) : null, tucked: false, start: null, startNonce: (current?.startNonce ?? 0) + 1 }));
     // Not read yet for this thread: the sitting's own reads above go.
-    if (decisionWatch.current.readFor.has(threadId)) void refreshDecisions();
+    if (decisionWatch.current.readFor.has(threadId)) void personRead();
   };
   /** The sitting ended: focus back on what opened it, else on the thread's open-questions button. */
   const closeDecide = () => {

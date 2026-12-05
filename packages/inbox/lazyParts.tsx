@@ -6,8 +6,8 @@
  * React.lazy, the first open suspends while its chunk arrives, and React holds
  * a Suspense boundary's fallback at least 300 ms before it reveals the content
  * (its fallback throttle): a guided review then took ~345 ms to draw its diff
- * where the inline bundle drew it in ~50 ms. So the parts are fetched once the
- * window is idle after the first list (WarmWindowParts, ~0.5 MB of script in all; the diagram
+ * where the inline bundle drew it in ~50 ms. So the parts are fetched after the
+ * first list, one at a time in the window's warm-up queue (warmQueue.ts, ~0.5 MB of script in all; the diagram
  * runtimes, KaTeX and the grammars stay on first use), and a part already
  * loaded renders at once, never through Suspense.
  */
@@ -19,6 +19,7 @@ import { loadSemDiffAdvert, semDiffAdvertNow } from './semDiffAdvert';
 import { reviewAnalysisRead, reviewAnalysisReadNow } from './reviewAnalysis';
 import { ReviewImagesContext } from './reviewImages';
 import type { GuideReaderImages } from './guide/types';
+import { holdWarmups } from './warmQueue';
 
 type Loaded<P> = { default: ComponentType<P> };
 
@@ -34,7 +35,8 @@ export function lazyPart<P extends object>(load: () => Promise<Loaded<P>>) {
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<Loaded<P>> | null = null;
   let failed = false;
-  const preload = (): Promise<Loaded<P>> =>
+  // `warm`: the window's queue fetches it (warmQueue.ts); `preload`: someone waits on it, so the queue starts nothing new meanwhile.
+  const warm = (): Promise<Loaded<P>> =>
     (pending ??= load().then(
       (mod) => {
         loaded = mod.default;
@@ -46,6 +48,7 @@ export function lazyPart<P extends object>(load: () => Promise<Loaded<P>>) {
         throw cause;
       },
     ));
+  const preload = (): Promise<Loaded<P>> => (loaded ? warm() : holdWarmups(warm()));
   let Lazy = lazy(preload);
   const retry = () => {
     if (!failed) return;
@@ -57,7 +60,7 @@ export function lazyPart<P extends object>(load: () => Promise<Loaded<P>>) {
     const Pending = Lazy;
     return Ready ? <Ready {...props} /> : <Pending {...props} />;
   }
-  return { Part, preload, retry, isLoaded: () => loaded !== null };
+  return { Part, preload, warm, retry, isLoaded: () => loaded !== null };
 }
 
 /** Runs `run` once the failure is on screen (also Set icon…'s dialog, ProjectRow.tsx). */
@@ -99,8 +102,9 @@ export function ReaderPart({ diff, images, children }: { diff: string; images?: 
   useEffect(() => {
     if (show) return;
     let live = true;
-    // A reader that cannot load still draws: its boundary then says so.
-    void Promise.all([diffDrawReady(langs), GuideReaderPart.preload().catch(() => undefined), loadSemDiffAdvert(), reviewAnalysisRead()]).then(() => {
+    // A reader that cannot load still draws: its boundary then says so. The person waits on all of it: the window's
+    // warm-ups start nothing new meanwhile (warmQueue.ts).
+    void holdWarmups(Promise.all([diffDrawReady(langs), GuideReaderPart.preload().catch(() => undefined), loadSemDiffAdvert(), reviewAnalysisRead()])).then(() => {
       if (live) setWaited(langs);
     });
     return () => {
@@ -160,33 +164,3 @@ export const SearchPalettePart = lazyPart(() => import('#search-palette'));
 export const PlatformPostPart = lazyPart(() => import('#platform-post'));
 /** Settings → Reviews (reviewSettings/ReviewsSettings.tsx): asked for when Settings opens, so it is in by the time the section is. */
 export const ReviewsSettingsPart = lazyPart(() => import('#reviews-settings'));
-
-const PARTS = [GuideReaderPart, SearchPalettePart, PlatformPostPart];
-
-/** Mounted once the first list read was tried (firstListGate.tsx), then idle: fetch the parts, one per idle slot. Draws nothing. */
-export function WarmWindowParts() {
-  useEffect(() => {
-    let cancelled = false;
-    let cancel = () => {};
-    const next = (i: number) => {
-      if (cancelled || i >= PARTS.length) return;
-      const run = () => {
-        // A part that cannot load now is tried again when it is opened.
-        void PARTS[i]!.preload().catch(() => {}).finally(() => next(i + 1));
-      };
-      if (typeof requestIdleCallback === 'function') {
-        const id = requestIdleCallback(run, { timeout: 3000 });
-        cancel = () => cancelIdleCallback(id);
-      } else {
-        const id = setTimeout(run, 1000);
-        cancel = () => clearTimeout(id);
-      }
-    };
-    next(0);
-    return () => {
-      cancelled = true;
-      cancel();
-    };
-  }, []);
-  return null;
-}

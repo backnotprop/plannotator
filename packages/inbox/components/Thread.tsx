@@ -3786,7 +3786,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // Shown whenever a question is listed (open, or answered in the draft) or an action item waits, or Re-ask or "Decide
   // these" is offered (they live in the list, so never out of reach). Every question answered in the draft: the icon
   // alone, "? ⌄" (approval "reply-bar-pairs": the draft counts those), so the list and its Unskip stay in reach.
-  const openQShown = openQuestionsShown(openQ.questions, reaskShown, openActions.length) || decide !== null;
+  const openQShown = openQuestionsShown(openQ.questions, reaskShown, openActions.length) || decide?.count != null;
   const measureOpenQuestions = () => measureOpenPlaces(bodyRef.current, foldRef.current, openQ.questions, openActions);
 
   // The error after a failed Send (or Re-ask) sits ABOVE the button row it belongs to (approval

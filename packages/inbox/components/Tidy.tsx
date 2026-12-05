@@ -9,6 +9,7 @@ import type { PressKeys } from '../pressKeys';
 import { listTargets, readAcross, startAcross, type TidyAcrossAgent, type TidyAcrossPlan } from '../tidyAcross';
 import type { MachinesModel } from '../machines';
 import { machineOf } from '../inboxUrl';
+import { useWarmTurn } from '../warmTurn';
 import { runLabel, TidyPanel } from './TidyPanel';
 import { Tip } from './Tip';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
@@ -67,7 +68,11 @@ const TIDY_POLL_MS = 10 * 60_000;
  * message); while they are closed it only marks the plan stale, read as the
  * person reaches for ⋮ (`warm`) or opens it (`shown`).
  */
-export function useTidy(scope: string | null, surface: TidySurface, version: unknown, enabled = true, machines?: MachinesModel): TidyController {
+export function useTidy(scope: string | null, surface: TidySurface, version: unknown, asked = true, machines?: MachinesModel): TidyController {
+  // The list's plan at load is one of the window's warm-ups (warmQueue.ts): read in its turn after the first list,
+  // and its read ends the turn.
+  const turn = useWarmTurn(surface === 'list' && asked ? 'tidy' : null);
+  const enabled = asked && (surface !== 'list' || turn.go);
   const [plan, setPlan] = useState<TidyAcrossPlan | null>(null);
   // Linked machines that take Tidy are read and asked too, each about its own threads (tidyAcross.ts).
   const machinesRef = useRef(machines);
@@ -93,8 +98,9 @@ export function useTidy(scope: string | null, surface: TidySurface, version: unk
       .catch(() => {})
       .finally(() => {
         if (mine === seq.current) setPending(false);
+        turn.done();
       });
-  }, [scope, surface]);
+  }, [scope, surface, turn.done]);
   /** The scope (its `refresh`) the plan was last read for while enabled; null after a disable, so a return reads it again. */
   const readFor = useRef<typeof refresh | null>(null);
   useEffect(() => {

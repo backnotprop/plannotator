@@ -247,7 +247,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onLinks={(on) => writeRoute({ ...routeRef.current, links: on }, { replace: true })}
           // Decision mode's one way in (thread only): from two of this thread's decisions up, and not while a
           // sitting is tucked into its pill (the pill's Resume is the way back to it).
-          decide={host.decideInThread(thread.thread_id)}
+          decide={host.decideInThread(thread.thread_id, thread.messages)}
           landing={
             route.msg && host.decideLanding.current?.messageId === route.msg
               ? { messageId: route.msg, terms: [], questionKey: host.decideLanding.current.questionKey, focus: 'prompt' }

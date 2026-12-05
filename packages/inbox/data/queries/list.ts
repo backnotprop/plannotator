@@ -3,9 +3,11 @@ import { useEffect, useState } from 'react';
 import { inboxApi, type ListModel } from '../../api';
 import { sameListModel } from '../../listSame';
 import { inboxKeys } from '../keys';
+import { holdWarmups } from '../../warmQueue';
 
+/** The list read; the window's warm-ups start nothing new while it is on its way (warmQueue.ts). */
 export function readList(): Promise<ListModel> {
-  return inboxApi.list();
+  return holdWarmups(inboxApi.list());
 }
 
 export function heldList(client: QueryClient): ListModel | null {
