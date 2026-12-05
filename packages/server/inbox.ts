@@ -3055,9 +3055,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /** The stdio MCP entry every connect path writes, and where it comes from: "default", or an override's "config" / "env". */
-  const mcpCommandState = () => {
+  const mcpEntryState = () => {
     const override = resolveInboxMcpCommand(loadConfig(), agentEnvironment.env);
-    return { mcp_command: override?.command ?? [...selfCommand, "inbox", "mcp"], mcp_command_source: override?.source ?? "default" };
+    return { command: override?.command ?? [...selfCommand, "inbox", "mcp"], source: override?.source ?? "default" };
   };
 
   /** The agent tool knob per host: the effective value, and whether the env var decides it. */
@@ -4637,10 +4637,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     url: baseUrl,
     mcp_url: `http://127.0.0.1:${port}/mcp`,
     /**
-     * The stdio MCP entry as argv, as every connect path writes it: `<this CLI> inbox mcp`, or the override
-     * (PLANNOTATOR_INBOX_MCP_COMMAND, config.json `inboxMcpCommand`), named by `mcp_command_source`.
+     * This CLI as argv, `<this CLI> inbox mcp`: the window builds the commands it shows people from it (the connect
+     * prompt, Help, feedback), so an override never changes it.
      */
-    ...mcpCommandState(),
+    mcp_command: [...selfCommand, "inbox", "mcp"],
+    /** What the connect step writes into agents' entries: `mcp_command`, or the override (`inboxMcpCommand`). */
+    mcp_entry: mcpEntryState(),
     home: homedir(),
     data_dir: dataDir,
     inbox_tool: inboxToolState(),

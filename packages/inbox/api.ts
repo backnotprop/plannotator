@@ -328,7 +328,7 @@ export interface SettingsModel {
   port: number;
   url: string;
   mcp_url: string;
-  mcp_command: string[]; /** Where `mcp_command` comes from: the CLI's own `inbox mcp`, or an override (config.json `inboxMcpCommand`, PLANNOTATOR_INBOX_MCP_COMMAND). Absent from an older Inbox. */ mcp_command_source?: 'default' | 'config' | 'env';
+  mcp_command: string[];
   home: string;
   data_dir: string;
   inbox_tool: { hosts: Record<AgentToolHost, boolean>; env: boolean | null };
