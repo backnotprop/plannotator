@@ -65,7 +65,9 @@ export const SCOPED_WORKER = [
  * (T3 Code's per-thread scope, a user service, a desktop app's scope), a
  * manager may stop that unit and kill everything in it, so the CLI starts in a
  * scope of its own through `systemd-run`, falling back to the plain launch when
- * that fails. In a login session (`session-*.scope`: SSH, a console, screen or
+ * that fails. It also starts it in a session of its own (`setsid`, when
+ * present): T3 Code kills its Claude's whole process group too, apart from
+ * stopping the scope. In a login session (`session-*.scope`: SSH, a console, screen or
  * tmux started there) or when /proc/self/cgroup cannot be read, it takes the
  * plain launch exactly as before: a server there survives logout, which a
  * scope in the user manager would not without lingering.
@@ -92,7 +94,9 @@ export const LAUNCH_SCRIPT = [
   '      n=0',
   '      for a in "$dir" "$@"; do export "PLANNOTATOR_SCOPE_ARG_$n=$a"; n=$((n + 1)); done',
   '      export PLANNOTATOR_SCOPE_ARGC=$n',
-  `      exec systemd-run --user --scope --quiet --collect -- /bin/sh -c '${SCOPED_WORKER}' plannotator-scope`,
+  `      set -- systemd-run --user --scope --quiet --collect -- /bin/sh -c '${SCOPED_WORKER}' plannotator-scope`,
+  '      if command -v setsid >/dev/null 2>&1; then set -- setsid --wait "$@"; fi',
+  '      exec "$@"',
   '    ) && exit 0',
   '    { [ -e "$dir/scope-started" ] || [ ! -e "$dir/stdin" ]; } && exit 0',
   '  fi',
