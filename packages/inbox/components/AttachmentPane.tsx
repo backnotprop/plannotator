@@ -380,7 +380,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   // The current file cannot be read (gone, or no longer the file that was sent): the sent version opens.
   const currentUnavailable = attachment.unavailable !== null;
-  const kind = inboxViewKind(attachment.kind, attachment.name);
+  const kind = inboxViewKind(attachment.kind, attachment.name, view?.text);
   const effectiveVersion = currentUnavailable || kind === 'plannotator-diagram' ? 'sent' : version;
   const downloadName = `Download ${attachment.name}${effectiveVersion === 'sent' ? ' (the version it sent)' : ''}`;
   // Images in a Markdown file load relative to its folder, for the version on screen (#2228); one
@@ -391,7 +391,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     [imageBaseDir, source],
   );
   // Text kinds read through the view route; an image draws from its own route, a PDF or a file downloads.
-  const readsText = isInboxTextKind(kind);
+  const readsText = isInboxTextKind(attachment.kind);
 
   useEffect(() => {
     let cancelled = false;
@@ -405,7 +405,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       .then(async (next) => {
         // Its code's grammars and KaTeX are chunks loaded on first use (#2593): the file draws once they are in,
         // so its code paints highlighted and its math typeset, never plain first (threadDrawReady.ts).
-        await attachmentDrawReady(kind, attachment.name, next.text, next.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
+        await attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, next.text), attachment.name, next.text, next.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
         if (!cancelled) setView(next);
       })
       .catch((cause) => {
@@ -1439,7 +1439,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // Once per ask (its seq), and again when the text it waits for is drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionFocus?.seq, questionFocusKey, view, scrollViewport]);
-  const { sideFrom, sideButton, diagramQuestion, diagramThreadId } = useFileQuestions(attachment, props.version, view, isHtml ? [] : blocks, annotations, props.onSide);
+  const { sideFrom, sideButton, diagramActions, diagramThreadId } = useFileQuestions(attachment, props.version, view, isHtml ? [] : blocks, annotations, props.onSide);
   // A Markdown file with 2 or more headings has Contents (contents.ts). On a desktop, Side by side and Full screen
   // alike: ui's contents rail in the page's right 30 px band. Where it yields (its own rule: a gutter under 30 px,
   // a pane under 480 px), when it is hidden, and on a phone: a Contents button over the file (ContentsPanel.tsx).
@@ -2776,7 +2776,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 expandedDiagramEdition={props.latestDiagram && <ExpandedDiagramEdition attachment={props.latestDiagram}
                   records={props.records} onSaved={props.onSaved} onRemoved={props.onRemoved} readOnly={!!props.readOnly}
                   onOpenFile={props.onOpenDiagramFile} onSide={props.onSide} />}
-                onAskDiagramAI={diagramQuestion}
+                diagramPartActions={diagramActions}
                 onEditAnnotation={edit} onDeleteAnnotation={props.readOnly ? undefined : remove}
                 questionDecisionLines={false}
                 {...fileQuestionProps}

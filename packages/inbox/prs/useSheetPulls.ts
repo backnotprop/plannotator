@@ -6,6 +6,7 @@ import { onHiddenWritten, pullsShown, settleHidden, useHiddenChanges } from '../
 import type { Route } from '../app/route';
 import { boardInDocket, boardInProject, boardProjectName, sheetModel } from './sheetModel';
 import { takeDocket, useDocket } from '../pulls/docket';
+import { onPullsRan } from './bulkActions';
 
 export interface SheetPullsState {
   model: InboxPullsAnswer | null;
@@ -13,6 +14,8 @@ export interface SheetPullsState {
   loading: boolean;
   /** Ask the forges again now (after a merge, or the person's refresh). */
   refresh: () => void;
+  /** Read again from the server's cache (no forge call): after a thread was asked for a guide or a Picture page. */
+  reload: () => void;
 }
 
 /**
@@ -110,11 +113,14 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
 
   // A PR hidden or shown again (hiddenPulls.ts): read again from the server's cache.
   useEffect(() => onHiddenWritten(() => readRef.current(false)), []);
+  // A bulk run from Reviews' picks merged, approved or closed PRs: the forges are asked again, as after the board's own.
+  useEffect(() => onPullsRan(() => readRef.current(true)), []);
 
   const refresh = useCallback(() => read(true), [read]);
+  const reload = useCallback(() => read(false), [read]);
   // What was hidden here leaves at once, before the server's next answer says so.
   const changes = useHiddenChanges();
-  return { model: useMemo(() => pullsShown(model, changes), [model, changes]), error, loading, refresh };
+  return { model: useMemo(() => pullsShown(model, changes), [model, changes]), error, loading, refresh, reload };
 }
 
 /**

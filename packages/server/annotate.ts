@@ -26,7 +26,6 @@ import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { handleDoc, handleDocExists, handleFileBrowserFiles, handleObsidianVaults, handleObsidianFiles, handleObsidianDoc, resolveAllowedDocPath, type FolderAnnotateHistory } from "./reference-handlers";
 import { closeAllFileBrowserWatchers, handleFileBrowserFilesStream } from "./reference-watch";
 import { getExtraMarkdownExtensions, isAnnotatableTextPath, MAX_ANNOTATABLE_FILE_BYTES, resolveUserPath, warmFileListCache } from "@plannotator/shared/resolve-file";
-import { contentHash } from "./draft";
 import { annotateDraftFilePath, annotateSessionHasRootlessDocuments, createAnnotateDraftSession } from "@plannotator/shared/annotate-draft";
 import { isDocServeAllowed, isPathAllowed } from "@plannotator/shared/doc-resolve";
 import { isSshTunnelRequest, isThisMachineRequest, notePeer } from "./this-machine";
@@ -239,8 +238,10 @@ export interface AnnotateServerResult {
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>;
@@ -474,7 +475,6 @@ export async function startAnnotateServer(
           // file's comments also follow the file through its path copy.
           ? `bundle:\0${bundlePaths.join("\0")}`
           : renderHtml && rawHtml ? rawHtml : markdown;
-  const draftKey = contentHash(draftSource);
   // Drafts follow the file as well as its text (annotate-draft.ts): a single
   // local file is also saved under its path, and the documents a local-file
   // or folder session holds comments on are each saved under their own path,
@@ -488,7 +488,7 @@ export async function startAnnotateServer(
   // documents do: they get per-document copies too, as in plan review.
   const rootlessDocuments = annotateSessionHasRootlessDocuments({ mode, filePath });
   const annotateDrafts = createAnnotateDraftSession({
-    contentKey: draftKey,
+    draftSource,
     filePath: draftFilePath,
     documents:
       draftFilePath !== null || (mode === "annotate-folder" && folderPath) || bundleFiles || rootlessDocuments
@@ -818,8 +818,10 @@ export async function startAnnotateServer(
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }) => void;
@@ -833,8 +835,10 @@ export async function startAnnotateServer(
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>((resolve) => {
@@ -864,8 +868,10 @@ export async function startAnnotateServer(
   // packages/shared/annotate-client-lease.ts.
   const clientLeaseGraceMs = clientLeaseTestOverrides?.graceMs ?? ANNOTATE_CLIENT_LEASE_GRACE_MS;
   const clientLeaseHeartbeatMs = clientLeaseTestOverrides?.heartbeatMs ?? ANNOTATE_CLIENT_LEASE_HEARTBEAT_MS;
+  // The expiry is marked closedBy "tab" so the agent can tell an accidental
+  // close (nothing decided, draft kept) from the reviewer's Close.
   const clientLease = createAnnotateClientLeaseTracker(
-    () => decision.settle({ feedback: "", annotations: [], exit: true }),
+    () => decision.settle({ feedback: "", annotations: [], exit: true, closedBy: "tab" }),
     { graceMs: clientLeaseGraceMs },
   );
 
@@ -1232,7 +1238,7 @@ export async function startAnnotateServer(
               return Response.json({ error: "Cross-origin config writes are not allowed" }, { status: 403 });
             }
             try {
-              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
+              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
               const toSave: Record<string, unknown> = {};
               // OpenCode's agent switch (#1390): a known shape or nothing is saved.
               const agentSwitch = agentSwitchConfigToSave(body);
@@ -1254,6 +1260,7 @@ export async function startAnnotateServer(
               if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
               if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
               if (body.conventionalLabels !== undefined) toSave.conventionalLabels = body.conventionalLabels;
+              if (body.quickLabels !== undefined) toSave.quickLabels = body.quickLabels;
               if (isAgentTerminalSide(body.agentTerminalSide)) toSave.agentTerminalSide = body.agentTerminalSide;
               if (typeof body.agentTerminalDefaultAgent === "string") toSave.agentTerminalDefaultAgent = body.agentTerminalDefaultAgent;
               // The cookie switch (#2184): its own write, which never replaces another urlHost;

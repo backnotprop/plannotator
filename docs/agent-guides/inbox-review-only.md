@@ -22,7 +22,7 @@ While code review only:
 - The MCP server's instructions are `INBOX_MCP_INSTRUCTIONS` with the same swap, and carry none of the person's own reminder or rules.
 - No session-start reminder (`resolveInboxReminder` is false), whatever `inboxReminder` says. Settings → Agents hides the Reminder switch.
 - `plannotator inbox --help` carries `INBOX_HELP_REVIEW_ONLY_LINE` (WORDS B3) right under "When to use it", and no Cards or Steps section.
-- No one-time dialog offers a full-Inbox feature (`INBOX_FULL_INBOX_REVEALS`: Board, Checklist, Routines, Snooze, Priority, Personal agents, Bro): `revealState` holds them closed.
+- No one-time dialog offers a full-Inbox feature (`INBOX_FULL_INBOX_REVEALS`: Board, Routines, Snooze, Priority, Personal agents, Bro; the Checklist's was retired 2026-12-04): `revealState` holds them closed.
 - No Inbox note in agents' instructions files (below).
 
 No word of the reminder or the note changes.

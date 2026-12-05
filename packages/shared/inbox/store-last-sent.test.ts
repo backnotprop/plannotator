@@ -1,5 +1,5 @@
 /**
- * "Show last sent": the person's latest send per thread on a real store in a temp dir (`InboxStore.personLastSent`,
+ * Last sent: the person's latest send per thread on a real store in a temp dir (`InboxStore.personLastSent`,
  * core inbox-last-sent.ts). Failures to catch: an agent's message, a 👍 (and the note that carries it) or a Re-ask's
  * absence moving the send; answers with no words read as nothing; a reply that only carries comments read as nothing
  * (then the window showed the agent's later words) or as the Inbox's feedback words; the newer of two sends not winning; a taken-back

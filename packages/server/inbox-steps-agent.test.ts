@@ -1,35 +1,29 @@
 /**
  * Thread steps for agents (approval "inbox-thread-steps", 2026-11-03) on a
- * real Inbox, config.json deciding the switch.
+ * real Inbox, config.json as the person left it.
  *
- * Off (the default), agents get nothing, and that is proved here for every
- * host's tool text: the Claude Code mod's builder (its contract copy), the
- * shared builder Pi, OpenCode and DeepSeek Harness use (with the wake, and
- * without it for OpenCode 1), and a raw MCP client's tools/list and server
- * instructions. The list served is the bundled default list
- * (INBOX_DEFAULT_TOOLS, which has no steps), each host's text is the one its
- * builder makes from that list, and none holds the word. This is no
- * pre-steps baseline: the builders are today's, so a builder change that
- * added the same text in both would pass the equality, and the word check
- * is the guard. (Review of #2567: measured against the base commit
- * 73e39b6b, the off text was byte-equal on every host.) No wake line, no compaction line, no read_thread lines either,
- * though the store keeps a list. A `steps` call from a session that listed
- * it while on answers steps_off; a send_message that still carries `steps`
- * is sent without them.
+ * The checklist is on for everybody (the owner, 2026-12-04): every agent is
+ * offered `steps` and told about it, whatever the person's Checklist switch
+ * says. The switch (config.json `inboxSteps`) only shows or hides the
+ * checklist in the window. What regresses: an agent of a person who never
+ * touched the switch, or who turned it off, getting other words than the
+ * approved ones (every host's tool text is the one built from the bundled
+ * default list, INBOX_DEFAULT_TOOLS, which carries steps), a hidden checklist
+ * refusing or dropping a list, or the wake, compaction and read_thread lines
+ * going missing while it is hidden. While code review only no agent gets steps.
  *
- * On: the approved text word for word (pinned on purpose: the owner approved
- * it exactly), the action and the field write the session's list, read_thread
+ * The approved text word for word (pinned on purpose: the owner approved it
+ * exactly), the action and the field write the session's list, read_thread
  * shows it, the compaction list says "steps 2/5", a reply's wake carries the
  * approved line, and the entry stays within 5% of the size the window states.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_TOOL_COST_STEPS, type InboxAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_TOOL_COST, type InboxAuthor } from "@plannotator/core/inbox-types";
 import {
   INBOX_BRIDGE_POLL_PATH,
-  INBOX_STEPS_LEAD,
   INBOX_STEPS_START_WAKE_LINE,
   INBOX_WAKE_CLOSING_LINE,
   inboxAgentTool,
@@ -73,13 +67,18 @@ const PLAN = [
 
 type ToolResult = { isError?: boolean; content: { type: string; text: string }[]; structuredContent?: Record<string, any> };
 
-async function world() {
+/** config.json as the person left it: nothing (never touched the switch), the checklist hidden, or code review only. */
+const HIDDEN = { inboxSteps: false };
+const REVIEW_ONLY = { inboxReviewOnly: true, inboxCodeReview: true };
+
+async function world(config: Record<string, unknown> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-checklist-agent-")));
   roots.push(root);
   const dataDir = join(root, "data");
   const project = join(root, "app");
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(project, { recursive: true });
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify(config));
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   const server = await startInboxServer({ dataDir, phones: false });
   servers.push(server);
@@ -96,11 +95,8 @@ async function world() {
     return JSON.parse(data ? data.slice(5) : text) as { result: any };
   };
   const tools = async () => parseInboxToolList((await rpc("tools/list", {})).result);
-  const rawList = async () => JSON.stringify((await rpc("tools/list", {})).result);
   const call = async (name: string, args: Record<string, unknown>) => (await rpc("tools/call", { name, arguments: args })).result as ToolResult;
   const agent = { agent_session: "ses_a", agent_host: "claude-code", agent_name: "Claude Code" };
-  const setSteps = (on: boolean) =>
-    fetch(`${base}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps: { on } }) });
   const sent = await call("send_message", { ...agent, project_path: project, body: "Retry worker plan.", subject: "Retry worker" });
   const thread = sent.structuredContent!.thread_id as string;
   const firstMessage = sent.structuredContent!.message_id as string;
@@ -116,53 +112,64 @@ async function world() {
   const personReplies = (body: string) =>
     fetch(`${base}/api/inbox/messages/${firstMessage}/reply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: `k-${body}`, words: body }) });
   const list = async () => (await call("read_thread", { agent_session: "ses_a", project_path: project, limit: 5 })) as ToolResult;
-  return { server, base, project, thread, author, rpc, tools, rawList, call, agent, setSteps, poll, personReplies, list };
+  /** The window's read of the thread's steps: `on` is the person's switch. */
+  const windowSteps = async () => (await (await fetch(`${base}/api/inbox/threads/${thread}/steps`)).json()) as { on: boolean; steps: unknown[] };
+  return { server, base, project, thread, author, rpc, tools, call, agent, poll, personReplies, list, windowSteps };
 }
 
-describe("off, the default: agents get nothing", () => {
-  test("every host's tool text is the one built from the bundled list, with no word of steps", async () => {
-    const w = await world();
-    const served = await w.tools();
-    expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
-    const hosts = {
+/** Every host's tool text built from a served list: the mod's builder and the shared one (with and without the wake). */
+function hostTexts(served: ReturnType<typeof parseInboxToolList>) {
+  return Object.fromEntries(
+    Object.entries({
       "claude-code (mod)": modAgentTool(served),
       "pi, opencode 2, dsh": inboxAgentTool(served),
       "opencode 1 (no wake)": inboxAgentTool(served, { wakes: false }),
-    };
-    const baseline = {
-      "claude-code (mod)": modAgentTool(INBOX_DEFAULT_TOOLS),
-      "pi, opencode 2, dsh": inboxAgentTool(INBOX_DEFAULT_TOOLS),
-      "opencode 1 (no wake)": inboxAgentTool(INBOX_DEFAULT_TOOLS, { wakes: false }),
-    };
-    for (const [host, tool] of Object.entries(hosts)) {
-      const text = JSON.stringify({ description: tool!.description, schema: tool!.inputSchema });
-      expect({ host, text }).toEqual({ host, text: JSON.stringify({ description: baseline[host as keyof typeof baseline]!.description, schema: baseline[host as keyof typeof baseline]!.inputSchema }) });
-      expect({ host, word: STEPS_WORD.test(text) }).toEqual({ host, word: false });
+    }).map(([host, tool]) => [host, JSON.stringify({ description: tool!.description, schema: tool!.inputSchema })]),
+  );
+}
+
+describe("every agent, whatever the person's Checklist switch says", () => {
+  test("never touched, or turned off: the bundled default list with steps, and every host's text the same with the approved words", async () => {
+    // One at a time: every Inbox in this process reads the config.json of the latest world (PLANNOTATOR_DATA_DIR).
+    for (const config of [{}, HIDDEN]) {
+      const w = await world(config);
+      // The switch decides only the window: on for one who never touched it, off for one who turned it off.
+      expect((await w.windowSteps()).on).toBe(config !== HIDDEN);
+      const served = await w.tools();
+      expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
+      expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
+      expect(hostTexts(served)).toEqual(hostTexts(INBOX_DEFAULT_TOOLS));
+      // A raw MCP client (Codex, Cursor, any stdio client): the server's instructions are the same whatever the switch says.
+      const init = (await w.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })).result;
+      expect(init.instructions).toBe(INBOX_MCP_INSTRUCTIONS);
     }
-    // A raw MCP client (Codex, Cursor, any stdio client): the list as served, and the server's instructions.
-    expect(STEPS_WORD.test(await w.rawList())).toBe(false);
-    const init = (await w.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })).result;
-    expect(init.instructions).toBe(INBOX_MCP_INSTRUCTIONS);
-    expect(STEPS_WORD.test(init.instructions)).toBe(false);
   });
 
-  test("a list in the store adds no wake, compaction or read_thread line", async () => {
-    const w = await world();
-    w.server.store.setThreadSteps({ thread_id: w.thread, agent: w.author, steps: PLAN });
-    expect((await w.personReplies("Go ahead.")).status).toBe(200);
-    const [command] = await w.poll();
-    expect(command!.steps).toBeUndefined();
-    expect(STEPS_WORD.test(inboxWakeText(command!))).toBe(false);
-    const listed = await w.list();
-    expect(STEPS_WORD.test(inboxSessionThreadsText(listed) ?? "")).toBe(false);
-    expect(STEPS_WORD.test(JSON.stringify(listed))).toBe(false);
+  test("hidden in the window: the action and the field still write the list, and the wake, compaction and read_thread lines still come", async () => {
+    const w = await world(HIDDEN);
+    const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
+    expect(saved.isError).toBeFalsy();
+    expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps).toHaveLength(6);
+    // The window shows nothing of it while hidden; the store keeps it.
+    expect(await w.windowSteps()).toMatchObject({ on: false, steps: [] });
     const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
-    expect(STEPS_WORD.test(read.content[0]!.text)).toBe(false);
-    expect(read.structuredContent!.steps).toBeUndefined();
+    expect(read.content[0]!.text).toContain("Your steps (2 of 5 done; doing: Replay the failures in staging;");
+    expect(inboxSessionThreadsText(await w.list())).toContain("steps 2/5");
+    expect((await w.personReplies("Ship it.")).status).toBe(200);
+    const [command] = await w.poll();
+    expect(command!.steps).toEqual({ done: 2, total: 5, doing: "Replay the failures in staging" });
+    expect(inboxWakeText(command!).endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    const next = PLAN.map((s) => (s.status === "doing" ? { step: s.step, status: "done" } : s));
+    const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: next });
+    expect(sent.isError).toBeFalsy();
+    expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps[2]!.status).toBe("done");
   });
 
-  test("a steps call from a session that listed it while on writes nothing; a send that carries steps still goes", async () => {
-    const w = await world();
+  test("code review only: no steps action or field, a steps call writes nothing, and a send that carries steps still goes", async () => {
+    const w = await world(REVIEW_ONLY);
+    const served = await w.tools();
+    expect(served.map((tool) => tool.name)).not.toContain("steps");
+    expect(Object.keys((served.find((tool) => tool.name === "send_message")!.inputSchema as { properties: Record<string, unknown> }).properties)).not.toContain("steps");
     const refused = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
     expect(refused.isError).toBe(true);
     expect(refused.content[0]!.text).toStartWith("steps_off: ");
@@ -170,12 +177,46 @@ describe("off, the default: agents get nothing", () => {
     expect(sent.isError).toBeFalsy();
     expect(w.server.store.threadSteps(w.thread)).toEqual([]);
   });
+
+  test("code review only: an answer adds no line to start a list, and a list already in the store adds no wake, compaction or read_thread line", async () => {
+    const w = await world(REVIEW_ONLY);
+    // The wake for the person's latest message in the thread (found by id, whatever else the poll still holds).
+    const newest = async () => {
+      const latest = [...w.server.store.threadMessageIds(w.thread)].reverse().find((id) => w.server.store.message(id)?.author.kind === "person")!;
+      const command = (await w.poll()).find((one) => one.id === latest);
+      expect(command).toBeDefined();
+      return command!;
+    };
+    const asked = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: "k-ask", body: "The cursor fix is in.\n\n:::question\nHow far back should the backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::" });
+    const askedId = asked.structuredContent!.message_id as string;
+    const q = w.server.store.questionsOf(askedId)[0]!;
+    const answered = await fetch(`${w.base}/api/inbox/messages/${askedId}/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: w.server.serverSession, idempotency_key: "k-answer", questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Last 7 days"] } }] }),
+    });
+    expect(answered.status).toBe(200);
+    const answerWake = await newest();
+    expect(answerWake.steps_start).toBeUndefined();
+    expect(inboxWakeText(answerWake)).not.toContain(INBOX_STEPS_START_WAKE_LINE);
+
+    w.server.store.setThreadSteps({ thread_id: w.thread, agent: w.author, steps: PLAN });
+    expect((await w.personReplies("Go ahead.")).status).toBe(200);
+    const command = await newest();
+    expect(command.steps).toBeUndefined();
+    expect(STEPS_WORD.test(inboxWakeText(command))).toBe(false);
+    const listed = await w.list();
+    expect(STEPS_WORD.test(inboxSessionThreadsText(listed) ?? "")).toBe(false);
+    expect(STEPS_WORD.test(JSON.stringify(listed))).toBe(false);
+    const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
+    expect(STEPS_WORD.test(read.content[0]!.text)).toBe(false);
+    expect(read.structuredContent!.steps).toBeUndefined();
+  });
 });
 
-describe("on", () => {
+describe("the action and the field", () => {
   test("the field carries the approved text, the action its short line, and the action and the field each write the session's list", async () => {
     const w = await world();
-    await w.setSteps(true);
     const served = await w.tools();
     expect(served.map((tool) => tool.name)).toContain("steps");
     expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
@@ -198,7 +239,6 @@ describe("on", () => {
 
   test("a status written as in_progress, pending, completed or skipped is saved as doing, todo, done, dropped; blocked is refused", async () => {
     const w = await world();
-    await w.setSteps(true);
     const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "a", status: "completed" }, { step: "b", status: "In Progress" }, { step: "c", status: "pending" }, { step: "d", status: "skipped" }] });
     expect(saved.isError).toBeFalsy();
     expect(w.server.store.stepsOf(w.thread, "ses_a")!.steps.map((s) => s.status)).toEqual(["done", "doing", "todo", "dropped"]);
@@ -208,7 +248,6 @@ describe("on", () => {
 
   test("past the limits nothing is sent and nothing is written", async () => {
     const w = await world();
-    await w.setSteps(true);
     const before = w.server.store.cursor();
     const long = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, body: "x", steps: [{ step: "s".repeat(81), status: "todo" }] });
     expect(long.isError).toBe(true);
@@ -220,7 +259,6 @@ describe("on", () => {
   // Review of #2567, finding 1: the store refuses a list with no agent session; that is checked before the send.
   test("a send_message with steps and no session is refused, and no message is stored", async () => {
     const w = await world();
-    await w.setSteps(true);
     const before = w.server.store.cursor();
     const messages = w.server.store.threadMessageIds(w.thread).length;
     const nobody = await w.call("send_message", { project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: PLAN });
@@ -233,7 +271,6 @@ describe("on", () => {
   // Review of #2567, finding 3: a replay answers the first send and never puts back the list it carried.
   test("a replayed send_message leaves the list the session sent since", async () => {
     const w = await world();
-    await w.setSteps(true);
     const send = { ...w.agent, project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: PLAN, idempotency_key: "k-replay" };
     expect((await w.call("send_message", send)).isError).toBeFalsy();
     const later = PLAN.map((step) => ({ ...step, status: step.status === "doing" ? "done" : step.status }));
@@ -245,7 +282,6 @@ describe("on", () => {
 
   test("read_thread shows the list; the compaction list says steps 2/5; a reply's wake carries the approved line", async () => {
     const w = await world();
-    await w.setSteps(true);
     await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
     const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
     expect(read.content[0]!.text).toContain("Your steps (2 of 5 done; doing: Replay the failures in staging;");
@@ -260,10 +296,10 @@ describe("on", () => {
   });
 
   // The owner, 2026-11-09: when the person answers the session's questions in a thread where it keeps no checklist,
-  // the wake says when to start one. What regresses: the line on a plain reply, with the switch off, or still there
-  // once the session keeps a list.
-  test("a reply that answers the session's questions, with no list of its own there: the wake says when to start one", async () => {
-    const w = await world();
+  // the wake says when to start one. What regresses: the line on a plain reply, missing while the checklist is hidden
+  // in the window, or still there once the session keeps a list.
+  test("a reply that answers the session's questions, with no list of its own there: the wake says when to start one, the checklist hidden or not", async () => {
+    const w = await world(HIDDEN);
     const ask = async (key: string) => {
       const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: key, body: "The cursor fix is in.\n\n:::question\nHow far back should the backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::" });
       return sent.structuredContent!.message_id as string;
@@ -286,16 +322,11 @@ describe("on", () => {
       expect(command).toBeDefined();
       return command!;
     };
-    // Off: nothing, answers or not.
-    let command = await answer(await ask("k-ask-off"), "k-answer-off");
-    expect(command.steps_start).toBeUndefined();
-    expect(inboxWakeText(command)).not.toContain(INBOX_STEPS_START_WAKE_LINE);
-    await w.setSteps(true);
-    // On, answers: the line, before the closing line.
-    command = await answer(await ask("k-ask-on"), "k-answer-on");
+    // Hidden in the window, answers: the line, before the closing line.
+    let command = await answer(await ask("k-ask-hidden"), "k-answer-hidden");
     expect(command.steps_start).toBe(true);
     expect(inboxWakeText(command).endsWith(`\n\n${INBOX_STEPS_START_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
-    // On, a plain reply: nothing.
+    // A plain reply: nothing.
     expect((await w.personReplies("Thanks.")).status).toBe(200);
     const plain = await newest();
     expect(plain.steps_start).toBeUndefined();
@@ -311,24 +342,22 @@ describe("on", () => {
     expect(inboxWakeText(command)).not.toContain(INBOX_STEPS_START_WAKE_LINE);
   });
 
-  test("the entry with steps on stays within 5% of the size the window states", async () => {
+  test("the entry, steps in it, stays within 5% of the size the window states", async () => {
     const w = await world();
-    const size = (tool: ReturnType<typeof inboxAgentTool>) => Buffer.byteLength(JSON.stringify({ name: tool!.name, description: tool!.description, parameters: tool!.inputSchema }));
-    const off = size(inboxAgentTool(await w.tools()));
-    await w.setSteps(true);
-    const added = size(inboxAgentTool(await w.tools())) - off;
-    expect(Math.abs(added - INBOX_TOOL_COST_STEPS.bytes) / INBOX_TOOL_COST_STEPS.bytes).toBeLessThanOrEqual(0.05);
+    const tool = inboxAgentTool(await w.tools())!;
+    const bytes = Buffer.byteLength(JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.inputSchema }));
+    expect(Math.abs(bytes - INBOX_TOOL_COST.pi.bytes) / INBOX_TOOL_COST.pi.bytes).toBeLessThanOrEqual(0.05);
   });
 
   // What regresses: Claude Code cuts a tool description at 2,048 characters, which would drop the wake note and the
-  // help pointer at its end. Steps on, with the Board off and on, both builders (the mod's copy and the shared one).
-  test("the description with steps on stays under Claude Code's 2,048 characters, the Board off or on", async () => {
+  // help pointer at its end. Steps in, with the Board off and on, both builders (the mod's copy and the shared one).
+  test("the description stays under Claude Code's 2,048 characters, the Board off or on", async () => {
     const w = await world();
-    await w.setSteps(true);
     for (const board of [false, true]) {
       if (board) await fetch(`${w.base}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ board: { on: true } }) });
       const served = await w.tools();
       expect(served.some((tool) => tool.name === "card")).toBe(board);
+      expect(served.some((tool) => tool.name === "steps")).toBe(true);
       for (const tool of [inboxAgentTool(served)!, modAgentTool(served)!]) {
         expect(tool.description.length).toBeLessThan(2_048);
         expect(tool.description).toEndWith("Every field and question syntax: `plannotator inbox --help`.");

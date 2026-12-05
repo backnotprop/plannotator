@@ -4268,7 +4268,7 @@ const App: React.FC = () => {
     if (typeof EventSource === 'undefined') return;
     if (!shouldConnectAnnotateClientLease({ annotateMode, isSharedSession, submitted, clientLease })) return;
 
-    const stream = openAnnotateClientLeaseStream(SharedEventSource);
+    const stream = openAnnotateClientLeaseStream(SharedEventSource, window);
     return () => stream.close();
   }, [annotateMode, isSharedSession, submitted, clientLease]);
 

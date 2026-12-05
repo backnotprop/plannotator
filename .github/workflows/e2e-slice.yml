@@ -127,7 +127,7 @@ jobs:
 
       - name: Compile the binary
         run: >-
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json
           --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 
       # The update specs skip themselves on a 0.0.0-dev binary: the same build
@@ -135,7 +135,7 @@ jobs:
       - name: Compile the release-numbered binary (the update specs)
         if: needs.plan.outputs.release == 'true'
         run: |
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig \
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
             --define '__CLI_VERSION__="0.28.10"' --outfile .local/plannotator-0.28.10
           echo "E2E_SLICE_RELEASE_BINARY=$PWD/.local/plannotator-0.28.10" >> "$GITHUB_ENV"
 

@@ -37,8 +37,9 @@ const MERMAID = ['```mermaid', 'flowchart LR', '  U([Reviewer]) --> D{Approve?}'
 
 const NATIVE_SOURCE = JSON.stringify({
   id: 'review', title: 'Service route', columns: [
-    { id: 'client', title: 'Client', sections: [{ id: 'queue', title: 'Queue', content: 'Requests' }] },
-    { id: 'server', title: 'Server' },
+    // Summaries, so a click shows the part's card (a bare part opens its comment straight away).
+    { id: 'client', title: 'Client', sub: 'Sends requests', sections: [{ id: 'queue', title: 'Queue', content: 'Requests' }] },
+    { id: 'server', title: 'Server', sub: 'Answers requests' },
   ],
   links: [{ id: 'request', from: 'client', to: 'server', label: 'Request' }],
 });

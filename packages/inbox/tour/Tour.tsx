@@ -528,7 +528,7 @@ export function TourCoach({
   settingsReady?: boolean;
   /** "Make it yours": Skip, after the card has put back what the step opened with. */
   onSkip?: () => void;
-  /** "Make it yours": the Settings link (Settings → General). */
+  /** "Make it yours": the Settings link (Settings → Appearance). */
   onSettings?: () => void;
   coach: TourCoachModel;
   step: number;
