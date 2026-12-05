@@ -14,6 +14,11 @@ function linkDir(target: string, link: string) {
   fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
 }
 
+function linkFile(target: string, link: string) {
+  fs.mkdirSync(dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, "file");
+}
+
 describe("claudePluginSkills", () => {
   let claude: string;
   let managed: string;
@@ -144,25 +149,53 @@ describe("claudePluginSkills", () => {
     expect(names(claudePluginSkills(home, managed))).toEqual(["w:s"]);
   });
 
-  test("a skill folder linked from inside a plugin to somewhere else is not listed", () => {
+  test("a skill folder linked to a shared folder outside the plugin lists", () => {
     const entry = install("dockhand", "user", ["kept"]);
-    writeSkill(join(scratch.base, "elsewhere", "out"));
-    linkDir(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "linked-out"));
+    writeSkill(join(scratch.base, "elsewhere", "shared"));
+    linkDir(join(scratch.base, "elsewhere", "shared"), join(entry.installPath, "skills", "shared"));
     writeInstalled({ "dockhand@market": [entry] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
-    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
+    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept", "dockhand:shared"]);
   });
 
-  test("a SKILL.md linked to a file outside the plugin is neither listed nor served", () => {
+  test("a per-file link tree lists its skills: each SKILL.md a link into a store or dotfiles folder", () => {
+    // Nix home-manager (recursive) or symlinkJoin, GNU Stow --no-folding, chezmoi symlink mode: real folders, linked files.
+    const installPath = join(claude, "plugins", "cache", "market", "tree", "abc123");
+    const store = join(scratch.base, "nix", "store");
+    writeSkill(join(store, "0123456789abcdfghijklmnpqrsvwxyz-src", "skills", "deploy"));
+    linkFile(join(store, "0123456789abcdfghijklmnpqrsvwxyz-src", "skills", "deploy", "SKILL.md"), join(installPath, "skills", "deploy", "SKILL.md"));
+    writeText(join(store, "zyxwvsrqpnmlkjihgfdcba9876543210-SKILL.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(store, "zyxwvsrqpnmlkjihgfdcba9876543210-SKILL.md"), join(installPath, "skills", "single", "SKILL.md"));
+    writeText(join(home, "dotfiles", "review", "skill.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(home, "dotfiles", "review", "skill.md"), join(installPath, "skills", "review", "SKILL.md"));
+    writeInstalled({ "tree@market": [{ scope: "user", installPath }] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "tree@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["tree:deploy", "tree:review", "tree:single"]);
+    expect(readReferenceSkillContent("tree:deploy")?.content).toBe("body");
+  });
+
+  test("a SKILL.md linked to a file with another name, or over the cap, is neither listed nor served, and is logged", () => {
     const entry = install("dockhand", "user", ["kept"]);
+    writeText(join(home, ".ssh", "id_rsa"), "not a skill\n");
+    linkFile(join(home, ".ssh", "id_rsa"), join(entry.installPath, "skills", "peek", "SKILL.md"));
     writeText(join(scratch.base, "outside.md"), "---\nname: x\n---\nnot the plugin's words\n");
-    fs.mkdirSync(join(entry.installPath, "skills", "peek"), { recursive: true });
-    fs.symlinkSync(join(scratch.base, "outside.md"), join(entry.installPath, "skills", "peek", "SKILL.md"), "file");
+    linkFile(join(scratch.base, "outside.md"), join(entry.installPath, "skills", "notes", "SKILL.md"));
+    writeText(join(entry.installPath, "skills", "huge", "SKILL.md"), "x".repeat(2 * MAX_MANIFEST_BYTES));
     writeInstalled({ "dockhand@market": [entry] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
-    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
-    expect(readReferenceSkillContent("dockhand:peek")).toBeNull();
-    expect(readReferenceSkillContent("dockhand:kept")?.content).toBe("body");
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
+      const logged = errors.mock.calls.map((call) => String(call[0]));
+      for (const skill of ["peek", "notes", "huge"]) {
+        expect(logged.some((line) => line.includes(join(entry.installPath, "skills", skill)))).toBe(true);
+      }
+      expect(logged.some((line) => line.includes("not a skill"))).toBe(false);
+      expect(readReferenceSkillContent("dockhand:peek")).toBeNull();
+      expect(readReferenceSkillContent("dockhand:kept")?.content).toBe("body");
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   test("links that stay inside the plugin, and a plugin folder that is itself a link, still list", () => {
@@ -190,40 +223,6 @@ console.log(JSON.stringify(claudePluginSkills(${JSON.stringify(home)}, ${JSON.st
     const run = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env }, timeout: 4_000, stderr: "pipe" });
     expect(run.exitCode).toBe(0);
     expect(JSON.parse(run.stdout.toString())).toEqual(["w:s"]);
-  });
-
-  test("skills linked to a folder shared across the marketplace list; a link out of every allowed root does not", () => {
-    // A multi-plugin marketplace: the cache's marketplace folder and the local clone it was added from.
-    const entry = install("dockhand", "user", ["kept"]);
-    writeSkill(join(claude, "plugins", "cache", "market", "shared", "common"));
-    linkDir(join(claude, "plugins", "cache", "market", "shared", "common"), join(entry.installPath, "skills", "common"));
-    const clone = join(scratch.base, "code", "market");
-    writeSkill(join(clone, "shared", "dev"));
-    linkDir(join(clone, "shared", "dev"), join(entry.installPath, "skills", "dev"));
-    writeSkill(join(scratch.base, "elsewhere", "out"));
-    linkDir(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "out"));
-    // Another marketplace's clone is not this plugin's.
-    writeSkill(join(scratch.base, "code", "other", "theirs"));
-    linkDir(join(scratch.base, "code", "other", "theirs"), join(entry.installPath, "skills", "theirs"));
-    writeJson(join(claude, "plugins", "known_marketplaces.json"), {
-      market: { installLocation: clone },
-      other: { installLocation: join(scratch.base, "code", "other") },
-    });
-    writeInstalled({ "dockhand@market": [entry] });
-    writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
-    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:common", "dockhand:dev", "dockhand:kept"]);
-  });
-
-  test("a marketplace root that holds the home folder widens nothing", () => {
-    const entry = install("dockhand", "user", ["kept"]);
-    writeSkill(join(scratch.base, "elsewhere", "out"));
-    linkDir(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "out"));
-    writeSkill(join(home, "notes", "private"));
-    linkDir(join(home, "notes", "private"), join(entry.installPath, "skills", "private"));
-    writeJson(join(claude, "plugins", "known_marketplaces.json"), { market: { installLocation: scratch.base } });
-    writeInstalled({ "dockhand@market": [entry] });
-    writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
-    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
   });
 
   test("the person's own installed list and settings are read past the plugin manifest cap", () => {

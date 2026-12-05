@@ -5,17 +5,7 @@
 
 import { join, resolve } from "node:path";
 import { type DiscoveredSkill, type SkillRoot, isDir, listSubdirs, sandboxAllows } from "./skill-dirs";
-import {
-  baseName,
-  isRecord,
-  manifestName,
-  manifestSkillPaths,
-  readJson,
-  repositoryRoot,
-  skillsAt,
-  stringList,
-  userHome,
-} from "./plugin-skill-reads";
+import { baseName, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, stringList, userHome } from "./plugin-skill-reads";
 
 const slashed = (path: string) => {
   let out = path.replace(/\\/g, "/");
@@ -43,24 +33,13 @@ export function extensionEnabledAt(rules: unknown, name: string, dir: string): b
   return enabled;
 }
 
-/**
- * Where an installed extension's files are (a linked one's `source` from its
- * install file, else its own folder), and the folders its skills may be
- * shared from through links: for one linked or copied from a local folder
- * (type `link` or `local`), that folder and the repository holding it. A
- * copy installed from git or a release has no wider root: the folders beside
- * it are other extensions.
- */
-function contentDir(installDir: string, installFile: string): { content: string; sharedRoots: string[] } {
+/** Where an installed extension's files are: a linked one's `source` (its install file), else its own folder. */
+function contentDir(installDir: string, installFile: string): string {
   const metadata = readJson(join(installDir, installFile), "plugin");
-  if (!isRecord(metadata) || typeof metadata.source !== "string" || !metadata.source) {
-    return { content: installDir, sharedRoots: [] };
+  if (isRecord(metadata) && metadata.type === "link" && typeof metadata.source === "string" && metadata.source) {
+    return resolve(installDir, metadata.source);
   }
-  if (metadata.type !== "link" && metadata.type !== "local") return { content: installDir, sharedRoots: [] };
-  const source = resolve(installDir, metadata.source);
-  const repository = repositoryRoot(source);
-  const sharedRoots = [source, ...(repository ? [repository] : [])];
-  return { content: metadata.type === "link" ? source : installDir, sharedRoots };
+  return installDir;
 }
 
 function extensionSkills(
@@ -76,10 +55,9 @@ function extensionSkills(
   const out: DiscoveredSkill[] = [];
   for (const entry of listSubdirs(extensionsDir)) {
     const installDir = join(extensionsDir, entry);
-    const { content, sharedRoots } = contentDir(installDir, installFile);
-    const { name, skillPaths } = describe(installDir, content);
+    const { name, skillPaths } = describe(installDir, contentDir(installDir, installFile));
     if (!extensionEnabledAt(rules, name, home)) continue;
-    out.push(...skillsAt(skillPaths, root, (skillDir) => nameOf(name, skillDir), { pluginDir: content, sharedRoots }));
+    out.push(...skillsAt(skillPaths, root, (skillDir) => nameOf(name, skillDir), "plugin"));
   }
   return out;
 }

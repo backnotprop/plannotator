@@ -5,7 +5,7 @@
 
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type DiscoveredSkill, type SkillRoot, sandboxAllows, skillsUnder } from "./skill-dirs";
 
 /** The most read of one file a plugin ships (its manifest, an extension's install record); a larger one is skipped. */
@@ -44,55 +44,30 @@ export function within(base: string, path: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-function realPath(path: string): string | undefined {
+// A SKILL.md's real file name: SKILL.md in any case, or a file added to the Nix store, `<hash>-SKILL.md`.
+const SKILL_MD_NAME = /^(?:[0-9a-z]{32}-)?skill\.md$/i;
+
+/**
+ * Why a plugin skill is refused, or undefined when it lists. Links are fine
+ * wherever they point (a per-file link tree from Nix home-manager, GNU Stow or
+ * chezmoi, a skill folder linked to a shared folder) as long as the skill's
+ * SKILL.md really is a regular file named SKILL.md of at most
+ * MAX_MANIFEST_BYTES: a link named SKILL.md to any other file is not a skill.
+ */
+export function skillMdRefusal(skillDir: string): string | undefined {
+  let real: string;
   try {
-    return realpathSync(path);
+    real = realpathSync(join(skillDir, "SKILL.md"));
   } catch {
-    return undefined;
+    return "its SKILL.md cannot be resolved";
   }
-}
-
-/**
- * Where a plugin's skills may really live: its own folder, and the wider
- * roots its harness lays plugins out in (the marketplace or repository it
- * came from, its cache folder), where several plugins share one folder of
- * skills through links.
- */
-export interface SkillBoundary {
-  pluginDir: string;
-  sharedRoots?: string[];
-}
-
-/**
- * True when a skill folder and its SKILL.md really live inside the plugin's
- * folder or one of its shared roots, every path resolved through symlinks: a
- * link inside a plugin that points anywhere else is not the plugin's. A plugin
- * folder that is itself a link (a local plugin linked in for development)
- * counts as its real folder. A shared root that holds the home folder (`/`,
- * the users folder, home itself) is ignored, so it can never widen to another
- * of the person's folders.
- */
-export function reallyWithin(boundary: SkillBoundary, skillDir: string): boolean {
-  const home = realPath(userHome()) ?? resolve(userHome());
-  const bases = [
-    realPath(boundary.pluginDir),
-    ...(boundary.sharedRoots ?? []).map(realPath).filter((root) => root && !within(root, home)),
-  ].filter((base): base is string => !!base);
-  const dir = realPath(skillDir);
-  const skillMd = realPath(join(skillDir, "SKILL.md"));
-  const inside = (path: string) => bases.some((base) => within(base, path));
-  return !!dir && !!skillMd && inside(dir) && inside(skillMd);
-}
-
-/** The nearest folder at or above `dir` that holds a `.git`: the repository a local plugin lives in. */
-export function repositoryRoot(dir: string): string | undefined {
-  let current = realPath(dir);
-  while (current) {
-    const marker = join(current, ".git");
-    if (sandboxAllows(marker) && existsSync(marker)) return current;
-    const parent = dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
+  if (!SKILL_MD_NAME.test(baseName(real))) return "its SKILL.md links to a file with another name";
+  try {
+    const stats = statSync(real);
+    if (!stats.isFile()) return "its SKILL.md is not a regular file";
+    if (stats.size > MAX_MANIFEST_BYTES) return `its SKILL.md is larger than ${MAX_MANIFEST_BYTES} bytes`;
+  } catch {
+    return "its SKILL.md cannot be read";
   }
   return undefined;
 }
@@ -193,15 +168,15 @@ export function readJson(path: string, owner: FileOwner, transform: (text: strin
 
 /**
  * The skill entries for every skill dir under `paths`, named by `nameOf`.
- * With a boundary, a skill that does not really live inside it
- * (reallyWithin) is skipped silently, as a broken link is; null is for the
- * person's own folders, read as the global skill folders are, links followed.
+ * A plugin's skill ("plugin") is checked by skillMdRefusal and a refused one
+ * is logged and skipped; the person's own folders ("user") are read as the
+ * global skill folders are.
  */
 export function skillsAt(
   paths: string[],
   root: SkillRoot,
   nameOf: (skillDir: string) => string,
-  boundary: SkillBoundary | null,
+  owner: FileOwner,
 ): DiscoveredSkill[] {
   const seen = new Set<string>();
   const out: DiscoveredSkill[] = [];
@@ -209,7 +184,11 @@ export function skillsAt(
     for (const dir of skillsUnder(path)) {
       if (seen.has(dir)) continue;
       seen.add(dir);
-      if (boundary !== null && !reallyWithin(boundary, dir)) continue;
+      const refusal = owner === "plugin" ? skillMdRefusal(dir) : undefined;
+      if (refusal) {
+        console.error(`[plannotator] Skipped plugin skill ${dir}: ${refusal}`);
+        continue;
+      }
       out.push({ name: nameOf(dir), sourcePath: dir, skillMdPath: join(dir, "SKILL.md"), root });
     }
   }

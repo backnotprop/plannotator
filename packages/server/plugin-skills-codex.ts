@@ -113,9 +113,7 @@ export function codexPluginSkills(home: string = userHome()): DiscoveredSkill[] 
         ...(declared.length > 0 ? manifestSkillPaths(pluginDir, declared) : [join(pluginDir, "skills")]),
         join(pluginDir, ".codex-plugin", "migrated-command-skills"),
       ];
-      // Skills may be shared through links across the marketplace's plugins in the cache, never beyond it.
-      const boundary = { pluginDir, sharedRoots: [join(cache, marketplace)] };
-      out.push(...skillsAt(paths, "codex", (dir) => `${pluginName}:${baseName(dir)}`, boundary));
+      out.push(...skillsAt(paths, "codex", (dir) => `${pluginName}:${baseName(dir)}`, "plugin"));
     }
   }
   return out;

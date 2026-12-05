@@ -1,6 +1,6 @@
 const scratch = useScratchHome();
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MAX_MANIFEST_BYTES } from "./plugin-skill-reads";
@@ -11,6 +11,11 @@ import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../t
 function linkDir(target: string, link: string) {
   mkdirSync(dirname(link), { recursive: true });
   symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+}
+
+function linkFile(target: string, link: string) {
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(target, link, "file");
 }
 
 describe("codexPluginEnabled", () => {
@@ -136,25 +141,23 @@ describe("codexPluginSkills", () => {
     expect(names(codexPluginSkills(scratch.home))).toEqual(["p:s", "q:t"]);
   });
 
-  test("a skill folder linked from inside the plugin to somewhere else is not listed", () => {
+  test("skills linked to a shared folder or file by file list; a SKILL.md linked to another name does not", () => {
     const dir = join(cache(), "mk", "p", "1.0.0");
     writeSkill(join(dir, "skills", "kept"));
-    writeSkill(join(scratch.base, "elsewhere", "out"));
-    linkDir(join(scratch.base, "elsewhere", "out"), join(dir, "skills", "linked-out"));
-    expect(names(codexPluginSkills(scratch.home))).toEqual(["p:kept"]);
-  });
-
-  test("skills linked across the marketplace's cached plugins and versions list; one linked to another marketplace does not", () => {
-    const dir = join(cache(), "mk", "p", "2.0.0");
-    writeSkill(join(dir, "skills", "kept"));
-    writeSkill(join(cache(), "mk", "p", "1.0.0", "skills", "older"));
-    linkDir(join(cache(), "mk", "p", "1.0.0", "skills", "older"), join(dir, "skills", "older"));
-    writeSkill(join(cache(), "mk", "q", "1.0.0", "skills", "common"));
-    linkDir(join(cache(), "mk", "q", "1.0.0", "skills", "common"), join(dir, "skills", "common"));
-    writeSkill(join(cache(), "other", "r", "1.0.0", "skills", "theirs"));
-    linkDir(join(cache(), "other", "r", "1.0.0", "skills", "theirs"), join(dir, "skills", "theirs"));
-    writeText(join(scratch.home, ".codex", "config.toml"), '[plugins."q@mk"]\nenabled = false\n[plugins."r@other"]\nenabled = false\n');
-    expect(names(codexPluginSkills(scratch.home))).toEqual(["p:common", "p:kept", "p:older"]);
+    writeSkill(join(scratch.base, "elsewhere", "shared"));
+    linkDir(join(scratch.base, "elsewhere", "shared"), join(dir, "skills", "shared"));
+    // A per-file link tree: a real folder whose SKILL.md is a link into a store.
+    writeSkill(join(scratch.base, "store", "0123456789abcdfghijklmnpqrsvwxyz-src", "deploy"));
+    linkFile(join(scratch.base, "store", "0123456789abcdfghijklmnpqrsvwxyz-src", "deploy", "SKILL.md"), join(dir, "skills", "deploy", "SKILL.md"));
+    writeText(join(scratch.home, ".ssh", "id_rsa"), "not a skill\n");
+    linkFile(join(scratch.home, ".ssh", "id_rsa"), join(dir, "skills", "peek", "SKILL.md"));
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(names(codexPluginSkills(scratch.home))).toEqual(["p:deploy", "p:kept", "p:shared"]);
+      expect(errors.mock.calls.some((call) => String(call[0]).includes(join(dir, "skills", "peek")))).toBe(true);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   test("a config.toml past the plugin manifest cap still disables its plugins", () => {
