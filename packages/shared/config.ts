@@ -2608,10 +2608,23 @@ export function parseInboxMcpCommandEnv(env: Readonly<Record<string, string | un
     try {
       value = JSON.parse(raw);
     } catch {
-      return undefined;
+      value = null;
     }
   }
-  return parseInboxMcpCommand(value) ?? undefined;
+  const command = parseInboxMcpCommand(value);
+  if (!command) warnInvalidInboxMcpCommand("PLANNOTATOR_INBOX_MCP_COMMAND", raw);
+  return command ?? undefined;
+}
+
+/** Each invalid Inbox MCP command is said once per process, on one line; it is then ignored. */
+const warnedInvalidInboxMcpCommands = new Set<string>();
+function warnInvalidInboxMcpCommand(source: string, value: unknown): void {
+  const shown = (JSON.stringify(value) ?? String(value)).slice(0, 300);
+  if (warnedInvalidInboxMcpCommands.has(`${source} ${shown}`)) return;
+  warnedInvalidInboxMcpCommands.add(`${source} ${shown}`);
+  process.stderr.write(
+    `[plannotator] Warning: ignoring ${source} ${shown}: expected a list of 1 to 4 strings whose first is an absolute path${source.startsWith("PLANNOTATOR_") ? ", or one absolute path" : ""}\n`,
+  );
 }
 
 /**
@@ -2626,6 +2639,7 @@ export function resolveInboxMcpCommand(
   const fromEnv = parseInboxMcpCommandEnv(env);
   if (fromEnv) return { command: fromEnv, source: "env" };
   const fromConfig = parseInboxMcpCommand(config.inboxMcpCommand);
+  if (!fromConfig && config.inboxMcpCommand !== undefined) warnInvalidInboxMcpCommand("config.json inboxMcpCommand", config.inboxMcpCommand);
   return fromConfig ? { command: fromConfig, source: "config" } : null;
 }
 

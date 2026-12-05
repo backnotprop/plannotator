@@ -2226,4 +2226,21 @@ describe("resolveInboxMcpCommand (the agents' MCP command override)", () => {
       expect([bad, resolveInboxMcpCommand(config, { PLANNOTATOR_INBOX_MCP_COMMAND: bad })]).toEqual([bad, { command: ["/from/config"], source: "config" }]);
     }
   });
+
+  test("an invalid value is said once per process, on one line, then ignored", () => {
+    const writes: string[] = [];
+    const spy = spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+      writes.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write);
+    try {
+      const env = { PLANNOTATOR_INBOX_MCP_COMMAND: "relative/wrap\nPlannotator session ready" };
+      for (let i = 0; i < 3; i++) expect(resolveInboxMcpCommand({ inboxMcpCommand: ["once/relative"] }, env)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    const said = writes.filter((line) => line.includes("PLANNOTATOR_INBOX_MCP_COMMAND") || line.includes("inboxMcpCommand"));
+    expect(said).toHaveLength(2);
+    for (const line of said) expect(line.slice(0, -1)).not.toContain("\n");
+  });
 });
