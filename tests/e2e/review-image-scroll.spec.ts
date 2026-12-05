@@ -301,10 +301,10 @@ test('scrolling up past picture cards moves the rows on screen by exactly the sc
       // itself is a real scroll too, and must still be caught.
       const moved = after.y - before.y;
       const scrolled = before.scrollTop - after.scrollTop;
-      const step = Math.min(300, before.scrollTop);
-      const oneStepAtMost = scrolled >= 0 && scrolled <= step + 2;
-      const shift = oneStepAtMost && Math.abs(moved - scrolled) <= Math.abs(moved - step) ? moved - scrolled : moved - step;
-      if (Math.abs(shift) > 2) shifts.push(`step ${step}: rows moved ${Math.round(shift)} px beyond the scroll`);
+      const wheelStep = Math.min(300, before.scrollTop);
+      const oneStepAtMost = scrolled >= 0 && scrolled <= wheelStep + 2;
+      const shift = oneStepAtMost && Math.abs(moved - scrolled) <= Math.abs(moved - wheelStep) ? moved - scrolled : moved - wheelStep;
+      if (Math.abs(shift) > 2) shifts.push(`step ${step} (wheel ${Math.round(wheelStep)} px): rows moved ${Math.round(shift)} px beyond the scroll`);
     }
     expect(cardsPassed, 'the walk up must pass picture cards to prove anything').toBeGreaterThan(0);
     expect(shifts).toEqual([]);

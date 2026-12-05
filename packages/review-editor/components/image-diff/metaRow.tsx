@@ -76,10 +76,43 @@ export function imageMetaRowHeight(row: ImageMetaRow, width: number): number {
   return height;
 }
 
+/**
+ * Bumped when a font can have changed: a class or style on the root or the
+ * body (the theme is a `theme-*` class on the root) or a stylesheet added to
+ * the head. Until then a font read is reused, so a scroll asks for no style.
+ */
+let fontEpoch = 0;
+let fontWatch: MutationObserver | null = null;
+let watchedBody: HTMLElement | null = null;
+let fontKeys = new WeakMap<HTMLElement, { epoch: number; key: string }>();
+
+function currentFontEpoch(): number {
+  if (typeof MutationObserver === 'undefined') return ++fontEpoch;
+  if (!fontWatch || watchedBody !== document.body) {
+    fontWatch?.disconnect();
+    fontWatch = new MutationObserver(() => {
+      fontEpoch++;
+    });
+    fontWatch.observe(document.documentElement, { attributes: true });
+    fontWatch.observe(document.body, { attributes: true });
+    if (document.head) fontWatch.observe(document.head, { childList: true });
+    watchedBody = document.body;
+    fontEpoch++;
+  }
+  // A change made earlier in this same task has not reached the callback yet.
+  if (fontWatch.takeRecords().length > 0) fontEpoch++;
+  return fontEpoch;
+}
+
 /** The computed font of `el` (family, size, weight): what the text is laid out with. */
 function fontKey(el: HTMLElement): string {
+  const epoch = currentFontEpoch();
+  const known = fontKeys.get(el);
+  if (known?.epoch === epoch) return known.key;
   const style = getComputedStyle(el);
-  return `${style.fontFamily}|${style.fontSize}|${style.fontWeight}`;
+  const key = `${style.fontFamily}|${style.fontSize}|${style.fontWeight}`;
+  fontKeys.set(el, { epoch, key });
+  return key;
 }
 
 /** A side that cannot be shown: its one-line reason. Its placeholder uses the same classes. */
@@ -92,8 +125,8 @@ let errorRowHeight: { font: string; height: number } | null = null;
 export function imageErrorRowHeight(): number {
   if (typeof document === 'undefined' || !document.body) return IMAGE_ERROR_ROW_FALLBACK;
   // `text-xs` is sized from the root, the family inherited through the body:
-  // read both without adding a probe (a clean style read costs nothing).
-  const font = `${fontKey(document.body)}|${getComputedStyle(document.documentElement).fontSize}`;
+  // read both without adding a probe.
+  const font = `${fontKey(document.body)}|${fontKey(document.documentElement)}`;
   if (errorRowHeight?.font === font) return errorRowHeight.height;
   const probe = document.createElement('p');
   probe.setAttribute('aria-hidden', 'true');
@@ -112,4 +145,5 @@ export function imageErrorRowHeight(): number {
 export function resetImageMetaRowForTests(): void {
   cache.clear();
   errorRowHeight = null;
+  fontKeys = new WeakMap();
 }

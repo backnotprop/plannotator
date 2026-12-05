@@ -84,8 +84,6 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const [opacity, setOpacity] = useState(0.5);
   const [scroll, setScroll] = useState<{ left: number; top: number } | null>(null);
   const [mask, setMask] = useState<DifferenceMask | null>(null);
-  /** The pair whose differences came back as none: its "% of pixels differ" room is let go. */
-  const [noDifferencesFor, setNoDifferencesFor] = useState<string | null>(null);
   const accent = useAccentColor();
   const contentRef = React.useRef<HTMLDivElement>(null);
   const width = useWidth(contentRef);
@@ -140,9 +138,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     // A host's own route (the Inbox): its page policy refuses `fetch` of the sides' `blob:` URLs, so read them there.
     const read = (side: ReviewImageSide) => (fetchImpl && snapshotId ? { read: () => readReviewImageBlob(snapshotId, filePath, side, fetchImpl) } : {});
     computeDifferences(diffKey, { url: before.url, size: beforeSize, ...read('old') }, { url: after.url, size: afterSize, ...read('new') }).then((result) => {
-      if (!live) return;
-      setMask(result);
-      setNoDifferencesFor(result ? null : diffKey);
+      if (live) setMask(result);
     });
     return () => {
       live = false;
@@ -277,8 +273,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
           after: imageCaption(null, afterSize, afterBytes),
           delta: sizeChange(beforeSize, afterSize, beforeBytes, afterBytes),
           sizesDiffer: dimensionsDiffer,
-          // Kept while the percentage is computed; let go once it is known not to come.
-          differences: wantDifferences && noDifferencesFor !== diffKey,
+          differences: wantDifferences,
         },
         width,
       )
