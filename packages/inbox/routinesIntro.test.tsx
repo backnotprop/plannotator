@@ -69,7 +69,7 @@ beforeEach(() => {
       if (saveGate) await saveGate;
       if (saveFails) return ok({ error: 'config_not_saved' }, 500);
       savedOn = true;
-      return ok({ scheduled_threads: { on: true, login: 'added' } });
+      return ok({ scheduled_threads: { on: true } });
     }
     // The Routines page's read: the Inbox answers "off" until the switch is saved (inbox-scheduled-routes.ts).
     if (path.endsWith('/api/inbox/scheduled')) {

@@ -1,8 +1,8 @@
 /**
- * Routines on a real Inbox (temp data dir, the fake agent, a stand-in login item): the switch and what it
+ * Routines on a real Inbox (temp data dir, the fake agent): the switch and what it
  * hides, the window's routes, and the agents' `routine` tool. What each test guards: off, agents get no tool
- * and a call writes nothing, the routes answer the plain off answer; on, the login item is added and removed with the
- * switch; an agent's routine arrives off and only the person turns it on the first time; a refused schedule
+ * and a call writes nothing, the routes answer the plain off answer; on, the tool comes and goes with the switch and
+ * nothing is installed at login; an agent's routine arrives off and only the person turns it on the first time; a refused schedule
  * writes nothing; an agent's edit says old and new in its thread, and a folder move turns it off again; the person's
  * own /create-routine Send turns on the one routine the agent it went to then makes in that thread: from the window
  * (reply, New message, a new thread), a paired phone, or a linked machine with the window's mark. A bare call to any
@@ -11,7 +11,7 @@
  * cannot take the person's approval.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
@@ -55,8 +55,7 @@ async function world(options: { phones?: boolean } = {}) {
   setEnv("PLANNOTATOR_INBOX_TAILSCALE", undefined);
   setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
   const fake = fakeLaunchHost();
-  const login = { calls: [] as string[], path: null, add: async () => (login.calls.push("add"), "added" as const), remove: async () => void login.calls.push("remove") };
-  const server = await startInboxServer({ dataDir, binaryPath: null, phones: options.phones ?? false, launchHosts: () => [fake.host], scheduledLogin: login });
+  const server = await startInboxServer({ dataDir, binaryPath: null, phones: options.phones ?? false, launchHosts: () => [fake.host] });
   restore.push(() => server.stop());
   const base = `http://127.0.0.1:${server.port}`;
   let id = 0;
@@ -84,7 +83,7 @@ async function world(options: { phones?: boolean } = {}) {
       .map((m) => server.store.message(m)!)
       .filter((m) => m.scheduled_change);
   const daily = { cron: "0 9 * * 1-5", tz: "America/New_York" };
-  return { server, base, dataDir, folder, other, fake, login, rpc, tools, call, window, setOn, thread, lines, daily };
+  return { server, base, dataDir, folder, other, fake, rpc, tools, call, window, setOn, thread, lines, daily };
 }
 
 describe("the switch", () => {
@@ -99,18 +98,22 @@ describe("the switch", () => {
     expect(((await list.json()) as { code: string }).code).toBe("routines_off");
     expect((await w.window("/api/inbox/scheduled", { name: "x", prompt: "y", schedule: null, folder: { scratch: true }, agent: FAKE })).status).toBe(404);
     expect(w.server.store.scheduledThreads()).toEqual([]);
-    expect(w.login.calls).toEqual([]);
     expect((await (await fetch(`${w.base}/api/inbox/settings`)).json()).scheduled_threads).toEqual({ on: false });
   });
 
-  test("on adds the login item and the tool; off removes both", async () => {
+  test("on adds the tool and installs nothing at login; off removes the tool", async () => {
     const w = await world();
-    expect((await w.setOn(true)).scheduled_threads).toEqual({ on: true, login: "added" });
+    // Where an older version put its login item, under the home the sandboxed Inbox uses.
+    const loginItems = [
+      join(w.dataDir, "agents-home", "Library", "LaunchAgents", "ai.plannotator.inbox.plist"),
+      join(w.dataDir, "agents-home", ".config", "systemd", "user", "plannotator-inbox.service"),
+    ];
+    expect((await w.setOn(true)).scheduled_threads).toEqual({ on: true });
     expect(await w.tools()).toContain("routine");
-    expect(w.login.calls).toEqual(["add"]);
+    expect(loginItems.filter((file) => existsSync(file))).toEqual([]);
     expect((await w.setOn(false)).scheduled_threads).toEqual({ on: false });
-    expect(w.login.calls).toEqual(["add", "remove"]);
     expect(await w.tools()).not.toContain("routine");
+    expect(loginItems.filter((file) => existsSync(file))).toEqual([]);
   });
 });
 

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # The Inbox in the person's login session, on a real Mac (packages/server/inbox-launchd.ts).
 #
-# GitHub's macOS runner has a GUI login session for its own throwaway account. This installs the routines login item
-# (~/Library/LaunchAgents/ai.plannotator.inbox.plist, written by the product's own generator) for a scratch data dir and
-# starts the Inbox from OUTSIDE that session (over `ssh` to this machine; where sshd cannot be had, from launchd's system
-# bootstrap via `sudo launchctl bsexec 1`). The rule under test: a start made outside the session ends up inside it, as
-# the login item's launchd job, carrying the starter's listed settings; a start made inside stays a detached child with
-# its whole environment; a second data dir never touches the first one's job.
+# GitHub's macOS runner has a GUI login session for its own throwaway account. This turns routines on for two scratch
+# data dirs (config.json `inboxScheduledThreads`), pre-writes each one's launchd job file ($dir/inbox/ai.plannotator.inbox.plist,
+# by the product's own generator, carrying the probe below as SHELL; the Inbox keeps those entries when it writes the
+# file again) and starts the Inbox from OUTSIDE that session (over `ssh` to this machine; where sshd cannot be had, from
+# launchd's system bootstrap via `sudo launchctl bsexec 1`). The rule under test: a start made outside the session ends
+# up inside it, as that data dir's launchd job, carrying the starter's listed settings; a start made inside stays a
+# detached child with its whole environment; a second data dir never touches the first one's job; and nothing is ever
+# written to ~/Library/LaunchAgents (no login item: the owner, 2026-12-05).
 #
 # Each scenario asserts where the Inbox that ends up serving runs: a child it spawns (its login shell read, which runs
 # the probe below as $SHELL) must be in the "Aqua" session and read a keychain item this script stored in the login
@@ -15,7 +17,7 @@
 #   2. `plannotator inbox restart` from outside, right after the job's instance ran a few seconds (launchd's throttle)
 #   3. an older Plannotator's detached restart started outside (the incident's first update)
 #   3b. an Inbox already running outside, then its window's Restart (Update, a linked computer's Update)
-#   5. a second data dir, also with the plist rewritten to name it, never kicks the first one's job
+#   5. a second data dir, with its own job file and routines on, never kicks the first one's job
 #   4. the window's Restart of the Inbox that is the job: stays inside, a detached child, its environment kept
 #
 # Only values made here: a random keychain item, a fresh ssh key, scratch data dirs. Everything is removed at exit.
@@ -24,7 +26,7 @@
 # Usage: scripts/smoke-inbox-login-session.sh <plannotator binary for this Mac>
 set -euo pipefail
 
-[ "${GITHUB_ACTIONS:-}" = true ] && [ "${CI:-}" = true ] || { echo "smoke-inbox-login-session: GitHub Actions only (it edits this account's LaunchAgents, keychain and ssh keys)" >&2; exit 2; }
+[ "${GITHUB_ACTIONS:-}" = true ] && [ "${CI:-}" = true ] || { echo "smoke-inbox-login-session: GitHub Actions only (it edits this account's launchd jobs, keychain and ssh keys)" >&2; exit 2; }
 [ "$(uname -s)" = Darwin ] || { echo "smoke-inbox-login-session: macOS only" >&2; exit 2; }
 [ -n "${1:-}" ] && [ -f "$1" ] || { echo "usage: $0 <plannotator binary>" >&2; exit 2; }
 
@@ -35,7 +37,8 @@ ME=$(id -un)
 UID_NUM=$(id -u)
 LABEL=ai.plannotator.inbox
 SERVICE_TARGET="gui/$UID_NUM/$LABEL"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+# Where older versions put the login item: this script refuses to run over one, and checks none appears.
+LOGIN_ITEM="$HOME/Library/LaunchAgents/$LABEL.plist"
 WORK=$(mktemp -d "${RUNNER_TEMP:-/tmp}/plannotator-login-session.XXXXXX")
 DATA="$WORK/data"
 DATA2="$WORK/data-second"
@@ -51,7 +54,7 @@ QUIET_ENV="PLANNOTATOR_UPDATE_CHECK=0 PLANNOTATOR_INBOX_CONNECT=0 PLANNOTATOR_IN
 MODE=""
 FAILED=0
 
-[ ! -e "$PLIST" ] || { echo "::error::$PLIST is there already; this script never replaces one"; exit 1; }
+[ ! -e "$LOGIN_ITEM" ] || { echo "::error::$LOGIN_ITEM is there already; this script never replaces one"; exit 1; }
 
 cleanup() {
   set +e
@@ -64,7 +67,7 @@ cleanup() {
   env PLANNOTATOR_DATA_DIR="$DATA2" "$BINARY" inbox stop >/dev/null 2>&1
   env PLANNOTATOR_DATA_DIR="$DATA" "$BINARY" inbox stop >/dev/null 2>&1
   launchctl bootout "$SERVICE_TARGET" >/dev/null 2>&1
-  rm -f "$PLIST"
+  rm -f "$LOGIN_ITEM"
   security delete-generic-password -s "$SERVICE" -a "$ACCOUNT" >/dev/null 2>&1
   if [ -f "$WORK/authorized_keys.before" ]; then
     cp "$WORK/authorized_keys.before" "$AUTH_KEYS"
@@ -98,19 +101,21 @@ EOF
 chmod +x "$PROBE"
 : > "$PROBE_LOG"
 
-# ── The Inbox turned on for two scratch data dirs, and the login item installed for the first, not loaded ──
+# ── The Inbox and routines turned on for two scratch data dirs, each with its own job file, none loaded ──
+# Routines on is what makes a start from outside go through launchd; the job file pre-written here carries the probe as
+# SHELL and QUIET_ENV, which the Inbox keeps when it writes the file again at the hand-over.
+write_job() {
+  # shellcheck disable=SC2086
+  bun "$REPO/scripts/smoke-inbox-login-session-plist.ts" "$BINARY" "$1" "$1/inbox/$LABEL.plist" "SHELL=$PROBE" $QUIET_ENV
+  plutil -lint "$1/inbox/$LABEL.plist" >/dev/null
+}
 for dir in "$DATA" "$DATA2"; do
   mkdir -p "$dir/inbox"
   printf '{"on":true,"by":"command","at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$dir/inbox/turned-on"
+  printf '{"inboxScheduledThreads":true}\n' > "$dir/config.json"
+  write_job "$dir"
 done
-mkdir -p "$HOME/Library/LaunchAgents"
-write_plist() {
-  # shellcheck disable=SC2086
-  bun "$REPO/scripts/smoke-inbox-login-session-plist.ts" "$BINARY" "$1" "$PLIST" "SHELL=$PROBE" $QUIET_ENV
-  plutil -lint "$PLIST" >/dev/null
-}
-write_plist "$DATA"
-grep -q '<key>ThrottleInterval</key>' "$PLIST" || echo "::warning::the generated plist has no ThrottleInterval"
+grep -q '<key>ThrottleInterval</key>' "$DATA/inbox/$LABEL.plist" || echo "::warning::the generated plist has no ThrottleInterval"
 launchctl bootout "$SERVICE_TARGET" >/dev/null 2>&1 || true
 
 # ── Outside the session: ssh to this machine, else launchd's system bootstrap ──
@@ -157,7 +162,7 @@ wait_running() {
   done
   return 1
 }
-# The serving Inbox is the login item's job: launchd's pid for it, running.
+# The serving Inbox is the data dir's launchd job: launchd's pid for it, running.
 is_the_job() {
   local pid
   pid=$(registry_field "$1" pid) || return 1
@@ -193,7 +198,7 @@ show_log() { grep -E 'Inbox login (session|item):' "$1/inbox/inbox.log" 2>/dev/n
 ended_inside() {
   local name=$1
   check "$name: the Inbox answers" "wait_running '$DATA'"
-  check "$name: the Inbox serving is the login item's launchd job in gui/$UID_NUM" "is_the_job '$DATA'"
+  check "$name: the Inbox serving is its launchd job in gui/$UID_NUM" "is_the_job '$DATA'"
   check "$name: a child it spawns is in the Aqua session and reads the login keychain item made here" "inside_with_keychain '$DATA'"
   check "$name: the starter's PLANNOTATOR_INBOX_DEBUG reached it" "debug_on '$DATA'"
   show_log "$DATA"
@@ -229,21 +234,19 @@ curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:
 for _ in $(seq 1 60); do [ "$(registry_field "$DATA" pid || true)" != "$before" ] && break; sleep 0.5; done
 ended_inside "3b. the outside Inbox's Restart"
 
-# 5. A second data dir never touches the first one's job.
+# 5. A second data dir, with its own job file and routines on, never touches the first one's job: one label, so the
+# job loaded is the first's and the second one's start from outside runs here instead.
 echo "== 5. a second data dir"
 job_before=$(job_pid || true)
 outside "env $(start_env "$DATA2") '$BINARY' inbox --background" || echo "::warning::the second data dir's start exited non-zero"
 check "5. the second data dir's Inbox answers" "wait_running '$DATA2'"
 check "5. the first one's job runs on, the same pid ($job_before)" "[ -n '$job_before' ] && [ \"\$(job_pid)\" = '$job_before' ] && [ \"\$(registry_field '$DATA' pid)\" = '$job_before' ]"
-# The plist rewritten to name the second data dir (a second setup's login item), while the job loaded is the first's.
-write_plist "$DATA2"
 outside "env $(start_env "$DATA2") '$BINARY' inbox restart" || echo "::warning::the second data dir's restart exited non-zero"
 check "5. the second data dir's Inbox answers after its restart" "wait_running '$DATA2'"
 check "5. its restart left the first one's job alone, the same pid ($job_before)" "[ \"\$(job_pid)\" = '$job_before' ] && [ \"\$(registry_field '$DATA' pid)\" = '$job_before' ]"
 check "5. it saw the loaded job is another data dir's" "grep -q 'another data dir' '$DATA2/inbox/inbox.log'"
 show_log "$DATA2"
 env PLANNOTATOR_DATA_DIR="$DATA2" "$BINARY" inbox stop >/dev/null 2>&1 || true
-write_plist "$DATA"
 
 # 4. The window's Restart of the Inbox that is the job (inside): a detached child, inside, with its environment.
 echo "== 4. the window's Restart, inside"
@@ -258,5 +261,8 @@ check "4. a child it spawns is in the Aqua session and reads the login keychain 
 check "4. its environment is kept (PLANNOTATOR_INBOX_DEBUG)" "debug_on '$DATA'"
 check "4. launchd was not asked: no login session line" "[ \"\$(login_lines '$DATA')\" = '$lines_before' ]"
 echo "  serving pid $(registry_field "$DATA" pid); job: state $(job_state || echo '?')"
+
+# No login item: no start above wrote one where launchd would load it at login.
+check "no login item: $LOGIN_ITEM was never created" "[ ! -e '$LOGIN_ITEM' ]"
 
 [ "$FAILED" = 0 ] && echo "OK: every start ended in the login session ($MODE)" || exit 1

@@ -436,7 +436,7 @@ function CapabilitiesSection({
   decisionMode: { on: boolean; env?: false | null } | null;
   onToggleDecisionMode?: (next: boolean) => void;
   /** Routines, null where the Inbox has no switch for them. */
-  scheduled: { on: boolean; login?: 'added' | 'unavailable' } | null;
+  scheduled: { on: boolean } | null;
   onToggleScheduled?: (next: boolean) => void;
   /** Code review in the Inbox (approval "inbox-code-review-direction"), null on an Inbox without it. */
   codeReview: { on: boolean } | null;

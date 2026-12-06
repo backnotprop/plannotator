@@ -250,7 +250,7 @@ import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
-import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
+import { execLoginCommand, removeInboxLoginItem } from "./inbox-scheduled-login";
 import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
@@ -711,8 +711,6 @@ export interface InboxServerOptions {
   cloudflareAccessRoutes?: CfAccessRouteHooks;
   /** Tests: more agents beside Claude Code (`createInboxLaunch`'s `hosts`), for a sandbox with no CLI to start. */
   launchHosts?: (context: LaunchHostContext) => LaunchHost[];
-  /** Tests: the routines' login item (inbox-scheduled-login.ts). Default: the real one, under the Inbox's own folder under a test. */
-  scheduledLogin?: InboxLoginItem;
   /** Tests: how step 1 of Pair a phone reads this computer (packages/server/inbox-pairing-checks.ts). Default: its own tools. */
   pairingProbes?: Partial<PairingProbes>;
   /**
@@ -6163,29 +6161,28 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     polled: (host) => live.hostPolled(host),
     versionEnvironment: ownAgentEnvironment ? () => launch.environment() : () => agentEnvironment,
   };
-  // Routines (inbox-scheduled.ts): a run is a launch. The clock and the login item follow the switch.
+  // Routines (inbox-scheduled.ts): a run is a launch. The clock follows the switch; nothing is added at login.
   const underTest = !!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test";
   const scheduledCap = scheduledSwitch({
     platform: process.platform,
     saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
     save: (on) => saveConfig({ inboxScheduledThreads: on }),
-    // An Inbox under a test (the sandbox, or bun test's NODE_ENV) writes its login item under its own home and runs nothing.
-    login:
-      options.scheduledLogin ??
-      inboxLoginItem({
-        platform: process.platform,
-        home: underTest ? join(dataDir, "agents-home") : homedir(),
-        argv: selfCommand,
-        dataDir,
-        run: underTest ? async () => ({ code: 0 }) : execLoginCommand,
-      }),
     changed: (on) => {
       if (on) scheduled.switchedOn();
       scheduled.sync();
       for (const listener of capabilityListeners) listener("scheduled_threads");
     },
-    log: (line) => process.stderr.write(`${line}\n`),
   });
+  // The start-at-login item an older version added with Routines goes, quietly (inbox-scheduled-login.ts). An Inbox
+  // under a test (the sandbox, or bun test's NODE_ENV) looks under its own home and runs nothing.
+  void removeInboxLoginItem({
+    platform: process.platform,
+    home: underTest ? join(dataDir, "agents-home") : homedir(),
+    dataDir,
+    run: underTest ? async () => ({ code: 1 }) : execLoginCommand,
+  })
+    .then((done) => done === "removed" && process.stderr.write("Inbox: removed the start-at-login item an older version added for Routines.\n"))
+    .catch((error) => process.stderr.write(`Inbox: the old start-at-login item was not removed (${(error as { code?: unknown })?.code ?? "error"}).\n`));
   const scheduled: InboxScheduled = createInboxScheduled({
     store,
     launch,
@@ -6197,7 +6194,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
   });
   scheduled.sync();
-  void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
   // or a test decides here is not shared. Taking a flip turns it as its Settings row does. `chosen`: its own key is
   // set (a choice from before flips were kept counts as a flip at time 0; an untouched default as none). Decision mode:
