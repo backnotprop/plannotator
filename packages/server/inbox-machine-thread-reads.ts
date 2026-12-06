@@ -127,7 +127,7 @@ export function silenceLimited(response: Response, ms: number, abort: () => void
       }
     },
     cancel(reason) {
-      return reader.cancel(reason);
+      return reader.cancel(reason).catch(() => {});
     },
   });
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
