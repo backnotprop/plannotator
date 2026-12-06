@@ -6,6 +6,7 @@
  *   visit): a person who just opened the thread and presses Enter must never allow a prompt.
  * - An answer still goes out where `crypto.randomUUID` does not exist (plain http to an address
  *   other than localhost): its reply's key comes from `newUuid`.
+ * - After the person answers a card and then stops the agent, the stopped line still shows.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -229,6 +230,33 @@ test.skipIf(!hasDom)("the card's header has Stop", async () => {
   await render(thread, idsOf(thread));
   // Compared as booleans (see `focused`).
   expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-run-stop]`)).toBe(true);
+});
+
+// The reply that carries a card's answer is addressed to no one and answers the `perm:` session; the run line still
+// speaks for the launched session once it stops (it showed only the answered card before).
+const ANSWER_ID = 'msg_01M4HC5D6E7F8G9H0J1K2M3N4P';
+function answered(): InboxMessageWire[] {
+  const asked = card(CARD_1, 'bun run --cwd apps/inbox build', 1);
+  const q = asked.questions![0]!;
+  const sent = { ...q, state: 'sent', answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [q.choices[0]!.label] }, sent_revision: 1, sent_reply_id: ANSWER_ID } as InboxQuestion;
+  const reply = { id: ANSWER_ID, project_id: PROJECT.id, thread_id: ROOT_ID, reply_to: CARD_1, author: { kind: 'person' }, subject: null, body: '', created_at: '2026-11-02T10:02:00.000Z', resolved_at: null, idempotency_key: null } as unknown as InboxMessageWire;
+  return [{ ...asked, questions: [sent] }, reply];
+}
+const STOPPED: InboxRun = { ...RUN, state: 'stopped', stopped_by_person: true, since: '2026-11-02T10:03:00.000Z' } as InboxRun;
+const runLine = () => host!.querySelector('.ib-run[data-run="stopped"]');
+
+test.skipIf(!hasDom)('Stop after answering a card: the stopped line shows under the answered card', async () => {
+  const thread = threadOf(...answered());
+  await render(thread, idsOf(thread), STOPPED);
+  expect(host!.querySelector(`[data-message-id="${CARD_1}"]`)).not.toBeNull();
+  expect(runLine()).not.toBeNull();
+  expect(runLine()!.textContent).toContain('You stopped Claude Code at');
+});
+
+test.skipIf(!hasDom)('Stop with no card asked: the stopped line shows as before', async () => {
+  const thread = threadOf();
+  await render(thread, idsOf(thread), STOPPED);
+  expect(runLine()).not.toBeNull();
 });
 
 test.skipIf(!hasDom)("an agent that runs in Rex: the card has Stop exactly when its run line does (the Inbox knows its own pane)", async () => {
