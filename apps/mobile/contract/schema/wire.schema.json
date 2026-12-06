@@ -1765,6 +1765,10 @@
                 }
               ]
             },
+            "turn_error": {
+              "type": "boolean",
+              "const": true
+            },
             "scratch": {
               "anyOf": [
                 {
