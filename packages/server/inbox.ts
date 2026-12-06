@@ -82,6 +82,7 @@ import {
   INBOX_T3_HOST,
   isT3ThreadId,
   INBOX_ANTIGRAVITY_HOST,
+  INBOX_ANTIGRAVITY_NAME,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
@@ -280,6 +281,7 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
@@ -2073,7 +2075,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await qwenWake.wakes(host, session, meta)) ||
       (await t3Wake.wakes(host, session)) ||
       (await antigravityWake.wakes(host, session, meta)) ||
-      vibeWake.wakes(host, session),
+      vibeWake.wakes(host, session) ||
+      antigravityStartedWake.wakes(host, session),
     // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
     antigravityLinkNeeded: (conversation, meta) => antigravityWake.linkNeeded(conversation, meta),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
@@ -2531,6 +2534,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     let lastThreads: ReturnType<InboxStore["lastThreadsBySession"]> | null = null;
     let firstThreads: ReturnType<InboxStore["firstThreadsBySession"]> | null = null;
+    let keptTitles: Record<string, string> | null = null;
     const waits: InboxAgentWait[] = [];
     const archived = new Set<string>();
     for (const row of own) {
@@ -2573,6 +2577,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return first;
       },
       threadNameOf: (threadId) => store.threadShortName(threadId) ?? store.threadSubject(threadId),
+      // A started Antigravity session named by its own title (ACP's title update), as an agentapi one is.
+      launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
       labels: true,
     });
@@ -5616,10 +5622,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
-    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -5698,6 +5704,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     skip: (item) => withdrawnTidy(item),
   });
 
+  // The same wake for an Antigravity session New message started: the person's items go in as a turn over the
+  // `agy acp` its host runs (inbox-launch-antigravity.ts). Every other Antigravity session keeps the agentapi wake below.
+  const antigravityLaunches = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_ANTIGRAVITY_HOST);
+  // With the testing switch off and no Antigravity session ever started here, none can be: no scan of the launches.
+  let antigravityStartedHere = antigravityLaunches().length > 0;
+  const launchedAntigravity = (): Set<string> => {
+    if (!antigravityStartedHere && !antigravityLaunchOn()) return new Set();
+    const launches = antigravityLaunches();
+    if (launches.length > 0) antigravityStartedHere = true;
+    return new Set(launches.filter((m) => !m.launch!.deleted_at && m.to?.host === INBOX_ANTIGRAVITY_HOST).map((m) => m.to!.session));
+  };
+  const antigravityStartedWake = createInboxVibeWake({
+    store: farHosts.store,
+    commandOf: wakeCommandOf,
+    deliver: (session, text) => (launchReady ? launch.deliver(INBOX_ANTIGRAVITY_HOST, session, text) : Promise.resolve("hold" as const)),
+    launched: launchedAntigravity,
+    skip: (item) => withdrawnTidy(item),
+    agent: { host: INBOX_ANTIGRAVITY_HOST, name: INBOX_ANTIGRAVITY_NAME, claimDir: "antigravity-deliver" },
+  });
+
   // The Qwen Code wake: the person's items for a running Qwen session go in over Qwen's cross-session
   // messaging, once each, as Plannotator's trusted sender (inbox-qwen-wake.ts, inbox-qwen-trust.ts).
   const qwenWake = createInboxQwenWake({
@@ -5725,6 +5751,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     commandOf: wakeCommandOf,
     skip: (item) => withdrawnTidy(item),
     hold: offHold,
+    startedHere: (session) => launchedAntigravity().has(session),
     onFound: (conversation) => void antigravityNames.refresh(conversation),
     ...options.antigravityWake,
   });
@@ -5865,7 +5892,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
-    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId),
+    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     autoSendAfterMs: live.autoSendAfterMs,
@@ -5887,6 +5914,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let lastDeliverySignature = "";
   let lastPresenceSignature = live.presenceSignature();
   let lastLabelVersion = live.labelVersion();
+  /** A started Antigravity session's title changed (launch's `sessionTitle`, below): the Agents list names it. */
+  let launchTitleVersion = 0;
   // From the start, as the presence: a session's first poll moves the Agents however soon a window opened. The launches'
   // part is learned at the first look (they are made below), so an Inbox with launches says `agents` once then.
   let lastAgentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#`;
@@ -5908,7 +5937,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
     const labels = live.labelVersion() !== lastLabelVersion;
-    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}`;
+    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}`;
     const agents = agentsSignature !== lastAgentsSignature;
     lastAgentsSignature = agentsSignature;
     if (!moved && !labels && !agents) return;
@@ -6075,6 +6104,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     placeOf: (session) => live.placeOf(session),
     store,
     live,
+    // A started Antigravity session's own title names it, as an agentapi conversation's does (inbox-antigravity-title.ts).
+    // Kept in the session labels file, which the Agents list reads for it (`launchTitleOf`): it is in no live session.
+    sessionTitle: (session, title) => {
+      if (sessionLabelStore.titles()[session] === title) return;
+      sessionLabelStore.note(session, null, title);
+      launchTitleVersion += 1;
+    },
     dataDir,
     serverSession,
     // The sandbox's own home: Trust folder writes to `<home>/.claude.json`, so a test never reaches the real one.
@@ -6116,6 +6152,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   launchReady = true;
   // A launched Vibe session's items held while the engine did not exist yet (left from before a restart) go now.
   void vibeWake.sweep();
+  void antigravityStartedWake.sweep();
   // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
   setLoginPathFolders(() => launch.loginPath());
   // Claude Code's floor: a Claude Code session that polled since the start counts it new enough, and the `claude` asked
@@ -10265,6 +10302,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     t3Local.stop();
     antigravityWake.stop();
     vibeWake.stop();
+    antigravityStartedWake.stop();
     orcaWake.stop();
     cloudWake.stop();
     voice.stop();

@@ -305,6 +305,12 @@ export interface LaunchHost {
    */
   loginRead?(login: Readonly<LaunchEnv>): void;
   /**
+   * Whether a new start may name it at all (absent: always). One that is not is, for every person's and agent's
+   * lookup (To, a Send, routines, the refusals that list the agents), as if it had no host; a session it already
+   * started keeps its host (`hostOf`): woken, resumed and stopped as before. Read at each lookup, never cached.
+   */
+  offered?(): boolean;
+  /**
    * Whether To may offer it. The engine caches it 30 s. `folders`: whether it can start in at least one of these
    * (already checked) folders, by their own settings where the host reads any (Claude Code's project plugin
    * scopes); not cached. None: the machine's own setup.

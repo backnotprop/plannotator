@@ -672,6 +672,7 @@
       "InboxGuideCommentTarget.side.new",
       "InboxGuideCommentTarget.side.old",
       "InboxInlineImage.captured.on_open",
+      "InboxLaunchAgent.antigravity",
       "InboxLaunchAgent.claude-code",
       "InboxLaunchAgent.codex",
       "InboxLaunchAgent.mistral-vibe",

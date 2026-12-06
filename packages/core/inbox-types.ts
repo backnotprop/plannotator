@@ -1417,9 +1417,9 @@ export interface InboxAddressee {
  * Launch (start an agent from compose): the agents the Inbox can start a
  * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Oh My Pi
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
- * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox). Each but
- * Oh My Pi and Mistral Vibe can also start in Rex or in T3 Code instead of in the background (Settings → Agents'
- * "Start new agents in": `rex`, `t3`).
+ * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
+ * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux). Each but Oh My Pi, Mistral Vibe and Antigravity can
+ * also start in Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
   | "claude-code"
@@ -1427,7 +1427,8 @@ export type InboxLaunchAgent =
   | "oh-my-pi"
   | "codex"
   | "opencode"
-  | "mistral-vibe";
+  | "mistral-vibe"
+  | "antigravity";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
 export interface InboxCodexLimit {

@@ -207,6 +207,8 @@ export function createInboxAntigravityWake(options: {
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
   hold?: (session: string) => boolean;
+  /** Sessions New message started (inbox-launch-antigravity.ts): their own host puts the person's items in, never agentapi. */
+  startedHere?: (session: string) => boolean;
   now?: () => number;
   log?: (line: string) => void;
   sendTimeoutMs?: number;
@@ -594,7 +596,7 @@ export function createInboxAntigravityWake(options: {
     const pendingKeys = new Set<string>();
     const work: { item: InboxMessage; session: string }[] = [];
     for (const [session, items] of pending) {
-      if (!isAntigravityConversationId(session)) continue;
+      if (!isAntigravityConversationId(session) || options.startedHere?.(session)) continue;
       for (const item of items) {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = keyOf(store.deliveryIdOf(item, session), session);
@@ -688,7 +690,7 @@ export function createInboxAntigravityWake(options: {
 
   return {
     wakes: async (host, session, meta) => {
-      if (host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(session)) return false;
+      if (host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(session) || options.startedHere?.(session)) return false;
       // A subagent's call, or a call that names another conversation, is not this conversation's own.
       if (meta !== undefined && antigravityConversationOfCall(meta)?.conversation !== session) return false;
       remember(session, meta);

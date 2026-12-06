@@ -56,8 +56,10 @@ export interface VibeToolCall {
 
 /** The question's key for one request: the session and the tool call, hashed. */
 export function vibeApprovalKey(session: string, toolCallId: string): string {
-  return `vibe-${createHash("sha256").update(JSON.stringify([session, toolCallId])).digest("hex")}`;
+  return `vibe-${approvalHash(session, toolCallId)}`;
 }
+
+const approvalHash = (session: string, toolCallId: string): string => createHash("sha256").update(JSON.stringify([session, toolCallId])).digest("hex");
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -134,6 +136,22 @@ interface Pending {
   question: InboxPermissionQuestion;
 }
 
+/**
+ * What another agent over ACP changes of this transport (Antigravity, inbox-launch-antigravity-permission.ts): who
+ * asks, how a request reads as the card's event, how a choice picks its option, the declined note and the card's terms.
+ */
+export interface AcpPermissionAgent {
+  host: string;
+  name: string;
+  event: typeof vibePermissionEvent;
+  decision: typeof vibeDecision;
+  declinedNote: string;
+  keyPrefix: string;
+  terms: InboxPermissionOptions;
+}
+
+const VIBE_AGENT: AcpPermissionAgent = { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE, keyPrefix: "vibe", terms: VIBE_PERMISSION_TERMS };
+
 export function createVibePermissions(
   options: LaunchPermissionContext & {
     /** Answer the request on its process; false when it could not go (the process ended). */
@@ -141,6 +159,7 @@ export function createVibePermissions(
     /** A Deny's reason, as the session's next turn. */
     followUp: (target: VibeTarget, text: string) => void;
   },
+  agent: AcpPermissionAgent = VIBE_AGENT,
 ): LaunchHostPermissions & {
   asked(target: VibeTarget, id: number | string, params: Record<string, any>, call: VibeToolCall | undefined, cwd: string): void;
   turnEnded(ref: string): void;
@@ -149,8 +168,10 @@ export function createVibePermissions(
   const { store } = options;
   const log = options.log ?? (() => {});
   const pending = new Map<string, Pending>();
+  const { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE } = agent;
+  const vibeApprovalKey = (session: string, toolCallId: string) => `${agent.keyPrefix}-${approvalHash(session, toolCallId)}`;
   const questions = createLaunchQuestions({ store, name: INBOX_VIBE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log });
-  const terms: InboxPermissionOptions = { ...VIBE_PERMISSION_TERMS, shownPath: options.displayFolder };
+  const terms: InboxPermissionOptions = { ...agent.terms, shownPath: options.displayFolder };
   const rootOf = (ref: string): InboxMessage | null => options.roots().find((root) => root.launch!.session_ref === ref && root.launch!.agent === INBOX_VIBE_HOST) ?? null;
   /** Each request left open is answered cancelled (Vibe's own turn waits on it), and its question withdrawn. */
   const withdrawWhere = (drop: (p: Pending) => boolean) => {
@@ -171,8 +192,8 @@ export function createVibePermissions(
       const decline = () => options.respond(target, id, vibeDecision("deny", offered));
       if (!root || !event) {
         decline();
-        log(`Inbox launch: a Vibe approval the card cannot show; declined`);
-        if (root) writeLaunchNote(options, root, { author: { host: INBOX_VIBE_HOST, session: root.launch!.session ?? target.ref, name: INBOX_VIBE_NAME }, body: VIBE_DECLINED_NOTE, key: `vibe-declined-${key}` }, log);
+        log(`Inbox launch: a ${INBOX_VIBE_NAME} approval the card cannot show; declined`);
+        if (root) writeLaunchNote(options, root, { author: { host: INBOX_VIBE_HOST, session: root.launch!.session ?? target.ref, name: INBOX_VIBE_NAME }, body: VIBE_DECLINED_NOTE, key: `${agent.keyPrefix}-declined-${key}` }, log);
         return;
       }
       const question = questions.questionFor(root, event, terms);
@@ -205,7 +226,7 @@ export function createVibePermissions(
           continue;
         }
         if (!options.respond(p.target, p.rpcId, vibeDecision(done.choice, p.options))) continue;
-        log(`Inbox launch: Vibe approval answered ${done.choice}`);
+        log(`Inbox launch: ${INBOX_VIBE_NAME} approval answered ${done.choice}`);
         if (done.choice === "deny" && done.reason) options.followUp(p.target, `The person denied that in the Inbox: ${done.reason}`);
         options.onChange();
       }

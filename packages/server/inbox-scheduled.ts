@@ -36,6 +36,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { COORDINATOR_NOT_STARTABLE } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
@@ -261,7 +262,9 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      if (typeof input.agent !== "string" || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.", { field: "agent" });
+      // Never a kind not verified yet (COORDINATOR_NOT_STARTABLE: Antigravity), even while To offers it.
+      const notYet = (COORDINATOR_NOT_STARTABLE as readonly string[]).includes(input.agent as string);
+      if (typeof input.agent !== "string" || notYet || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.", { field: "agent" });
       out.agent = input.agent;
     }
     if (input.model !== undefined) out.model = optionalToken(input.model, "model");

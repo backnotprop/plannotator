@@ -22,7 +22,7 @@
 
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_VIBE_HOST, isInboxSessionId, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_VIBE_HOST as VIBE_HOST, isInboxSessionId, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { codexWakeText } from "./inbox-codex-wake";
@@ -53,13 +53,20 @@ export function createInboxVibeWake(options: {
   launched: () => ReadonlySet<string>;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  /**
+   * Another agent the Inbox starts over ACP (Antigravity, inbox-launch-antigravity.ts): its host id, its name in the
+   * log lines and its own claim folder under `inbox/`. Absent: Vibe's.
+   */
+  agent?: { host: string; name: string; claimDir: string };
   now?: () => number;
   log?: (line: string) => void;
 }): InboxVibeWake {
   const { store } = options;
+  const INBOX_VIBE_HOST = options.agent?.host ?? VIBE_HOST;
+  const NAME = options.agent?.name ?? "Vibe";
   const now = options.now ?? Date.now;
   const log = options.log ?? ((line: string) => void process.stderr.write(`Inbox: ${line}\n`));
-  const dir = join(store.dir, CLAIM_DIR);
+  const dir = join(store.dir, options.agent?.claimDir ?? CLAIM_DIR);
   let stopped = false;
 
   const claimDir = (itemId: string, session: string) => join(dir, `${itemId}.${session}`);
@@ -140,13 +147,13 @@ export function createInboxVibeWake(options: {
     if ("uncertain" in result) {
       retryAt.delete(key);
       uncertain.add(key);
-      log(`the Vibe launch may have delivered ${item.id} to ${session} (${result.uncertain}); it is not sent again: the agent sees it when it reads the thread.`);
+      log(`the ${NAME} launch may have delivered ${item.id} to ${session} (${result.uncertain}); it is not sent again: the agent sees it when it reads the thread.`);
       return false;
     }
     dropClaim(id, session);
     const wait = Math.min((retry?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
     retryAt.set(key, { at: now() + wait, wait });
-    log(`the Vibe launch could not deliver ${item.id} to ${session}: ${result.failed}. Trying again later.`);
+    log(`the ${NAME} launch could not deliver ${item.id} to ${session}: ${result.failed}. Trying again later.`);
     return false;
   };
 
@@ -209,7 +216,7 @@ export function createInboxVibeWake(options: {
           await sweepOnce();
         } while (again && !stopped);
       } catch (error) {
-        log(`the Vibe wake failed a sweep: ${error instanceof Error ? error.message : String(error)}`);
+        log(`the ${NAME} wake failed a sweep: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
         sweeping = null;
       }

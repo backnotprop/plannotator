@@ -113,6 +113,7 @@
   "inbox-inline-media.spec.ts": 52,
   "inbox-ios-keyboard-shell.spec.ts": 22,
   "inbox-keyboard-journeys.spec.ts": 134,
+  "inbox-launch-antigravity.spec.ts": 40,
   "inbox-launch-claude.spec.ts": 106,
   "inbox-launch-permission.spec.ts": 152,
   "inbox-launch-pi.spec.ts": 179,
