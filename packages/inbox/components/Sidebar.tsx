@@ -12,7 +12,7 @@ import { formatCount } from '../format';
 import { CoordinatorNav, useCoordinatorChatOpen } from '../coordinator/CoordinatorNav';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
-import { starPopping } from '../starPop';
+import { useStarPop } from '../starPop';
 import type { MachinesModel } from '../machines';
 import { AgentsSection, GogglesMark } from '../agents/AgentsSection';
 import { TagsSection, type TagsSectionProps } from './TagsSection';
@@ -294,6 +294,8 @@ export function Sidebar(props: SidebarProps) {
     [props.projects, props.projectNames, held, projectSort, activity],
   );
   const pins = props.pins ?? [];
+  // The Starred section's star pops once a star from this window is saved (starPop.ts).
+  const starPop = useStarPop();
   // Pinned and Projects close like folders; closed, a section still shows where the person is (the open pinned thread, the project the list shows).
   const sections = useSidebarSections(props.rememberSections !== false);
   // "Keep starred above the list" (starredPills.ts): on, the starred threads are the list's pills and no section here.
@@ -736,7 +738,7 @@ export function Sidebar(props: SidebarProps) {
               label="Starred"
               icon="star"
               iconClass="ib-star-on"
-              pop={starPopping()}
+              pop={starPop}
               open={!pinnedClosed}
               count={pinsWaiting}
               total={phone ? pins.length : undefined}
