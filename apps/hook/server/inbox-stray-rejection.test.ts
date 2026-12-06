@@ -1,8 +1,18 @@
-import { describe, expect, test } from "bun:test";
-import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeRejection, strayRejectionListener } from "./inbox-stray-rejection";
+
+const tempDirs: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "inbox-stray-rejection-"));
+  tempDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function listener(o: { sameMessageMs?: number; perHour?: number } = {}) {
   const lines: string[] = [];
@@ -81,6 +91,20 @@ describe("strayRejectionListener", () => {
     expect(one.message.length).toBeLessThanOrEqual(501);
     expect(one.message.startsWith("Error: first second")).toBe(true);
   });
+
+  test("a reason of megabytes is cut to one bounded line", () => {
+    const { lines, listen } = listener();
+    // A long whitespace run with no newline is the slow input for the newline-folding regex (its time grows with
+    // the square of the run): run over the whole reason, these two calls take tens of seconds and time out.
+    const huge = `start${" ".repeat(200_000)}x${"y".repeat(4_000_000)}`;
+    listen(huge);
+    // The same message again within the minute: left out, and cut first all the same.
+    listen(huge);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain("\n");
+    expect(lines[0]!.length).toBeLessThan(700);
+    expect(lines[0]).toEndWith(": start");
+  });
 });
 
 describe("the Inbox process with the listener", () => {
@@ -98,8 +122,7 @@ describe("the Inbox process with the listener", () => {
   });
 
   test("with it, the process keeps running, exits 0, and the log has the line", () => {
-    const dir = mkdtempSync(join(tmpdir(), "inbox-stray-rejection-"));
-    const logFile = join(dir, "inbox", "inbox.log");
+    const logFile = join(tempDir(), "inbox", "inbox.log");
     const out = run(["with", logFile]);
     expect(out.code).toBe(0);
     expect(out.stdout.trim()).toBe("alive listeners=1");
@@ -110,8 +133,7 @@ describe("the Inbox process with the listener", () => {
   });
 
   test("a detached Inbox, whose stderr is inbox.log already, writes the line there once", () => {
-    const dir = mkdtempSync(join(tmpdir(), "inbox-stray-rejection-"));
-    const logFile = join(dir, "inbox.log");
+    const logFile = join(tempDir(), "inbox.log");
     const fd = openSync(logFile, "a", 0o600);
     try {
       const result = Bun.spawnSync([process.execPath, child, "with", logFile], { stdout: "pipe", stderr: fd, env: { ...process.env, NO_COLOR: "1" } });

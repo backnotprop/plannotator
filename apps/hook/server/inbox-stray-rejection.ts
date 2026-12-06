@@ -61,7 +61,8 @@ export function describeRejection(reason: unknown): { message: string; stack: st
       message = "(a value that could not be read)";
     }
   }
-  message = clip(message.replace(/\s*\n\s*/g, " ").trim() || "(empty)", MESSAGE_MAX);
+  // Cut first: a reason can be megabytes, and this runs for the rejections it leaves out too.
+  message = clip(message.slice(0, MESSAGE_MAX * 2).replace(/\s*\n\s*/g, " ").trim() || "(empty)", MESSAGE_MAX);
   if (stack) {
     // Its frames only: the stack's first lines repeat the message.
     const frames = stack.split("\n").filter((line) => line.trim().startsWith("at "));
