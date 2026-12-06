@@ -8,7 +8,7 @@ import '@plannotator/ui/utils/math-eager';
 import '@plannotator/ui/utils/identity-tater';
 import { countToolbarAction, flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
 import { primeImageSizes, type ImageSizes } from './components/image-diff/imageSizes';
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { type Origin, getAgentName } from '@plannotator/shared/agents';
 import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { TooltipProvider } from '@plannotator/ui/components/Tooltip';
@@ -141,6 +141,8 @@ import { isVSCodePanel } from '@plannotator/ui/utils/vscodePanel';
 import { createTokenTargetTracker, type TokenTargetHandler } from './utils/tokenTarget';
 import {
   EMPTY_NAV_HISTORY,
+  GUIDE_NAV_LOCATION,
+  focusAsHome,
   navigateBack,
   navigateForward,
   pushNavJump,
@@ -748,6 +750,48 @@ const ReviewApp: React.FC = () => {
   const hasSavedGuides = useHasSavedGuides(aiEnabled === false && !!origin);
   const guideReachable = aiUIEnabled || hasSavedGuides;
   const guideVisible = guideReachable && guideOpen;
+  // A jump from the guide to a file outside the review (Go to Definition) leaves the guide for the file, and Back
+  // (the jump history's) returns to it. Meanwhile the guide stays drawn, hidden at the size it had, so it comes back
+  // exactly as it was: the same place on the page, folds, chapters ticked, words being typed. `guideAway` is that size
+  // and place; it only counts while the guide is closed (opening the guide by any way ends it).
+  const guidePageRef = useRef<HTMLDivElement>(null);
+  const [guideAway, setGuideAway] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  const guideParked = !!guideAway && !guideOpen && guideReachable;
+  /** What had the focus in the guide when it was left, to have it again on the way back. */
+  const guideFocusRef = useRef<HTMLElement | null>(null);
+  const leaveGuide = useCallback(() => {
+    const page = guidePageRef.current;
+    if (page) {
+      const focused = document.activeElement;
+      guideFocusRef.current = focused instanceof HTMLElement && page.contains(focused) ? focused : null;
+      // Fractional sizes (offset* rounds them): a box a fraction narrower would wrap its lines anew and move the page.
+      const box = page.getBoundingClientRect();
+      // Placed from the containing block's padding box (inside its border), as `absolute` places it.
+      const holder = page.offsetParent ?? page.parentElement;
+      const parent = holder?.getBoundingClientRect();
+      const top = box.top - (parent?.top ?? 0) - (holder?.clientTop ?? 0);
+      const left = box.left - (parent?.left ?? 0) - (holder?.clientLeft ?? 0);
+      setGuideAway({ top, left, width: box.width, height: box.height });
+    }
+    setGuideOpen(false);
+  }, []);
+  // Opening the guide, by Back or any other way, ends the time away; the focus goes back to where it was in it.
+  const wasParkedRef = useRef(false);
+  useLayoutEffect(() => {
+    const wasParked = wasParkedRef.current;
+    wasParkedRef.current = guideParked;
+    if (guideOpen && guideAway) setGuideAway(null);
+    if (!wasParked || !guideOpen) return;
+    const page = guidePageRef.current;
+    const before = guideFocusRef.current;
+    guideFocusRef.current = null;
+    if (!page) return;
+    if (before && before.isConnected && page.contains(before)) {
+      before.focus({ preventScroll: true });
+      if (document.activeElement === before) return;
+    }
+    focusAsHome(page);
+  }, [guideOpen, guideAway, guideParked]);
   const [gitUser, setGitUser] = useState<string | undefined>();
   const [isWSL, setIsWSL] = useState(false);
   const [reviewMode, setReviewMode] = useState<string | null>(null);
@@ -2189,6 +2233,12 @@ const ReviewApp: React.FC = () => {
    */
   const goToNavLocation = useCallback((target: NavLocation & { symbol?: string }): NavLocation['restoreView'] => {
     if (!dockApi) return undefined;
+    // The guide, where it was left (kept drawn while away; see `guideAway`).
+    if (target.guide) {
+      // Only while a guide can be shown: with none (AI off, no saved guide) an empty takeover would hide the tree.
+      if (guideReachable) setGuideOpen(true);
+      return;
+    }
     if (target.restoreView) handleFileViewChange(target.restoreView.path, target.restoreView.view);
     if (target.path == null) {
       dockApi.getPanel(REVIEW_ALL_FILES_PANEL_ID)?.api.setActive();
@@ -2204,6 +2254,8 @@ const ReviewApp: React.FC = () => {
       handleScrollToAILines(path, target.line, target.line, 'new');
       return;
     }
+    // A file outside the review leaves the guide for it: the guide is kept, hidden as it is, for Back.
+    if (!file && guideVisible) leaveGuide();
     // Any other line of a changed file is in its Whole file view.
     let flipped: NavLocation['restoreView'];
     if (file && target.line && fileViewOf(path) !== 'whole') {
@@ -2216,24 +2268,32 @@ const ReviewApp: React.FC = () => {
       setRevealTarget({ path, line: target.line, symbol: target.symbol, token: revealCounterRef.current });
     }
     return flipped;
-  }, [dockApi, files, fileViewOf, guideOpen, handleFileViewChange, handleScrollToAILines, openRepoFile]);
+  }, [dockApi, files, fileViewOf, guideOpen, guideReachable, guideVisible, handleFileViewChange, handleScrollToAILines, leaveGuide, openRepoFile]);
+
+  /** Whether going to `target` now leaves the open guide (a file outside the review): then the guide is where it came from. */
+  const leavesGuide = useCallback(
+    (target: NavLocation) => guideVisible && !target.guide && target.path != null && !files.some((file) => file.path === target.path),
+    [files, guideVisible],
+  );
 
   const jumpTo = useCallback((target: NavLocation & { symbol?: string }, via: JumpVia, from?: NavLocation | null) => {
-    const origin = from === undefined ? currentNavLocation() : from;
+    const origin = leavesGuide(target) ? GUIDE_NAV_LOCATION : from === undefined ? currentNavLocation() : from;
     setJumpCrumb(origin && target.path ? { targetPath: target.path, from: origin, via } : null);
     const flipped = goToNavLocation(target);
     // Back undoes a view the jump changed (a changed file flipped to Whole file).
     setNavHistory((history) => pushNavJump(history, origin && flipped ? { ...origin, restoreView: flipped } : origin));
-  }, [currentNavLocation, goToNavLocation]);
+  }, [currentNavLocation, goToNavLocation, leavesGuide]);
 
   const navigateHistory = useCallback((direction: 'back' | 'forward') => {
-    const current = currentNavLocation();
+    // Forward from the guide (back to the file it was left for): the guide is where it starts.
+    const current = guideVisible ? GUIDE_NAV_LOCATION : currentNavLocation();
     const step = direction === 'back' ? navigateBack(navHistory, current) : navigateForward(navHistory, current);
-    if (!step) return;
+    // No guide to show any more (AI off, no saved guide): Back to it does nothing, and the history stays as it is.
+    if (!step || (step.target.guide && !guideReachable)) return;
     setNavHistory(step.history);
     setJumpCrumb(null);
     goToNavLocation(step.target);
-  }, [currentNavLocation, goToNavLocation, navHistory]);
+  }, [currentNavLocation, goToNavLocation, guideReachable, guideVisible, navHistory]);
 
   const needsCheckoutToast = useCallback(() => {
     toast('Code navigation requires a local checkout', {
@@ -2407,6 +2467,19 @@ const ReviewApp: React.FC = () => {
       : lastMainPanelIdRef.current ? dockApi.getPanel(lastMainPanelIdRef.current) : undefined;
     return (panel?.group?.element as HTMLElement | undefined) ?? null;
   }, [dockApi]);
+  // Left the guide for a file outside the review: the focus, in the guide now hidden, goes to the file's pane.
+  useEffect(() => {
+    if (!guideParked) return;
+    const frame = requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      const lost = !focused || focused === document.body || !focused.isConnected || !!guidePageRef.current?.contains(focused);
+      if (!lost) return;
+      const group = codeGroupElement();
+      const home = group?.querySelector<HTMLElement>('[data-pane-frame]') ?? group;
+      if (home) focusAsHome(home);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [guideParked, codeGroupElement]);
   const stepToChangeNow = useCallback(async (direction: ChangeStep) => {
     const container = codeGroupElement();
     if (!container) return;
@@ -3277,10 +3350,10 @@ const ReviewApp: React.FC = () => {
       return;
     }
     if (node.status === 'removed') return;
-    const origin = currentNavLocation();
+    const origin = leavesGuide({ path: node.file }) ? GUIDE_NAV_LOCATION : currentNavLocation();
     const flipped = goToNavLocation({ path: node.file, line: node.line });
     setNavHistory((history) => pushNavJump(history, origin && flipped ? { ...origin, restoreView: flipped } : origin));
-  }, [currentNavLocation, goToNavLocation, handleLineSelection, isCallFlowNodeInPatch, openDiffFile]);
+  }, [currentNavLocation, goToNavLocation, handleLineSelection, isCallFlowNodeInPatch, leavesGuide, openDiffFile]);
 
   // Sink for the experimental edit-to-suggestion flow: a completed edit
   // session delivers one hunk per contiguous changed region, each becoming a
@@ -5695,10 +5768,10 @@ const ReviewApp: React.FC = () => {
   // Explorer keys (the `review-explorer` scope): never over a dialog, the
   // guide, or while the review is settling; only Go to File works from a text
   // field (as in VS Code), every other key leaves typing alone.
-  const canHandleExplorerKey = useCallback((event: KeyboardEvent, options: { inText?: boolean } = {}): boolean => {
+  const canHandleExplorerKey = useCallback((event: KeyboardEvent, options: { inText?: boolean; overGuide?: boolean } = {}): boolean => {
     if (event.defaultPrevented || !dockApi || isLoading) return false;
     if (submitted || isSendingFeedback || isApproving || isExiting || isPlatformActioning) return false;
-    if (guideOpen || goToFileOpen || openSettingsMenu || showDestinationMenu || platformCommentDialog || showExportModal || showNoAnnotationsDialog || showExitWarning) return false;
+    if ((guideOpen && !options.overGuide) || goToFileOpen || openSettingsMenu || showDestinationMenu || platformCommentDialog || showExportModal || showNoAnnotationsDialog || showExitWarning) return false;
     if (hasActiveHistoryOverlay(document)) return false;
     const origin = event.composedPath?.()[0] ?? event.target;
     const typing = origin instanceof HTMLElement && (origin.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(origin.tagName));
@@ -5737,7 +5810,11 @@ const ReviewApp: React.FC = () => {
         handle: () => navigateHistory('back'),
       },
       navigateForward: {
-        when: (event) => canHandleExplorerKey(event),
+        // Over the guide too when Forward goes back to the file outside the review it was left for.
+        when: (event) => {
+          const next = navHistory.forward[navHistory.forward.length - 1];
+          return canHandleExplorerKey(event, { overGuide: !!next && leavesGuide(next) });
+        },
         handle: () => navigateHistory('forward'),
       },
       nextChange: {
@@ -6604,13 +6681,19 @@ const ReviewApp: React.FC = () => {
               replacement for either in the tree: the dock below stays
               mounted (just CSS-hidden) so its layout/scroll state survives
               toggling the guide open and closed. */}
-          {guideVisible && (
+          {(guideVisible || guideParked) && (
             <div
-              className="flex-1 min-w-0 overflow-y-auto"
-              inert={isCompactTransientSurfaceOpen || undefined}
-              aria-hidden={isCompactTransientSurfaceOpen || undefined}
+              ref={guidePageRef}
+              // Left for a file outside the review: hidden at the size and place it had, so nothing in it moves.
+              // outline-none: Back focuses the page itself (when nothing in it had the focus), which must not ring it.
+              className={guideParked ? 'absolute overflow-y-auto outline-none invisible pointer-events-none' : 'flex-1 min-w-0 overflow-y-auto outline-none'}
+              style={guideParked && guideAway ? { top: guideAway.top, left: guideAway.left, width: guideAway.width, height: guideAway.height } : undefined}
+              data-guide-away={guideParked ? '' : undefined}
+              inert={guideParked || isCompactTransientSurfaceOpen || undefined}
+              aria-hidden={guideParked || isCompactTransientSurfaceOpen || undefined}
             >
               <GuideScreen
+                away={guideParked}
                 activeGuideJobId={activeGuideJobId}
                 jobs={agentJobs.jobs}
                 capabilities={agentJobs.capabilities}

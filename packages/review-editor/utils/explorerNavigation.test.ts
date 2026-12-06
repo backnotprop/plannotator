@@ -8,6 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   EMPTY_NAV_HISTORY,
+  GUIDE_NAV_LOCATION,
   findSymbolLine,
   navigateBack,
   navigateForward,
@@ -34,6 +35,20 @@ describe('back and forward', () => {
     expect(twice.back).toHaveLength(1);
     expect(navigateBack(EMPTY_NAV_HISTORY, { path: 'x' })).toBeNull();
     expect(navigateForward(EMPTY_NAV_HISTORY, { path: 'x' })).toBeNull();
+  });
+
+  test('the guide is a place of its own: left for a file outside the review, Back goes to it, Forward to the file', () => {
+    // All changes, then the guide, then a definition outside the review: two distinct places to go back to.
+    let history = pushNavJump(EMPTY_NAV_HISTORY, { path: null });
+    history = pushNavJump(history, GUIDE_NAV_LOCATION);
+    expect(history.back).toHaveLength(2);
+    const back = navigateBack(history, { path: 'src/harbor/berths.ts', line: 78 })!;
+    expect(back.target.guide).toBe(true);
+    const forward = navigateForward(back.history, GUIDE_NAV_LOCATION)!;
+    expect(forward.target).toEqual({ path: 'src/harbor/berths.ts', line: 78 });
+    expect(forward.history.back[forward.history.back.length - 1]?.guide).toBe(true);
+    // Leaving the guide twice in a row from it is one Back entry, not two.
+    expect(pushNavJump(pushNavJump(EMPTY_NAV_HISTORY, GUIDE_NAV_LOCATION), GUIDE_NAV_LOCATION).back).toHaveLength(1);
   });
 
   test('recent paths: newest first, each once', () => {
