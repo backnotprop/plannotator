@@ -3746,6 +3746,7 @@
     "InboxLaunchAgent": {
       "type": "string",
       "enum": [
+        "antigravity",
         "claude-code",
         "codex",
         "mistral-vibe",

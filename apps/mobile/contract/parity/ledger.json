@@ -26049,6 +26049,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-enum-inboxlaunchagent-antigravity",
+      "title": "enum:InboxLaunchAgent.antigravity",
+      "surface": [
+        "enum:InboxLaunchAgent.antigravity"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-06",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

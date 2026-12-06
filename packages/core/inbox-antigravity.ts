@@ -34,6 +34,20 @@ export const INBOX_ANTIGRAVITY_CONVERSATION_META_KEY = "antigravity.google/conve
 export const INBOX_ANTIGRAVITY_ROOT_META_KEY = "antigravity.google/root_conversation_id";
 export const INBOX_ANTIGRAVITY_ARTIFACTS_META_KEY = "antigravity.google/artifacts_dir";
 
+/**
+ * New message's Antigravity (packages/server/inbox-launch-antigravity.ts): the Inbox runs `agy acp` and passes its
+ * own MCP server in `session/new` with this variable set to the Inbox's id for the session, so a call from a session
+ * the Inbox started is filed under that id whatever conversation id its `_meta` names (the shim drops those keys).
+ */
+export const INBOX_ANTIGRAVITY_SESSION_ENV = "PLANNOTATOR_ANTIGRAVITY_SESSION";
+
+/**
+ * The oldest agy New message starts, when `initialize` names its version (`agentInfo.version`). ASSUMPTION (not
+ * checked on a real install): 1.5.9 is the agy whose MCP `_meta` this file was written against; no page names the
+ * first release with `agy acp`. An agy that names no version is taken; one with no `acp` fails its start as too old.
+ */
+export const INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION = "1.5.9";
+
 /** The command the agent runs in its own shell to hand its conversation's agent API to the Inbox. */
 export const INBOX_ANTIGRAVITY_LINK_COMMAND = "plannotator inbox antigravity";
 

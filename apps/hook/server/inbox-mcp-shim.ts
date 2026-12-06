@@ -54,6 +54,7 @@ import {
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
   INBOX_ANTIGRAVITY_PRINT_META_KEY,
+  INBOX_ANTIGRAVITY_SESSION_ENV,
   antigravityConversationOfCall,
   isAntigravityConversationId,
   INBOX_CODEX_HOST,
@@ -171,6 +172,8 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   if (isInboxSessionId(muse)) return { host: INBOX_MUSE_HOST, session: muse, name: INBOX_MUSE_NAME };
   const vibe = env[INBOX_VIBE_SESSION_ENV];
   if (isInboxSessionId(vibe)) return { host: INBOX_VIBE_HOST, session: vibe, name: INBOX_VIBE_NAME };
+  const agy = env[INBOX_ANTIGRAVITY_SESSION_ENV];
+  if (isInboxSessionId(agy)) return { host: INBOX_ANTIGRAVITY_HOST, session: agy, name: INBOX_ANTIGRAVITY_NAME };
   // DeepSeek Harness sets DSH_SESSION_ID with DSH_SHELL=1 in every model shell. Only there: the person's own
   // terminal in DSH Web gets DSH_SESSION_ID without DSH_SHELL, and whatever runs in it is not that session.
   // Last, and only when no other agent's marker is there: every process started from a DSH shell inherits
@@ -440,6 +443,8 @@ export interface InboxMcpShimOptions {
   ensureRunning: () => Promise<InboxRegistryEntry>;
   /** The agent host session the shim runs inside (`inboxHostSessionFromEnv`); absent: one `ses_` id per process. */
   hostSession?: InboxHostSession | null;
+  /** The shim serves an Antigravity session New message started (INBOX_ANTIGRAVITY_SESSION_ENV): `dropStartedAntigravityMeta`. */
+  antigravityStarted?: boolean;
   /** The Claude Code session that started the shim as its MCP server (`inboxClaudeMcpSessionFromEnv`); used while the client is Claude Code. */
   claude?: InboxHostSession | null;
   /** Where a Qwen Code session is read at each call (`inboxQwenShimContext`); absent: Qwen only through `hostSession`. */
@@ -566,6 +571,20 @@ export function markAgyPrintRun(message: JsonRpc, printRun: (() => boolean) | un
   return { ...message, params: { ...message.params, _meta: { ...(meta as Record<string, unknown>), [INBOX_ANTIGRAVITY_PRINT_META_KEY]: true } } };
 }
 
+/**
+ * A `tools/call` from an Antigravity session New message started (`startedHere`): Antigravity's own `_meta`
+ * conversation keys go, so the call is filed under the Inbox's id for the session (INBOX_ANTIGRAVITY_SESSION_ENV)
+ * whether or not agy's conversation id is its ACP session id, and the agentapi wake never takes it for a conversation
+ * of its own. Any other call is as it came.
+ */
+export function dropStartedAntigravityMeta(message: JsonRpc, startedHere: boolean): JsonRpc {
+  if (!startedHere || message.method !== "tools/call" || !message.params) return message;
+  const meta = message.params._meta;
+  if (!meta || typeof meta !== "object") return message;
+  const kept = Object.fromEntries(Object.entries(meta as Record<string, unknown>).filter(([key]) => !key.startsWith("antigravity.google/")));
+  return { ...message, params: { ...message.params, _meta: kept } };
+}
+
 /** What a request other than initialize, tools/list and ping gets from a shim with no tools. */
 export const INBOX_ASK_AI_CHILD_REFUSAL = "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.";
 export const INBOX_T3_ENTRY_REFUSAL = "This plannotator-inbox entry (plannotator inbox mcp --t3) lists its tools only inside a T3 Code thread.";
@@ -675,7 +694,7 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       if (isRequest) write(JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, result: { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true } }));
       return;
     }
-    const outgoing = markAgyPrintRun(fillInboxToolArguments(message, options.cwd, own, callHost, clientName, options.sessionProject), agyPrint);
+    const outgoing = markAgyPrintRun(fillInboxToolArguments(dropStartedAntigravityMeta(message, options.antigravityStarted === true), options.cwd, own, callHost, clientName, options.sessionProject), agyPrint);
     let target: InboxRegistryEntry;
     try {
       target = await entry();

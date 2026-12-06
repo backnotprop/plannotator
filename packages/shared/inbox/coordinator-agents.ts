@@ -7,7 +7,7 @@
  */
 import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
 
-export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe"] as const satisfies readonly InboxLaunchAgent[];
+export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe", "antigravity"] as const satisfies readonly InboxLaunchAgent[];
 const everyLaunchKind: [Exclude<InboxLaunchAgent, (typeof COORDINATOR_START_AGENTS)[number]>] extends [never] ? true : never = true;
 void everyLaunchKind;
 export const isCoordinatorStartAgent = (agent: string): agent is (typeof COORDINATOR_START_AGENTS)[number] => (COORDINATOR_START_AGENTS as readonly string[]).includes(agent);

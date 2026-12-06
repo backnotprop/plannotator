@@ -22,7 +22,7 @@
 
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_VIBE_HOST, isInboxSessionId, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_VIBE_HOST as VIBE_HOST, isInboxSessionId, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { codexWakeText } from "./inbox-codex-wake";
@@ -53,13 +53,19 @@ export function createInboxVibeWake(options: {
   launched: () => ReadonlySet<string>;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  /**
+   * Another agent the Inbox starts over ACP (Antigravity, inbox-launch-antigravity.ts): its host id and its own claim
+   * folder under `inbox/`. Absent: Vibe's.
+   */
+  agent?: { host: string; claimDir: string };
   now?: () => number;
   log?: (line: string) => void;
 }): InboxVibeWake {
   const { store } = options;
+  const INBOX_VIBE_HOST = options.agent?.host ?? VIBE_HOST;
   const now = options.now ?? Date.now;
   const log = options.log ?? ((line: string) => void process.stderr.write(`Inbox: ${line}\n`));
-  const dir = join(store.dir, CLAIM_DIR);
+  const dir = join(store.dir, options.agent?.claimDir ?? CLAIM_DIR);
   let stopped = false;
 
   const claimDir = (itemId: string, session: string) => join(dir, `${itemId}.${session}`);

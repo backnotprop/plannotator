@@ -5494,6 +5494,7 @@ public enum InboxInlineImageCaptured: Codable, Hashable, Sendable, RawRepresenta
 
 /// From `packages/core/inbox-types.ts`.
 public enum InboxLaunchAgent: Codable, Hashable, Sendable, RawRepresentable {
+  case antigravity
   case claudeCode
   case codex
   case mistralVibe
@@ -5503,10 +5504,11 @@ public enum InboxLaunchAgent: Codable, Hashable, Sendable, RawRepresentable {
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxLaunchAgent] = [.claudeCode, .codex, .mistralVibe, .ohMyPi, .opencode, .pi]
+  public static let known: [InboxLaunchAgent] = [.antigravity, .claudeCode, .codex, .mistralVibe, .ohMyPi, .opencode, .pi]
 
   public init(rawValue: String) {
     switch rawValue {
+    case "antigravity": self = .antigravity
     case "claude-code": self = .claudeCode
     case "codex": self = .codex
     case "mistral-vibe": self = .mistralVibe
@@ -5519,6 +5521,7 @@ public enum InboxLaunchAgent: Codable, Hashable, Sendable, RawRepresentable {
 
   public var rawValue: String {
     switch self {
+    case .antigravity: return "antigravity"
     case .claudeCode: return "claude-code"
     case .codex: return "codex"
     case .mistralVibe: return "mistral-vibe"
