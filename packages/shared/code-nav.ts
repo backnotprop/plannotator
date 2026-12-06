@@ -5,7 +5,7 @@
  * CodeNavRuntime implementation to run subprocess commands.
  */
 
-import { parseDiffGitHeader } from "./diff-paths";
+import { parseDiffGitHeader, parseDiffMetadataPathLines, patchHeaderLines, splitPatchFiles } from "./diff-paths";
 
 function validateFilePath(filePath: string): void {
   if (filePath.includes("..") || filePath.startsWith("/")) {
@@ -620,12 +620,16 @@ export function rankLocations(
 export function extractChangedFiles(patch: string | null): string[] {
   if (!patch) return [];
   const set = new Set<string>();
-  // A header is a `\n` line that starts with `diff --git `, never text after a
-  // lone `\r`, U+2028 or U+2029 inside a changed line (`m` alone would match
-  // there). `m` stays so a CRLF header's path ends before its `\r`, as before.
-  for (const line of patch.split("\n")) {
-    if (!line.startsWith("diff --git ")) continue;
-    // Quoted paths need decoding to match the names returned by ripgrep.
+  for (const file of splitPatchFiles(patch).files) {
+    const lines = patchHeaderLines(file);
+    // Git quotes each side independently, but rename and copy metadata puts each path on its own line.
+    const metadata = parseDiffMetadataPathLines(lines);
+    if (metadata.oldPath && metadata.newPath) {
+      set.add(metadata.oldPath);
+      set.add(metadata.newPath);
+      continue;
+    }
+    const line = lines[0] ?? "";
     if (line.startsWith('diff --git "')) {
       const { oldPath, newPath } = parseDiffGitHeader(line);
       if (oldPath) set.add(oldPath);
