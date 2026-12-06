@@ -48,6 +48,7 @@
 import { childEnv } from "@plannotator/shared/child-env";
 import { INBOX_CAPABILITY_SWITCH_KEYS } from "@plannotator/core/inbox-types";
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
+import { encodeInboxResponse } from "./inbox-encoding";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { hostname } from "node:os";
@@ -1633,7 +1634,9 @@ export function createInboxDevices(context: InboxDevicesContext) {
         return routeNotFound();
       }
       if (url.pathname !== "/api/inbox/device" && !url.pathname.startsWith(DOOR_PREFIX)) return routeNotFound();
-      return door(req, url, via).then((answer) => answer ?? routeNotFound());
+      // JSON answers (a linked machine's list pull and thread reads, a phone's) compressed when the caller takes br or
+      // gzip, as the window's own listeners do (inbox-encoding.ts); the event stream, files and ranges go as they are.
+      return door(req, url, via).then((answer) => encodeInboxResponse(req, answer ?? routeNotFound()));
     };
 
   // ── The Wi-Fi (contract section 3): the same door-only handler, over TLS on every interface. ──

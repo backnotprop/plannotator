@@ -199,6 +199,11 @@ type Json = Record<string, any>;
 
 /** No refusal is longer: a far side that answers 401 with more is not read past this. */
 const REFUSAL_MAX_BYTES = 64 * 1024;
+/**
+ * The most a far read's answer may be, decoded (its list, or a window of whole messages, is far under it). A door may
+ * send it compressed, so the bytes on the wire say nothing of its size: it is read no further than this.
+ */
+export const FAR_READ_MAX_BYTES = 16 * 1024 * 1024;
 
 /** A far answer's body as text, reading no further than `maxBytes`: past that it cancels the stream and answers null. */
 export async function readCapped(response: Response, maxBytes: number): Promise<string | null> {
@@ -596,7 +601,9 @@ export class PeerLink {
           // `grid=1` only while Grid is on here: that machine adds Grid's fields to its rows only then.
           const response = await this.options.transport.request("threads", this.options.gridOn?.() === true ? "?grid=1" : "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) continue;
-          accepted = this.acceptList((await response.json()) as Json, asked);
+          const text = await readCapped(response, FAR_READ_MAX_BYTES);
+          if (text === null) continue;
+          accepted = this.acceptList(JSON.parse(text) as Json, asked);
         } catch {
           // The stream's own failure handling marks the line.
         }

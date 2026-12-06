@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxOutbox } from "./inbox-outbox";
 import { INBOX_AGENTS_LISTED_MAX } from "@plannotator/core/inbox-types";
-import { PeerLink, readCapped, type PeerRecord } from "./inbox-peer-link";
+import { FAR_READ_MAX_BYTES, PeerLink, readCapped, type PeerRecord } from "./inbox-peer-link";
 import { openTransport } from "./inbox-transport";
 import { checkTailnetAddress } from "./inbox-transport-tailnet";
 import { readFarWall } from "./inbox-artifacts-merged";
@@ -385,6 +385,27 @@ describe("the list (rule 5)", () => {
     expect(peer.acceptList({ cursor: 10, sections: [{ threads: [{ thread_id: "new" }] }] })).toBe(true);
     expect(peer.acceptList({ cursor: 7, sections: [{ threads: [{ thread_id: "old" }] }] })).toBe(false);
     expect(peer.list!.rows.map((r) => [r.thread_id, r.machine])).toEqual([["new", B]]);
+  });
+
+  test("a list the door sends compressed is read decoded; one that decodes past the far-read cap is never taken, and the list held stays", async () => {
+    // Regression caught: a list pull read whole whatever it decoded to, so a few KB on the wire could become any size here.
+    let list: Record<string, unknown> = { cursor: 1, sections: [{ threads: [{ thread_id: "msg_a" }] }] };
+    const zipped = () => {
+      const body = Bun.gzipSync(Buffer.from(JSON.stringify(list)));
+      return new Response(body, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", "Content-Length": String(body.length) } });
+    };
+    const d = door({ threads: zipped });
+    const { peer } = link(d.url);
+    expect(await peer.refreshList()).toBe(true);
+    expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_a"]);
+    list = { cursor: 2, sections: [{ threads: [{ thread_id: "msg_b", latest_preview: "x".repeat(FAR_READ_MAX_BYTES) }] }] };
+    // Small on the wire, past the cap decoded.
+    expect(Number(zipped().headers.get("content-length"))).toBeLessThan(FAR_READ_MAX_BYTES / 64);
+    expect(await peer.refreshList()).toBe(false);
+    expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_a"]);
+    list = { cursor: 3, sections: [{ threads: [{ thread_id: "msg_c" }] }] };
+    expect(await peer.refreshList()).toBe(true);
+    expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_c"]);
   });
 
   test("a linked machine's row keeps its grey line (latest_preview) through the forward", () => {
