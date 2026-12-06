@@ -89,10 +89,11 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const bin = join(root, 'bin');
   const dataDir = join(root, 'data');
   for (const dir of [home, bin, dataDir]) mkdirSync(dir, { recursive: true });
-  // Plannotator's Claude Code plugin is on in this HOME, so the fake Claude Code is offered: its start row shows New
-  // message's agents have loaded before the spec says Antigravity's row is absent (without the plugin nothing is offered).
-  mkdirSync(join(home, '.claude'), { recursive: true });
-  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  // Plannotator's Claude Code plugin is on in the sandbox's own agent home (a sandboxed Inbox's launch HOME is
+  // <data>/agents-home, never HOME), so the fake Claude Code is offered: its start row shows New message's agents have
+  // loaded before the spec says Antigravity's row is absent (without the plugin nothing is offered).
+  mkdirSync(join(dataDir, 'agents-home', '.claude'), { recursive: true });
+  writeFileSync(join(dataDir, 'agents-home', '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   // The fake Claude Code and login shell (no real agent on this PATH).
   fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   markTourDecided(dataDir);
@@ -111,6 +112,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     PLANNOTATOR_UPDATE_CHECK: '0',
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_TEST_SANDBOX: root,
+    // A sandboxed Inbox finds agents only on this PATH (packages/server/inbox.ts, launchOwnEnv), never on PATH above:
+    // the fake claude, and the fake agy once installed.
+    PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:${join(root, 'agy', 'bin')}:/usr/bin:/bin`,
     // The testing switch: without it New message never offers Antigravity (packages/server/inbox-launch-antigravity.ts).
     PLANNOTATOR_ANTIGRAVITY_LAUNCH: '1',
   };
