@@ -21,6 +21,7 @@ import { useCoordinatorUp } from './coordinatorUp';
 import { useCoordinatorTags } from './coordinatorTags';
 import type { TagOption } from '../tags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
+import { StatusOnTop } from './statusOnTop';
 
 interface ScreenProps {
   thread: InboxThread;
@@ -35,17 +36,20 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   // Its agent's sessions with the coordinator's name, set by its notice (no hook reads anything for a plain pane).
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
+  // Its agent's sessions, named or not: their status mark is on its top face (statusOnTop.ts).
+  const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
   // Its presence gone up: the header carries its face and name, so a phone's header gives way again. A plain pane: no subscription.
   const up = useCoordinatorUp(thread.thread_id, coordinator !== null);
   // `@` names the agent to use; the message goes to the coordinator only (coordinatorTags.ts). A plain pane: no read.
   const tagSeam = useCoordinatorTags(coordinator !== null);
-  if (!coordinator) return <>{pane}{null}</>;
+  // The same shape for every pane (the pane keeps its place); only a coordinator's chat names its agent's sessions.
+  if (!coordinator) return <StatusOnTop.Provider value={null}>{pane}{null}</StatusOnTop.Provider>;
   const props = { coordinator, thread, phone, open };
   const notice = (
     <>
       {pane.props.notice}
       <CoordinatorBoundary retry={CoordinatorNoticePart.retry}>
-        <CoordinatorNoticePart.Part {...props} onSpeakers={setSpeakers} onToast={pane.props.onToast} />
+        <CoordinatorNoticePart.Part {...props} onSpeakers={setSpeakers} onStatusOnTop={setOnTop} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
     </>
   );
@@ -58,12 +62,12 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
     </>
   );
   return (
-    <>
+    <StatusOnTop.Provider value={onTop}>
       {cloneElement(pane, { notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers, tagSeam })}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part {...props} />
       </CoordinatorBoundary>
-    </>
+    </StatusOnTop.Provider>
   );
 }
 
