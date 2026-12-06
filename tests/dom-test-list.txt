@@ -108,6 +108,8 @@ packages/inbox/refusedImages.test.tsx
 packages/inbox/codeAttachment.test.tsx
 packages/inbox/copyFile.test.tsx
 packages/inbox/attachmentRefCards.test.tsx
+packages/inbox/coordinator/coordinatorFoldActions.test.tsx
+packages/inbox/coordinator/coordinatorFoldPhone.test.tsx
 packages/inbox/coordinator/coordinatorFoldRow.test.tsx
 packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorNewEntry.test.tsx

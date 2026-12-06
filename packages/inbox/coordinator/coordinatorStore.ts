@@ -99,6 +99,18 @@ export function useCoordinators(): CoordinatorsState {
   return useSyncExternalStore(subscribe, () => state, () => OFF);
 }
 
+/**
+ * Only whether the record is on (read and the switch on), for a reader that takes the record when it chooses
+ * (`coordinatorsNow`): the Inbox list's folds, which change only with the list's own rows, never under the pointer
+ * on a coordinator's event. It starts the read as `useCoordinators` does.
+ */
+export function useCoordinatorsOn(): boolean {
+  return useSyncExternalStore(subscribe, () => state.on, () => false);
+}
+
+/** The record as it is now (no subscription: `useCoordinatorsOn`). */
+export const coordinatorsNow = (): CoordinatorsState => state;
+
 /** The coordinator, not ended, whose chat is this thread. */
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
   (threadId && list.live.find((c) => c.thread_id === threadId)) || null;

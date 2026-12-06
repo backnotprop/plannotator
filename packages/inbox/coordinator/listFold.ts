@@ -35,6 +35,13 @@ export type FoldItem = { row: InboxListRow; group?: undefined } | { group: FoldG
 export interface ListFold {
   /** The groups, each with the threads it draws (a thread under an unfolded coordinator row in the group that holds that row). */
   sections: readonly InboxListSection[];
+  /**
+   * The groups, each with only its own threads it draws: what a band's own actions take (Mark all as read, Archive all,
+   * Re-ask all, its box), never a thread of another group drawn under an unfolded coordinator row in it.
+   */
+  bands: readonly InboxListSection[];
+  /** The group each folded thread is the list's own in (its actions read it, as where the list would draw it). */
+  own: ReadonlyMap<string, InboxListGroupId>;
   /** What each group that changed draws, in order. A group not here draws its threads as before. */
   items: ReadonlyMap<InboxListGroupId, readonly FoldItem[]>;
   /** Each changed group's count (above). */
@@ -59,6 +66,7 @@ export function listFold(sections: readonly InboxListSection[], coordinators: re
   const held = heldThreads(coordinators);
   if (held.size === 0) return null;
   const groups = new Map<string, FoldGroup & { host: InboxListGroupId; anchor: string; ids: Set<string> }>();
+  const own = new Map<string, InboxListGroupId>();
   for (const section of sections) {
     if (KEPT.has(section.id)) continue;
     for (const row of section.threads) {
@@ -68,6 +76,7 @@ export function listFold(sections: readonly InboxListSection[], coordinators: re
       if (!group) groups.set(coordinator.id, (group = { coordinator, rows: [], needs: 0, open: isOpen(coordinator), host: section.id, anchor: row.thread_id, ids: new Set() }));
       if (group.ids.has(row.thread_id)) continue;
       group.ids.add(row.thread_id);
+      own.set(row.thread_id, section.id);
       group.rows.push(row);
       if (waitsOnAnswer(row)) group.needs += 1;
     }
@@ -75,8 +84,9 @@ export function listFold(sections: readonly InboxListSection[], coordinators: re
   if (groups.size === 0) return null;
   const items = new Map<InboxListGroupId, FoldItem[]>();
   const counts = new Map<InboxListGroupId, number>();
+  const bands: InboxListSection[] = [];
   const out = sections.map((section) => {
-    if (KEPT.has(section.id) || !section.threads.some((row) => held.has(row.thread_id))) return section;
+    if (KEPT.has(section.id) || !section.threads.some((row) => held.has(row.thread_id))) return bands.push(section), section;
     const drawn: FoldItem[] = [];
     const threads: InboxListRow[] = [];
     let count = 0;
@@ -95,7 +105,8 @@ export function listFold(sections: readonly InboxListSection[], coordinators: re
     }
     items.set(section.id, drawn);
     counts.set(section.id, count);
+    bands.push({ ...section, threads: threads.filter((row) => !own.has(row.thread_id) || own.get(row.thread_id) === section.id) });
     return { ...section, threads };
   });
-  return { sections: out, items, counts };
+  return { sections: out, bands, own, items, counts };
 }

@@ -6,17 +6,14 @@
  * and a chevron. It is a button that folds and unfolds in place (`aria-expanded`); its threads are the list's own rows,
  * drawn after it. In the window's main bundle: the face is the still one message heads draw (CoordinatorStillFace.tsx).
  */
-import { useMemo } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { Icon } from '../icons';
 import { RowTime } from '../components/rowParts';
 import { rowTimeIso } from '../rowDelivery';
-import { useListModel } from '../data/queries/list';
-import { gridRows } from '../grid/gridInput';
 import { StillFace, useChatAgent } from './CoordinatorStillFace';
 import { coordinatorName } from './coordinatorName';
-import { useCoordinatorLines } from './useCoordinatorLines';
+import { useFoldFacts } from './foldFacts';
 import { waitsOnAnswer, type FoldGroup } from './listFold';
 
 export type FoldShape = 'wide' | 'narrow' | 'phone';
@@ -30,14 +27,7 @@ export function foldCounts(needs: number, stuck: number, threads: number): { kin
   return out;
 }
 
-function Inside({ group }: { group: FoldGroup }) {
-  const lines = useCoordinatorLines(group.coordinator);
-  // Stuck as the coordinator's own list reads it (coordinator-groups.ts), among the threads under this row; a thread
-  // that waits on the person's answer is counted as needing them, never twice.
-  const stuck = useMemo(() => {
-    const ids = new Set(group.rows.map((row) => row.thread_id));
-    return lines.lines.filter((line) => ids.has(line.id) && line.place.group === 'stuck' && !waitsOnAnswer(line.row)).length;
-  }, [lines, group.rows]);
+function Inside({ group, stuck }: { group: FoldGroup; stuck: number }) {
   const counts = foldCounts(group.needs, stuck, group.rows.length);
   return (
     <span className="ib-pv ib-cofold-in" data-co-fold-in="">
@@ -55,14 +45,27 @@ function Inside({ group }: { group: FoldGroup }) {
 
 const newestOf = (rows: readonly InboxListRow[]) => rows.reduce((a, b) => (Date.parse(rowTimeIso(b)) > Date.parse(rowTimeIso(a)) ? b : a));
 
-export function CoordinatorFoldRow({ group, shape, relative, pinColumn, onToggle }: { group: FoldGroup; shape: FoldShape; relative: boolean; pinColumn: boolean; onToggle: () => void }) {
+/** The row's id among its group's rows (phoneRowMount.tsx's runs): `data-run-id`, never a thread's. */
+export const foldRunId = (coordinator: Pick<InboxCoordinator, 'id'>) => `co:${coordinator.id}`;
+
+/** How the list draws its rows now: the shape, the time's look, the pin's column, Compact rows. */
+export interface FoldLook {
+  shape: FoldShape;
+  relative: boolean;
+  pinColumn: boolean;
+  compact: boolean;
+}
+
+export function CoordinatorFoldRow({ group, shape, relative, pinColumn, compact, selected, onToggle }: FoldLook & { group: FoldGroup; selected: string | null; onToggle: () => void }) {
   const { coordinator, rows, open } = group;
-  const list = useListModel(useQueryClient());
-  const sections = list?.sections;
-  const chat = useMemo(() => (sections ? gridRows(sections).find((row) => row.thread_id === coordinator.thread_id) : undefined), [sections, coordinator.thread_id]);
+  const { chat, stuck } = useFoldFacts(group);
   const agent = useChatAgent(coordinator.thread_id);
   const name = coordinatorName(coordinator, chat) || 'Coordinator';
   const unread = rows.some((row) => row.unread && row.section !== 'sent');
+  // Folded over the open thread (not one that waits on the person's answer: that one is drawn on its own too), it
+  // carries the open look, and J K step from it as from that thread (`data-co-open`, phoneRowMount.tsx `listRowOrder`).
+  const holds = !open && selected !== null && rows.some((row) => row.thread_id === selected && !waitsOnAnswer(row)) ? selected : null;
+  const look = `${unread ? ' ib-u' : ''}${holds && shape !== 'phone' ? ' ib-sel' : ''}`;
   const face = (
     <span className="ib-cofold-face" aria-hidden="true">
       <StillFace agent={agent} host={null} />
@@ -85,56 +88,69 @@ export function CoordinatorFoldRow({ group, shape, relative, pinColumn, onToggle
       {name}
     </span>
   );
+  const inside = <Inside group={group} stuck={stuck} />;
+  // Its id in its group's run, on the element straight in the group (a phone's list finds its last drawn row by it).
+  const run = { 'data-run-id': foldRunId(coordinator), 'data-co-open': holds ?? undefined };
   const props = {
     type: 'button' as const,
     'data-co-fold': coordinator.id,
     'aria-expanded': open,
+    // A phone's rows have no open look (the thread covers the list).
+    'aria-current': holds && shape !== 'phone' ? ('true' as const) : undefined,
     onClick: onToggle,
   };
-  if (shape === 'wide')
-    return (
-      <button {...props} className={`ib-row ib-cofold${unread ? ' ib-u' : ''}`}>
-        {lead}
-        <span className="ib-subj">
-          {title}
-          <Inside group={group} />
-        </span>
-        <span className="ib-cw" />
-        <span className="ib-bcol" />
-        {pinColumn && <span className="ib-cpin" />}
-        <span className="ib-cq ib-cofold-end">{chevron}</span>
-        {time}
-      </button>
-    );
   if (shape === 'phone')
     return (
-      <button {...props} className={`ib-mrow ib-cofold${unread ? ' ib-u' : ''}`}>
+      <button {...props} {...run} className={`ib-mrow ib-cofold${look}`}>
         <span className="ib-m1">
           {lead}
+          {compact && title}
+          {compact && chevron}
           {time}
         </span>
-        <span className="ib-m2 ib-cofold-l2">
-          {title}
-          {chevron}
-        </span>
-        <span className="ib-m3">
-          <Inside group={group} />
-        </span>
+        {!compact && (
+          <span className="ib-m2 ib-cofold-l2">
+            {title}
+            {chevron}
+          </span>
+        )}
+        <span className="ib-m3">{inside}</span>
       </button>
     );
+  // A computer's row sits in the wrapper every row has (`.ib-rw`: the card under it, drawn only when on screen).
   return (
-    <button {...props} className={`ib-nrow ib-cofold${unread ? ' ib-u' : ''}`}>
-      <div className="ib-l1">
-        {lead}
-        {time}
-      </div>
-      <div className="ib-l2 ib-cofold-l2">
-        {title}
-        {chevron}
-      </div>
-      <div className="ib-l3">
-        <Inside group={group} />
-      </div>
-    </button>
+    <div className="ib-rw" {...run}>
+      {shape === 'wide' ? (
+        <button {...props} className={`ib-row ib-cofold${look}`}>
+          {lead}
+          <span className="ib-subj">
+            {title}
+            {inside}
+          </span>
+          <span className="ib-cw" />
+          <span className="ib-bcol" />
+          {pinColumn && <span className="ib-cpin" />}
+          <span className="ib-cq ib-cofold-end">{chevron}</span>
+          {time}
+        </button>
+      ) : (
+        <button {...props} className={`ib-nrow ib-cofold${look}`}>
+          {/* Compact rows: the name joins line 1, before the time, as a thread's title does. */}
+          <div className="ib-l1">
+            {lead}
+            {compact && title}
+            {compact && chevron}
+            {time}
+          </div>
+          {!compact && (
+            <div className="ib-l2 ib-cofold-l2">
+              {title}
+              {chevron}
+            </div>
+          )}
+          <div className="ib-l3">{inside}</div>
+        </button>
+      )}
+    </div>
   );
 }

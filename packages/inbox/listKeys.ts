@@ -47,7 +47,8 @@ export function listKeyTarget(body: ParentNode, from: Element | null, key: 'down
   const to = keyStop(body, from, key);
   // A phone's list grows as it is scrolled (components/phoneRowMount.tsx). ↑ and K onto the last row drawn of a group
   // drawn only in part go to that group's last row, drawn first, as on a computer.
-  const id = (key === 'up' || key === 'k') && to?.matches(LIST_ROWS) ? to.getAttribute('data-thread-id') : null;
+  // ↑ onto a coordinator's folded row drawn last in its run (`data-run-id`) goes there too.
+  const id = (key === 'up' || key === 'k') && to ? (to.getAttribute('data-thread-id') ?? to.getAttribute('data-run-id')) : null;
   const end = id ? runEndPast(body, id) : null;
   if (!end) return to;
   drawListRows(body, [end]);
