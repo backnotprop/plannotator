@@ -1,5 +1,6 @@
 import React from 'react';
 import { pageOf, pageTopOf } from './GuideFileCard';
+import { endPagePlaceHold } from './pagePlace';
 
 /** A place in the guide: a file, and how far the top of the view is into it (negative: the view starts above it). */
 export interface GuidePlace {
@@ -39,6 +40,8 @@ function moveTo(root: HTMLElement, place: GuidePlace): void {
   const shell = shellOf(root, place.path);
   if (!shell) return;
   const page = pageOf(shell);
+  // Collapse all wins over Whole file keeping the reader's line (pagePlace.ts), which would put this move back.
+  endPagePlaceHold(page);
   const off = shell.getBoundingClientRect().top - (pageTopOf(page) - place.offset);
   if (Math.abs(off) >= 1) page.scrollTop += off;
 }

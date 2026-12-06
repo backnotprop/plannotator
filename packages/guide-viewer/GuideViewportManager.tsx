@@ -8,6 +8,7 @@ import React, {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { endPagePlaceHold } from './pagePlace';
 
 const INITIAL_MOUNTED_CODE_VIEWS = 2;
 /**
@@ -86,6 +87,9 @@ function findScrollRoot(host: HTMLElement): HTMLElement | null {
   }
   return null;
 }
+
+/** The document's own scroller, for a view with no scroll root of its own. */
+const pageElement = (): Element => document.scrollingElement ?? document.documentElement;
 
 function isOnScreen(rect: DOMRectReadOnly, view: DOMRectReadOnly): boolean {
   return rect.bottom >= view.top && rect.top <= view.bottom;
@@ -297,6 +301,9 @@ class GuideViewportManager {
     const root = this.scrollRoot ?? (this.host ? findScrollRoot(this.host) : null);
     const view = root?.getBoundingClientRect() ?? new DOMRectReadOnly(0, 0, window.innerWidth, window.innerHeight);
     const smooth = !options.instant && Math.abs(element.getBoundingClientRect().top - view.top) <= SMOOTH_JUMP_VIEWS * view.height;
+    // A jump wins over Whole file keeping the reader's line (pagePlace.ts): this runs in a frame callback, before that
+    // frame's scroll event, so a box resizing in the same frame would otherwise put the page back where it was.
+    endPagePlaceHold(root ?? pageElement());
     element.scrollIntoView({ behavior: smooth ? 'smooth' : 'instant', block: 'start' });
     // Arrived in this frame: what is on screen there draws in it too, not when the observer next reports.
     if (!smooth) {

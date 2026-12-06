@@ -5,6 +5,7 @@ import { FileKindIcon } from './FileKindIcon';
 import { useGuideHost, type GuideFileScrollTarget } from './host';
 import { renderInlineMarkdown } from './renderInlineMarkdown';
 import { useGuideFileWindow } from './GuideViewportManager';
+import { pagePlaceHeld } from './pagePlace';
 
 /** The tallest a fixed-estimate box grows (guides.show, VS Code): a longer diff scrolls inside it. */
 const MAX_DIFF_HEIGHT = 620;
@@ -274,6 +275,8 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
       boxHeightRef.current = height;
       if (height === before) return;
       const page = pageOf(box);
+      // Whole file changes every box at once and its holder alone puts the page back (pagePlace.ts).
+      if (pagePlaceHeld(page)) return;
       if (box.getBoundingClientRect().top + before > pageTopOf(page)) return;
       if (height < before && page.scrollHeight - page.clientHeight - page.scrollTop < 1) return;
       page.scrollTop += height - before;

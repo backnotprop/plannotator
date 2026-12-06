@@ -5497,18 +5497,20 @@ public enum InboxLaunchAgent: Codable, Hashable, Sendable, RawRepresentable {
   case claudeCode
   case codex
   case mistralVibe
+  case ohMyPi
   case opencode
   case pi
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxLaunchAgent] = [.claudeCode, .codex, .mistralVibe, .opencode, .pi]
+  public static let known: [InboxLaunchAgent] = [.claudeCode, .codex, .mistralVibe, .ohMyPi, .opencode, .pi]
 
   public init(rawValue: String) {
     switch rawValue {
     case "claude-code": self = .claudeCode
     case "codex": self = .codex
     case "mistral-vibe": self = .mistralVibe
+    case "oh-my-pi": self = .ohMyPi
     case "opencode": self = .opencode
     case "pi": self = .pi
     default: self = .unknown(rawValue)
@@ -5520,6 +5522,7 @@ public enum InboxLaunchAgent: Codable, Hashable, Sendable, RawRepresentable {
     case .claudeCode: return "claude-code"
     case .codex: return "codex"
     case .mistralVibe: return "mistral-vibe"
+    case .ohMyPi: return "oh-my-pi"
     case .opencode: return "opencode"
     case .pi: return "pi"
     case .unknown(let value): return value
