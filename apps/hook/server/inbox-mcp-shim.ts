@@ -586,6 +586,16 @@ export function dropStartedAntigravityMeta(message: JsonRpc, startedHere: boolea
   return { ...message, params: { ...message.params, _meta: kept } };
 }
 
+/**
+ * Whether the shim serves an Antigravity session New message started (`dropStartedAntigravityMeta`'s `startedHere`):
+ * INBOX_ANTIGRAVITY_SESSION_ENV is the session its calls are filed under, not merely set beside another host's
+ * marker that outranks it (a Claude Code or Codex the started agy ran).
+ */
+export function inboxAntigravityStarted(hostSession: InboxHostSession | null, env: Record<string, string | undefined>): boolean {
+  const marker = env[INBOX_ANTIGRAVITY_SESSION_ENV];
+  return hostSession?.host === INBOX_ANTIGRAVITY_HOST && isInboxSessionId(marker) && hostSession.session === marker;
+}
+
 /** What a request other than initialize, tools/list and ping gets from a shim with no tools. */
 export const INBOX_ASK_AI_CHILD_REFUSAL = "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.";
 export const INBOX_T3_ENTRY_REFUSAL = "This plannotator-inbox entry (plannotator inbox mcp --t3) lists its tools only inside a T3 Code thread.";

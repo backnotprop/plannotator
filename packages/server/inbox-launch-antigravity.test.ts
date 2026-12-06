@@ -6,7 +6,9 @@
  * is still woken, stopped and resumed after it goes off, and its line never reads missing; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
  * reply during a turn waits for it; Stop is `session/cancel` then stdin (no `session/close`); the next reply runs a new
- * `agy acp` that loads the session with the same identity; signed out and too old are one plain line; an approval is
+ * `agy acp` that loads the session with the same identity; an agy that ignores the passed server and runs the person's
+ * own `plannotator-inbox` entry (as the real one was seen to), or runs both, still has every Inbox MCP server file under
+ * the started session on this Inbox (the identity is in agy's own env, which they inherit); signed out and too old are one plain line; an approval is
  * the permission card, answered by ACP's option kinds, unknown options never picked; the session's own title names it.
  * No Inbox server is started.
  */
@@ -24,6 +26,7 @@ import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-a
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
+import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxAntigravityStarted, inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxScheduled } from "./inbox-scheduled";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -41,7 +44,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean } = {}) {
+function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean; login?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   // The testing switch (antigravityLaunchOn): on unless a test says otherwise, read when To asks.
@@ -81,7 +84,7 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchO
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1" }),
+    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
     ownEnv: () => ({ HOME: home, PATH: path }),
     installDirs: [],
     displayFolder: (p) => p,
@@ -300,6 +303,59 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const onSecond = t.fake.rpc("session/prompt").filter((call) => call.pid === again.pid).map((call) => JSON.stringify(call.params.prompt));
     expect(onSecond.findIndex((text) => text.includes("Also check the links."))).toBe(0);
     expect(t.fake.rpc("session/new")).toHaveLength(1);
+  }, 30_000);
+
+  /** The person's own `plannotator-inbox` entry in their Antigravity config. */
+  const ownEntry = { name: "plannotator-inbox", command: "/usr/local/bin/plannotator", args: ["inbox", "mcp"] };
+  /** What `plannotator inbox mcp` makes of the env it got (inbox-command.ts): the session its calls are filed under, and its Inbox. */
+  const servedBy = (env: Record<string, string>, conversation: string) => {
+    const host = inboxHostSessionFromEnv(env);
+    const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "Done." }, _meta: { "antigravity.google/conversation_id": conversation } } };
+    const filed = fillInboxToolArguments(dropStartedAntigravityMeta(call, inboxAntigravityStarted(host, env)), "/w/harbor", "ses_own", host).params!.arguments as Record<string, unknown>;
+    return { host: filed.agent_host, session: filed.agent_session, dataDir: env.PLANNOTATOR_DATA_DIR };
+  };
+
+  test("as the real agy: the passed MCP server is ignored and the person's own entry runs; it still files under the started session, on this Inbox, after a resume too", async () => {
+    const t = setup({ state: { ignorePassedMcp: true, ownMcpServers: [ownEntry] } });
+    const root = await t.send("First job.");
+    const ref = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    const session = t.store.message(root.id)!.to!.session;
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+
+    const first = t.fake.mcp();
+    expect(first.map((m) => [m.source, m.name])).toEqual([["own", "plannotator-inbox"]]);
+    expect(servedBy(first[0]!.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
+
+    expect((await t.stopRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+    const pid = t.fake.starts()[0]!.pid;
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    const again = await until("a second agy acp", () => t.fake.starts()[1]);
+    await until("it loaded the session", () => t.fake.rpc("session/load").find((call) => call.pid === again.pid));
+    const resumed = await until("its own entry ran", () => t.fake.mcp().find((m) => m.pid === again.pid));
+    expect(servedBy(resumed.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
+  }, 30_000);
+
+  test("an agy that runs both the passed server and the person's own entry: both file under the started session, on this Inbox", async () => {
+    const t = setup({ state: { ownMcpServers: [ownEntry] } });
+    const root = await t.send("First job.");
+    const ref = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    const session = t.store.message(root.id)!.to!.session;
+    const both = await until("both ran", () => (t.fake.mcp().length === 2 ? t.fake.mcp() : null));
+    expect(both.map((m) => m.source).sort()).toEqual(["own", "passed"]);
+    for (const m of both) expect(servedBy(m.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+  }, 30_000);
+
+  test("an Inbox started from a T3 Code, Qwen Code or Muse session's shell: their markers never reach agy, so its own entry still files under the started session", async () => {
+    const other = "6c2d8e4f-1a3b-4c5d-9e7f-0a1b2c3d4e5f";
+    const t = setup({ state: { ignorePassedMcp: true, ownMcpServers: [ownEntry] }, login: { T3CODE_THREAD_ID: other, QWEN_CODE_SESSION_ID: other, MUSE_SESSION_ID: other } });
+    const root = await t.send("First job.");
+    const ref = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    const session = t.store.message(root.id)!.to!.session;
+    const [own] = await until("its own entry ran", () => (t.fake.mcp().length > 0 ? t.fake.mcp() : null));
+    expect(servedBy(own!.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
   }, 30_000);
 
   /** The person's message after a failed start: still there, word for word, and never marked delivered. */
