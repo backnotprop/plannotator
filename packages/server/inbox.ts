@@ -2527,6 +2527,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     let lastThreads: ReturnType<InboxStore["lastThreadsBySession"]> | null = null;
     let firstThreads: ReturnType<InboxStore["firstThreadsBySession"]> | null = null;
+    let keptTitles: Record<string, string> | null = null;
     const waits: InboxAgentWait[] = [];
     const archived = new Set<string>();
     for (const row of own) {
@@ -2569,6 +2570,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return first;
       },
       threadNameOf: (threadId) => store.threadShortName(threadId) ?? store.threadSubject(threadId),
+      // A started Antigravity session named by its own title (ACP's title update), as an agentapi one is.
+      launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
       labels: true,
     });
@@ -5882,6 +5885,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let lastDeliverySignature = "";
   let lastPresenceSignature = live.presenceSignature();
   let lastLabelVersion = live.labelVersion();
+  /** A started Antigravity session's title changed (launch's `sessionTitle`, below): the Agents list names it. */
+  let launchTitleVersion = 0;
   // From the start, as the presence: a session's first poll moves the Agents however soon a window opened. The launches'
   // part is learned at the first look (they are made below), so an Inbox with launches says `agents` once then.
   let lastAgentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#`;
@@ -5903,7 +5908,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
     const labels = live.labelVersion() !== lastLabelVersion;
-    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}`;
+    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}`;
     const agents = agentsSignature !== lastAgentsSignature;
     lastAgentsSignature = agentsSignature;
     if (!moved && !labels && !agents) return;
@@ -6071,7 +6076,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     live,
     // A started Antigravity session's own title names it, as an agentapi conversation's does (inbox-antigravity-title.ts).
-    sessionTitle: (session, title) => sessionLabelStore.note(session, null, title),
+    // Kept in the session labels file, which the Agents list reads for it (`launchTitleOf`): it is in no live session.
+    sessionTitle: (session, title) => {
+      if (sessionLabelStore.titles()[session] === title) return;
+      sessionLabelStore.note(session, null, title);
+      launchTitleVersion += 1;
+    },
     dataDir,
     serverSession,
     // The sandbox's own home: Trust folder writes to `<home>/.claude.json`, so a test never reaches the real one.

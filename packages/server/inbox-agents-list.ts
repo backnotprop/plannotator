@@ -111,6 +111,11 @@ export interface InboxAgentsEvidence {
   /** A thread's name as the list shows it (its short name, else its subject); null when unknown. */
   threadNameOf?: (threadId: string) => string | null;
   /**
+   * A launched session's title from its own host (Antigravity's ACP title update, inbox-launch-antigravity.ts), for a
+   * launch no live session names; null when none. Absent: none.
+   */
+  launchTitleOf?: (launch: InboxAgentLaunch) => string | null;
+  /**
    * What is kept of each session across restarts (inbox-first-seen.ts): read for each listed agent and the sessions
    * its conversation continues, and given what this list worked out. Absent: nothing kept.
    */
@@ -220,8 +225,10 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     // Stopped by the person: its last polls may still say working for a while, which it no longer is.
     const working = run === "starting" || run === "working" || run === "cloning" || (run !== "stopped" && known?.state === "working");
     const ended = !known?.live && (run === "failed" || run === "missing" || run === "clone_failed" || run === "clone_cancelled");
+    const ownTitle = evidence.labels && !known?.label && !known?.title ? (evidence.launchTitleOf?.(launch) ?? null) : null;
     bySession.set(session, {
       ...(known ?? { host: launch.host, project: evidence.projectById(launch.project_id), started_at: launch.started_at, last_seen_at: null }),
+      ...(ownTitle ? { title: ownTitle } : {}),
       id: launch.launch_id,
       session,
       launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
