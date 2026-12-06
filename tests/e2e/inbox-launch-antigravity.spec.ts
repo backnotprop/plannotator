@@ -152,7 +152,7 @@ test('Antigravity: offered only with agy there; a Send starts agy acp with the I
     await expect(row).toBeVisible({ timeout: 60_000 });
     await expect(row).toHaveAttribute('aria-label', /^New Antigravity session in harbor/);
 
-    await send('Please APPROVE the touch.');
+    const threadId = await send('Please APPROVE the touch.');
     expect(agy.starts()[0]!.argv).toEqual(['acp']);
     const made = await waitFor('session/new', () => agy.rpc('session/new')[0]);
     const server = made.params.mcpServers[0] as { name: string; args: string[]; env: { name: string; value: string }[] };
@@ -171,7 +171,12 @@ test('Antigravity: offered only with agy there; a Send starts agy acp with the I
     const p = pane(page);
     await p.locator('[data-thread-more]').click();
     await page.locator('[data-launch-item="stop"]').click();
-    await expect(p.locator('[data-run="stopped"]')).toContainText('Antigravity', { timeout: 20_000 });
+    // The Inbox says the person stopped it. Read from the thread, not the window's line: here the thread's last message
+    // is the card's answer, and the window shows a "stopped" line only under a reply to the launched session
+    // (Thread.tsx, runSpeaks), for every agent alike; that rule is not this host's to change.
+    await expect
+      .poll(async () => ((await page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}`)).json(), threadId)) as { run?: { state: string; agent: string; stopped_by_person: boolean } | null }).run ?? null, { timeout: 20_000 })
+      .toMatchObject({ state: 'stopped', agent: 'antigravity', stopped_by_person: true });
     await waitFor('the process ended', () => agy.starts().every((s) => !agy.alive(s.pid)));
 
     await p.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
