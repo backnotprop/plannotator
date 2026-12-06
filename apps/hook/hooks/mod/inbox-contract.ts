@@ -727,7 +727,8 @@ export function inboxToolsWithoutBro(tools: InboxToolInfo[]): InboxToolInfo[] {
  * only what an agent needs to call it well, and `plannotator inbox --help`
  * keeps the rest. Keyed by action, then field: applied only to a field that
  * action of the running Inbox offers (a field several actions share is
- * described once, from the first action that has it, `send_message` for `body`).
+ * described once, from the first action that has it, `send_message` for `body`;
+ * one in INBOX_AGENT_FIELDS_PER_ACTION, by each action).
  */
 export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   send_message: {
@@ -780,6 +781,13 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
     snapshot: 'Instead of guide and patch: a complete Plannotator guide snapshot, as an object or its JSON.',
   },
 }
+
+/**
+ * The fields that mean something else per action (`name`: rename_thread's new thread name, routine's few words the
+ * person knows it by): shared, each action's own words follow its name ("rename_thread: … routine: …"); one action
+ * alone reads as any field ("(routine) …"). Every other shared field is described once, from its first action.
+ */
+export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name']
 
 /**
  * The one-line reminder a session that has `plannotator_inbox` gets once, at
@@ -955,12 +963,21 @@ export function inboxAgentTool(
     action: { type: 'string', enum: tools.map((tool) => tool.name), description: 'Which Inbox tool to call.' },
   }
   const usedBy = new Map<string, string[]>()
+  const perAction = new Map<string, string[]>()
+  const describe = (tool: InboxToolInfo, name: string, schema: Record<string, unknown>): string => {
+    // The agent tool's own short words where the Inbox's are long; the rest is the Inbox's.
+    const own = INBOX_AGENT_FIELD_DESCRIPTIONS[tool.name]?.[name]
+    const served = typeof schema.description === 'string' ? schema.description : ''
+    // The running Inbox says Bro mode is on by carrying the line in the field these words stand in for.
+    return (own === undefined ? served : served.includes(INBOX_BRO_LINE) ? inboxBodyWithBro(own) : own).trim()
+  }
   for (const tool of tools) {
     for (const [name, schema] of Object.entries(propertiesOf(tool))) {
       if ((isFilled(name) && name !== INBOX_AGENT_PROJECT_PATH) || name === 'action') continue
       // No steps here (code review only): send_message's field goes with the action, as the Inbox's own list leaves it out
       // (a host falling back to its bundled list, which carries it, would offer it otherwise).
       if (name === 'steps' && !words.action('steps')) continue
+      if (INBOX_AGENT_FIELDS_PER_ACTION.includes(name)) perAction.set(name, [...(perAction.get(name) ?? []), `${tool.name}: ${describe(tool, name, schema)}`])
       const users = usedBy.get(name)
       if (users) {
         users.push(tool.name)
@@ -972,16 +989,14 @@ export function inboxAgentTool(
         properties[name] = { type: 'string', description: INBOX_AGENT_PROJECT_PATH_DESCRIPTION }
         continue
       }
-      // The agent tool's own short words where the Inbox's are long; the rest is the Inbox's.
-      const own = INBOX_AGENT_FIELD_DESCRIPTIONS[tool.name]?.[name]
-      const served = typeof schema.description === 'string' ? schema.description : ''
-      // The running Inbox says Bro mode is on by carrying the line in the field these words stand in for.
-      properties[name] = { ...schema, description: (own === undefined ? served : served.includes(INBOX_BRO_LINE) ? inboxBodyWithBro(own) : own).trim() }
+      properties[name] = { ...schema, description: describe(tool, name, schema) }
     }
   }
   for (const [name, users] of usedBy) {
     const schema = properties[name]!
-    properties[name] = { ...schema, description: `(${users.join(', ')}) ${schema.description}`.trim() }
+    // A field that means something else per action: each action's own words, after its name.
+    const each = users.length > 1 ? perAction.get(name) : undefined
+    properties[name] = { ...schema, description: each ? each.join(' ') : `(${users.join(', ')}) ${schema.description}`.trim() }
   }
   return { name: INBOX_TOOL_NAME, description, inputSchema: { type: 'object', properties, required: ['action'], additionalProperties: false } }
 }
