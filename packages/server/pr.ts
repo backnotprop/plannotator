@@ -9,6 +9,7 @@ import { childEnv } from "@plannotator/shared/child-env";
 import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { refRunnerKill } from "@plannotator/shared/ref-cards";
 import { loadConfig, resolveForgejoToken } from "@plannotator/shared/config";
+import { writeInputAndClose } from "./child-input";
 import type {
   PRRef,
   PRMetadata,
@@ -106,28 +107,6 @@ const bunCommandRuntime: PRRuntime = {
     return { stdout, stderr, exitCode };
   },
 };
-
-/**
- * Hand a command its whole input on stdin and close it. A gh that exits before reading its input (signed out, a bad
- * flag) closes the pipe, and Bun reports the EPIPE in more than one way: write() and end() share one pending promise
- * when the write was still under way, but a write that fails at once (the command is already gone, as on Linux CI)
- * returns its own already rejected promise, which nothing else holds (Bun 1.4.4). Every step is caught here, thrown
- * or rejected, so no rejection is left unhandled: the command's exit code and stderr are the answer. A write can only
- * fail when the command closed its input before the end, and gh reads `--input -` to its end before it sends anything,
- * so a write error never stands for a send that worked. Exported for the test.
- */
-export function writeInputAndClose(
-  sink: { write(chunk: string): unknown; end(): unknown },
-  input: string,
-): void {
-  const quietly = (step: () => unknown) => {
-    try {
-      Promise.resolve(step()).catch(() => {});
-    } catch {}
-  };
-  quietly(() => sink.write(input));
-  quietly(() => sink.end());
-}
 
 // Tests replace the command runner (setPRCommandRuntimeForTests) so no test
 // ever runs the real `gh` / `glab`: the review server calls these at startup

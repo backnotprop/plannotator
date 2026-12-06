@@ -29,6 +29,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext } from "./inbox-launch-host";
 
@@ -189,17 +190,12 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     return null;
   };
 
-  const write = (p: AcpProcess, message: AcpRpc): boolean => {
-    try {
-      const stdin = p.proc.stdin as { write(text: string): void; flush?(): void };
-      stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-      stdin.flush?.();
-      return true;
-    } catch {
-      // Gone: its exit is recorded by `ended`.
-      return false;
-    }
-  };
+  /**
+   * False when the write failed at once; `onGone` runs when it fails, at once or later (the agent gone: its exit is
+   * recorded by `ended`).
+   */
+  const write = (p: AcpProcess, message: AcpRpc, onGone?: () => void): boolean =>
+    writeToChild(p.proc.stdin as ChildInput, `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`, onGone);
   /** A request; `ms` null waits as long as it takes (a turn). */
   const request = (p: AcpProcess, method: string, params: AcpRpc, ms: number | null = requestMs): Promise<AcpRpc> =>
     new Promise((resolveRpc, rejectRpc) => {
@@ -222,11 +218,11 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
           rejectRpc(error);
         },
       });
-      if (!write(p, { id, method, params })) {
+      write(p, { id, method, params }, () => {
         clear();
         p.waiters.delete(id);
         rejectRpc(new AcpRpcError(`${name} is not running`));
-      }
+      });
     });
 
   /** One note from the session in the launch's thread (a failed turn). */
@@ -421,9 +417,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = p.exited;
       if (!p.exited) {
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         p.proc.kill("SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
@@ -476,9 +470,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     }
     // The agent's lock on the session goes with it, so a Terminal can open the session at once.
     if (spec.closeSession && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
-    try {
-      (p.proc.stdin as { end(): void }).end();
-    } catch {}
+    closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
     p.proc.kill("SIGTERM");
@@ -650,9 +642,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       for (const p of procs.values()) {
         if (p.exited) continue;
         p.ending ??= "close";
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         const timer = setTimeout(() => {
           if (!p.exited) p.proc.kill("SIGTERM");
         }, 2_000);

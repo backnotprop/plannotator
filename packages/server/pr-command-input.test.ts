@@ -8,7 +8,8 @@
  * Real processes (`sh`), no network.
  */
 import { expect, test } from "bun:test";
-import { prCommandRuntime, writeInputAndClose } from "./pr";
+import { writeInputAndClose } from "./child-input";
+import { prCommandRuntime } from "./pr";
 
 const REPEATS = 200;
 

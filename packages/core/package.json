@@ -129,6 +129,7 @@
     "./workspace-status-types": "./workspace-status-types.ts",
     "./ai-context": "./ai-context.ts",
     "./model-catalog": "./model-catalog.ts",
+    "./child-input": "./child-input.ts",
     "./model-fallbacks": "./model-fallbacks.ts",
     "./types": "./types.ts",
     ".": "./index.ts",

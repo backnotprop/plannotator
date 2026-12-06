@@ -32,6 +32,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { findCli } from "@plannotator/shared/cli-lookup";
 import { envPathOf, pathFoldersOf } from "./env-path";
+import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { INBOX_VIBE_HOST, INBOX_VIBE_LAUNCH_MIN_VERSION, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, parseVibeModels, parseVibeVersion, vibeModelEnv } from "@plannotator/core/inbox-types";
 import { agentVersionRun, INBOX_MCP_SERVER_NAME, type AgentEnvironment } from "./inbox-agents";
 import { acpCause, ACP_INITIALIZE, createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
@@ -142,11 +143,9 @@ export async function listVibeModels(vibeAcp: string, env: Readonly<Record<strin
   } catch {
     return null;
   }
-  const stdin = proc.stdin as { write(text: string): void; flush?(): void; end(): void };
-  const send = (message: Rpc) => {
-    stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-    stdin.flush?.();
-  };
+  const stdin = proc.stdin as ChildInput;
+  // A Vibe gone before it answers ends its stdout, and the listing answers null.
+  const send = (message: Rpc) => void writeToChild(stdin, `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   const timer = setTimeout(() => proc.kill("SIGKILL"), ms);
   try {
     send({ id: 1, method: "initialize", params: INITIALIZE });
@@ -180,9 +179,7 @@ export async function listVibeModels(vibeAcp: string, env: Readonly<Record<strin
     return null;
   } finally {
     clearTimeout(timer);
-    try {
-      stdin.end();
-    } catch {}
+    closeChildInput(stdin);
     setTimeout(() => proc.kill("SIGKILL"), 2_000).unref?.();
   }
 }

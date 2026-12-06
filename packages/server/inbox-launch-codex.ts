@@ -37,6 +37,7 @@ import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, pars
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
 import { readAgentFile } from "./agent-files";
+import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
@@ -421,11 +422,9 @@ export async function listCodexModels(codex: string, env: Readonly<Record<string
   } catch {
     return null;
   }
-  const stdin = proc.stdin as { write(text: string): void; flush?(): void; end(): void };
-  const send = (message: Rpc) => {
-    stdin.write(`${JSON.stringify(message)}\n`);
-    stdin.flush?.();
-  };
+  const stdin = proc.stdin as ChildInput;
+  // A Codex gone before it answers ends its stdout, and the listing answers null.
+  const send = (message: Rpc) => void writeToChild(stdin, `${JSON.stringify(message)}\n`);
   const timer = setTimeout(() => proc.kill("SIGKILL"), ms);
   const data: unknown[] = [];
   try {
@@ -459,9 +458,7 @@ export async function listCodexModels(codex: string, env: Readonly<Record<string
     return null;
   } finally {
     clearTimeout(timer);
-    try {
-      stdin.end();
-    } catch {}
+    closeChildInput(stdin);
     setTimeout(() => proc.kill("SIGKILL"), 2_000).unref?.();
   }
 }
@@ -544,17 +541,12 @@ export function createCodexLaunchHost(
     return p && !p.exited ? p : null;
   };
 
-  const write = (p: CodexProcess, message: Rpc): boolean => {
-    try {
-      const stdin = p.proc.stdin as { write(text: string): void; flush?(): void };
-      stdin.write(`${JSON.stringify(message)}\n`);
-      stdin.flush?.();
-      return true;
-    } catch {
-      // Gone: its exit is recorded by `ended`.
-      return false;
-    }
-  };
+  /**
+   * False when the write failed at once; `onGone` runs when it fails, at once or later (Codex gone: its exit is
+   * recorded by `ended`).
+   */
+  const write = (p: CodexProcess, message: Rpc, onGone?: () => void): boolean =>
+    writeToChild(p.proc.stdin as ChildInput, `${JSON.stringify(message)}\n`, onGone);
   const request = (p: CodexProcess, method: string, params: Rpc, ms = requestMs): Promise<Rpc> =>
     new Promise((resolveRpc, rejectRpc) => {
       if (p.exited) return rejectRpc(new RpcError("Codex is not running"));
@@ -573,11 +565,11 @@ export function createCodexLaunchHost(
           rejectRpc(error);
         },
       });
-      if (!write(p, { id, method, params })) {
+      write(p, { id, method, params }, () => {
         clearTimeout(timer);
         p.waiters.delete(id);
         rejectRpc(new RpcError("Codex is not running"));
-      }
+      });
     });
 
   /** One note from the thread in the launch's thread (a failed turn, a question answered Cancel). */
@@ -738,9 +730,7 @@ export function createCodexLaunchHost(
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = p.exited;
       if (!p.exited) {
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         p.proc.kill("SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
@@ -794,9 +784,7 @@ export function createCodexLaunchHost(
         ctx.startLog(p.launchId, `turn/interrupt: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
-    try {
-      (p.proc.stdin as { end(): void }).end();
-    } catch {}
+    closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
     p.proc.kill("SIGTERM");
@@ -1046,9 +1034,7 @@ export function createCodexLaunchHost(
       for (const p of procs.values()) {
         if (p.exited) continue;
         p.ending ??= "close";
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         const timer = setTimeout(() => {
           if (!p.exited) p.proc.kill("SIGTERM");
         }, 2_000);
