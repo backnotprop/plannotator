@@ -32,11 +32,11 @@
  */
 
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
-import { placeKey, readAgentFile } from "./agent-files";
+import { readAgentFile } from "./agent-files";
 import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
@@ -248,123 +248,172 @@ export function codexTrustRoot(folder: string): string | null {
   }
 }
 
-function parseCodexTomlTable(text: string | null): Record<string, unknown> | null {
+type TomlTable = Record<string, unknown>;
+const isTable = (value: unknown): value is TomlTable => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** A Codex config.toml's text parsed, once per check. Null: none, empty, or not valid TOML. */
+export function parseCodexConfig(text: string | null): TomlTable | null {
   if (!text) return null;
   try {
     const parsed = Bun.TOML.parse(text) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    return isTable(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
-function normalizeWindowsProjectKey(path: string): string {
-  return path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+/** ASCII letters folded, as Rust's `to_ascii_lowercase` / `eq_ignore_ascii_case` fold them. */
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/**
+ * The trust level `[projects."<key>"]` records, looked up as Codex looks it up (codex-rs/config/src/loader/mod.rs,
+ * `normalized_project_trust_keys` and `project_trust_for_lookup_key`): only entries with a `trust_level` count; on
+ * Windows the path loses a `\\?\` prefix and is ASCII-folded, then matches a key exactly or ignoring ASCII case (the
+ * smallest such key). Separators are never rewritten: Codex does not match `C:/repo` to `C:\repo`.
+ */
+function codexTrustLevelAt(projects: TomlTable, key: string, platform: NodeJS.Platform): string | undefined {
+  const levelOf = (k: string) => {
+    const entry = projects[k];
+    return isTable(entry) && typeof entry.trust_level === "string" ? entry.trust_level : undefined;
+  };
+  if (platform !== "win32") return Object.hasOwn(projects, key) ? levelOf(key) : undefined;
+  const lookup = asciiLower(key.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, ""));
+  if (Object.hasOwn(projects, lookup) && levelOf(lookup) !== undefined) return levelOf(lookup);
+  const match = Object.keys(projects)
+    .filter((k) => asciiLower(k) === lookup && levelOf(k) !== undefined)
+    .sort()[0];
+  return match === undefined ? undefined : levelOf(match);
 }
 
-function lookupCodexProjectEntry(
-  projects: Record<string, unknown>,
-  keys: readonly string[],
-  platform: NodeJS.Platform,
-): unknown {
-  const entries = platform === "win32" ? Object.entries(projects) : null;
+/** Codex's decision for one folder: the first of `keys` (its own, its project root's, its trust root's) with a level. */
+function codexDirTrusted(projects: TomlTable | null, keys: readonly string[], platform: NodeJS.Platform): boolean {
+  if (!projects) return false;
   for (const key of keys) {
-    if (Object.hasOwn(projects, key)) return projects[key];
-    if (entries) {
-      const target = normalizeWindowsProjectKey(key);
-      const match = entries.find(([k]) => normalizeWindowsProjectKey(k) === target);
-      if (match) return match[1];
+    const level = codexTrustLevelAt(projects, key, platform);
+    if (level !== undefined) return level === "trusted";
+  }
+  return false;
+}
+
+/** Codex's project root markers: `project_root_markers` in `CODEX_HOME/config.toml`, else `.git` (an empty list: no root). */
+function codexRootMarkers(config: TomlTable | null): readonly string[] {
+  const markers = config?.project_root_markers;
+  return Array.isArray(markers) && markers.every((m) => typeof m === "string") ? (markers as string[]) : [".git"];
+}
+
+/** The nearest folder from `folder` up holding a marker (a `.git` folder only with a `HEAD`), as Codex's `discover_project_root`. */
+function codexProjectRoot(folder: string, markers: readonly string[]): string | null {
+  if (markers.length === 0) return null;
+  for (let dir = folder; ; dir = dirname(dir)) {
+    for (const marker of markers) {
+      const at = join(dir, marker);
+      if (!existsSync(at) || (marker === ".git" && isDir(at) && !existsSync(join(at, "HEAD")))) continue;
+      return dir;
     }
+    if (dirname(dir) === dir) return null;
   }
-  return undefined;
 }
 
-/**
- * Whether `CODEX_HOME/config.toml` marks `folder` (or its git/worktree trust root) `trust_level = "trusted"`.
- * Codex ignores project `.codex/config.toml` files unless the project is trusted here.
- */
-export function codexFolderTrusted(
-  globalConfigText: string | null,
-  folder: string,
-  platform: NodeJS.Platform = process.platform,
-): boolean {
-  const projects = parseCodexTomlTable(globalConfigText)?.projects;
-  if (!projects || typeof projects !== "object" || Array.isArray(projects)) return false;
-  const realFolder = realPathOr(folder);
-  const trustRoot = codexTrustRoot(realFolder);
-  const keys = [realFolder, folder, ...(trustRoot ? [realPathOr(trustRoot), trustRoot] : [])];
-  const entry = lookupCodexProjectEntry(projects as Record<string, unknown>, keys, platform);
-  return !!entry && typeof entry === "object" && !Array.isArray(entry) && (entry as { trust_level?: unknown }).trust_level === "trusted";
-}
+/** The project root's and trust root's keys, which every layer folder falls back to after its own. */
+const codexRootKeys = (root: string | null, trustRoot: string | null) => [...(root ? [root] : []), ...(trustRoot ? [realPathOr(trustRoot), trustRoot] : [])];
 
-/**
- * Directories whose `.codex/config.toml` layers Codex applies to `folder`, from root to leaf:
- * the nearest git boundary down to `folder` inside a repo, or `folder` alone outside one.
- */
-export function codexProjectConfigDirs(folder: string): string[] {
-  const realFolder = realPathOr(folder);
-  const boundary = nearestGitBoundary(realFolder);
-  if (!boundary) return [realFolder];
-  const realBoundary = realPathOr(boundary);
-  const dirs: string[] = [];
-  for (let dir = realFolder; ; dir = dirname(dir)) {
-    dirs.push(dir);
-    if (dir === realBoundary) break;
-    const parent = dirname(dir);
-    if (parent === dir) return [realFolder];
-  }
+/** From the project root (or `realFolder` alone when there is none) down to `realFolder`: lowest precedence first. */
+function codexLayerDirs(realFolder: string, root: string | null): string[] {
+  const dirs = [realFolder];
+  if (root) for (let dir = realFolder; dir !== root && dirname(dir) !== dir; ) dirs.push((dir = dirname(dir)));
   return dirs.reverse();
 }
 
-function readCodexProjectConfig(dir: string): Record<string, unknown> | null {
-  const path = join(dir, ".codex", "config.toml");
-  const inside = placeKey(dir);
-  const real = placeKey(path);
-  if (!real.startsWith(inside.endsWith(sep) ? inside : `${inside}${sep}`)) return null;
-  const read = readAgentFile(real, CODEX_PROJECT_CONFIG_MAX_BYTES);
-  return read.kind === "file" ? parseCodexTomlTable(read.text) : null;
+/** Folders whose `.codex/config.toml` Codex layers for `folder`, root to leaf (codex-rs/config/src/loader/mod.rs `discover_project_layers`). */
+export function codexProjectConfigDirs(folder: string, markers: readonly string[] = [".git"]): string[] {
+  const realFolder = realPathOr(folder);
+  return codexLayerDirs(realFolder, codexProjectRoot(realFolder, markers));
 }
 
-function codexMcpRecord(parsed: Record<string, unknown> | null): Record<string, unknown> | null {
-  const servers = parsed?.mcp_servers;
-  if (!servers || typeof servers !== "object" || Array.isArray(servers)) return null;
-  const entry = (servers as Record<string, unknown>)[INBOX_MCP_SERVER_NAME];
-  return entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>) : null;
-}
-
-function codexMcpRecordUsable(record: Record<string, unknown> | null): boolean {
-  if (!record || record.enabled === false) return false;
-  const hasCommand = typeof record.command === "string" && record.command.trim().length > 0;
-  const hasArrayCommand =
-    Array.isArray(record.command) &&
-    record.command.length > 0 &&
-    record.command.every((part) => typeof part === "string") &&
-    (record.command[0] as string).trim().length > 0;
-  const hasUrl = typeof record.url === "string" && record.url.trim().length > 0;
-  return hasCommand || hasArrayCommand || hasUrl;
+/** Whether Codex trusts `folder`'s own `.codex/` layer (decided per folder: a parent can be trusted while a child is not). */
+export function codexFolderTrusted(config: TomlTable | null, folder: string, platform: NodeJS.Platform = process.platform): boolean {
+  const realFolder = realPathOr(folder);
+  const projects = config && isTable(config.projects) ? config.projects : null;
+  const keys = [realFolder, folder, ...codexRootKeys(codexProjectRoot(realFolder, codexRootMarkers(config)), codexTrustRoot(realFolder))];
+  return codexDirTrusted(projects, keys, platform);
 }
 
 /**
- * Whether `plannotator-inbox` is enabled in `CODEX_HOME/config.toml` or (when `folders` are given) in at least
- * one folder's layered trusted `.codex/config.toml` setup, mirroring Codex's global + trusted-project config merge.
+ * A trusted folder's `.codex/config.toml`, read only. A link (a dotfiles repo) is followed to its target as Codex
+ * follows it, bounded: the target must be a regular file (never a FIFO or device a read would block on), UTF-8, and at
+ * most CODEX_PROJECT_CONFIG_MAX_BYTES. Null: none, or one this check cannot read (that layer is skipped; the folder's
+ * other layers still count). A `.codex` that is CODEX_HOME is the person's own config, not a project layer (Codex skips it too).
+ */
+function readCodexProjectConfig(dir: string, codexHomeReal: string | null): TomlTable | null {
+  const dotCodex = join(dir, ".codex");
+  if (!isDir(dotCodex) || (codexHomeReal !== null && realPathOr(dotCodex) === codexHomeReal)) return null;
+  const read = readAgentFile(join(dotCodex, "config.toml"), CODEX_PROJECT_CONFIG_MAX_BYTES);
+  return read.kind === "file" ? parseCodexConfig(read.text) : null;
+}
+
+const inboxEntryOf = (config: TomlTable | null): unknown => {
+  const servers = config?.mcp_servers;
+  return isTable(servers) ? servers[INBOX_MCP_SERVER_NAME] : undefined;
+};
+
+/** Keys Codex refuses beside `command` (stdio) and beside `url` (streamable HTTP): codex-rs/config/src/mcp_types.rs. */
+const CODEX_STDIO_REFUSES = ["url", "bearer_token_env_var", "bearer_token", "http_headers_helper", "http_headers", "env_http_headers", "oauth", "oauth_resource", "auth"];
+const CODEX_HTTP_REFUSES = ["args", "env", "env_vars", "cwd", "bearer_token"];
+
+/**
+ * Whether Codex would start this merged `mcp_servers.plannotator-inbox` entry: not `enabled = false`, and a string
+ * `command` with none of the HTTP keys, or else a string `url` with none of the stdio keys. A global `command` under
+ * a project's `url` merges into one entry with both, which Codex refuses ("url is not supported for stdio").
+ */
+function codexMcpEntryUsable(entry: unknown): boolean {
+  if (!isTable(entry) || entry.enabled === false) return false;
+  const table: TomlTable = entry;
+  const set = (key: string) => table[key] !== undefined;
+  const text = (key: string) => typeof table[key] === "string" && (table[key] as string).trim().length > 0;
+  if (set("command")) return text("command") && !CODEX_STDIO_REFUSES.some(set);
+  return text("url") && !CODEX_HTTP_REFUSES.some(set);
+}
+
+/**
+ * Whether Codex started in `folder` gets the Inbox tool. Codex merges each trusted `.codex/config.toml` from the
+ * project root down to the folder over `CODEX_HOME/config.toml`, key by key, the closest winning (merge_toml_values;
+ * each folder's trust decided on its own). When no trusted layer names the entry, the global entry alone decides, as
+ * it always has here and in Settings → Agents: any entry counts.
+ */
+function codexFolderHasInboxTool(config: TomlTable | null, folder: string, platform: NodeJS.Platform, codexHomeReal: string | null): boolean {
+  const globalEntry = inboxEntryOf(config);
+  const projects = config && isTable(config.projects) ? config.projects : null;
+  if (!projects) return globalEntry !== undefined;
+  const realFolder = realPathOr(folder);
+  const root = codexProjectRoot(realFolder, codexRootMarkers(config));
+  const rootKeys = codexRootKeys(root, codexTrustRoot(realFolder));
+  let merged: unknown = isTable(globalEntry) ? { ...globalEntry } : globalEntry;
+  let named = false;
+  for (const dir of codexLayerDirs(realFolder, root)) {
+    if (!codexDirTrusted(projects, [...(dir === realFolder ? [realFolder, folder] : [dir]), ...rootKeys], platform)) continue;
+    const layer = inboxEntryOf(readCodexProjectConfig(dir, codexHomeReal));
+    if (layer === undefined) continue;
+    named = true;
+    merged = isTable(layer) && isTable(merged) ? { ...merged, ...layer } : layer;
+  }
+  return named ? codexMcpEntryUsable(merged) : globalEntry !== undefined;
+}
+
+/**
+ * Whether Codex has Plannotator's Inbox tool: with no `folders`, `CODEX_HOME/config.toml` has the entry; with
+ * `folders`, Codex started in at least one of them gets it (codexFolderHasInboxTool). `config` is the global file
+ * parsed once by the caller. The reads are synchronous: per folder a few stats up to its project root, and only a
+ * trusted folder's `.codex/config.toml` is read (at most CODEX_PROJECT_CONFIG_MAX_BYTES each).
  */
 export function codexInboxMcpConfigured(
-  globalConfigText: string | null,
+  config: TomlTable | null,
   folders: readonly string[] = [],
   platform: NodeJS.Platform = process.platform,
+  codexHomeDir: string | null = null,
 ): boolean {
-  const globalRecord = codexMcpRecord(parseCodexTomlTable(globalConfigText));
-  if (folders.length === 0) return codexMcpRecordUsable(globalRecord);
-  return folders.some((folder) => {
-    let merged: Record<string, unknown> | null = globalRecord ? { ...globalRecord } : null;
-    if (codexFolderTrusted(globalConfigText, folder, platform)) {
-      for (const dir of codexProjectConfigDirs(folder)) {
-        const layerRecord = codexMcpRecord(readCodexProjectConfig(dir));
-        if (layerRecord) merged = merged ? { ...merged, ...layerRecord } : { ...layerRecord };
-      }
-    }
-    return codexMcpRecordUsable(merged);
-  });
+  if (folders.length === 0) return inboxEntryOf(config) !== undefined;
+  const codexHomeReal = codexHomeDir === null ? null : realPathOr(codexHomeDir);
+  return folders.some((folder) => codexFolderHasInboxTool(config, folder, platform, codexHomeReal));
 }
 
 export async function listCodexModels(codex: string, env: Readonly<Record<string, string>>, cwd: string, ms: number): Promise<LaunchChoiceLists | null> {
@@ -793,9 +842,10 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
       const e = await ctx.environment();
       const path = e.which("codex");
       if (!path) return { ok: false, missing: true, reason: "codex is not on the Inbox's PATH", code: "missing" };
-      const globalRead = readAgentFile(join(codexHomeDir(), "config.toml"));
-      const globalText = globalRead.kind === "file" ? globalRead.text : null;
-      if (!codexInboxMcpConfigured(globalText, folders, ctx.platform)) {
+      const codexDir = codexHomeDir();
+      const globalRead = readAgentFile(join(codexDir, "config.toml"));
+      const config = parseCodexConfig(globalRead.kind === "file" ? globalRead.text : null);
+      if (!codexInboxMcpConfigured(config, folders, ctx.platform, codexDir)) {
         return { ok: false, missing: false, reason: "Plannotator's Inbox is not connected to Codex (Settings → Agents)", code: "tool_off" };
       }
       const version = parseCodexCliVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
