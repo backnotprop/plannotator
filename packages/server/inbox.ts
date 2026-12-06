@@ -6385,6 +6385,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       projects: () => store.listProjects(),
       trusts: (agent, folder) => launch.trustsFolder(agent, folder),
       offered: (agent) => launch.offers(agent),
+      startsIn: (place, agent) => launch.startsIn(place, agent),
       home: homedir(),
       start: (body, note) => compose.startForCoordinator(body, note),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
@@ -10001,8 +10002,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return served(req, "local");
   };
   // What the window's own port answers the browser: the same answers, JSON compressed (inbox-encoding.ts). The
-  // device door calls `fetch` above in process and reads plain bodies, so the encoding sits only here and on the
-  // tailnet listener's dispatch.
+  // device door calls `fetch` above in process and reads plain bodies, so the encoding sits only here, on the
+  // tailnet listener's dispatch, and on the door's own listeners (inbox-devices.ts `doorOnly`).
   const loopbackFetch = async (req: Request): Promise<Response> => encodeInboxResponse(req, await fetch(req));
 
   attachmentRoutes = createInboxAttachmentRoutes({ store, serverSession, readBody, streamIdleMs: options.streamIdleMs, scheduleImageCapture: imageCapture.schedule });
