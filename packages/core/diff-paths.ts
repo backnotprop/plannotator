@@ -201,12 +201,16 @@ export function formatDiffMetadataPathToken(filePath: string): string {
   return quoteGitPath(filePath);
 }
 
+export function isGitBinaryPatchHeader(line: string): boolean {
+  return line === "GIT binary patch" || line === "GIT binary patch\r";
+}
+
 export function parseDiffFilePathLines(lines: string[]): DiffPathPair {
   let oldPath: string | undefined;
   let newPath: string | undefined;
 
   for (const line of lines) {
-    if (line.startsWith("@@ ") || line === "GIT binary patch") break;
+    if (line.startsWith("@@ ") || isGitBinaryPatchHeader(line)) break;
     if (line.startsWith("--- ")) {
       const parsed = parsePatchPathToken(line.slice(4), "a");
       if (parsed && parsed !== "/dev/null") oldPath = parsed;
@@ -286,7 +290,7 @@ export function isContentlessBinaryPatch(patch: string): boolean {
   let hasBinaryMarker = false;
   for (const line of patch.split("\n")) {
     if (line.startsWith("@@ ")) return false;
-    if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+    if (line.startsWith("Binary files ") || isGitBinaryPatchHeader(line)) {
       hasBinaryMarker = true;
     }
   }
