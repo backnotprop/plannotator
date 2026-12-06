@@ -121,13 +121,6 @@ describe("the device door's answers compressed, read through a linked machine's 
     await events.body?.cancel();
   }, 30_000);
 
-  test("B's door listener never compresses a refusal: a wrong token's 401 goes as it is", async () => {
-    const refused = await fetch(`${doorB}/api/inbox/device/threads/${thread}`, { headers: { Authorization: "Bearer tok_not_this_one", "Accept-Encoding": "gzip, br" }, decompress: false } as RequestInit);
-    expect(refused.status).toBe(401);
-    expect(refused.headers.get("content-encoding")).toBeNull();
-    await refused.arrayBuffer();
-  }, 30_000);
-
   test("A's forward reads B's thread through its transport: decoded, with no Content-Encoding and an honest length; B's rows are in A's list", async () => {
     const plain = (await (await fetch(`${doorB}/api/inbox/device/threads/${thread}`, { headers: { Authorization: `Bearer ${tokenAOnB}`, "Accept-Encoding": "identity" } })).json()) as Json;
     const forwarded = await fetch(`${at(a)}/api/inbox/m/${machineB}/threads/${thread}`, { headers: { "Accept-Encoding": "identity" } });

@@ -14,6 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as zlib from "node:zlib";
+import { encodeInboxResponse, INBOX_JSON_COMPRESS_MIN_BYTES } from "./inbox-encoding";
 import { passAnswer } from "./inbox-machines";
 import { openTransport } from "./inbox-transport";
 import { DOOR_ACCEPT_ENCODING } from "./inbox-transport-tailnet";
@@ -104,5 +105,27 @@ describe("a far answer sent compressed reaches the window whole, through the for
     const old = await transport.request("plain/list", "", { method: "GET", headers: {} });
     expect(old.headers.get("content-length")).toBe(String(Buffer.byteLength(bodies.list)));
     expect(await old.text()).toBe(bodies.list);
+  });
+});
+
+describe("the door's encoder compresses only a 200", () => {
+  // Regression caught: a refusal or any non-200 JSON answer sent compressed (a door's 401 to a machine that reads its
+  // code, a 404 an older reader takes as "no route"). Over the compression threshold, so only the status keeps it plain.
+  const body = JSON.stringify({ code: "device_token_invalid", error: "x".repeat(INBOX_JSON_COMPRESS_MIN_BYTES * 2) });
+  const ask = () => new Request("http://127.0.0.1/api/inbox/device/threads", { headers: { "Accept-Encoding": "br, gzip" } });
+
+  for (const status of [401, 404, 500]) {
+    test(`a ${status} JSON answer over the threshold goes as it is`, async () => {
+      const answer = await encodeInboxResponse(ask(), new Response(body, { status, headers: { "Content-Type": "application/json" } }));
+      expect(answer.status).toBe(status);
+      expect(answer.headers.get("content-encoding")).toBeNull();
+      expect(await answer.text()).toBe(body);
+    });
+  }
+
+  test("the same answer as a 200 goes compressed", async () => {
+    const answer = await encodeInboxResponse(ask(), new Response(body, { status: 200, headers: { "Content-Type": "application/json" } }));
+    expect(answer.headers.get("content-encoding")).toBe("br");
+    expect(Number(answer.headers.get("content-length"))).toBeLessThan(Buffer.byteLength(body));
   });
 });

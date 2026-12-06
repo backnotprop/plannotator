@@ -109,6 +109,12 @@ function door(script: DoorScript) {
   return { url: `http://127.0.0.1:${server.port}`, stats, server };
 }
 
+/** `body` padded past the far-read cap, gzipped as a door sends it: small on the wire, too large decoded. */
+function pastCap(body: Record<string, unknown>): Response {
+  const zipped = Bun.gzipSync(Buffer.from(JSON.stringify({ ...body, pad: "x".repeat(FAR_READ_MAX_BYTES) })));
+  return new Response(zipped, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", "Content-Length": String(zipped.length) } });
+}
+
 function link(url: string, extra: Partial<ConstructorParameters<typeof PeerLink>[0]> = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-peer-link-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -395,7 +401,8 @@ describe("the list (rule 5)", () => {
       return new Response(body, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", "Content-Length": String(body.length) } });
     };
     const d = door({ threads: zipped });
-    const { peer } = link(d.url);
+    const logged: string[] = [];
+    const { peer } = link(d.url, { log: (line) => void logged.push(line) });
     expect(await peer.refreshList()).toBe(true);
     expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_a"]);
     list = { cursor: 2, sections: [{ threads: [{ thread_id: "msg_b", latest_preview: "x".repeat(FAR_READ_MAX_BYTES) }] }] };
@@ -403,6 +410,10 @@ describe("the list (rule 5)", () => {
     expect(Number(zipped().headers.get("content-length"))).toBeLessThan(FAR_READ_MAX_BYTES / 64);
     expect(await peer.refreshList()).toBe(false);
     expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_a"]);
+    // The refusal is said, naming the machine; the same list refused again within the minute (it comes on every event) is not said again.
+    expect(await peer.refreshList()).toBe(false);
+    expect(logged.length).toBe(1);
+    expect(logged[0]).toContain("Mini");
     list = { cursor: 3, sections: [{ threads: [{ thread_id: "msg_c" }] }] };
     expect(await peer.refreshList()).toBe(true);
     expect(peer.list!.rows.map((r) => r.thread_id)).toEqual(["msg_c"]);
@@ -592,6 +603,23 @@ describe("the list (rule 5)", () => {
     expect(await readFarWall(old, "?limit=60")).toEqual({ machine: B, page: null, away: false });
   });
 
+  test("an archived page or a Wall page that decodes past the far-read cap is read as a failed read: the page held, away", async () => {
+    // Regression caught: these read a far answer whole whatever it decoded to.
+    let big = false;
+    const archived = { total: 1, threads: [{ thread_id: "msg_old", resolved_at: "2026-11-14T10:00:00Z" }], projects: [] };
+    const wall = { artifacts: [{ key: "att_01K000000000000000000000PA", thread_id: "msg_01K000000000000000000000TA", message_id: "msg_01K000000000000000000000TA", at: "2026-11-20T10:00:00.000Z" }], next_cursor: null, total: 1, counts: { all: 1, pinned: 0, types: { images: 1 } } };
+    const d = door({ cursor: 3, archived: () => (big ? pastCap(archived) : Response.json(archived)), artifacts: () => (big ? pastCap(wall) : Response.json(wall)) });
+    const { peer } = link(d.url);
+    peer.start();
+    await until("its list", () => peer.list !== null);
+    const firstArchived = await peer.archivedPage("?limit=21");
+    const firstWall = await readFarWall(peer, "?limit=60");
+    expect([firstArchived.away, firstWall.away, firstWall.page === null]).toEqual([false, false, false]);
+    big = true;
+    expect(await peer.archivedPage("?limit=21")).toEqual({ ...firstArchived, away: true });
+    expect(await readFarWall(peer, "?limit=60")).toEqual({ ...firstWall, away: true });
+  });
+
   test("its Show archived comes from its list, and a `show-archived` frame reads the list again before the windows hear it", async () => {
     const told: string[] = [];
     const d = door({
@@ -776,6 +804,20 @@ describe("the list (rule 5)", () => {
     await peer.wantCards();
     expect(peer.cards?.cards.map((card) => card.id)).toEqual([BOARD_CARD.id]);
     expect(d.stats.cards).toBe(2);
+  });
+
+  test("a Board that decodes past the far-read cap is read as a failed read: the Board held stays, the windows are not told", async () => {
+    // Regression caught: the Board read took a far answer whole whatever it decoded to.
+    let told = 0;
+    const d = door({ cursor: 3, threads: () => Response.json({ cursor: 3, sections: [], marks: ["cards"] }), cards: () => (d.stats.cards === 1 ? board(3) : pastCap({ cursor: 9, cards: [], threads: {}, initiatives: [], seen_seq: 9 })) });
+    const { peer } = link(d.url, { onCards: () => void told++ });
+    peer.start();
+    await until("its list", () => peer.list !== null);
+    await peer.wantCards();
+    expect([told, peer.cards!.cursor]).toEqual([1, 3]);
+    await peer.refreshCards();
+    expect(d.stats.cards).toBe(2);
+    expect([told, peer.cards!.cursor, peer.cards!.cards.map((c) => c.id)]).toEqual([1, 3, [BOARD_CARD.id]]);
   });
 
   test("a card record on its stream reads its Board again, and the windows hear it after the read", async () => {
