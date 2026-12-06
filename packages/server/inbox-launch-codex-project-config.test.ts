@@ -5,7 +5,7 @@
  * pass preflight, while untrusted projects, unconfigured folders, disabled overrides, and
  * escaped/broken project configs continue to refuse cleanly.
  */
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,7 +50,7 @@ function fakeCodexEnv(homeDir: string, codexHomeDir: string): AgentEnvironment {
   };
 }
 
-function setup(globalConfig: string | ((projectDir: string) => string | null) | null = "") {
+function setup(globalConfig: string | ((projectDir: string) => string | null) | null = "", hostOptions: Parameters<typeof createCodexLaunchHost>[1] = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-proj-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -97,10 +97,13 @@ function setup(globalConfig: string | ((projectDir: string) => string | null) | 
     log: () => {},
     selfCommand: ["plannotator"],
     hosts: (ctx) => {
-      codexHost = createCodexLaunchHost({
-        ...ctx,
-        environment: async () => env,
-      });
+      codexHost = createCodexLaunchHost(
+        {
+          ...ctx,
+          environment: async () => env,
+        },
+        hostOptions,
+      );
       return [codexHost];
     },
   });
@@ -243,39 +246,43 @@ describe("Codex project-level .codex/config.toml preflight (#4000)", () => {
     expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
   });
 
-  test("the merged entry is judged as Codex judges it: a global command under a project url is refused", async () => {
-    const globalEntry = ["[mcp_servers.plannotator-inbox]", 'command = "plannotator"', 'args = ["inbox", "mcp"]', ""].join("\n");
-    const t = setup((dir) => `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n\n${globalEntry}`);
+  test("the merged project entry is judged as Codex judges it: a root's command under a subfolder's url is refused", async () => {
+    const t = setup();
+    mkdirSync(join(t.projectDir, ".git"), { recursive: true });
+    writeFileSync(join(t.projectDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const sub = join(t.projectDir, "sub");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(t.codexHome, "config.toml"), `[projects.${JSON.stringify(t.projectDir)}]\ntrust_level = "trusted"\n`);
+    writeProjectCodexConfig(t.projectDir, PROJECT_MCP_ENTRY);
     // Codex merges key by key: command, args and url in one entry, which it refuses ("url is not supported for stdio").
-    writeProjectCodexConfig(t.projectDir, '[mcp_servers.plannotator-inbox]\nurl = "http://127.0.0.1:4321/mcp"\n');
-    expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
-    // A folder without a project layer keeps the global entry.
-    expect(await t.codexHost.available([t.otherDir])).toEqual({ ok: true, version: "0.171.0" });
-    expect(await t.codexHost.available()).toEqual({ ok: true, version: "0.171.0" });
-
-    // A project layer that only adds an environment keeps the global command usable.
-    writeProjectCodexConfig(t.projectDir, '[mcp_servers.plannotator-inbox.env]\nPLANNOTATOR_X = "1"\n');
+    writeProjectCodexConfig(sub, '[mcp_servers.plannotator-inbox]\nurl = "http://127.0.0.1:4321/mcp"\n');
+    expect(await t.codexHost.available([sub])).toMatchObject({ ok: false, code: "tool_off" });
     expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
 
+    // A closer layer that only adds an environment keeps the root's command usable.
+    writeProjectCodexConfig(sub, '[mcp_servers.plannotator-inbox.env]\nPLANNOTATOR_X = "1"\n');
+    expect(await t.codexHost.available([sub])).toEqual({ ok: true, version: "0.171.0" });
+
     // A command given as an array is not a command Codex accepts.
-    writeProjectCodexConfig(t.projectDir, '[mcp_servers.plannotator-inbox]\ncommand = ["plannotator", "inbox", "mcp"]\n');
-    expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
+    writeProjectCodexConfig(sub, '[mcp_servers.plannotator-inbox]\ncommand = ["plannotator", "inbox", "mcp"]\n');
+    expect(await t.codexHost.available([sub])).toMatchObject({ ok: false, code: "tool_off" });
   });
 
   test("the global config is parsed once per check, however many folders are looked at", async () => {
-    const t = setup('[projects."/nowhere"]\ntrust_level = "trusted"\n');
+    let parses = 0;
+    const parseConfig = (text: string | null) => {
+      parses += 1;
+      return parseCodexConfig(text);
+    };
+    const t = setup('[projects."/nowhere"]\ntrust_level = "trusted"\n', { parseConfig });
     const folders = Array.from({ length: 8 }, (_, i) => join(t.home, "work", `untrusted-${i}`));
     for (const folder of folders) writeProjectCodexConfig(folder, PROJECT_MCP_ENTRY);
-    const parse = spyOn(Bun.TOML, "parse");
-    cleanup.push(() => parse.mockRestore());
-    await t.codexHost.available(folders.slice(0, 1));
-    const one = parse.mock.calls.length;
-    parse.mockClear();
-    await t.codexHost.available(folders);
-    expect(parse.mock.calls.length).toBe(one);
+    parses = 0;
+    expect(await t.codexHost.available(folders)).toMatchObject({ ok: false, code: "tool_off" });
+    expect(parses).toBe(1);
   });
 
-  test("a global entry counts as before, even disabled, when no trusted project layer names it; a trusted layer can turn it off or on", async () => {
+  test("a usable global entry always passes, whatever a trusted project layer says; project layers only add", async () => {
     const t = setup((dir) =>
       [
         `[projects.${JSON.stringify(dir)}]`,
@@ -290,8 +297,19 @@ describe("Codex project-level .codex/config.toml preflight (#4000)", () => {
     writeProjectCodexConfig(t.projectDir, "[mcp_servers.plannotator-inbox]\nenabled = false\n");
 
     expect(await t.codexHost.available()).toEqual({ ok: true, version: "0.171.0" });
-    expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
+    expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
     expect(await t.codexHost.available([t.otherDir])).toEqual({ ok: true, version: "0.171.0" });
+
+    // A Send into that folder goes through, as on main.
+    const prepared = await t.launch.prepare(
+      t.launch.target({ launch: { agent: "codex", project_id: t.project.id } })!,
+      { name: "Disabled here", body: "Check tests.", resolveProject: async () => t.project },
+    );
+    expect(prepared.launch.folder).toBe(t.projectDir);
+
+    // Nor does a broken trusted layer (a url beside the global command) block it.
+    writeProjectCodexConfig(t.projectDir, '[mcp_servers.plannotator-inbox]\nurl = "http://127.0.0.1:4321/mcp"\n');
+    expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
 
     // Globally disabled, re-enabled in trusted project layer
     writeFileSync(

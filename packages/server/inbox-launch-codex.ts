@@ -362,8 +362,8 @@ const CODEX_HTTP_REFUSES = ["args", "env", "env_vars", "cwd", "bearer_token"];
 
 /**
  * Whether Codex would start this merged `mcp_servers.plannotator-inbox` entry: not `enabled = false`, and a string
- * `command` with none of the HTTP keys, or else a string `url` with none of the stdio keys. A global `command` under
- * a project's `url` merges into one entry with both, which Codex refuses ("url is not supported for stdio").
+ * `command` with none of the HTTP keys, or else a string `url` with none of the stdio keys. A repo root's `command`
+ * under a subfolder's `url` merges into one entry with both, which Codex refuses ("url is not supported for stdio").
  */
 function codexMcpEntryUsable(entry: unknown): boolean {
   if (!isTable(entry) || entry.enabled === false) return false;
@@ -375,28 +375,26 @@ function codexMcpEntryUsable(entry: unknown): boolean {
 }
 
 /**
- * Whether Codex started in `folder` gets the Inbox tool. Codex merges each trusted `.codex/config.toml` from the
- * project root down to the folder over `CODEX_HOME/config.toml`, key by key, the closest winning (merge_toml_values;
- * each folder's trust decided on its own). When no trusted layer names the entry, the global entry alone decides, as
- * it always has here and in Settings → Agents: any entry counts.
+ * Whether Codex started in `folder` gets the Inbox tool. A global entry always counts, as it always has here and in
+ * Settings → Agents, whatever a project says: project layers only add. Without one, Codex merges each trusted
+ * `.codex/config.toml` from the project root down to the folder, key by key, the closest winning (merge_toml_values;
+ * each folder's trust decided on its own), and the merged entry must be one Codex starts.
  */
 function codexFolderHasInboxTool(config: TomlTable | null, folder: string, platform: NodeJS.Platform, codexHomeReal: string | null): boolean {
-  const globalEntry = inboxEntryOf(config);
+  if (inboxEntryOf(config) !== undefined) return true;
   const projects = config && isTable(config.projects) ? config.projects : null;
-  if (!projects) return globalEntry !== undefined;
+  if (!projects) return false;
   const realFolder = realPathOr(folder);
   const root = codexProjectRoot(realFolder, codexRootMarkers(config));
   const rootKeys = codexRootKeys(root, codexTrustRoot(realFolder));
-  let merged: unknown = isTable(globalEntry) ? { ...globalEntry } : globalEntry;
-  let named = false;
+  let merged: unknown;
   for (const dir of codexLayerDirs(realFolder, root)) {
     if (!codexDirTrusted(projects, [...(dir === realFolder ? [realFolder, folder] : [dir]), ...rootKeys], platform)) continue;
     const layer = inboxEntryOf(readCodexProjectConfig(dir, codexHomeReal));
     if (layer === undefined) continue;
-    named = true;
     merged = isTable(layer) && isTable(merged) ? { ...merged, ...layer } : layer;
   }
-  return named ? codexMcpEntryUsable(merged) : globalEntry !== undefined;
+  return codexMcpEntryUsable(merged);
 }
 
 /**
@@ -509,9 +507,13 @@ class RpcError extends Error {
 }
 
 /** Codex as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
-export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs?: number; requestMs?: number } = {}) {
+export function createCodexLaunchHost(
+  ctx: LaunchHostContext,
+  options: { readyMs?: number; requestMs?: number; parseConfig?: (text: string | null) => TomlTable | null } = {},
+) {
   const readyMs = options.readyMs ?? READY_MS;
   const requestMs = options.requestMs ?? REQUEST_MS;
+  const parseConfig = options.parseConfig ?? parseCodexConfig;
   /** The person's Codex home: their login shell's `CODEX_HOME`, else the Inbox's, else `~/.codex` (as Codex finds it). */
   const homeEnv = () => ctx.shell()?.CODEX_HOME ?? ctx.ownEnv().CODEX_HOME;
   const codexHomeDir = () => codexHome(createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env: { HOME: ctx.homeDir, ...(homeEnv() ? { CODEX_HOME: homeEnv() } : {}) } }));
@@ -844,7 +846,7 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
       if (!path) return { ok: false, missing: true, reason: "codex is not on the Inbox's PATH", code: "missing" };
       const codexDir = codexHomeDir();
       const globalRead = readAgentFile(join(codexDir, "config.toml"));
-      const config = parseCodexConfig(globalRead.kind === "file" ? globalRead.text : null);
+      const config = parseConfig(globalRead.kind === "file" ? globalRead.text : null);
       if (!codexInboxMcpConfigured(config, folders, ctx.platform, codexDir)) {
         return { ok: false, missing: false, reason: "Plannotator's Inbox is not connected to Codex (Settings → Agents)", code: "tool_off" };
       }
