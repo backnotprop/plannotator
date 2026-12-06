@@ -801,6 +801,31 @@ for (const phone of [
       await backToTop();
     });
 
+    // iOS 27 blurs the top of a home-screen web app unless the box at the top edge is sticky or fixed with an
+    // opaque background (WebKit's fixed container edges hit-test the edge's midpoint and walk up from what they hit).
+    for (const { screen, hash, ready } of [
+      { screen: 'the list', hash: () => '', ready: '.ib-mrow' },
+      { screen: 'a thread', hash: () => `#thread=${world.threads.stopped}`, ready: '.ib-phead' },
+      { screen: 'Settings', hash: () => '#settings', ready: '.ib-spage h1' },
+    ]) test(`${screen}: the top edge is an opaque sticky bar`, async () => {
+      const page = await open();
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(`${world.url}${hash()}`);
+      await expect(page.locator(ready).first()).toBeVisible();
+      const edge = await page.evaluate(() => {
+        let el = document.elementFromPoint(innerWidth / 2, 4);
+        for (; el; el = el.parentElement) {
+          const style = getComputedStyle(el);
+          if (style.position !== 'sticky' && style.position !== 'fixed') continue;
+          // rgba(r, g, b, a) or a color function's "/ a"; none means opaque.
+          const alpha = style.backgroundColor.match(/(?:,|\/)\s*([\d.]+%?)\s*\)$/)?.[1];
+          return { className: String(el.className), opaque: style.backgroundColor !== 'transparent' && (alpha === undefined || alpha === '1' || alpha === '100%') };
+        }
+        return null;
+      });
+      expect(edge).toMatchObject({ opaque: true });
+    });
+
     test('Settings fits the window', async () => {
       const page = await open();
       await page.emulateMedia({ reducedMotion: 'reduce' });
