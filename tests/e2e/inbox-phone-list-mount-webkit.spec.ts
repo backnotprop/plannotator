@@ -73,7 +73,7 @@ test.beforeAll(async ({ browser }) => {
   const env: Record<string, string> = {
     ...scratch,
     PATH: process.env.PATH ?? '',
-    NO_BROWSER,
+    PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
     PLANNOTATOR_UPDATE_CHECK: '0',
     PLANNOTATOR_INBOX_NOTES: '0',
