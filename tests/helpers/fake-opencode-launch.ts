@@ -14,6 +14,8 @@ export interface FakeOpenCodeLaunchState {
   /** OpenCode's own agents (`GET /api/agent`); absent, that read fails, as an OpenCode that can't list them. */
   agents?: { id: string; mode: "primary" | "subagent" | "all"; hidden: boolean }[];
   failTurn?: string | null;
+  /** With `failTurn`: the turn fails before the plugin says `delivered` (that comes 400 ms after the turn ended). */
+  deliveredLate?: boolean;
   turnMs?: number;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
@@ -106,8 +108,11 @@ async function watch(session) {
     for (const command of commands) {
       if (!command || typeof command.id !== "string" || taken.has(command.id)) continue;
       taken.add(command.id);
-      await post("/api/inbox/bridge/event", { type: "delivered", id: command.id }).catch(() => {});
-      queue = queue.then(() => turn(session, command.body, { id: command.id, registry }));
+      // deliveredLate with failTurn: the turn fails before the plugin says delivered (400 ms after it ended).
+      const late = !!(state().failTurn && state().deliveredLate);
+      const delivered = () => post("/api/inbox/bridge/event", { type: "delivered", id: command.id }).catch(() => {});
+      if (!late) await delivered();
+      queue = queue.then(() => turn(session, command.body, { id: command.id, registry })).then(() => (late ? sleep(400).then(delivered) : undefined));
     }
   }
 }

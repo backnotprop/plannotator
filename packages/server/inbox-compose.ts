@@ -208,7 +208,14 @@ export function createInboxCompose(options: {
     }
     // A scratch launch makes its folder here, named from the thread's name (`abandon` removes it if no thread is written).
     const prepared = launchTarget
-      ? await options.launch!.prepare(launchTarget, { name: typeof body.thread_name === "string" ? body.thread_name : null, body: body.body, resolveProject: options.resolveProject, from })
+      ? await options.launch!.prepare(launchTarget, {
+          name: typeof body.thread_name === "string" ? body.thread_name : null,
+          body: body.body,
+          resolveProject: options.resolveProject,
+          from,
+          // A coordinator's start is not the person's pick in New message: their saved model and effort stay.
+          ...(coordinatorNote ? { keepLastChoice: true } : {}),
+        })
       : null;
     const target = prepared ? { ...prepared.to, root: prepared.project.root } : live.composeTarget(body.to);
     if (!target) {

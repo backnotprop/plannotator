@@ -167,11 +167,14 @@ test("restart of a failed start is Try again; one the person must trust, one gon
     [runOf("failed", { untrusted: true }), "folder_untrusted"],
     [runOf("missing"), "agent_unavailable"],
     [runOf("failed", { no_retry: true }), "cannot_restart"],
+    // A failed turn with nothing to send again: its session is live, so the answer points to tell, not to the person.
+    [runOf("failed", { turn_error: true, no_retry: true }), "not_stopped"],
   ] as const) {
     w.runs.msg_ledger = { run };
     expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code } });
   }
   expect(w.asked.retry.length).toBe(4);
+  expect(w.told).toEqual([]);
 });
 
 test("once the person took the thread over with a session of their own, stop and restart are refused; nothing is asked or told", async () => {

@@ -5467,7 +5467,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       throw new InboxError("validation_error", 'type: "delivered" with the reply id, or "state" with busy.', { field: "type" });
     }
     live.steerDone(session);
-    live.tookItem(session);
+    live.tookItem(session, body.id);
     // A wake a linked computer handed it (inbox-far-wakes.ts): marked here, and that computer is told through the outbox.
     const far = store.message(body.id) ? null : farWakes.delivered(session, body.id);
     if (far) {
@@ -5674,7 +5674,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread the Inbox launched: its host puts the item in as a turn over the app-server it runs (the launch
     // engine is made below; the wake's first look runs after this function's synchronous part, when it exists).
     // Until it exists, a launched thread's item waits (never `codex queue`), and any other goes the queue's way.
-    deliver: (session, text) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text, item) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
     launched: (session) => launchedCodex(session),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item) => withdrawnTidy(item),
@@ -5699,7 +5699,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store: farHosts.store,
     commandOf: wakeCommandOf,
     // Until the launch engine exists (it is made below), a launched session's item waits.
-    deliver: (session, text) => (launchReady ? launch.deliver(INBOX_VIBE_HOST, session, text) : Promise.resolve("hold" as const)),
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_VIBE_HOST, session, text, item) : Promise.resolve("hold" as const)),
     launched: launchedVibe,
     skip: (item) => withdrawnTidy(item),
   });
@@ -5718,7 +5718,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const antigravityStartedWake = createInboxVibeWake({
     store: farHosts.store,
     commandOf: wakeCommandOf,
-    deliver: (session, text) => (launchReady ? launch.deliver(INBOX_ANTIGRAVITY_HOST, session, text) : Promise.resolve("hold" as const)),
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_ANTIGRAVITY_HOST, session, text, item) : Promise.resolve("hold" as const)),
     launched: launchedAntigravity,
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_ANTIGRAVITY_HOST, name: INBOX_ANTIGRAVITY_NAME, claimDir: "antigravity-deliver" },
@@ -6436,8 +6436,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     chatLive: coordinatorChatLive,
     // Its start failed, went missing or was stopped: not live, read without building the list (Try again starts it again).
     startEnded: (id) => {
-      const run = launch.threadRun(id)?.run?.state;
-      return run === "stopped" || run === "missing" || run === "failed";
+      const run = launch.threadRun(id)?.run;
+      // A failed turn is no failed start: its session runs on.
+      return run?.state === "stopped" || run?.state === "missing" || (run?.state === "failed" && !run.turn_error);
     },
     personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && m.author.kind === "person" && !m.coordinator_note),
     log: (line) => process.stderr.write(`${line}\n`),

@@ -13,11 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
+import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
-import { CODEX_SIGNED_OUT, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexWritesTrust } from "./inbox-launch-codex";
+import { CODEX_SIGNED_OUT, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
+import { launchNoteText } from "./inbox-launch-host";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -63,6 +66,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "project", root: folder });
   const clock = { ahead: 0 };
+  const logs: string[] = [];
   const launch = createInboxLaunch({
     store,
     // Codex has no bridge poll: its host's own process is what is live.
@@ -79,7 +83,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
-    log: () => {},
+    log: (line) => void logs.push(line),
     selfCommand: ["plannotator"],
     now: () => Date.now() + clock.ahead,
   });
@@ -88,7 +92,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     store,
     environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
-    deliver: (session, text) => launch.deliver("codex", session, text),
+    deliver: (session, text, item) => launch.deliver("codex", session, text, item),
     launched: (session) => launch.launched("codex", session),
     extraClis: [],
     log: () => {},
@@ -103,7 +107,9 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   };
   const stopRoute = (launchId: string) =>
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/stop`, "local");
-  return { store, project, folder, dataDir, codexHome, fake, launch, wake, clock, send, stopRoute };
+  const retryRoute = (launchId: string) =>
+    launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+  return { store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -276,6 +282,9 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("the start failed", () => t.store.message(root.id)!.launch!.error);
     expect(t.store.message(root.id)!.launch!.error).toMatchObject({ code: "failed", text: CODEX_SIGNED_OUT });
     expect(await t.launch.runOf(root.id)).toMatchObject({ state: "failed", cause: CODEX_SIGNED_OUT });
+    // A failed start: its agent reads ended (no Stop), and the thread's launch did not start.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "ended", live: false, stops: false });
+    expect(t.launch.didNotStart(root.id)).toBe(true);
     expect(t.fake.rpc("thread/start")).toHaveLength(0);
     await until("its app-server ended", () => t.fake.starts().every((start) => !t.fake.alive(start.pid)));
   });
@@ -294,6 +303,159 @@ describe("Codex through the launch engine, against the fake codex", () => {
     // Marked for the window's notification ("Codex couldn't answer").
     expect(note.turn_error).toBe(true);
   });
+
+  test("a model refusal's note names the Codex the Inbox ran: the version and path its check found; the Inbox log has them for any failed turn", async () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    const t = setup({ state: { failTurn: refusal, version: "codex-cli 0.165.3" } });
+    const root = await t.send("Do it.");
+    const note = await until("the note", () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .find((m) => m.author.kind === "agent" && m.body.startsWith("Codex's turn ended with an error:")),
+    );
+    const binary = join(t.fake.bin, "codex");
+    expect(note.body).toBe(`Codex's turn ended with an error: ${refusal} The Inbox ran Codex 0.165.3 from ${launchNoteText(binary, 300)}; a newer Codex may support this model.`);
+    expect(t.logs.some((line) => line.includes("a Codex turn ended with an error (codex 0.165.3 at ") && line.includes(binary))).toBe(true);
+  });
+
+  test("Codex upgraded in place while its app-server runs: that process's note names the version it was started from, a new process's the new one", async () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    const t = setup({ state: { version: "codex-cli 0.165.3" } });
+    const root = await t.send("Plan the move.");
+    await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    const noteIn = (threadId: string) => () =>
+      t.store
+        .threadMessageIds(threadId)
+        .map((id) => t.store.message(id)!)
+        .find((m) => m.author.kind === "agent" && m.body.startsWith("Codex's turn ended with an error:"));
+    // The same `codex` path is replaced by a newer version; a later check reads it (a new thread's start).
+    t.fake.set({ version: "codex-cli 0.170.0", failTurn: refusal });
+    const wrapper = join(t.fake.bin, "codex");
+    writeFileSync(wrapper, `${readFileSync(wrapper, "utf8")}# 0.170.0\n`);
+    t.clock.ahead += 60_000;
+    const target = t.launch.target({ launch: { agent: "codex", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Branch", body: "Look at the other branch.", resolveProject: async () => t.project });
+    const other = t.store.startPersonThread({ project_id: t.project.id, body: "Look at the other branch.", to: prepared.to, idempotency_key: "send-branch", thread_name: "Branch", launch: prepared.launch }).message;
+    t.launch.begin(other);
+    const binary = launchNoteText(join(t.fake.bin, "codex"), 300);
+    expect((await until("the new process's note", noteIn(other.id))).body).toContain(`The Inbox ran Codex 0.170.0 from ${binary};`);
+    // The first thread's app-server is the one started before the upgrade.
+    t.store.sendReply(root.id, { words: "Now the ledger.", idempotency_key: "reply-ledger" });
+    expect((await until("the old process's note", noteIn(root.id))).body).toContain(`The Inbox ran Codex 0.165.3 from ${binary};`);
+  });
+
+  test("another failed turn's note says nothing of which Codex ran; the Inbox log still names it", async () => {
+    const t = setup({ state: { failTurn: "You've hit your usage limit.", version: "codex-cli 0.165.3" } });
+    const root = await t.send("Do it.");
+    const note = await until("the note", () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .find((m) => m.author.kind === "agent" && m.body.startsWith("Codex's turn ended with an error:")),
+    );
+    expect(note.body).toBe("Codex's turn ended with an error: You've hit your usage limit.");
+    expect(t.logs.some((line) => line.includes("(codex 0.165.3 at ") && line.includes(join(t.fake.bin, "codex")))).toBe(true);
+  });
+
+  test("a failed turn makes the run line \"couldn't answer\" (one note, however often swept), the coordinator's watch reads it as failed, and the next good turn clears it", async () => {
+    const t = setup({ state: { failTurn: "You've hit your usage limit." } });
+    const root = await t.send("Do it.");
+    const notes = () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .filter((m) => m.author.kind === "agent");
+    await until("the note", () => notes().length > 0);
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    const run = (await t.launch.runOf(root.id))!;
+    expect(run).toMatchObject({ state: "failed", turn_error: true });
+    expect(notes().map((m) => m.body)).toEqual(["Codex's turn ended with an error: You've hit your usage limit."]);
+    expect(coordinatorWatchStateOf(root.thread_id, run)).toBe("failed");
+    // Its app-server runs on, though it never called an Inbox MCP tool (no live session names it): listed live and
+    // idle with Stop, a reply goes to it, and no Ship or Reviews reader takes it for a start that failed.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "idle", live: true, stops: true, launch: { run: "failed", turn_error: true } });
+    expect(t.launch.resumes(root.id, t.store.message(root.id)!.to!.session)).toBe(true);
+    expect(t.launch.didNotStart(root.id)).toBe(false);
+
+    // The next turn ends well: the line goes, the note stays.
+    t.fake.set({});
+    const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;
+    await until("the good turn went in", () => t.fake.turnTexts().some((text) => text.includes("Try once more.")));
+    await until("the reply marked delivered", () => t.store.message(good.id)!.delivery);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    expect(notes()).toHaveLength(1);
+  });
+
+  test("Try again after a failed turn for the person's message: that message goes in once more as one turn, then the line clears", async () => {
+    const t = setup();
+    const root = await t.send("Plan the move.");
+    await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    // The person's reply, whose turn fails.
+    t.fake.set({ failTurn: "You've hit your usage limit." });
+    const reply = t.store.sendReply(root.id, { words: "Now the ledger.", idempotency_key: "reply-ledger" }).reply!;
+    const run = await until("the failed line", async () => (t.launch.sweep(true), ((await t.launch.runOf(root.id))?.turn_error ? await t.launch.runOf(root.id) : null)));
+    expect(run).toMatchObject({ state: "failed", turn_error: true });
+    expect(run!.no_retry).toBeUndefined();
+    await until("the reply marked delivered", () => t.store.message(reply.id)!.delivery);
+
+    t.fake.set({});
+    const pressed = (await (await t.retryRoute(root.launch!.id))!.json()) as { run: { state: string } | null };
+    expect(pressed.run?.state).not.toBe("failed");
+    const carrying = () => t.fake.turnTexts().filter((text) => text.includes("Now the ledger."));
+    await until("the reply went in again", () => carrying().length === 2);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    for (let i = 0; i < 3; i++) t.launch.sweep(true);
+    await Bun.sleep(300);
+    // Exactly one new turn, and it carried that reply: never the root the agent had already answered.
+    expect(t.fake.turnTexts()).toHaveLength(3);
+    expect(carrying()).toHaveLength(2);
+    expect(t.fake.turnTexts().filter((text) => text.includes("Plan the move."))).toHaveLength(1);
+  });
+
+  test("a turn that fails as it starts (its end read before turn/start's answer): the line is \"couldn't answer\" for that message, never stuck working, and Try again sends it", async () => {
+    const t = setup();
+    const root = await t.send("Plan the move.");
+    await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    t.fake.set({ failTurn: "You've hit your usage limit.", failAtOnce: true });
+    const reply = t.store.sendReply(root.id, { words: "Now the ledger.", idempotency_key: "reply-ledger" }).reply!;
+    await until("the reply marked delivered", () => t.store.message(reply.id)!.delivery);
+    const run = await until("the failed line", async () => (t.launch.sweep(true), ((await t.launch.runOf(root.id))?.turn_error ? await t.launch.runOf(root.id) : null)));
+    expect(run).toMatchObject({ state: "failed", turn_error: true });
+    expect(run!.no_retry).toBeUndefined();
+
+    t.fake.set({});
+    await t.retryRoute(root.launch!.id);
+    await until("the reply went in again", () => t.fake.turnTexts().filter((text) => text.includes("Now the ledger.")).length === 2);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+  });
+
+  for (const what of ["a Ship note", "another thread's message"] as const) {
+    test(`a failed turn for ${what}: the line offers no Try again, and a press sends nothing again`, async () => {
+      const t = setup();
+      const root = await t.send("Plan the move.");
+      const session = await until("the thread", () => t.store.message(root.id)!.to?.session.startsWith("launch:") === false && t.store.message(root.id)!.to!.session);
+      await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+      t.fake.set({ failTurn: "You've hit your usage limit." });
+      const to = t.store.message(root.id)!.to!;
+      const item =
+        what === "a Ship note"
+          ? t.store.tellShip(root.thread_id, { body: "The PR's checks failed.", to, ship_note: { ship: "shp_1", kind: "watch" } })!
+          : t.store.startPersonThread({ project_id: t.project.id, body: "Look at the other branch.", to, idempotency_key: "other-thread", thread_name: "Other" }).message;
+      await until("the item went in", () => t.store.message(item.id)!.delivery?.session === session);
+      const run = await until("the failed line", async () => (t.launch.sweep(true), ((await t.launch.runOf(root.id))?.turn_error ? await t.launch.runOf(root.id) : null)));
+      expect(run).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+
+      // An older window still showing Try again: nothing goes in again, and the line stays as it was.
+      t.fake.set({});
+      const pressed = (await (await t.retryRoute(root.launch!.id))!.json()) as { run: { state: string; no_retry?: boolean } | null };
+      expect(pressed.run).toMatchObject({ state: "failed", no_retry: true });
+      await Bun.sleep(300);
+      t.launch.sweep(true);
+      expect(t.fake.turnTexts()).toHaveLength(2);
+      expect(t.store.message(root.id)!.delivery?.session).toBe(session);
+    });
+  }
 
   test("an approval is the permission card, and Allow once answers accept", async () => {
     const t = setup();
@@ -316,6 +478,23 @@ describe("Codex through the launch engine, against the fake codex", () => {
 });
 
 describe("Codex host pieces", () => {
+  test("a model refusal names the Codex that ran only when its version and path are known, whole after a long error", () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    const ran = { path: "/usr/local/bin/codex", version: "0.165.0" };
+    const sentence = " The Inbox ran Codex 0.165.0 from /usr/local/bin/codex; a newer Codex may support this model.";
+    expect(codexTurnErrorNote(refusal, ran)).toBe(`Codex's turn ended with an error: ${refusal}${sentence}`);
+    expect(codexTurnErrorNote("400 Bad Request: MODEL IS NOT SUPPORTED", ran)).toBe(`Codex's turn ended with an error: 400 Bad Request: MODEL IS NOT SUPPORTED.${sentence}`);
+    // Unknown version or path: nothing is added.
+    expect(codexTurnErrorNote(refusal, { path: ran.path, version: null })).toBe(`Codex's turn ended with an error: ${refusal}`);
+    expect(codexTurnErrorNote(refusal, null)).toBe(`Codex's turn ended with an error: ${refusal}`);
+    expect(codexTurnErrorNote(refusal, { path: "", version: "0.165.0" })).toBe(`Codex's turn ended with an error: ${refusal}`);
+    // Another error: nothing is added.
+    expect(codexTurnErrorNote("You've hit your usage limit.", ran)).toBe("Codex's turn ended with an error: You've hit your usage limit.");
+    // A long error is cut as before; the sentence follows it whole.
+    const long = codexTurnErrorNote(`${refusal} ${"Details follow here. ".repeat(40)}`, ran);
+    expect(long.endsWith(`…${sentence}`)).toBe(true);
+  });
+
   test("the spawn env keeps the person's names and drops Plannotator's and an outer Codex thread's", () => {
     expect(codexSpawnEnv({ PATH: "/bin", CODEX_HOME: "/h/.codex", CODEX_THREAD_ID: "t", CODEX_SANDBOX: "seatbelt", PLANNOTATOR_PORT: "1", OPENAI_API_KEY: "k" }, "/data")).toEqual({
       PATH: "/bin",

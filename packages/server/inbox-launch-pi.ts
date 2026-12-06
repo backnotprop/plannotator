@@ -62,7 +62,7 @@ import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext } from "./inbox-launch-host";
+import { launchNoteText, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 export const PI = "pi" as const;
 export const PI_NAME = "Pi";
@@ -418,6 +418,13 @@ interface PiProcess {
   pollsAtExit: number | null;
   /** The error a run just ended in, held until Pi settles (no retry, compaction or continuation follows). */
   turnError: { text: string; timer: ReturnType<typeof setTimeout> | null } | null;
+  /** The last run's error once noted (its note is in the thread): null once a run starts. */
+  failed?: LaunchTurnError | null;
+  /**
+   * Since when an item the session took is this process's next run's (`launchTurnItem`): its spawn, then each run's
+   * end. The item the session took before a restart is never the new process's.
+   */
+  itemsSince: number;
   /** Notes said before the agent named its new session (an extension's dialog at its start): written once it has. */
   later?: (() => void)[];
 }
@@ -651,12 +658,17 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.busy = true;
       // A retry or continuation: its own end decides.
       holdError(p, null);
+      p.failed = null;
     } else if (event.type === "agent_settled" || (event.type === "agent_end" && event.willRetry !== true)) p.busy = false;
     else if (event.type === "extension_ui_request" && DIALOGS.has(String(event.method))) dialog(p, event);
     if (event.type === "agent_end" && event.willRetry !== true) {
       const error = piTurnError(event.messages);
       holdError(p, error === undefined ? null : error);
-    } else if (event.type === "agent_settled") turnErrorNote(p);
+      if (error === undefined) p.itemsSince = Date.now();
+    } else if (event.type === "agent_settled") {
+      turnErrorNote(p);
+      p.itemsSince = Date.now();
+    }
     // A compaction may continue the run (an overflow): the held error waits for it.
     else if (event.type === "compaction_start" && p.turnError?.timer) {
       clearTimeout(p.turnError.timer);
@@ -682,7 +694,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // Never into a launch folder a Delete removed meanwhile.
     if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${BIN} ${p.session}: the turn ended with an error: ${held.text.slice(0, 2000)}`);
     ctx.log(`Inbox launch ${p.launchId}: ${piArticled(NAME, false)} turn ended with an error: ${held.text.slice(0, 200)}`);
-    note(p.launchId, p.session, piTurnErrorNote(held.text, NAME), `pi-error-${p.launchId}-${Date.now()}-${++errorNotes}`, true);
+    const at = Date.now();
+    const key = `${at}-${++errorNotes}`;
+    note(p.launchId, p.session, piTurnErrorNote(held.text, NAME), `pi-error-${p.launchId}-${key}`, true);
+    // The run line's "couldn't answer" (`turnError`), until the next run starts; Try again sends the item the
+    // extension handed it for this run (`delivered`), if it took one since the run before on this process.
+    p.failed = { key, text: held.text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(p.session), p.itemsSince) };
+    p.itemsSince = Date.now();
   };
 
   type SpawnResult = { ok: true; session: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; stray?: true };
@@ -724,7 +742,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       return { ok: false, cancelled: false, missing: false, text: piCause(text), output: text };
     }
     // A new session of an agent that picks its own id is kept under the launch until it says which.
-    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null };
+    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now() };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -1030,6 +1048,11 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
       if (handingOff(session) || heldElsewhere(session)) return { busy: null, busySince: null, polls: (pollsSeen.get(session) ?? 0) + 1 };
       return null;
+    },
+
+    /** The error its last run ended in, once noted (its note is already in the thread), on this Inbox's process. */
+    turnError(_launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
+      return running(session)?.failed ?? null;
     },
 
     /**

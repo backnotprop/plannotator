@@ -54,6 +54,8 @@ export interface FakePiConfig {
   turnError?: string | null;
   /** With `turnError`: this many runs end in it with `willRetry: true` first (Pi's auto-retry). */
   retries?: number;
+  /** With `turnError`: the run fails at once and ends before the extension says `delivered` (that comes 400 ms later). */
+  deliveredLate?: boolean;
   /** false: no `agent_settled` (a Pi before 0.80.4). */
   settles?: boolean;
   /** One turn of the RPC process's own as the session starts (no Inbox message). */
