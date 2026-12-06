@@ -6,8 +6,11 @@
  * What this catches: anything of it showing while the switch is off; no way in with the switch on and no coordinator;
  * the entry opening an ordinary New message (no chip, a draft kept, To empty); a Send that never makes the thread a
  * coordinator, or makes it through another call than the "…" menu's (`POST /api/inbox/coordinators`); a To whose
- * thread cannot be a coordinator sent anyway; a make refused after the Send leaving the person in the dark; the chip
- * turned off still making one; the sidebar with a coordinator changing.
+ * thread cannot be a coordinator sent anyway; a make refused or failed after the Send leaving the person in the dark;
+ * the chip turned off still making one, or not giving back a plain New message (its Board chip, its title); typed
+ * words lost on Escape, the chip on or off; "Send to that thread" offered with the chip on (it would reply into an old
+ * thread and make nothing); To defaulting to a linked machine's project, which a coordinator cannot start in; the
+ * "Coordinators" heading taking the sticky section heading's row; no way to start a second coordinator.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -17,6 +20,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ComposeRequest } from '../compose/ComposeDialog';
 import type { ComposerPrefill } from '../compose/openComposer';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://127.0.0.1:4000/');
@@ -27,6 +31,8 @@ const { OPEN_COMPOSER_EVENT, composeRequestOf } = await import('../compose/openC
 const { readRoute } = await import('../app/route');
 const { setCoordinatorsForTest, resetCoordinatorsForTest, useCoordinators } = await import('./coordinatorStore');
 const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+const { resetMachineRoutes, setSelfMachine } = await import('../inboxUrl');
+const { resetMachineLaunchesForTests } = (hasDom ? await import('../compose/useMachineLaunches') : {}) as typeof import('../compose/useMachineLaunches');
 
 const PROJECT = { id: 'prj_harbor', name: 'harbor', root: '/Users/me/work/harbor', exists: true };
 const NOT_A_CHAT = 'Only a thread you started with an agent the Inbox launched can be one.';
@@ -39,6 +45,10 @@ let realFetch: typeof fetch;
 let makes: Record<string, unknown>[] = [];
 let makeAnswer: () => Response;
 let starts: unknown[] = [];
+/** The drafts compose kept (`POST /api/inbox/drafts/:id`), the newest body by id. */
+let kept = new Map<string, string>();
+/** More of the Inbox's routes, for compose over the real api (no transport): answered first, null to fall through. */
+let routes: (url: URL, init?: RequestInit) => Response | null = () => null;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -47,6 +57,8 @@ beforeEach(() => {
   realFetch = globalThis.fetch;
   makes = [];
   starts = [];
+  kept = new Map();
+  routes = () => null;
   window.location.hash = '';
   window.localStorage.clear();
   makeAnswer = () => json({ ok: true, coordinator: coordinator(9, 'thr_1') });
@@ -56,7 +68,14 @@ beforeEach(() => {
       makes.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       return makeAnswer();
     }
-    return json({ error: 'not here' }, 404);
+    const draft = /^\/api\/inbox\/drafts\/([^/]+)$/.exec(url.pathname);
+    if (draft && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { body: string };
+      kept.set(draft[1]!, body.body);
+      const at = new Date().toISOString();
+      return json({ draft: { v: 1, id: draft[1], created_at: at, updated_at: at, body: body.body, to: null, project: null, files: [], status: 'none' } });
+    }
+    return routes(url, init) ?? json({ error: 'not here' }, 404);
   }) as typeof fetch;
 });
 
@@ -70,6 +89,8 @@ afterEach(() => {
   window.location.hash = '';
   globalThis.fetch = realFetch;
   resetCoordinatorsForTest();
+  resetMachineRoutes();
+  resetMachineLaunchesForTests();
 });
 
 async function until(check: () => boolean, what: string) {
@@ -114,22 +135,28 @@ function StoreProbe() {
 
 const inDialog = <T extends Element = HTMLElement>(selector: string) => document.querySelector('dialog[data-compose]')!.querySelector<T>(selector);
 
-async function compose(request: ComposeRequest) {
+/**
+ * Compose as App draws it. `drafts`: kept as the window keeps them (`POST /api/inbox/drafts/:id`); `api`: over the
+ * real api (no transport: what the window's own compose does, "Send to that thread" and linked machines included).
+ */
+async function compose(request: ComposeRequest, options: { drafts?: boolean; api?: boolean; current?: { id: string; root: string; name: string }; onClose?: () => void } = {}) {
+  const current = options.current ?? { id: PROJECT.id, root: PROJECT.root, name: PROJECT.name };
   mount(
     <>
       <StoreProbe />
       <ComposeDialog
         request={request}
         phone={false}
-        current={{ id: PROJECT.id, root: PROJECT.root, name: PROJECT.name }}
+        current={current}
         lastSent={null}
         home="/Users/me"
         board
         onSent={() => {}}
+        {...(options.api ? { onJoined: () => {} } : {})}
         onSaved={() => {}}
         onDeleted={() => {}}
-        onClose={() => {}}
-        transport={{
+        onClose={options.onClose ?? (() => {})}
+        transport={options.api ? undefined : {
           sessions: async () => ({
             serverSession: 's',
             home: '/Users/me',
@@ -140,7 +167,7 @@ async function compose(request: ComposeRequest) {
             starts.push(input.to);
             return { thread_id: 'thr_1', launch: { id: 'lch_1', state: 'starting' } } as unknown as { thread_id: string };
           },
-          drafts: false,
+          drafts: options.drafts ?? false,
           uploads: false,
         }}
       />
@@ -188,12 +215,27 @@ test.skipIf(!hasDom)('switch on, no coordinator: New coordinator under Inbox ope
   expect(request.coordinator).toBe(true);
 });
 
-test.skipIf(!hasDom)('switch on with one coordinator: its entry as today, no New coordinator; two: the group heading carries "+"', async () => {
+/** The sidebar's "+" opens what the sidebar's New coordinator opens. */
+function opensNewCoordinator(plus: HTMLButtonElement) {
+  const asked: ComposerPrefill[] = [];
+  const listen = (event: Event) => void asked.push((event as CustomEvent<ComposerPrefill>).detail);
+  window.addEventListener(OPEN_COMPOSER_EVENT, listen);
+  act(() => plus.click());
+  window.removeEventListener(OPEN_COMPOSER_EVENT, listen);
+  expect(asked).toEqual([NEW_COORDINATOR_PREFILL]);
+}
+
+test.skipIf(!hasDom)('switch on with one coordinator: its entry, with a "+" to start another; two: the group heading carries it', async () => {
   setCoordinatorsForTest(true, [coordinator(1)]);
   let side = await sidebar();
   await until(() => side.querySelector('[data-coordinator-nav]') !== null, 'its entry');
-  expect(side.querySelector('[data-coordinator-new]')).toBeNull();
+  // No heading with one, and no "New coordinator" row: the "+" on its entry is the way to a second.
   expect(side.querySelector('[data-coordinator-group]')).toBeNull();
+  expect(side.textContent).not.toContain('New coordinator');
+  const onEntry = side.querySelector<HTMLButtonElement>('[data-coordinator-new="entry"]');
+  expect(onEntry?.getAttribute('aria-label')).toBe('New coordinator');
+  expect(onEntry?.hasAttribute('title')).toBe(false);
+  opensNewCoordinator(onEntry!);
   act(() => root?.unmount());
   host?.remove();
   setCoordinatorsForTest(true, [coordinator(1), coordinator(2)]);
@@ -201,7 +243,12 @@ test.skipIf(!hasDom)('switch on with one coordinator: its entry as today, no New
   await until(() => side.querySelector('[data-coordinator-group]') !== null, 'the group');
   const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-group] [data-coordinator-new="group"]');
   expect(plus?.getAttribute('aria-label')).toBe('New coordinator');
+  opensNewCoordinator(plus!);
   expect(side.querySelectorAll('[data-coordinator-nav]').length).toBe(2);
+  expect(side.querySelector('[data-coordinator-new="entry"]')).toBeNull();
+  // The heading stays the quiet one it was: never a section's sticky heading row (`.ib-secrow`, inbox.css), which
+  // sticks it to the scroll's top and, in the phone's sheet, draws it as the sheet's 44 px headings.
+  expect(side.querySelector('[data-coordinator-group] h3')?.closest('.ib-secrow')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the composer in coordinator mode: the Coordinator chip pressed in the Board chip\'s place, To a new session', async () => {
@@ -253,6 +300,183 @@ test.skipIf(!hasDom)('a make refused after the Send: the thread stays and opens,
   expect(starts.length).toBe(1);
   expect(readRoute().thread).toBe('thr_1');
   expect(document.querySelector('[data-probe-live]')?.getAttribute('data-probe-live')).toBe('');
+});
+
+test.skipIf(!hasDom)('a make that never reached the Inbox, or a garbled answer: the thread opens and the toast has plain words', async () => {
+  setCoordinatorsForTest(true, []);
+  const toasts: string[] = [];
+  const sendOnce = async () => {
+    await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code', (t) => toasts.push(t.lead)));
+    await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+    typeWords();
+    act(() => inDialog('[data-compose-send]')!.click());
+    await until(() => toasts.length > 0, 'the toast');
+    await until(() => readRoute().thread === 'thr_1', 'the thread open');
+  };
+  const warned = console.warn;
+  console.warn = () => {};
+  try {
+    makeAnswer = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    await sendOnce();
+    expect(toasts).toEqual(['The Inbox did not answer. Try again in a moment.']);
+    act(() => root?.unmount());
+    host?.remove();
+    window.location.hash = '';
+    toasts.length = 0;
+    makeAnswer = () => new Response('{"ok": tru', { status: 200, headers: { 'content-type': 'application/json' } });
+    await sendOnce();
+    expect(toasts).toEqual(['That did not work; try again.']);
+  } finally {
+    console.warn = warned;
+  }
+});
+
+test.skipIf(!hasDom)('a person who went elsewhere while the make was out is not pulled back to the chat', async () => {
+  setCoordinatorsForTest(true, []);
+  let answer: (r: Response) => void = () => {};
+  makeAnswer = () => new Promise<Response>((resolve) => (answer = resolve)) as unknown as Response;
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => makes.length === 1, 'the make');
+  window.location.hash = '#settings';
+  await act(async () => answer(json({ ok: true, coordinator: coordinator(9, 'thr_1') })));
+  await until(() => document.querySelector('[data-probe-live]')?.getAttribute('data-probe-live') === 'thr_1', 'the coordinator made');
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  expect(readRoute().page).toBe('settings');
+  expect(readRoute().thread ?? null).toBeNull();
+});
+
+test.skipIf(!hasDom)("made: focus goes to the chat that opened, not left on the page (the sidebar's New coordinator is gone)", async () => {
+  setCoordinatorsForTest(true, []);
+  let answer: (r: Response) => void = () => {};
+  makeAnswer = () => new Promise<Response>((resolve) => (answer = resolve)) as unknown as Response;
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => makes.length === 1, 'the make');
+  // Send closed compose (App does), and the chat's pane is drawn: its subject is the pane's focus target.
+  act(() => root?.unmount());
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  pane.innerHTML = '<h2 class="ib-subject" tabindex="-1">Look after the harbor release</h2>';
+  document.body.appendChild(pane);
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  await act(async () => answer(json({ ok: true, coordinator: coordinator(9, 'thr_1') })));
+  await until(() => readRoute().thread === 'thr_1', 'its chat open');
+  await act(() => new Promise((r) => setTimeout(r, 450)));
+  expectFocusOn(pane.querySelector('h2'), "the chat's subject");
+});
+
+test.skipIf(!hasDom)('Escape with the chip pressed keeps the typed words as a draft, as New message does', async () => {
+  setCoordinatorsForTest(true, []);
+  let closed = 0;
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true, onClose: () => void closed++ });
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  typeWords();
+  act(() => void document.querySelector('dialog[data-compose]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await until(() => [...kept.values()].includes('Look after the harbor release.'), 'the words kept');
+  expect(closed).toBe(0);
+  expect(starts).toEqual([]);
+  expect(makes).toEqual([]);
+});
+
+test.skipIf(!hasDom)('the chip turned off: a plain New message (its title, the Board chip back, Escape keeps the words)', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  expect(inDialog('[data-compose-board]')).toBeNull();
+  act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
+  expect(inDialog('h2')?.textContent).toBe('New message');
+  expect(inDialog('[data-compose-board]')).not.toBeNull();
+  // Still there, unpressed: the person can press it again.
+  expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('false');
+  typeWords();
+  act(() => void document.querySelector('dialog[data-compose]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await until(() => [...kept.values()].includes('Look after the harbor release.'), 'the words kept');
+});
+
+/** The open thread already named "launch notes" in harbor. */
+const TAKEN_ROOT = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMB';
+function takenThread() {
+  const base = { project_id: PROJECT.id, thread_id: TAKEN_ROOT, subject_question: null, resolved_at: null };
+  const first = { ...base, id: TAKEN_ROOT, reply_to: null, author: { kind: 'person' }, subject: 'Launch notes', body: 'Start the launch notes.', created_at: '2026-12-05T15:04:00.000Z', idempotency_key: 'c1', to: { host: 'codex', session: 'ses_codex' }, started_by_person: true, thread_name: 'Launch notes' };
+  return { thread_id: TAKEN_ROOT, project: { ...PROJECT, key: 'harbor-abcdef', created_at: '2026-12-01T10:00:00.000Z' }, subject: 'Launch notes', thread_name: 'Launch notes', resolved_at: null, messages: [first] };
+}
+const LAUNCH = { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [PROJECT], scratch: { root: '/Users/me/scratch' } };
+
+test.skipIf(!hasDom)('a taken name with the chip pressed: no "Send to that thread" (it would reply into an old thread and make nothing)', async () => {
+  setCoordinatorsForTest(true, []);
+  routes = (url, init) => {
+    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/me', projects: [], launch: LAUNCH });
+    if (url.pathname === '/api/inbox/messages' && init?.method === 'POST') return json({ code: 'thread_name_taken', error: 'Another open thread in this project is already named that.', field: 'thread_name', thread_id: TAKEN_ROOT }, 409);
+    if (url.pathname.startsWith(`/api/inbox/threads/${TAKEN_ROOT}`)) return json({ serverSession: 's', cursor: 1, thread: takenThread() });
+    return json({});
+  };
+  const refusedName = async (pressed: boolean) => {
+    await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true });
+    await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+    if (!pressed) act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
+    typeWords();
+    const name = inDialog<HTMLInputElement>('input[aria-label="Thread name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'launch notes');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => inDialog('[data-compose-send]')!.click());
+    await until(() => inDialog('[data-compose-thread-name-error]') !== null, 'the taken name said');
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+  };
+  // The chip off (a plain New message): the offer is there, so the setup reaches it.
+  await refusedName(false);
+  await until(() => inDialog('[data-compose-thread-name-join]') !== null, 'the offer for a plain New message');
+  act(() => root?.unmount());
+  host?.remove();
+  // Pressed: the name is said, and the person renames; nothing offers to reply into the old thread.
+  await refusedName(true);
+  expect(inDialog('[data-compose-thread-name-join]')).toBeNull();
+  expect(makes).toEqual([]);
+});
+
+test.skipIf(!hasDom)("To starts on this computer while the chip is pressed, though a linked machine's project is the one shown", async () => {
+  setCoordinatorsForTest(true, []);
+  const SELF = `ibx_01K${'0'.repeat(22)}S`;
+  const MAC = `ibx_01K${'0'.repeat(22)}M`;
+  const view = (id: string, name: string, over: Record<string, unknown> = {}) => ({ id, name, self: id === SELF, state: 'online', since: '2026-12-05T08:00:00.000Z', reason: null, version: '0.29.0', address: null, both_ways: true, waiting: 0, list_cursor: 1, snoozes: true, launch: true, ...over });
+  const FERN = { id: 'prj_fern', name: 'fern-api', root: '/Users/me/code/fern-api', exists: true };
+  setSelfMachine(SELF);
+  routes = (url) => {
+    if (url.pathname.startsWith('/api/inbox/machines')) return json({ self: SELF, machines: [view(SELF, 'Studio', { launch: null }), view(MAC, 'MacBook')] });
+    if (url.pathname.startsWith(`/api/inbox/m/${MAC}/sessions`)) return json({ serverSession: 'm', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [FERN] } });
+    // This computer can launch but has no project of its own yet: its default waits for the linked machine's read.
+    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [] } });
+    return json({});
+  };
+  /** The folder a new session starts in (To's folder chip, with its machine when it is a linked one's), once the reads are in. */
+  const folderOf = async (request: ComposeRequest) => {
+    await compose(request, { api: true, current: { id: FERN.id, root: FERN.root, name: FERN.name } });
+    await act(() => new Promise((r) => setTimeout(r, 250)));
+    const words = inDialog('[data-compose-folder]')?.textContent ?? '';
+    act(() => root?.unmount());
+    host?.remove();
+    return words;
+  };
+  // A plain new session: the project shown, the linked machine's.
+  expect(await folderOf(composeRequestOf({ body: '', to: 'new' }, 'claude-code'))).toContain('fern-api');
+  // New coordinator: never a linked machine's project the person did not choose (its Send would be refused); To waits for them.
+  expect(await folderOf(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'))).not.toContain('fern-api');
+});
+
+test.skipIf(!hasDom)('To starts in a project on this computer while the chip is pressed, the one shown when it is here', async () => {
+  setCoordinatorsForTest(true, []);
+  const QUILL = { id: 'prj_quill', name: 'quill-docs', root: '/Users/me/code/quill-docs', exists: true };
+  routes = (url) => (url.pathname === '/api/inbox/sessions' ? json({ serverSession: 's', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [PROJECT, QUILL] } }) : json({}));
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true, current: { id: QUILL.id, root: QUILL.root, name: QUILL.name } });
+  await until(() => (inDialog('[data-compose-folder]')?.textContent ?? '').includes('quill-docs'), 'the project shown in To');
 });
 
 test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made', async () => {

@@ -5,7 +5,9 @@
  * "…" → "Make this a coordinator" (`coordinatorWrites.make`), and opens its chat. A To that cannot give a coordinator's
  * chat (a running session, another computer's agent) is refused before anything is sent, in the rules' own words
  * (packages/shared/inbox/coordinator.ts `chatRefusal`). A make that fails leaves the thread as an ordinary one: it
- * opens, and the toast says why. Compose keeps no draft for it, as New review keeps none: Escape leaves nothing.
+ * opens, and the toast says why. Its words are kept as a draft as New message's are (Escape keeps them); a kept draft
+ * reopens as a plain New message. To starts on this computer by default while the chip is pressed. With it pressed,
+ * compose never offers "Send to that thread" (an old thread could not be made a coordinator by this Send).
  */
 import { useState } from 'react';
 import { chatRefusal } from '../../shared/inbox/coordinator';
@@ -29,12 +31,22 @@ export function coordinatorSendRefusal(start: { machine: string | null } | null)
   return chatRefusal({ id: 'new', thread_id: 'new', started_by_person: true, ...(start ? { launch: true } : {}) })?.message ?? null;
 }
 
-/** Compose's side of it: the chip (only when opened as New coordinator) and the check its Send makes. */
+/** Only this computer's projects (a linked machine's agent cannot be a coordinator's chat), while `on`. */
+export function localStartsOf<L extends { projects: readonly object[] }>(launch: L | undefined, on: boolean): L | undefined {
+  return on && launch ? ({ ...launch, projects: launch.projects.filter((p) => !(p as { machine?: string | null }).machine) } as L) : launch;
+}
+
+/**
+ * Compose's side of it: the chip (only when opened as New coordinator; turned off, compose is a plain New message
+ * beside it), the check its Send makes, and To's default start on this computer while it is pressed (`starts`).
+ */
 export function useCoordinatorCompose(asked: boolean | undefined) {
   const [on, setOn] = useState(!!asked);
+  const pressed = !!asked && on;
   return {
-    on: !!asked && on,
-    refusal: (start: { machine: string | null } | null) => (asked && on ? coordinatorSendRefusal(start) : null),
+    on: pressed,
+    refusal: (start: { machine: string | null } | null) => (pressed ? coordinatorSendRefusal(start) : null),
+    starts: <L extends { projects: readonly object[] }>(launch: L | undefined) => localStartsOf(launch, pressed),
     chip: asked ? <CoordinatorChip on={on} onToggle={() => setOn(!on)} /> : null,
   };
 }

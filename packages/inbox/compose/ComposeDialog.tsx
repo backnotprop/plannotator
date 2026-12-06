@@ -236,7 +236,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const { request, phone, lastSent, home, transport } = props, current = request.project ?? props.current;
   // New review keeps no draft: its words are a few, and what it reviews is chosen again in a moment.
   const box = request.review ?? null;
-  const keepsDrafts = (transport?.drafts ?? true) && !box && !request.coordinator;
+  const keepsDrafts = (transport?.drafts ?? true) && !box; // New coordinator's words too: a kept one reopens as New message.
   const co = useCoordinatorCompose(request.coordinator);
   const takesFiles = transport?.uploads ?? true;
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -283,7 +283,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // The Board chip: a draft's own choice, else this browser's last one. Never in Create thread (the card is the Board's
   // already), and shown only while the Board is on; a draft keeps its choice while the Board is off.
   const [boardOn, setBoardOn] = useState(() => (request.draft ? request.draft.board_request === true : composeBoardChoice()));
-  const boardChip = props.board === true && !card && !box && !request.coordinator;
+  const boardChip = props.board === true && !card && !box && !co.on;
   const boardRequest = !card && boardOn;
   // The thread's name (its chip): follows the message until the person types in it (ThreadNameChip).
   const [nameState, setNameState] = useState<ThreadNameState>(() => threadNameStateOf(request.draft ?? (request.threadName ?? (box && typed.threadName) ? { thread_name: request.threadName ?? typed.threadName! } : null)));
@@ -439,7 +439,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const launchPicked = useRef(false);
   useEffect(() => {
     if (!request.launch || launchPicked.current || startPick || chosen || !startLaunch || !canStart) return;
-    const project = defaultStartProject(startLaunch, current);
+    const project = defaultStartProject(co.starts(startLaunch), current); // New coordinator: this computer's.
     if (!project) return;
     launchPicked.current = true;
     const agent = startLaunch.agents.find((a) => a.agent === request.launch!.agent) ?? startLaunch.agents[0]!;
@@ -761,7 +761,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // ── sending ──
   // "Send to that thread" is a plain message into a thread of this computer: never a review, a Board card's thread, a
   // PR hand-off or another machine's project, whose Sends carry more than a reply can.
-  const joinsThreads = !!props.onJoined && !transport && !box && !card && !pulls && !start?.machine;
+  const joinsThreads = !!props.onJoined && !transport && !box && !card && !pulls && !start?.machine && !co.on; // Never a New coordinator's.
   // Another To may be another project: the thread read for the old one is not offered for it.
   useEffect(() => {
     setNameHolder(null);
@@ -793,8 +793,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError(anyLive || canStart ? 'Nothing sent: choose a live agent first.' : box ? 'Nothing sent: no live agent is chosen.' : NOTHING_SENT_NO_AGENT);
       return;
     }
-    const coRefused = co.refusal(start); // New coordinator: a To whose thread cannot be one is refused in the rules' words.
-    if (coRefused) return void setError(coRefused);
+    if (co.refusal(start)) return void setError(co.refusal(start)); // New coordinator: a To that cannot be one, in the rules' words.
     if (box && reviewKind === 'pr' && !boxPull && !linkOnly) {
       setError('Nothing sent: choose a pull request first.');
       return;
@@ -1129,7 +1128,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const loading = !model;
   // Save draft only for something written: an empty compose offers none.
   const saveOffered = keepsDrafts && !sendable && !loading && !empty;
-  const title = box ? 'New review' : draft ? 'Draft' : request.coordinator ? NEW_COORDINATOR : 'New message';
+  const title = box ? 'New review' : co.on ? NEW_COORDINATOR : draft ? 'Draft' : 'New message';
   // A scratch start names the folder a Send would make now (from the thread's name).
   const scratchFolder = launch?.scratch ? scratchFolderOf(launch.scratch.root, threadName.trim() || (reviewName ?? suggested)) : null;
   // Linked machines: the folder menu's groups, each scratch row named for its own machine's root and the thread's name.
@@ -1818,7 +1817,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }}
           idBase={`ib-cp-tname-${uid}`}
         />
-        {co.chip ?? (boardChip && <BoardChip on={boardOn} onToggle={() => (setBoardOn(!boardOn), rememberComposeBoardChoice(!boardOn))} />)}
+        {co.chip}
+        {boardChip && <BoardChip on={boardOn} onToggle={() => (setBoardOn(!boardOn), rememberComposeBoardChoice(!boardOn))} />}
       </div>
       {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}

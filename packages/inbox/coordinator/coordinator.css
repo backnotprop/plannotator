@@ -231,9 +231,21 @@
 .ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
 .pn-inbox h3.ib-co-sec { margin-bottom: 0; line-height: inherit; letter-spacing: normal; }
 .pn-inbox .ib-co-sec:hover { background: none; color: var(--muted-foreground); }
-/* The group heading's "+" (New coordinator) at the row's end, as Agents' Add agent; the heading stays quiet while the row is pointed at. */
-.pn-inbox .ib-proj-sort.ib-co-add { right: 4px; }
-.pn-inbox .ib-co-secrow:hover > .ib-co-sec { background: none; color: var(--muted-foreground); }
+/* New coordinator's "+" (NewCoordinatorPlus) at the end of the "Coordinators" heading, or of the one coordinator's
+   entry: a project row's "+" (inbox.css `.ib-pplus`), shown while the row is pointed at or focused, always where
+   nothing can hover. The heading and the entry are drawn as they are; the entry's count gives the "+" its place. */
+.ib-co-plusrow { position: relative; }
+.pn-inbox .ib-pplus.ib-co-plus { right: 4px; }
+.ib-co-plusrow:hover .ib-co-plus, .ib-co-plusrow:has(:focus-visible) .ib-co-plus { opacity: 1; }
+.ib-co-plusrow:is(:hover, :has(:focus-visible)) > .ib-co-nav { padding-right: 32px; }
+@media (hover: none) {
+  .pn-inbox .ib-co-plusrow .ib-co-plus { opacity: 1; }
+  .ib-co-plusrow > .ib-co-nav { padding-right: 32px; }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-pplus.ib-co-plus { right: 0; opacity: 1; }
+  .ib-co-plusrow > .ib-co-nav, .ib-co-plusrow:is(:hover, :has(:focus-visible)) > .ib-co-nav { padding-right: 48px; }
+}
 
 /* A phone: the list behind a toggle above the messages. */
 .ib-co-phone { margin: 0 0 12px; display: grid; gap: 8px; }

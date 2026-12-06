@@ -1,7 +1,7 @@
 /**
  * The sidebar's entries for coordinators (docs/agent-guides/inbox-coordinator.md), only while the `coordinator` switch
- * is on: New coordinator under Inbox while there is none; one coordinator under Inbox; two or more in a "Coordinators"
- * group above Agents, whose heading's "+" is New coordinator. Each: its face, its name (or
+ * is on: New coordinator under Inbox while there is none; one coordinator under Inbox, its entry's "+" New coordinator;
+ * two or more in a "Coordinators" group above Agents, whose heading's "+" is New coordinator. Each: its face, its name (or
  * its chat's thread name), and how many of its threads need the person. A press opens the chat as the coordinator screen (CoordinatorScreen.tsx). Small and loaded with the
  * window: off, it draws nothing and asks for nothing; the entries come from the coordinator's chunk.
  */
