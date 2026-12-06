@@ -252,9 +252,8 @@ test('Docket view: every picked row turns merged and stays, with the count and t
   tick(MERGED_TIMING.holdMs - MARGIN);
   expect(reads).toBe(0);
   expect(shownRows()).toHaveLength(3);
+  // The rows leave in the same drawing as the Docket line and the board change (never "3 gone" over the rows).
   tick(MARGIN);
-  // The list takes the new order on its next turn (heldReviews.ts, `minMs` 0 here).
-  tick(0);
   expect(reads).toBe(1);
   expect(shownRows()).toHaveLength(0);
   expect($('[data-pulls-empty="view-docket"]')).not.toBeNull();
