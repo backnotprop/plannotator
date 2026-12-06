@@ -30,6 +30,7 @@
  */
 
 import { diffHunkLines, parseDiffToFiles, stripPatchColor, type DiffHunk, type DiffHunkLine } from "./diff-files";
+import { patchFileStarts, patchHeaderLines } from "./diff-paths";
 
 /** One layer of a stack: its id and its own diff. */
 export interface StackLayer {
@@ -151,8 +152,7 @@ export function lineOrigin(map: StackLineMap, span: LineSpan): LineOrigin {
 
 // ── Reading a diff ──────────────────────────────────────────────────────────
 
-const FILE_HEADER = /^diff --git /gm;
-const INDEX_LINE = /^index ([0-9a-f]{7,})\.\.([0-9a-f]{7,})/m;
+const INDEX_LINE = /^index ([0-9a-f]{7,})\.\.([0-9a-f]{7,})/;
 const BINARY_LINE = /^(?:Binary files |GIT binary patch$)/m;
 
 /**
@@ -161,7 +161,9 @@ const BINARY_LINE = /^(?:Binary files |GIT binary patch$)/m;
  */
 function fileSteps(patch: string): FileStep[] | null {
   const files = parseDiffToFiles(patch);
-  const headers = stripPatchColor(patch).match(FILE_HEADER)?.length ?? 0;
+  // Files start only after a `\n`: a changed line holding a lone CR, U+2028 or
+  // U+2029 before `diff --git ` is content, not one more file.
+  const headers = patchFileStarts(stripPatchColor(patch)).length;
   if (files.length !== headers || (headers === 0 && patch.trim() !== "")) return null;
   const steps: FileStep[] = [];
   const froms = new Set<string>();
@@ -169,7 +171,8 @@ function fileSteps(patch: string): FileStep[] | null {
   for (const file of files) {
     const hunks = diffHunkLines(file.patch);
     if (!hunks) return null;
-    const blobs = INDEX_LINE.exec(file.patch);
+    // Header lines only: a changed line cannot name a file's blobs.
+    const blobs = patchHeaderLines(file.patch).map((line) => INDEX_LINE.exec(line)).find((match) => match !== null) ?? null;
     const step: FileStep = {
       from: file.status === "added" ? null : (file.oldPath ?? file.path),
       to: file.status === "deleted" ? null : file.path,
