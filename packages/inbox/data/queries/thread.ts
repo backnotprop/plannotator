@@ -62,8 +62,8 @@ export function staleThread(client: QueryClient, threadId: string): void {
   void client.invalidateQueries({ queryKey: inboxKeys.thread(threadId), exact: true, refetchType: 'none' });
 }
 
-export function staleThreads(client: QueryClient): void {
-  void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none' });
+export function staleThreads(client: QueryClient, which?: (threadId: string) => boolean): void {
+  void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', ...(which ? { predicate: (query) => typeof query.queryKey[2] === 'string' && which(query.queryKey[2]) } : {}) });
 }
 
 export function dropThread(client: QueryClient, threadId: string): void {

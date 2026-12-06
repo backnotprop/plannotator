@@ -30,7 +30,7 @@ import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/que
 import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
-import { applyStreamRecord } from './data/apply/stream';
+import { applyStreamRecord, staleMachineRecord, staleMachineThreads } from './data/apply/stream';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
@@ -1730,14 +1730,19 @@ function Inbox() {
           setStreamDead(!live);
         },
         // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync after a
-        // reconnect never does), and the open thread follows when it is that machine's. Its row moves once this Inbox
+        // reconnect never does), and the thread it names follows when it is on screen (every one of that machine's
+        // on screen when it names none). Its row moves once this Inbox
         // has read that machine's list again, which the `machines` frame says.
         onMachine: (frame) => {
           if (frame.live && frame.record) observeEvent(frame.record);
-          shownReads.machineFrame(frame.machine);
+          // Never applied to a held copy: the copy it names (every copy of that machine when it names none) is stale.
+          staleMachineRecord(queryClient, frame.machine, frame.seq, frame.record);
+          shownReads.machineFrame(frame.machine, frame.record);
         },
         onMachines: (next) => {
           machineViewsGate.frame(next);
+          // A machine away: its records are not heard here, so no copy of its threads is drawn as current.
+          for (const m of next) if (!m.self && m.state !== 'online') staleMachineThreads(queryClient, m.id);
           // A machine's state or its list moved: read the merged list. Only while a machine is (or just was) linked,
           // so an Inbox that never links reads nothing more than before.
           const linked = next.some((m) => !m.self);
