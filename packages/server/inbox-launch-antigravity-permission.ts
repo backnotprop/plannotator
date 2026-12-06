@@ -4,9 +4,9 @@
  *
  * UNKNOWN (d), not checked on a real install: Antigravity's ACP page says only that a request has "Allow and Deny
  * options". So a request is read by ACP's own fields (the tool call's `kind`, `title`, `rawInput`, `locations`), never
- * by an Antigravity tool name, and an option is picked by ACP's `kind` (`allow_once`, `reject_once`, …), else by its
- * name. An option of a kind or name not known here is never picked; a request with no option that fits is answered
- * cancelled. No "for this session" choice: none is documented.
+ * by an Antigravity tool name. Allow once picks only an option of ACP's `allow_once` kind: a request with none is
+ * declined at once, with the thread's note. Deny picks a reject kind, else an option named Deny or Reject. An option of
+ * a kind or name not known here is never picked. No "for this session" choice: none is documented.
  */
 
 import type { InboxPermissionChoice, InboxPermissionEvent, InboxPermissionOptions } from "@plannotator/core/inbox-permission";
@@ -30,9 +30,12 @@ function pathOf(call: VibeToolCall & { locations?: unknown }, input: Record<stri
   return isRecord(first) ? str(first.path) : null;
 }
 
-/** A request as the card's event, by ACP's tool `kind`; null when its tool call is unknown. */
-export function antigravityPermissionEvent(session: string, cwd: string | null, call: (VibeToolCall & { locations?: unknown }) | undefined, _options: readonly VibePermissionOption[]): InboxPermissionEvent | null {
-  if (!call) return null;
+/**
+ * A request as the card's event, by ACP's tool `kind`; null (declined, with the thread's note) when its tool call is
+ * unknown or it offers no `allow_once` option, the only one Allow once may pick.
+ */
+export function antigravityPermissionEvent(session: string, cwd: string | null, call: (VibeToolCall & { locations?: unknown }) | undefined, options: readonly VibePermissionOption[]): InboxPermissionEvent | null {
+  if (!call || !options.some((o) => o.kind === "allow_once")) return null;
   const input = isRecord(call.rawInput) ? call.rawInput : {};
   const kind = str(call.kind);
   const title = str(call.title);
@@ -48,10 +51,13 @@ export function antigravityPermissionEvent(session: string, cwd: string | null, 
   return { ...base, tool_name: name, tool_input: path && Object.keys(input).length === 0 ? { file_path: path } : input };
 }
 
+/** Allow: only the `allow_once` kind, never by name (an "Allow always" with no kind must not pass for once). Deny: a reject kind, else by name. */
 const pickBy = (options: readonly VibePermissionOption[], kind: "allow" | "reject"): VibePermissionOption | undefined =>
-  options.find((o) => o.kind === `${kind}_once`) ??
-  options.find((o) => typeof o.kind === "string" && o.kind.startsWith(`${kind}_`) && kind === "reject") ??
-  options.find((o) => !o.kind && (kind === "allow" ? /^allow\b/i : /^(deny|reject)\b/i).test(String((o as { name?: unknown }).name ?? o.optionId)));
+  kind === "allow"
+    ? options.find((o) => o.kind === "allow_once")
+    : (options.find((o) => o.kind === "reject_once") ??
+      options.find((o) => typeof o.kind === "string" && o.kind.startsWith("reject_")) ??
+      options.find((o) => !o.kind && /^(deny|reject)\b/i.test(String((o as { name?: unknown }).name ?? o.optionId))));
 
 /** The request's result for the person's choice: Antigravity's own option, or cancelled when it offered none that fits. */
 export function antigravityDecision(choice: InboxPermissionChoice, options: readonly VibePermissionOption[]): { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } } {

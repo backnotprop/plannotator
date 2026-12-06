@@ -193,7 +193,7 @@ export function createVibePermissions(
       if (!root || !event) {
         decline();
         log(`Inbox launch: a ${INBOX_VIBE_NAME} approval the card cannot show; declined`);
-        if (root) writeLaunchNote(options, root, { author: { host: INBOX_VIBE_HOST, session: root.launch!.session ?? target.ref, name: INBOX_VIBE_NAME }, body: VIBE_DECLINED_NOTE, key: `vibe-declined-${key}` }, log);
+        if (root) writeLaunchNote(options, root, { author: { host: INBOX_VIBE_HOST, session: root.launch!.session ?? target.ref, name: INBOX_VIBE_NAME }, body: VIBE_DECLINED_NOTE, key: `${agent.keyPrefix}-declined-${key}` }, log);
         return;
       }
       const question = questions.questionFor(root, event, terms);
