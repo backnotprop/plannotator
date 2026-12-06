@@ -178,6 +178,9 @@ describe("parseDiffGitHeader", () => {
     // An unterminated quoted string gives no path.
     [`diff --git "a/${quotedCafe}.ts b/cafe.ts`, {}],
     [`diff --git a/cafe.ts "b/${quotedCafe}.ts`, {}],
+    // A non-Git producer (GitLab's reconstructed header) leaves a `"` unquoted;
+    // a quoted-looking span that is not a `b/` path does not split the line.
+    ['diff --git a/x b/say "hi"', { oldPath: "x", newPath: 'say "hi"' }],
     ["not a header", {}],
   ])("keeps what it read before: %s", (header, expected) => {
     expect(parseDiffGitHeader(header)).toEqual(expected);

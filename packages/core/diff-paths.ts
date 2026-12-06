@@ -156,11 +156,16 @@ export function parseDiffGitHeader(header: string): DiffPathPair {
   }
 
   // An unquoted first path ends where the quoted second one starts: at the
-  // line's first `"`, which closes the line.
+  // line's first `"`, which closes the line. Only when that quoted span is a
+  // real `b/` path: a non-Git patch producer can leave a `"` in an unquoted
+  // name, and then the plain split below reads it as before.
   const quote = rest.indexOf('"');
   if (quote > 0 && rest[quote - 1] === " ") {
     const second = scanHeaderToken(rest.slice(quote));
-    if (second && second.rest.trim() === "") return headerPathPair(rest.slice(0, quote - 1), second.token);
+    if (second && second.rest.trim() === "") {
+      const pair = headerPathPair(rest.slice(0, quote - 1), second.token);
+      if (pair.newPath !== undefined) return pair;
+    }
   }
 
   const match = rest.match(/^a\/(.+) b\/(.+)$/);
