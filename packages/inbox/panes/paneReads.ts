@@ -1,10 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, type ListModel, type ThreadModel } from '../api';
-import { FIRST_LIST_WAIT_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
+import { FIRST_LIST_WAIT_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
 import { machineOnline } from '../data/machineStates';
 import { dropThread, heldThread, isThreadStale, putThread, readMark, showableThread, staleThread } from '../data/queries/thread';
-import { retryWait } from './awayRetry';
 import { deletedHere } from '../data/deletedHere';
 import { sameThreadFiles } from '../data/queries/files';
 import { lookBoundary } from '../folding';
@@ -231,7 +230,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
               owed.add(threadId);
               stopLive(pane);
             } else void refreshThread(threadId);
-          }, retryWait(threadId, attempt));
+          }, THREAD_READ_RETRY_MS[Math.min(attempt, THREAD_READ_RETRY_MS.length - 1)]!);
           r.live = { threadId, attempt: attempt + 1, timer };
         }
       }
@@ -325,7 +324,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
         // Another thread opened meanwhile, or the server said this one is not there.
         const load = view(paneId).load;
         if (paneThread(deps.panes(), paneId) !== threadId || (load?.threadId === threadId && (load.state === 'missing' || load.state === 'refused' || load.gone))) return;
-        const waitMs = retryWait(threadId, attempt);
+        const waitMs = THREAD_READ_RETRY_MS[Math.min(attempt, THREAD_READ_RETRY_MS.length - 1)]!;
         await new Promise<void>((done) => {
           retry = setTimeout(done, waitMs);
           r.wake = done;
@@ -377,7 +376,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
     },
     /**
      * A linked machine is online again (data/machineStates.ts): each of its threads on screen is read now, not at the
-     * end of its away wait (awayRetry.ts). An open still waiting for its first read is woken; one on screen reads again.
+     * end of its retry wait (up to 5 s). An open still waiting for its first read is woken; one on screen reads again.
      */
     machineBack: (machine: string) => {
       for (const pane of deps.panes().panes) {

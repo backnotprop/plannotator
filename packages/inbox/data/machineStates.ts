@@ -8,7 +8,8 @@ import { staleMachineThreads } from './queries/thread';
  * A linked machine's held thread copy is drawn at an open only while that machine is online (panes/paneReads.ts): while
  * it is anything else its records are not heard here, so every copy of its threads is marked stale as the frame says so,
  * and a read sent before that lands stale (data/queries/thread.ts `readMark`). A thread of a machine that is away is read
- * again slowly while it fails (panes/awayRetry.ts), and at once when a frame says that machine is online again.
+ * again on the window's steady retry while it fails (THREAD_READ_RETRY_MS: each read pokes the link, so the server
+ * redials that machine), not on records here, and at once when a frame says that machine is online again.
  */
 const states = new Map<string, MachineView['state']>();
 

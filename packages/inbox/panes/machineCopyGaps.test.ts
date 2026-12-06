@@ -7,7 +7,8 @@
  *    (a message, an archive's rewrite of it, a question answered there, an annotation, a swarm, a project, a card, a
  *    routine, a kind this build does not know), or a change no record names (a launched thread's run line, an archived
  *    thread's row, a read that failed, a read older than the repo's freshness), each on a record of that machine;
- *  - the open thread of a machine that is away read every 5 s for as long as it stays open, or on every record here;
+ *  - the open thread of a machine that is away read more slowly than main's steady 5 s (each read makes the server
+ *    redial that machine, so a slower read keeps the thread away after the machine is back), or on every record here;
  *    or not read at once when that machine is back;
  *  - a read sent before that machine went away, before a record of it naming no thread, or before a gap in this
  *    window's stream, landing as current; an older answer replacing a newer copy on screen;
@@ -24,7 +25,6 @@ import { staleMachineRecord } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { newRecordBatch, noteRecord } from '../openThreadReads';
 import { createKeyedSignal } from '../signal';
-import { AWAY_RETRY_MS } from './awayRetry';
 import { singlePane } from './model';
 import { createPaneReads } from './paneReads';
 import { createShownReads, MACHINE_THREAD_WAIT_MS } from './shownReads';
@@ -168,33 +168,64 @@ test('a record of that machine marks the held copy of the thread it names stale,
   expect(isThreadStale(client, 'thr_b')).toBe(true);
 });
 
-// ---- Gap 2: a machine that is away is not read every 5 s; it is read at once when it is back ----
+// ---- Gap 2: a machine that is away is read every 5 s as on main, not on records here, and at once when it is back ----
 
-test("an open thread of a machine that is away is read again on a widening wait, not every 5 s, and at once when that machine is back", async () => {
+/**
+ * `ms` of a window whose every read of `thr_m` is refused as the forward refuses it while Studio is away, with a record
+ * here (another thread's message) after every 250 ms: when each read went out, from the first one on.
+ */
+async function awayReadTimes(w: ReturnType<typeof window>, ms: number): Promise<number[]> {
+  const shown = createShownReads({ reads: w.reads, latest: () => listOf('thr_m'), filesSignals: createKeyedSignal(), split: () => false, open: () => 'thr_m' });
+  stops.push(shown.stop);
+  const local = newRecordBatch();
+  noteRecord(local, msg('thr_here', 3));
+  const times: number[] = [];
+  for (let at = 0; at <= ms; at += 250) {
+    await settle();
+    while (w.pending.length > 0) {
+      times.push(at);
+      w.pending.shift()!.fail(new InboxApiError(503, 'machine_offline', 'Studio is offline.'));
+      await settle();
+    }
+    void shown.afterRecords(local, Promise.resolve(listOf('thr_m')));
+    await settle();
+    jest.advanceTimersByTime(250);
+  }
+  return times;
+}
+
+// Main's THREAD_READ_RETRY_MS from the first read: 250 ms, 1 s, 2 s, 4 s, then every 5 s. Each read pokes the link, so
+// the server redials Studio and the thread is back within 5 s of Studio (a backoff here kept it away up to 30 s).
+const STEADY_70S = [0, 250, 1_250, 3_250, 7_250, ...Array.from({ length: 12 }, (_, i) => 12_250 + i * 5_000)];
+
+test("an open thread of a machine that is away is read again every 5 s as on main, never on records here, and at once when that machine is back", async () => {
   jest.useFakeTimers();
   rememberMachine(['thr_m'], STUDIO);
   const w = window(listOf('thr_m'));
   hearMachines(w.client, machine('offline'));
   w.open('thr_m');
-  let reads = 0;
-  // Ten minutes with every read refused as the forward refuses it while that machine is away.
-  for (let ms = 0; ms < 10 * 60_000; ms += 250) {
-    while (w.pending.length > 0) {
-      reads += 1;
-      w.pending.shift()!.fail(new InboxApiError(503, 'machine_offline', 'Studio is offline.'));
-    }
-    await settle();
-    jest.advanceTimersByTime(250);
-  }
-  // 5 s, 10 s, 20 s, 40 s, then once a minute: 1 + 4 + 8 within ten minutes (it was 1 + 4 + 120, every 5 s).
-  expect(reads).toBeLessThanOrEqual(1 + AWAY_RETRY_MS.length + 10);
-  expect(reads).toBeGreaterThan(5);
-  // Seen again: read now, not at the end of the minute.
+  // 17 reads in 70 s, the cadence main sends.
+  expect(await awayReadTimes(w, 70_000)).toEqual(STEADY_70S);
+  // Seen again: read now, not at the end of the 5 s.
+  jest.advanceTimersByTime(1_000);
   const back = hearMachines(w.client, machine('online'));
   expect(back).toEqual([STUDIO]);
   for (const id of back) w.reads.machineBack(id);
   await settle();
   expect(w.pending.map((p) => p.threadId)).toEqual(['thr_m']);
+});
+
+test("a thread on screen whose machine went away is read again every 5 s as on main, never on records here", async () => {
+  jest.useFakeTimers();
+  rememberMachine(['thr_m'], STUDIO);
+  const w = window(listOf('thr_m'));
+  hearMachines(w.client, machine('online'));
+  w.open('thr_m');
+  w.pending.shift()!.answer(3, threadOf('thr_m', [2]));
+  await settle();
+  hearMachines(w.client, machine('offline'));
+  void w.reads.refreshThread('thr_m');
+  expect(await awayReadTimes(w, 70_000)).toEqual(STEADY_70S);
 });
 
 test("records here do not read a thread of a machine that is away (each read would wait 5 s for a refusal); they do once it is online", async () => {
