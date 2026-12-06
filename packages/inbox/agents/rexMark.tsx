@@ -177,6 +177,12 @@ function watchOnScreen(el: HTMLElement): () => void {
   return () => offscreen?.unobserve(el);
 }
 
+/** Tests only: the next mark makes its observer anew (a test that stood in its own IntersectionObserver put it back). */
+export function resetRexMarkOnScreenForTest(): void {
+  offscreen?.disconnect();
+  offscreen = null;
+}
+
 const PILES = '.ib-atiles, .ib-ss-pile';
 /** A row tile's glyph box sits this far inside the 20 px tile ((20 - 13) / 2: --ib-mark-20 and --ib-mark-20-g). */
 const TILE_GLYPH_INSET = 3.5;
