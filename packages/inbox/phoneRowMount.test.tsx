@@ -624,26 +624,36 @@ test.skipIf(!hasDom)('the list getting shorter under such a drag (rows in view t
 
 test.skipIf(!hasDom)('rows at the end that take their real height a frame after the last row is drawn (taller than their estimate) still leave the view at the last row', async () => {
   // Frames as a browser runs them: every callback asked for before a frame runs in it, one asked for during a frame
-  // in the next, and a task queued in a frame runs before the next one.
+  // in the next, and a task queued in a frame runs before the next one. They run when this test says, as in the test
+  // below: frames on a real 16 ms timer raced `settle`'s own 20 ms frames, so on a loaded runner (a step a frame
+  // taking longer to draw) a 20 ms frame passed with no step, `settle` took the list for done, and the test looked
+  // with 342 of the 1,000 rows drawn, the list still drawing on (CI).
   const [raf, caf] = [window.requestAnimationFrame, window.cancelAnimationFrame];
   let queued = new Map<number, FrameRequestCallback>();
   let next = 1;
-  let tick: ReturnType<typeof setTimeout> | 0 = 0;
-  window.requestAnimationFrame = (cb) => {
-    queued.set(next, cb);
-    tick ||= setTimeout(() => {
-      tick = 0;
-      const now = queued;
-      queued = new Map();
-      now.forEach((f) => f(performance.now()));
-    }, 16);
-    return next++;
-  };
+  window.requestAnimationFrame = (cb) => (queued.set(next, cb), next++);
   window.cancelAnimationFrame = (id) => void queued.delete(id);
+  /** One frame: the callbacks asked for before it, then the step each queued in its own task. False: none was asked for. */
+  const paint = async () => {
+    if (!running || queued.size === 0) return false;
+    const now = queued;
+    queued = new Map();
+    inFrame = act(async () => {
+      now.forEach((f) => f(performance.now()));
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    });
+    await inFrame;
+    return true;
+  };
+  /** Frames until neither the list nor the late heights ask for one (a drag's keeping asks for the next step while it lasts). */
+  const idle = async () => {
+    for (let i = 0; i < 500 && (await paint()); i++);
+    expect(queued.size).toBe(0);
+  };
   try {
     draw({ phone: true });
     scrollTo(0);
-    await settle();
+    await idle();
     // The rows the last step brings into view take their real height two frames later (a browser finds them in view
     // in the first and lays them out in the next): a name on two lines, 35 px taller in all. No scroll event comes
     // (the list grew below the view).
@@ -654,8 +664,7 @@ test.skipIf(!hasDom)('rows at the end that take their real height a frame after 
     });
     last.observe(list(), { childList: true, subtree: true });
     scrollTo(drawnIds().length * ROW - VIEW);
-    await settle();
-    for (let i = 0; i < 4; i++) await frame();
+    await idle();
     last.disconnect();
     expect(drawnIds().length).toBe(N);
     expect(shorter).toBe(-35);
@@ -663,7 +672,6 @@ test.skipIf(!hasDom)('rows at the end that take their real height a frame after 
   } finally {
     window.requestAnimationFrame = raf;
     window.cancelAnimationFrame = caf;
-    if (tick) clearTimeout(tick);
   }
 }, LONG);
 
