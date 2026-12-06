@@ -6,7 +6,7 @@
 .ib-layout > .pierre-layout-pane { transform: none; overflow: visible; border: 0; border-radius: var(--ib-pane-r); background: transparent; contain: none; }
 .ib-layout > .pierre-layout-pane:focus-visible { outline: none; }
 .ib-layout .pierre-layout-pane-inner { transform: none; }
-.ib-layout .pierre-layout-content { display: flex; gap: var(--ib-gutter); overflow: visible; }
+.ib-layout .pierre-layout-content { display: flex; gap: var(--ib-pane-gap); overflow: visible; }
 .ib-layout :is(.pierre-layout-focus, .pierre-layout-sr, .pierre-layout-drop, .pierre-layout-corner) { display: none; }
 /* A pane's content is a node the pane keeper moves (paneKeeper.tsx) inside the place it shows: neither box is drawn,
    so the thread's card and a file beside it lay out as children of that place (inbox.css reaches them through both). */
@@ -15,6 +15,8 @@
 .ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); min-height: 0; overflow: var(--ib-clip-s, visible); }
 .ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > .ib-pane { flex: 1; min-width: 0; }
 .ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > .ib-view { background: var(--ib-pane-bg-s, var(--background)); }
+/* A pane against the window's right edge runs to it with square right corners, as one thread does (inbox.css). */
+.ib-layout > .pierre-layout-pane[data-layout-edges~="right"], .ib-layout > .pierre-layout-pane[data-layout-edges~="right"] .pierre-layout-content > .ib-panehost > .ib-panedock > :last-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 /* Only a pane against the window's left edge clears the window's buttons (inbox.css `--ib-controls-left`). */
 .ib-layout > .pierre-layout-pane:not([data-layout-edges~="left"]) { --ib-controls-left: 0px; }
 /* The divider: nothing until hovered or dragged, then a hairline in the gutter. */
@@ -22,7 +24,7 @@
 .ib-layout > .pierre-layout-separator::after { content: ""; position: absolute; background: var(--ring); opacity: 0; transition: opacity 120ms ease-out; }
 .ib-layout > .pierre-layout-separator[data-direction="horizontal"]::after { top: 0; bottom: 0; left: calc(50% - 0.5px); width: 1px; }
 .ib-layout > .pierre-layout-separator[data-direction="vertical"]::after { left: 0; right: 0; top: calc(50% - 0.5px); height: 1px; }
-/* Its grab area stays 8 px across though the gutter is 4 (it draws nothing). Side by side, the extra lies on the
+/* Its grab area reaches 4 px past the gap (it draws nothing). Side by side, the extra lies on the
    right pane's side, over its padding, so the left pane's classic scrollbar stays grabbable all the way across. */
 .ib-layout > .pierre-layout-separator::before { content: ""; position: absolute; }
 .ib-layout > .pierre-layout-separator[data-direction="horizontal"]::before { top: 0; bottom: 0; left: 0; right: -4px; }

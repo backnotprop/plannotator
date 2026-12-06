@@ -249,7 +249,7 @@ test.skipIf(!hasDom)('no live agent: Send sends nothing and says so; Escape keep
   expect(el.querySelector('[data-drafts-nav] .ib-n')?.textContent ?? '0').toBe(String(replies?.length ?? 0));
 });
 
-test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page list it with its chip; delete has Undo', async () => {
+test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page list it, with no session state for no agent; delete has Undo', async () => {
   const el = await renderApp();
   await openCompose(el);
   type('Idea: group the list by session.');
@@ -267,7 +267,10 @@ test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page 
   expect(page.querySelector('.ib-dh')?.textContent).toBe('Drafts');
   expect(page.querySelector('.ib-dh')?.nextElementSibling?.tagName).not.toBe('P');
   const row = el.querySelector('[data-draft-id]')!;
-  expect(row.querySelector('[data-draft-chip]')?.textContent).toBe('No agent chosen');
+  // No agent: line 1 says so, and the row draws no session state ("No agent chosen" is gone).
+  expect(row.getAttribute('data-draft-status')).toBe('none');
+  expect(row.querySelector('[data-draft-chip]')).toBeNull();
+  expect(row.textContent).not.toContain('No agent chosen');
   expect(row.textContent).toContain('Idea: group the list by session');
 
   // From the keyboard: the delete button has focus; with no other draft it goes to the Drafts heading, never the page.
@@ -286,7 +289,7 @@ test.skipIf(!hasDom)('a live session: a draft saved with nobody in To reopens wi
   await poll('ses_live_dom', 'claude-code', projects[0]!);
   const el = await renderApp('#drafts');
   await until(() => el.querySelectorAll('[data-draft-id]').length === 1, 'the draft row');
-  await until(() => el.querySelector('[data-draft-chip]')?.textContent === 'No agent chosen', 'the chip');
+  await until(() => el.querySelector('[data-draft-id][data-draft-status="none"]') !== null, 'the draft with no agent');
   act(() => (el.querySelector('[data-draft-id] .ib-draft-open') as HTMLButtonElement).click());
   // Never filled by itself, though a session is live.
   await until(() => dialog()?.querySelector('[data-compose-to="choose"]:not([data-loading])') != null, 'To loaded, empty');

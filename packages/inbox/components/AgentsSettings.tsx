@@ -20,7 +20,7 @@ import { LaunchSettingsFile } from './LaunchSettingsFile';
 import { T3AgentGroup } from './T3AgentGroup';
 import { CommandLine, CopyCommand, Fold, OpenCodeQuiet, OpenCodeWords, openCodeCommand, ReloadCopy, ReloadLead, type ReloadSpec } from './RestartNote';
 import type { InboxReloadRuntime } from '@plannotator/core/inbox-types';
-import { clockTime, dayWords, formatCount } from '../format';
+import { clockTime, dateTime, dayWords, formatCount } from '../format';
 import { codexAccountLine } from '../codexAccount';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
@@ -41,7 +41,9 @@ export function agentsNeedRestart(model: InboxAgentsModel | null | undefined): b
 function sinceText(iso: string): string {
   const day = dayWords(iso);
   const time = clockTime(iso);
-  return day === 'today' ? time : `${day}, ${time}`;
+  if (day === 'today') return time;
+  // A dated day: the locale joins it with its time (never "12月1日, 6:02").
+  return day === 'yesterday' ? `${day}, ${time}` : dateTime(iso);
 }
 
 /** The head's state when sessions need something: "Connected · 2 need a reload". */
@@ -813,8 +815,8 @@ export function AgentsSettings({
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
         k="Start agents from New message"
-        v="Claude Code, Codex, OpenCode and Pi"
-        sub="New message can start Claude Code, Codex, OpenCode or Pi in a folder you pick. Turn off to only message sessions that are already running."
+        v="Claude Code, Codex, OpenCode, Pi, Oh My Pi and Vibe"
+        sub="New message can start Claude Code, Codex, OpenCode, Pi, Oh My Pi or Vibe in a folder you pick. Turn off to only message sessions that are already running."
         data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
         r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
       />

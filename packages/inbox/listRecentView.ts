@@ -1,9 +1,11 @@
 /**
  * Recent activity as a view of the list, not a filter (the owner, 2026-11-26: "it's just a new sort view… just show me
  * what the recent threads are in a sorted order, but an easy way to exit out of it, too… I wouldn't want it to be a
- * permanent filter"; design A of the mocks: a slim bar above the list with Done, RecentViewBar.tsx).
+ * permanent filter"; design A of the mocks: a slim bar above the list with Done, since 2026-12-04 the views' bar,
+ * components/ViewSwitchBar.tsx).
  *
- * - Turned on from the filter menu's "Recent activity" row (ListFilter.tsx: no count, no tick; the menu closes).
+ * - Turned on as one of the list's three views (listViewSwitch.ts: the funnel's hover list, the views' bar, the filter
+ *   menu's "Recent activity" row, no count, ticked while on). Picking it while on leaves the view as Done does.
  * - While on, the list is the threads the person acted in during the last `RECENT_ACTIVITY_HOURS` hours, newest
  *   first by that act (listFilterRecent.ts: the rule, the order and how it holds), within whatever the filter's real
  *   picks keep. The folded Snoozed band is not the view's: its rows and count stay the filter's.
@@ -43,7 +45,7 @@ export function showRecentView(place: string): void {
   emit();
 }
 
-/** This turn of the view (RecentViewBar.tsx: announced once per turn). */
+/** This turn of the view (components/ListViewSaid.tsx: announced once per turn). */
 export function recentViewTurn(): number {
   return turns;
 }

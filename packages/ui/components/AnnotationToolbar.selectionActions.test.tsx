@@ -227,6 +227,32 @@ describe.if(hasDom)('AnnotationToolbar host seams', () => {
     }
   });
 
+  test('with usage counts on, the rich Copy counts as a copy like the plain one', async () => {
+    const { setUsageCount, flushToolbarCounts } = await import('../utils/usageCount');
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mock(async (_text: string) => {}) } });
+    const realFetch = globalThis.fetch;
+    const bodies: string[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''));
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    setUsageCount(true);
+    try {
+      await mount({ getRichCopy: () => ({ html: '<p>SELECTED</p>', text: 'SELECTED' }) });
+      const richCopy = Array.from(toolbar().querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.title === 'Copy')!;
+      await click(richCopy);
+      flushToolbarCounts();
+      expect(bodies.map((body) => JSON.parse(body).counts)).toEqual([{ copy: 1 }]);
+    } finally {
+      setUsageCount(false);
+      globalThis.fetch = realFetch;
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+      else delete (navigator as Navigator & { clipboard?: Clipboard }).clipboard;
+    }
+  });
+
   test('a selection too large for rich text copies plain text and says why', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = mock(async (_text: string) => {});

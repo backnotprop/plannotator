@@ -179,7 +179,8 @@ const FLASH_PARTS: Partial<Record<RowsControlId, readonly string[]>> = {
  * mark's only in the rows that had one. Badges turned off tint nothing.
  */
 const FLASH_GONE: Partial<Record<RowsControlId, readonly string[]>> = {
-  pulls: ['.ib-l3, .ib-l4, .ib-m3', '.ib-l2-lead, .ib-m1-lead', '.ib-l1, .ib-m1'],
+  // A two-line row's marks end its line 2 (the agents' line, or the title's when the row has no preview).
+  pulls: ['.ib-l3, .ib-l4, .ib-m3', '.ib-l2-lead, .ib-m1-lead, .ib-l2', '.ib-l1, .ib-m1'],
   agents: ['.ib-from'],
   project: ['.ib-from'],
   preview: ['.ib-title, .ib-m2'],
@@ -235,7 +236,7 @@ const SEG_ICONS: Partial<Record<RowsControlId, Partial<Record<string, ReactNode>
   agents: { own: <HostMark host="claude-code" />, project: <ProjectTile tile={SAMPLE_TILE} host={null} badge={false} /> },
 };
 
-/** A segmented choice: a radio group named by its row's label, as Settings → General's Theme and Text size. */
+/** A segmented choice: a radio group named by its row's label, as Settings → Appearance's Theme and Text size. */
 function Seg({ name, labelledBy, describedBy, value, choices, icons, onChange }: { name: string; labelledBy: string; describedBy?: string; value: string | null; choices: readonly { id: string; label: string }[]; icons?: Partial<Record<string, ReactNode>>; onChange: (next: string) => void }) {
   return (
     <span className="ib-seg" role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy}>
@@ -280,7 +281,8 @@ function ControlRow({ control, look, onChoice }: { control: RowsControl; look: L
 
 export interface RowsSectionProps {
   phone: boolean;
-  onGeneral?: () => void;
+  /** The note's "Appearance" link, where Text size is. Absent: the words alone. */
+  onAppearance?: () => void;
   /** The person's list, newest first: "Your list" draws its top rows. None (or absent): the examples. */
   rows?: readonly RowsPreviewRow[];
   projectNames?: ReadonlyMap<string, string>;
@@ -296,7 +298,7 @@ interface Step {
   whole: boolean;
 }
 
-export function RowsSection({ phone, onGeneral, rows, projectNames, awayMachines }: RowsSectionProps) {
+export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachines }: RowsSectionProps) {
   const [look, set] = useListLook();
   const preset = rowsPreset(look);
   const [examples] = useState(exampleRows);
@@ -503,16 +505,16 @@ export function RowsSection({ phone, onGeneral, rows, projectNames, awayMachines
             <Icon name="info" />
             <span>
               Full width keeps one line.{' '}
-              {onGeneral ? (
+              {onAppearance ? (
                 <>
                   Text size is in{' '}
-                  <button type="button" className="ib-lnk" onClick={onGeneral}>
-                    General
+                  <button type="button" className="ib-lnk" onClick={onAppearance} data-rows-appearance-link="">
+                    Appearance
                   </button>
                   .
                 </>
               ) : (
-                'Text size is in General.'
+                'Text size is in Appearance.'
               )}
             </span>
           </div>

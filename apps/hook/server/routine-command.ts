@@ -163,7 +163,7 @@ export function parseRoutineCommand(argv: readonly string[], cwd: string, home: 
 }
 
 /** Said under the tool's `validation_error: agent: …`: the Inbox could not tell which agent this is, or cannot start that one. */
-export const ROUTINE_AGENT_HINT = "Ask the person which agent runs it (claude-code, codex, opencode or pi), then pass that one with --agent. Never pick one yourself.";
+export const ROUTINE_AGENT_HINT = "Ask the person which agent runs it (claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe), then pass that one with --agent. Never pick one yourself.";
 
 /** Run `plannotator routine …`; resolves to the exit code. */
 export async function runRoutineCommand(argv: readonly string[], deps: CallCommandDeps): Promise<number> {

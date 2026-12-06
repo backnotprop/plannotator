@@ -35,7 +35,7 @@ import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts
 import { createRequestHostGuard } from "./request-host-guard.ts";
 import { refuseCrossOriginWrite } from "./request-origin-guard.ts";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "../generated/review-draft.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "../generated/feedback-archive.ts";
 import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
@@ -95,6 +95,7 @@ import {
 	validateFilePath,
 	listGitSideFiles,
 	readDiffSideBytes,
+	resolveDiffSideSources,
 	compareRepoPaths,
 	type RepoFileListing,
 } from "../generated/review-core.ts";
@@ -124,6 +125,7 @@ import {
 	handleReviewImageRequest,
 	handleReviewImageSizesRequest,
 	readPRImageSide,
+	createLocalLfsImageReader,
 	reviewImageSizesAdvert,
 } from "../generated/review-image.ts";
 import {
@@ -170,6 +172,7 @@ import {
 	handleFavicon,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleUsageCountRequest,
 	handleLaunchSwitchRequest,
 	piLaunchSwitch,
 	readDraftGenerationFromBody,
@@ -220,6 +223,7 @@ import {
 import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "../generated/guide-review.ts";
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "../generated/guide-share.ts";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "../generated/guide-store.ts";
+import { assertReviewGuide, reviewReaderUrl } from "../generated/review-guide-open.ts";
 import {
 	buildGuideSnapshot,
 	createGuideHtml,
@@ -316,6 +320,8 @@ export interface ReviewServerResult {
 	port: number;
 	portSource: "env" | "remote-default" | "random";
 	url: string;
+	/** The URL the reader opens: `url`, with `?guide=<id>` when `guide` was given. */
+	readerUrl: string;
 	isRemote: boolean;
 	waitForDecision: () => Promise<{
 		approved: boolean;
@@ -397,6 +403,13 @@ export async function startReviewServer(options: {
 	 * diff on mount, and must not self-heal the persisted panel-view pair.
 	 */
 	openStatePinned?: boolean;
+	/**
+	 * `review --guide <id>`: a guide saved for this review. Checked at start
+	 * (`ReviewGuideError` when it is not on this review's shelf); `onReady`
+	 * and `readerUrl` carry `?guide=<id>`, `url` stays bare. Mirrors
+	 * packages/server/review.ts.
+	 */
+	guide?: string;
 	/** Freshness token captured atomically with the initial provider patch. */
 	initialFingerprint?: string;
 	initialFileIdentities?: Record<string, string>;
@@ -1213,6 +1226,16 @@ export async function startReviewServer(options: {
 		getFallbackDir: () => workspace?.root ?? options.agentCwd ?? process.cwd(),
 		writesEnabled: () => resolveGuideHistory(loadConfig()),
 	});
+	// `--guide <id>`: a wrong id stops the start before anything listens, and
+	// gives back what the caller prepared. Mirrors packages/server/review.ts.
+	if (options.guide !== undefined) {
+		try {
+			await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
+		} catch (error) {
+			try { await options.onCleanup?.(); } catch { /* best effort */ }
+			throw error;
+		}
+	}
 
 	/** Job fields the store persists for export provenance. Mirrors packages/server/review.ts. */
 	const guideSaveJob = (job: AgentJobInfo) => ({
@@ -1633,8 +1656,8 @@ export async function startReviewServer(options: {
 				// at parse time so echoed/quoted bare tags can't be mistaken for the payload.
 				const nonce = makeMarkerNonce();
 				const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
-				const { command } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
-				return { command, prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
+				const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
+				return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
 			}
 
 			return null;
@@ -1844,7 +1867,9 @@ export async function startReviewServer(options: {
 	// every diff payload. Off where nothing can be read: a static patch has
 	// no repository, and P4 drops binary files from its patch entirely.
 	const imagePreviewSupported = !isStaticPatchMode;
+	const lfsImagePreviewSupported = imagePreviewSupported && (isPRMode || !!workspace || !sessionVcsType || sessionVcsType === "git");
 	const runImageRead = createConcurrencyLimiter(REVIEW_IMAGE_READ_CONCURRENCY);
+	const readLocalLfsImage = createLocalLfsImageReader(reviewRuntime);
 	// Markdown preview capability advert: the preview renders the full file, so
 	// it is offered wherever /api/file-content can read one (never a static
 	// patch). Its images (/api/review-markdown-image) follow imagePreviewSupported.
@@ -1955,11 +1980,33 @@ export async function startReviewServer(options: {
 		}
 		return { kind: "unavailable" };
 	};
+	const readReviewLfs: NonNullable<Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"]> = async (pointer, side, filePath, oldPath, signal) => {
+		if (workspace) {
+			const target = workspace.resolveFileTarget(filePath, oldPath);
+			const sources = await resolveDiffSideSources(reviewRuntime, target.diffType, target.defaultBranch, target.filePath, target.oldPath, target.cwd);
+			return readLocalLfsImage({ cwd: sources?.cwd ?? target.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+		}
+		if (isPRMode) {
+			// null while the PR checkout is still warming up: answer "missing"
+			// for now; the reader caches nothing for it.
+			const cwd = resolvePRLocalCwd();
+			if (!cwd) return { kind: "missing" };
+			const head = side === "new" ? await reviewRuntime.runGit(["rev-parse", "HEAD"], { cwd }) : null;
+			return readLocalLfsImage({ cwd, pointer, worktreePath: head?.stdout.trim() === prMeta?.headSha ? filePath : undefined, signal });
+		}
+		const sources = await resolveDiffSideSources(reviewRuntime, currentDiffType as DiffType, currentBase, filePath, oldPath, options.gitContext?.cwd);
+		return readLocalLfsImage({ cwd: sources?.cwd ?? options.gitContext?.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+	};
+	// One function for the session: the image sizes keep the LFS objects it verified by it.
+	const readLfsSide: Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"] = lfsImagePreviewSupported
+		? (pointer, side, path, oldPath, signal) => runImageRead(() => readReviewLfs(pointer, side, path, oldPath, signal), signal)
+		: undefined;
 	const imageSizesAdvert = (patch: string) =>
 		reviewImageSizesAdvert({
 			available: imagePreviewSupported,
 			patch,
 			readSide: (side, filePath, oldPath, maxBytes, signal) => runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
+			readLfsSide,
 		});
 	const sourceKindAdvert = isStaticPatchMode
 		? ({ sourceKind: "patch" } as const)
@@ -2601,6 +2648,7 @@ export async function startReviewServer(options: {
 				approvalNotesSupported,
 				serverSession,
 				imagePreviewSupported,
+				lfsImagePreviewSupported,
 				...(await imageSizesAdvert(servedPatch)),
 				markdownPreviewSupported,
 				repoFilesSupported,
@@ -2941,6 +2989,7 @@ export async function startReviewServer(options: {
 						approvalNotesSupported,
 						serverSession,
 						imagePreviewSupported,
+						lfsImagePreviewSupported,
 						...(await imageSizesAdvert(currentPatch)),
 						markdownPreviewSupported,
 						repoFilesSupported,
@@ -3102,6 +3151,7 @@ export async function startReviewServer(options: {
 					approvalNotesSupported,
 					serverSession,
 					imagePreviewSupported,
+					lfsImagePreviewSupported,
 					...(await imageSizesAdvert(currentPatch)),
 					markdownPreviewSupported,
 					repoFilesSupported,
@@ -3167,6 +3217,7 @@ export async function startReviewServer(options: {
 						approvalNotesSupported,
 						serverSession,
 						imagePreviewSupported,
+						lfsImagePreviewSupported,
 						...(await imageSizesAdvert(currentPatch)),
 						markdownPreviewSupported,
 						repoFilesSupported,
@@ -3240,6 +3291,7 @@ export async function startReviewServer(options: {
 						approvalNotesSupported,
 						serverSession,
 						imagePreviewSupported,
+						lfsImagePreviewSupported,
 						...(await imageSizesAdvert(currentPatch)),
 						markdownPreviewSupported,
 						repoFilesSupported,
@@ -3287,6 +3339,7 @@ export async function startReviewServer(options: {
 					approvalNotesSupported,
 					serverSession,
 					imagePreviewSupported,
+					lfsImagePreviewSupported,
 					...(await imageSizesAdvert(currentPatch)),
 					markdownPreviewSupported,
 					repoFilesSupported,
@@ -3379,6 +3432,7 @@ export async function startReviewServer(options: {
 					approvalNotesSupported,
 					serverSession,
 					imagePreviewSupported,
+					lfsImagePreviewSupported,
 					...(await imageSizesAdvert(currentPatch)),
 					markdownPreviewSupported,
 					repoFilesSupported,
@@ -3572,13 +3626,11 @@ export async function startReviewServer(options: {
 			}
 			try {
 				const body = await parseBody(req);
-				await markPRFilesViewed(
-					prRef,
-					prNodeId,
-					body.filePaths as string[],
-					body.viewed as boolean,
-				);
-				json(res, { ok: true });
+				// `failed`: the files GitHub did not change (the rest did).
+				const filePaths = body.filePaths as string[];
+				const { failed } = await markPRFilesViewed(prRef, prNodeId, filePaths, body.viewed as boolean);
+				if (failed.length > 0) console.error(`[plannotator] /api/pr-viewed: GitHub did not change ${failed.length} of ${filePaths.length} files`);
+				json(res, { ok: true, failed });
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Failed to update viewed state";
 				console.error("[plannotator] /api/pr-viewed error:", message);
@@ -3616,6 +3668,7 @@ export async function startReviewServer(options: {
 				patch: currentPatch,
 				isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
 				signal: requestAbort.signal,
+				readLfsSide,
 				readSide: (side, filePath, oldPath, maxBytes, signal) =>
 					runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
 			});
@@ -3639,6 +3692,7 @@ export async function startReviewServer(options: {
 				patch: currentPatch,
 				isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
 				signal: requestAbort.signal,
+				readLfsSide,
 				readSide: (side, filePath, oldPath, maxBytes, signal) =>
 					runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
 			});
@@ -3922,6 +3976,8 @@ export async function startReviewServer(options: {
 				if (cookieHostWrite && cookieHostWrite.status !== 200) return json(res, cookieHostWrite.body, cookieHostWrite.status);
 				if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) return json(res, { error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, 500);
 				if (agentToolSaveFailed(toSave)) return json(res, { error: "Could not save the setting to config.json." }, 500);
+				// The one-time dialogs seen (#1052), after the settings: a failure only warns, never fails the request.
+				saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen);
 				json(res, cookieHostWrite ? cookieHostWrite.body : { ok: true });
 			} catch {
 				json(res, { error: "Invalid request" }, 400);
@@ -3929,6 +3985,8 @@ export async function startReviewServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "review", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (await handleUsageCountRequest(req, res, url, "review")) {
+			// The toolbar's counts for the anonymous usage totals (generated/usage-report.ts).
 		} else if (url.pathname.startsWith("/api/launch-switch/")) {
 			// The launch switch's one-time dialog (generated/launch-switch.ts).
 			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);
@@ -4316,14 +4374,17 @@ export async function startReviewServer(options: {
 	const exitHandler = () => agentJobs.killAll();
 	process.once("exit", exitHandler);
 
+	// The reader's URL (with `?guide=` when asked); `url` stays bare.
+	const readerUrl = reviewReaderUrl(serverUrl, options.guide);
 	if (options.onReady) {
-		options.onReady(serverUrl, isRemote, port);
+		options.onReady(readerUrl, isRemote, port);
 	}
 
 	return {
 		port,
 		portSource,
 		url: serverUrl,
+		readerUrl,
 		isRemote,
 		waitForDecision: () => decisionPromise,
 		hostControl,

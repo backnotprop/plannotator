@@ -335,3 +335,54 @@ test.skipIf(!hasDom)("Settings → Capabilities is one set for every linked comp
   expect(turned).toEqual([['board', true]]);
   expect(calls.filter((c) => c.path.startsWith('/api/inbox/m/'))).toEqual([]);
 });
+
+test.skipIf(!hasDom)('a new routine aimed at a Vibe-only linked computer selects Vibe and creates it there with mistral-vibe', async () => {
+  window.sessionStorage.clear();
+  const calls: Call[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, any>) : null;
+    calls.push({ method, path, body });
+    if (path === '/api/inbox/scheduled?machines=1') {
+      return json({ scheduled: [], launch_on: true, computers: [{ id: STUDIO, on: true, launch_on: true, away: false, read_at: '2026-11-24T14:10:00.000Z' }] });
+    }
+    if (path.endsWith('/scheduled/preview')) return json({ ok: true, schedule_words: 'Every day at 9:00 AM', tz_short: 'EST', next_run: '2026-11-16T14:00:00.000Z' });
+    if (path.startsWith(`${FAR}/sessions`)) return json({ home: '/home/ada', launch: { agents: [{ agent: 'mistral-vibe', name: 'Vibe' }], projects: [], scratch: null } });
+    if (path.startsWith('/api/inbox/sessions')) return json({ home: '/home/ada', launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [], scratch: null } });
+    if (method === 'POST' && path === `${FAR}/scheduled`) return json({ scheduled: scheduledRow('sch_far_vibe', { name: String(body?.name ?? ''), agent: String(body?.agent ?? '') }) }, 201);
+    return json({ code: 'not_found', error: 'No route.' }, 404);
+  }) as typeof fetch;
+
+  const { host } = page('new', 'on');
+  await settle();
+  expect(host.querySelector('[data-runs-as-agent]')?.getAttribute('data-runs-as-agent')).toBe('claude-code');
+
+  // Switch target computer to Studio (Vibe-only): Runs as updates to Vibe.
+  const computerSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Computer"]')!;
+  const setSelect = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setSelect.call(computerSelect, STUDIO);
+    computerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await settle();
+  expect(host.querySelector('[data-runs-as-agent]')?.getAttribute('data-runs-as-agent')).toBe('mistral-vibe');
+
+  const setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  const setArea = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  const title = host.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+  const prompt = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  await act(async () => {
+    title.focus();
+    setInput.call(title, 'Studio vibe check');
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    prompt.focus();
+    setArea.call(prompt, 'Check Studio builds.');
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => prompt.blur());
+  await settle();
+
+  const created = calls.find((c) => c.method === 'POST' && c.path === `${FAR}/scheduled`);
+  expect(created?.body).toMatchObject({ name: 'Studio vibe check', prompt: 'Check Studio builds.', agent: 'mistral-vibe' });
+});

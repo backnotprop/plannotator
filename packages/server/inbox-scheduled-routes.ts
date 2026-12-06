@@ -64,6 +64,8 @@ export function scheduledSwitch(deps: {
     on,
     wire,
     syncLogin,
+    /** At an Inbox's start: the login item is written only while this data dir's own routines are on, never for the start alone. */
+    syncLoginAtStart: (): Promise<void> => (on() ? syncLogin() : Promise.resolve()),
     check(body: { scheduled_threads?: unknown }): void {
       if (body.scheduled_threads === undefined) return;
       if (!supported) throw new InboxError("validation_error", "Routines are not offered on this computer.", { field: "scheduled_threads" });

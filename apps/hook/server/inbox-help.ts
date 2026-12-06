@@ -45,6 +45,7 @@ import { INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ANSWERS_WAKE_LINE, INBOX_ASK_REC
 import { INBOX_CALL_ACTIONS, INBOX_COMMAND_USAGE } from "./cli";
 import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@plannotator/server/inbox-agents";
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
+import { INBOX_SWARM_HELP_SECTION } from "./inbox-swarm-command";
 import { INBOX_AGENT_LABELS, INBOX_NOTE_AGENT_IDS, INBOX_NOTE_AUTO_AGENT_IDS } from "@plannotator/core/inbox-types";
 
 export type InboxMcpToolName = (typeof INBOX_MCP_TOOLS)[number];
@@ -146,6 +147,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- Images in `body` (`![alt](path)`, `<img src=\"path\">`) show in the message from anywhere you can read: a path relative to `project_path`, or absolute (`/tmp/shot.png` works). PNG, JPEG, GIF, WebP, SVG, AVIF, BMP and ICO, up to 10 MB and 50 megapixels. Not shown: a dotenv-named file; anything in a hidden folder of a home folder (`~/.ssh`, `~/.config`, `~/.cache`) or of `/` (`/.x`) outside your project and the folder you send from, even when the project is the home folder itself (any other hidden folder shows, `.walkthrough/` or `../.ops/` say, as an attachment from it would); and web images (`https://…`, `//host/…`). The message is still sent, and the result's `images_not_shown` (`[{ ref, reason, not_yet? }]`, at most 10, with `images_not_shown_more` counting the rest, and a line in the text) names each image that will not show (`media_not_shown`, the same shape, each sound or video that will not play); copy it to a plain folder and link that path, or attach it with `attachments`. An image not written yet (`not_yet: true`) shows once the file exists. The person's own replies show images from the project only.",
       "- Fenced blocks in `body` that draw: a block fenced as `mermaid` or `dot` draws as a diagram, and one fenced as `html` draws as a live page in the message (a chart, an SVG drawing, a small mock). The page runs in a sandbox: its scripts run and it may load libraries, data, images and fonts over https, but it cannot reach the Inbox, the person's files or a path beside you (give images as https or data: URLs). Leave its background transparent so it sits in the message, and use the theme's variables: `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--chart-1)` to `var(--chart-5)`, `var(--font-sans)`. Let content set its height: do not use vh units or `height:100%` on html or body (the frame takes the page's height, so the page would grow without end). It shows up to 480 px tall, then Show more; the person can open it full screen or read its code. A block fenced as `svg` shows as an image.",
       `- Issue and PR refs in \`body\`: ${INBOX_REF_LINK_RULE}`,
+      "- Another thread in `body`: to send the person to another thread, paste that thread's `url` (from send_message or read_thread) as it is, on a line of its own when that thread is the point of the message; the window draws it as the thread, with its current name and state.",
       `- ${INBOX_REREAD_RULE}`,
       "- Returns `message_id`, `thread_id`, `new_thread`, `cursor` and the thread's `url`, and `actions` (each action item's `key` and what to do) when the body has `:::action` blocks, and `attached_images_not_in_body` (with a line in the text) when a picture is attached that the body does not show: advice for your next message; the send went through.",
     ],
@@ -219,7 +221,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- A card the person put in backlog is theirs to move: you cannot move it out (`card_backlog_person_only`), and only the person restores a card they dropped (`card_dropped_by_person`); you can still `say` and `link` on such a card. Leave its work alone until they send it to you. A card or thread of another project is refused (`card_other_project`): pass that project's `project_path`.",
     ],
   },
-  // Thread steps (approval "inbox-thread-steps"): shown only while the person has them on (formatInboxHelp's `steps`).
+  // Thread steps (approval "inbox-thread-steps"): shown to every agent (not while code review only).
   steps: {
     args: ["thread_id", "steps"],
     lines: [
@@ -228,7 +230,6 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- The list is your session's own in that thread; another session's list there is its own. send_message takes the same `steps`, so a message and its list go together.",
       "- A reply in that thread wakes you with one line, \"Your checklist here: 3 of 6 done; doing: X. If you're still working on this, keep it current.\" Read_thread shows the lists. From a shell: `plannotator inbox steps <thread> --json '<list>'`.",
       `- No list of yours in a thread yet: a reply that answers your questions there wakes you with one line, "${INBOX_STEPS_START_WAKE_LINE}"`,
-      "- Steps are turned on and off in Settings → Capabilities in the Inbox, or with `plannotator inbox capability checklist on` when the person asks you to (not on your own initiative). Off, the Inbox lists no `steps`, and a call answers `steps_off` and writes nothing.",
     ],
   },
   // Routines: shown only while the person has them on (formatInboxHelp's `scheduled`).
@@ -237,7 +238,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
     lines: [
       "A routine in the Plannotator Inbox: a saved prompt that an agent on this computer runs on a schedule; every run replies in the routine's own Inbox thread, made at its first run, and the person replies there to that run. Make one only when the person asks for work to run on its own, on a schedule (\"every weekday at 9, triage new issues\").",
       "- `op`: `create`, `list`, `get`, `update`, `on`, `off`, `run` or `delete`. Every op but create and list takes `id` (`sch_…`). `update` changes only the fields you pass.",
-      "- create: `name` (a few words), `prompt` (what each run is asked, whole), `schedule`, and optionally `if_missed`, `folder` (`{ \"path\": … }`, run in that folder itself, never home, `/` or a hidden folder; default: your project folder; `{ \"scratch\": true }` for a new one), `agent` (`claude-code`, `codex`, `opencode` or `pi`; default your own), `model`, `effort`, `attachments` (full paths). `schedule`: `{ \"cron\": \"0 9 * * 1-5\", \"tz\": \"America/New_York\" }` (5-field cron), `{ \"at\": \"<YYYY-MM-DDTHH:MM>\" }` for once, or `null` (it runs only when someone runs it); `tz` is optional: this computer's zone. A schedule's runs are at least 15 minutes apart; a closer schedule is refused with `schedule_too_frequent`. `if_missed`: `run_once` (default: one run when the computer wakes) or `skip`.",
+      "- create: `name` (a few words), `prompt` (what each run is asked, whole), `schedule`, and optionally `if_missed`, `folder` (`{ \"path\": … }`, run in that folder itself, never home, `/` or a hidden folder; default: your project folder; `{ \"scratch\": true }` for a new one), `agent` (`claude-code`, `codex`, `opencode`, `pi`, `oh-my-pi` or `mistral-vibe`; default your own), `model`, `effort`, `attachments` (full paths). `schedule`: `{ \"cron\": \"0 9 * * 1-5\", \"tz\": \"America/New_York\" }` (5-field cron), `{ \"at\": \"<YYYY-MM-DDTHH:MM>\" }` for once, or `null` (it runs only when someone runs it); `tz` is optional: this computer's zone. A schedule's runs are at least 15 minutes apart; a closer schedule is refused with `schedule_too_frequent`. `if_missed`: `run_once` (default: one run when the computer wakes) or `skip`.",
       "- One you create arrives off, unless the person asked you for it with `/create-routine` in the thread you pass as `thread_id`: then it is on, and the result says so. Off, the person turns it on the first time, in the Inbox; before that, `on` and `run` answer `routine_not_approved` and change nothing. After that you may `update`, turn it `on` or `off`, `run` it and `delete` it. Changing its folder or its agent turns it off again until the person turns it back on.",
       "- Every change posts one line for the person, with a link to the routine and, for an edit, what it was and what it is now: in `thread_id`, the thread you are working in, when you pass it, else in the routine's own thread. Runs never reply in `thread_id`.",
       "- Each run starts the agent the way New message in the Inbox does, in the person's own permission mode. Starting agents from the Inbox must be on (Settings → Agents).",
@@ -311,13 +312,6 @@ export interface InboxHelpOptions {
    * section and no Board bullet, as the Inbox serves no `card` action then.
    */
   board?: boolean;
-  /**
-   * The person turned thread steps on (config.json `inboxSteps`, read by the
-   * caller). Off (the default), the guide says nothing of steps: no `steps`
-   * section, no `steps` field on send_message and no command line, as the
-   * Inbox serves none of it then (approval "inbox-thread-steps").
-   */
-  steps?: boolean;
   /** The person turned routines on (config.json `inboxScheduledThreads`). Off (the default), the guide says nothing of them. */
   scheduled?: boolean;
   /**
@@ -332,6 +326,8 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
+  /** Swarm is on (experimental `swarm`). Off (the default), the guide says nothing of it. */
+  swarm?: boolean;
   /** This computer's agent words (`inboxAgentWords(config)`, read by the caller). Absent: the full Inbox's. */
   words?: InboxAgentWords;
 }
@@ -342,7 +338,7 @@ export function inboxHelpPlatform(platform: NodeJS.Platform = process.platform):
 
 function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false): string[] {
   const guide = TOOL_GUIDE[name];
-  // send_message's `steps` field exists only while steps are on.
+  // send_message's `steps` field exists whenever the steps action does (not while code review only).
   const withSteps = steps && name === "send_message";
   // submit_guide's `review` and `walkthrough` fields exist only while code review is on (the tool's own words, as served).
   const withReview = codeReview && name === "submit_guide";
@@ -366,7 +362,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
   // This computer's agent words (inboxAgentWords): code review only lists no card or steps, keeps Code review on, and adds its one line.
   const agentWords = options.words ?? inboxAgentWords(null);
   const board = INBOX_CARD_ACTION_ON && options.board === true && agentWords.action("card");
-  const steps = options.steps === true && agentWords.action("steps");
+  // Thread steps: for every agent, whatever the person's Checklist switch says (it only hides it in the window).
+  const steps = agentWords.action("steps");
   const scheduled = options.scheduled === true;
   const codeReview = options.codeReview === true || agentWords.reviewOnly;
   const branchReviews = codeReview && options.branchReviews === true;
@@ -470,7 +467,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "Agents ask, the person decides: no tool answers a question, approves or sends anything for the person. A refusal comes back as an error whose text starts with a code, `<code>: <message>`.",
     "",
     // Every tool this Inbox serves (`card` only while the Board is on and INBOX_CARD_ACTION_ON lets it ship).
-    // `steps` only while the person has thread steps on.
+    // `steps` for every agent but one while code review only.
     ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews)),
     "## Threads",
     "",
@@ -490,7 +487,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     `- In Codex ${INBOX_CODEX_QUEUE_MIN_VERSION.replace(/\.0$/, "")} or later (the TUI, the Codex app, the IDE extension), through the stdio server, the person's reply arrives in your thread by itself too: the Inbox puts it into your thread with \`codex queue\`, and it starts a new turn once the turn you are in ends (at once when the thread is idle; a closed thread gets it when it is resumed). It starts with the same \`Plannotator Inbox: <title> (<reply id>)\` line and names your tools as you see them (send_message, read_thread). When send_message says the reply arrives by itself, end your turn instead of waiting. It never arrives in the middle of a turn (no Send now). A \`codex exec\` run is not woken (it ends after its turn): there, read the thread later with read_thread.`,
     `- In Qwen Code ${INBOX_QWEN_WAKE_MIN_VERSION.replace(/\.0$/, "")} or later in a terminal (macOS and Linux), through the stdio server, the person's reply arrives in your session by itself too: Plannotator is a trusted sender there, and Qwen gives it to you as a message from another program (\`<cross_session_message …>\`), as your next turn. It starts with the same \`Plannotator Inbox: <title> (<reply id>)\` line. When send_message says the reply arrives by itself, end your turn instead of waiting. A \`qwen -p\` run, a session an editor or \`qwen serve\` drives, or one whose settings hold or refuse such messages is not woken: there, read the thread later with read_thread.`,
     "- In a T3 Code thread that runs Claude, through the stdio server, the person's reply arrives in your thread by itself too, as a new T3 turn, once the person connected T3 (`plannotator t3 --help`). In a T3 thread that runs Codex, it arrives the same way (through T3, not `codex queue`) when T3 runs on the same computer as the Inbox. It starts with the same `Plannotator Inbox: <title> (<reply id>)` line. When send_message says the reply arrives by itself, end your turn instead of waiting.",
-    "- In Antigravity (the App, the IDE or `agy`), through the stdio server, the person's reply arrives in your conversation by itself too, as a message from the system: a new turn when you are idle, or at your next step mid-turn. It starts with the same `Plannotator Inbox: <title> (<reply id>)` line. In `agy`, run `plannotator inbox antigravity` once per launch when send_message asks you to (it hands this conversation to the Inbox and exits); `agy -p` is not woken. When send_message says the reply arrives by itself, end your turn instead of waiting.",
+    "- In Antigravity (the App, the IDE or `agy`), through the stdio server, the person's reply arrives in your conversation by itself too, as a message from the system: a new turn when you are idle, or at your next step mid-turn. It starts with the same `Plannotator Inbox: <title> (<reply id>)` line. In `agy`, when an Inbox result asks, run `plannotator inbox antigravity` yourself with your shell tool; don't ask the person (it hands this conversation to the Inbox and exits). `agy -p` is not woken. When send_message says the reply arrives by itself, end your turn instead of waiting.",
     "- Codex, Qwen, T3 Code and Antigravity get a wake once. If a reply has not arrived when you next work, list your threads with read_thread: a thread the person wrote in for you reads `unread`, also one you never wrote in, and reading it settles it.",
     "- OpenCode 1 has the tool but no wake, and nothing wakes another MCP client (or `codex exec`): the reply stays in the Inbox until you read the thread. Go on with your work and call read_thread later; a thread list marks a thread the person wrote in `unread`. A run that ends before the reply (`codex exec`, `qwen -p`, a script) leaves it in the Inbox, and a later run can read it.",
     `- The person can tag you with \`@\` in a reply to another session's thread, in this project or another. With a connection that wakes you it arrives as a new message: \`Plannotator Inbox: <subject> (<reply id>)\`, then \`${INBOX_TAGGED_INSTRUCTION}\`, then the line saying whose thread it is. Read the thread first with read_thread (\`message_id\` the reply's id), answer only what is addressed to you, with \`reply_to\` that id, so your answer lands in that thread; your own thread is unchanged. The session that owns the thread gets the same reply, with a line naming who else was tagged: leave what is addressed to them to them. Without a wake (MCP), read_thread shows it (\`tagged_you: true\`). Agents do not tag each other.`,
@@ -637,6 +634,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     `- \`<capability>\`: ${INBOX_CAPABILITY_AGENT_IDS.map(code).join(", ")}. Without \`<capability>\` and \`on\` or \`off\`, it lists each one and whether it is on.`,
     "- A turn posts one line for the person (\"Turned on Routines.\"): in `--thread`, the thread you work in, when you pass it, else in a new thread in your project. Turned on, an action it serves reaches agents in their next session (a session's tools are listed once, at its start); from a shell it works now, and the result names the command.",
     "",
+    // Swarm (experimental): only while it is on, so no other agent carries its words.
+    ...(options.swarm === true ? [...INBOX_SWARM_HELP_SECTION, ""] : []),
     "## Scripting the Inbox",
     "",
     "When you have many Inbox calls to make, a tidy above all, put them in one script instead of making them one tool call at a time. Each call's whole result stays in your context; a script keeps only what it prints.",
@@ -654,7 +653,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "```text",
     INBOX_COMMAND_USAGE,
-    // Thread steps from a shell, only while the person has them on.
+    // Thread steps from a shell (not while code review only).
     ...(steps ? ["", "  plannotator inbox steps [--session <id>] <thread> --json '<list>'", "                                  Your steps in a thread (see steps); '-' reads the list from stdin."] : []),
     // No line for a thread's canvas: an agent hears of it only from a reply sent from the canvas, whose last line
     // names `plannotator inbox canvas --help` (the owner, 2026-11-29).

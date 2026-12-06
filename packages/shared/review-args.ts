@@ -49,6 +49,8 @@ export interface ParsedReviewArgs {
    * precedence in one place.
    */
   gitRemoteCheck?: boolean;
+  /** Saved guide id the page opens on (`--guide <id>`); the review server checks it at start. */
+  guide?: string;
   /**
    * `true` when the invocation carried `--gate` (#1907): the caller waits for
    * the reviewer's sign-off, so a bare Approve must reach it. The review page
@@ -77,6 +79,7 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
   let base: string | undefined;
   let diffType: DiffType | undefined;
   let gitRemoteCheck: boolean | undefined;
+  let guide: string | undefined;
   let gate = false;
   const errors: string[] = [];
   const positional: string[] = [];
@@ -168,6 +171,23 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
         diffType = value as DiffType;
         break;
       }
+      case "--guide": {
+        // Any word: whether it names a guide saved for this review is the
+        // review server's check at start (review-guide-open.ts), one message
+        // for a typo, a file name and another repository's guide alike.
+        const value = tokens[i + 1];
+        if (value === undefined || value.startsWith("-")) {
+          errors.push("Missing value for --guide");
+          break;
+        }
+        i++;
+        if (guide !== undefined) {
+          errors.push("--guide may only be specified once");
+          break;
+        }
+        guide = value;
+        break;
+      }
       default:
         if (token.startsWith("-")) {
           // Unknown dash-prefixed tokens error loudly, matching the annotate
@@ -210,6 +230,7 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
     base,
     diffType,
     ...(gitRemoteCheck === undefined ? {} : { gitRemoteCheck }),
+    ...(guide === undefined ? {} : { guide }),
     ...(gate ? { gate } : {}),
     errors,
   };

@@ -15,6 +15,9 @@ import {
   parseDiffMetadataPathLines,
   OVERSIZED_REVIEW_STUB_MARKER,
   oversizedReviewStubBytesLine,
+  parseLfsPointerDiff,
+  isReviewImagePath,
+  type LfsPointer,
 } from "./diff-paths";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
 
@@ -2864,6 +2867,7 @@ export interface PatchFileEntry {
   hasHunks: boolean;
   isBinary: boolean;
   isOversizedStub: boolean;
+  lfsPointers?: { old?: LfsPointer; new?: LfsPointer };
 }
 
 /**
@@ -2910,6 +2914,11 @@ export function findPatchFileEntry(patch: string, filePath: string): PatchFileEn
         : oldPath && newPath && oldPath !== newPath
           ? "renamed"
           : "modified";
+    // Only an image chunk with a hunk can be an LFS image preview: skip the parse for the rest.
+    const pointers = hunkIndex !== -1 && (isReviewImagePath(newPath) || isReviewImagePath(oldPath))
+      ? parseLfsPointerDiff(patch.slice(start, end))
+      : null;
+    const lfsPointers = pointers && !!pointers.old === !!oldPath && !!pointers.new === !!newPath ? pointers : null;
     return {
       path,
       ...(oldPath ? { oldPath } : {}),
@@ -2918,6 +2927,7 @@ export function findPatchFileEntry(patch: string, filePath: string): PatchFileEn
       hasHunks: hunkIndex !== -1,
       isBinary: binaryLine !== undefined,
       isOversizedStub: headerLines.includes(OVERSIZED_REVIEW_STUB_MARKER),
+      ...(lfsPointers ? { lfsPointers } : {}),
     };
   }
   return null;

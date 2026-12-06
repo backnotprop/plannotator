@@ -29,6 +29,7 @@ import { closeTitleFilter, freshTitleFilter, setTitleFilterText, settleTitleFilt
 import { foldField, reducedMotion, travelToField } from './titleFilterMotion';
 import { LEAVE_MS, RETURN_MS, playListChange, shootList } from './titleFilterRows';
 import { matchCount, useSaidAfterPause } from './saidAfterPause';
+import { scrollListTo } from './phoneRowMount';
 
 /** The ×'s name. */
 const CLOSE_WORDS = 'Close filter';
@@ -64,7 +65,8 @@ export function useTitleFilterList(sections: readonly InboxListSection[], archiv
       <b>{TITLE_FILTER_NONE}</b>
     </div>
   ) : null;
-  return { sections: shown, archived: archivedShown, field, empty };
+  // `query`: the words narrowing the rows ('' none), for a phone's list to keep its place (phoneRowMount.tsx).
+  return { sections: shown, archived: archivedShown, field, empty, query: typed ? query : '' };
 }
 
 function TitleFilterField({ text, place, words }: { text: string; place: string; words: string }) {
@@ -94,7 +96,7 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
     if (box.current) foldField(box.current, text);
     const scroll = flushSync(() => closeTitleFilter(place));
     // Drawn whole now: its scroll goes back (this list's own, if it opened here) before the next paint.
-    if (list && scroll !== null) list.scrollTop = scroll;
+    if (list && scroll !== null) scrollListTo(list, scroll);
     playListChange(shot, RETURN_MS);
   };
   return (
@@ -111,7 +113,7 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
               const shot = shootList(list);
               flushSync(() => setTitleFilterText(event.currentTarget.value));
               // The matches start at the list's top.
-              if (list) list.scrollTop = 0;
+              if (list) scrollListTo(list, 0);
               playListChange(shot, LEAVE_MS);
             }}
             onKeyDown={(event) => {

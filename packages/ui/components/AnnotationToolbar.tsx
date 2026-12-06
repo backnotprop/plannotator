@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { AnnotationType } from "../types";
 import { createPortal } from "react-dom";
+import { countToolbarAction } from "../utils/usageCount";
 import { useDismissOnOutsideAndEscape } from "../hooks/useDismissOnOutsideAndEscape";
 import { type QuickLabel, getQuickLabels, quickLabelIndexForDigit, THUMBS_UP_LABEL } from "../utils/quickLabels";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -152,6 +153,15 @@ interface AnnotationToolbarProps {
    * handle nor the lines the finger may drag on to. Absent: below first.
    */
   touchSide?: 'above';
+  /**
+   * The selection is not painted: a touch screen's resting selection, still
+   * the system's, handles and edit menu included (the second way to select
+   * with a finger, off by default: `TouchSelectionToolbar`). A press on the
+   * toolbar, or on the pickers it opens, leaves the page's selection alone,
+   * and they are marked (`TOUCH_SELECTION_OFFER_SELECTOR`) so the hook keeps
+   * the toolbar through that press. Absent: a painted selection, exactly as before.
+   */
+  unpainted?: boolean;
   /** Close toolbar when element scrolls out of viewport */
   closeOnScrollOut?: boolean;
   /** Exit animation state */
@@ -181,13 +191,15 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   hideCopyButton = false,
   touchAnchorRect,
   touchSide,
+  unpainted = false,
   closeOnScrollOut = false,
   isExiting = false,
   onMouseEnter,
   onMouseLeave,
 }) => {
   const [position, setPosition] = useState<{ top: number; left?: number; right?: number; touch?: TouchToolbarPlacement; maxWidth?: number } | null>(null);
-  const touchToolbar = useTouchToolbar();
+  // An unpainted selection only ever comes from a finger: placed by the touch rules.
+  const touchToolbar = useTouchToolbar() || unpainted;
   const [copied, setCopied] = useState(false);
   const [richCopied, setRichCopied] = useState<RichCopyOutcome | false>(false);
   const richCopyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -226,6 +238,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   }, []);
 
   const handleCopy = async () => {
+    countToolbarAction('copy');
     let textToCopy = copyText;
     if (!textToCopy) {
       const codeEl = element.querySelector('code');
@@ -241,6 +254,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     setRichCopied(false);
     const build = getRichCopy;
     if (!build) return;
+    countToolbarAction('copy');
     const fallback = copyText || element.querySelector('code')?.textContent || element.textContent || '';
     const result = await copyRichSelection(build, fallback);
     const current = richCopySelectionRef.current;
@@ -456,9 +470,13 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       // Touch placement (host opt-in, finger pointer): which side of the
       // selection it took. theme.css sizes the buttons for a thumb here.
       data-pn-annotation-toolbar-touch={position.touch}
+      data-pn-touch-selection-offer={unpainted ? '' : undefined}
       className="annotation-toolbar fixed z-[100] bg-popover border border-border rounded-lg shadow-2xl"
       style={style}
-      onMouseDown={(e) => e.stopPropagation()}
+      onMouseDown={unpainted
+        // The press must not take the selection off the page: it is the words the buttons act on.
+        ? (e) => { e.stopPropagation(); e.preventDefault(); }
+        : (e) => e.stopPropagation()}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
@@ -541,6 +559,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               onClose();
             }}
             onDismiss={() => setShowSelectionActions(false)}
+            unpainted={unpainted || undefined}
           />
         )}
         {onQuickLabel && !commentsReadOnly && (
@@ -568,6 +587,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                   onQuickLabel(label);
                 }}
                 onDismiss={() => setShowQuickLabels(false)}
+                unpainted={unpainted || undefined}
               />
             )}
           </>

@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { hover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -202,7 +203,7 @@ const press = (key: string, target: EventTarget = document.body) =>
 
 // The read actions live in the thread header's ⋯ More (the owner, 2026-11-11), not as a button in the bar.
 const more = (el: HTMLElement) => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!;
-const READ_ITEMS = '[data-thread-read-item], [data-thread-move-back-item], [data-thread-unread-item]';
+const READ_ITEMS = '[data-thread-read-item], [data-thread-unread-item]';
 async function openMore(el: HTMLElement): Promise<HTMLElement> {
   await until(() => el.querySelector('section.ib-pane [data-thread-more]') !== null, 'the header ⋯');
   await act(async () => more(el).click());
@@ -216,8 +217,11 @@ async function readItems(el: HTMLElement): Promise<string[]> {
   await until(() => document.querySelector('[data-thread-menu]') === null, 'the ⋯ menu shut');
   return labels;
 }
-/** Whether the open thread is marked read: its ⋯ offers Move back to the top. */
-const markedRead = async (el: HTMLElement) => (await readItems(el)).includes('Move back to the top');
+/** Whether the open thread (one whose questions wait) is marked read: its ⋯ offers Mark unread and no Mark read. */
+const markedRead = async (el: HTMLElement) => {
+  const items = await readItems(el);
+  return items.includes('Mark unread') && !items.includes('Mark read');
+};
 /** Choose a read action in the ⋯ menu (`[data-thread-read-item]` and so on). */
 async function chooseRead(el: HTMLElement, selector: string) {
   const item = (await openMore(el)).querySelector<HTMLElement>(selector)!;
@@ -314,9 +318,9 @@ test.skipIf(!hasDom)('E marks the open thread read; a stopped thread warns with 
 
   press('e');
   await until(() => posted.at(-1)?.path === `/api/inbox/threads/${ids.stopped}/read`, 'the Mark read');
-  await until(() => markedRead(el), 'Move back in ⋯');
-  // The line under the header waits for the write and its reads, so it shows whole.
-  await until(() => el.querySelector('[data-read-line]')?.textContent?.includes('2 questions were closed unanswered') === true, 'the read line');
+  await until(() => markedRead(el), 'Mark unread alone in ⋯');
+  // A thread marked read draws no bar of its own (the owner, 2026-12-01): the way back is ⋯'s Mark unread.
+  expect(el.querySelector('section.ib-pane')!.textContent).not.toContain('It stays out of the top');
   const toast = document.querySelector('[data-inbox-toast]') as HTMLElement;
   expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Marked read');
   expect(toast.querySelector('.ib-tdetail')?.textContent).toBe('Claude Code was stopped');
@@ -367,23 +371,27 @@ test.skipIf(!hasDom)('the header has no full-screen or read button; ⋯ More (wh
   expect(head.querySelectorAll('.ib-vsep').length).toBe(1);
 });
 
-test.skipIf(!hasDom)('⋯ Move back to the top moves it back; the toast Undo does the same', async () => {
+test.skipIf(!hasDom)('the toast Undo moves a Mark read back; on a thread marked read ⋯ has no Move back, and its Mark unread brings the thread back to the top', async () => {
   const el = await renderApp(`#thread=${ids.stopped}`);
   const last = () => posted.at(-1)?.path;
   const read = `/api/inbox/threads/${ids.stopped}/read`;
   const unread = `/api/inbox/threads/${ids.stopped}/unread`;
-  await chooseRead(el, '[data-thread-read-item]');
-  await until(() => last() === read, 'Read');
-  await until(() => markedRead(el), 'Move back in ⋯');
-  await chooseRead(el, '[data-thread-move-back-item]');
-  await until(() => last() === unread, 'Mark read again');
-  await until(async () => !(await markedRead(el)), 'Mark read in ⋯ again');
   await chooseRead(el, '[data-thread-read-item]');
   await until(() => document.querySelector('[data-toast-undo]') !== null && last() === read, 'the toast');
   act(() => (document.querySelector('[data-toast-undo]') as HTMLButtonElement).click());
   await until(() => last() === unread, 'Undo');
   await until(async () => !(await markedRead(el)), 'Mark read in ⋯ after Undo');
   expect(await serverSection(ids.stopped)).toBe('stopped');
+
+  await chooseRead(el, '[data-thread-read-item]');
+  await until(() => last() === read, 'Read');
+  await until(() => markedRead(el), 'Mark unread alone in ⋯');
+  expect(await readItems(el)).toEqual(['Mark unread']);
+  await chooseRead(el, '[data-thread-unread-item]');
+  await until(() => last() === `/api/inbox/threads/${ids.stopped}/mark-unread`, 'Mark unread');
+  // The Mark read no longer stands: its questions reopen and the thread is back on top.
+  await until(async () => (await serverSection(ids.stopped)) === 'stopped', 'back in Stopped');
+  expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);
 }, 15_000);
 
 test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no longer undoes, and focus goes back where it was", async () => {
@@ -412,8 +420,10 @@ test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no lo
 
 test.skipIf(!hasDom)('the row hover action marks read without opening the thread, in place; after a tidy the Quiet row says Read', async () => {
   const el = await renderApp(`#project=${ids.project}`);
+  // The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`).
+  hover(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!);
   const action = el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`) as HTMLButtonElement;
-  expect(action.textContent).toContain('Mark read');
+  expect(action.getAttribute('aria-label')).toStartWith('Mark read: ');
   const subject = action.getAttribute('aria-label')!.replace(/^Mark read: /, '');
   act(() => action.click());
   await until(() => document.querySelector('[data-inbox-toast]') !== null, 'the toast');
@@ -441,6 +451,8 @@ test.skipIf(!hasDom)('the row hover action marks read without opening the thread
 
 test.skipIf(!hasDom)('with another thread open, marking a row read names that row, never words that read as the open thread', async () => {
   const el = await renderApp(`#thread=${ids.stopped}`);
+  await until(() => el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`) !== null, 'the row');
+  hover(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!);
   await until(() => el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`) !== null, 'the row action');
   // The row action names its row: "Mark read: <subject>".
   const subject = el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`)?.getAttribute('aria-label')?.replace(/^Mark read: /, '');

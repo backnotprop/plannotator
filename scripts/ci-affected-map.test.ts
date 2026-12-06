@@ -322,6 +322,19 @@ describe('plan', () => {
     expect(run([ch('packages/c/heavy.ts')]).unit.lanes).toEqual(['heavy-mod', 'unit-1']);
   });
 
+  test('a file naming a test by its path (a lane list) is reached by a change to that test, not by what the test reaches', () => {
+    const g = graph();
+    g.graph['scripts/lanes.ts'] = N([], { refs: ['packages/a/mid.test.ts'] });
+    g.graph['scripts/lanes.test.ts'] = N(['scripts/lanes.ts']);
+    g.files.push('scripts/lanes.ts', 'scripts/lanes.test.ts');
+    const picks = (path: string) => plan(g, { changes: [ch(path)], docsOnly: false }).tests.map((t) => t.path);
+    expect(picks('packages/a/src.ts')).toContain('packages/a/mid.test.ts');
+    expect(picks('packages/a/src.ts')).not.toContain('scripts/lanes.test.ts');
+    expect(picks('packages/a/mid.test.ts')).toContain('scripts/lanes.test.ts');
+    // A data file a test reads by path still reaches it, as before.
+    expect(picks('packages/a/data.json')).toContain('scripts/reads.test.ts');
+  });
+
   test('a tree-scanning test alone starts no job; a reached test does', () => {
     const g = graph();
     g.graph['tests/entry-assets.test.ts'] = N([], { listsRepo: true });
@@ -478,17 +491,16 @@ describe('the native app (apps/mobile)', () => {
     }
   });
 
-  test("the contract check and the ledger's clock run only in mobile-contract.yml, never in a `bun test` or on an Inbox pull request", () => {
-    // A mobile debt must never turn the Inbox's checks, main's full run or a release red: the clock is a script
-    // (bun test runs only *.test.ts), one job runs it, and no test file reads the ledger's dates.
+  test("the contract check runs only in mobile-contract.yml, and the ledger's clock in no workflow and no `bun test`", () => {
+    // An old ledger row must never turn any CI run red: the clock is a script run by hand (bun test runs only
+    // *.test.ts), no workflow runs it, and no test file reads the ledger's dates.
     const runners = (script: string) => files.flatMap((file) =>
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => ((job.steps ?? []).some((s) => s.run?.includes(script)) ? [`${file} ${id}`] : [])),
     );
-    expect(runners('parity-debts')).toEqual(['mobile-contract.yml ledger']);
+    expect(runners('parity-debts')).toEqual([]);
     expect(runners('scripts/mobile/check.ts')).toEqual(['mobile-contract.yml contract']);
     const wf = workflow('mobile-contract.yml') as Workflow & { on: Record<string, { paths?: string[]; branches?: string[] } | null> };
-    expect(wf.jobs.ledger!.steps!.map((s) => s.run).filter(Boolean)).toEqual(['bun scripts/mobile/parity-debts.ts']);
-    expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04', 'ubuntu-24.04']);
+    expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04']);
     expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
     const testFiles = tracked.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$|_(test|spec)\.[cm]?[jt]sx?$/.test(f));
     expect(testFiles.filter((f) => f.includes('debts'))).toEqual(['tests/mobile-parity-debts.test.ts']);

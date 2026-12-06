@@ -44,6 +44,22 @@ export function parsePlaceLayout(key: string): PlaceLayout {
 /** The messages are on screen (not under a file, the Artifacts grid or a guide). */
 export const placeShown = (layout: PlaceLayout): boolean => layout.file !== 'covered' && !layout.grid && !layout.guide;
 
+/**
+ * Where a thread opens when no "New since you looked" or "Back from snooze" line shows. With nothing new: where it
+ * stands, its latest message. The top when the whole thread fits; else the end of the thread, so the latest message
+ * shows in full, unless that would cut off its top (it is taller than the view), when its top lands near the top of
+ * the view. Measured as the divider's landing is (its `offsetTop` in the body, 6 px above it). The top as before
+ * when every message is new (never looked at: no line above the first) and in a thread of one message (its top is
+ * the latest message's top).
+ */
+export function latestInViewTop(body: HTMLElement): number {
+  const end = body.scrollHeight - body.clientHeight;
+  const articles = body.querySelectorAll<HTMLElement>('[data-message-article]');
+  const latest = articles[articles.length - 1];
+  if (end <= 0 || !latest || latest === articles[0] || body.querySelector('[data-message-article][data-new]')) return 0;
+  return Math.max(0, Math.min(end, latest.offsetTop - 6));
+}
+
 /** What may hold a place: message parts in reading order (a message's own box is a last resort, it is long). */
 const PLACE_CANDIDATES = [
   '[data-fold-head]',

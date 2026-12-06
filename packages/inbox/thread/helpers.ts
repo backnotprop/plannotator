@@ -5,7 +5,7 @@ import { capQuestionPrompt, emptyQuestionAnswer, indexQuestionBlocks, type Quest
 import { inboxAskingMessage, type InboxAnnotationRecord, type InboxQuestionState } from '@plannotator/core/inbox-types';
 import { InboxApiError, type OutboxView } from '../api';
 import { annotationOf } from '../attachments';
-import { agentName, clockTime, dayWords } from '../format';
+import { agentName, clockTime, dateTime, dayWords } from '../format';
 import { PILL_BAND_PX, atEnd } from '../seenOnSight';
 import type { AskingSession } from '../components/ReplyRoute';
 import type { ReviewOutcome } from '../components/ReviewCard';
@@ -51,16 +51,46 @@ export function topVisibleMessage(body: HTMLElement | null): string | null {
   return found?.getAttribute('data-message-article') ?? null;
 }
 
-/** "Today, 9:12 AM": a moment in the thread's meta line. */
-export function momentWords(iso: string): string {
-  const day = dayWords(iso);
-  return day ? `${day.charAt(0).toUpperCase()}${day.slice(1)}, ${clockTime(iso)}` : '';
+/**
+ * Shift+J / Shift+K (Thread.tsx): focus the next or previous message head (or the middle fold) in the thread's view
+ * (`body`), from the one holding focus, else from the first whose top is in view.
+ */
+export function moveMessageFocus(body: HTMLElement | null, step: 1 | -1): void {
+  if (!body) return;
+  const heads = [...body.querySelectorAll<HTMLElement>('[data-fold-head]')];
+  if (heads.length === 0) return;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const home = active?.closest('[data-message-article], [data-middle-fold]') ?? null;
+  let index = body.contains(active) ? heads.findIndex((h) => h === active || (home !== null && h.closest('[data-message-article], [data-middle-fold]') === home)) : -1;
+  if (index < 0) {
+    const top = body.getBoundingClientRect().top;
+    index = heads.findIndex((h) => h.getBoundingClientRect().top >= top) - (step === 1 ? 1 : 0);
+  }
+  const next = heads[Math.max(0, Math.min(heads.length - 1, index + step))];
+  if (next) {
+    next.focus({ preventScroll: true });
+    next.scrollIntoView?.({ block: 'nearest' });
+  }
+}
+
+/**
+ * "Today, 9:12 AM" or "Oct 3, 9:12 AM": a moment in the thread's meta line. A dated day goes through `dateTime`, so
+ * the locale joins its day and time its own way ("12月1日 11:03", never "12月1日, 11:03"); English reads as before.
+ * `now` and `locale`: tests pin them; absent, the clock and the runtime's locale.
+ */
+export function momentWords(iso: string, now: Date = new Date(), locale?: string): string {
+  const day = dayWords(iso, now, locale);
+  if (!day) return '';
+  if (day !== 'today' && day !== 'yesterday') return dateTime(iso, now, locale);
+  return `${day.charAt(0).toUpperCase()}${day.slice(1)}, ${clockTime(iso, locale)}`;
 }
 
 /** "Today, 9:12 AM to 5:48 PM", both days when they differ, one moment when the times are the same. */
-export function spanWords(from: string, to: string): string {
-  if (dayWords(from) === dayWords(to)) return clockTime(from) === clockTime(to) ? momentWords(from) : `${momentWords(from)} to ${clockTime(to)}`;
-  return `${momentWords(from)} to ${momentWords(to)}`;
+export function spanWords(from: string, to: string, now: Date = new Date(), locale?: string): string {
+  const moment = (iso: string) => momentWords(iso, now, locale);
+  const clock = (iso: string) => clockTime(iso, locale);
+  if (dayWords(from, now, locale) === dayWords(to, now, locale)) return clock(from) === clock(to) ? moment(from) : `${moment(from)} to ${clock(to)}`;
+  return `${moment(from)} to ${moment(to)}`;
 }
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -492,7 +492,15 @@ cancelled). With `PLANNOTATOR_MOD_DEBUG=1` each `session.end` logs its
 `sessionId`, `agentId`, reason and whether it disposed, a rebuild or re-arm
 logs a `self-heal:` line, and each reason a waiting reply is not submitted
 (`inbox: not delivering <id>: <reason>`, at most once a minute per reason)
-is logged. The launch
+is logged. For a conversation that goes on under a new session id (#4208),
+each instance a module makes logs the session it serves now and the one
+before (`inbox: this module serves session …`; every line carries its
+module's tag and its process's pid, so a reloaded module, a second process
+on one conversation and one process moving between its ids read apart), each
+item handed to the link names the session it polled as, and each
+`continued-in` look logs what it found, how many folders and bytes it read,
+whether it left files for the next look, and which calls failed with which
+exit code (ids, counts and exit codes, never a path). The launch
 directory is created owner-only (`umask 077`, `chmod 700`) before `stdin` is
 written; once a decision is delivered its files are removed (`cleanupArgv`),
 except `feedback.md`, which Claude reads afterwards. A launch whose server
@@ -506,7 +514,9 @@ in it, and T3 Code stops each thread's scope
 the wrapper runs in some unit other than a login session (an agent host's
 scope, a user service, a desktop app's or terminal's scope), it starts the CLI
 and its exit waiter in a scope of their own with
-`systemd-run --user --scope`. It reads that from `/proc/self/cgroup`: a
+`systemd-run --user --scope`, and in a session of their own (`setsid`, when
+installed), because T3 Code also kills its Claude's whole process group
+(`kill -KILL 0`) when it stops the thread. It reads that from `/proc/self/cgroup`: a
 `0::` or `name=systemd` line ending in `session-*.scope` (SSH, a console, and
 screen or tmux started there), a file that cannot be read, or no systemd-run
 keeps the plain launch exactly as before. The reason: a server in a login
@@ -519,7 +529,17 @@ a CLI that already started from being launched a second time. The launch
 directory and the CLI's words reach the scope in `PLANNOTATOR_SCOPE_ARG_<n>`
 variables, never on systemd-run's command line, because systemd-run 254 and
 later expands `$NAME`, `${NAME}` and `$$` there. macOS, Git Bash and
-PowerShell never take this path. Tests: `launch-systemd.test.ts`. They do not
+PowerShell never take this path. The plain launch (macOS, Linux without
+systemd, a login session, a systemd-run that failed) also starts the CLI and
+its exit waiter in a session of their own (`PLAIN_WORKER`), so a killed agent
+process group (T3 Code on a Mac) does not take the review along:
+`setsid --wait` when `setsid --wait true` works, else perl's `POSIX::setsid`
+(every macOS has `/usr/bin/perl`; the probe adds about 8 ms, inside the
+background subshell), else exactly as before. Either replaces the wrapper's
+subshell in place, so the pid file, the `exit` file and the stop script work
+as before; the words go through `"$@"` and perl's `exec { $ARGV[0] } @ARGV`,
+never a shell. Git Bash (`uname` `MINGW*`/`MSYS*`/`CYGWIN*`) keeps the old
+launch. Tests: `launch-systemd.test.ts`. They do not
 outlive the session for long: every lease
 write names the Claude Code process (`pid`, asked once per instance through
 the `host-pid` script, `$PPID` / the PowerShell parent; recorded only when two
@@ -595,7 +615,9 @@ or not. A live server always keeps its record; this session's dead servers are
 left to the timer, which reports them. The store is read again before the
 write, so a record another process added meanwhile is kept.
 The debug log (`PLANNOTATOR_MOD_DEBUG=1`) is appended (`debugAppendArgv`,
-O_APPEND) with a per-process tag on every line, because rewriting the whole
+O_APPEND) with a tag on every line (`[<per-module-load hex> pid <pid>]`;
+the pid is the shell's parent, asked twice as for the launch lease, `?` when
+unknown), because rewriting the whole
 file from each process's own buffer clobbered the other's lines and left NUL
 bytes. Past 1 MiB it is rotated to `debug.log.1` under a lock
 (`debug.log.rotating`, mkdir; one older than a minute is a dead writer's) with
@@ -1511,24 +1533,85 @@ handed to C: C says `[B, A]`); a session is named once, so records that point
 at each other end the line. A record counts wherever it is and whatever follows
 it (a report of 2026-11-10: a conversation still listed as two agents; before,
 only a record in a transcript's last 8 KB with no `user` or `assistant` row
-after it counted, as Claude Code itself reads it). Whether the old session
-still goes on is the Inbox's to judge: one that still polls keeps its own. A cut
-or broken record is nothing. The work is capped: the last 64 MB of each
-transcript (`TRANSCRIPT_CONTINUED_IN_READ_BYTES`), streamed through `grep` a
-line at a time and never held whole, the 200 most recently written transcripts
-of a folder (`TRANSCRIPT_CONTINUED_IN_FILES_MAX`), each file's last 4 records,
-and 20 s a look (`TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS`; a look that runs out
-finds nothing). Looked for at the session's first poll in a process and, while
+after it counted, as Claude Code itself reads it), and such a session is in
+`continues`: one that still polls keeps its own. A record no `user` or
+`assistant` row follows in its transcript is also a hand-over as Claude Code
+itself reads it, and the poll says so: `handed_over`
+(`INBOX_HANDED_OVER_POLL_FIELD`, `TranscriptContinuedIn.handedOver`, only ids
+`continues` names), through a line of such records only (A → B → C with a turn
+in B after its record: C says `[B, A]` and hands over neither). The Inbox then
+gives this session that id's items even while the old id still polls (issue
+#4208; "A conversation that goes on under a new session id" in
+`inbox-notifications-and-agents.md`). For that, one `awk` pass reads each
+transcript that holds a record and prints `turn-after` right BEFORE a record a
+row follows (`TRANSCRIPT_TURN_AFTER`; the PowerShell twin the same), so the
+400-line cap can drop a record but never keep one without its mark. Of one old
+session's records only the last counts (`transcriptHandedOverOf`: handed to B
+and then to C, it is C's). While the session has a hand-over, each poll looks
+at the old transcript's size (`<old id>.jsonl` in the folder the look read; a
+stat, at most every `TRANSCRIPT_HANDED_WATCH_MS`) and reads it again only when
+the size changed (`TRANSCRIPT_HANDED_WATCH_SCRIPT`, PowerShell twin
+`transcript-handed-watch`): the first time its last 64 MB, after that only the
+bytes appended since the last read (`tail -c +N`). A real turn in the appended
+bytes (the person went back to the old session) or a later record to another
+session ends the hand-over at that poll, so within one poll's wait (about 20 s);
+an old transcript no longer there ends it too (the safe side). Once ended it
+stays ended in that process, and a session found with none is not looked at
+again. A cut or broken record is nothing. What a look finds is what one read
+of the last 64 MB (`TRANSCRIPT_CONTINUED_IN_READ_BYTES`) of each of the 200
+most recently written transcripts of a folder
+(`TRANSCRIPT_CONTINUED_IN_FILES_MAX`) would find: each file's last 4 records
+there, 400 lines at most. But each file is read once (#4393: before, every look
+read every file again, an idle session every 10 minutes, and a look that ran
+out of time left its loop running): the module keeps, in memory only and per
+instance, each file's identity (inode; creation time on Windows), size,
+modified time, where its next read starts, a `cksum` of the 64 bytes before
+that, and its last records as ids and byte offsets (`TranscriptScanFile`, never
+a transcript's words), and passes that to the next look on stdin. An unchanged
+file is not read; one that grew under the same identity is read only from
+where the last read stopped (a file with no record yet from 4 KB before its
+end, so a record written across the cut is read whole); anything else (a new
+file, a cut, shrunk or replaced one, one written again past its old size, the
+same size at another time) is read whole again, so a clock that went back only
+costs a re-read. Lost state (a reload, `/clear`, another process) costs one
+read of the folder, never a wrong answer. A look reads at most 256 MB
+(`TRANSCRIPT_CONTINUED_IN_PASS_BYTES`), the newest files first, and starts no
+file after 8 s (`TRANSCRIPT_CONTINUED_IN_PASS_SECONDS`); one that left files
+answers what it found so far (in `continues`, never yet in `handed_over`) and
+the next look goes on 2 s later; only a look that read every file counts
+toward the waits below or settles the line. Each call is one `/bin/sh` that
+reads one bounded byte range at a time with `dd` (macOS `tail -c` is about 25
+times slower) and loops in the shell itself, so a call killed at its 20 s
+(`TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS`) leaves at most that one range behind;
+a failed call, or a file whose read a tool in the script failed (no `next`),
+keeps what was known and counts as a look, so it is tried again only after the
+waits below. A symlinked transcript is read through its link (`stat -L`). A
+last line with no newline is read as it stands (a finished record there
+counts) and read again once the file grows. On a made-up folder of
+200 transcripts (1.3 GB, eight of 64 MB) on an M-series Mac, one look used to
+take 30 s and 39 s of CPU (past its 20 s, so it found nothing, twice at each
+start, and every hour); now the first read of the folder takes six looks of
+about 1.5 s CPU each, and every later look of an idle session about 20 ms.
+Looked for at the session's first poll in a process and, while
 nothing is found, 5 more times over about a minute (the record is written just
 after the new session starts), then once every 10 minutes
 (`TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS`); once found, kept for the session in
-that process; never at delivery. A session that was already running gets the
+that process. One look at a time (a read while one runs answers what is
+known), and never at delivery: the poll just before a delivery
+(`pendingNow(0)`) reads `continues` with `cached`, which answers what is known
+and of the watch only the stat and appended bytes. The acknowledgement
+(`delivered`) names the last poll's `continues` again, so an item taken for an
+old id is recorded for it even after the Inbox restarted or another session
+stands in for it now. A session that was already running gets the
 new read without a restart: after an update the Inbox reloads its module
 ("Plannotator reloads itself after an update"), and the new module looks at
 its first poll. The poll
-sends both cases' ids in the one `continues` list. Not checked: a hand-over
-whose new transcript is in another project folder (a worktree move) is not
-found.
+sends both cases' ids in the one `continues` list, and only the hand-over
+case's standing ones in `handed_over`. Version skew: an older Inbox ignores
+`handed_over` (the `continues` rule: the old id keeps its own while it polls);
+an older mod never sends it, and a newer Inbox then keeps the `continues` rule.
+Not checked: a hand-over whose new transcript is in another project folder (a
+worktree move) is not found.
 Beside it, `exportSessionProject` (`controller.ts`) sets
 `PLANNOTATOR_SESSION_PROJECT=claude-code:<session id>:<folder>`, the folder
 the session's `plannotator_inbox` tool files under (`InboxLink.projectFolder()`,

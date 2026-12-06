@@ -1,11 +1,12 @@
 /**
- * Recent activity as a view of the list, not a filter (listRecentView.ts; the bar components/RecentViewBar.tsx; the
+ * Recent activity as a view of the list, not a filter (listRecentView.ts; the bar components/ViewSwitchBar.tsx; the
  * menu's row components/ListFilter.tsx), through the window's own wiring: app/useListView.ts `useListShown`, which App
  * reads, drawn by the real InboxList with its real filter button.
  *
  * What this catches: the view counted as a filter (the funnel's badge or its "N active" name, the other menu rows'
- * counts moved by it, the folded Snoozed band's count cut by it); a count or a tick on its menu row, the row moved from
- * under Not seen, or the menu left open after it; the view written to the filter's cookie, or a saved `recent: true`
+ * counts moved by it, the folded Snoozed band's count cut by it); a count on its menu row, the row moved from under Not
+ * seen, or the menu left open after it; the row not ticked and checked while the view is on (or ticked while off), or
+ * its pick then not leaving the view as Done does; the funnel looking idle while the view is on; the view written to the filter's cookie, or a saved `recent: true`
  * from 0.29 opening someone's Inbox stuck in it; the view lost when a thread opens or closes, or kept after leaving the
  * list for another place in the sidebar (or found on again on coming back); Done or Escape not leaving it, Escape
  * leaving it while a thread is still open (the thread closes first), or from a field or a key something else used;
@@ -202,7 +203,8 @@ const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const funnel = () => $('.ib-lhead [data-list-filter]')!;
 const badge = () => funnel().querySelector('[data-list-filter-count]')?.textContent ?? null;
 const menu = () => $('[data-list-filter-menu]');
-const bar = () => $('[data-recent-view]');
+/** The views' bar (ViewSwitchBar.tsx), shown while one of the list's views is on. */
+const bar = () => $('[data-view-switch]');
 const rowIds = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id'));
 const bands = () => [...host!.querySelectorAll('.ib-lbody .ib-band')].map((n) => n.closest('[data-section-id]')!.getAttribute('data-section-id'));
 const bandCount = (id: string) => host!.querySelector(`[data-section-id="${id}"] .ib-n`)?.textContent ?? null;
@@ -215,7 +217,7 @@ async function turnOn() {
 }
 
 describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
-  test("its menu row sits under Not seen with no count and no tick; a pick closes the menu and the bar shows; no badge, no cookie, no other count moves", async () => {
+  test("its menu row sits under Not seen with no count, unticked while off; a pick closes the menu and the bar shows; no badge, no cookie, no other count moves", async () => {
     draw();
     await press(funnel());
     const before = menuRows();
@@ -225,27 +227,52 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     const recentRow = $('[data-list-filter-menu] [data-list-filter-recent]')!;
     expect(recentRow.querySelector('.ib-pmi-n')).toBeNull();
     expect(recentRow.querySelector('.ib-pc-tick svg')).toBeNull();
+    expect(recentRow.getAttribute('role')).toBe('menuitemcheckbox');
+    expect(recentRow.getAttribute('aria-checked')).toBe('false');
 
     await press(recentRow);
     expect(menu()).toBeNull();
     expect(bar()).not.toBeNull();
     // Done names what it leaves, and keeps its visible word in that name (voice control says "Done").
-    const doneName = bar()!.querySelector('button[data-recent-view-done]')?.getAttribute('aria-label') ?? '';
+    expect(bar()!.querySelector('[data-view-switch-to="recent"]')?.getAttribute('aria-pressed')).toBe('true');
+    const doneName = bar()!.querySelector('button[data-view-switch-done]')?.getAttribute('aria-label') ?? '';
     expect(doneName).toContain('Done');
     expect(doneName).toContain('Recent activity');
     // One list, newest act first; the Snoozed band folded under it with its own count (its row was never acted in).
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     expect(bands()).toEqual(['snoozed']);
     expect(bandCount('snoozed')).toBe('1');
-    // Not a filter: no badge, the funnel's name and colour at rest, nothing written.
+    // Not a filter: no badge and no "N active", nothing written; the funnel takes the accent colour, so it never looks idle,
+    // and its name says the view is on.
     expect(badge()).toBeNull();
-    expect(funnel().getAttribute('aria-label')).toBe('Filter');
-    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect(funnel().getAttribute('aria-label')).toBe('Filter, Recent activity on');
+    expect(funnel().hasAttribute('data-set')).toBe(true);
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
-    // The menu again: every count as it was, the row still with none and no tick.
+    // The menu again: every count as it was, the row still with none, now ticked and checked for a screen reader.
     await press(funnel());
     expect(menuRows()).toEqual(before);
-    expect($('[data-list-filter-menu] [data-list-filter-recent] .ib-pc-tick svg')).toBeNull();
+    const onRow = $('[data-list-filter-menu] [data-list-filter-recent]')!;
+    expect(onRow.querySelector('.ib-pc-tick svg')).not.toBeNull();
+    expect(onRow.getAttribute('aria-checked')).toBe('true');
+  });
+
+  test('picked while on, its row leaves the view as Done does: the menu closes, focus on the funnel, the list as it was; reopened, unticked', async () => {
+    draw();
+    await turnOn();
+    expect(bar()).not.toBeNull();
+    await press(funnel());
+    await press($('[data-list-filter-menu] [data-list-filter-recent]')!);
+    expect(menu()).toBeNull();
+    expect(bar()).toBeNull();
+    expectFocusOn(funnel(), 'the filter funnel');
+    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
+    await press(funnel());
+    const row = $('[data-list-filter-menu] [data-list-filter-recent]')!;
+    expect(row.getAttribute('aria-checked')).toBe('false');
+    expect(row.querySelector('.ib-pc-tick svg')).toBeNull();
   });
 
   test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; Done is a real button that leaves it, focus on the funnel", async () => {
@@ -263,7 +290,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).not.toBeNull();
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
-    await act(async () => $('[data-recent-view-done]')!.click());
+    await act(async () => $('[data-view-switch-done]')!.click());
     expect(bar()).toBeNull();
     expectFocusOn(funnel(), 'the filter funnel');
     // The list as it was: its groups, every thread.
@@ -281,11 +308,12 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
   });
 
-  test('a saved real pick beside it still applies, with its own badge', () => {
+  test('a saved Not seen beside it comes back as the Not seen view: its rows, the bar with Not seen on (the way out), the colour and no badge', () => {
     stored.set(LIST_FILTER_COOKIE, JSON.stringify({ notSeen: true, recent: true }));
     draw();
-    expect(bar()).toBeNull();
-    expect(badge()).toBe('1');
+    expect(bar()?.querySelector('[aria-pressed="true"]')?.getAttribute('data-view-switch-to')).toBe('notSeen');
+    expect(badge()).toBeNull();
+    expect(funnel().hasAttribute('data-set')).toBe(true);
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
   });
 
@@ -313,19 +341,21 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
   test('with a real filter: the view shows the recent threads the filter keeps, and the badge is the filter\'s alone', async () => {
     draw();
     await press(funnel());
-    await press($('[data-list-filter-menu] [data-list-filter-not-seen]')!);
+    await press($('[data-list-filter-menu] [data-list-filter-project="prj_fern-api"]')!);
+    await press($('[data-list-filter-menu] [data-list-filter-project="prj_harbor"]')!);
     await act(async () => void menu()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await settle();
     expect(menu()).toBeNull();
-    expect(badge()).toBe('1');
+    expect(badge()).toBe('2');
     await turnOn();
-    // Not seen keeps fern-api's and harbor's; of those, only harbor's was acted in.
+    // The two picks keep fern-api's and harbor's; of those, only harbor's was acted in.
     expect(rowIds()).toEqual(['t-harbor']);
-    expect(badge()).toBe('1');
-    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ ...NO_LIST_FILTER, notSeen: true });
-    await act(async () => $('[data-recent-view-done]')!.click());
+    expect(badge()).toBe('2');
+    expect(bar()).not.toBeNull();
+    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ ...NO_LIST_FILTER, projects: ['prj_fern-api', 'prj_harbor'] });
+    await act(async () => $('[data-view-switch-done]')!.click());
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
-    expect(badge()).toBe('1');
+    expect(badge()).toBe('2');
   });
 
   test("nothing acted in: the view's own words; a real pick that keeps nothing says the filter's words instead", async () => {
@@ -401,7 +431,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     document.body.append(used);
     await escape(used);
     expect(bar()).not.toBeNull();
-    const done = $('[data-recent-view-done]')!;
+    const done = $('[data-view-switch-done]')!;
     done.focus();
     await escape(done);
     expect(bar()).toBeNull();

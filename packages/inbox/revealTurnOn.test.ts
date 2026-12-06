@@ -2,7 +2,7 @@
  * A reveal's "Turn it on" (revealTurnOn.ts; review of #2598, findings 1 and 3), driven with a save that fails as the
  * phone's does when the tailnet drops or the Inbox stops mid-save.
  *
- * What regresses: the Board row (or the Checklist) left showing under a toast that says it is not on, when the
+ * What regresses: the Board row (or Bro mode) left showing under a toast that says it is not on, when the
  * settings re-read fails the same way; the owner-approved toast (its words, Open Settings) changing or going; a saved
  * answer not being what the page shows.
  */
@@ -10,10 +10,10 @@ import { describe, expect, test } from 'bun:test';
 import type { InboxToastModel } from './components/Toast';
 import { REVEAL_TURN_ON_FAILED_MS, turnOnFromReveal, type RevealFeature } from './revealTurnOn';
 
-type Settings = { serverSession: string; board?: { on: boolean }; steps?: { on: boolean }; bro?: { on: boolean } };
+type Settings = { serverSession: string; board?: { on: boolean }; bro?: { on: boolean } };
 
 function world(save: () => Promise<{ on: boolean }>) {
-  let settings: Settings | null = { serverSession: 's', board: { on: false }, steps: { on: false }, bro: { on: false } };
+  let settings: Settings | null = { serverSession: 's', board: { on: false }, bro: { on: false } };
   const log: string[] = [];
   const toasts: { toast: Omit<InboxToastModel, 'id'>; ms: number }[] = [];
   let seenBeforeSave: Settings | null = null;
@@ -44,7 +44,6 @@ function world(save: () => Promise<{ on: boolean }>) {
 describe('Turn it on', () => {
   for (const [feature, lead] of [
     ['board', 'The Board isn’t on'],
-    ['steps', 'The Checklist isn’t on'],
     ['bro', 'Bro mode isn’t on'],
   ] as const) {
     test(`${feature}: a save that fails puts the switch back off before the re-read, and the toast says so with Open Settings`, async () => {
@@ -81,7 +80,7 @@ describe('Turn it on', () => {
     const w = world(() => Promise.resolve({ on: true }));
     await w.run('board');
     expect(w.settings()!.board).toEqual({ on: true });
-    expect(w.settings()!.steps).toEqual({ on: false });
+    expect(w.settings()!.bro).toEqual({ on: false });
     expect(w.toasts).toHaveLength(0);
     expect(w.log).toEqual(['close']);
   });

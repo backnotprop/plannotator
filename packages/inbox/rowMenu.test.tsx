@@ -13,7 +13,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,6 +25,12 @@ import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
 
 const hasDom = typeof document !== 'undefined';
+
+// Every test draws the whole window against a real Inbox in another process and waits on its answers many times: 2 to
+// 3.5 s each on a CI runner, more for the two tidies of Mark read. Bun's 5 s default timed one out there (dom-4, job
+// 145601245768), and a timed-out test's body is not stopped: its act() calls ran on into the next tests, which never
+// drew their list ("timed out waiting for the list") and timed out in turn. Each `until` still gives up after about 5 s.
+setDefaultTimeout(20_000);
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { threadLink, rowMenuActions } = await import('./rowMenu');
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
@@ -228,7 +234,7 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
     agent_after_archive: false,
   } as unknown as Parameters<typeof rowMenuActions>[0];
   expect(rowMenuActions(base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...base, section: 'quiet', read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'unread', 'archive']);
+  expect(rowMenuActions({ ...base, section: 'quiet', read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
   expect(rowMenuActions({ ...base, section: 'sent' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
   // Archived (held in place while a thread is open): only the copies.
   expect(rowMenuActions({ ...base, section: 'quiet', resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
@@ -245,22 +251,22 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
   expect(rowMenuActions(seen, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
   expect(rowMenuActions(seen, true, null, 'quiet')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
   expect(rowMenuActions(seen, false, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  expect(rowMenuActions({ ...seen, read_at: '2026-10-20T00:00:00Z' }, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'unread', 'archive']);
+  expect(rowMenuActions({ ...seen, read_at: '2026-10-20T00:00:00Z' }, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
   expect(rowMenuActions({ ...seen, resolved_at: '2026-10-20T00:00:00Z' }, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id']);
-  // Mark unread (canMarkUnread): a read row an agent wrote last in (`sent` null), opened or marked read. Move back
-  // stays next to it while a Mark read stands, the only way to reopen what it closed. Not where Mark read is offered,
-  // not after the person's own reply (Sent), not archived.
+  // Mark unread (canMarkUnread): a read row an agent wrote last in (`sent` null), opened or marked read, and every row
+  // marked read, where it is the way back to the top (the owner, 2026-12-01: no Move back item). Not where Mark read
+  // is offered, not after the person's own reply (Sent) unless marked read, not archived.
   const read = { ...base, section: 'quiet', unread: false, sent: null } as typeof base;
   expect(rowMenuActions(read, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
-  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'unread', 'archive']);
-  // Back in New with a Mark read standing: Mark read gives the look back, and Move back stays.
-  expect(rowMenuActions({ ...base, section: 'new', unseen: 1, unread: true, sent: null, read_at: '2026-10-20T00:00:00Z' } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'unread', 'archive']);
+  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
+  // Back in New with a Mark read standing (an older Inbox's Mark unread): Mark read gives the look back, Mark unread ends the read.
+  expect(rowMenuActions({ ...base, section: 'new', unseen: 1, unread: true, sent: null, read_at: '2026-10-20T00:00:00Z' } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'mark-unread', 'archive']);
   // Held in New (a seen update): both, Mark read first.
   expect(rowMenuActions(read, true, null, 'new')).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'mark-unread', 'archive']);
   // A row that waits on the person takes Mark read only.
   expect(rowMenuActions({ ...base, unread: true, sent: null } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
   expect(rowMenuActions({ ...read, sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'unread', 'archive']);
+  expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
   expect(rowMenuActions({ ...read, resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   expect(rowMenuActions(read, false)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
   // An Inbox that keeps Priority (a `priority` key on rows): Add or Remove right after Star; none on an archived row
@@ -274,7 +280,7 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
 test.skipIf(!hasDom)('a right-click opens the menu on that row, without opening the thread; Copy link writes its address', async () => {
   await renderApp();
   await openMenu(ids.waiting);
-  expect(items()).toEqual(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   expect(menu()!.querySelector('[role="separator"]')).not.toBeNull();
   // The row keeps a muted background while its menu is open; nothing opened, nothing selected.
   expect(rowWrap(ids.waiting)!.hasAttribute('data-menu')).toBe(true);
@@ -320,7 +326,7 @@ test.skipIf(!hasDom)('Copy thread on a row whose thread is not open reads it and
   expect((await serverSections()).get(ids.waiting)).toBe(before);
 });
 
-test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; in Quiet after a tidy the menu offers Mark unread, bold in place and in New after a tidy, sending nothing', async () => {
+test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; in Quiet after a tidy the menu offers Mark unread (no Move back), which ends the read: bold in place, back in Waiting after a tidy, and Undo reads it again', async () => {
   await renderApp();
   await openMenu(ids.waiting);
   await choose('read');
@@ -341,48 +347,30 @@ test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; i
   });
   await until(() => !!rowButton(ids.waiting), 'the row in Quiet');
   await openMenu(ids.waiting);
-  expect(items()).toEqual(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Move back', 'Archive']);
+  // No Move back (the owner, 2026-12-01): Mark unread is the way back to the top.
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Archive']);
   const before = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as { thread: { messages: { questions?: { state: string }[] }[] } };
   await choose('mark-unread');
   expect(posted.some((p) => p.path === `/api/inbox/threads/${ids.waiting}/mark-unread`)).toBe(true);
-  // New, not Waiting: the question Mark read set aside stays closed; the row is bold again.
-  await until(async () => (await serverSections()).get(ids.waiting) === 'new', 'the row back in New');
+  // The Mark read ends: the question it set aside reopens, so the row is back in Waiting on you, bold again.
+  await until(async () => (await serverSections()).get(ids.waiting) === 'waiting', 'the row back in Waiting');
   await until(() => toast()?.textContent?.includes('Marked unread') === true, 'the toast');
-  // Bold in place, in Quiet, until the tidy; then drawn in New.
+  // Bold in place, in Quiet, until the tidy; then drawn in Waiting on you.
   await until(() => rowButton(ids.waiting)?.classList.contains('ib-u') === true, 'the row bold in place');
   expect(rowWrap(ids.waiting)?.closest('[data-section-id="quiet"]')).not.toBeNull();
   await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
-  await until(() => rowWrap(ids.waiting)?.closest('[data-section-id="new"]') != null, 'the row drawn in New');
+  await until(() => rowWrap(ids.waiting)?.closest('[data-section-id="waiting"]') != null, 'the row drawn in Waiting');
   expect(rowButton(ids.waiting)!.classList.contains('ib-u')).toBe(true);
   const after = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as typeof before;
   expect(after.thread.messages.length).toBe(before.thread.messages.length);
-  expect(after.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['closed']);
-  // Undo puts back exactly what was there: the same Mark read, so Move back still reopens its question.
+  expect(after.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
+  // Undo reads it again: the look, then a Mark read, which closes the question again.
   await act(async () => {
     toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
   });
   await until(async () => (await serverSections()).get(ids.waiting) === 'quiet', 'the row back in Quiet');
-  // Read again in place, in New, until the tidy; then drawn in Quiet.
-  await until(() => rowButton(ids.waiting)?.classList.contains('ib-u') === false, 'the row read again in place');
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
-  await until(() => rowWrap(ids.waiting)?.closest('[data-section-id="quiet"]') != null, 'the row drawn in Quiet');
-  await openMenu(ids.waiting);
-  await choose('unread');
-  await until(async () => (await serverSections()).get(ids.waiting) === 'waiting', 'the question reopened');
-  const reopened = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as typeof before;
-  expect(reopened.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
-});
-
-test.skipIf(!hasDom)('a row Mark unread brought back keeps Move back in its menu, which reopens the question its Mark read closed', async () => {
-  await loopback(`/api/inbox/threads/${ids.waiting}/read`, 'POST', '{}');
-  await loopback(`/api/inbox/threads/${ids.waiting}/mark-unread`, 'POST', '{}');
-  await renderApp();
-  await openMenu(ids.waiting);
-  expect(items()).toEqual(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Move back', 'Archive']);
-  await choose('unread');
-  await until(async () => (await serverSections()).get(ids.waiting) === 'waiting', 'the question reopened');
-  const thread = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as { thread: { messages: { questions?: { state: string }[] }[] } };
-  expect(thread.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
+  const undone = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as typeof before;
+  expect(undone.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['closed']);
 });
 
 test.skipIf(!hasDom)('Archive takes the row out of the list at once, with the Archived toast; a tidy keeps it out, and Undo then brings it back', async () => {

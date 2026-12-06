@@ -23,6 +23,7 @@ export type InboxStartStep =
   | "already_running"
   | "out_of_reach"
   | "spawned"
+  | "launchd"
   | "serving"
   | "restart";
 

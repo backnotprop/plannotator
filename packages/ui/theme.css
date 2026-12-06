@@ -1129,6 +1129,25 @@ html:has([data-pn-compact-touch-layout='true'])
   ) 0;
 }
 
+/* Pinpoint on a touch screen (hooks/usePinpoint): a tap on a link opens it and
+ * a press-and-hold pins it, as in the HTML viewer's bridge. The platform's link
+ * callout would take that hold, so it is off on links while Pinpoint is armed
+ * on a screen without hover. Only while a hold on a link is in progress is its
+ * text unselectable too, so the long press starts no native selection under
+ * the finger; a drag across a link still quotes its words otherwise. */
+@media (hover: none) {
+  [data-pinpoint-armed] :is(a, area),
+  [data-pinpoint-armed] :is(a, area) * {
+    -webkit-touch-callout: none;
+  }
+}
+[data-pinpoint-link-hold],
+[data-pinpoint-link-hold] * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* The selection toolbar on a touch screen, for hosts that opt in
  * (configurePlannotatorUI({ touchSelectionToolbar: true }); the attribute is
  * absent otherwise, so these rules are inert for every other host and on a

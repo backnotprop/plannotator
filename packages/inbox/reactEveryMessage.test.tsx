@@ -17,6 +17,7 @@ import { resetSkillCatalogCache, resetSkillCatalogTransport, setSkillCatalogTran
 import { resetSavedReactionsForTests } from './reactions';
 import { rememberLocal, rememberMachine } from './inboxUrl';
 import { FACE_CLOSE_MS, FACE_OPEN_MS } from './thread/messageReact';
+import { machineSkillSources } from './data/machineSkills';
 import { skillPreviewText } from './data/skillPreview';
 import { skillReactionWords } from './thread/skillReaction';
 
@@ -464,6 +465,23 @@ test.skipIf(!hasDom)('a skill that needs a reviewed thread is sent as words in a
   const sent = posts.find((p) => p.path.endsWith('/reply'))!;
   expect(sent.body.words).toBe('/review-recheck');
   expect(sent.body.feedback).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('a linked machine’s namespaced skill and unknown root are read from that machine', async () => {
+  const far = 'ibx_01M8A00000000000000000FAR3';
+  const local = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path === `/api/inbox/m/${far}/skills`) return Response.json({ skills: [{ name: 'far:test-it', root: 'claude', description: 'Run it', humanOnly: true }, { name: 'odd', root: 'nowhere', humanOnly: true }] });
+    if (path.startsWith(`/api/inbox/m/${far}/skills/content`)) return Response.json({ skill: { name: 'far:test-it', content: 'Run the change for real.', dir: '/home/far/.claude/skills/test-it', path: '/home/far/.claude/skills/test-it/SKILL.md' } });
+    return local(input, init);
+  }) as typeof fetch;
+  const sources = machineSkillSources(far);
+  const catalog = await sources.catalog();
+  expect(catalog.map((e) => [e.name, e.root])).toEqual([['far:test-it', 'claude'], ['odd', 'universal']]);
+  const read = await skillPreviewText('far:test-it', far);
+  expect(read).toMatchObject({ missing: false });
+  expect(read.excerpt).toContain('Run the change for real');
 });
 
 test.skipIf(!hasDom)('a skill emoji’s card on a linked machine’s thread reads a skill this computer lacks from that machine', async () => {

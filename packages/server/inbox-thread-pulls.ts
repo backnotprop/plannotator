@@ -147,8 +147,10 @@ export interface ThreadPullStates {
    * What the reader knows now about a PR beyond the stored state (checks, review), or undefined. After a failed read
    * the checks and review are null, unless `kept`: then the last answer's, for a surface that shows them beside the
    * problem (the window's card, `threadPullsAnswer`). An agent's text and Grid never take them as current.
+   * `checks_at`: when this Inbox saw the checks change (`CHECKS_SEEN_GAP_MS`), on a read that answered; kept through
+   * the failed, silent and "not a PR" reads after it (with null checks), since it is a past observation.
    */
-  live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; problem?: ThreadPullFailure["problem"] } | undefined;
+  live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; checks_at?: string; problem?: ThreadPullFailure["problem"] } | undefined;
   /**
    * What another thread knows of these PRs, written now on the couplings that lack it (no read, no gh): an `unknown`
    * coupling takes the state another thread holds, and any coupling takes merged. The records as they now are.
@@ -166,11 +168,20 @@ export interface ThreadPullStates {
   refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean; retry?: boolean }): Promise<void>;
 }
 
+/**
+ * Grid's movement (approval "inbox-agent-grid", round 4): a change of a PR's checks is kept with a time only when the
+ * read before it was at most this long before, so the time is right to within minutes. A change found after a longer
+ * gap (no window looking, an Inbox restart) has no time: when it happened is not known, and none is made up.
+ */
+export const CHECKS_SEEN_GAP_MS = 2 * CARD_MARK_FRESH_MS;
+
 interface Cached {
   read: ThreadPullRead | null;
   at: number;
   /** The last read that answered, kept through the failures after it: its checks and review stay what is known. */
   known?: ThreadPullRead;
+  /** When a read last found the checks changed from the read before, that read close enough (`CHECKS_SEEN_GAP_MS`). */
+  checksAt?: number;
   /** Why the last read failed (read null), when known. */
   failure?: ThreadPullFailure;
   /** GitHub answered, and this number is not a pull request there (an issue): read again only every CLOSED_REREAD_MS. */
@@ -270,6 +281,11 @@ export function createThreadPullStates(options: {
     const prev = cache.get(key);
     const before = prev?.read ?? prev?.known;
     const problemBefore = prev?.failure?.problem.code ?? null;
+    // Checks seen to change (a push starts a run, a run ends): now, when the last read answered and was close enough
+    // to say so. A failed read on either side is not known to have changed: the last change's time stays.
+    const lastRead = prev?.read;
+    const seen = read && lastRead && lastRead.checks !== read.checks && now() - prev!.at <= CHECKS_SEEN_GAP_MS ? now() : undefined;
+    const checksAt = seen ?? (!read || !lastRead || lastRead.checks === read.checks ? prev?.checksAt : undefined);
     const loggedBefore = prev?.logged ?? null;
     const silent = read || failure ? null : (note.silent ?? null);
     const holdMs = read ? null : (note.holdMs ?? null);
@@ -277,7 +293,7 @@ export function createThreadPullStates(options: {
     // A failed read never erases what the last answer said: it is kept beside the failure.
     const known = read ?? prev?.known;
     const notPull = !read && !failure && note.silent === "no_entry";
-    cache.set(key, { read, at: now(), ...(known ? { known } : {}), ...(failure ? { failure } : {}), ...(notPull ? { notPull: true as const } : {}), logged });
+    cache.set(key, { read, at: now(), ...(known ? { known } : {}), ...(failure ? { failure } : {}), ...(notPull ? { notPull: true as const } : {}), ...(checksAt !== undefined ? { checksAt } : {}), logged });
     if (read) unread.delete(key);
     // Why it is not read appeared, changed or cleared: one line in the Inbox's own log, never one per read.
     const line = options.log ? threadPullLogLine({ key, before: loggedBefore, now: logged, problem: read ? null : failure?.problem, silent, holdMs, diag: failure?.diag }) : null;
@@ -403,11 +419,16 @@ export function createThreadPullStates(options: {
   return {
     live(key, { kept = false } = {}) {
       const hit = cache.get(key);
-      if (hit?.read) return { checks: hit.read.checks, review: hit.read.review };
-      if (!hit?.failure) return undefined;
+      if (!hit) return undefined;
+      // When the checks were last seen to change is a past observation, not the checks now: it stays through a failed,
+      // silent or "not a PR" read, so one failed gh read does not make moving work look quiet (Grid's Stale, a nudge's
+      // refusal). The checks state itself is never taken from a kept read unless asked (`kept`).
+      const at = hit.checksAt !== undefined ? { checks_at: new Date(hit.checksAt).toISOString() } : {};
+      if (hit.read) return { checks: hit.read.checks, review: hit.read.review, ...at };
+      if (!hit.failure) return hit.checksAt !== undefined ? { checks: null, review: null, ...at } : undefined;
       // A failed read: the last answer's checks and review only where why it failed is shown beside them.
       const last = kept ? hit.known : undefined;
-      return { checks: last?.checks ?? null, review: last?.review ?? null, problem: hit.failure.problem };
+      return { checks: last?.checks ?? null, review: last?.review ?? null, problem: hit.failure.problem, ...at };
     },
     borrow,
     diag(key) {
