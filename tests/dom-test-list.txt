@@ -1189,3 +1189,4 @@ packages/inbox/compose/draftsPageRows.test.tsx
 packages/inbox/rowHoverActs.test.tsx
 packages/inbox/listFlipRenders.test.tsx
 packages/inbox/linkedMarkdownCopy.dom.test.tsx
+packages/inbox/guide/reviewKeysChapters.test.tsx

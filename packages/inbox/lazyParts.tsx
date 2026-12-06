@@ -129,7 +129,7 @@ function NoKeys() {
  * Beside a review's reader: the review's keys win while it is on screen. Drawn once its chunk is in (the reader's, so
  * at once beside a drawn reader), never through Suspense, so it never holds the reader or its failure notice.
  */
-export function ReviewKeysHere(props: { diff: string; viewed: boolean }) {
+export function ReviewKeysHere(props: { diff: string; viewed: boolean; onOpenChapter?: (index: number) => void }) {
   const [ready, setReady] = useState(ReviewKeysPart.isLoaded);
   useEffect(() => {
     if (ready) return;

@@ -60,6 +60,8 @@
     "guide/ReviewKeys.tsx",
     "guide/reviewWalk.ts",
     "guide/reviewKeys.test.tsx",
+    // Renders guide/ReviewKeys.tsx (excluded above) over the guide chain's GuideView; tsconfig.guide.json checks it.
+    "guide/reviewKeysChapters.test.tsx",
     "guideFeedback.test.ts"
   ]
 }
