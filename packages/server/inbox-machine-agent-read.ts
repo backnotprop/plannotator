@@ -29,13 +29,11 @@ import {
 } from "@plannotator/shared/inbox/saved-file";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { AGENT_FILE_NAME_HEADER, AGENT_FILE_PIECE_MAX_BYTES, AGENT_FILE_ROUTE, AGENT_FILE_SHA_HEADER, AGENT_READ_ROUTE, farReadQuery, machineNameWords, type FarReadAnswer, type FarReadAsk } from "./inbox-far-read";
-import { readCapped, type PeerLink } from "./inbox-peer-link";
+import { FAR_READ_MAX_BYTES, readCapped, type PeerLink } from "./inbox-peer-link";
 import { farPieceOf, FAR_PIECE_WAIT_MS, type FarFilePiece } from "./inbox-machine-agent-piece";
 
 /** How long one machine may take to answer a read (and a file's first bytes). */
 export const FAR_READ_WAIT_MS = 5_000;
-/** The most a far read's answer may be: a window of whole messages is far under it. */
-const FAR_READ_MAX_BYTES = 16 * 1024 * 1024;
 /** A file's bytes that stop arriving for this long end the fetch. */
 const FAR_FILE_STALL_MS = 30_000;
 

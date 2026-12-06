@@ -3,12 +3,17 @@
  * keeps (inbox-pages.ts, about 300 KB with their annotation bridge), for the
  * browser, on every listener the browser reaches: the window's own loopback
  * port (and so a plain reverse proxy or ssh tunnel in front of it) and the
- * Inbox's tailnet listener. One path for both, applied where each listener
- * answers, so no listener can drift.
+ * Inbox's tailnet listener; and on the device door's own listeners (the
+ * tailnet door and the Wi-Fi's, inbox-devices.ts `doorOnly`), for a linked
+ * machine's list pull and thread reads and a phone's. One path for all,
+ * applied where each listener answers, so no listener can drift.
  *
  * Not applied inside the handler the device door and the relay call in
  * process: the door forwards no `Accept-Encoding`, and the relay reads bodies
- * as text, so an encoded body there would break it.
+ * as text, so an encoded body there would break it. A linked machine's
+ * transport (inbox-transport-tailnet.ts) asks for br or gzip and hands on the
+ * decoded answer without the compressed bytes' `Content-Encoding` and
+ * `Content-Length` (`decodedAnswer`).
  *
  * The window's list and thread reads are the big ones (a 300-thread list is
  * ~230 KB, a 50-message thread ~240 KB) and compress 4-8x. The page and its
@@ -22,12 +27,16 @@
  * - any answer with a byte range or a validator of its own (`Content-Range`,
  *   `Accept-Ranges`, `ETag`, `Content-Disposition`): a file a person attached,
  *   which may be a `.json`, keeps its identity bytes so ranges and ETags hold;
+ * - a message's file read through the device door (`agent-file`, which says
+ *   its length in `X-Plannotator-File-Size`): streamed as it is, up to 100 MB,
+ *   never read whole to compress it;
  * - a client that takes neither br nor gzip.
  * Bodies under `INBOX_JSON_COMPRESS_MIN_BYTES` go out as they are, with
  * `Vary` only. Bun-only: the Inbox has no Pi twin.
  */
 import * as zlib from "node:zlib";
 import { negotiateAppHtmlEncoding } from "@plannotator/shared/app-html";
+import { FETCHED_FILE_SIZE_HEADER } from "@plannotator/shared/inbox/saved-file";
 import { INBOX_EMBED_PAGES_PATH } from "./inbox-embeds";
 import { INBOX_PAGES_PATH } from "./inbox-pages";
 
@@ -42,7 +51,7 @@ export const INBOX_JSON_COMPRESS_MIN_BYTES = 1024;
 const BROTLI_QUALITY = 4;
 const GZIP_LEVEL = 6;
 
-const KEEP_AS_IS = ["content-encoding", "content-range", "accept-ranges", "etag", "content-disposition"];
+const KEEP_AS_IS = ["content-encoding", "content-range", "accept-ranges", "etag", "content-disposition", FETCHED_FILE_SIZE_HEADER.toLowerCase()];
 
 function compress(input: Buffer, encoding: "br" | "gzip"): Promise<Buffer> {
   return new Promise((resolve, reject) => {
