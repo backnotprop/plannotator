@@ -80,6 +80,8 @@
 /* Its face (CoordinatorPresence.tsx): its agent's face, no tile, at 48, 30 or 20 px; the working arc round it while a
    pass runs (the Inbox's own arc motion, rexMark.css `rex-working`; still under reduced motion). */
 .ib-co-face { --f: 20px; position: relative; flex: none; display: inline-grid; place-items: center; width: var(--f); height: var(--f); }
+/* Its agent's status mark (z-index 6) stays inside the face's own stacking, under the pane's sticky bars. */
+.ib-co-face:has(> .ib-rxm) { isolation: isolate; }
 .ib-co-face[data-size="48"] { --f: 48px; }
 .ib-co-face[data-size="30"] { --f: 30px; }
 .ib-co-face > .ib-mk { width: var(--f); height: var(--f); background: none; }

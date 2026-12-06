@@ -9,7 +9,7 @@
  * - `CoordinatorSide`: beside the chat, its list; or, while open, its page in the chat's place.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat (a group of them for two or more).
  */
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -48,23 +48,31 @@ export interface CoordinatorPartProps {
   open: (thread: string) => void;
   /** The names its chat's messages are drawn with: the coordinator's name for its agent's sessions. */
   onSpeakers?: (names: ReadonlyMap<string, string> | null) => void;
+  /** Its agent's sessions: their status mark is on its top face, not on their messages' marks (statusOnTop.ts). */
+  onStatusOnTop?: (sessions: ReadonlySet<string> | null) => void;
   /** The Inbox's toast (the pane's own): a clear the server refused says why. */
   onToast?: CoordinatorToast;
 }
 
 export { CoordinatorHead };
 
-/** The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to it. */
-function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers']) {
+/**
+ * The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to
+ * it. Those sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
+ * the first paint, so the mark is never drawn on both.
+ */
+function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers'], onStatusOnTop: CoordinatorPartProps['onStatusOnTop']) {
   const agent = useChatAgent(coordinator.thread_id);
   const name = coordinatorName(coordinator, thread);
-  const key = agent ? [name, agent.session, ...(agent.continues ?? [])].join('\n') : '';
-  useEffect(() => {
-    if (!onSpeakers) return;
-    const [who, ...sessions] = key ? key.split('\n') : [];
-    onSpeakers(who ? new Map(sessions.map((s) => [s, who])) : null);
-  }, [key, onSpeakers]);
-  useEffect(() => () => onSpeakers?.(null), [onSpeakers]);
+  const sessions = agent ? [agent.session, ...(agent.continues ?? [])].join('\n') : '';
+  useLayoutEffect(() => {
+    onSpeakers?.(name && sessions ? new Map(sessions.split('\n').map((s) => [s, name])) : null);
+  }, [name, sessions, onSpeakers]);
+  useLayoutEffect(() => {
+    onStatusOnTop?.(sessions ? new Set(sessions.split('\n')) : null);
+  }, [sessions, onStatusOnTop]);
+  useLayoutEffect(() => () => onSpeakers?.(null), [onSpeakers]);
+  useLayoutEffect(() => () => onStatusOnTop?.(null), [onStatusOnTop]);
 }
 
 /** Once per chat opened: the pane shows its top, where its presence is, after the thread's own landing. */
@@ -79,9 +87,9 @@ function useSummaryFirst(threadId: string, on: boolean) {
   }, [threadId, on]);
 }
 
-export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers, onToast }: CoordinatorPartProps) {
+export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers, onStatusOnTop, onToast }: CoordinatorPartProps) {
   const lines = useCoordinatorLines(coordinator);
-  useSpeakers(coordinator, thread, onSpeakers);
+  useSpeakers(coordinator, thread, onSpeakers, onStatusOnTop);
   const [listOpen, setListOpen] = useState(false);
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   return (
