@@ -307,8 +307,8 @@ test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusal
   expect($('[data-reviews-pick-bar]')).not.toBeNull();
   expect(toasts.at(-1)).toMatchObject({ icon: 'check', lead: 'Merged 2 pull requests', detail: '#8, #5 · 2 not merged, still selected' });
   expect(ran).toBe(1);
-  // The next pick lets the words go.
-  click(rowEl(8));
+  // The next pick lets the words go (#8 merged here: it can't be picked).
+  click(rowEl(9));
   expect(failWords(7)).toBeNull();
 });
 

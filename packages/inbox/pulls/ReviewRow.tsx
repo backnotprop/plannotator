@@ -42,7 +42,9 @@ import { DocketRowMark, docketMarkWord } from './DocketMark';
 import { NEW_COMMITS_WORD, REVIEWED_WORD } from './reviewedMarks';
 import { useRowPick } from './reviewPicks';
 import { useRowMergedHere } from './mergedHere';
+import { useMergedTurn } from './mergedTurn';
 import { PickMark } from '../components/PickBar';
+import { useRef, type CSSProperties } from 'react';
 
 /**
  * The PR author's profile picture (the person's own PRs too; a stack's bottom layer's author), read through the
@@ -224,8 +226,12 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const quietRisk = judged && !high ? judged : null;
   const level = judged?.level ?? (riskFailure ? 'failed' : undefined);
   const landing = reviewRowLanding(row, shown);
-  // A Merge from the picks just took its open PRs (mergedHere.ts): merged, as a shipped row, until the list is read again.
-  const mergedAt = useRowMergedHere(row);
+  // A Merge from the picks just took its open PRs (mergedHere.ts): merged, as a shipped row, until the list is read
+  // again. It turns into merged as its merge is answered (mergedTurn.ts).
+  const mergedHere = useRowMergedHere(row);
+  const mergedAt = mergedHere?.at ?? null;
+  const rowRef = useRef<HTMLButtonElement>(null);
+  useMergedTurn(rowRef, mergedHere);
   const prState = mergedAt ? 'merged' : (focusPull?.state ?? landing?.state ?? 'open');
   const platform = stack?.platform ?? landing?.platform ?? 'github';
   const failing = rowChecksFailing(row);
@@ -250,8 +256,11 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const coveredWords = pick && (docketMark || reviewedMark) ? (docketMark ? docketMarkWord(reviewedMark) : reviewedMark === 'reviewed' ? REVIEWED_WORD : NEW_COMMITS_WORD) : null;
   return (
     <button
+      ref={rowRef}
       type="button"
       className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow${row.move === 'on_you' && row.reviewed ? ' ib-u' : ''}${selected ? ' ib-sel' : ''}${pick?.picked ? ' ib-picked' : ''}`}
+      data-merged-here={mergedHere ? '' : undefined}
+      style={mergedHere?.delay ? ({ '--ib-merged-delay': `${mergedHere.delay}ms` } as CSSProperties) : undefined}
       data-reviewed-look={marked ?? undefined}
       data-docket={docketed ? '' : undefined}
       aria-pressed={pick ? pick.picked : undefined}
