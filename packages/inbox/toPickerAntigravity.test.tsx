@@ -1,21 +1,27 @@
 /**
- * New message's To picker offers "Antigravity" under Start new only when this Inbox's launch says it can start it
- * (`agy` is there: packages/server/inbox-launch-antigravity.ts), with Antigravity's own mark; with no `agy`, the
- * server leaves it out of `launch.agents` and To has no such row.
+ * New message's To picker offers "New Antigravity session" only when this Inbox's launch engine says it can start it:
+ * the real engine (packages/server/inbox-launch.ts with its own hosts) against the fake `agy`
+ * (tests/helpers/fake-agy-launch.ts), its compose block given to the real picker. `agy` on PATH is not enough: until
+ * a start is checked against a real install, the server's testing switch (PLANNOTATOR_ANTIGRAVITY_LAUNCH=1) must be
+ * set too. No Inbox server starts; nothing is spawned (availability never runs agy).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
+import { InboxStore } from '../shared/inbox/store';
+import { createInboxLaunch } from '../server/inbox-launch';
+import { installFakeAgyLaunch } from '../../tests/helpers/fake-agy-launch';
 import { composeGroups } from './compose/model';
 
 const hasDom = typeof document !== 'undefined';
 const { ToPicker } = (hasDom ? await import('./compose/ToPicker') : {}) as typeof import('./compose/ToPicker');
 
-const PROJECT = { id: 'prj_1', name: 'harbor', root: '/home/me/src/harbor' };
-
+const cleanup: (() => void)[] = [];
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 
@@ -24,21 +30,67 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  for (const undo of cleanup.splice(0).reverse()) undo();
 });
 
-function render(agents: InboxComposeLaunch['agents']) {
+/** The compose block the server sends with `agy` on PATH, the testing switch on or not. */
+async function serverBlock(switchOn: boolean) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-topicker-agy-')));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const home = join(dir, 'home');
+  const dataDir = join(dir, 'data');
+  const folder = join(dir, 'harbor');
+  for (const d of [home, dataDir, folder]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  const env = { PLANNOTATOR_DATA_DIR: process.env.PLANNOTATOR_DATA_DIR, PLANNOTATOR_ANTIGRAVITY_LAUNCH: process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH };
+  process.env.PLANNOTATOR_DATA_DIR = dataDir;
+  if (switchOn) process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH = '1';
+  else delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
+  cleanup.push(() => {
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const fake = installFakeAgyLaunch(join(dir, 'fake'));
+  const path = `${fake.bin}:/usr/bin:/bin`;
+  const store = InboxStore.open(dataDir);
+  const project = store.ensureProject({ name: 'harbor', root: folder });
+  const launch = createInboxLaunch({
+    store,
+    live: { runStateOf: () => null },
+    dataDir,
+    serverSession: 'srv',
+    homeDir: home,
+    platform: process.platform,
+    loginEnv: async () => ({ HOME: home, PATH: path, PLANNOTATOR_TEST_SANDBOX: '1' }),
+    ownEnv: () => ({ HOME: home, PATH: path }),
+    installDirs: [],
+    displayFolder: (p) => p,
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status }),
+    onChange: () => {},
+    log: () => {},
+    selfCommand: ['/opt/plannotator'],
+  });
+  cleanup.push(() => void launch.stop());
+  const block = (await launch.composeBlock())!;
+  expect(fake.starts()).toHaveLength(0);
+  return { block, project: { id: project.id, name: project.name, root: folder } };
+}
+
+function render(start: Awaited<ReturnType<typeof serverBlock>>) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  const launch: InboxComposeLaunch = { agents, projects: [{ ...PROJECT, exists: true }] };
   act(() =>
     root!.render(
       <ToPicker
-        groups={composeGroups([{ project: PROJECT, sessions: [] }], null)}
+        groups={composeGroups([{ project: start.project, sessions: [] }], null)}
         selected={null}
         home="/home/me"
         phone={false}
-        start={{ launch, current: { id: PROJECT.id, root: PROJECT.root } }}
+        start={{ launch: start.block, current: { id: start.project.id, root: start.project.root } }}
         onStart={() => {}}
         onPick={() => {}}
         onClose={() => {}}
@@ -48,19 +100,16 @@ function render(agents: InboxComposeLaunch['agents']) {
   return host;
 }
 
-const startRows = (el: HTMLElement) => [...el.querySelectorAll('[data-compose-start]')].map((row) => row.getAttribute('aria-label') ?? '');
+const antigravityRow = (el: HTMLElement) => el.querySelector('[data-compose-start="antigravity"]');
 
-test.skipIf(!hasDom)('Antigravity is a Start new row, with its mark, only when launch offers it', () => {
-  const offered = render([
-    { agent: 'claude-code', name: 'Claude Code' },
-    { agent: 'antigravity', name: 'Antigravity' },
-  ]);
-  expect(startRows(offered).some((label) => label.startsWith('New Antigravity session in harbor'))).toBe(true);
-  expect(offered.querySelector('[data-compose-start="antigravity"] img[src^="data:image"]')).not.toBeNull();
-  act(() => root?.unmount());
-  host?.remove();
+test.skipIf(!hasDom)('With agy on PATH but the testing switch unset, To has no Antigravity row', async () => {
+  const el = render(await serverBlock(false));
+  expect(antigravityRow(el)).toBeNull();
+  expect(el.textContent).not.toContain('Antigravity');
+});
 
-  const absent = render([{ agent: 'claude-code', name: 'Claude Code' }]);
-  expect(startRows(absent).some((text) => text.includes('Claude Code'))).toBe(true);
-  expect(startRows(absent).some((text) => text.includes('Antigravity'))).toBe(false);
+test.skipIf(!hasDom)('With the switch set, To offers New Antigravity session, with its mark', async () => {
+  const el = render(await serverBlock(true));
+  expect(antigravityRow(el)?.getAttribute('aria-label')).toStartWith('New Antigravity session in harbor');
+  expect(el.querySelector('[data-compose-start="antigravity"] img[src^="data:image"]')).not.toBeNull();
 });

@@ -106,6 +106,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     PLANNOTATOR_INBOX_NOTES: '0',
     PLANNOTATOR_UPDATE_CHECK: '0',
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+    // The testing switch: without it New message never offers Antigravity (packages/server/inbox-launch-antigravity.ts).
+    PLANNOTATOR_ANTIGRAVITY_LAUNCH: '1',
   };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);

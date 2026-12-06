@@ -44,7 +44,7 @@ export const INBOX_ANTIGRAVITY_SESSION_ENV = "PLANNOTATOR_ANTIGRAVITY_SESSION";
 /**
  * The oldest agy New message starts, when `initialize` names its version (`agentInfo.version`). ASSUMPTION (not
  * checked on a real install): 1.5.9 is the agy whose MCP `_meta` this file was written against; no page names the
- * first release with `agy acp`. An agy that names no version is taken; one with no `acp` fails its start as too old.
+ * first release with `agy acp`. An agy that names no version is taken; one with no `acp` fails its start with agy's own words.
  */
 export const INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION = "1.5.9";
 

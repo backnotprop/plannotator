@@ -52,6 +52,8 @@
     "guide/pullChangesTreeRisk.test.tsx",
     // Renders guide/GuideReader.tsx's GuideDiff (excluded above) to prove a diff loads the picked code font.
     "guide/diffFontLoad.test.tsx",
+    // Gives the To picker the real launch engine's compose block (packages/server, not checked under these settings).
+    "toPickerAntigravity.test.tsx",
     "guide/useSemDiffClient.ts",
     "guide/renderedFiles.tsx",
     "guide/useSemDiffClient.test.tsx",

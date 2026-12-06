@@ -31,6 +31,13 @@ import { launchSpawnEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
 import { createVibePermissions } from "./inbox-launch-vibe-permission";
 
+/**
+ * The testing switch (docs/agent-guides/environment.md): New message offers Antigravity only while the Inbox server
+ * runs with this set to `1`. Temporary, until a start is checked against a real install; no setting in the UI.
+ */
+export const INBOX_ANTIGRAVITY_LAUNCH_ENV = "PLANNOTATOR_ANTIGRAVITY_LAUNCH";
+export const antigravityLaunchOn = (env: Readonly<Record<string, string | undefined>> = process.env): boolean => env[INBOX_ANTIGRAVITY_LAUNCH_ENV] === "1";
+
 /** The run line's cause when agy has no sign-in (Vibe's VIBE_SIGNED_OUT, the agent and its command changed). */
 export const ANTIGRAVITY_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
 /** The run line's cause when agy is too old for a start from the Inbox (the not-ready line's words, inbox-launch-ready.ts). */
@@ -49,12 +56,13 @@ export function antigravitySignedOut(code: number | null, message: string): bool
 }
 
 /**
- * UNKNOWN (b): whether `session/new` takes `mcpServers`. ASSUMPTION: an agy that refuses them answers "invalid
- * params" (-32602) or names them in its error; one with no such method answers -32601. Either is "too old": the
- * Inbox's tools would not be there, and no per-workspace `.agents/mcp_config.json` is written instead.
+ * UNKNOWN (b): whether `session/new` takes `mcpServers`. ASSUMPTION: an agy that refuses the parameter answers
+ * "invalid params" (-32602) naming `mcpServers`: "too old", as the Inbox's tools would not be there, and no
+ * per-workspace `.agents/mcp_config.json` is written instead. Any other error, one of the person's own MCP servers
+ * failing included, is the engine's own words on the "didn't start" line.
  */
 export function antigravityRefusedStart(code: number | null, message: string): boolean {
-  return code === -32601 || code === -32602 || /mcp.?servers?/i.test(message);
+  return code === -32602 && /mcp_?servers/i.test(message);
 }
 
 /**
@@ -162,8 +170,12 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
   const host = createAcpLaunchHost(ctx, spec, options);
   return {
     ...host,
-    /** `agy` on the plain env's PATH, on macOS or Linux. Its version is read at start (`initialize`), never by running it here. */
+    /**
+     * `agy` on the plain env's PATH, on macOS or Linux, with the testing switch on (`antigravityLaunchOn`, the server's
+     * own env). Its version is read at start (`initialize`), never by running it here.
+     */
     async available(): Promise<LaunchAvailability> {
+      if (!antigravityLaunchOn()) return { ok: false, missing: true, reason: "it is not verified on a real install yet", code: "missing" };
       if (ctx.platform === "win32") return { ok: false, missing: true, reason: "Antigravity starts from the Inbox on macOS and Linux only", code: "missing" };
       const e = await ctx.environment();
       const path = findAgy(e.platform, e.env);
