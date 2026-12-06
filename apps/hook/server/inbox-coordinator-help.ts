@@ -58,6 +58,10 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 - \`start\`: a new agent session in its own thread. Give the agent, the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
+- \`agents\`: the agents already running that you can write to, in the projects you look after: session, name, agent, project, and "cloud" for one that runs in the cloud.
+  \`plannotator inbox coordinator agents\`
+- \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
+  \`plannotator inbox coordinator send cloud.3f9a1c2b7d4e --name "Weekly changelog" --body "Draft the changelog for this week's merged PRs. Done means the draft in this thread."\`
 - \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person. One per thread per minute.
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
 - \`adopt <thread>\`: look after a thread that already exists, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
@@ -66,7 +70,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator release msg_01HARBOR\`
 - \`done <thread>\`: its work is finished; it leaves your open list. Archiving stays the person's.
   \`plannotator inbox coordinator done msg_01QUILL\`
-- \`stop <thread>\`: ends its agent's process, mid-turn too. Only for a thread you started, and only when the person asks, or when its agent is doing what no one asked for and cannot be undone (deleting work, pushing, publishing). Then say so in your chat at once, with why. The thread stays.
+- \`stop <thread>\`: ends its agent's process, mid-turn too. Only for an agent you started with \`start\`, and only when the person asks, or when its agent is doing what no one asked for and cannot be undone (deleting work, pushing, publishing). Then say so in your chat at once, with why. The thread stays.
   \`plannotator inbox coordinator stop msg_01LEDGER\`
 - \`restart <thread> [<text>]\`: after your stop, the same session goes on; your words, if any, reach it as a \`tell\` does. After a failed start it is tried again as it was: your words are not sent.
   \`plannotator inbox coordinator restart msg_01LEDGER "Fix only the rounding in totals.ts. Leave the parser alone."\`
@@ -75,7 +79,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
-Limits: as many threads you started open at a time as the person allows (4 unless they change it), 30 starts a day, 20 reminders. A refusal says when it will work. \`done\` or \`release\` frees a place.
+Limits: as many threads you started or sent open at a time as the person allows (4 unless they change it), 30 starts and sends a day, 20 reminders. A refusal says when it will work. \`done\` or \`release\` frees a place.
 
 **Keep what the person sees true**
 
@@ -191,6 +195,8 @@ plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator start --agent <${COORDINATOR_START_AGENTS.join("|")}> (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator agents
+plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> <text | ->
 plannotator inbox coordinator adopt | release | done <thread>
 plannotator inbox coordinator stop <thread>
