@@ -106,6 +106,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     PLANNOTATOR_INBOX_NOTES: '0',
     PLANNOTATOR_UPDATE_CHECK: '0',
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+    PLANNOTATOR_TEST_SANDBOX: root,
     // The testing switch: without it New message never offers Antigravity (packages/server/inbox-launch-antigravity.ts).
     PLANNOTATOR_ANTIGRAVITY_LAUNCH: '1',
   };
@@ -116,7 +117,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   port = new URL(url).port ? Number(new URL(url).port) : 0;
   const project = join(home, 'harbor');
   mkdirSync(project, { recursive: true });
-  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: project, env: { PATH: '/usr/bin:/bin', HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
   await agentWrites(realpathSync(project));
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page = await context.newPage();

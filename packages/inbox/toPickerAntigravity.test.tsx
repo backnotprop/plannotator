@@ -42,12 +42,12 @@ async function serverBlock(switchOn: boolean) {
   const folder = join(dir, 'harbor');
   for (const d of [home, dataDir, folder]) mkdirSync(d, { recursive: true });
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
-  const env = { PLANNOTATOR_DATA_DIR: process.env.PLANNOTATOR_DATA_DIR, PLANNOTATOR_ANTIGRAVITY_LAUNCH: process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH };
+  const saved = { PLANNOTATOR_DATA_DIR: process.env.PLANNOTATOR_DATA_DIR, PLANNOTATOR_ANTIGRAVITY_LAUNCH: process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH };
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   if (switchOn) process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH = '1';
   else delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
   cleanup.push(() => {
-    for (const [name, value] of Object.entries(env)) {
+    for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
