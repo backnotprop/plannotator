@@ -17,6 +17,8 @@
  * and when the Inbox refused the read (`refused`: an answer no retry changes).
  */
 
+import { LIST_QUIET_FAIL_MS } from './listRead';
+
 /** The waits before each new try of the first list read; the last one repeats. */
 export const FIRST_LIST_RETRY_MS = [250, 1000, 2000, 4000, 5000] as const;
 
@@ -46,6 +48,16 @@ export async function readFirstList<T>(deps: FirstListReadDeps<T>): Promise<T | 
     if (first) deps.onLateLanding?.();
   }
   return deps.cancelled() ? null : first;
+}
+
+/**
+ * Whether a failed list read puts its failure on screen: at once when the Inbox refused the page, else only once the
+ * reads have been failing for `LIST_QUIET_FAIL_MS` (`failingSince`: the first failure of this run). Until then the
+ * reads go on quietly and the window says it is loading: on a slow link a read that got no answer usually lands on
+ * the next try.
+ */
+export function listFailureShows(cause: unknown, failingSince: number, now: number): boolean {
+  return listReadRefused(cause) || now - failingSince >= LIST_QUIET_FAIL_MS;
 }
 
 /** Whether a failed list read is the Inbox's own refusal (a 4xx that is not "too early" or "too many"): never retried. */
