@@ -26,11 +26,13 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
 
   // Trim first: a table nested under a list item arrives indented, and the
   // outer pipes must be stripped from every row alike, header included.
+  // As on GitHub, a `|` right after a backslash is an escaped pipe, at the end
+  // of a row as in the middle, so `| B\\|` is one cell that renders "B|".
   const parseRow = (line: string): string[] =>
     line
       .trim()
       .replace(/^\|/, '')
-      .replace(/(?<!\\)((?:\\\\)*)\|$/, '$1') // Strip only an unescaped closing pipe.
+      .replace(/(?<!\\)\|$/, '') // Strip only an unescaped closing pipe.
       .split(/(?<!\\)\|/)
       .map((cell) => cell.trim().replace(/\\\|/g, '|'));
 
