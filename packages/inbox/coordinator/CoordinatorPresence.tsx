@@ -4,6 +4,8 @@
  * - `CoordinatorFace`: its face is its chat's agent's face, kept and picked as every agent's is (agents/agentFaces.ts,
  *   the face picker and "Animate it": the 48 px face is that agent's own animated mark, agents/AgentMark.tsx); none
  *   picked, the agent's own mark. While a pass runs, the Inbox's working arc turns round it (still under reduced motion).
+ *   Its agent's status mark (working, waiting on the person, stopped…) sits on its corner, here and in the header,
+ *   not on its messages' marks (statusOnTop.ts).
  * - `CoordinatorPresence`: at the top of its chat, the face beside its name and its state at the right; one greeting
  *   the Inbox writes from its counts (presenceWords.ts); the "since you were last here" lines on the name's left edge.
  * - `CoordinatorHead`: once that block has gone up with the chat, the pane's header carries the 30 px face, the name
@@ -16,6 +18,7 @@ import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { AgentMark } from '../agents/AgentMark';
+import { RexMark, useRexMarkOf } from '../agents/rexMark';
 import { StillFace, useChatAgent } from './CoordinatorStillFace';
 import { presenceGreeting, presenceStateWords } from './presenceWords';
 import { useMinuteClock, type CoordinatorLines } from './useCoordinatorLines';
@@ -36,18 +39,22 @@ export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_na
 
 /**
  * The face at 48 (alive, its picker on it), 30 or 20 px (still). `host`: the chat's agent's host until the agents are
- * read. `checking`: the working arc turns round it.
+ * read. `checking`: the working arc turns round it. `status`: its agent's status mark on its corner, the one its
+ * messages' marks carry elsewhere (agents/rexMark.tsx; statusOnTop.ts); `'unsaid'` where the presence already says it
+ * (the header's copy), so it is announced once.
  */
-export function CoordinatorFace({ chat, host, name, size, checking = false }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean }) {
+export function CoordinatorFace({ chat, host, name, size, checking = false, status }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean; status?: 'said' | 'unsaid' }) {
   const agent = useChatAgent(chat);
+  const mark = useRexMarkOf(status && agent ? agent.id : null);
   return (
-    <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-checking={checking ? '' : undefined}>
+    <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-checking={checking ? '' : undefined} aria-hidden={status === 'unsaid' ? true : undefined}>
       {size === 48 && agent ? <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} /> : <StillFace agent={agent} host={host} />}
       {checking && (
         <svg className="ib-co-arc" viewBox="0 0 100 100" aria-hidden="true">
           <circle cx="50" cy="50" r="47" />
         </svg>
       )}
+      {mark && agent && <RexMark mark={mark} seed={agent.id} size={30} />}
     </span>
   );
 }
@@ -101,7 +108,7 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
   const host = thread.messages[0]?.launch?.agent ?? null;
   return (
     <section className="ib-co-pres" aria-label={name} data-coordinator-since="" data-co-presence="" ref={block}>
-      <CoordinatorFace chat={chat} host={host} name={name} size={48} checking={checkingNow(coordinator, now)} />
+      <CoordinatorFace chat={chat} host={host} name={name} size={48} checking={checkingNow(coordinator, now)} status="said" />
       <div className="ib-co-pres-l1" ref={top}>
         <h3 className="ib-co-pres-name" dir="auto">
           {name}
@@ -138,7 +145,7 @@ export function CoordinatorHead({ coordinator, thread }: { coordinator: InboxCoo
   const name = coordinatorName(coordinator, thread);
   return (
     <div className="ib-co-head" data-co-head="" data-fit-subject="">
-      <CoordinatorFace chat={coordinator.thread_id} host={thread.messages[0]?.launch?.agent ?? null} name={name} size={30} checking={checkingNow(coordinator, now)} />
+      <CoordinatorFace chat={coordinator.thread_id} host={thread.messages[0]?.launch?.agent ?? null} name={name} size={30} checking={checkingNow(coordinator, now)} status="unsaid" />
       <span className="ib-co-head-name" dir="auto">
         {name}
       </span>

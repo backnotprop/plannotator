@@ -5,6 +5,7 @@ import { SessionEndedMark } from '../components/ReplyRoute';
 import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
+import { useStatusOnTop } from '../coordinator/statusOnTop';
 import { labelledAuthorName } from './AuthorName';
 import type { MessageActsRef } from './messageActs';
 
@@ -36,10 +37,12 @@ export type MessageHeadData = {
 
 /**
  * A message's mark, open or folded: an agent's its face; a coordinator's (its stored `coordinator_note`, never its
- * words) the coordinator's face; the person's the reply arrow.
+ * words) the coordinator's face; the person's the reply arrow. In a coordinator's chat its agent's status mark is on
+ * the chat's top face instead (coordinator/statusOnTop.ts).
  */
 export function HeadMark({ message }: { message: InboxMessageWire }) {
-  if (message.author.kind === 'agent') return <AuthorMark author={message.author} big />;
+  const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
+  if (message.author.kind === 'agent') return <AuthorMark author={message.author} big noStatus={onTop} />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
   return (
     <span className="ib-mk ib-big">
