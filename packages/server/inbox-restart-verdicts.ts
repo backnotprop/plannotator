@@ -16,7 +16,8 @@
  *    until the registry's text changes), then the install folders' times, then the judgments. A judgment asked for
  *    while a read runs goes into the next read; simultaneous asks share one.
  *  - `settle` lets a route that acts on a verdict (the thread's session line, Settings → Agents, the auto-reload
- *    offer in a poll answer) wait for a read no older than `INSTALL_FRESH_MS`, without holding the event loop.
+ *    offer in a poll answer) wait for a read no older than `INSTALL_FRESH_MS`, without holding the event loop, and
+ *    at most `SETTLE_MAX_MS`: past that it answers with the last verdicts, and the read publishes when it lands.
  *  - `onChange` runs once per read whose verdicts changed, so the sidebar's count is pushed when the read lands.
  *
  * Every file system call goes through `PluginVerdictFs` (asynchronous; injected in tests). Nothing here resolves a
@@ -92,6 +93,8 @@ export async function pluginFolderChangedAtAsync(installPath: string, fs: Plugin
 const REAL_PATHS_MAX = 1024;
 /** At most this many verdicts are kept: one per session's plugin, live or just gone. */
 const VERDICTS_MAX = 1024;
+/** The longest `settle` waits for a read before the route answers with the verdicts last published. */
+export const SETTLE_MAX_MS = 2_000;
 
 /** A session as its verdict is judged: what it loaded (null: its poll sent no `plugin`) and where it started. */
 export interface ClaudeVerdictInput {
@@ -104,9 +107,10 @@ const keyOf = ({ loaded, folder }: ClaudeVerdictInput): string =>
 
 export function createClaudeRestartVerdicts(
   environment: AgentEnvironment,
-  options: { cliVersion: string; now?: () => number; fs?: PluginVerdictFs; onChange?: () => void },
+  options: { cliVersion: string; now?: () => number; fs?: PluginVerdictFs; onChange?: () => void; settleMaxMs?: number },
 ) {
   const now = options.now ?? Date.now;
+  const settleMaxMs = options.settleMaxMs ?? SETTLE_MAX_MS;
   const fs = options.fs ?? pluginVerdictFs;
   /** Claude Code's plugin folder as configured: resolved by a read under this key, and judged by it. */
   const pluginsDir = () => join(claudeConfigDir(environment), "plugins");
@@ -234,7 +238,24 @@ export function createClaudeRestartVerdicts(
         wantRegistry = true;
         kick();
       }
-      while (running) await running;
+      if (!running) return;
+      // At most `settleMaxMs`: a file call that hangs (a dead network home folder) must not hold the route. It then
+      // answers with the verdicts last published; the read goes on, and its verdicts are published (and pushed) when it lands.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const capped = new Promise<void>((done) => {
+        timer = setTimeout(done, settleMaxMs);
+        (timer as { unref?: () => void }).unref?.();
+      });
+      try {
+        await Promise.race([
+          (async () => {
+            while (running) await running;
+          })(),
+          capped,
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     },
     /** Read the registry now, in the background (the Inbox's start, before any session polls). */
     warm(): void {

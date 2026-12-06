@@ -16,7 +16,7 @@ import { createInboxLiveSessions } from "./inbox-sessions";
 
 const VERSION = "0.28.70";
 
-function sandbox(options: { linkedConfigDir?: boolean } = {}) {
+function sandbox(options: { linkedConfigDir?: boolean; settleMaxMs?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-restart-paths-")));
   const realClaudeDir = join(root, "claude");
   mkdirSync(join(realClaudeDir, "plugins"), { recursive: true });
@@ -67,7 +67,7 @@ function sandbox(options: { linkedConfigDir?: boolean } = {}) {
   const state = { clock: 1_000_000, changes: 0 };
   const verdicts = createClaudeRestartVerdicts(
     createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, CLAUDE_CONFIG_DIR: claudeDir, PATH: "" } }),
-    { cliVersion: VERSION, now: () => state.clock, fs, onChange: () => (state.changes += 1) },
+    { cliVersion: VERSION, now: () => state.clock, fs, onChange: () => (state.changes += 1), ...(options.settleMaxMs !== undefined ? { settleMaxMs: options.settleMaxMs } : {}) },
   );
   // As the Inbox wires it (inbox.ts).
   const live = createInboxLiveSessions({
@@ -163,6 +163,43 @@ describe("Claude Code's restart verdicts, read off the event loop", () => {
       await route.catch(() => null);
       expect(answered).toBe(true);
       expect(box.live.reloadOfferFor("ses-old")).toEqual({ installed: "0.28.71" });
+    } finally {
+      rmSync(box.root, { recursive: true, force: true });
+    }
+  });
+
+  test("a read that hangs (a dead network home folder) holds a route at most the cap; it publishes when it lands", async () => {
+    const box = sandbox({ settleMaxMs: 60 });
+    try {
+      await box.live.pollStarted("ses-old", "claude-code", box.loaded("0.28.69"));
+      box.live.restartAgents();
+      await box.verdicts.settle();
+      expect(box.live.reloadOfferFor("ses-old")).toEqual({ installed: VERSION });
+      const changesBefore = box.state.changes;
+
+      box.install("0.28.71");
+      box.tick(5_000);
+      const release = box.hold();
+      // The thread's sessions route asks while the registry read hangs: it answers after the cap, with the last verdict.
+      const started = performance.now();
+      await box.live.route(new Request("http://127.0.0.1/api/inbox/threads/thr_none/sessions"), "/api/inbox/threads/thr_none/sessions").catch(() => null);
+      const waited = performance.now() - started;
+      expect(waited).toBeGreaterThanOrEqual(50);
+      expect(waited).toBeLessThan(1_000);
+      // Settings → Agents and a self-reloading poll hold the same way.
+      const again = performance.now();
+      await box.verdicts.settle();
+      expect(performance.now() - again).toBeLessThan(1_000);
+      expect(box.live.reloadOfferFor("ses-old")).toEqual({ installed: VERSION });
+      expect(box.state.changes).toBe(changesBefore);
+
+      // The disk answers at last: that same read publishes the new verdict, and the windows are told.
+      release();
+      await box.verdicts.settle();
+      expect(box.live.reloadOfferFor("ses-old")).toEqual({ installed: "0.28.71" });
+      expect(box.state.changes).toBe(changesBefore + 1);
+      // One read in all (the hung one), not one per ask.
+      expect(box.calls.reads).toBe(2);
     } finally {
       rmSync(box.root, { recursive: true, force: true });
     }

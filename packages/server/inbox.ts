@@ -4926,6 +4926,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Windows only: the phone's door (contract 7.9) gets hello, record, status and the heartbeat.
         const sendReach = () => send(`event: reach\ndata: ${JSON.stringify(windows.reach(notificationsState().enabled))}\n\n`);
         const stopReach = windowId ? windows.subscribe(sendReach) : () => {};
+        // A window opens its stream after its first list read, whose restart verdicts may be the ones last published
+        // (inbox-restart-verdicts.ts): a read that lands in between was pushed before this stream listened. So a
+        // window hears the status as it is now, at once; a later change comes as it lands.
+        if (windowId) onStatus(live.restartAgents());
         // A reply draft changed (any window's, or this one's): the list reads the rows' `unsent` again. Windows, and a
         // linked machine that asks (`drafts=1`, mark `reply-drafts`: its windows show this Inbox's threads' drafts).
         // A compose draft has no thread: `{ compose: true }` (additive; a window that predates it skips the frame).
