@@ -34,6 +34,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { findCli } from "@plannotator/shared/cli-lookup";
 import { envPathOf, pathFoldersOf } from "./env-path";
+import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { INBOX_VIBE_HOST, INBOX_VIBE_LAUNCH_MIN_VERSION, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, parseVibeModels, parseVibeVersion, vibeModelEnv, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { agentVersionRun, INBOX_MCP_SERVER_NAME, type AgentEnvironment } from "./inbox-agents";
 import { launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
@@ -200,11 +201,9 @@ export async function listVibeModels(vibeAcp: string, env: Readonly<Record<strin
   } catch {
     return null;
   }
-  const stdin = proc.stdin as { write(text: string): void; flush?(): void; end(): void };
-  const send = (message: Rpc) => {
-    stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-    stdin.flush?.();
-  };
+  const stdin = proc.stdin as ChildInput;
+  // A Vibe gone before it answers ends its stdout, and the listing answers null.
+  const send = (message: Rpc) => void writeToChild(stdin, `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   const timer = setTimeout(() => proc.kill("SIGKILL"), ms);
   try {
     send({ id: 1, method: "initialize", params: INITIALIZE });
@@ -238,9 +237,7 @@ export async function listVibeModels(vibeAcp: string, env: Readonly<Record<strin
     return null;
   } finally {
     clearTimeout(timer);
-    try {
-      stdin.end();
-    } catch {}
+    closeChildInput(stdin);
     setTimeout(() => proc.kill("SIGKILL"), 2_000).unref?.();
   }
 }
@@ -270,17 +267,12 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
     return null;
   };
 
-  const write = (p: VibeProcess, message: Rpc): boolean => {
-    try {
-      const stdin = p.proc.stdin as { write(text: string): void; flush?(): void };
-      stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-      stdin.flush?.();
-      return true;
-    } catch {
-      // Gone: its exit is recorded by `ended`.
-      return false;
-    }
-  };
+  /**
+   * False when the write failed at once; `onGone` runs when it fails, at once or later (Vibe gone: its exit is
+   * recorded by `ended`).
+   */
+  const write = (p: VibeProcess, message: Rpc, onGone?: () => void): boolean =>
+    writeToChild(p.proc.stdin as ChildInput, `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`, onGone);
   /** A request; `ms` null waits as long as it takes (a turn). */
   const request = (p: VibeProcess, method: string, params: Rpc, ms: number | null = requestMs): Promise<Rpc> =>
     new Promise((resolveRpc, rejectRpc) => {
@@ -303,11 +295,11 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
           rejectRpc(error);
         },
       });
-      if (!write(p, { id, method, params })) {
+      write(p, { id, method, params }, () => {
         clear();
         p.waiters.delete(id);
         rejectRpc(new RpcError("Vibe is not running"));
-      }
+      });
     });
 
   /** One note from the session in the launch's thread (a failed turn). */
@@ -500,9 +492,7 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = p.exited;
       if (!p.exited) {
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         p.proc.kill("SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
@@ -553,9 +543,7 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
     }
     // Vibe's lock on the session goes with it, so a Terminal can open the session at once.
     if (p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
-    try {
-      (p.proc.stdin as { end(): void }).end();
-    } catch {}
+    closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
     p.proc.kill("SIGTERM");
@@ -749,9 +737,7 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
       for (const p of procs.values()) {
         if (p.exited) continue;
         p.ending ??= "close";
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         const timer = setTimeout(() => {
           if (!p.exited) p.proc.kill("SIGTERM");
         }, 2_000);
