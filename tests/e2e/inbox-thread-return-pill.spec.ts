@@ -180,7 +180,8 @@ test('phone: the same link shows "↓ Back" in the foot row, and pressing it put
     await shot(page, '06-phone-back');
     await pill.click();
     await settled(page);
-    expect(await latestOffset(page)).toBe(before);
+    // A phone's scroll offsets are fractional: the place comes back to within a pixel of rounding.
+    expect(Math.abs((await latestOffset(page)) - before)).toBeLessThanOrEqual(1);
     await expect(page.locator('[data-new-pill]:not([data-off])')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
