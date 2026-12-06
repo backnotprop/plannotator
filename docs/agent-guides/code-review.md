@@ -61,6 +61,37 @@ review. Every word a person reads here is in
     fresh lease or a running pid is "here", and a resume that takes the lease
     again is "here" at the next Send. No lease file, or no pid in it (an older
     mod; Git Bash, where `$PPID` is not a Windows pid), is never gone.
+  - **A mod launch by a T3 Code thread's own Claude** (`CLAUDE_CODE_ENTRYPOINT=t3-code`
+    beside `T3CODE_THREAD_ID`, and `PLANNOTATOR_SESSION_TAG` exactly
+    `t3:<that thread>`, as that Claude's mod sets it, on a machine with T3's
+    `t3` command; `apps/hook/server/review-t3-wake.ts`, builds on #4163). A
+    `claude` started inside the thread inherits both T3 variables but tags
+    itself `claude-code:<id>`: its review has no wake and runs as before.
+    T3 stops an idle thread's Claude and starts it again for a new turn, whose
+    mod takes the lease back. While the lease's pid no longer runs, Send's
+    presence is "away" (however fresh the lease), and the page is never told
+    the agent is gone (`endServer` passes the end timer's announcement on as
+    "not gone"). The review still ends as any local review does: lease
+    unrenewed for two minutes and no tab open for two more, draft kept, exit
+    code 3; while a tab has it open it stays, and its Send can still wake the
+    thread. A decision taken stops the end timer as before. A Send then asks the server's `reviveAgent`
+    (both runtimes take it; only this CLI passes one; overlapping Sends share
+    one run, `oneReviveAtATime`): it puts one turn into the thread with
+    `t3 thread send` (`REVIEW_T3_WAKE_MESSAGE`, a draft the owner settles),
+    then waits for the lease to be held again, and Send asks presence again.
+    The turn goes in at most once per review, whatever the retries, double
+    clicks or tabs; only a send T3 said it did not take (no T3 server, or
+    "Thread … was not found": a deleted thread) may go again. Budget inside
+    the page's 30 s (`DECISION_SEND_TIMEOUT_MS`): the send 8 s
+    (`REVIEW_T3_WAKE_SEND_MS`, the command killed then), the wait 12 s
+    (`REVIEW_T3_RETURN_WAIT_MS`); not back by then, `409 agent_away` ("Feedback
+    not sent", Retry, words kept), and a Retry waits again with no second
+    turn. A send T3's command answered with an error of its own (`failed` on
+    `T3LocalSend`) is refused at once without the wait; a deleted thread's
+    leaves the wake unspent, any other keeps it spent (the turn may have gone
+    in), so its Retry waits for the Claude. A thread seen back and stopped
+    again later is not woken a second time. A thread whose Claude runs sends nothing: Send is as before.
+    Close sends nothing (it is never refused).
   - Else, stdout on a pipe with a real parent (an agent's shell, the OpenCode
     CLI bridge): a changed parent (reparented; on Windows, a parent pid that
     no longer exists) is only a suspicion, since `plannotator review &`, nohup,
