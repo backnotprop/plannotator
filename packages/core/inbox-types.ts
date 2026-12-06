@@ -1262,7 +1262,8 @@ export interface InboxParticipant {
 /**
  * Who named a thread the person started (`InboxMessage.named_by`): the person
  * in compose (`thread_name` on the Send), compose's own suggestion the person
- * left as it was (`thread_name_auto: true`), or the agent whose reply named it.
+ * left as it was (`thread_name_auto: true`), or the agent whose reply named it,
+ * or that renamed the thread with `rename_thread`.
  */
 export type InboxThreadNamedBy =
   | { kind: "person"; at: string }
@@ -1277,7 +1278,10 @@ export type InboxThreadNamedBy =
       kind: "agent";
       host: string | null;
       session: string;
-      /** The reply that carried the name. */
+      /**
+       * The reply that carried the name; for a `rename_thread` rename, the root's own id (never a reply's), which is
+       * how a replay tells the two apart (`agentToolNamed`).
+       */
       message_id: string;
       at: string;
     };
