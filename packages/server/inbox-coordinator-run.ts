@@ -6,9 +6,12 @@
  * session that owns a live coordinator's chat now. Bun only (the Inbox).
  *
  * - `start` is New message's own Send with a new session in To (inbox-compose.ts `startForCoordinator`, then the
- *   launch engine's `prepare` and `begin`): where it starts and its permission mode are the person's settings, never a
- *   field. Refused for a folder its agent does not trust (`folder_untrusted`, asked of the real folder the launch
- *   gets, symlinks followed): only the person trusts a folder. Its first message is marked
+ *   launch engine's `prepare` and `begin`), never a field for where or how: it starts where the coordinator's own
+ *   session runs (its chat's launch: Rex, T3 Code or Orca, `start_in`) when that place can run its agent; else, and
+ *   for a coordinator in the background or one whose own start fell back, where "Start new agents in" says. Never a
+ *   refusal for the place. Its permission mode is the person's setting. Refused for a folder its agent does not trust
+ *   (`folder_untrusted`, asked of the real folder the launch gets, symlinks followed): only the person trusts a
+ *   folder. Its first message is marked
  *   `coordinator_note` (the wake and the window say it is the coordinator's, under the name the person gave it).
  * - `start` and `adopt` stay inside the person's "Looks after" (`not_looked_after`).
  * - `tell` is an Inbox note to the thread's agent (store `tellAsCoordinator`), never the person's words; refused for an
@@ -20,7 +23,7 @@
  * Every text is cleaned and cut as the record's fields are (coordinator-fields.ts).
  */
 import { realpathSync } from "node:fs";
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
@@ -68,6 +71,8 @@ export interface CoordinatorRunDeps {
   trusts: (agent: string, folder: string) => boolean | null;
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;
+  /** Whether `place` can run the agent (inbox-launch-start-in.ts `startInTakes` of its host). Absent: never, so a start goes where the setting says. */
+  startsIn?: (place: InboxStartInPlace, agent: string) => boolean;
   /** The person's home folder (a `~/…` folder). */
   home: string;
   /** New message's Send with a new session in To, marked as the coordinator's. */
@@ -138,6 +143,15 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return looks.map((id) => projects.find((p) => p.id === id)?.name ?? id).join(", ");
   };
   const looksAfterError = (names: string, what: string) => new InboxError("not_looked_after", `The person asked you to look after ${names} only; ${what} is not in it.`);
+  /**
+   * `start_in` for a start: the place the coordinator's own session runs in (its chat's launch, which did not fall back
+   * to the background), when that place can run the agent; else none, so "Start new agents in" decides. Never a refusal.
+   */
+  const ownStartIn = (c: InboxCoordinator, agent: string): { start_in?: InboxStartInPlace } => {
+    const own = deps.root(c.thread_id)?.launch;
+    const place: InboxStartInPlace | null = !own ? null : inboxLaunchInRex(own) ? "rex" : inboxLaunchInT3(own) ? "t3" : inboxLaunchInOrca(own) ? "orca" : null;
+    return place && deps.startsIn?.(place, agent) === true ? { start_in: place } : {};
+  };
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
     const agent = ask.agent ?? coordinatorSettings(c).starts_with ?? undefined;
@@ -170,7 +184,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       const wanted = ask.project.trim().toLowerCase();
       const found = deps.projects().filter((p) => p.id === ask.project || p.name.toLowerCase() === wanted);
       if (found.length !== 1) throw new InboxError("project_not_found", found.length ? `More than one project is named ${ask.project}: use --folder with its path.` : `No project named ${ask.project} on this computer. Use --folder with its path.`);
-      launch = { agent, project_id: found[0]!.id };
+      launch = { agent, project_id: found[0]!.id, ...ownStartIn(c, agent) };
       // Where the agent really runs: the trust check asks about that folder, not a link to it.
       folder = real(found[0]!.root) ?? found[0]!.root;
       outside = outsideLooksAfter(c, (p) => p.id === found[0]!.id);
@@ -180,7 +194,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       // The real folder (symlinks followed) is both what is checked and what is launched; one not there goes on as
       // typed, for the launch's own words.
       folder = real(expanded) ?? expanded;
-      launch = { agent, folder };
+      launch = { agent, folder, ...ownStartIn(c, agent) };
       outside = outsideLooksAfter(c, (p) => within(folder, real(p.root) ?? p.root));
     }
     if (outside !== null) throw looksAfterError(outside, ask.project ?? ask.folder!);
