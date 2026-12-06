@@ -28,7 +28,7 @@ function withoutFencedCode(text: string): string {
 }
 
 /** The text without its closed `<!-- … -->` comments, each ending at its first `-->`. One forward scan. */
-function withoutHtmlComments(text: string): string {
+function withoutHtmlComments(text: string, separator = ""): string {
 	let out = "";
 	let kept = 0;
 	for (;;) {
@@ -37,7 +37,7 @@ function withoutHtmlComments(text: string): string {
 		const close = text.indexOf("-->", open + 4);
 		// No closer after this opener means none after any later one either.
 		if (close < 0) break;
-		out += text.slice(kept, open);
+		out += text.slice(kept, open) + separator;
 		kept = close + 3;
 	}
 	return out + text.slice(kept);
@@ -67,7 +67,8 @@ const BACKTICK_SPAN = /`([^`\n]+)`/g;
  * `cleanPath` transform. Returns deduped candidate strings.
  */
 export function extractCandidateCodePaths(markdown: string): string[] {
-	const stripped = withoutCodeBlocksAndComments(markdown);
+	// InlineMarkdown scans each side separately, so a path must not span a comment.
+	const stripped = withoutHtmlComments(withoutFencedCode(markdown), "\n");
 
 	const candidates = new Set<string>();
 

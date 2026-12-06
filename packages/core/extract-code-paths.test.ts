@@ -39,6 +39,11 @@ describe("extractCandidateCodePaths", () => {
 		expect(extractCandidateCodePaths(md)).toEqual([]);
 	});
 
+	test("keeps a bare code path that starts immediately after an HTML comment", () => {
+		const md = "See<!-- src/hidden.ts -->src/real.ts for details.";
+		expect(extractCandidateCodePaths(md)).toEqual(["src/real.ts"]);
+	});
+
 	test("URLs do not produce path-shaped substrings", () => {
 		const md = "see https://github.com/foo/bar.ts in the docs";
 		expect(extractCandidateCodePaths(md)).toEqual([]);
