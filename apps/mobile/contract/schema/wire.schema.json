@@ -4880,6 +4880,7 @@
             "kind": {
               "type": "string",
               "enum": [
+                "send",
                 "start",
                 "tell",
                 "watch"

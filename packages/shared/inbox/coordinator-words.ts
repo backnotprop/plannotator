@@ -39,11 +39,17 @@ export const coordinatorTellNotice = (host: string) =>
  * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
  * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "tell" | "watch" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
+export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "send" | "tell" | "watch" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
   if (kind === "start") {
     const lead = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE].join("\n");
     return { moved: true, notice: coordinatorStartNotice(host), body: `${lead}\n\n${body}`, lead };
+  }
+  // A new thread to an agent already running (`send`): the coordinator did not start that session, so not the start
+  // notice nor the launched lines; the tell notice (true of it), then the start's own lines that make no launch claim.
+  if (kind === "send") {
+    const lead = [COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE].join("\n");
+    return { moved: true, notice: coordinatorTellNotice(host), body: `${lead}\n\n${body}`, lead };
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
   // The Inbox's watch, to the coordinator's own agent in its chat (server inbox-coordinator-watch.ts): a change note, a

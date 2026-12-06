@@ -68,7 +68,7 @@ export function peekEvents(
     out.push({ key: `act-${i}`, who: { kind: 'coordinator' }, text: a.text, at: a.at, timed: true, ...(start ? { start: true as const } : {}) });
   });
   // Its own entry, unless an activity line already says it.
-  if (!mine.some((a) => a.kind === 'started' || a.kind === 'adopted')) out.push({ key: 'added', who: { kind: 'coordinator' }, text: entry.how === 'started' ? 'Started it' : 'Took it on', at: entry.added_at, timed: true, start: true });
+  if (!mine.some((a) => a.kind === 'started' || a.kind === 'adopted')) out.push({ key: 'added', who: { kind: 'coordinator' }, text: entry.how === 'adopted' ? 'Took it on' : 'Started it', at: entry.added_at, timed: true, start: true });
   if (thread.sent) out.push({ key: 'sent', who: { kind: 'person' }, text: 'You replied', at: thread.sent.at, timed: true });
   for (const pull of thread.pulls) {
     const name = pull.label ? `PR ${pull.label}` : 'PR';

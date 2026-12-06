@@ -6388,6 +6388,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       startsIn: (place, agent) => launch.startsIn(place, agent),
       home: homedir(),
       start: (body, note) => compose.startForCoordinator(body, note),
+      // agents, send: New message's To list, and a retried send's own thread.
+      sessions: () => compose.sessionsModel(),
+      threadByKey: (key) => store.personThreadByKey(key)?.thread_id ?? null,
+      pairedCloud: (session) => cloudAgents.agent(session) !== null,
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
       // stop, restart (inbox-coordinator-stop.ts): the run line's own Stop and Try again.

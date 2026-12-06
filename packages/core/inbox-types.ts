@@ -712,13 +712,14 @@ export interface InboxMessage {
   ship_note?: { ship: string; kind: "watch" | "stop" };
   /**
    * Written by a coordinator (experimental switch `coordinator`, this computer only), not by the person: the first
-   * message of a thread it started (`start`), or its words into a thread it coordinates (`tell`, an Inbox note). Stored
+   * message of a thread it started (`start`, with a new agent), the first message of a new thread to an agent already
+   * running (`send`, no launch), or its words into a thread it coordinates (`tell`, an Inbox note). Stored
    * as the person's message so it reaches the agent as any reply does; the window names `name` as its author, never
    * "You", and the agent's wake says it is the coordinator's, naming its agent from `host` (inbox.ts). `watch`: the
    * Inbox's own note in the coordinator's chat, to its agent, saying which of its threads changed (an Inbox note the
    * window does not draw; server inbox-coordinator-watch.ts).
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "tell" | "watch" };
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" };
   /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,
