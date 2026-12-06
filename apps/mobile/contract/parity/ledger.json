@@ -26077,6 +26077,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-enum-inboxmessagewire-coordinator-note-kind-send",
+      "title": "enum:InboxMessageWire.coordinator_note.kind.send",
+      "surface": [
+        "enum:InboxMessageWire.coordinator_note.kind.send"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-06",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

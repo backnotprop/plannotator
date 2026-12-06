@@ -711,6 +711,7 @@
       "InboxListRow.run.working",
       "InboxLiveSiteRef.opened_by.agent",
       "InboxLiveSiteRef.opened_by.person",
+      "InboxMessageWire.coordinator_note.kind.send",
       "InboxMessageWire.coordinator_note.kind.start",
       "InboxMessageWire.coordinator_note.kind.tell",
       "InboxMessageWire.coordinator_note.kind.watch",
