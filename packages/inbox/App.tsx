@@ -68,7 +68,8 @@ import {
   type WhatsNewModel,
   type WhatsNewReleasesModel,
 } from './api';
-import { listFailureShows, listReadRefused, readFirstList } from './firstListRead';
+import { listReadFailures, listReadRefused, readFirstList } from './firstListRead';
+import { ListLoading } from './parts/ListLoading';
 import { adoptRestartedInbox, inboxReconnected, type RestartHello } from './sessionAdopt';
 import { newRecordBatch, noteOwnRecord, noteRecord } from './openThreadReads';
 import { patchShownRow, readRowPatch, shownRowOf } from './rowActions';
@@ -809,14 +810,8 @@ function Inbox() {
   // `.pn-inbox` in the page: html and body carry `data-pn-inbox` (pageMarks.ts). The root is drawn on every render.
   useLayoutEffect(() => markInboxPage(rootRef.current), []);
   const latestRef = useRef(latest);
-  /** Why the last list read failed (null: it landed): the first read is tried again unless the Inbox refused it (firstListRead.ts). */
-  const listReadFailure = useRef<unknown>(null);
-  /**
-   * When the list reads started failing (null: the last one landed). On a slow link a read that
-   * timed out says nothing for `LIST_QUIET_FAIL_MS`; the reads go on quietly, and only failures that last that long
-   * (or the Inbox refusing the page) put the failure on screen.
-   */
-  const listFailingSince = useRef<number | null>(null);
+  /** Why the last list read failed, and since when (firstListRead.ts): the first read is tried again unless the Inbox refused it. */
+  const listReadFailure = useState(listReadFailures)[0];
   latestRef.current = latest;
   /**
    * The threads opened in this tab (a row, a link, a notification, Settings'
@@ -936,9 +931,7 @@ function Inbox() {
     try {
       const machinesMark = machineViewsGate.mark();
       const { next, held, taken } = await readListTaking(() => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings' });
-      const failedBefore = listReadFailure.current !== null;
-      listReadFailure.current = null;
-      listFailingSince.current = null;
+      const failedBefore = listReadFailure.landed();
       // A read that lands after a newer one (a slow answer on a bad network, a catch-up's): the newer list stays.
       if (taken === 'older') return held;
       listCursor.current = { session: next.serverSession, cursor: next.cursor };
@@ -1002,18 +995,14 @@ function Inbox() {
       setLoadError(null);
       return next;
     } catch (cause) {
-      listReadFailure.current = cause;
-      // A read that got no answer on a slow link is tried again quietly (the first read's loop, linkRetry.ts); the
-      // failure shows once the reads have failed for LIST_QUIET_FAIL_MS, or at once on a refusal (firstListRead.ts).
-      const now = Date.now();
-      listFailingSince.current ??= now;
-      if (listFailureShows(cause, listFailingSince.current, now)) setLoadError(errorText(cause, INBOX_UNREACHABLE));
+      // A read that got no answer on a slow link is tried again quietly; its failure shows only after LIST_QUIET_FAIL_MS, or on a refusal.
+      if (listReadFailure.failed(cause, Date.now())) setLoadError(errorText(cause, INBOX_UNREACHABLE));
       linkFailed(cause);
       return null;
     }
   }, [armSlide, sortedWhole, queryClient, settleHeldRead]);
   // A link that fails fast (a phone back from the background): the list is read again on a short backoff (linkRetry.ts).
-  useLinkRetry(() => refreshList(false).then((next) => next !== null || listReadFailure.current));
+  useLinkRetry(() => refreshList(false).then((next) => next !== null || listReadFailure.cause()));
   const settleChanged = useCallback(
     (next: ListModel | null, changed: (drawn: InboxListSection[], groups: InboxListSection[]) => string[]) => {
       const drawn = shownRef.current;
@@ -1536,7 +1525,7 @@ function Inbox() {
           return next;
         },
         landed: () => latestRef.current,
-        refused: () => listReadRefused(listReadFailure.current),
+        refused: () => listReadRefused(listReadFailure.cause()),
         cancelled: () => cancelled,
         wait: (ms) =>
           new Promise<void>((done) => {
@@ -5241,14 +5230,7 @@ function Inbox() {
       />
     );
   } else if (!latest || !shown) {
-    // Until the first list lands, a quiet line (after 600 ms, so a fast read flashes nothing), and the failure in its place once it shows.
-    const loading = loadError ? (
-      <div className="ib-error" style={{ padding: 22 }}>{loadError}</div>
-    ) : (
-      <p className="ib-pwait-line" role="status" data-list-loading="" style={{ padding: 22 }}>
-        Loading the list…
-      </p>
-    );
+    const loading = <ListLoading error={loadError} />;
     // The thread panel view has its two panes from the first paint, so a reload never draws the wide list first. Blank:
     // whether a thread opens here, or the first-run screen takes the window, is not known yet. The column's edge sets
     // the width the person dragged, as it does for the list that takes its place.

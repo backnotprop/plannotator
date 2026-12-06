@@ -60,6 +60,36 @@ export function listFailureShows(cause: unknown, failingSince: number, now: numb
   return listReadRefused(cause) || now - failingSince >= LIST_QUIET_FAIL_MS;
 }
 
+/** The list reads' failures: why the last one failed, and since when they have been failing. */
+export interface ListReadFailures {
+  /** Why the last list read failed; null when it landed. */
+  cause: () => unknown;
+  /** A read landed: the failures are over. True when the read before it had failed. */
+  landed: () => boolean;
+  /** A read failed at `now`: whether its failure goes on screen now (`listFailureShows`). */
+  failed: (cause: unknown, now: number) => boolean;
+}
+
+/** One window's record of its list reads' failures (App.tsx keeps one for the page's life). */
+export function listReadFailures(): ListReadFailures {
+  let last: unknown = null;
+  let failingSince: number | null = null;
+  return {
+    cause: () => last,
+    landed: () => {
+      const failedBefore = last !== null;
+      last = null;
+      failingSince = null;
+      return failedBefore;
+    },
+    failed: (cause, now) => {
+      last = cause;
+      failingSince ??= now;
+      return listFailureShows(cause, failingSince, now);
+    },
+  };
+}
+
 /** Whether a failed list read is the Inbox's own refusal (a 4xx that is not "too early" or "too many"): never retried. */
 export function listReadRefused(cause: unknown): boolean {
   const status = (cause as { status?: unknown } | null)?.status;
