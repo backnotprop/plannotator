@@ -28,7 +28,8 @@ export interface CoordinatorWakeStreak {
 /** One thread a coordinator holds. Live while it has neither `done_at` nor `released_at` and its coordinator has not ended. */
 export interface InboxCoordinatorThread {
   thread_id: string;
-  how: "started" | "adopted";
+  /** `started`: a new agent it started; `sent`: a new thread it opened to an agent already running; `adopted`: an existing thread it took on. */
+  how: "started" | "sent" | "adopted";
   /** The coordinator's message this thread hangs under, when there is one. */
   from_message_id: string | null;
   added_at: string;

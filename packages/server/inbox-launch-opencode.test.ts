@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { installFakeOpenCodeLaunch, type FakeOpenCodeLaunchState } from "../../tests/helpers/fake-opencode-launch";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
@@ -209,6 +210,57 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     // The next start offers it first.
     expect((await t.launch.composeBlock())!.agents.find((a) => a.agent === "opencode")?.choices?.last).toEqual({ model: "opencode/big-pickle", primary_agent: "plan" });
   });
+
+  test("a turn that fails: one note in OpenCode's words, the line says OpenCode couldn't answer, the coordinator's watch reads it as failed, and the next good turn clears it", async () => {
+    const t = setup({ state: { failTurn: "Model not found: opencode/flint-40b-free." } });
+    const root = await t.send("Tidy the readme.");
+    const notes = () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .filter((m) => m.author.kind === "agent" && m.body.startsWith("OpenCode's turn ended"))
+        .map((m) => m.body);
+    await until("the note", () => notes().length > 0);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true });
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    expect(notes()).toEqual(["OpenCode's turn ended with an error: Model not found: opencode/flint-40b-free."]);
+    expect(coordinatorWatchStateOf(root.thread_id, failed)).toBe("failed");
+
+    t.fake.set({});
+    const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;
+    await until("the reply went in", () => t.fake.turns().some((turn) => turn.text.includes("Try once more.")) && t.store.message(good.id)!.delivery);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    expect(notes()).toHaveLength(1);
+  }, 30_000);
+
+  test("after the server restarts, a turn that fails before the plugin says which item it took offers no Try again: the answered root is never sent again", async () => {
+    const t = setup({ state: { turnMs: 300 } });
+    const root = await t.send("Tidy the readme.");
+    await until("the root taken", async () => (t.launch.sweep(true), t.store.message(root.id)!.delivery && (await t.launch.runOf(root.id))?.state === "working"));
+    await until("the root's turn ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    const launchId = t.store.message(root.id)!.launch!.id;
+    const pid = t.fake.starts()[0]!.pid;
+    expect((await t.stopRoute(launchId))!.status).toBe(200);
+    await until("the server ended", () => !t.fake.alive(pid));
+
+    t.fake.set({ turnMs: 100, failTurn: "No API key for provider openai.", deliveredLate: true });
+    const { reply } = t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    await until("a second server", () => t.fake.starts()[1]);
+    await until("the reply said delivered, late", () => t.store.message(reply.id)!.delivery);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+    await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+    expect(t.store.threadMessageIds(root.id).filter((id) => t.store.message(id)!.sent_again_to)).toEqual([]);
+  }, 30_000);
 
   test("Stop ends the server; the next reply starts one that watches the session from the start, and the reply goes in there", async () => {
     const t = setup({ state: { turnMs: 60_000 } });

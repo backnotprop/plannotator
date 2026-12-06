@@ -25,7 +25,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", "start", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -44,6 +44,7 @@ export interface CoordinatorCall {
   folder?: string;
   name?: string;
   body?: string;
+  to?: string;
   pass?: "start" | "done";
   in?: string;
   at?: string;
@@ -73,6 +74,8 @@ const TAKES: Record<Verb, string[]> = {
   point: [],
   pass: [],
   start: ["--agent", "--project", "--folder", "--name", "--body"],
+  agents: [],
+  send: ["--name", "--body"],
   tell: [],
   adopt: [],
   release: [],
@@ -123,6 +126,16 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       if (!project === !folder) return { ok: false, error: "coordinator start takes --project <name> or --folder <path>, one of them." };
       if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator start takes --name <short name> and --body <the goal and what done means>." };
       const call = { ...(agent ? { agent } : {}), ...(project ? { project } : { folder }), name };
+      return body === "-" ? done(call, "body") : done({ ...call, body });
+    }
+    case "agents":
+      return rest.length ? { ok: false, error: "coordinator agents takes no words." } : done({});
+    case "send": {
+      const error = one("a running agent's session (coordinator agents lists them)");
+      if (error) return { ok: false, error };
+      const [name, body] = ["--name", "--body"].map(value);
+      if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator send takes --name <short name> and --body <what you want done and what done means>." };
+      const call = { to: rest[0]!, name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
     case "tell": {

@@ -21,13 +21,14 @@ const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
 
 /**
- * A coordinator's start or tell (experimental `coordinator`): the notice a local agent's wake leads with
+ * A coordinator's start, send or tell (experimental `coordinator`): the notice a local agent's wake leads with
  * (coordinator-words.ts, its agent named from its host as there), so the words never read as the person's. Null: not one.
  */
 function coordinatorNoticeOf(item: InboxMessage): string | null {
   const note = item.coordinator_note;
-  if (note?.kind !== "start" && note?.kind !== "tell") return null;
+  if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell") return null;
   const host = note.host && Object.hasOwn(INBOX_HOST_NAMES, note.host) ? INBOX_HOST_NAMES[note.host]! : "an agent";
+  // A new thread to an agent already running (`send`) is not a session the coordinator started: the tell notice.
   return note.kind === "start" ? coordinatorStartNotice(host) : coordinatorTellNotice(host);
 }
 

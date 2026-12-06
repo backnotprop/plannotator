@@ -380,7 +380,8 @@ export function createInboxScheduled(deps: {
       try {
         if (!deps.launchOn()) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
         // A routine's run starts in the background whatever "Start new agents in" says: never a new Rex tab per run.
-        prepared = await launch.prepare(target, { name: first.name, body: bodyOf(first), resolveProject: deps.resolveProject, background: true });
+        // Its model is the routine's, not a pick in New message: the person's saved pick there stays (`keepLastChoice`).
+        prepared = await launch.prepare(target, { name: first.name, body: bodyOf(first), resolveProject: deps.resolveProject, background: true, keepLastChoice: true });
       } catch (error) {
         const before = currentForRun();
         const project = projectOf(before) ?? (await firstProject(before));
