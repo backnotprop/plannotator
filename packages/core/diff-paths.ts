@@ -136,19 +136,16 @@ export function parseDiffGitHeader(header: string): DiffPathPair {
   if (!header.startsWith(prefix)) return {};
 
   // A CRLF patch's header carries its line ending; every branch below reads
-  // path tokens, and no token includes that CR.
+  // the header without it, so no path includes that CR.
   const rest = (header.endsWith("\r") ? header.slice(0, -1) : header).slice(prefix.length);
+  // Git C-quotes a path as a whole or not at all, and an unquoted path never
+  // holds a `"`. So after a quoted first path, an unquoted second one runs to
+  // the end of the line, spaces included.
   if (rest.trimStart().startsWith('"')) {
     const first = scanHeaderToken(rest);
-    const second = first ? scanHeaderToken(first.rest) : null;
-    if (first && second) {
-      const oldPath = parsePatchPathToken(first.token, "a");
-      const newPath = parsePatchPathToken(second.token, "b");
-      return {
-        oldPath: oldPath && oldPath !== "/dev/null" ? oldPath : undefined,
-        newPath: newPath && newPath !== "/dev/null" ? newPath : undefined,
-      };
-    }
+    const tail = first ? first.rest.trimStart() : "";
+    const second = tail.startsWith('"') ? scanHeaderToken(tail) : tail ? { token: tail, rest: "" } : null;
+    if (first && second) return headerPathPair(first.token, second.token);
   }
 
   // Like git apply: when both sides name the same path, split the header at its
@@ -158,9 +155,27 @@ export function parseDiffGitHeader(header: string): DiffPathPair {
     return { oldPath: rest.slice(2, half), newPath: rest.slice(2, half) };
   }
 
-  const match = header.match(/^diff --git a\/(.+) b\/(.+)$/);
+  // An unquoted first path ends where the quoted second one starts: at the
+  // line's first `"`, which closes the line.
+  const quote = rest.indexOf('"');
+  if (quote > 0 && rest[quote - 1] === " ") {
+    const second = scanHeaderToken(rest.slice(quote));
+    if (second && second.rest.trim() === "") return headerPathPair(rest.slice(0, quote - 1), second.token);
+  }
+
+  const match = rest.match(/^a\/(.+) b\/(.+)$/);
   if (!match) return {};
   return { oldPath: match[1], newPath: match[2] };
+}
+
+/** The two sides of a `diff --git` header read token by token; a side without its `a/` or `b/` prefix is left out. */
+function headerPathPair(oldToken: string, newToken: string): DiffPathPair {
+  const oldPath = parsePatchPathToken(oldToken, "a");
+  const newPath = parsePatchPathToken(newToken, "b");
+  return {
+    oldPath: oldPath && oldPath !== "/dev/null" ? oldPath : undefined,
+    newPath: newPath && newPath !== "/dev/null" ? newPath : undefined,
+  };
 }
 
 export function formatPatchPathToken(side: "a" | "b", filePath: string): string {

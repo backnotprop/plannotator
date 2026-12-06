@@ -629,17 +629,10 @@ export function extractChangedFiles(patch: string | null): string[] {
       set.add(metadata.newPath);
       continue;
     }
-    const line = lines[0] ?? "";
-    if (line.startsWith('diff --git "')) {
-      const { oldPath, newPath } = parseDiffGitHeader(line);
-      if (oldPath) set.add(oldPath);
-      if (newPath) set.add(newPath);
-      continue;
-    }
-    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(line);
-    if (!m || m.index !== 0) continue;
-    set.add(m[1]);
-    set.add(m[2]);
+    // The header parser reads a CRLF header's paths without its trailing `\r`.
+    const { oldPath, newPath } = parseDiffGitHeader(lines[0] ?? "");
+    if (oldPath) set.add(oldPath);
+    if (newPath) set.add(newPath);
   }
   return [...set];
 }
