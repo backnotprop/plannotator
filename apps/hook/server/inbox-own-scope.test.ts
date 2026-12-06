@@ -28,10 +28,15 @@ const isAlive = (pid: number) => {
   }
 };
 
+/** Whether `pid` is still one of this start's processes: its command line names the start's own temp root. */
+const ownedBy = (pid: number, root: string) =>
+  new TextDecoder().decode(Bun.spawnSync(["ps", "-o", "args=", "-p", String(pid)], { stderr: "ignore" }).stdout).includes(root);
+
 /**
  * Ends what a scoped start left running, even after a failed assertion: releases the stand-in Inbox, then kills
  * what has not ended within 3 s, by the pids the stand-in recorded (its own, and its parent's when that is not this
- * test: the fake systemd-run waiting on it). Never this process, never a name.
+ * test: the fake systemd-run waiting on it), and only while that pid's command line still names this start's root
+ * (a pid the OS gave to another process is left alone). Never this process, never a name.
  */
 async function endScoped(s: Started): Promise<void> {
   writeFileSync(join(s.root, "release"), "");
@@ -42,7 +47,7 @@ async function endScoped(s: Started): Promise<void> {
     .filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid);
   const deadline = Date.now() + 3_000;
   while (pids.some(isAlive) && Date.now() < deadline) await Bun.sleep(25);
-  for (const pid of pids) if (isAlive(pid)) process.kill(pid, "SIGKILL");
+  for (const pid of pids) if (isAlive(pid) && ownedBy(pid, s.root)) process.kill(pid, "SIGKILL");
 }
 
 async function waitFor(path: string): Promise<void> {
@@ -137,6 +142,8 @@ describe.skipIf(process.platform === "win32")("the scoped start of the detached 
     try {
       expect(await s.launcher.exited).toBe(0);
       await waitFor(s.record);
+      // The launcher has returned and the Inbox it started still runs (it waits for `release`).
+      expect(isAlive(Number(lines(join(s.root, "pids"))[0]!.split(" ")[0]))).toBe(true);
       expect(lines(s.calls)).toHaveLength(1);
       const runs = lines(s.record).map((l) => JSON.parse(l));
       expect(runs).toEqual([{ argv: HOSTILE_WORDS, leaked: [] }]);
