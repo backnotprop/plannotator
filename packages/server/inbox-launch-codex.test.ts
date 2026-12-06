@@ -18,7 +18,8 @@ import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/h
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
-import { CODEX_SIGNED_OUT, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexWritesTrust } from "./inbox-launch-codex";
+import { CODEX_SIGNED_OUT, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
+import { launchNoteText } from "./inbox-launch-host";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -64,6 +65,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "project", root: folder });
   const clock = { ahead: 0 };
+  const logs: string[] = [];
   const launch = createInboxLaunch({
     store,
     // Codex has no bridge poll: its host's own process is what is live.
@@ -80,7 +82,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
-    log: () => {},
+    log: (line) => void logs.push(line),
     selfCommand: ["plannotator"],
     now: () => Date.now() + clock.ahead,
   });
@@ -106,7 +108,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/stop`, "local");
   const retryRoute = (launchId: string) =>
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
-  return { store, project, folder, dataDir, codexHome, fake, launch, wake, clock, send, stopRoute, retryRoute };
+  return { store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -298,6 +300,34 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(note.turn_error).toBe(true);
   });
 
+  test("a model refusal's note names the Codex the Inbox ran: the version and path its check found; the Inbox log has them for any failed turn", async () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    const t = setup({ state: { failTurn: refusal, version: "codex-cli 0.165.3" } });
+    const root = await t.send("Do it.");
+    const note = await until("the note", () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .find((m) => m.author.kind === "agent" && m.body.startsWith("Codex's turn ended with an error:")),
+    );
+    const binary = join(t.fake.bin, "codex");
+    expect(note.body).toBe(`Codex's turn ended with an error: ${refusal} The Inbox ran Codex 0.165.3 from ${launchNoteText(binary, 300)}; a newer Codex may support this model.`);
+    expect(t.logs.some((line) => line.includes("a Codex turn ended with an error (codex 0.165.3 at ") && line.includes(binary))).toBe(true);
+  });
+
+  test("another failed turn's note says nothing of which Codex ran; the Inbox log still names it", async () => {
+    const t = setup({ state: { failTurn: "You've hit your usage limit.", version: "codex-cli 0.165.3" } });
+    const root = await t.send("Do it.");
+    const note = await until("the note", () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .find((m) => m.author.kind === "agent" && m.body.startsWith("Codex's turn ended with an error:")),
+    );
+    expect(note.body).toBe("Codex's turn ended with an error: You've hit your usage limit.");
+    expect(t.logs.some((line) => line.includes("(codex 0.165.3 at ") && line.includes(join(t.fake.bin, "codex")))).toBe(true);
+  });
+
   test("a failed turn makes the run line \"couldn't answer\" (one note, however often swept), the coordinator's watch reads it as failed, and the next good turn clears it", async () => {
     const t = setup({ state: { failTurn: "You've hit your usage limit." } });
     const root = await t.send("Do it.");
@@ -413,6 +443,23 @@ describe("Codex through the launch engine, against the fake codex", () => {
 });
 
 describe("Codex host pieces", () => {
+  test("a model refusal names the Codex that ran only when its version and path are known, whole after a long error", () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    const ran = { path: "/usr/local/bin/codex", version: "0.165.0" };
+    const sentence = " The Inbox ran Codex 0.165.0 from /usr/local/bin/codex; a newer Codex may support this model.";
+    expect(codexTurnErrorNote(refusal, ran)).toBe(`Codex's turn ended with an error: ${refusal}${sentence}`);
+    expect(codexTurnErrorNote("400 Bad Request: MODEL IS NOT SUPPORTED", ran)).toBe(`Codex's turn ended with an error: 400 Bad Request: MODEL IS NOT SUPPORTED.${sentence}`);
+    // Unknown version or path: nothing is added.
+    expect(codexTurnErrorNote(refusal, { path: ran.path, version: null })).toBe(`Codex's turn ended with an error: ${refusal}`);
+    expect(codexTurnErrorNote(refusal, null)).toBe(`Codex's turn ended with an error: ${refusal}`);
+    expect(codexTurnErrorNote(refusal, { path: "", version: "0.165.0" })).toBe(`Codex's turn ended with an error: ${refusal}`);
+    // Another error: nothing is added.
+    expect(codexTurnErrorNote("You've hit your usage limit.", ran)).toBe("Codex's turn ended with an error: You've hit your usage limit.");
+    // A long error is cut as before; the sentence follows it whole.
+    const long = codexTurnErrorNote(`${refusal} ${"Details follow here. ".repeat(40)}`, ran);
+    expect(long.endsWith(`…${sentence}`)).toBe(true);
+  });
+
   test("the spawn env keeps the person's names and drops Plannotator's and an outer Codex thread's", () => {
     expect(codexSpawnEnv({ PATH: "/bin", CODEX_HOME: "/h/.codex", CODEX_THREAD_ID: "t", CODEX_SANDBOX: "seatbelt", PLANNOTATOR_PORT: "1", OPENAI_API_KEY: "k" }, "/data")).toEqual({
       PATH: "/bin",

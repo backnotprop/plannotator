@@ -44,7 +44,7 @@ import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -109,8 +109,26 @@ export function codexLoginStatusSignedOut(result: { exitCode: number; stdout: st
   return result.exitCode === 1 && /\bnot logged in\b/i.test(`${result.stderr}\n${result.stdout}`);
 }
 
-/** The thread note for a turn that failed: Codex's own words, one line. */
-export const codexTurnErrorNote = (error: string): string => launchTurnErrorNote("Codex", error);
+/** The `codex` a process ran, as the host's `available()` check found it: its resolved path and `--version`. */
+export interface CodexRan {
+  path: string;
+  version: string | null;
+}
+
+/** The server's refusal of a model the running Codex does not support ("The '<model>' model is not supported when …"). */
+const CODEX_MODEL_REFUSED = /\bmodel is not supported\b/i;
+
+/**
+ * The thread note for a turn that failed: Codex's own words, one line. A model refusal says which Codex the Inbox ran
+ * (a newer one may support that model), after the quoted words and whole, only when both its path and version are known.
+ */
+export function codexTurnErrorNote(error: string, ran: CodexRan | null = null): string {
+  const note = launchTurnErrorNote("Codex", error);
+  if (!ran?.version || !CODEX_MODEL_REFUSED.test(error) || [...ran.path].length > LAUNCH_TURN_ERROR_MAX) return note;
+  const path = launchNoteText(ran.path, LAUNCH_TURN_ERROR_MAX);
+  if (!path) return note;
+  return `${note}${/[.!?…]$/.test(note) ? "" : "."} The Inbox ran Codex ${ran.version} from ${path}; a newer Codex may support this model.`;
+}
 
 /** The thread note for a question the Inbox answered Cancel. */
 export function codexQuestionNote(title: unknown): string {
@@ -492,6 +510,8 @@ interface CodexProcess {
   items?: Map<string, string | null>;
   /** The last turn that ended, by id: a `turn/start` answer read after that turn's `turn/completed` keeps nothing in `items`. */
   endedTurn?: string | null;
+  /** The `codex` this process runs (its resolved path). */
+  binary?: string;
 }
 
 /** A restart under way (`resume`): what cancelled it, and when it is over. */
@@ -636,9 +656,11 @@ export function createCodexLaunchHost(
         if (turn.status === "failed") {
           const text = typeof turn.error?.message === "string" ? turn.error.message : (p.turnError ?? "");
           if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `codex ${p.thread}: the turn ended with an error: ${text.slice(0, 2000)}`);
-          ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error: ${text.slice(0, 200)}`);
+          // Only the `codex` the check found and ran `--version` on has a known version.
+          const ran: CodexRan | null = p.binary ? { path: p.binary, version: checked?.path === p.binary ? checked.version : null } : null;
+          ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error (codex ${ran?.version ?? "of unknown version"} at ${ran?.path ?? "an unknown path"}): ${text.slice(0, 200)}`);
           const key = `${String(turn.id ?? "")}-${++notes}`;
-          note(p.launchId, p.thread, codexTurnErrorNote(text), `codex-error-${p.launchId}-${key}`, true);
+          note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
           // The run line's "couldn't answer" (`turnError`), until the next turn starts.
           p.failed = { key, text, at: Date.now(), noted: true, item };
         }
@@ -692,7 +714,7 @@ export function createCodexLaunchHost(
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null };
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null, binary: path };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -820,6 +842,8 @@ export function createCodexLaunchHost(
   };
 
   let choiceKey: string | null = null;
+  /** The `codex` the last passing `available()` check found, and its version: what a model refusal's note names. */
+  let checked: CodexRan | null = null;
   const choiceLists = launchChoiceCache(async () => {
     const e = await ctx.environment();
     const path = e.which("codex");
@@ -857,6 +881,7 @@ export function createCodexLaunchHost(
       const shown = version?.join(".") ?? null;
       if (!shown || !versionAtLeast(shown, CODEX_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `Codex ${shown ?? "?"} is older than ${CODEX_LAUNCH_MIN_VERSION}`, code: "too_old" };
       choiceKey = `${path}@${shown}`;
+      checked = { path, version: shown };
       const home = homeEnv();
       const status = await e.run([path, "login", "status"], { timeoutMs: 10_000, ...(home ? { env: { CODEX_HOME: home } } : {}) });
       if (codexLoginStatusSignedOut(status)) {
