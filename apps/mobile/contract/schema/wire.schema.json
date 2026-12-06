@@ -3068,6 +3068,10 @@
           "type": "boolean",
           "const": true
         },
+        "coordinator": {
+          "type": "boolean",
+          "const": true
+        },
         "start": {
           "$ref": "#/$defs/InboxDraftStart"
         },

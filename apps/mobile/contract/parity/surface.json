@@ -1190,6 +1190,7 @@
       "InboxDraft.board_request",
       "InboxDraft.body",
       "InboxDraft.card",
+      "InboxDraft.coordinator",
       "InboxDraft.created_at",
       "InboxDraft.files",
       "InboxDraft.id",

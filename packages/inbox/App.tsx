@@ -213,7 +213,7 @@ import { agentDeleteThreads } from './agents/agentDelete';
 import { type RowMenuAction } from './rowMenu';
 import { copyRowLink } from './app/rowCopy';
 import { movePin, sameMachinePins, unpinnedWhere } from './pins';
-import { noteStarred } from './starPop';
+import { saveStar } from './starPop';
 import type { PinnedAction } from './components/PinnedRow';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { newBatchId, projectAllArchived, projectBatchToast, type ProjectAction } from './projectMenu';
@@ -2967,15 +2967,13 @@ function Inbox() {
     const pinnedAt = index >= 0 ? (own[index]!.pinned_at ?? null) : null;
     // Where it still is, from the pinned row (an archived thread has none in the list) or the list.
     const listed = (latestRef.current?.pins ?? []).find((pin) => pin.thread_id === row.thread_id) ?? rowOf(row.thread_id) ?? (threadRow?.thread_id === row.thread_id ? threadRow : null);
-    if (pinned) noteStarred(row.thread_id);
-    // The star is drawn as pressed (rowActions.ts); the list read after the write brings the Pinned row itself.
+    // The star is drawn as pressed (rowActions.ts), its pop waits for the save; the list read after the write brings the Pinned row itself.
     const drawing = rowWrites.draw(row.thread_id, { pin: pinned });
     const unpatch = () => drawing.done();
     try {
-      await inboxApi.pin(row.thread_id, pinned);
+      await saveStar(row.thread_id, pinned, () => inboxApi.pin(row.thread_id, pinned));
     } catch (cause) {
       drawing.failed();
-      if (pinned) noteStarred(null);
       showError(cause);
       return;
     }
@@ -3002,11 +3000,9 @@ function Inbox() {
    * back a pin another tab removed meanwhile.
    */
   const restorePin = async (restore: { thread_id: string; index: number; pinned_at: string }, subject: string) => {
-    noteStarred(restore.thread_id);
     try {
-      await inboxApi.pinRestore(restore);
+      await saveStar(restore.thread_id, true, () => inboxApi.pinRestore(restore));
     } catch (cause) {
-      noteStarred(null);
       showError(cause);
       return;
     }
@@ -4719,7 +4715,7 @@ function Inbox() {
   // Remote launch: where the person last started an agent on each machine, from the merged list's launched rows.
   // The rows the window has: where the sidebar's Agents section finds each agent's thread, and the last agent started.
   const composeLastAgent = useMemo(() => lastLaunchAgent(windowRows), [windowRows]);
-  useComposerOpener(openCompose, composeLastAgent);
+  useComposerOpener(openCompose, composeLastAgent, showToast);
   // "+" on project rows (F1-F7): on while launch is on. This computer's launch block says
   // which rows can start anything (agents, the folder still there): read when "+" comes on, when the tab is shown, and
   // when the projects change; never on a timer.

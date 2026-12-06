@@ -54,6 +54,30 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
+/** The Inbox's event stream at `path`, its `status` frames handed to the window's listener until closed. */
+function relayStatus(path: string, listener: (event: MessageEvent<string>) => void): () => void {
+  let buffer = '';
+  let closed = false;
+  const req = request({ host: '127.0.0.1', port, path, method: 'GET', headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+    res.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf8');
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) {
+        if (closed || !/^event: status$/m.test(frame)) continue;
+        const data = /^data: (.*)$/m.exec(frame)?.[1] ?? '';
+        act(() => listener({ data } as MessageEvent<string>));
+      }
+    });
+  });
+  req.on('error', () => {});
+  req.end();
+  return () => {
+    closed = true;
+    req.destroy();
+  };
+}
+
 /** The Claude Code session's connection polls with these fields (what it loaded, whether it works). */
 async function sessionPolls(body: Record<string, unknown>): Promise<void> {
   const stdin = child!.stdin as import('bun').FileSink;
@@ -114,10 +138,21 @@ beforeEach(() => {
     const answer = await loopback(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
+  // The event stream is the Inbox's own, but only its `status` frames reach the window: the sidebar's count is
+  // pushed there when a background read of the plugin registry changes it (packages/server/inbox-restart-verdicts.ts).
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
   (globalThis as Record<string, unknown>).EventSource = class {
-    addEventListener() {}
-    close() {}
+    private readonly path: string;
+    private stops: (() => void)[] = [];
+    constructor(url: string | URL) {
+      this.path = String(url);
+    }
+    addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+      if (type === 'status') this.stops.push(relayStatus(this.path, listener));
+    }
+    close() {
+      for (const stop of this.stops.splice(0)) stop();
+    }
   };
   savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
@@ -334,7 +369,8 @@ test.skipIf(!hasDom)('the installed plugin behind this Inbox (0.28.24 under Inbo
     expect(Number(behind.getAttribute('data-restart-update'))).toBeGreaterThanOrEqual(1);
     await act(async () => behind.click());
     await until(() => !!document.querySelector('[data-agent-sessions="claude-code"] [data-reload-lead="update_plugin"]'), 'the update lead from the row');
-    // The person updates the plugin: the row stays (a /reload-plugins is still due), without the update step.
+    // The person updates the plugin: the row stays (a /reload-plugins is still due), without the update step. The
+    // list may answer with the verdict last read; the read it asks for lands and the window hears it by itself.
     act(() => root?.unmount());
     host?.remove();
     installedPlugin('0.28.25');

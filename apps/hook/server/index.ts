@@ -165,6 +165,7 @@ import { readHostMessages, takeHostMessagesPath } from "./host-messages";
 import { exitOnPortInUse } from "./port-in-use";
 import { exitWhenParentGone } from "./orphan-plan-review";
 import { cliReviewAgentWatch, endReviewWhenAgentGone, noTabMsFromEnv } from "./review-agent-watch";
+import { reviewT3Wake } from "./review-t3-wake";
 import { parseModPlanInput, readModPlanRevision, writeModPlanRevisionAck } from "./claude-mod-plan";
 import { INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 import { isInboxSessionId } from "@plannotator/core/inbox-types";
@@ -1923,9 +1924,14 @@ if (args[0] === "sessions") {
   // Who reads the decision, and whether they are gone (review-agent-watch.ts).
   // A review the Inbox opened from a live thread answers into that thread:
   // no agent to lose.
-  const agentWatch = liveSession ? null : cliReviewAgentWatch();
+  const cliWatch = liveSession ? null : cliReviewAgentWatch();
+  // In a T3 Code thread whose Claude T3 stopped, Send wakes the thread first
+  // (review-t3-wake.ts).
+  const t3Wake = reviewT3Wake(cliWatch);
+  const agentWatch = t3Wake?.watch ?? cliWatch;
   const server = await startReviewServer({
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
+    reviveAgent: t3Wake?.revive,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
     liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
     rawPatch,
@@ -1994,8 +2000,10 @@ if (args[0] === "sessions") {
   // Once its agent is gone the page says so and keeps every comment; a local
   // review ends when no tab has had it open for a while, keeping its draft.
   // A PR review never ends that way: it can still post to GitHub/GitLab.
+  // In a T3 thread the page is not told (a Send wakes the thread), but the
+  // review still ends with no tab open (review-t3-wake.ts `endServer`).
   const stopAgentWatch = agentWatch
-    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    ? endReviewWhenAgentGone(agentWatch, t3Wake ? t3Wake.endServer(server) : server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
     : () => {};
 
   // Wait for user feedback
