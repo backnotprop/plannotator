@@ -37,11 +37,16 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
       .map((cell) => cell.trim().replace(/\\\|/g, '|'));
 
   const headers = parseRow(lines[0]);
+  const separator = lines[1] ? parseRow(lines[1]) : [];
+  // Loose pipe blocks can have no GFM delimiter; keep all their cells.
+  const hasTableDelimiter = separator.length === headers.length &&
+    separator.every((cell) => /^:?-+:?$/.test(cell));
   const rows: string[][] = [];
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
     if (i === 1 && /^[\|\-:\s]+$/.test(line)) continue; // separator row
-    rows.push(parseRow(line));
+    const cells = parseRow(line);
+    rows.push(hasTableDelimiter && cells.length > headers.length ? cells.slice(0, headers.length) : cells);
   }
   return { headers, rows };
 };

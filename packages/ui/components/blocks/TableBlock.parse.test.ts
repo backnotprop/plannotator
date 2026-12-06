@@ -35,6 +35,27 @@ describe('parseTableContent', () => {
     expect([buildCsv(table!.content), buildCsvFromRows(headers, rows)]).toEqual([csv, csv]);
   });
 
+  test('ignores body cells beyond the last header', () => {
+    const markdown = [
+      '| Name | Value |',
+      '| --- | --- |',
+      '| alpha | 1 |',
+      '| beta | 2 | extra |',
+    ].join('\n');
+    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
+    expect(table).toBeDefined();
+    expect(parseTableContent(table!.content)).toEqual({
+      headers: ['Name', 'Value'],
+      rows: [['alpha', '1'], ['beta', '2']],
+    });
+    expect(buildCsv(table!.content)).toBe('Name,Value\nalpha,1\nbeta,2');
+  });
+
+  test('keeps all cells in pipe-delimited blocks without a table delimiter row', () => {
+    const { rows } = parseTableContent('| Name |\n| alpha | extra |');
+    expect(rows).toEqual([['alpha', 'extra']]);
+  });
+
   test('keeps a literal pipe at the end of a header or body row without a closing delimiter', () => {
     const markdown = [
       String.raw`| Name | Value\|`,
