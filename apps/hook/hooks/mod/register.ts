@@ -287,7 +287,7 @@ function hostOf($: Engine, debugPath: string | null): Host {
     readFile: (path) => $.fs.read(path),
     writeFile: (path, text) => $.fs.write(path, text),
     exists: (path) => $.fs.exists(path),
-    folderRealPath: (path) => folderRealPath((at, options) => $.fs.stat(at, options), path),
+    folderRealPath: (path) => folderRealPath((at, options) => (options ? $.fs.stat(at, options) : $.fs.stat(at)), path),
     fileSize: async (path) => {
       const stat = await $.fs.stat(path)
       return stat && stat.kind === 'file' ? Number(stat.size) : null

@@ -6,28 +6,39 @@
 
 import { isAbsolutePath } from './paths'
 
-/** `$.fs.stat` with `resolve`, as the engine answers it. */
-export type StatResolved = (path: string, options: { resolve: true }) => Promise<unknown>
+/** `$.fs.stat` as the engine answers it: with `resolve`, or plain (no options) for the retry. */
+export type StatResolved = (path: string, options?: { resolve: true }) => Promise<unknown>
 
-/** The codes that say nothing, or no folder, is at a path: `failed: <code>` at the end of the engine's error, or `code`. */
+/** The codes that say nothing, or no folder, is at a path. */
 const NOT_FOUND_CODES = new Set(['ENOENT', 'ENOTDIR'])
+
+/** The same in an error's message, in the forms a Node or Bun fs error, or the engine's `failed: <code>`, takes. */
+const NOT_FOUND_TEXT = /\bENOENT\b|\bENOTDIR\b|no such file or directory|not a directory/i
 
 /** At most this many characters of the engine's error reach the agent. */
 export const STAT_FAILURE_MAX = 200
 
 /**
- * Whether the engine's error says nothing is there. Only its own code counts: an `error.code`, or the code after the
- * last ` failed: ` of its message (the path, which the agent wrote, comes before it). Anything else (a refusal, a
- * timeout, a message in another form) is not a missing folder.
+ * Whether the engine's error says nothing, or no folder, is there: ENOENT or ENOTDIR as the `code` of the error or of
+ * its `cause`, or in its message (or its cause's) in any case, or the words "no such file or directory" or "not a
+ * directory". The engine's error format is not documented, so every shape a Node or Bun fs error takes counts.
+ * Anything else (a refusal, a timeout) is not a missing folder.
  */
-export function isNotFound(error: unknown): boolean {
+export function isNotFound(error: unknown, depth = 0): boolean {
   if (typeof error !== 'object' || error === null) return false
-  if ('code' in error && typeof error.code === 'string' && NOT_FOUND_CODES.has(error.code)) return true
-  if (!(error instanceof Error)) return false
-  const at = error.message.lastIndexOf(' failed: ')
-  if (at === -1) return false
-  const code = /^[A-Z]+\b/.exec(error.message.slice(at + ' failed: '.length))
-  return code !== null && NOT_FOUND_CODES.has(code[0])
+  if ('code' in error && typeof error.code === 'string' && NOT_FOUND_CODES.has(error.code.toUpperCase())) return true
+  if (error instanceof Error && NOT_FOUND_TEXT.test(error.message)) return true
+  return depth < 3 && 'cause' in error && isNotFound(error.cause, depth + 1)
+}
+
+/** A stat answer's `kind`, `isLink` and `realPath`, or null when it is no stat. */
+function statOf(value: unknown): { kind: unknown; isLink: boolean; realPath: string | null } | null {
+  if (typeof value !== 'object' || value === null || !('kind' in value)) return null
+  return {
+    kind: value.kind,
+    isLink: 'isLink' in value && value.isLink === true,
+    realPath: 'realPath' in value && typeof value.realPath === 'string' ? value.realPath : null,
+  }
 }
 
 /**
@@ -44,29 +55,39 @@ export function statFailureText(error: unknown): string {
 }
 
 /**
- * The physical path of the folder at `path`, or null when nothing or no folder is there. Rejects when the engine
- * would not look: its refusal, or a stat that is neither a folder nor a file and has no `realPath`, which is what it
- * answers for a resolve it refused (`{ kind: 'other', isLink: true }`).
+ * The physical path of the folder at `path`, or `path` as written, or null when nothing or no folder is there.
  *
- * Version skew: an engine that does not know `resolve` answers a plain stat (no `realPath`). A folder there (or one
- * whose `realPath` is not absolute) is used as named: the Inbox makes every `project_path` a realpath itself
- * (`inboxProjectFolder`), so it files into the same project, and a call that worked on that engine is never refused.
+ * A folder `path` as written is enough: the Inbox makes every `project_path` a realpath itself (`inboxProjectFolder`)
+ * and refuses one that is no folder, so it files into the same project. So the physical path is used when the engine
+ * gives one, and `path` when:
+ * - the engine does not know `resolve` (version skew): a plain stat of a folder (or a `realPath` that is not absolute);
+ * - the resolved stat is not usable and nothing said missing: a resolve the engine refused (a link,
+ *   `{ kind: 'other', isLink: true }`), its refusal, or no answer. Then a plain stat decides: a folder, or a link the
+ *   engine will not follow, is `path` (as main's `cd -P` entered a linked folder), a file is null.
+ * Rejects only when the plain stat fails too (not as missing) or says nothing usable.
  */
 export async function folderRealPath(stat: StatResolved, path: string): Promise<string | null> {
-  let found: unknown
+  let unusable: unknown = null
   try {
-    found = await stat(path, { resolve: true })
+    const found = statOf(await stat(path, { resolve: true }))
+    if (found !== null && found.realPath !== null) {
+      if (found.kind !== 'dir') return null
+      return isAbsolutePath(found.realPath) ? found.realPath : path
+    }
+    if (found?.kind === 'dir') return path
+    if (found?.kind === 'file') return null
+  } catch (error) {
+    if (isNotFound(error)) return null
+    unusable = error
+  }
+  let plain: ReturnType<typeof statOf>
+  try {
+    plain = statOf(await stat(path))
   } catch (error) {
     if (isNotFound(error)) return null
     throw error
   }
-  if (typeof found === 'object' && found !== null && 'kind' in found) {
-    if ('realPath' in found && typeof found.realPath === 'string') {
-      if (found.kind !== 'dir') return null
-      return isAbsolutePath(found.realPath) ? found.realPath : path
-    }
-    if (found.kind === 'dir') return path
-    if (found.kind === 'file') return null
-  }
-  throw new Error(`Claude Code did not resolve ${path}`)
+  if (plain?.kind === 'file') return null
+  if (plain?.kind === 'dir' || plain?.isLink === true) return path
+  throw unusable ?? new Error(`Claude Code did not resolve ${path}`)
 }
