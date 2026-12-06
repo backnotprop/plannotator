@@ -510,8 +510,12 @@ interface CodexProcess {
   items?: Map<string, string | null>;
   /** The last turn that ended, by id: a `turn/start` answer read after that turn's `turn/completed` keeps nothing in `items`. */
   endedTurn?: string | null;
-  /** The `codex` this process runs (its resolved path). */
-  binary?: string;
+  /**
+   * The `codex` this process runs: its resolved path, and the version the `available()` check found there when it
+   * spawned (null: no check of that path). Kept from the spawn, so an upgrade in place later never names the new
+   * version for this older process.
+   */
+  ran?: CodexRan;
 }
 
 /** A restart under way (`resume`): what cancelled it, and when it is over. */
@@ -656,8 +660,8 @@ export function createCodexLaunchHost(
         if (turn.status === "failed") {
           const text = typeof turn.error?.message === "string" ? turn.error.message : (p.turnError ?? "");
           if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `codex ${p.thread}: the turn ended with an error: ${text.slice(0, 2000)}`);
-          // Only the `codex` the check found and ran `--version` on has a known version.
-          const ran: CodexRan | null = p.binary ? { path: p.binary, version: checked?.path === p.binary ? checked.version : null } : null;
+          // The `codex` this process was spawned from, as the check knew it then.
+          const ran: CodexRan | null = p.ran ?? null;
           ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error (codex ${ran?.version ?? "of unknown version"} at ${ran?.path ?? "an unknown path"}): ${text.slice(0, 200)}`);
           const key = `${String(turn.id ?? "")}-${++notes}`;
           note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
@@ -714,7 +718,7 @@ export function createCodexLaunchHost(
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null, binary: path };
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null, ran: { path, version: checked?.path === path ? checked.version : null } };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;

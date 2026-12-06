@@ -902,14 +902,14 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.watch.notRunning(w.id)).toEqual({ why: "cannot", threads: 1, reminders: 0, cause: "T3 Code never connected.", agent: "codex" });
   });
 
-  test("a failed turn with nothing to send again (no_retry) is woken; when the note cannot be written it is `cannot`, never a Try again its run line lacks", () => {
+  test("a failed turn with nothing to send again (no_retry) is woken; when the note cannot be written it is `not_woken` with Restart, never a Try again its run line lacks", () => {
     const w = setup();
     ended(w, { state: "failed", turnError: true, noRetry: true, since: T0 });
     asks(w);
     later(w, 2 * COORDINATOR_WATCH_GAP_MS);
     w.state.noteFails = true;
     expect(w.watch.check()).toBe(0);
-    expect(w.watch.notRunning(w.id)?.why).toBe("cannot");
+    expect(w.watch.notRunning(w.id)?.why).toBe("not_woken");
     // The same line with Try again: `failed`, the run line's.
     const v = setup();
     ended(v, { state: "failed", turnError: true, since: T0 });
@@ -1011,6 +1011,25 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.watch.notRunning(w.id)).toBeNull();
     expect(w.coordinators.get(w.id)!.watched?.streak).toBeUndefined();
     expect(wakeOnce()).toBe(1);
+  });
+
+  test("its own turns keep failing on the watch's notes (no_retry): after 6 wakes it is `keeps_ending` with Restart, never stranded as `cannot`", () => {
+    const w = setup();
+    ended(w, { state: "failed", turnError: true, noRetry: true, since: T0 });
+    let n = 0;
+    const wakeOnce = () => {
+      asks(w, `msg_q${++n}`, w.state.now + MIN);
+      later(w, COORDINATOR_WATCH_GAP_MS + 2 * MIN);
+      return w.watch.check();
+    };
+    for (let i = 0; i < COORDINATOR_WAKE_CAP; i++) expect(wakeOnce()).toBe(1);
+    expect(wakeOnce()).toBe(0);
+    expect(w.watch.notRunning(w.id)).toMatchObject({ why: "keeps_ending", threads: 1, cause: null });
+    // Restart writes to its session.
+    const notes = w.notes.length;
+    expect(w.watch.restart(w.id)).toBe(true);
+    expect(w.notes.length).toBeGreaterThan(notes);
+    expect(w.watch.notRunning(w.id)).toBeNull();
   });
 
   test("the switch off: nothing wakes, nothing is said, Restart does nothing", () => {

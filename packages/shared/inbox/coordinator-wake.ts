@@ -23,10 +23,7 @@ export type CoordinatorNotRunningWhy =
   | "stopped_by_you"
   /** Its start or last turn failed and can be tried again: the run line under its chat offers Try again. */
   | "failed"
-  /**
-   * Its start failed and cannot be tried again, or its last turn failed with nothing to send again (`no_retry`): the
-   * run line offers no Try again, and nothing here to press.
-   */
+  /** Its start failed and cannot be tried again (`no_retry`): nothing to press. */
   | "cannot"
   /** Its agent's CLI is gone: the run line says so; nothing to press. */
   | "missing"
@@ -39,11 +36,12 @@ export type CoordinatorNotRunningWhy =
 export const COORDINATOR_WAKE_CAP = 6;
 
 /**
- * The why for a wake that did not start it: a failure the run line can try again, a failed line with no Try again
- * (`no_retry`: a failed turn with nothing to send again), else a note not written or not taken.
+ * The why for a wake that did not start it: a failure the run line can try again, a failed start with no Try again
+ * (`no_retry`), else a note not written or not taken. A failed turn with nothing to send again (`turn_error` with
+ * `no_retry`, mostly a turn on the watch's own notes) is the last: its session is live, and Restart writes to it.
  */
-export const coordinatorNotWokenWhy = (run: Pick<InboxRun, "state" | "no_retry"> | null): CoordinatorNotRunningWhy =>
-  run?.state === "failed" && run.no_retry ? "cannot" : run?.state === "failed" || run?.state === "clone_failed" ? "failed" : "not_woken";
+export const coordinatorNotWokenWhy = (run: Pick<InboxRun, "state" | "no_retry" | "turn_error"> | null): CoordinatorNotRunningWhy =>
+  run?.state === "failed" && run.no_retry ? (run.turn_error ? "not_woken" : "cannot") : run?.state === "failed" || run?.state === "clone_failed" ? "failed" : "not_woken";
 
 /** On `GET /api/inbox/coordinators` only (never stored): the coordinator's session is not running and something needs it. */
 export interface CoordinatorNotRunning {
@@ -80,7 +78,7 @@ export type CoordinatorWakeStep =
  */
 export function coordinatorWakeStep(input: {
   chat: ReturnType<typeof coordinatorChatWake>;
-  run: Pick<InboxRun, "cause" | "agent" | "state" | "no_retry"> | null;
+  run: Pick<InboxRun, "cause" | "agent" | "state" | "no_retry" | "turn_error"> | null;
   urgent: readonly string[];
   due: number;
   woke: { threads: readonly string[]; reminders: number } | null;

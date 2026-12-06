@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
+import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
@@ -220,6 +221,9 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     await until("the start failed", () => t.store.message(root.id)!.launch!.error);
     expect(t.store.message(root.id)!.launch!.error).toMatchObject({ code: "failed", text: VIBE_SIGNED_OUT });
     expect(await t.launch.runOf(root.id)).toMatchObject({ state: "failed", cause: VIBE_SIGNED_OUT });
+    // A failed start: its agent reads ended (no Stop), and the thread's launch did not start.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "ended", live: false, stops: false });
+    expect(t.launch.didNotStart(root.id)).toBe(true);
     await until("its process ended", () => t.starts().every((start) => !t.fake.alive(start.pid)));
   });
 
@@ -259,6 +263,11 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     expect(failed.run!.no_retry).toBeUndefined();
     expect(failed.notes).toEqual(["Vibe's turn ended with an error: Rate limit exceeded for mistral-medium-latest."]);
     expect(failed.watch).toBe("failed");
+    // Its vibe-acp runs on, and Vibe never calls an Inbox MCP tool (no live session names it): listed live and idle
+    // with Stop, a reply goes to it, and no Ship or Reviews reader takes it for a start that failed.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "idle", live: true, stops: true, launch: { run: "failed", turn_error: true } });
+    expect(t.launch.resumes(root.id, t.store.message(root.id)!.to!.session)).toBe(true);
+    expect(t.launch.didNotStart(root.id)).toBe(false);
 
     t.fake.set({});
     const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;

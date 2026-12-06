@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
+import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
@@ -281,6 +282,9 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("the start failed", () => t.store.message(root.id)!.launch!.error);
     expect(t.store.message(root.id)!.launch!.error).toMatchObject({ code: "failed", text: CODEX_SIGNED_OUT });
     expect(await t.launch.runOf(root.id)).toMatchObject({ state: "failed", cause: CODEX_SIGNED_OUT });
+    // A failed start: its agent reads ended (no Stop), and the thread's launch did not start.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "ended", live: false, stops: false });
+    expect(t.launch.didNotStart(root.id)).toBe(true);
     expect(t.fake.rpc("thread/start")).toHaveLength(0);
     await until("its app-server ended", () => t.fake.starts().every((start) => !t.fake.alive(start.pid)));
   });
@@ -315,6 +319,32 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.logs.some((line) => line.includes("a Codex turn ended with an error (codex 0.165.3 at ") && line.includes(binary))).toBe(true);
   });
 
+  test("Codex upgraded in place while its app-server runs: that process's note names the version it was started from, a new process's the new one", async () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    const t = setup({ state: { version: "codex-cli 0.165.3" } });
+    const root = await t.send("Plan the move.");
+    await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    const noteIn = (threadId: string) => () =>
+      t.store
+        .threadMessageIds(threadId)
+        .map((id) => t.store.message(id)!)
+        .find((m) => m.author.kind === "agent" && m.body.startsWith("Codex's turn ended with an error:"));
+    // The same `codex` path is replaced by a newer version; a later check reads it (a new thread's start).
+    t.fake.set({ version: "codex-cli 0.170.0", failTurn: refusal });
+    const wrapper = join(t.fake.bin, "codex");
+    writeFileSync(wrapper, `${readFileSync(wrapper, "utf8")}# 0.170.0\n`);
+    t.clock.ahead += 60_000;
+    const target = t.launch.target({ launch: { agent: "codex", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Branch", body: "Look at the other branch.", resolveProject: async () => t.project });
+    const other = t.store.startPersonThread({ project_id: t.project.id, body: "Look at the other branch.", to: prepared.to, idempotency_key: "send-branch", thread_name: "Branch", launch: prepared.launch }).message;
+    t.launch.begin(other);
+    const binary = launchNoteText(join(t.fake.bin, "codex"), 300);
+    expect((await until("the new process's note", noteIn(other.id))).body).toContain(`The Inbox ran Codex 0.170.0 from ${binary};`);
+    // The first thread's app-server is the one started before the upgrade.
+    t.store.sendReply(root.id, { words: "Now the ledger.", idempotency_key: "reply-ledger" });
+    expect((await until("the old process's note", noteIn(root.id))).body).toContain(`The Inbox ran Codex 0.165.3 from ${binary};`);
+  });
+
   test("another failed turn's note says nothing of which Codex ran; the Inbox log still names it", async () => {
     const t = setup({ state: { failTurn: "You've hit your usage limit.", version: "codex-cli 0.165.3" } });
     const root = await t.send("Do it.");
@@ -342,6 +372,11 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(run).toMatchObject({ state: "failed", turn_error: true });
     expect(notes().map((m) => m.body)).toEqual(["Codex's turn ended with an error: You've hit your usage limit."]);
     expect(coordinatorWatchStateOf(root.thread_id, run)).toBe("failed");
+    // Its app-server runs on, though it never called an Inbox MCP tool (no live session names it): listed live and
+    // idle with Stop, a reply goes to it, and no Ship or Reviews reader takes it for a start that failed.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "idle", live: true, stops: true, launch: { run: "failed", turn_error: true } });
+    expect(t.launch.resumes(root.id, t.store.message(root.id)!.to!.session)).toBe(true);
+    expect(t.launch.didNotStart(root.id)).toBe(false);
 
     // The next turn ends well: the line goes, the note stays.
     t.fake.set({});

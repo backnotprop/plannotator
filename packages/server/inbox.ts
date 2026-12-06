@@ -6435,8 +6435,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     chatLive: coordinatorChatLive,
     // Its start failed, went missing or was stopped: not live, read without building the list (Try again starts it again).
     startEnded: (id) => {
-      const run = launch.threadRun(id)?.run?.state;
-      return run === "stopped" || run === "missing" || run === "failed";
+      const run = launch.threadRun(id)?.run;
+      // A failed turn is no failed start: its session runs on.
+      return run?.state === "stopped" || run?.state === "missing" || (run?.state === "failed" && !run.turn_error);
     },
     personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && m.author.kind === "person" && !m.coordinator_note),
     log: (line) => process.stderr.write(`${line}\n`),

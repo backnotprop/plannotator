@@ -1983,7 +1983,7 @@ ${result.text}`);
       ? row.delivery
       : word
         ? null
-        : runLine?.state === "failed" || runLine?.state === "missing"
+        : (runLine?.state === "failed" && !runLine.turn_error) || runLine?.state === "missing"
           ? { ...pending, state: "undelivered" as const, reason: "undelivered" as const, send_now: false }
           : row.delivery;
     // A routine's run going (its newest divider's own launch): New at least until it ends (list.ts), and the window
@@ -3248,8 +3248,9 @@ ${result.text}`);
     didNotStart(threadId: string): boolean {
       const root = store.message(threadId)?.thread_id === threadId ? threadLaunch(threadId) : undefined;
       if (!root?.launch) return false;
-      const state = runOfRoot(root)?.state;
-      return state === "failed" || state === "missing" || state === "stopped";
+      const run = runOfRoot(root);
+      // A failed turn is no failed start: its session runs on.
+      return (run?.state === "failed" && !run.turn_error) || run?.state === "missing" || run?.state === "stopped";
     },
 
     /** A launched thread's attach command (the ⋯ menu's Copy, also while the agent rests and has no line), or null. */
@@ -3299,8 +3300,9 @@ ${result.text}`);
     resumes(threadId: string, session: string | null | undefined): boolean {
       const root = launchedRootOf(threadId, session);
       if (!root || !hostOf(root.launch!)) return false;
-      const state = runOfRoot(root)?.state;
-      return state !== "missing" && state !== "failed";
+      const run = runOfRoot(root);
+      // A failed turn is no failed start: its session runs on and takes the reply.
+      return run?.state !== "missing" && (run?.state !== "failed" || run.turn_error === true);
     },
 
     /** Whether the session this thread's launch started is gone (the line's "missing"), however recently it was heard from. */
@@ -3320,15 +3322,17 @@ ${result.text}`);
      * Every launched session not deleted, as the Agents section reads it (packages/server/inbox-agents-list.ts): its
      * run line's state (null: no line, which is live and idle, or resting with nothing waiting on it). An agent with
      * no host here (a downgrade) is left out, as it has no line. `adopted`: a session the Inbox only resumed (the saved
-     * line's Resume), which it did not start.
+     * line's Resume), which it did not start. `turn_error`: its `failed` line is a turn that ended in an error, not a
+     * failed start (its session runs on).
      */
-    agents(): { launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
+    agents(): { launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
       return inOnePass(() =>
         roots().flatMap((root) => {
           const launch = root.launch!;
           const session = inboxLaunchedSession(root);
           if (launch.deleted_at || !session || !hostOf(launch)) return [];
-          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: runOfRoot(root)?.state ?? null, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
+          const run = runOfRoot(root);
+          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
     },

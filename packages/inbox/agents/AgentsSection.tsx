@@ -190,7 +190,7 @@ const AgentRow = memo(
     const named = agentIsNamed(entry.agent);
     // Stop and Delete as the launch's thread offers them (Thread.tsx `launchMenu`), for an agent the Inbox launched.
     const launch = entry.agent.launch;
-    const onStop = launch && props.onStop && inboxLaunchStops(launch.started === true, launch.run ?? null, launch.rex === true, launch.t3 === true || launch.orca === true) ? props.onStop : undefined;
+    const onStop = launch && props.onStop && inboxLaunchStops(launch.started === true, launch.run ?? null, launch.rex === true, launch.t3 === true || launch.orca === true, launch.turn_error === true) ? props.onStop : undefined;
     // A session the Inbox only resumed (`adopted`) is not one it started: no Delete, as for an agent it did not launch.
     const onDelete = launch && !launch.adopted ? props.onDelete : undefined;
     // Show in Rex only where it works now (the list said so for this window): never a dead item.
