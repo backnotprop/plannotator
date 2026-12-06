@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { InboxAgentId, InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { CLAUDE_CODE_MOD_MIN_VERSION, type InboxAgentId, type InboxAgentsModel } from '@plannotator/core/inbox-types';
 import { inboxApi, type ComposeSessionsModel } from '../api';
 import { HERMES_APPLIES } from '@plannotator/core/inbox-hermes';
 import { CLINE_APPLIES, DSH_APPLIES, OPENCLAW_APPLIES, OTHER_HARNESSES, harnessPanel, hostMcpSnippet, type ConnectContext } from '../harnesses';
@@ -96,7 +96,7 @@ function InstallBlock({ host, generation }: { host: PluginHost; generation?: '1'
     return (
       <div className="ib-cn-blk" data-install="claude-code">
         <CodeBox text={CLAUDE_PLUGIN_INSTALL} />
-        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code 2.1.287 or newer.</p>
+        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code {CLAUDE_CODE_MOD_MIN_VERSION} or newer.</p>
       </div>
     );
   }

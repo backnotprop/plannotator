@@ -23,6 +23,7 @@ import { EditorFoot, routineOn } from './EditorFoot';
 import { SaveStatus } from './SaveStatus';
 import { localZone, ScheduleRow } from './ScheduleRow';
 import { useAutosave } from './useAutosave';
+import { ChangedView } from './ChangedView';
 import { panelIdOf, RoutineTabs, RunsPanel, tabIdOf, type RoutineTab } from './RoutineTabs';
 
 export interface EditorProps {
@@ -89,8 +90,9 @@ export function ScheduledEditor(props: EditorProps) {
   const { id, row, version } = props;
   const isNew = id === 'new';
   // Its computer: a new one's pick (kept with its draft), else the one it lives on. Its agents and folders are that computer's.
+  const [keptAtOpen] = useState(() => (isNew ? readKeptRoutine() : null));
   const [picked, setPicked] = useState<RoutineHome | null>(() => {
-    const kept = isNew ? readKeptRoutine()?.machine : undefined;
+    const kept = keptAtOpen?.machine;
     return (kept && props.homes.find((h) => h.id === kept)) || null;
   });
   const home = (isNew ? picked : null) ?? props.home;
@@ -135,12 +137,21 @@ export function ScheduledEditor(props: EditorProps) {
   // Another computer picked for a new one: a folder is a computer's own, so it starts at that computer's last one (or a
   // new scratch folder), with the agent last started there. After the render, so its create goes to that computer.
   const movedHome = useRef(false);
+  const agentChosen = useRef(keptAtOpen !== null);
   useEffect(() => {
     if (!movedHome.current) return;
     movedHome.current = false;
+    agentChosen.current = false;
     const there = props.defaultsFor(home.id);
     autosave.pick({ folder: there.projectId ? { project_id: there.projectId } : { scratch: true }, ...(there.agent ? { agent: there.agent } : {}) });
   }, [home.id]);
+  // A new routine defaults to an agent that computer can actually start once its live launch block arrives (e.g. a Vibe-only computer).
+  useEffect(() => {
+    if (!isNew || record || agentChosen.current || block?.stale) return;
+    const agents = block?.launch?.agents;
+    if (!agents || agents.length === 0 || agents.some((a) => a.agent === draft.agent)) return;
+    autosave.pick({ agent: agents[0]!.agent, model: undefined, effort: undefined });
+  }, [isNew, record, block, draft.agent]);
 
   const [preview, setPreview] = useState<InboxScheduledPreview | null>(null);
   const asked = useRef(0);
@@ -165,7 +176,11 @@ export function ScheduledEditor(props: EditorProps) {
     setError(null);
     return run().then(
       (answer) => putScheduled(answer.scheduled),
-      (cause: Error) => (cause instanceof InboxApiError && cause.code === 'routine_running' ? void readScheduled() : setError(cause.message)),
+      (cause: Error) => {
+        if (!(cause instanceof InboxApiError && cause.code === 'routine_running')) setError(cause.message);
+        // Changed again by a cloud agent: read in, so what changed shows the newest before it is turned on.
+        if (cause instanceof InboxApiError && (cause.code === 'routine_running' || cause.code === 'routine_changed')) void readScheduled();
+      },
     );
   };
 
@@ -181,7 +196,8 @@ export function ScheduledEditor(props: EditorProps) {
       return act(() => scheduledApi.turn(record.id, false));
     }
     if (!(await autosave.settle())) return setError("Not turned on: your last change isn't saved yet.");
-    return act(() => scheduledApi.turn(record.id, true));
+    // A cloud agent's change shown above: what is turned on is that one, never a newer one not seen.
+    return act(() => scheduledApi.turn(record.id, true, record.cloud_change?.at));
   };
   const runOnce = async () => {
     if (!record) return;
@@ -287,6 +303,7 @@ export function ScheduledEditor(props: EditorProps) {
         )}
         <RoutineTabs uid={uid} tab={tab} onTab={pickTab} record={record} />
         <div role="tabpanel" id={panelIdOf(uid, 'edit')} aria-labelledby={tabIdOf(uid, 'edit')} hidden={tab !== 'edit'} data-scheduled-panel="edit">
+          <ChangedView record={record} shown={tab === 'edit'} />
           <section className="ib-sgroup st-group">
             <h2>Schedule</h2>
             <ScheduleRow
@@ -327,7 +344,17 @@ export function ScheduledEditor(props: EditorProps) {
                 onChange={(event) => autosave.type({ prompt: event.target.value })}
                 onBlur={autosave.flush}
               />
-              <RunsAs block={block} agent={draft.agent} model={draft.model} effort={draft.effort} phone={props.phone} onChange={(next) => autosave.pick({ agent: next.agent, model: next.model, effort: next.effort })} />
+              <RunsAs
+                block={block}
+                agent={draft.agent}
+                model={draft.model}
+                effort={draft.effort}
+                phone={props.phone}
+                onChange={(next) => {
+                  agentChosen.current = true;
+                  autosave.pick({ agent: next.agent, model: next.model, effort: next.effort });
+                }}
+              />
             </div>
           </section>
         </div>

@@ -23,6 +23,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -274,7 +275,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     await act(async () => void (await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))));
     expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web', 'n-docs-old']);
     expect(badge()).toBeNull();
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test('a project\'s page: no Project group, its Project picks neither filter nor count; Clear filters keeps them for Inbox', async () => {
@@ -285,7 +286,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     await press(funnel());
     expect($('[data-list-filter-project]')).toBeNull();
     await click($('[data-list-filter-clear]')!);
-    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ projects: ['prj_billing'], updated: null, agents: [], pulls: [], notSeen: false, recent: false, tags: [], routines: [] });
+    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ projects: ['prj_billing'], updated: null, agents: [], pulls: [], notSeen: false, tags: [], routines: [] });
   });
 
   test('the menu: Not seen, Updated, Agent, Pull request, then Project last; a Pull request pick narrows by the row\'s PR', async () => {
@@ -304,7 +305,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(badge()).toBe('2');
   });
 
-  test('Not seen: one row with its count; on, only the bold rows and one in the badge; off, every row again', async () => {
+  test('Not seen: one row with its count; a view: on, only the bold rows, the menu closed, the funnel accent with no count (the bar shows it); picked again, every row', async () => {
     list = sections({
       waiting: [row('w-billing', 'billing', 1, 'claude-code', 'waiting'), { ...row('w-web', 'web', 2, 'codex', 'waiting'), unread: false }],
       new: [row('n-web', 'web', 3, 'codex', 'new')],
@@ -315,11 +316,22 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect([...document.querySelectorAll('[data-list-filter-not-seen]')].map((n) => n.textContent)).toEqual(['Not seen2']);
     await click($('[data-list-filter-not-seen]')!);
     expect(rowIds(el)).toEqual(['w-billing', 'n-web']);
-    expect(badge()).toBe('1');
+    expect($('[data-list-filter-menu]')).toBeNull();
+    expect(badge()).toBeNull();
+    expect(funnel().hasAttribute('data-set')).toBe(true);
+    expect($('[data-view-switch-to="notSeen"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!).notSeen).toBe(true);
+    // With a real pick beside it, the badge counts that pick alone.
+    await press(funnel());
+    await click($('[data-list-filter-agent="Codex"]')!);
+    expect(badge()).toBe('1');
+    await click($('[data-list-filter-agent="Codex"]')!);
+    expect($('[data-list-filter-not-seen]')?.getAttribute('aria-checked')).toBe('true');
     await click($('[data-list-filter-not-seen]')!);
     expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web', 's-docs']);
     expect(badge()).toBeNull();
+    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect($('[data-view-switch]')).toBeNull();
   });
 
   test('no thread in the list has a PR: no Pull request group, until a remembered pick of it needs unticking', async () => {

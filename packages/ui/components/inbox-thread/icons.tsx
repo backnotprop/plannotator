@@ -5,8 +5,12 @@
  */
 
 import type React from 'react';
-import { ClaudeIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon } from '../icons/AgentIcons';
+import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
+import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
+import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
 import type { InboxAuthor } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 
 const PATHS = {
   inbox:
@@ -289,8 +293,6 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
     case 'zed':
     case 'vscode':
     case 'dsh':
-    case 'cline':
-    case 'openclaw':
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d={TAB_GLYPHS[host]} />
@@ -298,6 +300,9 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       );
     case 'pi':
       return <PiIcon />;
+    case 'oh-my-pi':
+      // Oh My Pi's own π, in its own colours in every theme, an image like Antigravity's (its gradient keeps its id to itself).
+      return <img src={OH_MY_PI_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="oh-my-pi" />;
     case 'hermes':
       return <HermesAgentIcon />;
     case 'opencode':
@@ -308,6 +313,9 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return <CursorIcon />;
     case 't3':
       return <T3Icon />;
+    case 'antigravity':
+      // Its own colours in every theme, an image like Codex's (the artwork's mask and filters keep their ids to itself).
+      return <img src={ANTIGRAVITY_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} />;
     case 'cloud':
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -316,15 +324,17 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       );
     case 'cloud-hermes':
       return <HermesAgentIcon />;
+    case 'cline':
+      return <ClineIcon />;
+    case 'openclaw':
     case 'cloud-openclaw':
-      return (
-        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d={TAB_GLYPHS[host.slice('cloud-'.length)]} />
-        </svg>
-      );
+      // OpenClaw's mascot, in its own colours in every theme, an image like Antigravity's.
+      return <img src={OPENCLAW_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} />;
     case 'muse':
     case 'cloud-muse':
       return <MuseIcon />;
+    case 'mistral-vibe':
+      return <VibeIcon />;
     case 'grok':
       // Grok Build: a plain letter G, drawn here (no brand asset in the repo).
       return (
@@ -354,5 +364,6 @@ export function HostMark({ host, big, children }: { host: string | null | undefi
 }
 
 export function AuthorMark({ author, big }: { author: InboxAuthor | null | undefined; big?: boolean }) {
-  return <HostMark host={author?.kind === 'agent' ? author.host : null} big={big} />;
+  // An Oh My Pi session's messages are a `pi` author named "Oh My Pi": its own mark.
+  return <HostMark host={author?.kind === 'agent' ? inboxMarkHost(author.host, undefined, author.name) : null} big={big} />;
 }

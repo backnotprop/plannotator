@@ -18,14 +18,18 @@ export interface DecideTuckDeps {
   searchLanding: { current: unknown };
 }
 
-/** The dialog tucks into its pill and the thread opens behind it: on a question, an attached file, or a named file. */
-export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: string | (FileRef & { messageId: string }), question?: { messageId: string; key: string }): void {
+/**
+ * The dialog tucks into its pill and the thread opens behind it: on a question, on a message (no `key`: a card's
+ * "N files in this message"), on an attached file, or on a named file.
+ */
+export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }): void {
   deps.setDecide((current) => (current ? { ...current, tucked: true, file: fileId !== undefined } : current));
   if (question && !fileId) {
     // A card's "Open the thread": the dialog closes into its pill and the thread (already behind it) lands on that
-    // question, its prompt focused. The same thread replaces the entry, as a search result's landing does, so Back
-    // never stops on the same thread twice.
-    deps.decideLanding.current = { messageId: question.messageId, questionKey: question.key };
+    // question, its prompt focused. With no question key it lands on the message, as a link to it (`&msg=`) does:
+    // unfolded, centred (a tall one at its top), focused and ringed. The same thread replaces the entry, as a search result's landing does,
+    // so Back never stops on the same thread twice.
+    deps.decideLanding.current = question.key !== undefined ? { messageId: question.messageId, questionKey: question.key } : null;
     deps.searchLanding.current = null;
     const now = deps.routeRef.current;
     const same = now.page === 'inbox' && now.thread === threadId && !now.file && !now.guide;
@@ -49,3 +53,6 @@ export function decideAwayToast(notice: DecisionAwayNotice): Omit<InboxToastMode
         : `Pick not saved. Your answer in "${subject}" did not reach the Inbox.`;
   return { icon: 'warn', lead, wrap: true, action: { label: 'Open the thread', onPress: () => writeRoute({ page: 'inbox', project: null, thread: notice.threadId }) } };
 }
+
+/** The dialog's `onAway`: a Send or a save that fails once the dialog is closed or tucked away, told by the window's toast. */
+export const decideAway = (showToast: (toast: Omit<InboxToastModel, 'id'>) => void) => (notice: DecisionAwayNotice) => showToast(decideAwayToast(notice));

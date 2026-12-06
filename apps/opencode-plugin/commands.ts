@@ -296,6 +296,7 @@ export async function handleReviewCommand(
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -306,6 +307,10 @@ export async function handleReviewCommand(
     // Approve-time notes are delivered below only when there is a session to
     // prompt into — same per-session gating as the annotate command's advert.
     approvalNotesSupported: Boolean(sessionId),
+    // The decision is delivered below into the command's session, and this
+    // server runs inside OpenCode, so it never outlives it. With no session
+    // nothing could receive it: Send says so and keeps the draft.
+    agentPresence: sessionId ? undefined : () => "no-session" as const,
     htmlContent: reviewHtmlContent,
     diagramEngine: deps.reviewDiagramEngineDir ? diagramEngineSourcesFromDir(deps.reviewDiagramEngineDir) : undefined,
     opencodeClient: client,

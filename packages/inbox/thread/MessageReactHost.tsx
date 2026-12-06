@@ -24,6 +24,7 @@ import { questionWaits } from './footAck';
 import { followTextPresses } from './facePress';
 import { SkillPreviewCard } from './SkillPreviewCard';
 import { sendSkillReaction, type SkillReactionHost } from './skillReaction';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 type OnAck = (messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => void;
 
@@ -106,7 +107,9 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
   const find = (id: string | undefined) => (id ? (copy.current.thread.messages.find((m) => m.id === id) ?? null) : null);
   api.trayAsk.current = (message) => {
     faceHover.close();
-    trayAnchor.current = body.current?.querySelector<HTMLElement>(`[data-react-face-slot="${CSS.escape(message.id)}"]`) ?? null;
+    // A phone draws no face: the tray opens at the message's ⋯ (its sheet's "All reactions"), over its head line.
+    const id = CSS.escape(message.id);
+    trayAnchor.current = body.current?.querySelector<HTMLElement>(`[data-react-face-slot="${id}"]`) ?? (phone ? body.current?.querySelector<HTMLElement>(`[data-message-more="${id}"]`) : null) ?? null;
     if (trayAnchor.current) setTray((t) => ({ id: message.id, n: (t?.n ?? 0) + 1 }));
   };
 
@@ -200,7 +203,7 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
       if (!slot || !(e.target instanceof Node) || !slot.contains(e.target)) faceHover.close();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || isImeCompositionKey(e)) return;
       e.stopPropagation();
       faceHover.close();
     };

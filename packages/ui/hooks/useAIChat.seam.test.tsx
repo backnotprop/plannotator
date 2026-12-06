@@ -244,6 +244,66 @@ describe('AITransport seam', () => {
     }
   });
 
+  test.skipIf(!hasDom)('Stop keeps a question waiting for supersede unsent and retryable without skipping the next abort barrier', async () => {
+    const requests: string[] = [];
+    const abortReasons: Array<string | undefined> = [];
+    let acknowledgeSupersede = () => {};
+    let acknowledgeStop = () => {};
+    const supersedeAcknowledged = new Promise<void>(resolve => { acknowledgeSupersede = resolve; });
+    const stopAcknowledged = new Promise<void>(resolve => { acknowledgeStop = resolve; });
+    setAITransport({
+      session: async () => Response.json({ sessionId: 's1' }),
+      query: async (body, signal) => {
+        requests.push((body as { prompt: string }).prompt);
+        return requests.length === 1 ? makeAbortableSseResponse(signal) : makeSseResponse('answer');
+      },
+      abort: async ({ reason }) => {
+        abortReasons.push(reason);
+        await (reason === 'supersede' ? supersedeAcknowledged : stopAcknowledged);
+      },
+      permission: () => {},
+    });
+    const session = await mountHook(TEST_CONTEXT);
+    let first = Promise.resolve();
+    let queued = Promise.resolve();
+    let fresh = Promise.resolve();
+    let retried: Promise<void> | undefined;
+    try {
+      await act(async () => { first = session.result.current!.ask({ prompt: 'first' }); });
+      await act(async () => { queued = session.result.current!.ask({ prompt: 'queued' }); });
+      expect(abortReasons).toEqual(['supersede']);
+      await act(async () => { session.result.current!.abort(); });
+      expect(abortReasons).toEqual(['supersede', undefined]);
+
+      // The older acknowledgment must neither send the stopped question nor
+      // clear the newer Stop barrier a subsequent question should wait for.
+      // The stopped question stays in the thread (its asker already cleared
+      // the words), as a stopped answer.
+      await act(async () => { acknowledgeSupersede(); await queued; });
+      expect(requests).toHaveLength(1);
+      expect(session.result.current!.messages.map(m => m.question.prompt)).toEqual(['first', 'queued']);
+      expect(session.result.current!.messages[1].response).toMatchObject({ text: '', isStreaming: false });
+      await act(async () => { fresh = session.result.current!.ask({ prompt: 'fresh' }); });
+      expect(requests).toHaveLength(1);
+      await act(async () => { acknowledgeStop(); await Promise.all([first, fresh]); });
+      expect(requests).toEqual(['first', 'fresh']);
+      expect(session.result.current!.messages.map(m => m.question.prompt)).toEqual(['first', 'queued', 'fresh']);
+      expect(session.result.current!.messages[2].response.text).toBe('answer');
+
+      // Retry sends the stopped question, once.
+      const queuedId = session.result.current!.messages[1].question.id;
+      await act(async () => { retried = session.result.current!.retry(queuedId); await retried; });
+      expect(requests).toEqual(['first', 'fresh', 'queued']);
+      expect(session.result.current!.messages.map(m => m.question.prompt)).toEqual(['first', 'fresh', 'queued']);
+      expect(session.result.current!.messages[2].response.text).toBe('answer');
+    } finally {
+      acknowledgeSupersede();
+      acknowledgeStop();
+      await act(async () => { await Promise.all([first, queued, fresh, retried]); });
+      await session.unmount();
+    }
+  });
+
   test.skipIf(!hasDom)('resetSession aborts the active server turn', async () => {
     await expectResetAbortsActiveTurn('session');
   });

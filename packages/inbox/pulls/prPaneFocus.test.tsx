@@ -8,9 +8,10 @@
  * The harness draws what the Reviews page draws for it (the list's row; the pane's way back while covering, its Close
  * beside the list). DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { usePrPaneFocus } = (hasDom ? await import('./prPaneFocus') : {}) as typeof import('./prPaneFocus');
@@ -78,25 +79,26 @@ function draw(props: { pane: string | null; covering: boolean; phone?: boolean }
   act(() => root!.render(<Page {...props} />));
 }
 
-const focused = (selector: string) => document.activeElement === document.querySelector(selector);
+const back = () => document.querySelector('[data-stack-back]');
+const stackRow = () => document.querySelector('[data-pulls-row="stk_1"]');
 
 test.skipIf(!hasDom)('a PR opened over the list takes focus to ‹ Reviews; closed, focus goes back to its row', () => {
   draw({ pane: null, covering: true });
   (document.querySelector('[data-pulls-row]') as HTMLElement).focus();
   draw({ pane: 'stk_1', covering: true });
-  expect(focused('[data-stack-back]')).toBe(true);
+  expectFocusOn(back(), '‹ Reviews');
   draw({ pane: null, covering: true });
-  expect(focused('[data-pulls-row="stk_1"]')).toBe(true);
+  expectFocusOn(stackRow(), 'the PR\'s row');
 });
 
 test.skipIf(!hasDom)('shrinking into covering with focus on the list moves it to ‹ Reviews; growing out with it lost, to the row', () => {
   draw({ pane: 'stk_1', covering: false });
   (document.querySelector('[data-pulls-row]') as HTMLElement).focus();
   draw({ pane: 'stk_1', covering: true });
-  expect(focused('[data-stack-back]')).toBe(true);
+  expectFocusOn(back(), '‹ Reviews');
   // Growing out: `‹ Reviews` goes, focus with it.
   draw({ pane: 'stk_1', covering: false });
-  expect(focused('[data-pulls-row="stk_1"]')).toBe(true);
+  expectFocusOn(stackRow(), 'the PR\'s row');
 });
 
 test.skipIf(!hasDom)('beside the list, and on a phone, opening a PR leaves focus where it is', () => {
@@ -104,9 +106,9 @@ test.skipIf(!hasDom)('beside the list, and on a phone, opening a PR leaves focus
   const row = document.querySelector('[data-pulls-row]') as HTMLElement;
   row.focus();
   draw({ pane: 'stk_1', covering: false });
-  expect(document.activeElement).toBe(row);
+  expectFocusOn(row, 'the PR\'s row');
   draw({ pane: null, covering: false, phone: true });
   row.focus();
   draw({ pane: 'stk_1', covering: true, phone: true });
-  expect(document.activeElement).toBe(row);
+  expectFocusOn(row, 'the PR\'s row');
 });

@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/pi-extension",
-  "version": "0.29.4",
+  "version": "0.29.20",
   "type": "module",
   "description": "Plannotator Pi extension - interactive plan review with annotations, annotate agent messages, and review code/PRs",
   "author": "backnotprop",
@@ -21,10 +21,16 @@
     "ai-agent",
     "coding-agent"
   ],
-  "//pi": "skills/ is vendored by vendor.sh from apps/skills/core/plannotator and is gitignored. It is deliberately NOT listed under pi.skills: bundled-skill.ts offers it from resources_discover only when no other plannotator skill is loaded, so it cannot collide with the CLI installer's ~/.agents/skills copy (#1642).",
+  "//pi": "skills/ is vendored by vendor.sh from apps/skills/core and is gitignored. It is deliberately NOT listed under pi.skills: bundled-skill.ts offers each skill from resources_discover only when no other skill with that name is loaded, so it cannot collide with the CLI installer's ~/.agents/skills copy (#1642).",
   "pi": {
     "extensions": [
       "./"
+    ]
+  },
+  "//plannotator": "What this extension does that the Plannotator Inbox reads from the installed package (packages/server/inbox-agents.ts ompExtension): omp-inbox-tool-default, its plannotator_inbox tool is on in Oh My Pi with nothing configured.",
+  "plannotator": {
+    "features": [
+      "omp-inbox-tool-default"
     ]
   },
   "files": [
@@ -69,7 +75,7 @@
   },
   "dependencies": {
     "@joplin/turndown-plugin-gfm": "^1.0.68",
-    "@pierre/diffs": "1.7.0-beta.3",
+    "@pierre/diffs": "1.7.2",
     "@plannotator/webtui": "0.1.0",
     "chokidar": "^5.0.0",
     "diff": "^8.0.4",
@@ -82,7 +88,7 @@
   },
   "//engines": "No engines field on purpose (#902): for a bare or range install npm passes over a release whose engines the running Node misses, so Pi on an older Node silently stayed on an old Plannotator. runtime-tls.ts warns once per start instead. package-engines.test.ts fails if a node engines field comes back.",
   "devDependencies": {
-    "@plannotator/sem-jiff": "0.2.0",
+    "@plannotator/sem-jiff": "0.2.3",
     "glimpseui": "^0.8.0",
     "@earendil-works/pi-coding-agent": ">=0.79.1",
     "@earendil-works/pi-agent-core": ">=0.79.1",

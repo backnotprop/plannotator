@@ -1,0 +1,259 @@
+/**
+ * The coordinator screen's pieces (packages/inbox/coordinator/), rendered on their own, no server: the record is set as
+ * a read would leave it and the window's writes answered by a stand-in fetch. What this catches: the list's groups out
+ * of order or miscounted, a quiet second line on a thread that neither needs the person nor is stuck, the hover link
+ * not stepping both sides, a flag's answer not sent or not shown, the page's instructions not editable in place (or
+ * focus lost on the way), and the coordinator's point not scrolling and filling a fresh row (or moving a stale one).
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ */
+import { afterEach, expect, test } from 'bun:test';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbox/coordinator-types';
+import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
+import type { GridThreadIn } from '../../shared/inbox/grid';
+import { expectFocusOn } from '../../../tests/helpers/focus';
+import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
+
+const hasDom = typeof document !== 'undefined';
+const NOW = Date.now();
+const iso = (ago: number) => new Date(NOW - ago).toISOString();
+const MIN = 60_000;
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  host?.remove();
+  document.body.innerHTML = '';
+  root = null;
+  host = null;
+  globalThis.fetch = realFetch;
+});
+
+let provide: (node: ReactNode) => ReactNode = (node) => node;
+async function render(node: ReactNode) {
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const client = new QueryClient();
+  provide = (inner) => <QueryClientProvider client={client}>{inner}</QueryClientProvider>;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(provide(node)));
+}
+const rerender = (node: ReactNode) => act(async () => root!.render(provide(node)));
+
+function line(id: string, name: string, over: Partial<GridThreadIn>, entry: Partial<InboxCoordinatorThread> = {}): CoordinatorLine {
+  const thread: GridThreadIn = {
+    id, name, machine: null, agent: { key: `a_${id}`, name: 'Claude Code', host: 'claude-code' }, agentState: 'working', agentHere: true, agentEndedAt: null,
+    terminal: null, running: false, created_at: iso(60 * MIN), last_agent_at: iso(2 * MIN), section: 'quiet', waiting_since: null, prompt: null,
+    open: 0, actions: 0, sent: null, session_ended: false, pulls: [], rowPull: null, steps: null, seen: null, nudge: null, hidden: false, ...over,
+  };
+  const row = { thread_id: id, thread_name: name, subject: name, last_at: iso(MIN), project: { id: 'prj_fern', name: 'fern-api' }, project_id: 'prj_fern', questions: { open: 0 } } as unknown as InboxListRow;
+  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW), entry: { thread_id: id, how: 'started', from_message_id: 'msg_say', added_at: iso(60 * MIN), ...entry } };
+}
+
+const LINES = [
+  line('msg_retry', 'Retry policy for the API client', { open: 1, prompt: 'Retry on 429, or return the error?' }, { status_line: { text: 'waiting on you 2 h', at: iso(MIN) } }),
+  line('msg_ledger', 'Ledger rounding bug', { pulls: [{ key: 'gh:o/r#9', label: '#9', state: 'open', added_at: iso(30 * MIN), read_at: null, checks: 'failing', review: null }] }, { status_line: { text: 'tests red since 08:50', at: iso(MIN) } }),
+  line('msg_export', 'Export times out', { running: true, steps: { done: 2, total: 6, doing: null, at: iso(MIN) } }),
+  line('msg_flaky', 'Flaky checkout test', { agentState: 'ended', pulls: [{ key: 'gh:o/r#3', label: '#3', state: 'merged', added_at: iso(50 * MIN), read_at: iso(10 * MIN), checks: 'passing', review: null }] }),
+  line('msg_page', 'Pagination', { agentState: 'idle', last_agent_at: iso(30 * MIN) }),
+];
+const linesOf = (lines: CoordinatorLine[]): CoordinatorLines => {
+  const order = ['needs_you', 'stuck', 'working', 'in_review', 'merged'] as const;
+  return { lines, byId: new Map(lines.map((l) => [l.id, l])), groups: order.map((group) => ({ group, lines: lines.filter((l) => l.place.group === group) })).filter((g) => g.lines.length > 0) };
+};
+
+const coordinator = (over: Partial<InboxCoordinator> = {}): InboxCoordinator => ({
+  id: 'coo_01KBZ0000000000000000000AB', thread_id: 'msg_chat', name: 'Coordinator', created_at: iso(3 * 24 * 60 * MIN),
+  managed: LINES.map((l) => l.entry), ...over,
+});
+
+/** The window's writes, answered as the route answers: the coordinator after the change. */
+function answerWrites(after: (body: Record<string, unknown>, path: string) => InboxCoordinator) {
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    sent.push({ path, body });
+    return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
+  }) as typeof fetch;
+  return sent;
+}
+
+test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
+  const groups = [...document.querySelectorAll('[data-co-group-of]')].map((g) => [g.getAttribute('data-co-group-of'), g.querySelector('.ib-co-gh')!.textContent]);
+  expect(groups).toEqual([['needs_you', 'Needs you 1'], ['stuck', 'Stuck 1'], ['working', 'Working 2'], ['merged', 'Merged 1']]);
+  const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
+  expect(row('msg_retry').querySelector('.ib-co-l2')?.textContent).toBe('Retry on 429, or return the error?');
+  expect(row('msg_ledger').querySelector('.ib-co-l2')?.textContent).toBe('tests failing');
+  expect(row('msg_export').querySelector('.ib-co-l2')).toBeNull();
+  expect(row('msg_export').querySelector('.ib-co-steps')?.textContent).toBe('2/6');
+  expect(row('msg_retry').querySelector('.ib-co-status')?.textContent).toBe('waiting on you 2 h');
+  // Needs you wears the Inbox's animated question bubble; working its live ring.
+  expect(row('msg_retry').querySelector('[data-co-mark="question"] .ib-rxm')).not.toBeNull();
+  expect(row('msg_export').querySelector('[data-co-mark="working"] .ib-co-ring')).not.toBeNull();
+  expect(row('msg_retry').getAttribute('title')).toStartWith('fern-api · ');
+  expect(document.querySelector('[data-coordinator-list] h2')?.textContent).toBe('Threads');
+});
+
+test.skipIf(!hasDom)('the list holding no thread says what will show there; one thread held, and the line goes', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const empty = () => document.querySelector('[data-coordinator-list] [data-co-empty]');
+  await render(<CoordinatorList coordinator={coordinator({ managed: [] })} lines={linesOf([])} onOpen={() => {}} />);
+  expect(empty()?.textContent).toBe('Threads this coordinator starts or takes on show here.');
+  // A thread let go of is not held: the line stays.
+  const released = { ...LINES[0]!.entry, released_at: iso(MIN) };
+  await rerender(<CoordinatorList coordinator={coordinator({ managed: [released] })} lines={linesOf([])} onOpen={() => {}} />);
+  expect(empty()).not.toBeNull();
+  // Held, even while the list's read of it has not come (no line drawn yet): no empty words.
+  const adopted = line('msg_adopt', 'Docs build', {}, { how: 'adopted', from_message_id: null });
+  await rerender(<CoordinatorList coordinator={coordinator({ managed: [adopted.entry] })} lines={linesOf([])} onOpen={() => {}} />);
+  expect(empty()).toBeNull();
+  await rerender(<CoordinatorList coordinator={coordinator({ managed: [adopted.entry] })} lines={linesOf([adopted])} onOpen={() => {}} />);
+  expect(empty()).toBeNull();
+  expect(document.querySelector('[data-co-row="msg_adopt"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its row in the list, and the other way', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const { CoordinatorUnder } = await import('./CoordinatorChat');
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  pane.setAttribute('data-thread-id', 'msg_chat');
+  pane.innerHTML = '<article data-message-article="msg_say"></article>';
+  document.body.appendChild(pane);
+  const c = coordinator();
+  const lines = linesOf(LINES);
+  await render(
+    <>
+      <CoordinatorUnder coordinator={c} lines={lines} messageIds={new Set(['msg_say'])} onOpen={() => {}} />
+      <CoordinatorList coordinator={c} lines={lines} onOpen={() => {}} />
+    </>,
+  );
+  const listRowSteps = () => document.querySelector('[data-co-row="msg_export"] .ib-co-steps')?.textContent;
+  expect(listRowSteps()).toBe('2/6');
+  const chatLine = pane.querySelector<HTMLElement>('[data-co-line="msg_ledger"]')!;
+  const listRow = document.querySelector<HTMLElement>('[data-co-row="msg_ledger"]')!;
+  expect(chatLine).not.toBeNull();
+  // Steps read the same in the chat as in the list.
+  expect(pane.querySelector('[data-co-line="msg_export"] .ib-co-tsteps')?.textContent).toBe(listRowSteps());
+  await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  expect(listRow.hasAttribute('data-co-hover')).toBe(true);
+  expect(document.querySelector('[data-co-row="msg_retry"]')!.hasAttribute('data-co-hover')).toBe(false);
+  await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+  expect(listRow.hasAttribute('data-co-hover')).toBe(false);
+  await act(async () => listRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  expect(chatLine.hasAttribute('data-co-hover')).toBe(true);
+  // Keyboard focus links the same way.
+  await act(async () => listRow.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+  await act(async () => document.querySelector<HTMLElement>('[data-co-row="msg_export"]')!.focus());
+  expect(pane.querySelector('[data-co-line="msg_export"]')!.hasAttribute('data-co-hover')).toBe(true);
+});
+
+test.skipIf(!hasDom)('a flagged question: Dismiss and It still matters send the person\'s answer, and the answer shows', async () => {
+  const { CoordinatorUnder } = await import('./CoordinatorChat');
+  const { setCoordinatorsForTest, useCoordinators } = await import('./coordinatorStore');
+  const flagged = (decision: 'dismissed' | 'kept' | null) =>
+    coordinator({ managed: [{ ...LINES[4]!.entry, flagged: [{ question_id: 'msg_q1', why: 'The run moved to Studio.', question: 'Which Node version on Laptop?', at: iso(MIN), decision, decided_at: decision ? iso(0) : null }] }] });
+  setCoordinatorsForTest(true, [flagged(null)]);
+  const sent = answerWrites((body) => flagged(body.decision as 'dismissed' | 'kept'));
+  function Live() {
+    const live = useCoordinators().live[0];
+    return live ? <CoordinatorUnder coordinator={live} lines={linesOf(LINES)} messageIds={new Set()} onOpen={() => {}} /> : null;
+  }
+  await render(<Live />);
+  expect(document.querySelector('[data-co-flag="msg_q1"]')?.textContent).toContain('“Which Node version on Laptop?”');
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-dismiss]')!.click());
+  expect(sent).toEqual([{ path: '/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/flags', body: expect.objectContaining({ thread_id: 'msg_page', question_id: 'msg_q1', decision: 'dismissed' }) }]);
+  expect(document.querySelector('[data-co-flag="msg_q1"] .ib-co-flagdone')?.textContent).toBe('Dismissed');
+  expect(document.querySelector('[data-co-dismiss]')).toBeNull();
+
+  setCoordinatorsForTest(true, [flagged(null)]);
+  await act(async () => {});
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-keep]')!.click());
+  expect(sent[1]!.body.decision).toBe('kept');
+  expect(document.querySelector('[data-co-flag="msg_q1"] .ib-co-flagdone')?.textContent).toBe('Kept');
+});
+
+test.skipIf(!hasDom)('the page: Edit opens the instructions in place with focus there; Save sends them and focus comes back to Edit; Cancel keeps the old words', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  const { setCoordinatorsForTest, useCoordinators } = await import('./coordinatorStore');
+  const before = coordinator({ instructions: { text: 'Propose before you start anything in ledger.', at: iso(MIN) } });
+  setCoordinatorsForTest(true, [before]);
+  const sent = answerWrites((body) => ({ ...before, instructions: { text: String(body.instructions), at: iso(0) } }));
+  function Live() {
+    const live = useCoordinators().live[0];
+    return live ? <CoordinatorPage coordinator={live} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} /> : null;
+  }
+  await render(<Live />);
+  expect(document.querySelector('.ib-co-instr')?.textContent).toBe('Propose before you start anything in ledger.');
+  const edit = () => document.querySelector<HTMLButtonElement>('[data-co-edit]')!;
+  await act(async () => edit().click());
+  const area = document.querySelector<HTMLTextAreaElement>('textarea.ib-co-area')!;
+  expectFocusOn(area, 'the instructions being edited');
+  expect(area.value).toBe('Propose before you start anything in ledger.');
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-cancel]')!.click());
+  expect(document.querySelector('textarea')).toBeNull();
+  expect(sent).toEqual([]);
+  expectFocusOn(edit(), 'Edit, after Cancel');
+
+  await act(async () => edit().click());
+  const typed = document.querySelector<HTMLTextAreaElement>('textarea.ib-co-area')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    setter.call(typed, 'At most two threads at a time.');
+    typed.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-save]')!.click());
+  expect(sent).toEqual([{ path: '/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/instructions', body: expect.objectContaining({ instructions: 'At most two threads at a time.' }) }]);
+  expect(document.querySelector('.ib-co-instr')?.textContent).toBe('At most two threads at a time.');
+  expectFocusOn(edit(), 'Edit, after Save');
+});
+
+test.skipIf(!hasDom)('the coordinator points at a thread: a fresh point scrolls its row into view and fills it briefly; a stale one does nothing', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const scrolled: string[] = [];
+  const realScroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(this.getAttribute('data-co-row') ?? '?');
+  };
+  try {
+    const stale = coordinator({ pointed: { thread_id: 'msg_flaky', at: iso(60_000) } });
+    await render(<CoordinatorList coordinator={stale} lines={linesOf(LINES)} onOpen={() => {}} />);
+    expect(scrolled).toEqual([]);
+    expect(document.querySelector('[data-co-point]')).toBeNull();
+
+    const fresh = coordinator({ pointed: { thread_id: 'msg_flaky', at: new Date(Date.now() - 2_000).toISOString() } });
+    await rerender(<CoordinatorList coordinator={fresh} lines={linesOf(LINES)} onOpen={() => {}} />);
+    expect(scrolled).toEqual(['msg_flaky']);
+    expect(document.querySelector('[data-co-row="msg_flaky"]')?.getAttribute('data-co-point')).toMatch(/^[ab]$/);
+    expect(document.querySelectorAll('[data-co-point]').length).toBe(1);
+    // Then it returns to normal.
+    await act(async () => new Promise((done) => setTimeout(done, 1_700)));
+    expect(document.querySelector('[data-co-point]')).toBeNull();
+  } finally {
+    HTMLElement.prototype.scrollIntoView = realScroll;
+  }
+});
+
+test("the list's steps: while a coordinator screen shows, the list reads ask for Grid's fields (where steps come), and stop once no screen shows", async () => {
+  const { gridAskedByCoordinator } = await import('../grid/gridOn');
+  const { listGridAsked } = await import('../listRead');
+  expect(listGridAsked()).toBe(false);
+  gridAskedByCoordinator(true);
+  expect(listGridAsked()).toBe(true);
+  // A remount overlaps its unmount: the ask holds until the last screen goes.
+  gridAskedByCoordinator(true);
+  gridAskedByCoordinator(false);
+  expect(listGridAsked()).toBe(true);
+  gridAskedByCoordinator(false);
+  expect(listGridAsked()).toBe(false);
+});

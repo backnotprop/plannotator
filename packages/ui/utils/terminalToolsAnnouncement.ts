@@ -3,21 +3,21 @@
  * Herdr Annotate). Cookie-backed like the other announcement gates, so a
  * dismissal survives Plannotator's random localhost ports, and shared by the
  * plan editor, the annotate surfaces and the code review editor: dismissing it
- * anywhere retires it everywhere.
+ * anywhere retires it everywhere. The server keeps "seen" too (firstRunSeen.ts),
+ * so a browser without the cookie never shows it again.
  */
 
-import { storage } from './storage';
+import { firstRunGate } from './firstRunSeen';
 
-const STORAGE_KEY = 'plannotator-announce-tui-herdr-seen';
-// Bump to re-announce after a meaningful revision.
-const CURRENT_VERSION = '1';
+// Bump the version to re-announce after a meaningful revision.
+const gate = firstRunGate('plannotator-announce-tui-herdr-seen', '1');
 
 export function needsTerminalToolsAnnouncement(): boolean {
-  return storage.getItem(STORAGE_KEY) !== CURRENT_VERSION;
+  return !gate.seen();
 }
 
 export function markTerminalToolsAnnouncementSeen(): void {
-  storage.setItem(STORAGE_KEY, CURRENT_VERSION);
+  gate.mark();
 }
 
 export interface TerminalToolsAnnouncementGateState {

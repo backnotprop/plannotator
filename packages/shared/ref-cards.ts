@@ -37,9 +37,12 @@
  *   (least recently used dropped first), answers no longer worth serving are
  *   dropped, and at most `REF_MAX_WAITING` lookups wait for a CLI (one past
  *   that answers `unavailable` at once, without caching it).
- * - Avatars are fetched once from the forge's own avatar hosts and inlined as
+ * - Avatars are fetched once, only from the service the link names (GitHub's
+ *   avatar host, the GitLab host itself, Bitbucket's own avatar host; never a
+ *   third party such as Gravatar, and no redirect is followed), and inlined as
  *   data URIs (a window whose CSP takes no remote image can still draw them),
  *   at most `AVATAR_CACHE_MAX` of them and `AVATAR_CACHE_MAX_BYTES` in all.
+ *   Any other avatar is not fetched: the card draws the person's initial.
  */
 
 import {
@@ -57,9 +60,11 @@ import {
   type ForgeRefLinked,
   type ForgeRefPerson,
 } from "@plannotator/core/forge-ref-card";
+import { isProfileRef, parseForgeProfileUrl, profileAsCardData, profileAsForgeRef, type ForgeProfileRef } from "@plannotator/core/forge-profile-card";
 import type { ProblemDiag } from "@plannotator/core/problem";
 import { cardErrorOfToolState, toolProblem, type ToolState } from "@plannotator/core/problem-words";
 import { ghTokenEnvVar, parseGhAuthStatusJson, parseGhAuthStatusText } from "./pr-github-account";
+import { parseGithubProfileAnswer, parseGitlabProfileAnswer, profileQueryArgs } from "./profile-cards";
 import { isSameOriginOrNoOrigin } from "./request-origin";
 import { createToolStatus, tokenEnvFor, toolDiagOf, toolStateOfRun, type ToolStatus } from "./tool-state";
 
@@ -298,12 +303,19 @@ function personOf(v: unknown, login: "login" | "username", avatarOk: (url: strin
   return { login: name, avatarUrl: avatarOk(str(p.avatarUrl)) };
 }
 
+/*
+ * Avatars come only from the service the link names: GitHub's own avatar host for GitHub, the GitLab host itself for
+ * GitLab, Bitbucket's own (Atlassian's avatar host, or bitbucket.org) for Bitbucket. Never a third party such as
+ * Gravatar: fetching it when a person rests on a link would tell it whose card was read. Any other URL is no avatar,
+ * and the card draws the person's initial.
+ */
 const githubAvatar = (url: string) => (/^https:\/\/avatars\.githubusercontent\.com\//.test(url) ? url : null);
 const gitlabAvatar = (host: string) => (url: string) => {
   if (url.startsWith("/") && !url.startsWith("//")) return `https://${host}${url}`;
-  if (url.startsWith(`https://${host}/`) || /^https:\/\/secure\.gravatar\.com\/avatar\//.test(url)) return url;
-  return null;
+  return url.startsWith(`https://${host}/`) ? url : null;
 };
+const bitbucketAvatar = (url: string) =>
+  /^https:\/\/(bitbucket\.org|avatar-management--avatars\.[a-z0-9-]+\.prod\.public\.atl-paas\.net)\//.test(url) ? url : null;
 
 function linkedOf(list: unknown): ForgeRefLinked[] {
   return nodes(list).map((n) => ({
@@ -464,8 +476,9 @@ export function parseGitlabRefAnswer(stdout: string, host: string, kind: ForgeRe
   };
 }
 
-/** The page of an issue, pull or merge request on its forge. */
+/** The page of an issue, pull or merge request (or a profile: profile-cards.ts) on its forge. */
 function refPageUrl(ref: ForgeRef): string {
+  if (isProfileRef(ref as { kind: string })) return `https://${ref.host}/${ref.owner}`;
   if (ref.kind === "pull") return forgePullUrl(ref);
   return `https://${ref.host}/${ref.owner}/${ref.repo}/${ref.platform === "gitlab" ? "-/" : ""}issues/${ref.number}`;
 }
@@ -732,7 +745,7 @@ export function createRefCards(options: {
       if (auth === undefined) void tools.check(cli, ref.host);
       else if (auth === "missing" || auth === "signed_out") state = auth;
     }
-    const problem = toolProblem(state, { cli, host: ref.host, kind: ref.kind, url: refPageUrl(ref), trusted: true, envToken: state === "signed_out" ? tokenEnvFor(cli, ref.host) : null, seconds: Math.round(REF_TIMEOUT_MS / 1000) }, new Date(now()));
+    const problem = toolProblem(state, { cli, host: ref.host, kind: isProfileRef(ref) ? undefined : ref.kind, url: refPageUrl(ref), trusted: true, envToken: state === "signed_out" ? tokenEnvFor(cli, ref.host) : null, seconds: Math.round(REF_TIMEOUT_MS / 1000) }, new Date(now()));
     // Older windows read `error` only: a sign-in found later (a refused token) says so there too.
     const card: ForgeRefCardResult = { ok: false, error: state === "signed_out" || state === "missing" ? cardErrorOfToolState(state) : error, problem, fetchedAt: now() };
     diags.set(card, toolDiagOf(result, now() - startedAt));
@@ -753,6 +766,7 @@ export function createRefCards(options: {
     });
     try {
       const data = await Promise.race([read({ workspace: ref.owner, repo: ref.repo, number: ref.number }, controller.signal), late]).finally(() => clearTimeout(timer));
+      for (const p of [data.author, data.lastComment?.author, ...data.assignees]) if (p?.avatarUrl) p.avatarUrl = bitbucketAvatar(p.avatarUrl);
       await inlineAvatars(data);
       return { ok: true, data, fetchedAt: now() };
     } catch (error) {
@@ -762,11 +776,33 @@ export function createRefCards(options: {
     }
   };
 
+  /** A person's or an organisation's card (profile-cards.ts): one query with the CLI's own login, no other account tried. */
+  const fetchProfile = async (profile: ForgeProfileRef): Promise<ForgeRefCardResult> => {
+    const ref = profileAsForgeRef(profile);
+    const { cli, args } = profileQueryArgs(profile);
+    const startedAt = now();
+    const result = await run(cli, args);
+    const failed = { ...result, exitCode: result.exitCode || 1 };
+    if (result.exitCode === 0) {
+      const data = profile.platform === "github" ? parseGithubProfileAnswer(result.stdout, ref.host) : parseGitlabProfileAnswer(result.stdout, ref.host);
+      if (data === "not_found") return failRun("not_found", ref, result, startedAt, "refused");
+      if (data) {
+        if (data.avatarUrl) data.avatarUrl = await avatarUri(data.avatarUrl);
+        return { ok: true, data: profileAsCardData(data), fetchedAt: now() };
+      }
+    }
+    // GraphQL errors come back with exit 0 from some CLIs: read them like stderr.
+    const error = refErrorOf(cli, failed);
+    if (error === "rate_limited") rateLimitedUntil.set(ref.host, now() + REF_RATE_LIMIT_MS);
+    return failRun(error === "refused" ? "not_found" : error, ref, failed, startedAt);
+  };
+
   const fetchOnce = async (ref: ForgeRef): Promise<ForgeRefCardResult> => {
     if (now() < (rateLimitedUntil.get(ref.host) ?? 0)) {
       return ref.platform === "bitbucket" ? fail("rate_limited") : failRun("rate_limited", ref, { stdout: "", stderr: "", exitCode: 1 }, now(), "rate_limited");
     }
     if (ref.platform === "bitbucket") return options.bitbucket ? fetchBitbucket(ref, options.bitbucket) : fail("unsupported");
+    if (isProfileRef(ref)) return fetchProfile(ref as unknown as ForgeProfileRef);
     const { cli, args } = queryArgs(ref);
     const startedAt = now();
     const repoKey = `${ref.host}/${ref.owner}/${ref.repo}`.toLowerCase();
@@ -850,7 +886,9 @@ export function createRefCards(options: {
     tools,
     diagOf: (result) => diags.get(result),
     async get(href, { retry = false } = {}) {
-      const ref = parseForgeRefUrl(href);
+      // An issue, pull or merge request link, else a person's or an organisation's (profile-cards.ts).
+      const profile = parseForgeRefUrl(href) ? null : parseForgeProfileUrl(href);
+      const ref = profile ? profileAsForgeRef(profile) : parseForgeRefUrl(href);
       if (!ref) return null;
       // Try again after signing in or installing: what the CLI said about its hosts, and its status check for this
       // host, are read again now, not after their cache period.
@@ -862,7 +900,7 @@ export function createRefCards(options: {
       if (!(await fetchesFrom(ref))) {
         // Not installed says so on any host (its words name no host); otherwise nothing runs for a host the CLI does not read.
         if (ref.platform !== "bitbucket" && (await cliHosts(ref.platform === "github" ? "gh" : "glab")).missing) {
-          const problem = toolProblem("missing", { cli: ref.platform === "github" ? "gh" : "glab", host: ref.host, kind: ref.kind }, new Date(now()));
+          const problem = toolProblem("missing", { cli: ref.platform === "github" ? "gh" : "glab", host: ref.host, kind: profile ? undefined : ref.kind }, new Date(now()));
           return { ok: false, error: "cli_missing", problem, fetchedAt: now() };
         }
         return fail("unsupported");

@@ -56,8 +56,8 @@ describe("shipRowWords", () => {
   test("stuck says why; merged says when; shipping says nothing", () => {
     const now = new Date(2026, 10, 24, 18, 0);
     expect(shipRowWords({ state: "stuck", reason: "e2e-checkout failing", merged_at: null }, now)).toBe("Stuck: e2e-checkout failing");
-    expect(shipRowWords({ state: "merged", reason: null, merged_at: new Date(2026, 10, 24, 14, 47).toISOString() }, now)).toBe("Merged 2:47 PM");
-    expect(shipRowWords({ state: "merged", reason: null, merged_at: new Date(2026, 10, 20, 9, 0).toISOString() }, now)).toBe("Merged Nov 20");
+    expect(shipRowWords({ state: "merged", reason: null, merged_at: new Date(2026, 10, 24, 14, 47).toISOString() }, now, "en-US")).toBe("Merged 2:47 PM");
+    expect(shipRowWords({ state: "merged", reason: null, merged_at: new Date(2026, 10, 20, 9, 0).toISOString() }, now, "en-US")).toBe("Merged Nov 20");
     expect(shipRowWords({ state: "shipping", reason: null, merged_at: null }, now)).toBeNull();
   });
 });

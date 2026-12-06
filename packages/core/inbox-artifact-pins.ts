@@ -16,7 +16,7 @@
  */
 
 import type { InboxAttachment, InboxAttachmentKind, InboxAttachmentState, InboxInlineImage } from "./inbox-attachments";
-import { readInboxAttachmentKind } from "./inbox-attachments";
+import { readInboxAttachmentKind, readInboxDiagramId } from "./inbox-attachments";
 import type { InboxAuthor, InboxGuideRef } from "./inbox-types";
 import { inboxHtmlArtifactKey, inboxMessageHtmlBlocks, type InboxHtmlBlock } from "./inbox-html-blocks";
 
@@ -51,6 +51,8 @@ export function inboxGuideArtifactKey(messageId: string): string {
 /** What a thread's artifact is made of, as the store holds it. */
 export interface InboxArtifactRef<M> {
   key: string;
+  /** Every send of the same diagram, or of a file attached again, in this thread (`inboxArtifactEditions`), first send first. */
+  revisionKeys?: readonly string[];
   message: M;
   /** A file (an attachment or an image the text shows); null for a guided review and an html block. */
   attachment: InboxAttachment | null;
@@ -68,6 +70,58 @@ export function inboxHtmlBlocksOf(message: { body?: string | null; author?: { ki
   return message.author?.kind === "agent" && typeof message.body === "string" ? inboxMessageHtmlBlocks(message.body) : [];
 }
 
+/** Group revisions in reading order. A path is evidence within a session; a verified file on a known host survives an agent restart or rename. */
+export function inboxDiagramRevisions(entries: readonly {attachment: InboxAttachment; author?: InboxAuthor}[]) {
+  type Family = { ids: string[]; path: string; file?: string };
+  const byPath = new Map<string, Family>();
+  const byFile = new Map<string, Family>();
+  const families = new Set<Family>();
+  for (const {attachment, author} of entries) {
+    const diagram = readInboxDiagramId(attachment.diagram_id);
+    if (attachment.kind !== "plannotator-diagram" || !diagram || !attachment.path || !author) continue;
+    if (author.kind === "agent" && !author.session) continue;
+    const sender = author.kind === "person" ? ["person"] : ["agent", author.host, author.session];
+    const path = JSON.stringify([sender, diagram, attachment.path]);
+    const fileOwner = author.kind === "agent" && author.host ? ["agent", author.host] : sender;
+    const file = attachment.diagram_file_id && /^[a-f0-9]{64}$/.test(attachment.diagram_file_id)
+      ? JSON.stringify([fileOwner, diagram, attachment.diagram_file_id]) : undefined;
+    const family: Family = (file && byFile.get(file)) || byPath.get(path) || { ids: [], path, file };
+    if (family.path !== path && byPath.get(family.path) === family) byPath.delete(family.path);
+    if (family.file && family.file !== file && byFile.get(family.file) === family) byFile.delete(family.file);
+    family.ids.push(attachment.id);
+    family.path = path;
+    family.file = file;
+    byPath.set(path, family);
+    if (file) byFile.set(file, family);
+    families.add(family);
+  }
+  const byAttachment = new Map<string, readonly string[]>();
+  for (const {ids} of families) {
+    if (ids.length > 1) for (const id of ids) byAttachment.set(id, ids);
+  }
+  return byAttachment;
+}
+
+/**
+ * The editions of one artifact, in reading order, by each of their ids: a diagram's revisions (`inboxDiagramRevisions`),
+ * and a file attached again by a later message (#4108), the same path on disk: agents re-send a plan or a mock as it
+ * changes. An image a message's text shows is not folded this way (`inline`).
+ */
+export function inboxArtifactEditions(entries: readonly {attachment: InboxAttachment; author?: InboxAuthor; inline: boolean}[]) {
+  const editions = new Map(inboxDiagramRevisions(entries));
+  const byPath = new Map<string, string[]>();
+  for (const {attachment, inline} of entries) {
+    if (inline || attachment.kind === "plannotator-diagram" || !attachment.path) continue;
+    const ids = byPath.get(attachment.path) ?? [];
+    ids.push(attachment.id);
+    byPath.set(attachment.path, ids);
+  }
+  for (const ids of byPath.values()) {
+    if (ids.length > 1) for (const id of ids) editions.set(id, ids);
+  }
+  return editions;
+}
+
 /**
  * A thread's artifacts in reading order, as the window's Artifacts grid counts
  * them (packages/inbox/artifacts.ts `threadArtifacts`): message by message,
@@ -77,9 +131,11 @@ export function inboxHtmlBlocksOf(message: { body?: string | null; author?: { ki
  * artifact under the shown image's id, the attached record's id in `also`: a
  * pin made under that id (before a read captured the shown copy) is this
  * artifact's pin (the store moves it to `key`). A key that appears twice is kept once.
+ * A diagram's revisions and a file attached again are one artifact (`inboxArtifactEditions`): the newest send, under
+ * the first send's key, every send in `revisionKeys`.
  */
 export function inboxThreadArtifactRefs<
-  M extends { id: string; body?: string | null; author?: { kind: string } | null; attachments?: readonly InboxAttachment[] | null; inline_images?: readonly InboxInlineImage[] | null; guide?: InboxGuideRef | null },
+  M extends { id: string; body?: string | null; author?: InboxAuthor | null; attachments?: readonly InboxAttachment[] | null; inline_images?: readonly InboxInlineImage[] | null; guide?: InboxGuideRef | null },
 >(messages: readonly M[]): InboxArtifactRef<M>[] {
   const out: InboxArtifactRef<M>[] = [];
   const placed = new Set<string>();
@@ -110,7 +166,12 @@ export function inboxThreadArtifactRefs<
     }
     if (message.guide) out.push({ key: inboxGuideArtifactKey(message.id), message, attachment: null, inline: false, guide: message.guide, html: null, also: [] });
   }
-  return out;
+  const revisions = inboxArtifactEditions(out.flatMap((ref) => ref.attachment ? [{ attachment: ref.attachment, author: ref.message.author ?? undefined, inline: ref.inline }] : []));
+  return out.flatMap((ref) => {
+    const family = revisions.get(ref.key);
+    if (!family) return [ref];
+    return ref.key === family.at(-1) ? [{ ...ref, key: family[0]!, revisionKeys: family }] : [];
+  });
 }
 
 /** A row of the Wall (`GET /api/inbox/artifacts`): one artifact, its thread, its message, and its pin. */

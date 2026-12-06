@@ -16,7 +16,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { createAgentEnvironmentFor } from "./inbox-agents";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer } from "./inbox";
 
@@ -108,7 +110,7 @@ describe("routines and capability switches across linked computers", () => {
       // Routines on B, turned from A as that older group turns them; A's stay off (held off here). The answer carries the switches only.
       const turned = await press(a.port, `${far}/capabilities`, { scheduled_threads: { on: true } });
       expect(turned.status).toBe(200);
-      expect(Object.keys((await turned.json()) as Json).every((key) => ["board", "steps", "decision_mode", "scheduled_threads", "code_review", "chapter_diagrams", "system", "bro", "float_drafts"].includes(key))).toBe(true);
+      expect(Object.keys((await turned.json()) as Json).every((key) => ["board", "steps", "decision_mode", "scheduled_threads", "code_review", "chapter_diagrams", "system", "bro", "float_drafts", "canvas"].includes(key))).toBe(true);
       expect((await get(b.port, "/api/inbox/settings")).scheduled_threads.on).toBe(true);
       // The turn went through B's door (its command log), not to A's own settings.
       const doorLines = readFileSync(join(dataB, "inbox", "device-commands.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Json);
@@ -167,6 +169,9 @@ describe("routines and capability switches across linked computers", () => {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ by: { session: "ses_ada", host: "claude-code", name: "Claude Code" }, project_path: folder, capability: "checklist", on: true, ...extra }),
         });
+      // The person hid the Checklist in Settings (it is on unless turned off), so the agent's turn below turns it.
+      const hidden = await fetch(`${at(a.port)}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps: { on: false } }) });
+      expect(hidden.ok).toBe(true);
       expect((await agentAsk({ computer: bName })).status).toBe(422);
       expect((await get(a.port, "/api/inbox/settings")).steps.on).toBe(false);
       const agentTurn = await agentAsk({});
@@ -180,6 +185,87 @@ describe("routines and capability switches across linked computers", () => {
     } finally {
       a.stop();
       b.stop();
+    }
+  }, 150_000);
+
+  test("Mistral Vibe routines work across two linked Inboxes in both directions", async () => {
+    const fakeVibe = installFakeVibeLaunch(join(root, "fake-vibe"), { turnMs: 120 });
+    const dataA = dataDir("vibe-a");
+    const dataB = dataDir("vibe-b");
+    const vibePath = `${fakeVibe.bin}:/usr/bin:/bin`;
+    const prevLaunchPath = process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+    const vibeEnv = (homeDir: string) => createAgentEnvironmentFor({ platform: process.platform, homeDir, env: { HOME: homeDir, PATH: vibePath } });
+    const startWithVibe = (dir: string) =>
+      startInboxServer({
+        dataDir: dir,
+        binaryPath: null,
+        phones: false,
+        tailscale: scriptedTailscale(),
+        scheduled: true,
+        scheduledLogin: login,
+        agentEnvironment: vibeEnv(join(dir, "agents-home")),
+      });
+    let a: Awaited<ReturnType<typeof startWithVibe>> | null = null;
+    let b: Awaited<ReturnType<typeof startWithVibe>> | null = null;
+    try {
+      process.env.PLANNOTATOR_TEST_LAUNCH_PATH = vibePath;
+      a = await startWithVibe(dataA);
+      b = await startWithVibe(dataB);
+      const offered = (await (await fetch(`${at(b.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`${at(a.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(b.port), back: at(a.port) }) });
+      expect(linked.status).toBe(201);
+      const bId = (JSON.parse(readFileSync(join(dataA, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const aId = (JSON.parse(readFileSync(join(dataB, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      await waitFor("B's list on A", async () => ((await get(a!.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.marks?.includes("routines") === true, 15_000);
+      await waitFor("A's list on B", async () => ((await get(b!.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === aId)?.marks?.includes("routines") === true, 15_000);
+
+      // A creates a mistral-vibe routine on B, runs it, and stops it through the forward.
+      const farB = `/api/inbox/m/${bId}`;
+      const madeB = await press(a.port, `${farB}/scheduled`, {
+        name: "Vibe audit on B",
+        prompt: "SLOW check B.",
+        schedule: null,
+        if_missed: "run_once",
+        folder: { scratch: true },
+        agent: "mistral-vibe",
+        model: "devstral-2",
+        attachments: [],
+      });
+      expect(madeB.status).toBe(201);
+      const idB = ((await madeB.json()) as Json).scheduled.id as string;
+      expect(((await merged(a.port)).scheduled as Json[]).find((r) => r.id === idB)).toMatchObject({ agent: "mistral-vibe", model: "devstral-2", machine: bId });
+
+      const runB = await press(a.port, `${farB}/scheduled/${idB}/run`);
+      expect(runB.status).toBe(202);
+      const msgB = ((await runB.json()) as Json).message_id as string;
+      await waitFor("Vibe run on B delivered prompt", () => fakeVibe.rpc("session/prompt").some((r) => JSON.stringify(r.params).includes("SLOW check B.")), 15_000);
+      expect((await press(a.port, `${farB}/scheduled/${idB}/stop`, { run: msgB })).status).toBe(200);
+      await waitFor("Vibe run on B stopped", async () => ((await get(b!.port, `/api/inbox/scheduled/${idB}`)).scheduled as Json).state !== "running", 15_000);
+
+      // The other direction: B creates a mistral-vibe routine on A and sees it in B's merged list.
+      const farA = `/api/inbox/m/${aId}`;
+      const madeA = await press(b.port, `${farA}/scheduled`, {
+        name: "Vibe check on A",
+        prompt: "Check A.",
+        schedule: null,
+        if_missed: "run_once",
+        folder: { scratch: true },
+        agent: "mistral-vibe",
+        attachments: [],
+      });
+      expect(madeA.status).toBe(201);
+      const idA = ((await madeA.json()) as Json).scheduled.id as string;
+      expect(((await merged(b.port)).scheduled as Json[]).find((r) => r.id === idA)).toMatchObject({ agent: "mistral-vibe", machine: aId });
+    } finally {
+      if (prevLaunchPath === undefined) delete process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
+      else process.env.PLANNOTATOR_TEST_LAUNCH_PATH = prevLaunchPath;
+      a?.stop();
+      b?.stop();
+      for (const s of fakeVibe.starts()) {
+        try {
+          if (fakeVibe.alive(s.pid)) process.kill(s.pid, "SIGKILL"); // inbox-guard: own child (the fake vibe-acp)
+        } catch {}
+      }
     }
   }, 150_000);
 });

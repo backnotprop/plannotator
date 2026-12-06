@@ -7,6 +7,7 @@
  *
  * The field names are what they are (snake_case, as stored); the on-screen word is always "plan".
  */
+import { afterLeadingComments } from "./leading-comments";
 import { ulid } from "./ulid";
 
 // ─────────────────────────────── Ids ───────────────────────────────
@@ -587,8 +588,20 @@ export function planPictureTypeOf(bytes: Uint8Array): string | null {
   if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
   if (bytes.length >= 12 && ascii(4, 8) === "ftyp" && /^avi[fs]$/.test(ascii(8, 12))) return "image/avif";
   const head = new TextDecoder().decode(bytes.subarray(0, 1024)).replace(/^\uFEFF/, "").trimStart();
-  if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(head)) return "image/svg+xml";
+  if (startsAsSvg(head)) return "image/svg+xml";
   return null;
+}
+
+/** An XML declaration, then comments, then an SVG doctype, each optional, then `<svg`. One forward scan. */
+function startsAsSvg(head: string): boolean {
+  const at = (pattern: RegExp, from: number): number => {
+    pattern.lastIndex = from;
+    return pattern.test(head) ? pattern.lastIndex : -1;
+  };
+  let i = Math.max(0, at(/<\?xml[^>]*>\s*/iy, 0));
+  i = afterLeadingComments(head, i);
+  i = Math.max(i, at(/<!DOCTYPE svg[^>]*>\s*/iy, i));
+  return at(/<svg[\s>]/iy, i) >= 0;
 }
 
 /**

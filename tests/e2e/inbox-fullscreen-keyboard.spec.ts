@@ -334,7 +334,8 @@ for (const phone of [{ browserName: 'webkit' as const }, { browserName: 'chromiu
       const page = await open();
       await page.goto(world.url);
       await page.locator('.ib-lhead .ib-sb-trigger').click();
-      await page.locator('[data-feedback-nav]').click();
+      await page.locator('[data-help-button]').click();
+      await page.locator('[data-help-menu] [data-help-item="feedback"]').click();
       const message = page.locator('[data-feedback-message]');
       await expect(message).toBeVisible();
       await message.focus();

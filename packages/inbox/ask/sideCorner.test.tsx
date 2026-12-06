@@ -217,6 +217,24 @@ test.skipIf(!hasDom)("a minimized thread chat is a circle with the agent's mark;
   expect(circle()).toBeNull();
 });
 
+test.skipIf(!hasDom)("the pane against the window's right edge (no gutter there, square right corners) is still cut and the circle shows; a pane flush with both edges is not", async () => {
+  const pane = document.querySelector<HTMLElement>('.ib-main > section.ib-pane')!;
+  pane.style.setProperty('border-top-right-radius', '0px');
+  boxes[1] = ['.ib-main > section.ib-pane', { left: 628, top: 4, right: 1440, bottom: 896 }];
+  await show(THREAD);
+  await until(() => circle() !== null, 'the circle');
+  await until(() => circleShown(), 'the circle shown');
+  expect(cutPane()).not.toBeNull();
+  // The edge layers keep the pane's own square top-right corner.
+  const rim = document.querySelector<HTMLElement>('[data-side-scoop-edge] .ib-sc-rim');
+  expect(rim).not.toBeNull();
+  expect(rim!.style.borderTopRightRadius).toBe('0px');
+  // Flush with the bottom edge too: the pocket would be a hole, so nothing is cut and no circle shows uncut.
+  boxes[1] = ['.ib-main > section.ib-pane', { left: 628, top: 0, right: 1440, bottom: 900 }];
+  window.dispatchEvent(new Event('resize'));
+  await until(() => cutPane() === null && !circleShown(), 'no cut on a pane flush with both edges');
+});
+
 test.skipIf(!hasDom)('the name, the dot and the arc follow a new answer and an answer running', async () => {
   chats[THREAD] = { turns: 1, seen: false, running: null };
   await show(THREAD);

@@ -85,6 +85,7 @@ export class SimAgent {
     supersedes?: string[];
     /** Its own action items (`:::action`) of the thread it saw done: `<message id>/<key>` or `<message id>`. */
     done?: string[];
+    answered_in_reply?: { question: string; reply?: string; quote?: string }[];
     /** Pull requests the thread is responsible for: `owner/repo#123`, `group/project!45` or a URL. */
     pulls?: string[];
   }, options: { wakes?: boolean } = {}): Promise<Structured> {
@@ -101,6 +102,11 @@ export class SimAgent {
   /** The Board's `card` tool (create, move, say, link, ship, drop, list); a refusal throws with the Inbox's words. */
   card(input: { op: string; project_path?: string; [field: string]: unknown }): Promise<Structured> {
     return this.call('card', { ...input, agent_name: this.name, agent_host: this.host });
+  }
+
+  /** The tools this session was listed at its start (`tools/list`). */
+  async listTools(): Promise<{ name: string }[]> {
+    return (await this.client.listTools()).tools;
   }
 
   /** get_guide_brief: the method, the guide's shape, the diff steps, the rules and a worked example call. */

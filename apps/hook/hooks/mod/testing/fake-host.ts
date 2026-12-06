@@ -101,6 +101,7 @@ export function fakeHost(): FakeHost {
       host.files.set(path, text)
     },
     exists: async (path) => host.files.has(path),
+    folderRealPath: async () => null,
     fileSize: async (path) => {
       const text = host.files.get(path)
       return text === undefined ? null : new TextEncoder().encode(text).length

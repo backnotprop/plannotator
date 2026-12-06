@@ -66,6 +66,17 @@ final class QuoteVectorTests: XCTestCase {
     }
   }
 
+  func testADiagramsPartIsShownAsPartAndDrawingAndOtherWordsInQuotes() throws {
+    let lines = try Contract.json("vectors/quote.json").at("lines").items
+    XCTAssertGreaterThanOrEqual(lines.count, 6)
+    for line in lines {
+      let words = try line.at("words").str()
+      let part = line["part"]?.text
+      XCTAssertEqual(ReplyQuoteRules.diagramPart(words), part, words)
+      XCTAssertEqual(ReplyQuoteRules.shownWords(words), part ?? "“\(words)”", words)
+    }
+  }
+
   func testAWholeMessageIsQuotedAsTheStoresExcerpt() throws {
     let excerpts = try Contract.json("vectors/quote.json").at("excerpts").items
     XCTAssertGreaterThanOrEqual(excerpts.count, 8)

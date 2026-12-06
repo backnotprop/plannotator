@@ -16,6 +16,7 @@ import {
 
 import { cn } from "../lib/utils";
 import { CARD_MOTIONS, cardDurationMs } from "./motions";
+import { dayDate, mediumDateTime } from "@plannotator/core/inbox-format";
 
 export type CardKind = "document" | "page" | "image" | "data";
 export type CardSize = "large" | "regular";
@@ -120,15 +121,11 @@ function asDate(time: Date | string | undefined): Date | null {
 
 /** "Nov 15", with the year when it is not this year. */
 export function cardDateWords(date: Date, now: Date = new Date()): string {
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
+  return dayDate(date, now);
 }
 
 function cardDateTitle(date: Date): string {
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return mediumDateTime(date);
 }
 
 /**

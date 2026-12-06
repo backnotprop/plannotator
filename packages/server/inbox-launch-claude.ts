@@ -32,7 +32,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
-import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { placeKey, readAgentFile, samePlace } from "./agent-files";
@@ -58,8 +58,15 @@ import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchS
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
 import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
-/** The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered. */
+/**
+ * The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered, unless
+ * the plugin's mod is on and Claude Code is below the mod's own floor too (CLAUDE_CODE_MOD_MIN_VERSION, 2.1.287, lower):
+ * then the row is held (`held`), and it names the higher of the two floors, the one that makes Start work.
+ */
 export const CLAUDE_LAUNCH_MIN_VERSION = "2.1.314";
+
+/** What a held Claude Code must update to: the higher of the mod's floor and launch's (`held.needs`). */
+const CLAUDE_HELD_NEEDS = versionAtLeast(CLAUDE_CODE_MOD_MIN_VERSION, CLAUDE_LAUNCH_MIN_VERSION) ? CLAUDE_CODE_MOD_MIN_VERSION : CLAUDE_LAUNCH_MIN_VERSION;
 
 /** What decides where Claude's own files are (`claudeConfigDir`, `claudeGlobalConfigPath`). */
 const CLAUDE_FILES_ENV = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_CUSTOM_OAUTH_URL"] as const;
@@ -714,16 +721,25 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /**
      * `claude` on the plain env's PATH (the Inbox's, the last login PATH, Claude's install folders), new enough, the
-     * plugin's mod and its Inbox tool on. With `folders`, the plugin is on for at least one of them, with that
+     * plugin's mod and its Inbox tool on, and new enough for that mod (below it: `too_old` with `held`, so New message
+     * holds Start and says why; the mod's floor is the lower one, so such a Claude Code is below launch's too). With `folders`, the plugin is on for at least one of them, with that
      * folder's project settings (a project can turn it on, or off, for itself).
      */
     async available(folders: readonly string[] = []): Promise<LaunchAvailability> {
       const e = await ctx.environment();
       const path = e.which("claude");
       if (!path) return { ok: false, missing: true, reason: "claude is not on the Inbox's PATH or in ~/.local/bin or ~/.claude/local", code: "missing" };
-      const found = parseClaudeVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
+      const ran = await agentVersionRun(e, path, { timeoutMs: 10_000 });
+      const found = parseClaudeVersion(ran.stdout);
       version = found ? `${path}@${found}` : null;
-      if (!found || !versionAtLeast(found, CLAUDE_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `Claude Code ${found ?? "?"} is older than ${CLAUDE_LAUNCH_MIN_VERSION}`, code: "too_old" };
+      // Too old for the plugin's mod (CLAUDE_CODE_MOD_MIN_VERSION), read from this same answer as Settings → Agents
+      // reads it: a session started now would never poll, so it never gets its first turn. Held, with the plugin, the
+      // mod and its Inbox tool on (below). Anything unknown (a timeout, a failure, another program's line) is not.
+      const modLine = ran.timedOut || ran.exitCode !== 0 ? "" : (ran.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "");
+      const modTooOld = claudeCodeTooOldForMod(modLine) ? /^(\d+\.\d+\.\d+)/.exec(modLine)![1]! : null;
+      const below = !found || !versionAtLeast(found, CLAUDE_LAUNCH_MIN_VERSION);
+      const tooOld: LaunchAvailability = { ok: false, missing: false, reason: `Claude Code ${found ?? "?"} is older than ${CLAUDE_LAUNCH_MIN_VERSION}`, code: "too_old" };
+      if (!found || (below && !modTooOld)) return tooOld;
       // In the Claude folder a launched session will use: CLAUDE_CONFIG_DIR may be set only in the person's shell.
       const configDir = ctx.shell()?.CLAUDE_CONFIG_DIR;
       const files = configDir ? createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env: { ...e.env, CLAUDE_CONFIG_DIR: configDir } }) : e;
@@ -731,8 +747,9 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         folders.length === 0
           ? claudeCodePluginEnabled(files)
           : folders.some((folder) => claudeCodePluginEnabled(files, claudeProjectSettingsDirs(folder, ctx.homeDir, ctx.platform)));
-      if (!pluginOn) return { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "plugin_off" };
-      if (!claudeCodeInboxToolOn(files)) return { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "tool_off" };
+      if (!pluginOn) return below ? tooOld : { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "plugin_off" };
+      if (!claudeCodeInboxToolOn(files)) return below ? tooOld : { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "tool_off" };
+      if (modTooOld) return { ok: false, missing: false, reason: `Claude Code ${modTooOld} is older than ${CLAUDE_HELD_NEEDS}`, code: "too_old", held: { version: modTooOld, needs: CLAUDE_HELD_NEEDS } };
       // Signed in, as a launched session will be (its Claude folder). Over SSH macOS keeps the login locked, so this
       // reads as signed out; the launch block says the Inbox was started over SSH.
       if ((await authState(files, path, configDir ?? null)) === "signed_out" && !signsInOtherwise(files)) return { ok: false, missing: false, reason: "Claude Code isn't signed in", code: "signed_out" };

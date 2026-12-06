@@ -457,6 +457,90 @@ test.skipIf(!hasDom)('two sessions: each list under its agent\'s name; the butto
   expect(panel()!.getAttribute('aria-label')).toBe('Checklist');
 });
 
+// #4271: an ended session's old list beside a live one hid which list is current. It starts folded to its head
+// ("3/6 · as of"), its head opens it, and it stays open when the list closes and opens again. With only ended
+// lists there is nothing newer to see first: every list shows in full and none folds.
+test.skipIf(!hasDom)('an ended list beside a live one starts folded, its head opens it and it stays open; only ended lists all show', async () => {
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('working'), list('ended', B)] });
+  await render();
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+  const group = (session: string) => panel()!.querySelector<HTMLElement>(`[data-steps-group="${session}"]`)!;
+  const steps = (session: string) => group(session).querySelectorAll('[data-step-status]').length;
+  const fold = () => group('ses_b').querySelector<HTMLButtonElement>('button[data-steps-fold]')!;
+  expect(steps('ses_a')).toBe(7);
+  expect(group('ses_a').querySelector('[data-steps-fold]')).toBeNull();
+  expect(steps('ses_b')).toBe(0);
+  expect(fold().getAttribute('aria-expanded')).toBe('false');
+  expect(fold().querySelector('[data-steps-as-of]')).not.toBeNull();
+
+  await act(async () => fold().click());
+  expect(fold().getAttribute('aria-expanded')).toBe('true');
+  expect(steps('ses_b')).toBe(7);
+  await press(button()!);
+  await until(() => !panel(), 'the panel to close');
+  await openPanel();
+  expect(steps('ses_b')).toBe(7);
+  await act(async () => fold().click());
+  expect(steps('ses_b')).toBe(0);
+  expect(steps('ses_a')).toBe(7);
+
+  await press(button()!);
+  await until(() => !panel(), 'the panel to close');
+  act(() => root?.unmount());
+  host?.remove();
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('ended'), list('ended', B)] });
+  await render();
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+  expect(steps('ses_a')).toBe(7);
+  expect(steps('ses_b')).toBe(7);
+  expect(panel()!.querySelector('[data-steps-fold]')).toBeNull();
+});
+
+// A session ending, or starting, while the list is open never folds or opens what the person is reading; the rule
+// applies again the next time it opens.
+test.skipIf(!hasDom)('a session that ends or starts while the list is open leaves every list as it is until it opens again', async () => {
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('working'), list('ended', B)] });
+  const { bus } = await render();
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+  const group = (session: string) => panel()!.querySelector<HTMLElement>(`[data-steps-group="${session}"]`)!;
+  const steps = (session: string) => group(session).querySelectorAll('[data-step-status]').length;
+  const reopen = async () => {
+    await press(button()!);
+    await until(() => !panel(), 'the panel to close');
+    await openPanel();
+  };
+  expect(steps('ses_b')).toBe(0);
+
+  // A live session ends beside another live one: its list stays open, with a head that can fold it.
+  const C: typeof A = { ...A, session: 'ses_c' };
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('ended'), list('ended', B), list('working', C)] });
+  act(() => bus.emit('presence'));
+  await until(() => group('ses_a').dataset.presence === 'ended' && !!panel()!.querySelector('[data-steps-group="ses_c"]'), 'the live session to end');
+  expect(steps('ses_a')).toBe(7);
+  expect(group('ses_a').querySelector('[data-steps-fold]')!.getAttribute('aria-expanded')).toBe('true');
+  expect(steps('ses_b')).toBe(0);
+
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('ended'), list('ended', B)] });
+  act(() => bus.emit('presence'));
+  await until(() => !panel()!.querySelector('[data-steps-group="ses_c"]'), 'the last live session to go');
+  expect(steps('ses_a')).toBe(7);
+  expect(steps('ses_b')).toBe(0);
+  expect(group('ses_b').querySelector('[data-steps-fold]')!.getAttribute('aria-expanded')).toBe('false');
+  await reopen();
+  expect(steps('ses_a')).toBe(7);
+  expect(steps('ses_b')).toBe(7);
+
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('working'), list('ended', B)] });
+  act(() => bus.emit('presence'));
+  await until(() => group('ses_a').dataset.presence === 'working', 'the session to come back');
+  expect(steps('ses_b')).toBe(7);
+  await reopen();
+  expect(steps('ses_b')).toBe(0);
+});
+
 // Part 4: "the head reads Steps ◑ 3/6 plus a small Board icon that opens the thread's card".
 test.skipIf(!hasDom)('the head\'s Board icon: there only when a card links the thread; it closes the list and opens the card', async () => {
   await render();

@@ -38,11 +38,14 @@ import {
   type SkillCatalogEntry,
   type SkillExportContent,
 } from '@plannotator/ui/utils/skillReferences';
-import { INBOX_BUILTIN_SKILL_ROOT, inboxReviewSkill } from '@plannotator/core/inbox-review';
+import { INBOX_BUILTIN_SKILL_ROOT } from '@plannotator/core/inbox-review';
+import { inboxSkillFilter } from '@plannotator/ui/components/inbox-thread/reply';
 import { inboxApi } from './api';
 import { annotationOf } from './attachments';
 
 export { composeInboxSkillsBlock, INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, INBOX_SKILL_INSTRUCTIONS_BUDGET };
+/** What a composer may offer and match in a thread: with the composer field, in ui (inbox-thread/field/skillFilter.ts). */
+export { inboxSkillFilter };
 
 /** Every skill the texts reference, in first-appearance order across them, once each. */
 export function inboxSkillReferences(texts: readonly string[], catalog: readonly SkillCatalogEntry[]): SkillCatalogEntry[] {
@@ -77,12 +80,12 @@ export function setReviewSkillsDiagrams(on: boolean): void {
 
 /**
  * A Plannotator skill's instructions (root `plannotator`: the review skills the
- * Inbox lists while Code review is on, `/create-routine` while Routines are on, and `/picture-it` always), from the
- * window's own text, never read from disk. Undefined for any other skill. A review skill's chapter diagram lines ride
- * `diagrams` (Chapter diagrams).
+ * Inbox lists while Code review is on, `/create-routine` while Routines are on, `/picture-it`, `/bro` and `/show-me` always, and `/canvas`
+ * where the thread's canvas is), from the window's own text, never read from disk. Undefined for any other skill. A
+ * review skill's chapter diagram lines ride `diagrams` (Chapter diagrams); `/canvas`'s text names `threadId`.
  */
-export function builtinSkillContent(ref: SkillCatalogEntry, diagrams: boolean = reviewSkillsDiagrams): SkillExportContent | undefined {
-  return inboxBuiltinSkillContent(ref, diagrams);
+export function builtinSkillContent(ref: SkillCatalogEntry, diagrams: boolean = reviewSkillsDiagrams, threadId?: string): SkillExportContent | undefined {
+  return inboxBuiltinSkillContent(ref, diagrams, threadId);
 }
 
 /**
@@ -96,14 +99,6 @@ export function verdictRecheckBlock(verdict: 'approved' | 'changes_requested', t
   const ref: SkillCatalogEntry = { name: 'review-recheck', root: INBOX_BUILTIN_SKILL_ROOT, humanOnly: true };
   const content = builtinSkillContent(ref);
   return content ? composeInboxSkillsBlock([ref], new Map([[ref.name, content]]), INBOX_REPLY_SKILL_AUDIENCE) : '';
-}
-
-/**
- * What a composer may offer and match in this thread: `/review-recheck` only
- * where a review already happened (`reviewed`), every other entry as listed.
- */
-export function inboxSkillFilter(reviewed: boolean): (entry: SkillCatalogEntry) => boolean {
-  return (entry) => reviewed || entry.root !== 'plannotator' || inboxReviewSkill(entry.name)?.afterReview !== true;
 }
 
 const windowSources: InboxSkillSources = {
@@ -130,6 +125,8 @@ export async function inboxSkillsBlock(
   sources: InboxSkillSources = windowSources,
   /** Which catalog entries count here (`inboxSkillFilter`); by default no skill that needs a reviewed thread. */
   filter: (entry: SkillCatalogEntry) => boolean = inboxSkillFilter(false),
+  /** The thread the Send goes to: `/canvas`'s text names it. */
+  threadId?: string,
 ): Promise<string> {
   const written = texts.filter((t) => t.trim() !== '');
   if (written.length === 0) return '';
@@ -146,7 +143,7 @@ export async function inboxSkillsBlock(
     refs
       .filter((ref) => ref.humanOnly)
       .map(async (ref) => {
-        const content = builtinSkillContent(ref) ?? (ref.root === 'plannotator' ? undefined : await sources.content(ref.name).catch(() => undefined));
+        const content = builtinSkillContent(ref, undefined, threadId) ?? (ref.root === 'plannotator' ? undefined : await sources.content(ref.name).catch(() => undefined));
         if (content) contents.set(ref.name, content);
       }),
   );

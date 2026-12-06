@@ -14,10 +14,12 @@ import { SCRATCH_PICK } from '../compose/model';
 import { machineLaunchesKept } from '../compose/useMachineLaunches';
 import { tildePath } from '../format';
 import { HostMark, Icon } from '../icons';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface LaunchBlock {
   home: string;
   launch: InboxComposeLaunch | null;
+  stale?: boolean;
 }
 
 /**
@@ -30,7 +32,7 @@ export function useLaunchBlock(machine: string | null = null): LaunchBlock | nul
     let live = true;
     const kept = () => {
       const last = machine ? machineLaunchesKept().get(machine) : undefined;
-      return { home: last?.home ?? '', launch: last?.launch ?? null };
+      return { home: last?.home ?? '', launch: last?.launch ?? null, stale: true };
     };
     inboxApi.composeSessions(null, null, machine).then(
       (model) => live && setRead({ machine, block: { home: model.home, launch: model.launch ?? null } }),
@@ -176,7 +178,8 @@ export function FilesRow({ files, onChange }: { files: readonly string[]; onChan
           onChange={(event) => setPath(event.target.value)}
           onBlur={add}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') add();
+            if (holdsImeEscape(event)) return;
+            if (event.key === 'Enter' && !isImeCompositionKey(event)) add();
             if (event.key === 'Escape') {
               event.stopPropagation();
               setPath('');

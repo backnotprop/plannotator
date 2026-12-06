@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SemanticDiffsTab } from './SemanticDiffsTab';
+import { SEM_DIFF_OPINION_SETTINGS_ROUTE } from './PowerUpSettings';
 
 // Power Up's form through the public SemanticDiffsTab export (the same parts
 // Settings → Reviews draws; ReviewSettingsPage.test.tsx covers the page).
@@ -17,13 +18,31 @@ afterEach(async () => {
   root = null;
   host?.remove();
   host = null;
+  // A working key turns Power Up on, and the config store posts that to
+  // /api/config 300 ms later. Flush it now, into this test's fetch, so it
+  // cannot land in the next test's.
+  window.dispatchEvent(new Event('pagehide'));
   globalThis.fetch = realFetch;
 });
+
+/** The key form's own saves, not the config store's /api/config writes. */
+function isOpinionSave(input: RequestInfo | URL, init?: RequestInit): boolean {
+  return init?.method === 'POST' && String(input) === SEM_DIFF_OPINION_SETTINGS_ROUTE;
+}
+
+/** Wait (up to 2 s) until `done` holds; the assertions after it say what is wrong if it never does. */
+async function until(done: () => boolean) {
+  const end = Date.now() + 2000;
+  while (!done() && Date.now() < end) {
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  }
+}
 
 function server() {
   let provider: string | null = null;
   const posts: unknown[] = [];
-  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && !isOpinionSave(input, init)) return Response.json({ ok: true });
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body));
       posts.push(body);
@@ -67,12 +86,12 @@ describe('Settings › Reviews › Power Up', () => {
     expect(powerUp().disabled).toBe(true);
     await type('TypeSafe API key', 'wrong');
     await act(async () => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await until(() => host!.textContent!.includes('refused this key'));
     expect(host!.textContent).toContain('Jev refused this key');
     expect(host!.querySelector('input[aria-label="TypeSafe API key"]')!.getAttribute('aria-invalid')).toBe('true');
     await type('TypeSafe API key', KEY);
     await act(async () => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await until(() => host!.textContent!.includes('Key works'));
     expect(host!.textContent).toContain('Key works · 182 ms');
     expect(host!.querySelector('[data-power-up-key-save]')!.textContent).toBe('Saved');
     expect(host!.querySelector('[data-power-up-key-set]')).not.toBeNull();
@@ -98,7 +117,7 @@ describe('Settings › Reviews › Power Up', () => {
     expect(host!.querySelector('input[aria-label="Cloudflare account ID"]')!.getAttribute('aria-invalid')).toBeNull();
     await type('Workers AI token', 'tok');
     await act(async () => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await until(() => host!.textContent!.includes('No credit left'));
     const token = host!.querySelector<HTMLInputElement>('input[aria-label="Workers AI token"]')!;
     expect(document.getElementById(token.getAttribute('aria-describedby')!)?.textContent).toBe('No credit left on this Clef account');
     const form = host!.querySelector('form')!;
@@ -127,7 +146,8 @@ describe('Settings › Reviews › Power Up', () => {
   });
 
   test.skipIf(!hasDom)('custom endpoint without env key shows endpoint host in key form and error text', async () => {
-    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && !isOpinionSave(input, init)) return Response.json({ ok: true });
       if (init?.method === 'POST') {
         return new Response(JSON.stringify({ ok: false, failure: 'refused', reason: 'The key was refused.' }));
       }
@@ -146,14 +166,15 @@ describe('Settings › Reviews › Power Up', () => {
     expect(host!.textContent).toContain('code is sent to inference.baseten.co');
     await type('API key', 'wrong');
     await act(async () => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await until(() => host!.textContent!.includes('refused this key'));
     expect(host!.textContent).toContain('inference.baseten.co refused this key');
   });
 
   test.skipIf(!hasDom)('Custom provider saves URL, model, auth header, and key, hydrates saved metadata, and flags invalid URLs', async () => {
     const posts: unknown[] = [];
     let savedSettings: Record<string, unknown> = { configured: false, provider: null };
-    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && !isOpinionSave(input, init)) return Response.json({ ok: true });
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, string>;
         posts.push(body);
@@ -179,7 +200,7 @@ describe('Settings › Reviews › Power Up', () => {
     await type('Custom endpoint URL', 'ftp://bad.example.com');
     await type('Custom API key', KEY);
     await act(async () => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await until(() => host!.textContent!.includes('Enter an http or https endpoint URL'));
     expect(host!.textContent).toContain('Enter an http or https endpoint URL');
     expect(host!.querySelector('textarea[aria-label="Custom endpoint URL"]')!.getAttribute('aria-invalid')).toBe('true');
 
@@ -189,8 +210,10 @@ describe('Settings › Reviews › Power Up', () => {
     await act(async () => apiKeyRadio.click());
     await type('Custom API key', KEY);
     await act(async () => host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await until(() => posts.length >= 2 && host!.textContent!.includes('Key works'));
 
+    // The second save of the form (the first had the bad URL); /api/config writes are not in `posts`.
+    expect(posts).toHaveLength(2);
     expect(posts[1]).toEqual({
       provider: 'custom',
       url: 'https://inference.baseten.co/v1/systemone',
@@ -265,7 +288,8 @@ describe('Settings › Reviews › Power Up', () => {
   // A narrow window cut the URL off inside a one-line field: it wraps now, and stays one value.
   test.skipIf(!hasDom)('the Custom endpoint URL wraps to stay readable, drops a pasted line break, and Enter still checks and saves', async () => {
     const posts: Array<Record<string, unknown>> = [];
-    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && !isOpinionSave(input, init)) return Response.json({ ok: true });
       if (init?.method === 'POST') {
         posts.push(JSON.parse(String(init.body)));
         return Response.json({ ok: false, failure: 'refused', reason: 'The key was refused.' });
@@ -283,7 +307,7 @@ describe('Settings › Reviews › Power Up', () => {
 
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     await act(async () => { url!.dispatchEvent(enter); });
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await until(() => posts.length >= 1);
     expect(enter.defaultPrevented).toBe(true);
     expect(posts).toHaveLength(1);
     expect(posts[0]?.url).toBe('https://decisions.example.invalid/v1/systemone');
