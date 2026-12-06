@@ -22,6 +22,10 @@ export interface FakeAgyLaunchState {
   signedOut?: boolean;
   /** `session/new` refuses `mcpServers` (-32602). */
   refuseMcp?: boolean;
+  /** `session/new` fails with this error (e.g. one of the person's own MCP servers would not start). */
+  failNew?: { code: number; message: string };
+  /** An agy with no `acp` subcommand: it says so on stderr and exits 2. */
+  noAcp?: boolean;
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** The title each turn sends (`session_info_update`); null: none. */
@@ -43,7 +47,7 @@ const dir = __dirname;
 const log = (line) => fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stringify({ pid: process.pid, ...line }) + "\n");
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
 const args = process.argv.slice(2);
-if (args[0] !== "acp") { process.stderr.write("agy: unknown command\n"); process.exit(2); }
+if (args[0] !== "acp" || state().noAcp) { process.stderr.write("agy: unknown command \"" + (args[0] || "") + "\"\n"); process.exit(2); }
 const env = {};
 for (const name of ["HOME", "LOGIN_ONLY", "PLANNOTATOR_PORT", "PLANNOTATOR_DATA_DIR"]) if (process.env[name] !== undefined) env[name] = process.env[name];
 let started = false;
@@ -121,6 +125,7 @@ function handle(msg) {
     case "session/new":
       if (now.signedOut) return fail("Authentication required", -32000);
       if (now.refuseMcp) return fail("Invalid params: mcpServers", -32602);
+      if (now.failNew) return fail(now.failNew.message, now.failNew.code);
       session = hex(8) + "-" + hex(4) + "-" + hex(4) + "-" + hex(4) + "-" + hex(12);
       return reply({ sessionId: session });
     case "session/load":

@@ -1,7 +1,7 @@
 /**
  * Antigravity through the real launch engine (inbox-launch.ts with its own hosts) and the real wake
  * (inbox-vibe-wake.ts, Antigravity's claim folder), against the fake `agy` (tests/helpers/fake-agy-launch.ts), never
- * the real one. What each test guards: To offers Antigravity only with `agy` there; a Send runs `agy acp` in the
+ * the real one. What each test guards: To offers Antigravity only with `agy` there and the testing switch set; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
  * reply during a turn waits for it; Stop is `session/cancel` then stdin (no `session/close`); the next reply runs a new
  * `agy acp` that loads the session with the same identity; signed out and too old are one plain line; an approval is
@@ -16,8 +16,9 @@ import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
 import { createInboxLaunch } from "./inbox-launch";
-import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
-import { antigravityDecision } from "./inbox-launch-antigravity-permission";
+import { inboxAgentsGroup } from "./inbox-agents-list";
+import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
+import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-antigravity-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -35,9 +36,17 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean } = {}) {
+function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  // The testing switch (antigravityLaunchOn): on unless a test says otherwise, read when To asks.
+  const switchBefore = process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
+  if (options.switchOn === false) delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
+  else process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH = "1";
+  cleanup.push(() => {
+    if (switchBefore === undefined) delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
+    else process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH = switchBefore;
+  });
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
@@ -122,6 +131,16 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean } = {}) 
 }
 
 describe("Antigravity through the launch engine, against the fake agy", () => {
+  test("with the testing switch unset, To never offers Antigravity even with agy on PATH, and a Send naming it runs nothing; set, it is offered", async () => {
+    const off = setup({ switchOn: false });
+    expect((await off.launch.composeBlock())!.agents.map((a) => a.agent)).not.toContain("antigravity");
+    await expect(off.send("Hello")).rejects.toThrow("Antigravity can't be started here");
+    expect(off.fake.starts()).toHaveLength(0);
+
+    const on = setup();
+    expect((await on.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("antigravity");
+  });
+
   test("To offers Antigravity only when agy is there", async () => {
     const ready = setup();
     expect((await ready.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("antigravity");
@@ -157,9 +176,26 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
     expect(t.store.message(root.id)!.delivery).toMatchObject({ host: "antigravity", session: to.session });
     expect(t.fake.rpc("session/prompt")[0]!.params.sessionId).toBe(ref);
-    // The session's own title names it.
+    // The session's own title names it: noted under the Inbox's id for the session, the one the Agents list lists its
+    // launch as, so the sidebar's row reads it (inbox.ts `launchTitleOf`) instead of the thread's name.
     await until("the title", () => t.titles.length > 0);
     expect(t.titles[0]).toEqual({ session: to.session, title: "Tidy the release notes" });
+    const kept = Object.fromEntries(t.titles.map((n) => [n.session, n.title]));
+    const listed = inboxAgentsGroup({
+      sessions: [],
+      launches: t.launch.agents(),
+      waits: [],
+      archived: new Set(),
+      projectOf: () => null,
+      projectById: (id) => ({ id, name: "harbor" }),
+      lastHeardOf: () => null,
+      continuedBy: () => null,
+      continuesOf: () => [],
+      threadNameOf: () => "Tidy",
+      launchTitleOf: (l) => (l.host === "antigravity" ? (kept[l.session] ?? null) : null),
+      labels: true,
+    }).agents;
+    expect(listed.map((a) => [a.session, a.title])).toEqual([[to.session, "Tidy the release notes"]]);
     // Copy attach command, once it ended: agy's own resume, on the conversation (assumed to be the session id).
     expect(antigravityAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
   });
@@ -196,11 +232,43 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     expect(t.fake.rpc("session/new")).toHaveLength(1);
   }, 30_000);
 
-  test("signed out: the start fails with how to sign in, in one line", async () => {
+  /** The person's message after a failed start: still there, word for word, and never marked delivered. */
+  const expectKept = (t: ReturnType<typeof setup>, id: string, body: string) => {
+    const message = t.store.message(id)!;
+    expect([message.body, message.delivery ?? null]).toEqual([body, null]);
+  };
+
+  test("signed out: the start fails with how to sign in, in one line, and the message is kept", async () => {
     const t = setup({ state: { signedOut: true } });
     const root = await t.send("Hello");
     await until("the start failed", () => t.store.message(root.id)!.launch!.error);
     expect(await t.launch.runOf(root.id)).toMatchObject({ state: "failed", cause: ANTIGRAVITY_SIGNED_OUT });
+    expectKept(t, root.id, "Hello");
+  });
+
+  test("an agy with no acp subcommand: one plain line with agy's own words, and the message is kept", async () => {
+    const t = setup({ state: { noAcp: true } });
+    const root = await t.send("Hello there");
+    await until("the start failed", () => t.store.message(root.id)!.launch!.error);
+    const run = (await t.launch.runOf(root.id))!;
+    expect(run.state).toBe("failed");
+    expect(run.cause).toContain("unknown command");
+    expect(run.cause).not.toContain("\n");
+    expect(run.cause).not.toBe(ANTIGRAVITY_TOO_OLD);
+    expectKept(t, root.id, "Hello there");
+  });
+
+  test("an error that only mentions MCP (one of the person's own servers) is agy's own words, never too old", async () => {
+    const t = setup({ state: { failNew: { code: -32603, message: "MCP server github failed to start: spawn gh-mcp ENOENT" } } });
+    const root = await t.send("Hello");
+    await until("the start failed", () => t.store.message(root.id)!.launch!.error);
+    expect(await t.launch.runOf(root.id)).toMatchObject({ state: "failed", cause: "MCP server github failed to start: spawn gh-mcp ENOENT." });
+    expectKept(t, root.id, "Hello");
+    // Only invalid params naming the parameter is a refused `mcpServers`.
+    expect(antigravityRefusedStart(-32602, "Invalid params: mcpServers")).toBe(true);
+    expect(antigravityRefusedStart(-32602, "Invalid params: cwd")).toBe(false);
+    expect(antigravityRefusedStart(-32601, "Method not found")).toBe(false);
+    expect(antigravityRefusedStart(-32603, "mcpServers[0] (github) exited")).toBe(false);
   });
 
   test("too old: an older version in initialize, or mcpServers refused, fails the start as too old; no version named starts", async () => {
@@ -236,6 +304,20 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     expect((await denied.permissionAnswer()).result).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
   });
 
+  test("an approval with no allow_once option (an unkinded \"Allow always\") is no card: declined at once, with the thread's note", async () => {
+    const t = setup({ state: { permissionOptions: [{ optionId: "always", name: "Allow always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
+    const root = await t.send("Please APPROVE this.");
+    expect((await t.permissionAnswer()).result).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    const note = await until("the note", () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .find((m) => m.author.kind === "agent" && m.body === ANTIGRAVITY_DECLINED_NOTE),
+    );
+    expect(note.author).toMatchObject({ host: "antigravity", name: "Antigravity" });
+    expect(t.store.threadMessageIds(root.id).some((id) => t.store.questionsOf(id).length > 0)).toBe(false);
+  });
+
   test("Stop while an approval is open answers it cancelled, so the turn ends and the process goes", async () => {
     const t = setup();
     const root = await t.send("Please APPROVE this.");
@@ -252,9 +334,9 @@ describe("Antigravity host pieces", () => {
     const unknown = [{ optionId: "proceed", name: "Proceed", kind: "proceed_always" }];
     expect(antigravityDecision("once", unknown)).toEqual({ outcome: { outcome: "cancelled" } });
     expect(antigravityDecision("deny", unknown)).toEqual({ outcome: { outcome: "cancelled" } });
-    // No kind: by its name.
-    const named = [{ optionId: "a1", name: "Allow" }, { optionId: "d1", name: "Deny" }] as { optionId: string; kind?: string }[];
-    expect(antigravityDecision("once", named)).toEqual({ outcome: { outcome: "selected", optionId: "a1" } });
+    // No kind: Deny by its name; Allow never by a name ("Allow always" may be saved past the session).
+    const named = [{ optionId: "a1", name: "Allow" }, { optionId: "aa", name: "Allow always" }, { optionId: "d1", name: "Deny" }] as { optionId: string; kind?: string }[];
+    expect(antigravityDecision("once", named)).toEqual({ outcome: { outcome: "cancelled" } });
     expect(antigravityDecision("deny", named)).toEqual({ outcome: { outcome: "selected", optionId: "d1" } });
     // Never an "always" allow: it may be saved past the session.
     expect(antigravityDecision("once", [{ optionId: "aa", kind: "allow_always" }])).toEqual({ outcome: { outcome: "cancelled" } });
