@@ -127,6 +127,19 @@ describe("a coordinator made while its chat's agent is still starting", () => {
     expect(tells).toEqual([]);
   });
 
+  test("live at the make with its first message still unread: held, and never written once that wake carried the recap", () => {
+    const { notes, state, tells, make } = setup();
+    state.live = true;
+    state.waits = true;
+    make();
+    expect(tells).toEqual([]);
+    // Its poll takes the first message, the recap under it.
+    notes.recapped("msg_chat");
+    state.waits = false;
+    expect(notes.check()).toBe(0);
+    expect(tells).toEqual([]);
+  });
+
   test("a chat whose agent is live at the make is told at once and never again", () => {
     const { notes, state, tells, make } = setup();
     state.live = true;

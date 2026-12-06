@@ -7,10 +7,11 @@
  * agent is live, as the watch's notes: a person-authored note to a session that is not would start it again (the
  * launch engine's respawn).
  *
- * Not live at the make (New coordinator's Send makes it while its agent is still starting, `createCoordinatorMadeNotes`):
- * the same note is held and written once, when that agent is live, unless a wake under the person's words in the chat
- * carried the recap since the make (the recap names the help, so the note would say it twice): a person's message in
- * the chat still waiting for that session holds it too, since its wake will carry the recap. A held note is dropped
+ * Not live at the make (New coordinator's Send makes it while its agent is still starting, `createCoordinatorMadeNotes`),
+ * or a person's message in the chat still waiting for that session (its first message, not read yet: its wake will
+ * carry the recap): the same note is held and written once, when that agent is live and nothing of the person's waits,
+ * unless a wake under the person's words in the chat carried the recap since the make (the recap names the help, so
+ * the note would say it twice). A held note is dropped
  * when the chat stops being that coordinator (ended, made again) or the switch is off. Held in memory only: an Inbox
  * restart drops it, and the person's next words carry the recap.
  */
@@ -104,7 +105,8 @@ export function createCoordinatorMadeNotes(deps: CoordinatorMadeNotesDeps): Coor
 
   return {
     made(c) {
-      if (canTell(deps, c)) return tellCoordinatorMade(deps, c);
+      // Live, and no message of the person's in the chat still waiting for it (whose wake would carry the recap): now.
+      if (canTell(deps, c) && !deps.personWaits(c.thread_id, deps.threadOwner(c.thread_id)!.session)) return tellCoordinatorMade(deps, c);
       held.set(c.id, c.thread_id);
       return null;
     },
