@@ -100,6 +100,10 @@ function rewritePatchLine(line: string, label: string): string {
 
 function rewritePatchChunk(chunk: string, label: string): string {
   const lines = chunk.split("\n");
+  // Paths are rewritten only in the file's header, before its first hunk: in
+  // a hunk, `--- a/x` is a removed line `-- a/x` and `+++ b/x` an added one.
+  const firstHunk = lines.findIndex((line) => line.startsWith("@@"));
+  const headerEnd = firstHunk === -1 ? lines.length : firstHunk;
   const fromFileLines = parseDiffFilePathLines(lines);
   const fromMetadata = parseDiffMetadataPathLines(lines);
   const fromHeader = parseDiffGitHeader(lines[0] ?? "");
@@ -114,7 +118,7 @@ function rewritePatchChunk(chunk: string, label: string): string {
     lines[0] = `diff --git ${formatPatchPathToken("a", prefixedOld)} ${formatPatchPathToken("b", prefixedNew)}`;
   }
 
-  return lines.map((line, index) => index === 0 ? line : rewritePatchLine(line, label)).join("\n");
+  return lines.map((line, index) => index === 0 || index >= headerEnd ? line : rewritePatchLine(line, label)).join("\n");
 }
 
 export function prefixWorkspacePatchPaths(rawPatch: string, label: string): string {
