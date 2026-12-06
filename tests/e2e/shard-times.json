@@ -346,6 +346,7 @@
   "review-diff-opens-at-left.spec.ts": 8,
   "review-explorer.spec.ts": 20,
   "review-file-list-stays-put.spec.ts": 21,
+  "review-guide-go-to-definition.spec.ts": 25,
   "review-guide-plus-button-firefox.spec.ts": 45,
   "review-image-scroll.spec.ts": 30,
   "review-image-swipe.spec.ts": 6,
