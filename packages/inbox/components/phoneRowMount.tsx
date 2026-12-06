@@ -13,8 +13,9 @@
  *   frame paints. A scroll down further than that at once to the drawn end (the scroll indicator dragged) is drawn ahead
  *   by its jump too; the list's own scroll (to its top on another project) is no jump. Such a jump that lands at the
  *   very end of the rows drawn (the indicator dragged to the bottom) keeps the view at the end while the steps go on,
- *   to the last row, as a computer's list goes there in one drag; any scroll up, touch or wheel stops that at once (not
- *   the browser's own drop to the end of a list that got shorter as rows in view took their real height).
+ *   to the last row, as a computer's list goes there in one drag. A touch, a wheel, a key or a press on the list stops
+ *   that at once, as does the person's scroll up, also one the page hears no input for (a screen reader, find in page),
+ *   but not the view moved as rows in view take their real height; and it never lasts past `HOLD_MS`.
  *   Otherwise it never draws the whole list by itself: fewer rows keep opening a thread and Back fast.
  * - A step that adds rows to a run ending above the view (a fling went past it into the next group) holds a row in the
  *   view where it is, as a phone's list has no scroll anchoring.
@@ -56,6 +57,21 @@ const MAX_REACH = 1500;
 const FRAME_MS = 12;
 /** Steps (a frame apart) the end must stand still before a drag to the bottom stops keeping the view there. */
 const SETTLE = 1;
+/**
+ * While a drag to the bottom keeps the view at the end, how far the view may be found above both where it was put and
+ * the end now (`away`), as a part of the view's height, before that is the person's scroll that sent the page no input
+ * (a screen reader, find in page, a scrollbar dragged): the keeping ends there. Rows taking their real height move the
+ * view up with the end (the list got shorter) or the end down (rows in view got taller), not both: measured at most
+ * 9 px at a step (WebKit and Chromium, titles short to long; the view up alone to 337 px, the end down alone to 146 px;
+ * 13 px in all over a drag), here 36 px on a 607 px view. Added up over looks (a step or a scroll, one a frame) each
+ * within `AWAY_MS` of the one before: a slow scroll, which each step puts back, so each finds it a little up.
+ */
+const AWAY = 0.06;
+const AWAY_MS = 100;
+/** The longest a drag to the bottom keeps the view at the end, whatever happens. */
+const HOLD_MS = 3000;
+/** Steps after every row is drawn that the keeping may go on (the last rows taking their height), whatever happens. */
+const DRAWN_STEPS = SETTLE + 2;
 /** The person's input the driver hears (its `input`): on the list, and where a key or a mouse button's release lands. */
 const ON_LIST = ['touchstart', 'touchmove', 'touchcancel', 'wheel', 'pointerdown'] as const;
 const ON_WINDOW = ['keydown', 'pointerup', 'pointercancel'] as const;
@@ -154,26 +170,49 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   let lastTop: number | null = null;
   /**
    * Such a jump landed at the very end of the rows drawn (the indicator dragged to the bottom): the list draws on, a
-   * step a frame, the view kept at its growing end, to the last row. The person's input ends it at once: a touch, a
-   * wheel, a key, a click (the list's `input`).
+   * step a frame, the view kept at its growing end, to the last row. It ends: on the person's input, at once (a touch, a
+   * wheel, a key, a press on the list: the list's `input`); on their scroll up (`free`), or one the page heard no input
+   * for (`movedUp`); once the end stood still `SETTLE` steps with nothing left to draw; `DRAWN_STEPS` steps after every
+   * row is drawn and `HOLD_MS` after the drag, whatever happens; when a thread covers the list, or the list shows another
+   * project, view or filter, or stops growing.
    */
   let pinned = false;
   /** Steps the end stood still while pinned (see `SETTLE`). */
   let still = 0;
+  /** While pinned: where it last put the view, when the drag landed, steps since every row was drawn. */
+  let keptAt = 0;
+  let pinnedAt = 0;
+  let drawnFor = 0;
+  /** While pinned: how far looks close together found the view `away` in all (see `AWAY`), the last of them when. */
+  let awayPx = 0;
+  let awayAt = -Infinity;
   /**
    * Since the drag landed, the finger still on the indicator moved (or the browser took its touch), or a mouse button is
-   * still held there (a scrollbar's drag tells the page no moves): a scroll up is then the person's. Else nothing of
-   * theirs can scroll the list, so a scroll up is rows taking their real height (below) and the view is kept at the end.
+   * still held there (a scrollbar's drag tells the page no moves): a scroll up is then the person's. Else a scroll up
+   * is mostly rows taking their real height (below) and the view is kept at the end, unless it is the person's scroll
+   * the page heard no input for (`movedUp`).
    */
   let free = false;
   let mouse = false;
   const undrawn = () => [...runs.values()].some((run) => run.n < run.ids.length);
   /**
-   * The view went up from where it was left and is no longer at the end. While pinned and not `free` this is not the
-   * person: rows that came into view took their real height (inbox.css's estimate until then), those above the view
+   * The view went up from where it was left and is no longer at the end. While pinned and not `free` this is mostly not
+   * the person: rows that came into view took their real height (inbox.css's estimate until then), those above the view
    * shorter, so the browser moved the view up inside the shorter list, and those in view taller, so the end moved down.
    */
   const leftEnd = (root: HTMLElement) => lastTop !== null && root.scrollTop < lastTop - 1 && root.scrollTop < root.scrollHeight - root.clientHeight - 1;
+  /** How far the view is above both where the keeping last put it and the end now (see `AWAY`). */
+  const away = (root: HTMLElement) => Math.min(keptAt - root.scrollTop, root.scrollHeight - root.clientHeight - root.scrollTop);
+  /** While pinned and not `free`: the person moved the view up with no input the page hears, at once or slowly (`AWAY`). */
+  const movedUp = (root: HTMLElement) => {
+    const t = performance.now();
+    const px = away(root);
+    if (px > 1 && t - awayAt >= FRAME_MS) {
+      awayPx = (t - awayAt <= AWAY_MS ? awayPx : 0) + px;
+      awayAt = t;
+    }
+    return Math.max(px, awayPx) > AWAY * root.clientHeight;
+  };
 
   const lastRow = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(id)}"]`);
   /** A row in the middle of the view and its top, when a run about to grow ends above it (its new rows would push it down). */
@@ -202,8 +241,9 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   const step = (horizon: number, rowsTo = 0) => {
     const root = body.current;
     if (!now.on || !root) return false;
-    // A scroll up whose event has not come yet: the view is not pulled back to the end.
-    if (pinned && free && leftEnd(root)) pinned = false;
+    // A scroll up whose event has not come yet, or one the page heard no input for: the view is not pulled back to the
+    // end. Nor ever past `HOLD_MS` from the drag.
+    if (pinned && ((free ? leftEnd(root) : movedUp(root)) || performance.now() - pinnedAt > HOLD_MS)) pinned = false;
     const view = now.paused ? null : root.getBoundingClientRect();
     let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
@@ -247,6 +287,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       if (Number.isFinite(each) && each > 0) perRow = (perRow + each) / 2;
     }
     if (pinned && now.paused) pinned = false;
+    // Every row drawn: `DRAWN_STEPS` more steps at most (counted from the step that drew the last of them).
+    if (pinned && !undrawn() && ++drawnFor > DRAWN_STEPS + 1) pinned = false;
     if (pinned) {
       // Kept at the end while steps draw, then until the end stays put (rows coming into view take their own height).
       // The end must stand still for `SETTLE` steps, a frame apart: a row brought into view at the end takes its real
@@ -257,7 +299,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       if (rows > 0 || root.scrollTop < end - 1) {
         still = 0;
         root.scrollTop = end;
-        lastTop = root.scrollTop; // The list's own scroll.
+        lastTop = keptAt = root.scrollTop; // The list's own scroll.
         schedule();
       } else if (still < SETTLE) {
         still += 1;
@@ -337,7 +379,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
         // Down, far, to the drawn end at once: the scroll indicator dragged. Not the list sent to its top (another
         // project) or a jump that stops short of the end (a row brought into view).
         const moved = lastTop === null ? 0 : root.scrollTop - lastTop;
-        if (free && leftEnd(root)) pinned = false;
+        if (pinned && (free ? leftEnd(root) : movedUp(root))) pinned = false;
         const atEnd = root.scrollTop >= root.scrollHeight - 2 * root.clientHeight;
         if (moved > URGENT * root.clientHeight && atEnd) {
           jump = Math.max(jump, moved);
@@ -345,6 +387,11 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
             pinned = true;
             still = 0;
             free = mouse;
+            keptAt = root.scrollTop;
+            pinnedAt = performance.now();
+            drawnFor = 0;
+            awayPx = 0;
+            awayAt = -Infinity;
           }
         }
         lastTop = root.scrollTop;

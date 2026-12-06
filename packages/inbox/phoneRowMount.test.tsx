@@ -595,9 +595,9 @@ test.skipIf(!hasDom)('the view moved up under such a drag with no input of the p
   scrollTo(drawnIds().length * ROW - VIEW);
   await frame();
   expect(scrolledTo).toBe(drawnIds().length * ROW - VIEW);
-  // Rows just above the view came out 50 px shorter and the browser moved the view up inside the shorter list; rows in
-  // view came out 50 px taller, so the end moved down again: the view is 50 px short of it, and its event comes.
-  scrollTo(scrolledTo! - 50);
+  // Rows just above the view came out 40 px shorter and the browser moved the view up inside the shorter list; rows in
+  // view came out 40 px taller, so the end moved down again: the view is 40 px short of it, and its event comes.
+  scrollTo(scrolledTo! - 40);
   await settle();
   expect(drawnIds().length).toBe(N);
   expect(scrolledTo).toBe(N * ROW - VIEW);
@@ -697,6 +697,137 @@ test.skipIf(!hasDom)('a scroll up after such a drag whose event comes after the 
   expect(scrolledTo).toBe(left);
   expect(drawnIds().length).toBeLessThan(N);
 });
+
+/** The indicator dragged to the bottom, the finger lifted (no input of the person's after): the list keeps the view at its end. */
+async function dragToBottom() {
+  draw({ phone: true });
+  scrollTo(0);
+  await settle();
+  send(list(), 'touchstart');
+  send(list(), 'touchend');
+  scrollTo(drawnIds().length * ROW - VIEW);
+  await frame();
+  expect(scrolledTo).toBe(drawnIds().length * ROW - VIEW);
+  expect(drawnIds().length).toBeLessThan(N);
+}
+
+// A screen reader's scroll, find in page, a scrollbar dragged in a browser that tells the page no press: no input.
+for (const event of ['before the next step', 'after the next step'] as const) {
+  test.skipIf(!hasDom)(`a scroll up of a few rows after such a drag with no input of the person’s, its event ${event}, ends the keeping; the view is not pulled back`, async () => {
+    await dragToBottom();
+    const left = scrolledTo! - 3 * ROW;
+    if (event === 'before the next step') scrollTo(left);
+    else {
+      scrolledTo = left;
+      await frame();
+      expect(scrolledTo).toBe(left);
+      scrollTo(left);
+    }
+    await settle();
+    expect(scrolledTo).toBe(left);
+    expect(drawnIds().length).toBeLessThan(N);
+  });
+}
+
+test.skipIf(!hasDom)('a slow scroll up after such a drag with no input of the person’s (15 px a frame) is free within five frames, and never pulled back after', async () => {
+  await dragToBottom();
+  const pulled: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    const want = scrolledTo! - 15;
+    scrollTo(want);
+    await frame();
+    if (scrolledTo !== want) pulled.push(i);
+  }
+  expect(pulled.length).toBeGreaterThan(0);
+  expect(pulled.every((i) => i < 5)).toBe(true);
+  const left = scrolledTo!;
+  await settle();
+  expect(scrolledTo).toBe(left);
+}, LONG);
+
+test.skipIf(!hasDom)('such a drag keeps the view at the end no longer than its time limit, whatever happens', async () => {
+  const realNow = performance.now.bind(performance);
+  let skew = 0;
+  performance.now = () => realNow() + skew;
+  try {
+    await dragToBottom();
+    // Still kept: the view moved up a little with no input (rows taking their height) is put back.
+    scrollTo(scrolledTo! - 20);
+    await frame();
+    expect(scrolledTo).toBe(drawnIds().length * ROW - VIEW);
+    // Three seconds on, the same move is left where it is.
+    skew = 3_001;
+    const left = scrolledTo! - 20;
+    scrollTo(left);
+    await settle();
+    expect(scrolledTo).toBe(left);
+  } finally {
+    performance.now = realNow;
+  }
+}, LONG);
+
+test.skipIf(!hasDom)('such a drag keeps the view at the end only a few steps after every row is drawn, though the rows at the end go on moving it', async () => {
+  await dragToBottom();
+  // The end moves down at every frame (rows in view taking their height, a frame after), here past the last row drawn.
+  const raf = window.requestAnimationFrame;
+  window.requestAnimationFrame = (cb) => raf((t) => ((shorter -= 5), cb(t)));
+  try {
+    for (let i = 0; i < 200 && drawnIds().length < N; i++) await frame();
+    expect(drawnIds().length).toBe(N);
+    for (let i = 0; i < 8; i++) await frame();
+    const left = scrolledTo;
+    for (let i = 0; i < 4; i++) await frame();
+    expect(scrolledTo).toBe(left);
+    expect(scrolledTo).toBeLessThan(list().scrollHeight - VIEW);
+  } finally {
+    window.requestAnimationFrame = raf;
+  }
+}, LONG);
+
+test.skipIf(!hasDom)('a phone’s list that stops growing during such a drag (a wider window) takes away every listener it added, and nothing pulls the view after', async () => {
+  // What the list adds to its scroller and the window, and takes away.
+  const added: [EventTarget, string, unknown][] = [];
+  const removed: [EventTarget, string, unknown][] = [];
+  const TYPES = ['scroll', 'touchstart', 'touchmove', 'touchcancel', 'wheel', 'pointerdown', 'keydown', 'pointerup', 'pointercancel'];
+  // The prototypes that hold the DOM's addEventListener (happy-dom's, not the runtime's own EventTarget).
+  const owner = (o: object) => {
+    let p: object | null = o;
+    while (p && !Object.prototype.hasOwnProperty.call(p, 'addEventListener')) p = Object.getPrototypeOf(p);
+    return p as EventTarget;
+  };
+  const protos = [...new Set([owner(document.createElement('div')), owner(window)])];
+  const real = protos.map((p) => [p.addEventListener, p.removeEventListener] as const);
+  protos.forEach((p, i) => {
+    const [add, remove] = real[i]!;
+    p.addEventListener = function (this: EventTarget, type: string, fn: unknown, ...rest: unknown[]) {
+      if (TYPES.includes(type) && (this === window || (this as Element).classList?.contains('ib-lbody'))) added.push([this, type, fn]);
+      return (add as (...a: unknown[]) => void).call(this, type, fn, ...rest);
+    } as typeof add;
+    p.removeEventListener = function (this: EventTarget, type: string, fn: unknown, ...rest: unknown[]) {
+      removed.push([this, type, fn]);
+      return (remove as (...a: unknown[]) => void).call(this, type, fn, ...rest);
+    } as typeof remove;
+  });
+  try {
+    await dragToBottom();
+    const el = list();
+    // The driver's (a row's swipe listens on the scroller too): its input, the one listener on both the scroller and the
+    // window, and its scroll, added just before it.
+    const input = added.find(([target, , fn]) => target === el && added.some(([t, , f]) => t === window && f === fn))?.[2];
+    const first = added.findIndex(([target, , fn]) => target === el && fn === input);
+    const ours = [added[first - 1]!, ...added.filter(([, , fn]) => fn === input)];
+    expect(ours[0][0] === el && ours[0][1] === 'scroll').toBe(true);
+    for (const type of TYPES) expect(ours.some(([, ty]) => ty === type)).toBe(true);
+    draw({ phone: false });
+    for (const [target, type, fn] of ours) expect(removed.some(([t, ty, f]) => t === target && ty === type && f === fn)).toBe(true);
+  } finally {
+    protos.forEach((p, i) => ([p.addEventListener, p.removeEventListener] = real[i]!));
+  }
+  const left = scrolledTo! - 3 * ROW;
+  scrollTo(left);
+  await settle();
+  expect(scrolledTo).toBe(left);
+}, LONG);
 
 /** Two open groups: Waiting's 300 rows (a phone draws its first ones), then New's 10. */
 const TWO: InboxListSection[] = [
