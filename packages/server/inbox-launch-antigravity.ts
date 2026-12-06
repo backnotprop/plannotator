@@ -27,7 +27,7 @@
 
 import { isAbsolute, resolve } from "node:path";
 import { findCli } from "@plannotator/shared/cli-lookup";
-import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION, INBOX_ANTIGRAVITY_NAME, INBOX_ANTIGRAVITY_SESSION_ENV } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION, INBOX_ANTIGRAVITY_NAME, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_MUSE_SESSION_ENV, INBOX_QWEN_SESSION_ENV, INBOX_T3_THREAD_ENV } from "@plannotator/core/inbox-types";
 import { envPathOf, pathFoldersOf } from "./env-path";
 import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
@@ -129,11 +129,16 @@ export function antigravityInboxMcpServer(selfCommand: readonly string[], sessio
  * The `agy acp` process env: the login env through the launch filter (which drops every `PLANNOTATOR_*` name), then
  * the session's identity (INBOX_ANTIGRAVITY_SESSION_ENV) and the Inbox's data dir, so the MCP servers agy starts from
  * the person's own config (it ignores the one passed in `session/new`) inherit them. Set on every process, a resume's
- * `session/load` included.
+ * `session/load` included. The other hosts' markers the shim reads before this one (`inboxHostSessionFromEnv`: T3
+ * Code's, Qwen Code's, Muse's) go, so an Inbox started from such a session's shell never files agy's calls as that
+ * session. Only here: the launch filter keeps them for the other agents.
  */
 export function antigravitySpawnEnv(login: Readonly<LaunchEnv>, _model: string | undefined, identity: { session: string; dataDir: string }): LaunchEnv {
-  return { ...launchSpawnEnv(login), [INBOX_ANTIGRAVITY_SESSION_ENV]: identity.session, PLANNOTATOR_DATA_DIR: identity.dataDir };
+  const env = launchSpawnEnv(login);
+  for (const name of OUTRANKING_MARKERS) delete env[name];
+  return { ...env, [INBOX_ANTIGRAVITY_SESSION_ENV]: identity.session, PLANNOTATOR_DATA_DIR: identity.dataDir };
 }
+const OUTRANKING_MARKERS = [INBOX_T3_THREAD_ENV, INBOX_QWEN_SESSION_ENV, INBOX_MUSE_SESSION_ENV] as const;
 
 /** What Copy attach command copies: the conversation, in agy, in its folder. */
 export function antigravityAttachCommand(folder: string, ref: string): string {

@@ -26,8 +26,7 @@ import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-a
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
-import { INBOX_ANTIGRAVITY_SESSION_ENV, isInboxSessionId } from "@plannotator/core/inbox-types";
-import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
+import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxAntigravityStarted, inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxScheduled } from "./inbox-scheduled";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -45,7 +44,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean } = {}) {
+function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean; login?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   // The testing switch (antigravityLaunchOn): on unless a test says otherwise, read when To asks.
@@ -85,7 +84,7 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchO
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1" }),
+    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
     ownEnv: () => ({ HOME: home, PATH: path }),
     installDirs: [],
     displayFolder: (p) => p,
@@ -312,7 +311,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
   const servedBy = (env: Record<string, string>, conversation: string) => {
     const host = inboxHostSessionFromEnv(env);
     const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "Done." }, _meta: { "antigravity.google/conversation_id": conversation } } };
-    const filed = fillInboxToolArguments(dropStartedAntigravityMeta(call, isInboxSessionId(env[INBOX_ANTIGRAVITY_SESSION_ENV])), "/w/harbor", "ses_own", host).params!.arguments as Record<string, unknown>;
+    const filed = fillInboxToolArguments(dropStartedAntigravityMeta(call, inboxAntigravityStarted(host, env)), "/w/harbor", "ses_own", host).params!.arguments as Record<string, unknown>;
     return { host: filed.agent_host, session: filed.agent_session, dataDir: env.PLANNOTATOR_DATA_DIR };
   };
 
@@ -345,7 +344,19 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const both = await until("both ran", () => (t.fake.mcp().length === 2 ? t.fake.mcp() : null));
     expect(both.map((m) => m.source).sort()).toEqual(["own", "passed"]);
     for (const m of both) expect(servedBy(m.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
-  });
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+  }, 30_000);
+
+  test("an Inbox started from a T3 Code, Qwen Code or Muse session's shell: their markers never reach agy, so its own entry still files under the started session", async () => {
+    const other = "6c2d8e4f-1a3b-4c5d-9e7f-0a1b2c3d4e5f";
+    const t = setup({ state: { ignorePassedMcp: true, ownMcpServers: [ownEntry] }, login: { T3CODE_THREAD_ID: other, QWEN_CODE_SESSION_ID: other, MUSE_SESSION_ID: other } });
+    const root = await t.send("First job.");
+    const ref = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    const session = t.store.message(root.id)!.to!.session;
+    const [own] = await until("its own entry ran", () => (t.fake.mcp().length > 0 ? t.fake.mcp() : null));
+    expect(servedBy(own!.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+  }, 30_000);
 
   /** The person's message after a failed start: still there, word for word, and never marked delivered. */
   const expectKept = (t: ReturnType<typeof setup>, id: string, body: string) => {
