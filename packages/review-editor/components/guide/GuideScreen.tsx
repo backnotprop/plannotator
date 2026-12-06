@@ -283,10 +283,6 @@ function ActiveGuide({
   // Global comments: the review's `scope: 'general'` comments, the same ones
   // the sidebar lists under "Global comments" and the export sends first.
   const [globalAnchor, setGlobalAnchor] = useState<HTMLElement | null>(null);
-  // Leaving the guide closes its composer (the words typed stay its draft), so it never floats over the file shown.
-  useEffect(() => {
-    if (away) setGlobalAnchor(null);
-  }, [away]);
   const generalAnnotations = useMemo(() => state.allAnnotations.filter((a) => a.scope === 'general'), [state.allAnnotations]);
   const globalComments = useMemo<GuideGlobalComments>(
     () => ({
@@ -511,7 +507,8 @@ function ActiveGuide({
           fitFileHeights
         />
       </ReviewGuideHost>
-      {globalAnchor && onAddGlobalComment && (
+      {/* Not drawn over the file shown while the guide is away; it and its words (its draft) come back with the guide. */}
+      {globalAnchor && onAddGlobalComment && !away && (
         <GuideGlobalCommentPopover
           anchorEl={globalAnchor}
           jobId={jobId}

@@ -153,11 +153,6 @@ test('Guided Review: a definition outside the review leaves the guide for the fi
     await expect(page.locator('[data-not-in-review]').first(), 'the file outside the review is shown').toBeVisible();
     await expect(page.getByText('export function assignBerth').first(), 'berths.ts:78 is on screen').toBeInViewport();
 
-    // The guide's keys are the file tree's again while it is away: J does not move the hidden guide.
-    await page.keyboard.press('j');
-    await page.waitForTimeout(400);
-    expect(await guideScrollTop(page), 'J left the hidden guide where it was').toBe(place);
-
     for (let round = 1; round <= 2; round += 1) {
       // Back: the guide exactly where it was left, folds and all, with the focus in it.
       await back.click();
@@ -177,8 +172,15 @@ test('Guided Review: a definition outside the review leaves the guide for the fi
       await expect(back).toBeVisible();
     }
 
+    // On the file, J is the file tree's again (it may open the next changed file; that is not a jump, so Back still
+    // goes to the guide), and it does not move the hidden guide. Last, as it changes what Forward would find.
+    await page.keyboard.press('j');
+    await page.waitForTimeout(400);
+    expect(await guideScrollTop(page), 'J left the hidden guide where it was').toBe(place);
     await back.click();
     await expect(shell(page, DOCK)).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(400);
+    expect(await guideScrollTop(page), 'the last Back finds the guide where it was left').toBe(place);
     await context.close();
   } finally {
     await session.close();

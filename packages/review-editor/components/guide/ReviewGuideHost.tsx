@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useMemo, useRef } from 'react';
+import { GuideAwayContext, holdGuideSearch, type GuideSearchHold } from './guideAway';
 import { GuideHostProvider, type GuideDiffRendererContext, type GuideGlobalComments, type GuideHostValue } from '@plannotator/guide-viewer/host';
 import { useReviewState } from '../../dock/ReviewStateContext';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeView';
@@ -28,8 +29,7 @@ type InAppRendererProps = Omit<
   | 'allowScrollChaining'
 >;
 
-/** The guide is kept, hidden, while a file outside the review is shown: its diffs take no keys then. */
-const GuideAwayContext = createContext(false);
+export { GuideAwayContext };
 
 /** AllFilesCodeView as the guide draws it: the focused file's keys (x, v, N…) only while the guide is on screen. */
 const GuideDiffRenderer: React.FC<AllFilesCodeViewProps> = (props) => {
@@ -48,6 +48,11 @@ export const ReviewGuideHost: React.FC<{
   away?: boolean;
 }> = ({ children, globalComments, renderProse, collapseAll, away = false }) => {
   const state = useReviewState();
+
+  // A search hit chosen while away is not revealed on return (holdGuideSearch).
+  const searchHold = useRef<GuideSearchHold<typeof state.allFilesActiveSearchMatch>>({ shown: state.allFilesActiveSearchMatch, held: null });
+  searchHold.current = holdGuideSearch(searchHold.current, state.allFilesActiveSearchMatch, away);
+  const guideMatch = searchHold.current.shown;
 
   const getDiffRendererProps = useCallback(
     ({ focused }: GuideDiffRendererContext): InAppRendererProps => ({
@@ -89,7 +94,7 @@ export const ReviewGuideHost: React.FC<{
       searchQuery: state.isSearchPending ? '' : state.debouncedSearchQuery,
       searchMatches: state.searchMatches,
       activeSearchMatchId: state.activeSearchMatchId,
-      activeSearchMatch: state.allFilesActiveSearchMatch,
+      activeSearchMatch: guideMatch,
       onCodeNavRequest: state.onCodeNavRequest,
       aiAvailable: state.aiAvailable,
       onAskAIForFile: state.onAskAIForFile,
@@ -99,7 +104,7 @@ export const ReviewGuideHost: React.FC<{
       onClickAIMarker: state.onClickAIMarker,
       getAIHistoryForFile: state.getAIHistoryForFile,
     }),
-    [state],
+    [state, guideMatch],
   );
 
   const renderOverviewDiagram = useMemo(() => overviewDiagramRenderer(state.diagramEngine), [state.diagramEngine]);
@@ -112,7 +117,7 @@ export const ReviewGuideHost: React.FC<{
       getDiffRendererProps,
       revealFile: state.guideRevealFile,
       onRevealFile: state.onGuideRevealFile,
-      activeSearchMatch: state.allFilesActiveSearchMatch,
+      activeSearchMatch: guideMatch,
       generatedFiles: state.generatedFiles,
       renderOverviewDiagram,
       renderChapterDiagram,
@@ -126,7 +131,7 @@ export const ReviewGuideHost: React.FC<{
       ...(renderProse ? { renderProse } : {}),
       ...(collapseAll ? { collapseAll } : {}),
     }),
-    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, renderProse, collapseAll],
+    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, guideMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, renderProse, collapseAll],
   );
 
   // While away, the guide is drawn with what it had when it was left: a search, a new setting or a reveal meant for

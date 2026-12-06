@@ -764,7 +764,14 @@ const ReviewApp: React.FC = () => {
     if (page) {
       const focused = document.activeElement;
       guideFocusRef.current = focused instanceof HTMLElement && page.contains(focused) ? focused : null;
-      setGuideAway({ top: page.offsetTop, left: page.offsetLeft, width: page.offsetWidth, height: page.offsetHeight });
+      // Fractional sizes (offset* rounds them): a box a fraction narrower would wrap its lines anew and move the page.
+      const box = page.getBoundingClientRect();
+      // Placed from the containing block's padding box (inside its border), as `absolute` places it.
+      const holder = page.offsetParent ?? page.parentElement;
+      const parent = holder?.getBoundingClientRect();
+      const top = box.top - (parent?.top ?? 0) - (holder?.clientTop ?? 0);
+      const left = box.left - (parent?.left ?? 0) - (holder?.clientLeft ?? 0);
+      setGuideAway({ top, left, width: box.width, height: box.height });
     }
     setGuideOpen(false);
   }, []);
@@ -2228,7 +2235,8 @@ const ReviewApp: React.FC = () => {
     if (!dockApi) return undefined;
     // The guide, where it was left (kept drawn while away; see `guideAway`).
     if (target.guide) {
-      setGuideOpen(true);
+      // Only while a guide can be shown: with none (AI off, no saved guide) an empty takeover would hide the tree.
+      if (guideReachable) setGuideOpen(true);
       return;
     }
     if (target.restoreView) handleFileViewChange(target.restoreView.path, target.restoreView.view);
@@ -2260,7 +2268,7 @@ const ReviewApp: React.FC = () => {
       setRevealTarget({ path, line: target.line, symbol: target.symbol, token: revealCounterRef.current });
     }
     return flipped;
-  }, [dockApi, files, fileViewOf, guideOpen, guideVisible, handleFileViewChange, handleScrollToAILines, leaveGuide, openRepoFile]);
+  }, [dockApi, files, fileViewOf, guideOpen, guideReachable, guideVisible, handleFileViewChange, handleScrollToAILines, leaveGuide, openRepoFile]);
 
   /** Whether going to `target` now leaves the open guide (a file outside the review): then the guide is where it came from. */
   const leavesGuide = useCallback(
@@ -2280,11 +2288,12 @@ const ReviewApp: React.FC = () => {
     // Forward from the guide (back to the file it was left for): the guide is where it starts.
     const current = guideVisible ? GUIDE_NAV_LOCATION : currentNavLocation();
     const step = direction === 'back' ? navigateBack(navHistory, current) : navigateForward(navHistory, current);
-    if (!step) return;
+    // No guide to show any more (AI off, no saved guide): Back to it does nothing, and the history stays as it is.
+    if (!step || (step.target.guide && !guideReachable)) return;
     setNavHistory(step.history);
     setJumpCrumb(null);
     goToNavLocation(step.target);
-  }, [currentNavLocation, goToNavLocation, guideVisible, navHistory]);
+  }, [currentNavLocation, goToNavLocation, guideReachable, guideVisible, navHistory]);
 
   const needsCheckoutToast = useCallback(() => {
     toast('Code navigation requires a local checkout', {
@@ -6676,7 +6685,8 @@ const ReviewApp: React.FC = () => {
             <div
               ref={guidePageRef}
               // Left for a file outside the review: hidden at the size and place it had, so nothing in it moves.
-              className={guideParked ? 'absolute overflow-y-auto invisible pointer-events-none' : 'flex-1 min-w-0 overflow-y-auto'}
+              // outline-none: Back focuses the page itself (when nothing in it had the focus), which must not ring it.
+              className={guideParked ? 'absolute overflow-y-auto outline-none invisible pointer-events-none' : 'flex-1 min-w-0 overflow-y-auto outline-none'}
               style={guideParked && guideAway ? { top: guideAway.top, left: guideAway.left, width: guideAway.width, height: guideAway.height } : undefined}
               data-guide-away={guideParked ? '' : undefined}
               inert={guideParked || isCompactTransientSurfaceOpen || undefined}
