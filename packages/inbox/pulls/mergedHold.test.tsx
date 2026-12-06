@@ -139,19 +139,23 @@ function Board({ model, view }: { model: InboxPullsAnswer | null; view: PullFilt
 }
 
 /** The page as App draws it, its state the latest answer: `answer` lands one (a read, or an event's), `refresh` reads. */
-function draw(filter: PullFilter, readTo: () => InboxPullsAnswer) {
+function draw(filter: PullFilter, readTo: () => InboxPullsAnswer, slow = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   let model = MODEL;
+  let loading = false;
   const state = (): PullsState => ({
     model,
     reviews: reviewsOfPulls(model),
     error: null,
-    loading: false,
+    loading,
     refresh: () => {
       reads += 1;
-      land(readTo());
+      if (!slow) return land(readTo());
+      // The forge is asked: the answer lands when the test says (`landRead`).
+      loading = true;
+      render();
     },
     reload: () => {},
     reloadRows: () => {},
@@ -201,7 +205,12 @@ function draw(filter: PullFilter, readTo: () => InboxPullsAnswer) {
     land(next, docket);
     tick(0);
   };
-  return { arrive, leave };
+  /** A slow read's answer lands. */
+  const landRead = () => {
+    loading = false;
+    arrive(readTo());
+  };
+  return { arrive, leave, landRead };
 }
 
 /** Pick these rows (⌘ and a click, then clicks), press Merge, wait, and Confirm. */
@@ -347,6 +356,35 @@ test('the page leaving mid-run, no read waiting yet, ends the hold and reads onc
   expect(reads).toBe(1);
   tick(20_000);
   expect(reads).toBe(1);
+});
+
+test('a read during the hold still listing the merged PRs: they stay merged until the read after the hold lands, then a read decides', async () => {
+  if (!hasDom) return;
+  jest.useFakeTimers();
+  const listed = () => modelOf([pull(7), pull(8), pull(9)]);
+  let readTo = () => modelOf([pull(9)]);
+  const { arrive, landRead } = draw('all', () => readTo(), true);
+  await settle();
+  await mergePicked(7, 8);
+  await answerMerged(0);
+  await answerMerged(1);
+  // An event's read: the forge does not know yet, the same PRs (new objects) still open.
+  arrive(listed());
+  tick(MERGED_TIMING.staggerMs);
+  expect(mergedLook(7) && mergedLook(8)).toBe(true);
+
+  // The hold ends and the list asks the forge: until it answers, the rows stay merged, never an open row.
+  tick(MERGED_TIMING.holdMs + MARGIN);
+  expect(reads).toBe(1);
+  expect(shownRows()).toHaveLength(3);
+  expect(mergedLook(7) && mergedLook(8)).toBe(true);
+  expect(rowEl(7)!.querySelector('.ib-pick-mark')).toBeNull();
+
+  // Its answer lands with the forge still saying open: the read decides.
+  readTo = listed;
+  landRead();
+  expect(shownRows()).toHaveLength(3);
+  expect(mergedLook(7) || mergedLook(8)).toBe(false);
 });
 
 test('a read landing between Confirm and the first answer: the held rows still turn merged', async () => {

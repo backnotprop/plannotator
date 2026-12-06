@@ -187,9 +187,9 @@ function prStateWords(state: InboxPull['state'], platform: InboxPull['platform']
   return `${STATE_WORD[state]} ${pullNounWord(platform)}`;
 }
 
-/** A screen reader's words, each after a comma, for what has none. */
 /** A row merged here before its turn: as it was picked for the Merge (mergedTurn.ts). */
 const TICKED = { picked: true, failed: null } as const;
+/** A screen reader's words, each after a comma, for what has none. */
 const srList = (words: readonly (string | null | undefined | false)[]) => words.filter(Boolean).map((w) => `, ${w}`).join('');
 
 export interface ReviewRowProps {

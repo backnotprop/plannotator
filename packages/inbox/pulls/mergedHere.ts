@@ -17,10 +17,12 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { InboxPull, InboxReviewRow } from '@plannotator/core/inbox-types';
 import { rowOpenPulls } from './docket';
 
-/** How long rows merged here stay in the list after the last one merged; how far apart rows answered together turn. */
+/** How long rows merged here stay in the list after the last one turned; how far apart rows answered together turn. */
 export const MERGED_TIMING = {
   holdMs: 1_200,
   staggerMs: 60,
+  /** The longest a row waits for its turn after its answer: many answered at once never keep a row ticked for long. */
+  turnWaitMs: 300,
   /** The longest a hold lasts from its first answer: a long run, or a merge never answered, never freezes the list. */
   capMs: 6_000,
 };
@@ -35,12 +37,13 @@ export interface MergedHere {
 type Marks = ReadonlyMap<string, { pull: InboxPull } & MergedHere>;
 
 let merged: Marks = new Map();
-/** When the last merge here was answered, and when the last row's turn starts (Date.now()). */
-let lastAnswered = -Infinity;
+/** When the last row's turn starts (Date.now()). */
 let lastTurn = -Infinity;
 /** A merge here was answered and the list was not read again since: what the list shows is held. Since when. */
 let holding = false;
 let holdStart = -Infinity;
+/** The hold ended and its read has not landed yet: rows still match their merge by the PR's key, as in the hold. */
+let keyed = false;
 /** The cap ended this run's hold: its later answers hold nothing (they follow the list's rules) until the run ends. */
 let capped = false;
 /** Pages that end a hold (`useReadAfterHold`): with none, an answer holds nothing, as nothing would end it. */
@@ -59,8 +62,7 @@ const tell = () => {
 /** This PR merged now (its merge was answered). */
 export function noteMergedHere(pull: InboxPull, at: string = new Date().toISOString()): void {
   const now = Date.now();
-  const turn = Math.max(now, lastTurn + MERGED_TIMING.staggerMs);
-  lastAnswered = now;
+  const turn = Math.max(now, Math.min(lastTurn + MERGED_TIMING.staggerMs, now + MERGED_TIMING.turnWaitMs));
   lastTurn = turn;
   if (!holding && !capped && readers > 0) {
     holding = true;
@@ -74,6 +76,14 @@ export function noteMergedHere(pull: InboxPull, at: string = new Date().toISOStr
 function endMergedHold(): void {
   if (!holding) return;
   holding = false;
+  keyed = true;
+  tell();
+}
+
+/** The read after the hold landed: from now on what the list says decides. */
+function endKeyed(): void {
+  if (!keyed) return;
+  keyed = false;
   tell();
 }
 
@@ -95,39 +105,54 @@ export function useMergedHereMarks(): Marks {
 
 /**
  * When the row's open PRs all merged here (the last one's), while the list still shows those PRs; else null. During
- * the hold by the PR's key (a read that landed between Confirm and the first answer is what the hold keeps), after it
- * only the very PR merged: a read since decides.
+ * the hold and until its read lands by the PR's key (a read during it lists new objects for the same PRs); after
+ * that only the very PR merged: a read since decides.
  */
 export function rowMergedHere(row: InboxReviewRow, marks: Marks): MergedHere | null {
   if (marks.size === 0) return null;
+  const byKey = readByKey();
   let found: MergedHere | null = null;
   for (const pull of rowOpenPulls(row)) {
     const mark = marks.get(pull.key);
-    if (!mark || (mark.pull !== pull && !holding)) return null;
+    if (!mark || (mark.pull !== pull && !byKey)) return null;
     if (!found || mark.at > found.at) found = { at: mark.at, delay: mark.delay, turnAt: mark.turnAt };
   }
   return found;
 }
 
+const readByKey = () => holding || keyed;
+
 export function useRowMergedHere(row: InboxReviewRow): MergedHere | null {
-  useSyncExternalStore(subscribe, readHolding, readHolding);
+  useSyncExternalStore(subscribe, readByKey, readByKey);
   return rowMergedHere(row, useMergedHereMarks());
 }
 
-/** How much of the hold is left: rows merged here stay until `holdMs` after the last merge was answered, `capMs` at most. */
+/** How much of the hold is left: rows merged here stay until `holdMs` after the last one turned, `capMs` at most. */
 export const mergedHoldLeft = (now: number = Date.now()): number =>
-  Math.max(0, Math.min(lastAnswered + MERGED_TIMING.holdMs, holdStart + MERGED_TIMING.capMs) - now);
+  Math.max(0, Math.min(lastTurn + MERGED_TIMING.holdMs, holdStart + MERGED_TIMING.capMs) - now);
 
 /**
  * The list's reads after a run: `later` reads once the hold is over (at once with nothing merged lately; a later ask
  * replaces one still waiting), `now` reads at once and drops one waiting (the person's refresh). Each read ends the
  * hold first. A hold reaching `capMs` reads then, whatever the run does. Leaving the page during the hold, or with a
- * read waiting, reads then, so the list is not left as it was.
+ * read waiting, reads then, so the list is not left as it was. `loading` is the list's: its read after the hold has
+ * landed once it goes from true to false.
  */
-export function useReadAfterHold(readList: () => void): { later: () => void; now: () => void } {
+export function useReadAfterHold(readList: () => void, loading = false): { later: () => void; now: () => void } {
   const readRef = useRef(readList);
   readRef.current = readList;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The read after the hold: asked, then seen on its way. */
+  const awaiting = useRef<'asked' | 'loading' | null>(null);
+  useEffect(() => {
+    if (loading && awaiting.current === 'asked') awaiting.current = 'loading';
+    else if (!loading && awaiting.current === 'loading') {
+      awaiting.current = null;
+      endKeyed();
+    }
+  }, [loading]);
   const reads = useMemo(() => {
     let cap: ReturnType<typeof setTimeout> | null = null;
     const drop = () => {
@@ -137,6 +162,8 @@ export function useReadAfterHold(readList: () => void): { later: () => void; now
     const readNow = () => {
       drop();
       endMergedHold();
+      // A read already on its way is dropped for this one: the next end of loading is this one's.
+      awaiting.current = loadingRef.current ? 'loading' : 'asked';
       readRef.current();
     };
     /** A hold on has its cap waiting; a hold over, none. */
@@ -175,6 +202,8 @@ export function useReadAfterHold(readList: () => void): { later: () => void; now
           if (timer.current || holding) readNow();
           if (cap) clearTimeout(cap);
           cap = null;
+          // Gone, it sees no read land: what the list says decides again.
+          endKeyed();
         };
       },
     };
@@ -186,10 +215,10 @@ export function useReadAfterHold(readList: () => void): { later: () => void; now
 /** Tests only: nothing merged here. */
 export function forgetMergedHere(): void {
   merged = new Map();
-  lastAnswered = -Infinity;
   lastTurn = -Infinity;
   holding = false;
   holdStart = -Infinity;
+  keyed = false;
   capped = false;
   tell();
 }

@@ -254,7 +254,7 @@ export function PullsPage(given: PullsPageProps) {
   const listRows = useMemo(() => (model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS), [model, answer, ranked]);
   const picks = useReviewPicks(listRows, `${props.filter}\n${props.project ?? ''}\n${activeRisk}`, col);
   // After a run the list is read again, but rows a Merge just took stay, merged, for a moment first (mergedHere.ts).
-  const readAfter = useReadAfterHold(state.refresh);
+  const readAfter = useReadAfterHold(state.refresh, state.loading);
   const hidePulls = (pulls: InboxPull[]) => {
     // The PR open beside the list leaves with its row.
     if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);

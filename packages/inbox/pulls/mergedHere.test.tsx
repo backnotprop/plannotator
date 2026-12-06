@@ -18,7 +18,7 @@ const { ReviewsList, ReviewsMenu, reviewLinksOf } = (hasDom ? await import('./Re
 const { ReviewsPickBar } = (hasDom ? await import('./ReviewsPickBar') : {}) as typeof import('./ReviewsPickBar');
 const { ReviewPicksContext, useReviewPicks } = (hasDom ? await import('./reviewPicks') : {}) as typeof import('./reviewPicks');
 const { forgetBulkRuns, CONFIRM_PAUSE_MS } = (hasDom ? await import('../prs/bulkActions') : {}) as typeof import('../prs/bulkActions');
-const { forgetMergedHere, useReadAfterHold, MERGED_TIMING } = (hasDom ? await import('./mergedHere') : {}) as typeof import('./mergedHere');
+const { forgetMergedHere, useReadAfterHold, MERGED_TIMING, noteMergedHere, useMergedHereMarks, mergedHoldLeft } = (hasDom ? await import('./mergedHere') : {}) as typeof import('./mergedHere');
 const { reviewsOfPulls } = (hasDom ? await import('./reviewsTestState') : {}) as typeof import('./reviewsTestState');
 const { HOLD_TIMING } = (hasDom ? await import('./heldReviews') : {}) as typeof import('./heldReviews');
 const minMs = HOLD_TIMING?.minMs;
@@ -196,7 +196,8 @@ test('after a Merge the rows stay, merged, until the hold after the last one end
   tick(MERGED_TIMING.staggerMs);
   expect(mergedLook(7) && mergedLook(8)).toBe(true);
   expect(reads).toBe(0);
-  tick(MERGED_TIMING.holdMs - 1 - MERGED_TIMING.staggerMs);
+  // The hold counts from the last row's turn.
+  tick(MERGED_TIMING.holdMs - 1);
   expect(reads).toBe(0);
   expect(mergedLook(7) && mergedLook(8)).toBe(true);
   tick(1);
@@ -333,4 +334,27 @@ test('three merges answered at once: until the last turn, each row shows its tic
     tick(10);
   }
   expect([7, 8, 9].map(seen)).toEqual(['merged', 'merged', 'merged']);
+});
+
+test('thirty merges answered at once: each row turns within turnWaitMs of its answer, and the hold outlasts the last turn', () => {
+  if (!hasDom) return;
+  let marks = new Map() as ReturnType<typeof useMergedHereMarks>;
+  function Probe() {
+    useReadAfterHold(() => {});
+    marks = useMergedHereMarks();
+    return null;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(<Probe />));
+  act(() => {
+    for (let n = 100; n < 130; n += 1) noteMergedHere(pull(n));
+  });
+  const all = [...marks.values()];
+  expect(all).toHaveLength(30);
+  expect(Math.max(...all.map((mark) => mark.delay))).toBeLessThanOrEqual(MERGED_TIMING.turnWaitMs);
+  // As the last row turns, the hold still has its whole time left: no row leaves still ticked.
+  const lastTurn = Math.max(...all.map((mark) => mark.turnAt));
+  expect(mergedHoldLeft(lastTurn)).toBeGreaterThanOrEqual(MERGED_TIMING.holdMs);
 });
