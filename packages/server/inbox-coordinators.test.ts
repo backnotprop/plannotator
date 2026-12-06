@@ -45,13 +45,15 @@ describe("the file", () => {
     expect(made).toMatchObject({ thread_id: "msg_chat", name: "Release", managed: [], created_at: "2026-12-03T10:00:00.000Z" });
     expect(made.id).toMatch(/^coo_[0-9A-HJKMNP-TV-Z]{26}$/);
     first.add(made.id, { thread_id: "msg_work", how: "started", from_message_id: "msg_say" });
+    // A thread it sent to an agent already running is kept across a restart too (it counts toward its caps).
+    first.add(made.id, { thread_id: "msg_sent", how: "sent", from_message_id: null });
     expect(statSync(fileOf(dir)).mode & 0o777).toBe(0o600);
     // No temp file is left behind.
     expect(readdirSync(join(dir, "inbox")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
 
     const again = createInboxCoordinators(dir);
     expect(again.list()).toEqual(first.list());
-    expect(again.get(made.id)?.managed).toEqual([expect.objectContaining({ thread_id: "msg_work", how: "started", from_message_id: "msg_say" })]);
+    expect(again.get(made.id)?.managed).toEqual([expect.objectContaining({ thread_id: "msg_work", how: "started", from_message_id: "msg_say" }), expect.objectContaining({ thread_id: "msg_sent", how: "sent" })]);
     // The rules hold across the restart too.
     expect(codeOf(() => again.make({ thread_id: "msg_chat", name: null }))).toBe("already_coordinator");
   });

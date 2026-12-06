@@ -712,13 +712,14 @@ export interface InboxMessage {
   ship_note?: { ship: string; kind: "watch" | "stop" };
   /**
    * Written by a coordinator (experimental switch `coordinator`, this computer only), not by the person: the first
-   * message of a thread it started (`start`), or its words into a thread it coordinates (`tell`, an Inbox note). Stored
+   * message of a thread it started (`start`, with a new agent), the first message of a new thread to an agent already
+   * running (`send`, no launch), or its words into a thread it coordinates (`tell`, an Inbox note). Stored
    * as the person's message so it reaches the agent as any reply does; the window names `name` as its author, never
    * "You", and the agent's wake says it is the coordinator's, naming its agent from `host` (inbox.ts). `watch`: the
    * Inbox's own note in the coordinator's chat, to its agent, saying which of its threads changed (an Inbox note the
    * window does not draw; server inbox-coordinator-watch.ts).
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "tell" | "watch" };
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" };
   /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,
@@ -1657,9 +1658,11 @@ export type InboxRunState = "starting" | "working" | "waiting_answer" | "waiting
  * starting, working or at a prompt in Terminal. A prompt in the window has its own Stop on the permission card.
  * `rex`: it runs in Rex and the Inbox has no pane of it to close (`inboxLaunchRexUnstoppable`), so no Stop.
  * `t3`: it runs in T3 Code (`inboxLaunchInT3`), which has no Stop from outside, so no Stop.
+ * `turnError`: its `failed` line is a turn that ended in an error (`InboxRun.turn_error`): its session is at rest, so
+ * Stop is offered as at rest; a failed start has none.
  */
-export function inboxLaunchStops(started: boolean, run: InboxRunState | null, rex = false, t3 = false): boolean {
-  return !rex && !t3 && started && (run === null || run === "working" || run === "waiting_terminal" || run === "starting");
+export function inboxLaunchStops(started: boolean, run: InboxRunState | null, rex = false, t3 = false, turnError = false): boolean {
+  return !rex && !t3 && started && (run === null || run === "working" || run === "waiting_terminal" || run === "starting" || (run === "failed" && turnError));
 }
 
 /** A launch in Rex the Inbox cannot stop: it never learned the pane Rex made for it (`InboxLaunchRex.block`). */
@@ -4361,9 +4364,10 @@ export interface InboxAgent {
    * Set when the Inbox launched it: the launch's id and its thread; whether the host started it (`started`), its
    * run line's state (`run`, null: no line) and the name of the scratch folder its Delete removes (`scratch`, null in
    * a project), absent from an older Inbox. `adopted`: the Inbox only resumed it (the saved line's Resume), a session
-   * it did not start: no Delete for it, as for an agent it did not launch. Additive.
+   * it did not start: no Delete for it, as for an agent it did not launch. `turn_error`: its `failed` line is a turn
+   * that ended in an error, not a failed start (its session runs on: Stop as at rest). Additive.
    */
-  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
+  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; turn_error?: true; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
   /** `claude-code`, `codex`, `pi`, ... (`InboxAuthor.host`); null when nothing said. */
   host: string | null;
   /** The app it runs in when not its host's own (`INBOX_OH_MY_PI_RUNTIME`): its name is that app's (`inboxHostName`). Additive. */

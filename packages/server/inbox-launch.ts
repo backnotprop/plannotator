@@ -92,7 +92,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHostName, inboxId, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxId, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -240,9 +240,11 @@ interface Memo {
   /**
    * The session's last turn ended in an error it wrote down (`LaunchHost.turnError`), while it is idle: the run line
    * says it couldn't answer, with Try again. `noted`: the entry whose note is in the thread (one per entry).
-   * `tried`: the entry Try again sent the message past, which stands for nothing any more.
+   * `tried`: the entry Try again sent the message past, which stands for nothing any more. `item`: the person's
+   * message in this thread the failed turn was for, which Try again sends again; null when it was for none (a Ship
+   * note, another thread's item, nothing the host could name): no Try again. Absent: the host can't tell (Claude Code).
    */
-  turnError?: { key: string; at: number } | null;
+  turnError?: { key: string; at: number; item?: string | null } | null;
   turnErrorNoted?: string | null;
   turnErrorTried?: string | null;
   /**
@@ -1055,6 +1057,7 @@ export function createInboxLaunch(options: {
       respawnFailed: respawnFailedOf(memo),
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
+      turnErrorNoRetry: memo.turnError?.item === null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
       // In Orca the chat's agent reaches the Inbox as it does from the background (a Codex through its Inbox MCP server).
@@ -1130,9 +1133,10 @@ export function createInboxLaunch(options: {
   };
 
   /**
-   * A launched session whose host writes its failed turns down (Claude Code): once it is idle, the error its last turn
-   * ended in becomes one note in the thread, from the session, in the words Codex's and Pi's failed turns use, and the
-   * run line's "couldn't answer" with Try again. A turn that runs, or a last turn that ended well, clears the line;
+   * A launched session whose host says how its last turn ended (`LaunchHost.turnError`): once it is idle, the error
+   * that turn ended in is the run line's "couldn't answer" with Try again, and (Claude Code, which writes it only in
+   * its transcript) one note in the thread, from the session, in the words Codex's and Pi's failed turns use; a host
+   * that wrote its own note when the turn ended (`noted`) gets no second one. A turn that runs, or a last turn that ended well, clears the line;
    * the note stays. Only a session this Inbox started, never one it did not.
    */
   const watchTurnError = (root: InboxMessage) => {
@@ -1147,8 +1151,9 @@ export function createInboxLaunch(options: {
     let found = !live || live.busy === true ? null : readTurnError(host, root, session, live, memo);
     if (!live || live.busy === true) memo.turnErrorRead = null;
     if (found && found.key === memo.turnErrorTried) found = null;
-    memo.turnError = found ? { key: found.key, at: found.at } : null;
-    if (found && memo.turnErrorNoted !== found.key) {
+    memo.turnError = found ? { key: found.key, at: found.at, ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
+    // A host that wrote the note itself when the turn ended (`noted`) gets no second one: only the line follows it.
+    if (found && memo.turnErrorNoted !== found.key && !found.noted) {
       memo.turnErrorNoted = found.key;
       startLog(launch.id, `${launch.agent} ${session}: the turn ended with an error: ${found.text.slice(0, 2000)}`);
       log(`Inbox launch ${launch.id}: a ${host.name} turn ended with an error: ${found.text.slice(0, 200)}`);
@@ -1159,7 +1164,18 @@ export function createInboxLaunch(options: {
         log,
       );
     }
-    if ((was?.key ?? null) !== (memo.turnError?.key ?? null)) options.onChange();
+    if ((was?.key ?? null) !== (memo.turnError?.key ?? null) || was?.item !== memo.turnError?.item) options.onChange();
+  };
+
+  /**
+   * The item a host's failed turn was for, when Try again may send it again: the person's own message in this
+   * launch's thread that this session took (as `store.sendAgain` takes it). Anything else (a Ship note, the
+   * Inbox's notes, another thread's reply or tag, an id the store doesn't know, none): null, and no Try again.
+   */
+  const sendableAgain = (root: InboxMessage, session: string, item: string | null): string | null => {
+    const message = item ? store.message(item) : null;
+    if (!message || message.thread_id !== root.thread_id || message.author.kind !== "person" || isInboxNote(message)) return null;
+    return message.delivery?.session === session ? message.id : null;
   };
 
   /**
@@ -1967,7 +1983,7 @@ ${result.text}`);
       ? row.delivery
       : word
         ? null
-        : runLine?.state === "failed" || runLine?.state === "missing"
+        : (runLine?.state === "failed" && !runLine.turn_error) || runLine?.state === "missing"
           ? { ...pending, state: "undelivered" as const, reason: "undelivered" as const, send_now: false }
           : row.delivery;
     // A routine's run going (its newest divider's own launch): New at least until it ends (list.ts), and the window
@@ -2507,9 +2523,10 @@ ${result.text}`);
   const tryAgain = (root: InboxMessage, host: LaunchHost): void => {
     const launch = root.launch!;
     const memo = memoOf(launch);
-    // A turn that ended in an error: the person's message it was for goes to the session once more.
+    // A turn that ended in an error: the person's message it was for goes to the session once more. A turn that was
+    // for nothing Try again may send (its line offers none; an older window's press): nothing is sent.
     if (!launch.error && memo.turnError && runOfRoot(root)?.turn_error) {
-      sendAgain(root, memo);
+      if (memo.turnError.item !== null) sendAgain(root, memo);
       return;
     }
     // A reply's respawn that did not take: respawn once more (the session exists; a new start would make a second).
@@ -2535,13 +2552,16 @@ ${result.text}`);
   };
 
   /**
-   * Try again on a turn that ended in an error: the person's latest message the session took goes to it again
-   * (`store.sendAgain`), unless something of theirs still waits for it (that goes in anyway). The error's entry
-   * stands for nothing after this: the line goes until the session's next turn ends.
+   * Try again on a turn that ended in an error: the person's message that turn was for (`turnError.item`), or, from a
+   * host that can't tell (Claude Code), their latest message the session took, goes to it again (`store.sendAgain`),
+   * unless something of theirs still waits for it (that goes in anyway). The error's entry stands for nothing after
+   * this: the line goes until the session's next turn ends.
    */
   const sendAgain = (root: InboxMessage, memo: Memo): void => {
     const session = inboxLaunchedSession(root)!;
-    if (personPending(session).length === 0) {
+    const item = memo.turnError?.item;
+    if (personPending(session).length === 0 && item) store.sendAgain(item, session);
+    else if (personPending(session).length === 0) {
       const last = store
         .threadMessageIds(root.thread_id)
         .map((id) => store.message(id))
@@ -3114,7 +3134,7 @@ ${result.text}`);
      * reply starts it again (`maybeRespawn`, so a Stop holds across an Inbox restart too), and a deleted launch's
      * session never gets it.
      */
-    async deliver(agent: string, session: string, text: string): Promise<LaunchDelivery> {
+    async deliver(agent: string, session: string, text: string, item?: string): Promise<LaunchDelivery> {
       if (!Object.hasOwn(hosts, agent)) return "queue";
       const host = hosts[agent]!;
       if (!host.deliver) return "queue";
@@ -3126,7 +3146,7 @@ ${result.text}`);
       if (launch.deleted_at || stopping.has(launch.id) || deleting.has(launch.id)) return "hold";
       if (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id)) return "hold";
       const controller = new AbortController();
-      const call = host.deliver(launch, text, controller.signal).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+      const call = host.deliver(launch, text, controller.signal, item).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
       const one = { controller, done: call };
       const under = delivering.get(launch.id) ?? delivering.set(launch.id, new Set()).get(launch.id)!;
       under.add(one);
@@ -3234,8 +3254,9 @@ ${result.text}`);
     didNotStart(threadId: string): boolean {
       const root = store.message(threadId)?.thread_id === threadId ? threadLaunch(threadId) : undefined;
       if (!root?.launch) return false;
-      const state = runOfRoot(root)?.state;
-      return state === "failed" || state === "missing" || state === "stopped";
+      const run = runOfRoot(root);
+      // A failed turn is no failed start: its session runs on.
+      return (run?.state === "failed" && !run.turn_error) || run?.state === "missing" || run?.state === "stopped";
     },
 
     /** A launched thread's attach command (the ⋯ menu's Copy, also while the agent rests and has no line), or null. */
@@ -3285,8 +3306,9 @@ ${result.text}`);
     resumes(threadId: string, session: string | null | undefined): boolean {
       const root = launchedRootOf(threadId, session);
       if (!root || !hostOf(root.launch!)) return false;
-      const state = runOfRoot(root)?.state;
-      return state !== "missing" && state !== "failed";
+      const run = runOfRoot(root);
+      // A failed turn is no failed start: its session runs on and takes the reply.
+      return run?.state !== "missing" && (run?.state !== "failed" || run.turn_error === true);
     },
 
     /** Whether the session this thread's launch started is gone (the line's "missing"), however recently it was heard from. */
@@ -3306,15 +3328,17 @@ ${result.text}`);
      * Every launched session not deleted, as the Agents section reads it (packages/server/inbox-agents-list.ts): its
      * run line's state (null: no line, which is live and idle, or resting with nothing waiting on it). An agent with
      * no host here (a downgrade) is left out, as it has no line. `adopted`: a session the Inbox only resumed (the saved
-     * line's Resume), which it did not start.
+     * line's Resume), which it did not start. `turn_error`: its `failed` line is a turn that ended in an error, not a
+     * failed start (its session runs on).
      */
-    agents(): { launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
+    agents(): { launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
       return inOnePass(() =>
         roots().flatMap((root) => {
           const launch = root.launch!;
           const session = inboxLaunchedSession(root);
           if (launch.deleted_at || !session || !hostOf(launch)) return [];
-          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: runOfRoot(root)?.state ?? null, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
+          const run = runOfRoot(root);
+          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
     },

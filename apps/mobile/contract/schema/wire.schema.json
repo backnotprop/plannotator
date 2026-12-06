@@ -1765,6 +1765,10 @@
                 }
               ]
             },
+            "turn_error": {
+              "type": "boolean",
+              "const": true
+            },
             "scratch": {
               "anyOf": [
                 {
@@ -4876,6 +4880,7 @@
             "kind": {
               "type": "string",
               "enum": [
+                "send",
                 "start",
                 "tell",
                 "watch"

@@ -336,6 +336,22 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
     expect((await host.sessions())(session)).toMatchObject({ state: "running" });
   }, 15_000);
 
+  test("a run that ends in an error: its one note as Oh My Pi, and the host says so for the run line until a reply starts it again", async () => {
+    const { fake, host, started, agentNotes } = setup({ noConnect: true, turnOnStart: true, turnError: "401 expired" });
+    const { launch, session, root } = await started();
+    const note = await until("the note in the thread", () => agentNotes(root)[0]);
+    expect(note.body).toBe("Oh My Pi's turn ended with an error: 401 expired");
+    expect(note.author).toMatchObject({ kind: "agent", host: "pi", session, name: "Oh My Pi" });
+    // The engine's run line reads this ("couldn't answer"); `noted`: the note above is the only one.
+    expect(host.turnError!(launch, session)).toMatchObject({ text: "401 expired", noted: true });
+    // A reply that starts it again: the new process's run ends well, and the line has nothing to say.
+    fake.configure({ turnError: null });
+    await host.stop(session);
+    expect((await host.resume(launch)).failure).toBeNull();
+    expect(host.turnError!(launch, session)).toBeNull();
+    expect(agentNotes(root)).toHaveLength(1);
+  }, 15_000);
+
   test("an extension dialog (an approval Oh My Pi asks before an action) is answered Cancel, and the thread says so as Oh My Pi", async () => {
     const { fake, started, agentNotes } = setup({ noConnect: true, dialogOnStart: true, dialog: { method: "select", title: "Allow bash: rm -rf build?", options: ["Approve", "Deny"] } });
     const { root, session } = await started();

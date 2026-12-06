@@ -169,6 +169,22 @@ describe("the cloud wake", () => {
     await until(async () => (await w.wakeOf(sent.thread_id, note.id))?.state === "started");
   });
 
+  test("a coordinator's new thread to a paired cloud agent (send) wakes it as the coordinator's words, with the tell notice", async () => {
+    const hook = stubRoutine();
+    const w = await world({ gapMs: 50 });
+    const agent = await w.pair(hook.url);
+    const first = await w.send(agent.session, "Hello.");
+    await until(async () => (await w.wakeOf(first.thread_id, first.message.id))?.state === "started");
+    const project_id = w.server.store.message(first.message.id)!.project_id;
+    const { message } = w.server.store.startPersonThread({ project_id, body: "Draft the changelog for this week's merged PRs.", to: { host: "cloud-claude", session: agent.session }, idempotency_key: "coordinator-send-1", thread_name: "Weekly changelog", coordinator_note: { coordinator: "crd_1", name: "Release week", host: "claude-code", kind: "send" } });
+    await w.server.cloudWake.sweep();
+    await until(() => hook.seen.length === 2);
+    const text = hook.seen[1]!.body.text as string;
+    expect(text.split("\n")[0]).toBe("Plannotator Inbox: the person's coordinator wrote to you (Nightly fixer).");
+    expect(text).toContain(["The coordinator's message:", "", coordinatorTellNotice("Claude Code"), "", "Draft the changelog for this week's merged PRs."].join("\n"));
+    await until(async () => (await w.wakeOf(message.thread_id, message.id))?.state === "started");
+  });
+
   test("no answer in time is uncertain and never sent again, after a restart of the sweep too", async () => {
     const hook = stubRoutine();
     hook.replies.push({ status: 200, delayMs: 600 });
