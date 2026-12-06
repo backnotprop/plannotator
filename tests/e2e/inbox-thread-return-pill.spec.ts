@@ -165,6 +165,9 @@ test('phone: the same link shows "↓ Back" in the foot row, and pressing it put
     await expect(page.locator('section.ib-pane')).toBeVisible();
     // The newest message (the arrival of the desktop case) is the end of the thread; the link is in the one before it.
     const link = page.locator(`[data-message-article="${world.latest}"] a[href*="msg="]`);
+    // With an arrival after it, the message with the link opens folded to one line: open it first.
+    if ((await link.count()) === 0) await page.locator(`[data-message-article="${world.latest}"] [data-fold-head]`).click();
+    await expect(link).toBeVisible();
     await link.scrollIntoViewIfNeeded();
     await settled(page);
     const before = await latestOffset(page);
