@@ -1,9 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import type { ListModel } from '../api';
+import type { InboxEvent, ListModel } from '../api';
 import { heldThread, isThreadStale } from '../data/queries/thread';
 import { machineOf } from '../inboxUrl';
-import { listsThread, openThreadRead, type RecordBatch } from '../openThreadReads';
+import { listsThread, openThreadRead, threadOfRecord, type RecordBatch } from '../openThreadReads';
 import type { KeyedSignal } from '../signal';
 import { STALE_OPEN_MS } from '../threadFlights';
 import type { PaneReads } from './paneReads';
@@ -101,19 +101,26 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
       }
       return readAll(owed) ?? Promise.resolve(null);
     },
-    /** A record from a linked machine: its threads on screen read again once its frames pause. */
-    machineFrame: (machine: string) => {
+    /**
+     * A record from a linked machine: its threads on screen read again once its frames pause. A record that names its
+     * thread (openThreadReads.ts `threadOfRecord`) reads only that thread, not every one of that machine's threads on
+     * screen; one that names none (a project, a card, a kind this build does not know) reads them all.
+     */
+    machineFrame: (machine: string, record: InboxEvent | null = null) => {
+      // A kind this build does not know (a newer machine's) names none.
+      const named = record ? threadOfRecord(record) : null;
+      const concerns = (threadId: string) => machineOf(threadId) === machine && (named === null || threadId === named);
       if (!split()) {
         // Main's: the open thread of that machine, on one timer whichever thread set it.
         const thread = open();
-        if (!thread || machineOf(thread) !== machine) return;
+        if (!thread || !concerns(thread)) return;
         if (oneTimer) clearTimeout(oneTimer);
         oneTimer = setTimeout(() => void reads.refreshThread(thread), MACHINE_THREAD_WAIT_MS);
         return;
       }
-      owe((threadId) => machineOf(threadId) === machine);
+      owe(concerns);
       for (const threadId of shown()) {
-        if (machineOf(threadId) !== machine) continue;
+        if (!concerns(threadId)) continue;
         const timer = machineTimers.get(threadId);
         if (timer) clearTimeout(timer);
         machineTimers.set(

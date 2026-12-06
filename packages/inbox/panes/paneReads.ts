@@ -286,9 +286,11 @@ export function createPaneReads(deps: PaneReadsDeps) {
     r.loaded = null;
     // Opened a moment ago and current since (data/queries/thread.ts): drawn at once from the cache while its read goes
     // out again below. What the open does with its first read (the look, what it opened with) waits for that read.
-    // Only this Inbox's own listed threads; a copy that may have missed something is dropped, so it is never drawn.
+    // Only listed threads; a copy that may have missed something is dropped, so it is never drawn. A linked machine's
+    // copy is current as this Inbox's own are: its records and its going away mark it stale (data/apply/stream.ts
+    // `staleMachineRecord`, `staleMachineThreads`), as a gap in this Inbox's own stream marks every copy.
     if (newOpen) {
-      const cached = !machineOf(threadId) && listsThread(deps.latest(), threadId) ? showableThread(client, threadId) : null;
+      const cached = listsThread(deps.latest(), threadId) ? showableThread(client, threadId) : null;
       if (cached) setLoad(paneId, null);
       else if (heldThread(client, threadId)) dropThread(client, threadId);
     }
