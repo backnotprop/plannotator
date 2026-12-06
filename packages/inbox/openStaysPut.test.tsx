@@ -27,7 +27,7 @@ import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
 import { MARK_READ_LOOK_WAIT_MS } from './markRead';
 import { PHONE_QUERY } from './phone';
-import { rowInSlot, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
+import { rowInSlot, SETTLE_AFTER_SIDEBAR_MS, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
 import { resetListGroupsForTests } from './listGroups';
 import { hover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
@@ -184,6 +184,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  restoreBeat?.();
   act(() => root?.unmount());
   host?.remove();
   // Which groups are closed is kept for the page (listGroups.ts): each test starts with Quiet and Snoozed closed.
@@ -247,6 +248,51 @@ function closeThread() {
   });
 }
 
+/** Puts the real clearTimeout back after `holdBeat` (also after a test that failed before its beat ended). */
+let restoreBeat: (() => void) | null = null;
+
+/**
+ * Runs `close` with the settle's beat held (App.tsx: the close sets a timer of SETTLE_BEAT_MS, or
+ * SETTLE_AFTER_SIDEBAR_MS, before the rows settle), so the test reads the list inside the beat however slow the
+ * runner is. `end()` lets the beat run out, as the timer would, unless the window cleared it.
+ */
+function holdBeat(close: () => void): { end: () => Promise<void> } {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const held = new Map<unknown, () => void>();
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== SETTLE_BEAT_MS && ms !== SETTLE_AFTER_SIDEBAR_MS) return realSet(fn, ms, ...rest);
+    const id = { heldBeat: held.size + 1 };
+    held.set(id, () => fn(...rest));
+    return id;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((id: unknown) => {
+    if (held.delete(id)) return;
+    return realClear(id as ReturnType<typeof setTimeout>);
+  }) as typeof clearTimeout;
+  restoreBeat = () => {
+    globalThis.clearTimeout = realClear;
+    restoreBeat = null;
+  };
+  try {
+    close();
+  } finally {
+    globalThis.setTimeout = realSet;
+  }
+  // The close started the beat (a timer, not an immediate settle).
+  expect(held.size).toBeGreaterThan(0);
+  return {
+    end: async () => {
+      const due = [...held.values()];
+      held.clear();
+      restoreBeat?.();
+      await act(async () => {
+        for (const run of due) run();
+      });
+    },
+  };
+}
+
 /** A mouse or a finger lands (the window's last way of acting becomes a pointer). */
 function pointerDown(target: EventTarget = document.body) {
   act(() => {
@@ -292,14 +338,15 @@ test.skipIf(!hasDom)('opening a second row while one is open moves nothing; clos
   expect(sectionOfRow(el, first!)).toBe('new');
   expect(rowOf(el, first!)!.classList.contains('ib-u')).toBe(false);
 
-  closeThread();
+  // The beat is held while the test looks: on a slow runner a real 20 ms wait could outlast it.
+  const beat = holdBeat(closeThread);
   // The list widened; the rows wait out the beat, and focus is on the closed row.
   await wait(20);
   expect(el.querySelector('section.ib-pane')).toBeNull();
   expect(order(el)).toEqual(before);
   expectFocusOn(rowOf(el, second!), 'the closed row');
-  // Then they settle: both read rows leave for folded Quiet.
-  await wait(SETTLE_BEAT_MS + 60);
+  // Then the beat ends and they settle: both read rows leave for folded Quiet.
+  await beat.end();
   await until(() => rowOf(el, first!) === null && rowOf(el, second!) === null, 'the settle');
   expect(el.querySelector('[data-section-id="quiet"] .ib-n')?.textContent).toBe('2');
   // Focus is never dropped to the page: the row that now sits in the closed row's slot has it.
