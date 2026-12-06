@@ -2,7 +2,7 @@
  * A bulk Merge from Reviews' picks, as each row merges and after (mergedHere.ts, mergedTurn.ts, reviewPicks.tsx). What
  * regresses:
  *  - the list read again at once after the run, so the rows that merged leave before anyone sees them merged; or read
- *    never (a timer lost), or after the page is gone (a timer left behind); the person's refresh made to wait;
+ *    never (a timer lost, or dropped as the page goes, leaving the list stale), or twice; the person's refresh made to wait;
  *  - a row that merged here still pickable while picking goes on (a click or Select all picking a row with no box);
  *  - the turn into merged moving anything under reduced motion, or rows answered together turning all at once.
  *
@@ -208,7 +208,7 @@ test('after a Merge the rows stay, merged, until the hold after the last one end
   expect(reads).toBe(1);
 });
 
-test('the person’s refresh during the hold reads at once, and no second read follows; leaving the page drops the held read', async () => {
+test('the person’s refresh during the hold reads at once, and no second read follows; leaving the page reads then, once', async () => {
   if (!hasDom) return;
   jest.useFakeTimers();
   mount();
@@ -224,7 +224,7 @@ test('the person’s refresh during the hold reads at once, and no second read f
   tick(10_000);
   expect(reads).toBe(1);
 
-  // Again, and the page goes before the hold ends: nothing reads after it.
+  // Again, and the page goes before the hold ends: it reads as it goes, and nothing after.
   act(() => root!.unmount());
   root = null;
   forgetMergedHere();
@@ -237,8 +237,9 @@ test('the person’s refresh during the hold reads at once, and no second read f
   await answerMerged(0);
   act(() => root!.unmount());
   root = null;
+  expect(reads).toBe(1);
   tick(10_000);
-  expect(reads).toBe(0);
+  expect(reads).toBe(1);
 });
 
 test('while picking goes on after a refusal, a row that merged here can’t be picked: not by a click, a group’s box or Select all', async () => {

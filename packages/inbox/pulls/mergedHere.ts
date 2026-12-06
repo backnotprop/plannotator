@@ -7,6 +7,11 @@
  * The rows turn in the order their merges were answered (mergedTurn.ts), at least `MERGED_TIMING.staggerMs` apart, and
  * the list is read again only `MERGED_TIMING.holdMs` after the last of them merged (`useReadAfterHold`), so they are
  * seen merged before they leave. A row merged here can no longer be picked (reviewPicks.tsx).
+ *
+ * From the first merge answered until that read, what Reviews' list and the board beside it show stays as it was
+ * (`useHeldWhileMerging`): an answer meanwhile (the server learnt of the merge and says so by an event) would take the
+ * rows away early, all at once, in a view of open PRs (Docket, Mine…). Rows, groups, counts and an empty view change
+ * together when the hold ends; the person's refresh ends it at once.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { InboxPull, InboxReviewRow } from '@plannotator/core/inbox-types';
@@ -27,12 +32,18 @@ let merged: Marks = new Map();
 /** When the last merge here was answered, and when the last row's turn starts (Date.now()). */
 let lastAnswered = -Infinity;
 let lastTurn = -Infinity;
+/** A merge here was answered and the list was not read again since: what the list shows is held. */
+let holding = false;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
 const read = () => merged;
+const readHolding = () => holding;
+const tell = () => {
+  for (const listener of listeners) listener();
+};
 
 /** This PR merged now (its merge was answered). */
 export function noteMergedHere(pull: InboxPull, at: string = new Date().toISOString()): void {
@@ -40,8 +51,27 @@ export function noteMergedHere(pull: InboxPull, at: string = new Date().toISOStr
   const turn = Math.max(now, lastTurn + MERGED_TIMING.staggerMs);
   lastAnswered = now;
   lastTurn = turn;
+  holding = true;
   merged = new Map(merged).set(pull.key, { pull, at, delay: turn - now });
-  for (const listener of listeners) listener();
+  tell();
+}
+
+/** The hold is over: the list shows the latest answer. */
+function endMergedHold(): void {
+  if (!holding) return;
+  holding = false;
+  tell();
+}
+
+/**
+ * `live` as it was when a merge here was first answered, while the hold lasts (the module's comment); else `live`.
+ * Only a render outside the hold is kept, so the value shown is the one on screen as the merges began.
+ */
+export function useHeldWhileMerging<T>(live: T): T {
+  const held = useSyncExternalStore(subscribe, readHolding, readHolding);
+  const kept = useRef(live);
+  if (!held) kept.current = live;
+  return held ? kept.current : live;
 }
 
 /** Every mark: what reads several rows (the picks) reads them once. */
@@ -70,41 +100,38 @@ export const mergedHoldLeft = (now: number = Date.now()): number => Math.max(0, 
 
 /**
  * The list's reads after a run: `later` reads once the hold is over (at once with nothing merged lately; a later ask
- * replaces one still waiting), `now` reads at once and drops one waiting (the person's refresh). Nothing waits past
- * the page: leaving it drops the read (the page reads when it opens again).
+ * replaces one still waiting), `now` reads at once and drops one waiting (the person's refresh). Each read ends the
+ * hold first. Leaving the page during the hold reads then, so the list is not left as it was.
  */
 export function useReadAfterHold(readList: () => void): { later: () => void; now: () => void } {
   const readRef = useRef(readList);
   readRef.current = readList;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
-    },
-    [],
-  );
-  return useMemo(() => {
+  const reads = useMemo(() => {
     const drop = () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+    };
+    const readNow = () => {
+      drop();
+      endMergedHold();
+      readRef.current();
     };
     return {
       later: () => {
         drop();
         const left = mergedHoldLeft();
-        if (left === 0) return readRef.current();
-        timer.current = setTimeout(() => {
-          timer.current = null;
-          readRef.current();
-        }, left);
+        if (left === 0) return readNow();
+        timer.current = setTimeout(readNow, left);
       },
-      now: () => {
-        drop();
-        readRef.current();
+      now: readNow,
+      unmount: () => {
+        if (timer.current) readNow();
       },
     };
   }, []);
+  useEffect(() => reads.unmount, [reads]);
+  return reads;
 }
 
 /** Tests only: nothing merged here. */
@@ -112,5 +139,6 @@ export function forgetMergedHere(): void {
   merged = new Map();
   lastAnswered = -Infinity;
   lastTurn = -Infinity;
-  for (const listener of listeners) listener();
+  holding = false;
+  tell();
 }

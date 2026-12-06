@@ -97,7 +97,7 @@ import type { InboxToastModel } from '../components/Toast';
 import { focusWhenGone, hiddenLabel, hideWithUndo, itemsBy, showRepoWithToast, showWithToast } from './hiddenPulls';
 import { markReviewedWithToast, useReviewedMarks } from './reviewedMarks';
 import { ReviewPicksContext, useReviewPicks } from './reviewPicks';
-import { useReadAfterHold } from './mergedHere';
+import { useHeldWhileMerging, useReadAfterHold } from './mergedHere';
 import { ReviewsPickBar } from './ReviewsPickBar';
 import { changeDocketWithToast, docketProgress, useDocket } from './docket';
 import { useKeptStack } from './keptStack';
@@ -185,8 +185,8 @@ const NO_LINKS: InboxPullsAnswer['links'] = {};
 const NO_FAILURES: RiskFailures = {};
 
 export function PullsPage(given: PullsPageProps) {
-  const model = given.state.model;
-  const answer = given.state.reviews;
+  // As they were while rows a Merge here just took are held merged (mergedHere.ts): they leave together, after it.
+  const { model, reviews: answer } = useHeldWhileMerging(given.state);
   // The filter offers the projects with a review here, or a GitHub or GitLab remote.
   const offered = useMemo(() => {
     const ids = answer ? reviewRowProjects(answer) : new Set(Object.values(model?.projects ?? {}).flat());
@@ -198,7 +198,7 @@ export function PullsPage(given: PullsPageProps) {
   const props = gone ? { ...given, project: null } : given;
   const { state, phone } = props;
   // The person's docket (docket.ts): the Docket view's rows, and its "3 of 7 reviewed".
-  const docket = useDocket();
+  const docket = useHeldWhileMerging(useDocket());
   const reviewedMarks = useReviewedMarks();
   const groups = useMemo(() => (model ? pullGroups(model, props.project, props.filter, docket) : null), [model, props.project, props.filter, docket]);
   // A stack the address names opens even when the view leaves it out (a link like `view=mine&stack=…`): never a blank pane.
