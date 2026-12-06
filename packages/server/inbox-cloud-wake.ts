@@ -9,7 +9,8 @@ import {
   type InboxCloudWake,
   type InboxCloudWakeItem,
 } from "@plannotator/core/inbox-cloud";
-import { inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
+import { coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
@@ -18,6 +19,17 @@ import { swarmNoticeOf } from "./inbox-swarm-wake";
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
+
+/**
+ * A coordinator's start or tell (experimental `coordinator`): the notice a local agent's wake leads with
+ * (coordinator-words.ts, its agent named from its host as there), so the words never read as the person's. Null: not one.
+ */
+function coordinatorNoticeOf(item: InboxMessage): string | null {
+  const note = item.coordinator_note;
+  if (note?.kind !== "start" && note?.kind !== "tell") return null;
+  const host = note.host && Object.hasOwn(INBOX_HOST_NAMES, note.host) ? INBOX_HOST_NAMES[note.host]! : "an agent";
+  return note.kind === "start" ? coordinatorStartNotice(host) : coordinatorTellNotice(host);
+}
 
 export interface InboxCloudWaker {
   status(session: string): "alive" | "dead" | null;
@@ -112,7 +124,8 @@ export function createInboxCloudWake(options: {
     const from = inboxSentFromLine(item);
     const notice = swarmNoticeOf(store, item);
     const body = from ? `${item.body}\n\n${from}` : item.body;
-    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0 };
+    const coordinator = coordinatorNoticeOf(item);
+    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(coordinator ? { coordinator } : {}) };
   };
 
   const wakeThread = async (agent: InboxCloudWakeAgent, threadId: string, listed: InboxMessage[]): Promise<number | null> => {
