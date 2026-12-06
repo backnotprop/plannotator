@@ -6921,6 +6921,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     combineLoading: () => !repoReadsBegun || repos.reading(),
     titleOf: (session) => live.labelOf(session) ?? live.titles()[session] ?? null,
+    runtimeOf: live.runtimeOfSession,
   });
 
   // Combine (packages/server/inbox-combine.ts): picked threads, one agent writes a new thread, then they are archived.
@@ -6931,6 +6932,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     reachFor: () => tidy.reachFor(),
     idleSince: (session) => live.lastIdleOf(session),
     titleOf: (session) => live.labelOf(session) ?? live.titles()[session] ?? null,
+    runtimeOf: live.runtimeOfSession,
     readBody,
     json,
     // Picked threads on a linked machine (inbox-combine-far.ts): read there, archived there through the outbox.

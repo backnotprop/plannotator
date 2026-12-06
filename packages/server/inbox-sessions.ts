@@ -86,6 +86,8 @@ export interface InboxLiveSession {
   inbox_off?: true;
   /** The session's label (issue #2450), on the window's route; absent when it has none. */
   label?: string;
+  /** The app it runs in when not its host's own (Oh My Pi): what names it. */
+  runtime?: InboxAgentRuntime;
 }
 
 /** A session the Agents section may list (`agentSessions`): live, or ended and heard from since a day's start. Times in ms. */
@@ -1047,6 +1049,7 @@ export function createInboxLiveSessions(options: {
         wrote_thread: lastWrote.has(session),
         send_now: entry.sendNow,
         ...(entry.inboxOff === true ? { inbox_off: true as const } : {}),
+        ...runtimeField(entry),
         order: lastWrote.get(session) ?? -1,
         started: entry.startedAt,
       });
