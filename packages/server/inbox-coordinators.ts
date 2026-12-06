@@ -199,7 +199,7 @@ const endedOf = (value: unknown) => {
 // Fields this build does not know are kept as they are, so a newer build's record survives an older build's write.
 function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as Partial<InboxCoordinatorThread> | null;
-  if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "adopted") || !isText(e.added_at)) return null;
+  if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
   const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
   const told =
@@ -324,7 +324,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
    * last day stays.
    */
   const pruneReleased = (c: InboxCoordinator, now: number) => {
-    const counted = (m: InboxCoordinatorThread) => m.how === "started" && now - Date.parse(m.added_at) < STARTS_DAY_MS;
+    const counted = (m: InboxCoordinatorThread) => m.how !== "adopted" && now - Date.parse(m.added_at) < STARTS_DAY_MS;
     const goneAt = (m: InboxCoordinatorThread) => Date.parse(m.released_at ?? m.done_at ?? "") || 0;
     const released = c.managed.filter((m) => !isLiveEntry(m) && !counted(m));
     const over = released.length - COORDINATOR_CAPS.released;

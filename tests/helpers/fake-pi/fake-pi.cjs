@@ -488,9 +488,23 @@ async function extension() {
       body: JSON.stringify({ session: sessionId, host: "pi", ...(OMP ? { plugin: { version: "0.28.70", on_disk: "0.28.70", host: "oh-my-pi" } } : {}), ...body }),
     });
   const taken = new Set();
-  const work = async (command) => {
+  const delivered = async (command) => {
     await post("/api/inbox/bridge/event", { type: "delivered", id: command.id }).catch(() => {});
     append("delivered.log", command.id);
+  };
+  const work = async (command) => {
+    // Config `deliveredLate` with `turnError`: a run that fails at once ends before the extension says `delivered`
+    // (Pi's extension says it once the run has started; a missing key or unknown model ends it first).
+    const late = !terminal && config().turnError && config().deliveredLate;
+    if (late) {
+      busy = true;
+      out({ type: "agent_start" });
+      await errorEnd();
+      await sleep(400);
+      await delivered(command);
+      return;
+    }
+    await delivered(command);
     const context = messageCount();
     busy = true;
     out({ type: "agent_start" });

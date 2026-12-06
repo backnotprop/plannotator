@@ -14,6 +14,8 @@
  * - `restart` starts the same session again, never a new one: a stopped one by the coordinator's note to that session,
  *   as the person's reply does (the coordinator's words, or `RESTART_WORDS`; a tell, counted as one); a failed start, a
  *   clone that failed or was stopped, or a turn that ended in an error, by Try again, as it was (the words are not sent).
+ *   A failed turn whose line offers no Try again (`no_retry`: nothing to send again) is refused as `not_stopped`: its
+ *   session is live, and tell gives it words.
  * - An agent the person stopped stays stopped: neither `restart` nor `tell` (`personStoppedRefusal`) starts it again;
  *   only the person's own reply does. The launch record keeps the person's Stop over an Inbox restart.
  */
@@ -119,6 +121,8 @@ export function createCoordinatorStop(deps: CoordinatorStopDeps) {
     if (run.state === "clone_failed" || run.state === "clone_cancelled") return tryAgain(c, threadId, words, "clone_again", `Cloning the repo of ${threadId} again; its agent starts once it is cloned.`);
     if (run.state === "missing") throw new InboxError("agent_unavailable", `The agent of ${threadId} is not installed on this computer any more. Tell the person.`);
     if (run.state === "failed" && run.untrusted) throw new InboxError("folder_untrusted", `The agent of ${threadId} does not trust its folder. Only the person can trust a folder: ask them to press Trust folder in that thread.`);
+    // A failed turn whose line offers no Try again: its session is live, so words go in with tell.
+    if (run.state === "failed" && run.turn_error && run.no_retry) throw new InboxError("not_stopped", `The last turn of ${threadId} failed and there is nothing to send again; its session is live. Use tell to give it words.`);
     if (run.state === "failed" && run.turn_error) return tryAgain(c, threadId, words, "send_again", `The last turn of ${threadId} ended in an error: the message it was answering goes to the same session once more.`);
     if (run.state === "failed" && !run.no_retry) return tryAgain(c, threadId, words, "try_again", `Trying the start of ${threadId} again, as it was.`);
     throw new InboxError("cannot_restart", `The Inbox cannot start the agent of ${threadId} again from here (${run.state}). Tell the person.`);

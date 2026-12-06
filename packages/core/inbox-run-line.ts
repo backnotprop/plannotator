@@ -131,6 +131,8 @@ export interface InboxRunEvidence {
   respawnUntrusted?: boolean;
   /** The session's last turn ended in an error it wrote down (Claude Code's transcript): when (ms); null otherwise. */
   turnErrorAt?: number | null;
+  /** That turn was for nothing Try again may send again (a Ship note, another thread's item, a refusal): no Try again. */
+  turnErrorNoRetry?: boolean;
   /** When the person pressed Stop, while it still holds. */
   stoppedByPersonAt: number | null;
   /** The host's words for a stop that was not the person's (`LaunchHost.stoppedNote`): the stopped line's `cause`. */
@@ -247,8 +249,9 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   const inGrace = e.now - e.startedAt < INBOX_RUN_START_GRACE_MS;
   if (e.live) {
     if (e.live.busy === true) return line("working", { since: iso(e.live.busySince) });
-    // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again.
-    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt) });
+    // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
+    // was for nothing Try again may send again (`turnErrorNoRetry`).
+    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}) });
     return e.turnWaiting && inGrace ? starting() : null;
   }
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;

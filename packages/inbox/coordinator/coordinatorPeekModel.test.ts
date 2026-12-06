@@ -94,6 +94,8 @@ test('events: every kind known, in time order; a merge only with the time the In
   ]);
   expect(peekEvents(thread({ pulls: merged.pulls }), { how: 'adopted', added_at: at(8) }, []).map((e) => e.text)).toEqual(['PR #398 added', 'PR #398 merged']);
   expect(peekEvents(thread(), { how: 'adopted', added_at: at(8) }, []).map((e) => e.text)).toEqual(['Took it on']);
+  // A thread it opened to an agent already running: it started the thread, it did not take one on.
+  expect(peekEvents(thread(), { how: 'sent', added_at: at(8) }, []).map((e) => e.text)).toEqual(['Started it']);
   // Merged with no time seen: no merge event is made up.
   const noTime = thread({ pulls: [{ key: 'gh:o/r#5', label: '#5', state: 'merged', added_at: null, read_at: null, checks: null, review: null }] });
   expect(peekEvents(noTime, { how: 'started', added_at: at(8) }, []).map((e) => e.text)).toEqual(['Started it']);

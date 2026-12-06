@@ -48,7 +48,7 @@ export function createInboxVibeWake(options: {
   /** The wake command for an item and the session it goes to (the bridge's `replyCommand`). */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** The launch engine's `deliver` for a Vibe session. */
-  deliver: (session: string, text: string) => Promise<LaunchDelivery>;
+  deliver: (session: string, text: string, item: string) => Promise<LaunchDelivery>;
   /** The Inbox ids of every launched Vibe session that is not deleted. */
   launched: () => ReadonlySet<string>;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off). */
@@ -127,7 +127,7 @@ export function createInboxVibeWake(options: {
       return false;
     }
     claimed.add(key);
-    const result = await options.deliver(session, codexWakeText(options.commandOf(item, session))).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+    const result = await options.deliver(session, codexWakeText(options.commandOf(item, session)), id).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
     if (result === "delivered") {
       retryAt.delete(key);
       try {

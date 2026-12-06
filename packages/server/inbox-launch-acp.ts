@@ -34,7 +34,7 @@ import { existsSync } from "node:fs";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext } from "./inbox-launch-host";
+import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -107,6 +107,8 @@ export interface AcpProcess extends AcpTarget {
   ready: boolean;
   /** The turn running now (or held for the caller `takeTurn` just woke), since when (ms). */
   turn: { since: number } | null;
+  /** The last turn's error, refusal or limit (its note is in the thread): null once a turn starts or one ends well. */
+  failed?: LaunchTurnError | null;
   /** Callers waiting for the turn to end, in order: each is told whether it holds the next turn. */
   waiting: ((ok: boolean) => void)[];
   waiters: Map<string, { resolve: (result: AcpRpc) => void; reject: (error: Error) => void }>;
@@ -279,16 +281,25 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     if (!ok) releaseWaiting(p);
   };
 
-  /** One turn: the text as `session/prompt`; when it ends, the next caller waiting gets the turn. */
-  const prompt = (p: AcpProcess, text: string) => {
+  /**
+   * One turn: the text as `session/prompt`; when it ends, the next caller waiting gets the turn. `item`: the Inbox item
+   * the text is for (the wake's), null for the Inbox's own words (a Deny's reason).
+   */
+  const prompt = (p: AcpProcess, text: string, item: string | null) => {
     p.turn = { since: Date.now() };
+    p.failed = null;
     threads?.onChange();
     // Unique across Inbox runs: a note's idempotency key never meets an earlier run's.
     const turnKey = `${p.ref}-${randomUUID()}`;
+    // The run line's "couldn't answer" (`turnError`) for a turn whose note is in the thread, until the next turn starts.
+    const failed = (text: string, again: string | null) => (p.failed = { key: turnKey, text, at: Date.now(), noted: true, item: again });
     void request(p, "session/prompt", { sessionId: p.ref, prompt: [{ type: "text", text }] }, null)
       .then((result) => {
         const said = spec.stopNote(result.stopReason);
-        if (said) note(p, said, `${spec.notePrefix}-stop-${p.launchId}-${turnKey}`, true);
+        if (!said) return;
+        note(p, said, `${spec.notePrefix}-stop-${p.launchId}-${turnKey}`, true);
+        // A refusal repeats, and a token or turn limit would send the whole request again after the work done: no Try again.
+        failed(said, null);
       })
       .catch((error: unknown) => {
         if (p.exited) return;
@@ -296,6 +307,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${program} ${p.ref}: the turn ended with an error: ${text.slice(0, 2000)}`);
         ctx.log(`Inbox launch ${p.launchId}: a ${name} turn ended with an error: ${text.slice(0, 200)}`);
         note(p, launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
+        failed(text, item);
       })
       .finally(() => {
         permissions?.turnEnded(p.ref);
@@ -305,14 +317,14 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   };
 
   /** Wait for the turn, then start it with `text`; false (and nothing sent) when the process ended, is ending, or `signal` aborted meanwhile. */
-  const nextTurn = async (p: AcpProcess, text: string, signal?: AbortSignal): Promise<boolean> => {
+  const nextTurn = async (p: AcpProcess, text: string, item: string | null, signal?: AbortSignal): Promise<boolean> => {
     if (!(await takeTurn(p, signal))) return false;
     if (p.exited || p.ending !== null || signal?.aborted) {
       // The turn held for this caller goes on, so neither Stop nor the next caller waits on a turn that never starts.
       handOn(p);
       return false;
     }
-    prompt(p, text);
+    prompt(p, text, item);
     return true;
   };
 
@@ -529,6 +541,11 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
     },
 
+    /** The error, refusal or limit its last `session/prompt` answered (its note is already in the thread). */
+    turnError(_launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
+      return bySession(session)?.failed ?? null;
+    },
+
     /** A new process on the session (`session/load`): the waiting reply then goes in as a turn (`deliver`). */
     async resume(launch: InboxLaunchRecord): Promise<ResumeResult> {
       const ref = launch.session_ref!;
@@ -563,14 +580,14 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
      * Stop, Delete, hand-off or exit meanwhile answers `hold`, as the engine does for a stopped session: the item
      * waits in the Inbox for the session's next start, never recorded as delivered.
      */
-    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal): Promise<LaunchDelivery> {
+    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal, item?: string): Promise<LaunchDelivery> {
       const ref = launch.session_ref;
       if (!ref) return { failed: "the session has not started" };
       const under = spawning.get(ref);
       if (under) await under.done;
       const p = running(ref);
       if (!p?.ready) return { failed: `${name} is not running` };
-      return (await nextTurn(p, text, signal)) ? "delivered" : "hold";
+      return (await nextTurn(p, text, item ?? null, signal)) ? "delivered" : "hold";
     },
 
     /** The turn is cancelled (while one runs) and the process ends; a restart under way is cancelled and waited for. */
@@ -626,7 +643,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         respond: (target, id, result) => !target.exited && write(target as AcpProcess, { id, result }),
         followUp: (target, text) => {
           const p = target as AcpProcess;
-          void nextTurn(p, text);
+          void nextTurn(p, text, null);
         },
       });
       return permissions;

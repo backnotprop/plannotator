@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
+import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
@@ -89,7 +91,7 @@ function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean } = {}
   const wake = createInboxVibeWake({
     store,
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
-    deliver: (session, text) => launch.deliver("mistral-vibe", session, text),
+    deliver: (session, text, item) => launch.deliver("mistral-vibe", session, text, item),
     launched,
     log: () => {},
   });
@@ -109,7 +111,9 @@ function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean } = {}
     const pids = new Set(starts().map((start) => start.pid));
     return fake.rpc(method).filter((call) => pids.has(call.pid));
   };
-  return { store, project, folder, dataDir, vibeHome, fake, starts, rpc, launch, wake, send: (body: string) => sendWith(body), sendWith, stopRoute };
+  const retryRoute = (launchId: string) =>
+    launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+  return { store, project, folder, dataDir, vibeHome, fake, starts, rpc, launch, wake, send: (body: string) => sendWith(body), sendWith, stopRoute, retryRoute };
 }
 
 describe("Mistral Vibe through the launch engine, against the fake vibe-acp", () => {
@@ -217,6 +221,9 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     await until("the start failed", () => t.store.message(root.id)!.launch!.error);
     expect(t.store.message(root.id)!.launch!.error).toMatchObject({ code: "failed", text: VIBE_SIGNED_OUT });
     expect(await t.launch.runOf(root.id)).toMatchObject({ state: "failed", cause: VIBE_SIGNED_OUT });
+    // A failed start: its agent reads ended (no Stop), and the thread's launch did not start.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "ended", live: false, stops: false });
+    expect(t.launch.didNotStart(root.id)).toBe(true);
     await until("its process ended", () => t.starts().every((start) => !t.fake.alive(start.pid)));
   });
 
@@ -232,6 +239,62 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     expect(note.body).toBe("Vibe's turn ended with an error: Rate limit exceeded for mistral-medium-latest.");
     expect(note.author).toMatchObject({ host: "mistral-vibe", name: "Vibe" });
     expect(note.turn_error).toBe(true);
+  });
+
+  /** The thread's agent lines, the run line (swept as the Inbox does), and the coordinator watch's read of it. */
+  const afterTurn = async (t: ReturnType<typeof setup>, root: { id: string; thread_id: string }) => {
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    const run = await t.launch.runOf(root.id);
+    const notes = t.store
+      .threadMessageIds(root.id)
+      .map((id) => t.store.message(id)!)
+      .filter((m) => m.author.kind === "agent")
+      .map((m) => m.body);
+    return { run, notes, watch: coordinatorWatchStateOf(root.thread_id, run) };
+  };
+
+  test("a turn that fails makes the run line \"couldn't answer\" with one note; the coordinator's watch reads it as failed; the next good turn clears it", async () => {
+    const t = setup({ state: { failTurn: "Rate limit exceeded for mistral-medium-latest." } });
+    const root = await t.send("Do it.");
+    await until("the note", () => t.store.threadMessageIds(root.id).some((id) => t.store.message(id)!.author.kind === "agent"));
+    const failed = await afterTurn(t, root);
+    expect(failed.run).toMatchObject({ state: "failed", turn_error: true });
+    // An error on the person's own message: Try again is offered.
+    expect(failed.run!.no_retry).toBeUndefined();
+    expect(failed.notes).toEqual(["Vibe's turn ended with an error: Rate limit exceeded for mistral-medium-latest."]);
+    expect(failed.watch).toBe("failed");
+    // Its vibe-acp runs on, and Vibe never calls an Inbox MCP tool (no live session names it): listed live and idle
+    // with Stop, a reply goes to it, and no Ship or Reviews reader takes it for a start that failed.
+    expect(listedLaunchAgent(t.launch.agents(), root.launch!.id)).toMatchObject({ state: "idle", live: true, stops: true, launch: { run: "failed", turn_error: true } });
+    expect(t.launch.resumes(root.id, t.store.message(root.id)!.to!.session)).toBe(true);
+    expect(t.launch.didNotStart(root.id)).toBe(false);
+
+    t.fake.set({});
+    const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;
+    await until("the reply marked delivered", () => t.store.message(good.id)!.delivery);
+    await until("the line cleared", async () => (await afterTurn(t, root)).run === null);
+    expect((await afterTurn(t, root)).notes).toHaveLength(1);
+  });
+
+  test("a refusal is \"couldn't answer\" with its own note only, never a second one, and no Try again: a press sends nothing", async () => {
+    const t = setup({ state: { stopReason: "refusal" } });
+    const root = await t.send("Do it.");
+    await until("the note", () => t.store.threadMessageIds(root.id).some((id) => t.store.message(id)!.author.kind === "agent"));
+    const refused = await afterTurn(t, root);
+    // A refusal would only repeat: the line offers no Try again.
+    expect(refused.run).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+    expect(refused.notes).toEqual([vibeStopNote("refusal")!]);
+    expect(refused.notes).toEqual(["Vibe's turn ended with an error: the model refused to answer"]);
+    expect(refused.watch).toBe("failed");
+
+    // An older window's press: the message is not sent again.
+    const prompts = t.rpc("session/prompt").length;
+    const pressed = (await (await t.retryRoute(t.store.message(root.id)!.launch!.id))!.json()) as { run: { state: string } | null };
+    expect(pressed.run).toMatchObject({ state: "failed", no_retry: true });
+    await Bun.sleep(300);
+    t.launch.sweep(true);
+    expect(t.rpc("session/prompt")).toHaveLength(prompts);
+    expect(t.store.message(root.id)!.delivery).toBeTruthy();
   });
 
   test("an approval is the permission card; Allow once answers allow_once", async () => {

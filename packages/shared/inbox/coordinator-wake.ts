@@ -21,7 +21,7 @@ import type { InboxLaunchAgent, InboxRun } from "@plannotator/core/inbox-types";
 export type CoordinatorNotRunningWhy =
   /** The person stopped it: their choice; the window offers Restart. */
   | "stopped_by_you"
-  /** Its start failed and can be tried again: the run line under its chat offers Try again. */
+  /** Its start or last turn failed and can be tried again: the run line under its chat offers Try again. */
   | "failed"
   /** Its start failed and cannot be tried again (`no_retry`): nothing to press. */
   | "cannot"
@@ -35,8 +35,13 @@ export type CoordinatorNotRunningWhy =
 /** Wakes in a row, each ended again with no word from the person in its chat, after which the Inbox stops waking it. */
 export const COORDINATOR_WAKE_CAP = 6;
 
-/** The why for a wake that did not start it: a failed start the run line can try again, else a note not written or not taken. */
-export const coordinatorNotWokenWhy = (run: Pick<InboxRun, "state"> | null): CoordinatorNotRunningWhy => (run?.state === "failed" || run?.state === "clone_failed" ? "failed" : "not_woken");
+/**
+ * The why for a wake that did not start it: a failure the run line can try again, a failed start with no Try again
+ * (`no_retry`), else a note not written or not taken. A failed turn with nothing to send again (`turn_error` with
+ * `no_retry`, mostly a turn on the watch's own notes) is the last: its session is live, and Restart writes to it.
+ */
+export const coordinatorNotWokenWhy = (run: Pick<InboxRun, "state" | "no_retry" | "turn_error"> | null): CoordinatorNotRunningWhy =>
+  run?.state === "failed" && run.no_retry ? (run.turn_error ? "not_woken" : "cannot") : run?.state === "failed" || run?.state === "clone_failed" ? "failed" : "not_woken";
 
 /** On `GET /api/inbox/coordinators` only (never stored): the coordinator's session is not running and something needs it. */
 export interface CoordinatorNotRunning {
@@ -73,7 +78,7 @@ export type CoordinatorWakeStep =
  */
 export function coordinatorWakeStep(input: {
   chat: ReturnType<typeof coordinatorChatWake>;
-  run: Pick<InboxRun, "cause" | "agent" | "state"> | null;
+  run: Pick<InboxRun, "cause" | "agent" | "state" | "no_retry" | "turn_error"> | null;
   urgent: readonly string[];
   due: number;
   woke: { threads: readonly string[]; reminders: number } | null;
@@ -106,7 +111,7 @@ export function coordinatorWakeStep(input: {
   }
   if (!input.target) return say(notWoken);
   // Woken that many times in a row and ended each time: the person's to start (a failed start: the run line's Try again).
-  if ((input.streak ?? 0) >= COORDINATOR_WAKE_CAP) return say(notWoken === "failed" ? "failed" : "keeps_ending");
+  if ((input.streak ?? 0) >= COORDINATOR_WAKE_CAP) return say(notWoken === "failed" || notWoken === "cannot" ? notWoken : "keeps_ending");
   // The pace holds it: the wake goes by itself within the gap, so nothing needs the person yet. A wake that was never
   // taken did not start it, though: that is said.
   if (input.gapLeft > 0) return pendingWake ? say(notWoken) : { wake: false, not_running: null, forget: false, later: true };
@@ -125,7 +130,7 @@ export function coordinatorWakeUrgent(state: string, run: Pick<InboxRun, "stoppe
  * again), `stopped_by_you` (the person's Stop, or their Cancel of its clone), `missing` (its CLI is gone), `running`
  * (starting or at work: nothing to do), `unknown` (no line: it rests, or the Inbox runs none there; never woken).
  */
-export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
+export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex" | "turn_error"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
   if (!run) return "unknown";
   switch (run.state) {
     case "stopped":
@@ -135,7 +140,8 @@ export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_pe
     case "clone_cancelled":
       return "stopped_by_you";
     case "failed":
-      return run.no_retry ? "cannot" : "wake";
+      // A failed turn's line without Try again still has a live session: the note reaches it as a new turn.
+      return run.no_retry && !run.turn_error ? "cannot" : "wake";
     case "clone_failed":
       return "wake";
     case "missing":

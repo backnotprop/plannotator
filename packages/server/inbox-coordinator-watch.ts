@@ -630,7 +630,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     } else {
       const run = deps.chatRun?.(c) ?? null;
       const why = coordinatorNotWokenWhy(run);
-      setNotRunning(c.id, { why, threads: urgent.length, reminders: due.length, cause: why === "failed" ? (run?.cause ?? null) : null, agent: run?.agent ?? null });
+      setNotRunning(c.id, { why, threads: urgent.length, reminders: due.length, cause: why === "failed" || why === "cannot" ? (run?.cause ?? null) : null, agent: run?.agent ?? null });
     }
     return written;
   };

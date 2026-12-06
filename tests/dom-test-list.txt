@@ -115,6 +115,7 @@ packages/inbox/coordinator/coordinatorOff.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
 packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
+packages/inbox/coordinator/coordinatorSentThread.test.tsx
 packages/inbox/coordinator/coordinatorSettings.test.tsx
 packages/inbox/coordinator/coordinatorStartedThread.test.tsx
 packages/inbox/coordinator/presenceClear.test.tsx

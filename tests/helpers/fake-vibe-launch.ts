@@ -21,6 +21,8 @@ export interface FakeVibeLaunchState {
   turnMs?: number;
   /** Every turn fails with this error message (code -31002). */
   failTurn?: string | null;
+  /** Every turn ends with this stop reason instead of `end_turn` (`refusal`, `max_tokens`, `max_turn_requests`). */
+  stopReason?: string | null;
   /** `session/load` is refused as another Vibe process holding the session. */
   heldElsewhere?: boolean;
   models?: string[];
@@ -108,7 +110,7 @@ async function runTurn(turn) {
   }
   const now = state();
   const ms = turn.text.includes("SLOW") ? 600000 : (now.turnMs ?? 200);
-  turn.timer = setTimeout(() => (now.failTurn ? finish(turn, null, { code: -31002, message: now.failTurn }) : finish(turn, { stopReason: "end_turn" })), ms);
+  turn.timer = setTimeout(() => (now.failTurn ? finish(turn, null, { code: -31002, message: now.failTurn }) : finish(turn, { stopReason: now.stopReason || "end_turn" })), ms);
 }
 let buffer = "";
 process.stdin.on("data", (chunk) => {

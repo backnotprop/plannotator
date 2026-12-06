@@ -332,7 +332,7 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
     return [];
   });
   const neverOpened = seen.seq === 0;
-  if (t.entry.how === "started" && neverOpened && (state === "needs_person" || questionsOf(t).some(waiting))) wonder.push("They have never opened this thread.");
+  if (t.entry.how !== "adopted" && neverOpened && (state === "needs_person" || questionsOf(t).some(waiting))) wonder.push("They have never opened this thread.");
   return {
     id: t.entry.thread_id,
     name: threadName(t),

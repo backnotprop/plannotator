@@ -177,6 +177,15 @@ describe("who is listed, and how", () => {
     expect(byId("lch_starting")).toMatchObject({ session: "launch:lch_starting", launch: { started: false, run: "starting", scratch: "palette-helper" }, project: { id: "prj_ledger", name: "ledger" } });
   });
 
+  test("a launched agent whose turn failed, though no live session names it, is listed live and idle; only a failed start reads ended", () => {
+    const launch = (id: string, turnError: boolean) => ({ launch_id: id, session: `ses-${id}`, thread_id: `msg_${id}`, host: "codex", project_id: "prj_ledger", started_at: "2026-11-09T08:00:00.000Z", started: true, run: "failed" as const, turn_error: turnError, scratch: null });
+    const group = inboxAgentsGroup(evidence({ launches: [launch("lch_turn", true), launch("lch_start", false)] }));
+    const byId = (id: string) => group.agents.find((agent) => agent.id === id);
+    expect(byId("lch_turn")).toMatchObject({ state: "idle", live: true, launch: { run: "failed", turn_error: true } });
+    expect(byId("lch_start")).toMatchObject({ state: "ended", live: false });
+    expect(byId("lch_start")!.launch!.turn_error).toBeUndefined();
+  });
+
   test("a launched session no live session names is named by its own host's title (Antigravity's); a live session's own name wins", () => {
     const launch = (id: string, session: string) => ({ launch_id: id, session, thread_id: `msg_${id}`, host: "antigravity", project_id: "prj_ledger", started_at: "2026-11-09T08:00:00.000Z", started: true, run: null, scratch: null });
     const titles: Record<string, string> = { "ses-agy": "Fix the release notes", "ses-named": "Not this" };
