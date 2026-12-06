@@ -27,7 +27,6 @@ export type ShellScriptId =
   | 'transcript-handed-watch'
   | 'inbox-claim'
   | 'inbox-release'
-  | 'inbox-project'
   | 'probe'
   | 'host-pid'
 
