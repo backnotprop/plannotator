@@ -5,7 +5,7 @@
  * pass preflight, while untrusted projects, unconfigured folders, disabled overrides, and
  * escaped/broken project configs continue to refuse cleanly.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import {
   codexFolderTrusted,
   codexInboxMcpConfigured,
   createCodexLaunchHost,
+  parseCodexConfig,
 } from "./inbox-launch-codex";
 import { createInboxScheduled } from "./inbox-scheduled";
 
@@ -201,24 +202,80 @@ describe("Codex project-level .codex/config.toml preflight (#4000)", () => {
     expect(scratchRun.scheduled_run?.failed).toContain("not connected to Codex");
   });
 
-  test("windows project trust paths match case-insensitively and across / and \\ separators", () => {
-    const winForward = '[projects."c:/users/dev/Repo"]\ntrust_level = "trusted"\n';
-    expect(codexFolderTrusted(winForward, "C:\\Users\\Dev\\Repo", "win32")).toBe(true);
-    expect(codexFolderTrusted(winForward, "C:\\Users\\Dev\\Other", "win32")).toBe(false);
+  test("windows trust keys match as Codex matches them: ASCII case ignored, a \\\\?\\ prefix dropped, separators never rewritten", () => {
+    const trusted = (toml: string, folder: string, platform: NodeJS.Platform = "win32") => codexFolderTrusted(parseCodexConfig(toml), folder, platform);
+    const backslashKey = `[projects.'c:\\users\\dev\\Repo']\ntrust_level = "trusted"\n`;
+    expect(trusted(backslashKey, "C:\\Users\\Dev\\Repo")).toBe(true);
+    expect(trusted(backslashKey, "\\\\?\\C:\\Users\\Dev\\Repo")).toBe(true);
+    expect(trusted(backslashKey, "C:\\Users\\Dev\\Other")).toBe(false);
+    // Codex compares the path as written: a key spelled with forward slashes is not this folder's.
+    expect(trusted(`[projects.'c:/users/dev/Repo']\ntrust_level = "trusted"\n`, "C:\\Users\\Dev\\Repo")).toBe(false);
+    // A key with no trust level is passed over, as Codex passes it over.
+    expect(trusted(`[projects.'C:\\Users\\Dev\\Repo']\nother = 1\n[projects.'c:\\users\\dev\\repo']\ntrust_level = "trusted"\n`, "C:\\Users\\Dev\\Repo")).toBe(true);
+    // Elsewhere the lookup is exact: case is a different folder.
+    expect(trusted(`[projects.'/Work/Repo']\ntrust_level = "trusted"\n`, "/work/repo", "linux")).toBe(false);
     expect(codexInboxMcpConfigured(null, [], "win32")).toBe(false);
+  });
 
+  test("trust is decided per layer folder: a trusted repo root's layer counts even when the start folder is untrusted", async () => {
     const t = setup();
     mkdirSync(join(t.projectDir, ".git"), { recursive: true });
     writeFileSync(join(t.projectDir, ".git", "HEAD"), "ref: refs/heads/main\n");
     const sub = join(t.projectDir, "sub");
     mkdirSync(sub, { recursive: true });
-    const parentWin = t.projectDir.replace(/\//g, "\\");
-    const childSlash = sub.replace(/\\/g, "/").toLowerCase();
-    const mixed = `[projects.${JSON.stringify(parentWin)}]\ntrust_level = "trusted"\n[projects.${JSON.stringify(childSlash)}]\ntrust_level = "untrusted"\n`;
-    expect(codexFolderTrusted(mixed, sub, "win32")).toBe(false);
+    writeProjectCodexConfig(t.projectDir, PROJECT_MCP_ENTRY);
+    writeProjectCodexConfig(sub, "[mcp_servers.plannotator-inbox]\nenabled = false\n");
+    // The root is trusted, the subfolder explicitly not: Codex loads the root's layer and leaves out the subfolder's.
+    writeFileSync(
+      join(t.codexHome, "config.toml"),
+      `[projects.${JSON.stringify(t.projectDir)}]\ntrust_level = "trusted"\n[projects.${JSON.stringify(sub)}]\ntrust_level = "untrusted"\n`,
+    );
+    expect(await t.codexHost.available([sub])).toEqual({ ok: true, version: "0.171.0" });
+
+    // Both trusted: the subfolder's `enabled = false` is closer and wins.
+    writeFileSync(join(t.codexHome, "config.toml"), `[projects.${JSON.stringify(t.projectDir)}]\ntrust_level = "trusted"\n`);
+    expect(await t.codexHost.available([sub])).toMatchObject({ ok: false, code: "tool_off" });
+
+    // `project_root_markers = []`: Codex finds no project root, so only the start folder's own layer applies.
+    writeProjectCodexConfig(sub, "# nothing here\n");
+    writeFileSync(join(t.codexHome, "config.toml"), `project_root_markers = []\n[projects.${JSON.stringify(t.projectDir)}]\ntrust_level = "trusted"\n`);
+    expect(await t.codexHost.available([sub])).toMatchObject({ ok: false, code: "tool_off" });
+    expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
   });
 
-  test("project-level enabled = false disables global entry for that project, and enabled = true re-enables disabled global entry", async () => {
+  test("the merged entry is judged as Codex judges it: a global command under a project url is refused", async () => {
+    const globalEntry = ["[mcp_servers.plannotator-inbox]", 'command = "plannotator"', 'args = ["inbox", "mcp"]', ""].join("\n");
+    const t = setup((dir) => `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n\n${globalEntry}`);
+    // Codex merges key by key: command, args and url in one entry, which it refuses ("url is not supported for stdio").
+    writeProjectCodexConfig(t.projectDir, '[mcp_servers.plannotator-inbox]\nurl = "http://127.0.0.1:4321/mcp"\n');
+    expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
+    // A folder without a project layer keeps the global entry.
+    expect(await t.codexHost.available([t.otherDir])).toEqual({ ok: true, version: "0.171.0" });
+    expect(await t.codexHost.available()).toEqual({ ok: true, version: "0.171.0" });
+
+    // A project layer that only adds an environment keeps the global command usable.
+    writeProjectCodexConfig(t.projectDir, '[mcp_servers.plannotator-inbox.env]\nPLANNOTATOR_X = "1"\n');
+    expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
+
+    // A command given as an array is not a command Codex accepts.
+    writeProjectCodexConfig(t.projectDir, '[mcp_servers.plannotator-inbox]\ncommand = ["plannotator", "inbox", "mcp"]\n');
+    expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
+  });
+
+  test("the global config is parsed once per check, however many folders are looked at", async () => {
+    const t = setup('[projects."/nowhere"]\ntrust_level = "trusted"\n');
+    const folders = Array.from({ length: 8 }, (_, i) => join(t.home, "work", `untrusted-${i}`));
+    for (const folder of folders) writeProjectCodexConfig(folder, PROJECT_MCP_ENTRY);
+    const parse = spyOn(Bun.TOML, "parse");
+    cleanup.push(() => parse.mockRestore());
+    await t.codexHost.available(folders.slice(0, 1));
+    const one = parse.mock.calls.length;
+    parse.mockClear();
+    await t.codexHost.available(folders);
+    expect(parse.mock.calls.length).toBe(one);
+  });
+
+  test("a global entry counts as before, even disabled, when no trusted project layer names it; a trusted layer can turn it off or on", async () => {
     const t = setup((dir) =>
       [
         `[projects.${JSON.stringify(dir)}]`,
@@ -251,8 +308,11 @@ describe("Codex project-level .codex/config.toml preflight (#4000)", () => {
       ].join("\n"),
     );
     writeProjectCodexConfig(t.projectDir, "[mcp_servers.plannotator-inbox]\nenabled = true\n");
-    expect(await t.codexHost.available()).toMatchObject({ ok: false, code: "tool_off" });
     expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
+    // Nobody who was offered Codex loses it: with no trusted layer naming it, any global entry counts, as it always
+    // has (and as Settings → Agents shows it connected).
+    expect(await t.codexHost.available()).toEqual({ ok: true, version: "0.171.0" });
+    expect(await t.codexHost.available([t.otherDir])).toEqual({ ok: true, version: "0.171.0" });
   });
 
   test("http url mcp entry in trusted project config is accepted; invalid TOML and oversized config are ignored", async () => {
@@ -276,14 +336,38 @@ describe("Codex project-level .codex/config.toml preflight (#4000)", () => {
     expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
   });
 
-  test.skipIf(process.platform === "win32")("symlinked .codex/config.toml pointing outside the project directory is ignored", async () => {
+  test.skipIf(process.platform === "win32")("a .codex/config.toml linked from a dotfiles repo is read at its target, still bounded", async () => {
     const t = setup((dir) => `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`);
-    const outside = join(t.root, "outside");
-    mkdirSync(outside, { recursive: true });
-    writeFileSync(join(outside, "config.toml"), PROJECT_MCP_ENTRY);
+    const dotfiles = join(t.root, "dotfiles");
+    mkdirSync(join(dotfiles, "a-folder"), { recursive: true });
+    writeFileSync(join(dotfiles, "config.toml"), PROJECT_MCP_ENTRY);
+    writeFileSync(join(dotfiles, "big.toml"), `${PROJECT_MCP_ENTRY}\n# ${"x".repeat(CODEX_PROJECT_CONFIG_MAX_BYTES)}\n`);
     mkdirSync(join(t.projectDir, ".codex"), { recursive: true });
-    symlinkSync(join(outside, "config.toml"), join(t.projectDir, ".codex", "config.toml"));
+    const link = join(t.projectDir, ".codex", "config.toml");
 
+    // Codex follows the link, and so does this check.
+    symlinkSync(join(dotfiles, "config.toml"), link);
+    expect(await t.codexHost.available([t.projectDir])).toEqual({ ok: true, version: "0.171.0" });
+
+    // The target must still be a regular file within the size cap.
+    const relink = (target: string) => {
+      rmSync(link);
+      symlinkSync(target, link);
+    };
+    relink(join(dotfiles, "big.toml"));
     expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
+    relink(join(dotfiles, "a-folder"));
+    expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
+    relink(join(dotfiles, "missing.toml"));
+    expect(await t.codexHost.available([t.projectDir])).toMatchObject({ ok: false, code: "tool_off" });
+
+    // A whole `.codex` folder linked from a dotfiles repo counts too.
+    const other = join(dotfiles, "codex-folder");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "config.toml"), PROJECT_MCP_ENTRY);
+    const otherTrusted = `[projects.${JSON.stringify(t.otherDir)}]\ntrust_level = "trusted"\n`;
+    writeFileSync(join(t.codexHome, "config.toml"), otherTrusted);
+    symlinkSync(other, join(t.otherDir, ".codex"));
+    expect(await t.codexHost.available([t.otherDir])).toEqual({ ok: true, version: "0.171.0" });
   });
 });
