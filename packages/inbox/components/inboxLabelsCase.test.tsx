@@ -1,8 +1,10 @@
 /**
  * Small labels the Inbox draws in sentence case (its Soft labels and question card switches), not in spaced capitals:
- * a replaced question card's eyebrow, the empty state's lead label ("Next step", "All set"), a file's kind chip in
- * search, and "Closes" / "Closed by" in ui's hover card on a PR or issue reference. What regresses if this fails: one
- * of them back in capitals in the Inbox, or, with the switches off, no longer today's capitals.
+ * a replaced question card's eyebrow, the empty state's lead label ("Next step", "All set"), and "Closes" /
+ * "Closed by" in ui's card for a PR or issue, both in the reference hover card and in a thread's pull request popover
+ * (which has no `[data-ref-card]` around it). What regresses if this fails: one of them back in capitals in the
+ * Inbox, or, with the switches off, no longer today's capitals. Search's kind chip (MD, PDF) is not one of them: the
+ * Inbox shows file extensions in capitals.
  *
  * happy-dom computes no styles, so the real inbox.css is cascaded here: every top-level rule whose selector matches
  * the element, the last of the highest specificity winning, its value followed through the Inbox's tokens with the
@@ -88,26 +90,28 @@ test.skipIf(!hasDom)('each label is sentence case and unspaced in the Inbox, and
   host.innerHTML = [
     `<div class="ib-body">${renderToStaticMarkup(createElement(ReplacedQuestionCard, { question, number: 1, total: 1, replacement: { by: null, message: { id: 'msg_2', created_at: '2026-12-06T10:00:00.000Z', author: { kind: 'agent', name: 'Codex' } as never } }, answer: null, onJump: () => {}, refRepo: null }))}</div>`,
     '<div class="ib-empty"><div class="ib-cn"><div class="ib-cn-eb"><span class="ib-cn-ebl">All set</span></div></div></div>',
-    '<dialog class="ib-sp" open><span class="ib-sp-chip ib-sp-kind">md</span></dialog>',
     '<div data-ref-card=""><div data-ref-card-linked-label="" class="uppercase tracking-wide">Closed by</div></div>',
+    // A thread's pull request popover (ThreadPulls.tsx) draws the same card with no [data-ref-card] around it.
+    '<div class="ib-prpop"><div data-ref-card-linked-label="" class="uppercase tracking-wide">Closes</div></div>',
   ].join('');
   document.body.appendChild(host);
   try {
     const labels: [string, Element][] = [
       ['replaced card', host.querySelector('.ib-q-eye')!],
       ['empty state', host.querySelector('.ib-cn-ebl')!],
-      ['search kind chip', host.querySelector('.ib-sp-kind')!],
-      ['ref card', host.querySelector('[data-ref-card-linked-label]')!],
+      ['ref card', host.querySelector('[data-ref-card] [data-ref-card-linked-label]')!],
+      ['pull popover', host.querySelector('.ib-prpop [data-ref-card-linked-label]')!],
     ];
     expect(labels.every(([, el]) => el !== null)).toBe(true);
+    expect(labels[3]![1].closest('[data-ref-card]')).toBeNull();
     expect(host.querySelector('.ib-q-eye')!.textContent).toContain('Question 1 of 1');
     const caseOf = (off: boolean) => Object.fromEntries(labels.map(([name, el]) => [name, cascaded(el, 'text-transform', off)]));
-    expect(caseOf(false)).toEqual({ 'replaced card': 'none', 'empty state': 'none', 'search kind chip': 'none', 'ref card': 'none' });
-    expect(caseOf(true)).toEqual({ 'replaced card': 'uppercase', 'empty state': 'uppercase', 'search kind chip': 'uppercase', 'ref card': 'uppercase' });
+    expect(caseOf(false)).toEqual({ 'replaced card': 'none', 'empty state': 'none', 'ref card': 'none', 'pull popover': 'none' });
+    expect(caseOf(true)).toEqual({ 'replaced card': 'uppercase', 'empty state': 'uppercase', 'ref card': 'uppercase', 'pull popover': 'uppercase' });
     // No spacing added (the empty state's label takes its eyebrow's), and today's spacing when off.
-    const tracked: [string, Element][] = [['replaced card', labels[0]![1]], ['empty state', host.querySelector('.ib-cn-eb')!], ['ref card', labels[3]![1]]];
-    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', false)]))).toEqual({ 'replaced card': '0', 'empty state': '0', 'ref card': '0' });
-    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', true)]))).toEqual({ 'replaced card': '0.08em', 'empty state': '0.02em', 'ref card': '0.025em' });
+    const tracked: [string, Element][] = [['replaced card', labels[0]![1]], ['empty state', host.querySelector('.ib-cn-eb')!], ['ref card', labels[2]![1]], ['pull popover', labels[3]![1]]];
+    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', false)]))).toEqual({ 'replaced card': '0', 'empty state': '0', 'ref card': '0', 'pull popover': '0' });
+    expect(Object.fromEntries(tracked.map(([name, el]) => [name, cascaded(el, 'letter-spacing', true)]))).toEqual({ 'replaced card': '0.08em', 'empty state': '0.02em', 'ref card': '0.025em', 'pull popover': '0.025em' });
   } finally {
     host.remove();
   }

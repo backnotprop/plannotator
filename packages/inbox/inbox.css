@@ -5834,7 +5834,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-waitfoot { border-color: var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }
 
 /* The question card (ui's QuestionBlock, drawn inside the Viewer, painted here for the Inbox only): a lifted,
-   borderless surface; the eyebrow in sentence case; the tags quiet pills on the card's colour; no rule above
+   borderless surface; the eyebrow and the note's label in sentence case; the tags quiet pills on the card's colour; no rule above
    the footer; Accept recommended a soft pill. ui's own sizes and spacing stay. Off, every value is ui's own
    (QuestionBlock.tsx's classes, compiled: radius 10, border/85 or primary/45 once answered, the background 35%
    into the card, the eyebrow 600 capitals spaced 0.08em, the tags `rounded` with their tone's fill). */
@@ -5869,6 +5869,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .question-block > div:first-child > span:first-child { font-weight: var(--ib-qc-eye-w-s, 600); letter-spacing: var(--ib-qc-eye-track-s, 0.08em); text-transform: var(--ib-qc-eye-case-s, uppercase); }
 /* A replaced question's card (ReplacedQuestion.tsx) reads its eyebrow as the live card's (off: 600 capitals spaced 0.08em). */
 .pn-inbox .ib-q-eye { font-weight: var(--ib-qc-eye-w-s, 600); letter-spacing: var(--ib-qc-eye-track-s, 0.08em); text-transform: var(--ib-qc-eye-case-s, uppercase); }
+/* The note's label reads as the eyebrow does (off: ui's 600 capitals spaced 0.07em). */
+.pn-inbox .question-block [data-question-note-label] { font-weight: var(--ib-qc-eye-w-s, 600); letter-spacing: var(--ib-qc-eye-track-s, 0.07em); text-transform: var(--ib-qc-eye-case-s, uppercase); }
 /* The eyebrow's tags. Off, each keeps its tone (ui's Tag: rec primary/15, ok success/15, skip muted, open a
    dashed border); the tone's own values ride --ib-qt-*0, set below from ui's classes. */
 .pn-inbox .question-block > div:first-child > span:last-child > :is(span, button) { border-radius: var(--ib-qc-tag-r-s, 0.25rem); border-color: var(--ib-qc-tag-line-s, var(--ib-qt-line0, transparent)); background-color: var(--ib-qc-tag-bg-s, var(--ib-qt-bg0, transparent)); color: var(--ib-qc-tag-fg-s, var(--ib-qt-fg0, var(--muted-foreground))); letter-spacing: var(--ib-qc-tag-track-s, 0.03em); }
@@ -6203,13 +6205,12 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-sp-gh { font-size: var(--ib-lbl-size-s, var(--ib-fs-11, 11px)); letter-spacing: var(--ib-lbl-track-s, 0.07em); text-transform: var(--ib-lbl-case-s, uppercase); }
 .ib-sp-row { border-radius: var(--ib-rl-sm-s, 8px); }
 .ib-sp-chip { border-radius: var(--ib-pill-s, 4px); }
-/* A file's kind chip shows its extension as written (md, pdf), not in capitals. */
-.ib-sp-chip.ib-sp-kind { text-transform: var(--ib-lbl-case-s, uppercase); }
 /* The empty state's lead label ("Next step", "All set") in sentence case, unspaced (off: capitals spaced 0.02em). */
 .ib-cn-eb { letter-spacing: var(--ib-lbl-track-s, 0.02em); }
 .ib-cn-eb .ib-cn-ebl { text-transform: var(--ib-lbl-case-s, uppercase); }
-/* ui's hover card on a PR or issue reference: "Closes" / "Closed by" as a small sentence-case label (off: ui's 10.5 px capitals spaced 0.025em). */
-.pn-inbox [data-ref-card] [data-ref-card-linked-label] { font-size: var(--ib-lbl-size-s, 10.5px); letter-spacing: var(--ib-lbl-track-s, 0.025em); text-transform: var(--ib-lbl-case-s, uppercase); }
+/* ui's card for a PR or issue (the reference hover card, and a thread's pull request popover): "Closes" / "Closed by"
+   as a small sentence-case label (off: ui's 10.5 px capitals spaced 0.025em). */
+.pn-inbox [data-ref-card-linked-label] { font-size: var(--ib-lbl-size-s, 10.5px); letter-spacing: var(--ib-lbl-track-s, 0.025em); text-transform: var(--ib-lbl-case-s, uppercase); }
 
 /* On a phone the rules above keep the phone's own shapes: buttons at 9 px, and the annotations list and New
    message's sessions as bottom sheets (rounded on top, no float around them). */
