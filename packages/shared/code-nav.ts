@@ -5,6 +5,8 @@
  * CodeNavRuntime implementation to run subprocess commands.
  */
 
+import { parseDiffGitHeader } from "./diff-paths";
+
 function validateFilePath(filePath: string): void {
   if (filePath.includes("..") || filePath.startsWith("/")) {
     throw new Error("Invalid file path");
@@ -623,6 +625,13 @@ export function extractChangedFiles(patch: string | null): string[] {
   // there). `m` stays so a CRLF header's path ends before its `\r`, as before.
   for (const line of patch.split("\n")) {
     if (!line.startsWith("diff --git ")) continue;
+    // Quoted paths need decoding to match the names returned by ripgrep.
+    if (line.startsWith('diff --git "')) {
+      const { oldPath, newPath } = parseDiffGitHeader(line);
+      if (oldPath) set.add(oldPath);
+      if (newPath) set.add(newPath);
+      continue;
+    }
     const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(line);
     if (!m || m.index !== 0) continue;
     set.add(m[1]);

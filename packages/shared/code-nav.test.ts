@@ -230,6 +230,27 @@ describe("rankLocations", () => {
     expect(result.references[0].filePath).toBe("src/changed.ts");
   });
 
+  // The set rankLocations receives is extractChangedFiles' output. Git quotes
+  // non-ASCII path bytes, and a quoted header used to yield no changed files at
+  // all, so the file whose change the review is about lost its boost.
+  test("a C-quoted changed path still gets the changed-file boost", () => {
+    const changedFiles = extractChangedFiles(
+      `diff --git "a/caf\\303\\251.ts" "b/caf\\303\\251.ts"`,
+    );
+    const result = rankLocations(
+      [
+        loc({ filePath: "lib/utils.ts" }),
+        loc({ filePath: "café.ts" }),
+      ],
+      {
+        sourceFilePath: "src/main.ts",
+        changedFiles,
+        isTestFile: false,
+      },
+    );
+    expect(result.references[0].filePath).toBe("café.ts");
+  });
+
   test("definitions rank above references in same tier", () => {
     const locations = [
       loc({ filePath: "src/a.ts", kind: "reference" }),
@@ -658,6 +679,20 @@ rename to src/newName.ts`;
 
   test("returns empty for empty string", () => {
     expect(extractChangedFiles("")).toEqual([]);
+  });
+
+  // Git quotes non-ASCII path bytes by default (core.quotePath), so an accented
+  // renamed file arrives as octal escapes on BOTH sides of the header.
+  test("decodes the C-quoted paths git writes for non-ASCII names", () => {
+    const patch = `diff --git "a/caf\\303\\251.ts" "b/caf\\303\\251-renamed.ts"
+similarity index 100%
+rename from "caf\\303\\251.ts"
+rename to "caf\\303\\251-renamed.ts"`;
+
+    expect(extractChangedFiles(patch)).toEqual([
+      "café.ts",
+      "café-renamed.ts",
+    ]);
   });
 });
 
