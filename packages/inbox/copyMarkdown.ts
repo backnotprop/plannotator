@@ -27,12 +27,17 @@ import { findDirectiveBlocks, findQuestionBlocks } from '@plannotator/core/quest
 import { INBOX_REPLY_SENTENCE_LINE, parseInboxQuestionBlocks, splitInboxReplyBody } from '@plannotator/core/inbox-questions';
 import { parseInboxActionBlocks, withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
+import { skillReactionText } from '@plannotator/core/inbox-folding';
 import { isInboxActionReport, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { chatMarkdownToHtml } from '@plannotator/ui/utils/aiChatFormat';
 import { copyRichTextToClipboard, plainTextClipboardHtml, sanitizeRichHtml } from '@plannotator/ui/utils/richClipboard';
 import { pickWords } from './components/ReplacedQuestion';
 import { isActionRecord } from './actions';
 import { agentName, plural } from './format';
+import { withoutUndrawnNotes } from './thread/drawnMessages';
+
+/** How many messages Copy thread copies (its toast's count). */
+export const threadCopyCount = (thread: InboxThread) => withoutUndrawnNotes(thread).messages.length;
 
 /** The message's author as the thread names it: the agent, or "You". */
 export function copyAuthor(message: InboxMessageWire): string {
@@ -65,6 +70,7 @@ interface QuestionShape {
 /** An answer's words: the pick (Other and text too), then a note. */
 function answerLine(question: InboxQuestion): string | null {
   if (question.state === 'superseded') return 'Replaced by a later question.';
+  if (question.state === 'answered_in_reply' && question.answered_in_reply) return `Answer, from your reply: “${oneLine(question.answered_in_reply.quote)}”`;
   const answer = question.answer;
   if (!answer || (question.state !== 'sent' && question.state !== 'closed')) return null;
   if (question.state === 'closed' && answer.skipped) return 'Answer: Set aside';
@@ -167,6 +173,9 @@ function agentMarkdown(message: InboxMessageWire): string {
  */
 function personMarkdown(message: InboxMessageWire): string {
   if (isInboxNote(message) || isInboxActionReport(message) || (message.reask?.length ?? 0) > 0) return message.body.trim();
+  // A skill emoji's reply: its words as the thread draws them, "🦃 /bro" (core inbox-skill-reaction.ts).
+  const reaction = skillReactionText(message);
+  if (reaction) return reaction;
   const text = withoutInboxActionsSection(splitInboxSkillsBlock(message.body)?.before ?? message.body);
   const parts = splitInboxReplyBody(text);
   if (!parts.changed) return text.trim();
@@ -204,7 +213,9 @@ export function messageMarkdown(message: InboxMessageWire): string {
 }
 
 /** The whole thread: the subject, the project and count, then each message under its author and time. */
-export function threadMarkdown(thread: InboxThread): string {
+export function threadMarkdown(whole: InboxThread): string {
+  // The notes the pane never draws (a coordinator watch's note to its agent) are never copied, and never as "You".
+  const thread = withoutUndrawnNotes(whole);
   const out = [`# ${thread.subject ?? '(no subject)'}`, '', `${thread.project.name} · ${plural(thread.messages.length, 'message')}`];
   for (const message of thread.messages) {
     out.push('', '---', '', `**${copyAuthor(message)}** · ${copyTime(message.created_at)}`);

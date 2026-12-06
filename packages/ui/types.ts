@@ -1,3 +1,8 @@
+import type { HtmlDisplayedContext } from '@plannotator/core/html-anchor';
+// Types only: a runtime re-export here would put core's html-anchor module
+// behind every importer of this file. The parsers and limits are exported by
+// `@plannotator/ui/components/html-viewer`.
+export type { HtmlDisplayedContext, HtmlDisplayedContextAttribute } from '@plannotator/core/html-anchor';
 import type { DiagramAnchor } from '@plannotator/core/diagram-anchor';
 import type { ImageRegion } from '@plannotator/core/image-region';
 import type { HtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
@@ -108,6 +113,7 @@ export interface Annotation {
   htmlAnchor?: HtmlElementAnchor; // raw-HTML pinpoint: serialized element anchor for reliable restoration
   elementContext?: HtmlElementContext; // raw-HTML / live-app pinpoint: bounded agent-facing description of the primary element (never used by restore)
   htmlAdditionalTargets?: HtmlAnnotationTarget[]; // raw-HTML shift-click multi-select: extra elements this one comment covers (primary stays htmlAnchor/originalText)
+  displayedContext?: HtmlDisplayedContext; // HTML annotations: page-declared labels at capture time
   diagramAnchor?: DiagramAnchor; // a comment on a rendered diagram part (Mermaid / Graphviz fence): the part's own id, label and document source line; the highlighter skips it and the diagram overlay restores it (see @plannotator/core/diagram-anchor)
   htmlBlockAnchor?: HtmlBlockAnchor; // a comment on an element of a live `html` block in the document (the Inbox's messages): which block (its place, its embed id, its fence's lines); the element is `htmlAnchor` / `elementContext` inside that block's page. The highlighter skips it and the block's own viewer restores it (see @plannotator/core/html-block-anchor)
   imageRegion?: ImageRegion; // a comment on part of an image in a markdown document (#2100): the image's src as written, its document line, and the box in the image's own pixels; drawn by the image viewer, skipped by the highlighter, exported as `Image:` / `Region:` lines (see @plannotator/core/image-region)
@@ -163,6 +169,7 @@ export interface HtmlAnnotationTarget {
   anchor?: HtmlElementAnchor;
   /** Agent-facing element description (smaller budget than the primary's). */
   context?: HtmlElementContext;
+  displayedContext?: HtmlDisplayedContext;
 }
 
 /**
@@ -364,6 +371,10 @@ export interface CodeAnnotation {
   createdAt: number;
   author?: string;
   source?: string; // External tool identifier (e.g., "eslint") — set when annotation comes from external API
+  /** "context": an outside tool's note for the reviewer to read on the diff,
+   *  never the reviewer's comment (#2588; `isContextAnnotation` in
+   *  `@plannotator/core/external-annotation`). Absent: an ordinary comment. */
+  role?: 'context';
   severity?: 'important' | 'nit' | 'pre_existing'; // Agent review severity (Claude)
   reasoning?: string; // Validation chain — how the issue was confirmed (Claude)
   reviewProfileLabel?: string; // Custom review that produced this finding — shown as a tag
@@ -441,6 +452,14 @@ export interface CodeAnnotation {
    * Additive: annotations without it behave exactly as before.
    */
   markdownPreview?: MarkdownPreviewAnchor;
+  /**
+   * Code review only: a comment made by selecting words in a Guided Review's
+   * prose (its overview or a chapter's text). Always review-scoped
+   * (`scope: 'general'`, the global comment shape). Exported with the quoted
+   * words under their chapter; in PR mode it goes into the review body.
+   * Additive: annotations without it behave exactly as before.
+   */
+  guideProse?: GuideProseAnchor;
 }
 
 /** Where a comment made in a rendered Markdown preview points (see `CodeAnnotation.markdownPreview`). */
@@ -453,6 +472,24 @@ export interface MarkdownPreviewAnchor {
   diffContext?: 'added' | 'removed' | 'modified' | 'unchanged';
   /** web-highlighter positions, valid only in the view it was made in;
    *  other views re-anchor by text. */
+  startMeta?: AnnotationTextMeta;
+  endMeta?: AnnotationTextMeta;
+}
+
+/** Where a comment made in a Guided Review's prose points (see `CodeAnnotation.guideProse`). */
+export interface GuideProseAnchor {
+  /** The words the reviewer selected. */
+  originalText: string;
+  /**
+   * The chapter whose text holds them, by its place in reading order
+   * (0-based; `chapter:N` links count the same chapters from 1). Absent: the
+   * guide's overview. Two chapters may share a title, so this, not the title,
+   * says which chapter.
+   */
+  chapterIndex?: number;
+  /** That chapter's title, for the export's heading. */
+  chapter?: string;
+  /** web-highlighter positions; when they no longer lead to the words, the guide re-anchors by text. */
   startMeta?: AnnotationTextMeta;
   endMeta?: AnnotationTextMeta;
 }

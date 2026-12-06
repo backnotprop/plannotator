@@ -199,7 +199,7 @@ test.skipIf(!hasDom)("picking Atlas's Start new row: To is a new session in Atla
   await until(() => inDialog(`[data-compose-switch="${ATLAS}"]`) !== null, 'the switch');
   click(inDialog(`[data-compose-switch="${ATLAS}"]`));
   click(inDialog('[data-compose-start="claude-code"]'));
-  expect(inDialog('button[data-compose-to]')!.textContent).toBe('New Claude Code session');
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Claude Code session');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder')).toBe('prj_kr');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder-machine')).toBe(ATLAS);
   // Open again: on Atlas, its row checked.

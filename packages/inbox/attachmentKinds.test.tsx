@@ -7,11 +7,15 @@
  * an image comment names its marked-up copy, a code comment its lines.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { attachmentFeedback, codeCommentAnnotation, imageCommentAnnotation } from './attachments';
 import { inboxImageSrcResolver } from './images';
+import { parseSheet } from '../ui/scripts/build-inbox-thread-css';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -256,13 +260,13 @@ test.skipIf(!hasDom)('a PDF has no comments panel or Comments button, unless oth
   const close = panel.querySelector<HTMLButtonElement>('button[aria-label="Close the comments"]')!;
   await act(async () => close.click());
   expect(button.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(button);
+  expectFocusOn(button, 'the Comments button, after Close');
   await act(async () => button.click());
   await act(async () => {
     close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
   expect(button.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(button);
+  expectFocusOn(button, 'the Comments button, after Escape');
 });
 
 // Row 52: a 1×1 image was blown up to a block of one colour; row 51: a panorama became a sliver.
@@ -277,6 +281,32 @@ test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a
   expect(frame(pano).classList.contains('ib-wide')).toBe(true);
   expect(frame(pano).getAttribute('style')).toMatch(/aspect-ratio: 4( \/ 1)?;/);
   expect(frame(shot).classList.contains('ib-wide')).toBe(false);
+});
+
+// The phone rule that hid keyboard hints (`.ib-wide { display: none }`) also hid every wide picture's frame on a phone.
+test.skipIf(!hasDom)("on a phone no display:none rule hides a wide picture's frame", async () => {
+  const pano = file('att_01K7JJJJJJJJJJJJJJJJJJJJJJ', 'pano.png', 'image', { media_type: 'image/png', width: 8000, height: 300 });
+  await render(<AttachmentTiles attachments={[pano, shot]} annotationCounts={new Map()} onOpen={() => {}} />);
+  const frame = host!.querySelector<HTMLElement>(`[data-gallery-image="${pano.id}"] .ib-gal-frame`)!;
+  expect(frame.classList.contains('ib-wide')).toBe(true);
+  const hiding: string[] = [];
+  parseSheet(readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8')).walkAtRules('media', (media) => {
+    if (!/max-width:\s*767px/.test(media.params)) return;
+    media.walkRules((rule) => {
+      if (!rule.nodes.some((node) => node.type === 'decl' && node.prop === 'display' && node.value === 'none')) return;
+      hiding.push(...rule.selectors.filter((selector) => !selector.includes('::')));
+    });
+  });
+  expect(hiding.length).toBeGreaterThan(0);
+  // happy-dom cannot parse some selectors (a relative `:has(~ …)`): one of those counts if it names a class the frame has.
+  const hides = (selector: string) => {
+    try {
+      return frame.closest(selector) !== null;
+    } catch {
+      return [...frame.classList].some((name) => new RegExp(`\\.${name}(?![\\w-])`).test(selector));
+    }
+  };
+  expect(hiding.filter(hides)).toEqual([]);
 });
 
 function record(attachment: InboxAttachmentState, annotation: object, id: string): InboxAnnotationRecord {

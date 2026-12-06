@@ -6,11 +6,13 @@ import {
   exportReviewFeedback,
   formatCallFlowAnnotationTargets,
   markdownPreviewQuote,
+  guideProseQuote,
   formatConventionalPrefix,
   OUTDATED_ANNOTATION_LABEL,
 } from '../utils/exportFeedback';
 import { useCompactTouchLayout } from '@plannotator/ui/hooks/useIsMobile';
 import { canPostInline } from '@plannotator/ui/utils/codeAnnotationAnchor';
+import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import {
   Dialog,
   DialogContent,
@@ -214,7 +216,8 @@ function buildFileScopedBody(annotations: CodeAnnotation[], withheld: ReadonlySe
     } else if (scope === 'file' && !fileLevel && (a.text || callFlowContext)) {
       parts.push(`**${a.filePath}:** ${a.text ?? ''}${callFlowContext}`.trim());
     } else if (scope === 'general' && (a.text || callFlowContext)) {
-      parts.push(`${a.text ?? ''}${callFlowContext}`.trim());
+      // A comment on the guide's prose quotes the words it was made on.
+      parts.push(`${guideProseQuote(a.guideProse)}${a.text ?? ''}${callFlowContext}`.trim());
     } else if (scope === 'line' && inBody(a, withheld) && (a.text || a.suggestedCode || callFlowContext)) {
       const lines = a.lineStart === a.lineEnd ? `L${a.lineStart}` : `L${a.lineStart}-L${a.lineEnd}`;
       const suggestion = a.suggestedCode ? `\n\nSuggested code:\n\`\`\`\n${a.suggestedCode}\n\`\`\`` : '';
@@ -335,9 +338,11 @@ export function buildReviewSubmission(
   const targets: SubmissionTarget[] = [];
   const orphanAnnotations: { reason: 'full-stack' | 'unmapped'; ann: CodeAnnotation }[] = [];
 
-  // Separate postable (layer) from orphaned (full-stack)
+  // Separate postable (layer) from orphaned (full-stack). An outside tool's
+  // context notes are never posted under the reviewer's name (#2588).
   const layerAnnotations: CodeAnnotation[] = [];
   for (const ann of allAnnotations) {
+    if (isContextAnnotation(ann)) continue;
     if (ann.diffScope === 'full-stack') {
       orphanAnnotations.push({ reason: 'full-stack', ann });
     } else {

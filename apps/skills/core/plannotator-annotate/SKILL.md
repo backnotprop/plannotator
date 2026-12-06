@@ -27,7 +27,7 @@ Behavior:
 1. Launch the command with Bash.
 2. Wait for the browser review to finish.
 3. If annotations are returned, address them directly.
-4. If the session closes without feedback (the output is empty, or a JSON object with `"decision": "dismissed"`), acknowledge it in one sentence and stop. Do not begin any work: closing the session is not approval.
+4. If the session closes without feedback (the output is empty, or a JSON object with `"decision": "dismissed"`), acknowledge it in one sentence and stop. Do not begin any work: closing the session is not approval. If `closedBy` is `"tab"`, the review tab closed before the user decided: nothing was decided and their comments are saved. Ask whether to reopen it (the same command restores them); do not continue.
 5. In a `--gate` session, an approval may still carry notes — a `"decision": "approved"` result with a
    `"feedback"` field (without `--json`, an "Approved with Notes" message). Read those notes and carry them into subsequent work, but
    do not revise the document over them: they are guidance, not a change request.

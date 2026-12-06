@@ -47,20 +47,18 @@ const PANES = [
 ].join(', ');
 
 /**
- * Something else's in the corner pane's bottom-right corner, which the cut would clip and the circle cover: a Shape
- * board open in the thread (its side panel and its More run to the pane's corner), or a narrow file view's annotations
- * panel (open down its right edge to its foot). The circle and the cut keep off; they come back when it goes. The
+ * Something else's in the corner pane's bottom-right corner, which the cut would clip and the circle cover: a narrow
+ * file view's annotations panel (open down its right edge to its foot). The circle and the cut keep off; they come back when it goes. The
  * floating drafts' pile never takes the corner: resting there, it sits just above the circle (useReplyFloaters).
  */
 function cornerOwned(pane: HTMLElement): boolean {
-  if (pane.querySelector('.ib-shape-inthread:not([hidden])')) return true;
   return pane.matches(FOLDED_PANEL) || pane.querySelector(FOLDED_PANEL) !== null;
 }
 const FOLDED_PANEL = '.ib-view.ib-fold.ib-panel-open';
 /** Classes on a pane that hand its corner to something else, or the whole window to a layer. */
 const OWNER_CLASSES = ['ib-fold', 'ib-panel-open', 'ib-wlayer'];
 /**
- * A whole-window layer (`ib-wlayer`: a file's full view, a guided review, a PR review, a Shape board, the tour's
+ * A whole-window layer (`ib-wlayer`: a file's full view, a guided review, a PR review, the tour's
  * viewer) over the corner: that corner is the layer's, and the circle is not shown over it.
  */
 function cornerLayer(corner: { right: number; bottom: number }): boolean {
@@ -111,17 +109,16 @@ export function cornerMoves(record: MutationRecord): boolean {
   if (target.closest(MOVES_NOTHING)) return false;
   const nodes = [...record.addedNodes, ...record.removedNodes];
   if (nodes.length === 0) return false;
-  // Inside a pane (not the pane's own container): nothing that moves it, only a board opening or closing in it.
-  if (target.closest(PANES)) return nodes.some((node) => node.nodeType === 1 && (node as Element).matches('.ib-shape-inthread'));
+  // Inside a pane (not the pane's own container): nothing that moves it.
+  if (target.closest(PANES)) return false;
   return nodes.some((node) => node.nodeType === 1 && !(node as Element).matches(MOVES_NOTHING));
 }
 
 /**
- * An attribute change that gives the corner to something else or takes it back (cornerOwned): a board in a thread
- * shown or hidden, a pane folding, opening its panel or going full.
+ * An attribute change that gives the corner to something else or takes it back (cornerOwned): a pane folding, opening
+ * its panel or going full.
  */
 function ownerChanged(record: MutationRecord, target: Element): boolean {
-  if (record.attributeName === 'hidden') return target.matches('.ib-shape-inthread');
   if (record.attributeName !== 'class' || !target.matches(PANES)) return false;
   const was = new Set((record.oldValue ?? '').split(/\s+/));
   return OWNER_CLASSES.some((name) => was.has(name) !== target.classList.contains(name));
@@ -154,6 +151,8 @@ interface Cut {
   geo: ScoopGeometry | null;
   box: { left: number; top: number; width: number; height: number };
   radius: number;
+  /** The pane's top-right corner: square on the pane against the window's right edge. */
+  radiusTopRight: number;
   ring: string | null;
   shadows: ReturnType<typeof parseBoxShadows>;
 }
@@ -220,7 +219,9 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
       // A whole-window layer over the corner, a placeholder pane with no thread in it (Reviews with code review off), or
       // something else's in the pane's corner.
       const notOurs = cornerLayer(corner) || pane.matches('.ib-pempty') || cornerOwned(pane);
-      const radius = parseFloat(cs.borderTopRightRadius) || 0;
+      // The panes' corner, read on the left: the pane against the window's right edge has square right corners.
+      const radius = parseFloat(cs.borderTopLeftRadius) || 0;
+      const radiusTopRight = parseFloat(cs.borderTopRightRadius) || 0;
       const geo = { sx: SIDE_CORNER_R - gx, sy: SIDE_CORNER_R - gy, R: SIDE_CORNER_R, f: SIDE_CORNER.f };
       const shadows = parseBoxShadows(cs.getPropertyValue('--ib-pane-shadow'));
       const ring = shadows.find(isRingShadow);
@@ -232,6 +233,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
         geo: radius > 0 && scoopFits(geo) ? geo : null,
         box: { left: r.left, top: r.top, width: r.width, height: r.height },
         radius,
+        radiusTopRight,
         ring: ring ? ring.color : null,
         shadows: shadows.filter((s) => !isRingShadow(s)),
       };
@@ -425,6 +427,7 @@ function sameCut(a: Cut, b: Cut): boolean {
     a.gx === b.gx &&
     a.gy === b.gy &&
     a.radius === b.radius &&
+    a.radiusTopRight === b.radiusTopRight &&
     a.ring === b.ring &&
     a.box.left === b.box.left &&
     a.box.top === b.box.top &&
@@ -442,7 +445,7 @@ function sameCut(a: Cut, b: Cut): boolean {
  * the shadow follow the curve.
  */
 function ScoopEdge({ cut, geo }: { cut: Cut; geo: ScoopGeometry }) {
-  const { radius } = cut;
+  const { radius, radiusTopRight } = cut;
   return (
     <div
       className="ib-sc-edge"
@@ -456,14 +459,14 @@ function ScoopEdge({ cut, geo }: { cut: Cut; geo: ScoopGeometry }) {
           const k = Math.max(0, -s.spread);
           return (
             <div key={i} className="ib-sc-shade" style={{ filter: `drop-shadow(${s.x}px ${s.y}px ${s.blur / 2}px ${s.color})` }}>
-              <i style={{ inset: k, borderRadius: Math.max(radius - k, 0), borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, -k)) as CSSProperties) }} />
+              <i style={{ inset: k, borderRadius: Math.max(radius - k, 0), borderTopRightRadius: Math.max(radiusTopRight - k, 0), borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, -k)) as CSSProperties) }} />
             </div>
           );
         })}
       {cut.ring && (
         <i
           className="ib-sc-rim"
-          style={{ inset: -1, background: cut.ring, borderRadius: radius + 1, borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, 1)) as CSSProperties) }}
+          style={{ inset: -1, background: cut.ring, borderRadius: radius + 1, borderTopRightRadius: radiusTopRight > 0 ? radiusTopRight + 1 : 0, borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, 1)) as CSSProperties) }}
         />
       )}
     </div>

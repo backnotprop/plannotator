@@ -97,3 +97,27 @@ test("a browser request (an Origin) never reaches the connect route", async () =
   expect(answer.status).toBe(403);
   expect(fake.calls()).toEqual([]);
 });
+
+test("`except` leaves those agents alone; no body at all connects every one as before; a malformed `except` is refused", async () => {
+  fake.install("codex", "amp");
+  const s = await start();
+  const post = (body?: string) =>
+    fetch(`http://127.0.0.1:${s.port}/api/inbox/control/connect`, { method: "POST", headers: { Authorization: `Bearer ${s.token}` }, ...(body !== undefined ? { body } : {}) });
+  expect((await post(JSON.stringify({ except: "codex" }))).status).toBe(400);
+  expect(fake.calls()).toEqual([]);
+  // An id this version does not know names nothing.
+  const skipped = (await (await post(JSON.stringify({ except: ["codex", "not-an-agent"] }))).json()) as { connect: { added: string[] } };
+  expect(skipped.connect.added).toEqual(["amp"]);
+  expect(fake.calls().some((c) => c.name === "codex" && c.args[0] === "mcp")).toBe(false);
+  const plain = (await (await post()).json()) as { connect: { added: string[] } };
+  expect(plain.connect.added).toEqual(["codex"]);
+});
+
+test("a call for every agent that comes while an `except` run is going runs its own, so the agents left alone are connected", async () => {
+  fake.install("codex", "amp");
+  const s = await start();
+  const leavingCodex = s.connectAgents(["codex"]);
+  const every = s.connectAgents();
+  expect((await leavingCodex).added).toEqual(["amp"]);
+  expect((await every).added).toEqual(["codex"]);
+});

@@ -18,6 +18,7 @@
  */
 import { resolveReplyParents } from '@plannotator/core/annotation-threads';
 import { AnnotationType, type Annotation } from '../types';
+import { globalCommentLabel } from './globalCommentLabels';
 
 /** Dots a closed-rail row draws before the third becomes a "more". */
 export const CONTENTS_RAIL_CLOSED_MARKS = 3;
@@ -244,7 +245,8 @@ function commentStart(text: string, limit = 60): string {
 
 /** A mark's accessible name: `Comment, "Four workers to start": Four is a guess…` (kind, quote, the comment's start). */
 export function contentsRailMarkName(annotation: Annotation): string {
-  const kind = KIND_WORD[annotation.type] ?? 'Comment';
+  const word = KIND_WORD[annotation.type] ?? 'Comment';
+  const kind = annotation.type === AnnotationType.GLOBAL_COMMENT ? globalCommentLabel('type', word) : word;
   const quote = annotation.type === AnnotationType.GLOBAL_COMMENT ? '' : annotation.originalText.trim();
   const text = annotation.type === AnnotationType.DELETION ? '' : (annotation.text ?? '').trim();
   return `${kind}${quote ? `, "${clip(quote, 48)}"` : ''}${text ? `: ${commentStart(text)}` : ''}`;

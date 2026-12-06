@@ -4,19 +4,21 @@
  * sandboxed Inboxes, linked as machines; agents are SimAgent over each one's
  * own `inbox mcp`, never a real agent.
  *
- * Proves: the button on a tile, a big preview and a picture in the text moves
- * nothing when it shows; one click adds, the place in the thread and the focus
- * stay, the check shows wherever those bytes show, and a second click or the
- * tile's × undoes it; Tab reaches it and Enter adds; a draft keeps it; Send
- * writes no bytes, and the fake agent reads the same bytes at a read-only path
- * of its own; the version on screen is the one fixed; deleting the original
- * touches nothing; a phone adds from the viewer's toolbar and only a download
- * tile, which opens no viewer, has the button rest on it; full screen's card
- * shows the file under Reply; a linked machine's thread offers none of it. The
- * next thread: New message over an open thread offers that thread's files, sends
- * to an agent in another project with no word of the first; an archived thread's
- * button opens New message with the file. A picture copied from this Inbox pastes
- * as that file, and anything else as a plain paste.
+ * Proves: a file tile has no button of its own: its ⋯ rests on it, and Add to
+ * your reply is the first item of its menu (then Download); the button on a big
+ * preview and a picture in the text moves nothing when it shows; one click adds,
+ * the place in the thread and the focus stay, the check shows wherever those
+ * bytes show (the tile's ⋯ then offers to take it out), and a second press or
+ * the tile's × undoes it; Tab reaches the ⋯ and Enter adds from its menu; a draft
+ * keeps it; Send writes no bytes, and the fake agent reads the same bytes at a
+ * read-only path of its own; the version on screen is the one fixed; deleting the
+ * original touches nothing; a phone adds from the viewer's toolbar or a tile's
+ * 44 px ⋯, which rests on every file tile; full screen's card shows the file under
+ * Reply; a linked machine's thread offers none of it (its tile's ⋯ still
+ * downloads). The next thread: New message over an open thread offers that
+ * thread's files, sends to an agent in another project with no word of the first;
+ * an archived thread's tile ⋯ opens New message with the file. A picture copied
+ * from this Inbox pastes as that file, and anything else as a plain paste.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -177,6 +179,32 @@ async function open(p: Page, threadId: string, url = studio.url): Promise<void> 
 const preview = (p: Page, name: string) => p.locator(`[data-gallery-image][data-attachment-name="${name}"]`).first();
 const tile = (p: Page, name: string) => p.locator(`.ib-attachments:not(.ib-hatts-tiles) .ib-att-t[data-attachment-name="${name}"]`).first();
 const button = (p: Page, surface: string, name: string) => p.locator(`[data-reuse-surface="${surface}"][data-reuse][aria-label*="${name}"]`).first();
+/** A file tile's ⋯ at a message's foot: always shown; its menu leads with Add to your reply (TileMenu). */
+const tileMore = (p: Page, name: string) => p.locator('.ib-attachments:not(.ib-hatts-tiles)').getByRole('button', { name: `More: ${name}`, exact: true }).first();
+/** The ⋯'s open menu (not the right-click one). */
+const tileMenu = (p: Page) => p.locator('[data-open-in-menu]:not([data-tile-context])');
+/** Opens a tile's ⋯ and returns its Add to your reply item. */
+async function tileReuse(p: Page, name: string, tap = false) {
+  await tileMore(p, name).scrollIntoViewIfNeeded();
+  if (tap) await tileMore(p, name).tap();
+  else await tileMore(p, name).click();
+  const item = tileMenu(p).locator('[data-tile-reuse]').first();
+  await expect(item).toBeVisible();
+  return item;
+}
+/** Add to your reply (or take it out) from the tile's ⋯; the menu closes after the pick. */
+async function addFromTile(p: Page, name: string, tap = false) {
+  const item = await tileReuse(p, name, tap);
+  if (tap) await item.tap();
+  else await item.click();
+  await expect(tileMenu(p)).toHaveCount(0);
+}
+/** The tile's state, read from its ⋯'s item (`idle` | `added`); the menu closed again. */
+async function expectTileState(p: Page, name: string, state: 'idle' | 'added') {
+  await expect(await tileReuse(p, name)).toHaveAttribute('data-reuse-state', state);
+  await p.keyboard.press('Escape');
+  await expect(tileMenu(p)).toHaveCount(0);
+}
 const replyTiles = (p: Page) => p.locator('[data-reply-files] [data-compose-file]');
 const sendReply = (p: Page) => p.locator('section.ib-pane .ib-rbox [data-reply-send]').click();
 /**
@@ -244,7 +272,7 @@ test.afterAll(async () => {
   expect(errors).toEqual([]);
 });
 
-test('the button shows on hover and moves nothing, on a tile, a big preview and a picture in the text', async () => {
+test("a tile's ⋯ rests on it; the button shows on hover and moves nothing, on a big preview and a picture in the text", async () => {
   const { thread_id } = await threadWithFiles({ body: 'Here it is.\n\n![Inline](art/inline-a.png)\n\nAnd the rest of the words.' });
   await open(page, thread_id);
   /** Scrolled to it and at rest, then hovered: every box is where it was. */
@@ -260,9 +288,11 @@ test('the button shows on hover and moves nothing, on a tile, a big preview and 
 
   await page.mouse.move(2, 2);
   await expect(button(page, 'gallery', REF_A)).toHaveCSS('opacity', '0');
-  await expect(button(page, 'tile', REF_A)).toHaveCSS('opacity', '0');
+  // A file tile has no button of its own: its ⋯ is shown at rest, and Add to your reply is in it.
+  await expect(page.locator('[data-reuse-surface="tile"]')).toHaveCount(0);
+  await expect(tileMore(page, REF_A)).toHaveCSS('opacity', '1');
   await hoverMovesNothing(tile(page, REF_A));
-  await expect(button(page, 'tile', REF_A)).toHaveCSS('opacity', '1');
+  await expect(tileMore(page, REF_A)).toHaveCSS('opacity', '1');
   await hoverMovesNothing(preview(page, REF_A));
   await expect(button(page, 'gallery', REF_A)).toHaveCSS('opacity', '1');
 
@@ -292,15 +322,17 @@ test('one click adds, the place and the focus stay, the check shows everywhere; 
   // Focus did not jump to the box, so the next file is one more click (Safari focuses no button on a click at all).
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('TEXTAREA');
   expect(await page.evaluate(() => document.querySelector('section.ib-pane .ib-scroll, section.ib-pane [data-thread-scroll]')?.scrollTop ?? 0)).toBe(top);
-  // Both of this file's buttons turn; another file's does not.
-  await expect(pane.locator(`[data-reuse-state="added"][aria-label*="${REF_B}"]`)).toHaveCount(2);
+  // This file's button turns, and its tile's ⋯ offers to take it out; another file's does not.
+  await expect(pane.locator(`[data-reuse-state="added"][aria-label*="${REF_B}"]`)).toHaveCount(1);
   await expect(pane.locator(`[data-reuse-state="added"][aria-label*="${REF_A}"]`)).toHaveCount(0);
-  await expect(button(page, 'tile', REF_B)).toHaveAttribute('aria-pressed', 'true');
-  await expect(button(page, 'tile', REF_B)).toHaveCSS('opacity', '1');
+  await expect(button(page, 'gallery', REF_B)).toHaveAttribute('aria-pressed', 'true');
+  await expect(await tileReuse(page, REF_B)).toHaveText('In your reply. Click to take it out');
+  await page.keyboard.press('Escape');
+  await expect(tileMenu(page)).toHaveCount(0);
+  await expectTileState(page, REF_A, 'idle');
 
-  // The second click: from the tile, a different surface for the same bytes.
-  await tile(page, REF_B).hover();
-  await button(page, 'tile', REF_B).click();
+  // The second press: from the tile's ⋯, a different surface for the same bytes.
+  await addFromTile(page, REF_B);
   await expect(replyTiles(page)).toHaveCount(0);
   await expect(pane.locator('[data-reuse-state="added"]')).toHaveCount(0);
 
@@ -313,39 +345,42 @@ test('one click adds, the place and the focus stay, the check shows everywhere; 
   await expect(pane.locator('[data-reuse-state="added"]')).toHaveCount(0);
 });
 
-test('the keyboard: Tab from a tile reaches the button, Enter adds; no new shortcut', async () => {
+test("the keyboard: Tab from a tile reaches its ⋯, Enter opens it, Enter on Add to your reply adds; no new shortcut", async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   await tile(page, REF_A).focus();
   await page.keyboard.press('Tab');
-  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe(`Add ${REF_A} to your reply`);
-  await expect(button(page, 'tile', REF_A)).toHaveCSS('opacity', '1');
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe(`More: ${REF_A}`);
+  await page.keyboard.press('Enter');
+  // The menu's first item is Add to your reply.
+  const first = tileMenu(page).getByRole('menuitem').first();
+  await expect(first).toHaveAttribute('data-tile-reuse', /.+/);
+  await expect(first).toHaveText('Add to your reply');
+  await first.focus();
   await page.keyboard.press('Enter');
   await expect(replyTiles(page)).toHaveCount(1);
-  await expect(button(page, 'tile', REF_A)).toHaveAttribute('data-reuse-state', 'added');
+  // Focus is back on the ⋯, as the tile's own button kept it: the next Tab goes on from this tile.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe(`More: ${REF_A}`);
+  await expectTileState(page, REF_A, 'added');
 });
 
 test('a draft keeps it through a reload, with its check', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
-  await tile(page, REF_A).hover();
-  await button(page, 'tile', REF_A).click();
+  await addFromTile(page, REF_A);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await draftSaved(thread_id);
   await page.reload();
   await expect(replyTiles(page)).toHaveCount(1, { timeout: 10_000 });
-  await expect(button(page, 'tile', REF_A)).toHaveAttribute('data-reuse-state', 'added');
+  await expectTileState(page, REF_A, 'added');
 });
 
 test('Send writes no bytes; the agent reads the same bytes at a read-only path of its own, with no word of the original', async () => {
   const { thread_id } = await threadWithFiles({ body: 'With a picture.\n\n![Inline](art/inline-a.png)' });
   await open(page, thread_id);
   const before = blobsOf(studio);
-  await tile(page, REF_A).scrollIntoViewIfNeeded();
-  await tile(page, REF_A).hover();
-  await button(page, 'tile', REF_A).click();
-  await tile(page, SHEET).hover();
-  await button(page, 'tile', SHEET).click();
+  await addFromTile(page, REF_A);
+  await addFromTile(page, SHEET);
   const inline = page.locator('section.ib-pane img[data-inline-image]').first();
   await inline.scrollIntoViewIfNeeded();
   await inline.hover();
@@ -370,7 +405,11 @@ test('Send writes no bytes; the agent reads the same bytes at a read-only path o
   }
   await expect(replyTiles(page)).toHaveCount(0);
   // An ordinary message, whose files can be added again.
-  await expect(page.locator(`[data-reuse-surface="tile"][aria-label="Add ${REF_A} to your reply"]`)).toHaveCount(2);
+  await expect(page.locator(`button.ib-att-more[aria-label="More: ${REF_A}"]`)).toHaveCount(2);
+  await page.locator(`button.ib-att-more[aria-label="More: ${REF_A}"]`).last().click();
+  await expect(tileMenu(page).locator('[data-tile-reuse]')).toHaveText('Add to your reply');
+  await page.keyboard.press('Escape');
+  await expect(tileMenu(page)).toHaveCount(0);
 });
 
 test("an agent's changed file: the version on screen goes, and stays that version", async () => {
@@ -382,8 +421,7 @@ test("an agent's changed file: the version on screen goes, and stays that versio
   await open(page, thread_id);
   await expect(tile(page, 'layout.png')).toContainText('Changed');
   const before = blobsOf(studio);
-  await tile(page, 'layout.png').hover();
-  await button(page, 'tile', 'layout.png').click();
+  await addFromTile(page, 'layout.png');
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   expect(blobsOf(studio).filter((b) => !before.includes(b))).toEqual([sha(v2Bytes)]);
   await sendReply(page);
@@ -404,8 +442,7 @@ test('deleting the original touches nothing of the new message', async () => {
   const post = (route: string, body: Record<string, unknown>) => fetch(`${studio.url}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession: session, ...body }) });
   // The reply goes to a second thread, added while the first is open: the draft's tile is what the window holds.
   await open(page, original);
-  await tile(page, name).hover();
-  await button(page, 'tile', name).click();
+  await addFromTile(page, name);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await sendReply(page);
   const copy = ((await agent.nextReply(original)).attachments as { path: string }[])[0]!.path;
@@ -432,7 +469,7 @@ test('full screen: the toolbar has the button, and the card shows the file under
   await expect(page.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${REF_A}"]`)).toBeVisible();
 });
 
-test('a phone: nothing new on a file that opens; the viewer holds a 44 px button; the file shows at once and stays in the reply', async ({ browser, browserName }) => {
+test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 px; the viewer holds a 44 px button; the file shows at once and stays in the reply", async ({ browser, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
   const { thread_id } = await threadWithFiles();
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -440,10 +477,16 @@ test('a phone: nothing new on a file that opens; the viewer holds a 44 px button
   try {
     await open(phone, thread_id);
     await expect(phone.locator('section.ib-pane [data-reuse-surface="gallery"]:visible, section.ib-pane [data-reuse-surface="inline"]:visible')).toHaveCount(0);
-    // Only the file that opens no viewer: the same tiles, drawn in the foot and the header's band.
-    const resting = phone.locator('section.ib-pane [data-reuse-surface="tile"]:visible');
-    await expect(resting.first()).toHaveAttribute('aria-label', `Add ${SHEET} to your reply`);
-    for (const label of await resting.evaluateAll((all) => all.map((el) => el.getAttribute('aria-label')))) expect(label).toBe(`Add ${SHEET} to your reply`);
+    await expect(phone.locator('section.ib-pane [data-reuse-surface="tile"]')).toHaveCount(0);
+    // Every file tile at the foot, the one that opens and the one that downloads: its ⋯, shown, a touch target.
+    for (const name of [REF_A, REF_B, SHEET]) {
+      const more = tileMore(phone, name);
+      await more.scrollIntoViewIfNeeded();
+      await expect(more).toHaveCSS('opacity', '1');
+      const box = (await more.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    }
+    await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
     const bar = phone.locator('[data-reuse-surface="bar"]').first();
     await expect(bar).toBeVisible();
@@ -486,43 +529,37 @@ test("a phone's HTML page opens clear: the pill keeps its room; the button comes
   }
 });
 
-test("a phone's tiles keep their place: Open sits at the tile's edge, a size is whole; the check takes room only once it rests there", async ({ browser, browserName }) => {
+test("a phone's tiles: Open sits clear of the ⋯ inside the tile, a size is whole; the ⋯ knows a file the viewer added", async ({ browser, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
   const { thread_id } = await threadWithFiles();
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const phone = await context.newPage();
   const cue = (name: string) => tile(phone, name).locator('.ib-open');
-  /** How far the tile's word sits from its right edge. Today's tile, before reuse: 20 px, at any width. */
-  const gap = async (name: string) => {
-    const box = (await tile(phone, name).boundingBox())!;
-    const word = (await cue(name).boundingBox())!;
-    return box.x + box.width - (word.x + word.width);
-  };
   try {
     await open(phone, thread_id);
-    await tile(phone, REF_A).scrollIntoViewIfNeeded();
-    expect(await gap(REF_A)).toBeLessThanOrEqual(24);
     for (const name of [REF_A, SHEET]) {
+      await tile(phone, name).scrollIntoViewIfNeeded();
       const detail = tile(phone, name).locator('.ib-kd');
       expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const [box, word, more] = [(await tile(phone, name).boundingBox())!, (await cue(name).boundingBox())!, (await tileMore(phone, name).boundingBox())!];
+      expect(word.x + word.width).toBeLessThanOrEqual(more.x);
+      expect(more.x + more.width).toBeLessThanOrEqual(box.x + box.width);
     }
+    await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
     const bar = phone.locator('[data-reuse-surface="bar"]').first();
     await bar.tap();
     await expect(bar).toHaveAttribute('data-reuse-state', 'added');
     await phone.locator('[data-full-view-exit]').first().tap();
-    const check = phone.locator(`section.ib-pane [data-reuse-surface="tile"][aria-label^="${REF_A} is in your reply"]`).first();
-    await check.scrollIntoViewIfNeeded();
-    await expect(check).toBeVisible();
-    const checkBox = (await check.boundingBox())!;
-    const word = (await cue(REF_A).boundingBox())!;
-    expect(word.x + word.width).toBeLessThanOrEqual(checkBox.x);
+    const item = await tileReuse(phone, REF_A, true);
+    await expect(item).toHaveAttribute('data-reuse-state', 'added');
+    await expect(item).toHaveText('In your reply. Click to take it out');
   } finally {
     await context.close();
   }
 });
 
-test("a phone, a thread with only a PDF: its tile holds a 44 px button clear of Download; a tap adds with no download, and the tile still downloads", async ({ browser, browserName }) => {
+test("a phone, a thread with only a PDF: its tile holds a 44 px ⋯ clear of Download; Add to your reply adds with no download, and the tile still downloads", async ({ browser, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
   const { thread_id } = await threadWithFiles({ body: 'Only the sheet.', attachments: [join(harbor, 'art', SHEET)] });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, acceptDownloads: true });
@@ -532,28 +569,37 @@ test("a phone, a thread with only a PDF: its tile holds a 44 px button clear of 
   try {
     await open(phone, thread_id);
     await tile(phone, SHEET).scrollIntoViewIfNeeded();
-    const add = phone.locator(`section.ib-pane .ib-attachments:not(.ib-hatts-tiles) [data-reuse-surface="tile"][aria-label="Add ${SHEET} to your reply"]`);
-    await expect(add).toBeVisible();
-    await expect(add).toHaveCSS('opacity', '1');
-    const box = (await add.boundingBox())!;
+    const more = tileMore(phone, SHEET);
+    await expect(more).toBeVisible();
+    await expect(more).toHaveCSS('opacity', '1');
+    const box = (await more.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
     const tileBox = (await tile(phone, SHEET).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(tileBox.x + tileBox.width);
     const word = (await tile(phone, SHEET).locator('.ib-open').boundingBox())!;
     expect(word.x + word.width).toBeLessThanOrEqual(box.x);
-    await add.tap();
+    // The ⋯'s list: Add to your reply, then Download.
+    await more.tap();
+    const items = tileMenu(phone).getByRole('menuitem');
+    await expect(items.nth(0)).toHaveText('Add to your reply');
+    await expect(items.nth(1)).toHaveAttribute('data-tile-download', /.+/);
+    await items.nth(0).tap();
+    await expect(tileMenu(phone)).toHaveCount(0);
     await expect(phone.locator(`[data-reply-files] [data-compose-file="done"][data-compose-file-name="${SHEET}"]`)).toBeVisible();
-    const added = phone.locator(`section.ib-pane .ib-attachments:not(.ib-hatts-tiles) [data-reuse-surface="tile"][aria-label^="${SHEET} is in your reply"]`);
+    // The ⋯ stays where it was on its tile (the reply box may move the pane): the same size, the same place in the tile.
+    const [after, tileAfter] = [(await more.boundingBox())!, (await tile(phone, SHEET).boundingBox())!];
+    expect(Math.abs(after.width - box.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.height - box.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.x - tileAfter.x - (box.x - tileBox.x))).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.y - tileAfter.y - (box.y - tileBox.y))).toBeLessThanOrEqual(1);
+    // Its item now takes the file out.
+    const added = await tileReuse(phone, SHEET, true);
     await expect(added).toHaveAttribute('data-reuse-state', 'added');
-    const check = (await added.boundingBox())!;
-    expect(check.width).toBeGreaterThanOrEqual(44);
-    const after = (await tile(phone, SHEET).locator('.ib-open').boundingBox())!;
-    expect(after.x + after.width).toBeLessThanOrEqual(check.x);
     expect(downloads).toEqual([]);
 
     await added.tap();
     await expect(replyTiles(phone)).toHaveCount(0);
-    await expect(add).toBeVisible();
+    await expect(more).toBeVisible();
     expect(downloads).toEqual([]);
 
     const download = phone.waitForEvent('download');
@@ -564,8 +610,8 @@ test("a phone, a thread with only a PDF: its tile holds a 44 px button clear of 
   }
 });
 
-for (const [width, height, more] of [[320, 700, false], [1366, 900, true]] as const) {
-  test(`a touch screen at ${width}: a download tile's size is whole beside the 44 px button, a long one, a very long kind, a name that was tight`, async ({ browser, browserName }) => {
+for (const [width, height] of [[320, 700], [1366, 900]] as const) {
+  test(`a touch screen at ${width}: a download tile's size is whole beside the 44 px ⋯, a long one, a very long kind, a name that was tight`, async ({ browser, browserName }) => {
     test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
     const big = Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(Math.round(12.4 * 1024 * 1024) - 4, 0)]);
     const sheet = 'budget-2026-planning.xlsx';
@@ -585,11 +631,10 @@ for (const [width, height, more] of [[320, 700, false], [1366, 900, true]] as co
         expect(number.x + number.width).toBeLessThanOrEqual(line.x + line.width + 0.5);
         expect(number.x + number.width).toBeLessThanOrEqual(word.x);
         expect(await size.evaluate((el) => el.scrollWidth <= el.getBoundingClientRect().width + 0.5)).toBe(true);
-        const add = touch.locator(`section.ib-pane .ib-attachments:not(.ib-hatts-tiles) [data-reuse-surface="tile"][aria-label="Add ${name} to your reply"]`);
-        const box = (await add.boundingBox())!;
+        // The ⋯, at a phone's width and a touch screen's alike.
+        const box = (await tileMore(touch, name).boundingBox())!;
         expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
         expect(word.x + word.width).toBeLessThanOrEqual(box.x);
-        expect(await add.locator('xpath=..').evaluate((el) => el.classList.contains('ib-att-w-more'))).toBe(more);
       }
       // A kind no tile holds: its words give way and show that they did, and the comma stays with the number.
       const words = tile(touch, long).locator('.ib-kd-w');
@@ -679,8 +724,7 @@ test('a refused add shows no check; the button tries again in its place', async 
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   await page.route('**/api/inbox/uploads/reuse', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'upload_not_found', error: 'That file is no longer in the Inbox.' }) }));
-  await tile(page, REF_A).hover();
-  await button(page, 'tile', REF_A).click();
+  await addFromTile(page, REF_A);
   await expect(page.locator('[data-reply-files] [data-compose-file="refused"]')).toContainText('no longer in the Inbox');
   const add = page.locator(`[data-reuse="${await tile(page, REF_A).getAttribute('data-attachment-id')}"]`);
   for (const one of await add.all()) {
@@ -688,12 +732,15 @@ test('a refused add shows no check; the button tries again in its place', async 
     await expect(one).toHaveAttribute('aria-pressed', 'false');
     await expect(one).toHaveAttribute('aria-label', `Add ${REF_A} to your reply`);
   }
+  await expect(await tileReuse(page, REF_A)).toHaveText('Add to your reply');
+  await page.keyboard.press('Escape');
+  await expect(tileMenu(page)).toHaveCount(0);
   await page.unroute('**/api/inbox/uploads/reuse');
-  await tile(page, REF_A).hover();
-  await button(page, 'tile', REF_A).click();
+  await addFromTile(page, REF_A);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await expect(page.locator('[data-reply-files] [data-compose-file="refused"]')).toHaveCount(0);
   await expect(add.first()).toHaveAttribute('data-reuse-state', 'added');
+  await expectTileState(page, REF_A, 'added');
 });
 
 test('a tab that read the thread before the agent changed the file adds what it showed', async () => {
@@ -723,8 +770,7 @@ test('a tab that read the thread before the agent changed the file adds what it 
   held = true;
   await expect.poll(() => inFlight).toBe(0);
   writeFileSync(path, png(400, 300, [10, 80, 200]));
-  await tile(page, 'stale.png').hover();
-  await button(page, 'tile', 'stale.png').click();
+  await addFromTile(page, 'stale.png');
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await page.unroute(reads);
   await sendReply(page);
@@ -754,19 +800,17 @@ test('the viewer adds the version on screen: the version it sent stays the versi
   expect(sha(readFileSync((reply.attachments as { path: string }[])[0]!.path))).toBe(v1);
 });
 
-test('a reload keeps the check: the restored tile is known by its bytes, and the button still takes it out', async () => {
+test("a reload keeps the check: the restored tile is known by its bytes, and the tile's ⋯ still takes it out", async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
-  await tile(page, REF_A).hover();
-  await button(page, 'tile', REF_A).click();
+  await addFromTile(page, REF_A);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   // The draft has saved it.
   await draftSaved(thread_id);
   await page.reload();
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
-  await tile(page, REF_A).hover();
-  const held = page.locator(`[data-reuse-surface="tile"][aria-label^="${REF_A} is in your reply"]`).first();
-  await expect(held).toHaveAttribute('aria-pressed', 'true');
+  const held = await tileReuse(page, REF_A);
+  await expect(held).toHaveAttribute('data-reuse-state', 'added');
   await held.click();
   await expect(replyTiles(page)).toHaveCount(0);
 });
@@ -793,20 +837,18 @@ async function bigChanged(name: string, tint: [number, number, number]) {
   };
 }
 
-test('a big changed file, listed by its stat after a reload: the check stays, and the button takes it out', async () => {
+test("a big changed file, listed by its stat after a reload: the check stays, and the tile's ⋯ takes it out", async () => {
   const name = 'big-after-reload.png';
   const big = await bigChanged(name, [10, 80, 200]);
   await big.listedByStat();
   await open(page, big.thread_id);
-  await tile(page, name).hover();
-  await button(page, 'tile', name).click();
+  await addFromTile(page, name);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await draftSaved(big.thread_id);
   await page.reload();
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
-  await tile(page, name).hover();
-  const held = page.locator(`[data-reuse-surface="tile"][aria-label^="${name} is in your reply"]`).first();
-  await expect(held).toHaveAttribute('aria-pressed', 'true');
+  const held = await tileReuse(page, name);
+  await expect(held).toHaveAttribute('data-reuse-state', 'added');
   await held.click();
   await expect(replyTiles(page)).toHaveCount(0);
   await big.notListedByStat();
@@ -822,20 +864,19 @@ test('the draft already holds those bytes under another name: one tile, and the 
     const { sha256: _shown, ...body } = route.request().postDataJSON() as Record<string, unknown>;
     await route.continue({ postData: JSON.stringify(body) });
   });
-  await tile(page, name).hover();
-  await button(page, 'tile', name).click();
+  await addFromTile(page, name);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await page.unroute(reuse);
   await draftSaved(big.thread_id);
   await big.listedByStat();
   await page.reload();
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
-  await tile(page, name).hover();
-  const add = page.locator(`[data-reuse-surface="tile"][aria-label="Add ${name} to your reply"]`).first();
+  const add = await tileReuse(page, name);
+  await expect(add).toHaveText('Add to your reply');
   const asked = page.waitForResponse(reuse);
   await add.click();
   await asked;
-  await expect(page.locator(`[data-reuse-surface="tile"][aria-label^="${name} is in your reply"]`).first()).toHaveAttribute('aria-pressed', 'true');
+  await expectTileState(page, name, 'added');
   await expect(replyTiles(page)).toHaveCount(1);
   await big.notListedByStat();
 });
@@ -867,13 +908,11 @@ test('an Artifacts card has the button: it adds to the reply and stays on the vi
 test('the reply box closed with its draft: adding those bytes again opens the box with one tile, not two', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
-  await tile(page, REF_A).hover();
-  await button(page, 'tile', REF_A).click();
+  await addFromTile(page, REF_A);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await page.locator('section.ib-pane .ib-rbox [data-reply-close]').click();
   await expect(replyTiles(page)).toHaveCount(0);
-  await tile(page, REF_A).hover();
-  await button(page, 'tile', REF_A).click();
+  await addFromTile(page, REF_A);
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await expect(replyTiles(page)).toHaveCount(1);
 });
@@ -883,6 +922,12 @@ test("a linked machine's thread offers no button, on any surface", async () => {
   await expect(page.getByText('away.png').first()).toBeVisible();
   await preview(page, 'away.png').hover();
   await expect(page.locator('[data-reuse]')).toHaveCount(0);
+  // Its tile's ⋯ still downloads; it offers no Add to your reply.
+  await tileMore(page, 'away.png').click();
+  await expect(tileMenu(page).locator('[data-tile-download]')).toBeVisible();
+  await expect(tileMenu(page).locator('[data-tile-reuse]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(tileMenu(page)).toHaveCount(0);
   await preview(page, 'away.png').click();
   await expect(page.locator('[data-attachment-pane], [data-full-view-bar]').first()).toBeVisible();
   await expect(page.locator('[data-reuse]')).toHaveCount(0);
@@ -944,8 +989,7 @@ test("New message with a file: the next thread's agent gets the same bytes and n
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
   const before = blobsOf(studio);
-  await tile(page, REF_B).hover();
-  await button(page, 'tile', REF_B).click();
+  await addFromTile(page, REF_B);
   await expect(composeDialog(page).locator(`[data-compose-file="done"][data-compose-file-name="${REF_B}"]`)).toBeVisible();
 
   await composeDialog(page).locator('textarea').first().fill('Use this for the invoice header.');
@@ -971,13 +1015,12 @@ test("New message with a file: the next thread's agent gets the same bytes and n
   expect(wake).not.toContain(thread_id);
 });
 
-test("an archived thread's button opens New message with the file, To empty", async () => {
+test("an archived thread's tile ⋯ opens New message with the file, To empty", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
-  await tile(page, REF_B).hover();
-  const add = button(page, 'tile', REF_B);
-  await expect(add).toHaveAttribute('aria-label', `New message with ${REF_B}`);
+  const add = await tileReuse(page, REF_B);
+  await expect(add).toHaveText('New message with this');
   await add.click();
   await expect(composeDialog(page)).toBeVisible();
   await expect(composeDialog(page).locator(`[data-compose-file="done"][data-compose-file-name="${REF_B}"]`)).toBeVisible();
@@ -997,7 +1040,7 @@ test('paste: a picture copied from this Inbox is that file, its name and no new 
   await paste(page, REPLY_FIELD, html);
   await expect(page.locator(`[data-reply-files] [data-compose-file="done"][data-compose-file-name="${REF_A}"]`)).toBeVisible();
   expect(blobsOf(studio)).toEqual(before);
-  await expect(button(page, 'tile', REF_A)).toHaveAttribute('data-reuse-state', 'added');
+  await expectTileState(page, REF_A, 'added');
   await paste(page, REPLY_FIELD, html);
   await page.waitForTimeout(400);
   await expect(replyTiles(page)).toHaveCount(1);

@@ -20,6 +20,7 @@ import { INBOX_TIDY_INSTRUCTION } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
+import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { startInboxServer, type InboxServer } from "@plannotator/server/inbox";
 import { createAgentEnvironmentFor } from "@plannotator/server/inbox-agents";
 import { codexRolloutDayFolders } from "@plannotator/server/inbox-codex-wake";
@@ -30,7 +31,7 @@ import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { INBOX_CALL_ACTIONS, INBOX_CALL_USAGE } from "./cli";
-import { type CallCommandDeps, inboxCallerOf, parseCallCommand, runInboxCallCommand } from "./inbox-call-command";
+import { type CallCommandDeps, inboxCallerOf, inboxShellAgentOf, parseCallCommand, runInboxCallCommand } from "./inbox-call-command";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const HOUR = 60 * 60_000;
@@ -186,8 +187,8 @@ describe("what a script gets", () => {
     expect(box.server.store.snoozes()).toEqual([]);
   });
 
-  // Review of #2567, finding 2: with thread steps off an agent reads no word of them, so the error's list leaves out
-  // `steps` (as the usage does); the action itself still goes through (the Inbox answers steps_off while off).
+  // Review of #2567, finding 2: the error's list leaves out `steps` (as the usage does; the guide names it), so code
+  // review only reads no word of it; the action itself still goes through (the Inbox answers steps_off then).
   test("an unknown action's list never names steps; steps itself is an action", () => {
     const unknown = parseCallCommand(["blorp"]);
     expect(unknown).toMatchObject({ ok: false, code: "unknown_action" });
@@ -315,6 +316,19 @@ describe("what a script gets", () => {
     expect(sent.stderr).toBe(`${questionOpenersWithTextText([{ line: 2, directive: ":::question" }]).trim()}\n`);
   });
 
+  test("a Recommended line naming none of the choices: sent, stdout still one JSON value, the advice on stderr with the no-choices one, in question order", async () => {
+    const box = await world();
+    const unmatched = [":::question", "Which queue should failed webhook deliveries retry on?", "", "- [ ] Jobs queue", "- [ ] Retry queue", "", "Recommended: The second queue", ":::"].join("\n");
+    const noChoices = [":::question", "Which approach do we take?", "", "Rewrite or patch, your call.", ":::"].join("\n");
+    const sent = await cli(box, ["send_message", JSON.stringify({ body: [unmatched, "", noChoices].join("\n"), thread: "Queues" })]);
+    expect(sent.code).toBe(0);
+    const result = JSON.parse(sent.stdout);
+    expect(result.recommended_unmatched).toEqual([{ key: expect.stringMatching(/^q-/), position: 1, recommended_unmatched: "The second queue" }]);
+    expect(result.questions_to_check).toEqual([{ key: expect.stringMatching(/^q-/), position: 2, no_choices: ":::question" }]);
+    // Both lists, merged and in question order: the unmatched recommendation (question 1) before the no-choices advice (question 2).
+    expect(sent.stderr).toContain(`${questionsToCheckText(result.message_id, [...result.recommended_unmatched, ...result.questions_to_check]).trim()}\n`);
+  });
+
   test("inside an agent Ask AI started the Inbox is off: nothing is started or sent", async () => {
     const box = sandbox();
     const result = await cli(box, ["read_thread", "{}"], { env: { PLANNOTATOR_ASK_AI_CHILD: "1" } });
@@ -435,6 +449,18 @@ describe("who is calling", () => {
     expect(caller(null, { PLANNOTATOR_SESSION_TAG: "claude-code:s", CLAUDECODE: "1" })).toEqual({ host: "claude-code", session: "s", name: "Claude Code" });
     expect(caller(null, { QWEN_CODE_SESSION_ID: QWEN_SESSION, QWEN_CODE: "1" })).toEqual({ host: "qwen", session: QWEN_SESSION, name: "Qwen Code" });
     expect(caller(null, { PI_SESSION_ID: "s", OMPCODE: "1" })).toEqual({ host: "pi", session: "s", name: "Pi" });
+    expect(caller(null, { PLANNOTATOR_VIBE_SESSION: "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f", VIBE_SESSION: "1", VIBE_CLI: "rust" })).toEqual({
+      host: "mistral-vibe",
+      session: "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f",
+      name: "Vibe",
+    });
+    expect(caller(null, { VIBE_SESSION: "1", VIBE_CLI: "rust" })).toBeNull();
+    expect(inboxShellAgentOf({ VIBE_SESSION: "1", VIBE_CLI: "rust" })).toEqual({ name: "Vibe", host: "mistral-vibe" });
+    expect(inboxShellAgentOf({ VIBE_SESSION: "1" })).toEqual({ name: "Vibe", host: "mistral-vibe" });
+    const vibeBesideClaude = inboxCallerOf(null, { PLANNOTATOR_SESSION_TAG: "claude-code:s", VIBE_SESSION: "1", VIBE_CLI: "rust" });
+    expect(vibeBesideClaude.ok ? null : vibeBesideClaude.code).toBe("session_ambiguous");
+    // Both Vibe shell markers count once in the ambiguity message.
+    expect(vibeBesideClaude.ok ? "" : vibeBesideClaude.message.match(/Vibe, which names no session/g)).toHaveLength(1);
     expect(caller(null, { CLAUDECODE: "1" })).toBeNull();
     // DeepSeek Harness: its marker beside its own session is its own shell; DSH_SHELL alone names no session.
     expect(caller(null, { DSH_SHELL: "1", DSH_SESSION_ID: "session-s" })).toEqual({ host: "dsh", session: "session-s", name: "DeepSeek Harness" });

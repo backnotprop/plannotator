@@ -21,6 +21,7 @@ import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea'
 import { PRPlatformIcon } from '@plannotator/ui/components/PRPlatformIcon';
 import { Paperclip } from 'lucide-react';
 import { RepoTreeView, type RepoTreeHandle } from './RepoTreeView';
+import type { TreeMemory } from './treeMemory';
 import { NoMatchingReviewFiles, ReviewFileFilterControls, ReviewTreeSearchAccessory } from './ReviewFileFilter';
 import { ReviewPanelHeader, ScopeSwitch, reviewPanelBodyProps, type ReviewPanelHeaderModel } from './ReviewPanelHeader';
 
@@ -33,9 +34,12 @@ import { PanelControlsRow, PanelSearchField } from './PanelChrome';
 import { countColumnVars, compactRowsProps } from './FileRowBits';
 import { useHiddenViewedFiles } from '../hooks/useHiddenViewedFiles';
 import { useReviewStateOptional } from '../dock/ReviewStateContext';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 interface FileTreeProps {
   controlsNotice?: React.ReactNode;
+  changesMemory?: TreeMemory;
+  repoMemory?: TreeMemory;
   /** The top of the panel (views, the comparison sentence, Changes | All
    *  files, Go to File), shared with the other views. Absent: no header. */
   header?: ReviewPanelHeaderModel;
@@ -66,6 +70,8 @@ interface FileTreeProps {
   onDoubleClickFile?: (index: number) => void;
   annotations: CodeAnnotation[];
   viewedFiles: Set<string>;
+  /** Marks many files viewed or not viewed at once (a folder's right-click menu in the Changes tree). */
+  onSetFilesViewed?: (paths: string[], viewed: boolean) => void;
   hideViewedFiles?: boolean;
   onToggleHideViewed?: () => void;
   showViewedControls?: boolean;
@@ -163,6 +169,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onDoubleClickFile,
   annotations,
   viewedFiles,
+  onSetFilesViewed,
   hideViewedFiles = false,
   onToggleHideViewed,
   showViewedControls = true,
@@ -185,6 +192,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
   autoViewed,
   onToggleAutoViewed,
   controlsNotice,
+  changesMemory,
+  repoMemory,
   onCopyRawDiff,
   canCopyRawDiff = false,
   copyRawDiffStatus = 'idle',
@@ -445,7 +454,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
           event.preventDefault();
           return;
         }
-        if (event.key === 'Enter' && searchMatches.length > 0 && !isSearchPending) {
+        if (holdsImeEscape(event)) return;
+        if (event.key === 'Enter' && searchMatches.length > 0 && !isSearchPending && !isImeCompositionKey(event)) {
           event.preventDefault();
           onStepSearchMatch?.(event.shiftKey ? -1 : 1);
         }
@@ -657,6 +667,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
             repoRoot={repoRoot}
             onSelectFile={onSelectFile}
             onDoubleClickFile={onDoubleClickFile}
+            memory={changesMemory}
+            onSetFilesViewed={onSetFilesViewed}
           />}
         </div>
         {repoReady && (showRepoTree || repoVisited) && (
@@ -686,6 +698,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               onDoubleClickFile={onDoubleClickFile}
               onOpenRepoFile={onOpenRepoFile}
               snapshotId={snapshotId}
+              memory={repoMemory}
             />
           </div>
         )}

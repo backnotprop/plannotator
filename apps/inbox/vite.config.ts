@@ -8,12 +8,12 @@ import { packedInboxApp } from '../../build/pack-inbox';
 import { diffsWorkerCatalogs } from '../../build/diffs-worker-catalogs';
 import { inboxPageMarks } from '../../build/inbox-page-marks';
 import { webTreeSitterServedWasm } from '../../build/web-tree-sitter-served-wasm';
+import { excalidrawLocal } from '../../build/excalidraw-local';
 
 /**
- * What the window, the phone's surface (vite.surface.config.ts) and the Shape
- * page (vite.shape.config.ts) build with alike. Each adds how its page is put
- * together: the window packs its code split scripts behind the page (below),
- * the surface and the Shape page inline everything.
+ * What the window and the phone's surface (vite.surface.config.ts) build with
+ * alike. Each adds how its page is put together: the window packs its code
+ * split scripts behind the page (below), the surface inlines everything.
  */
 export const sharedConfig = defineConfig({
   server: {
@@ -57,7 +57,7 @@ export const sharedConfig = defineConfig({
   },
   build: {
     target: 'esnext',
-    // Fonts and pictures stay data URLs in the stylesheet and scripts.
+    // Fonts and pictures stay data URLs in the stylesheet and scripts (the surface); the window packs them as files.
     assetsInlineLimit: 100000000,
     chunkSizeWarningLimit: 100000000,
     cssCodeSplit: false,
@@ -88,8 +88,11 @@ export default mergeConfig(
   defineConfig({
     esbuild: { charset: 'ascii' },
     // The window's sheet keys on page marks, not on :has() anchored on the page (build/inbox-page-marks.ts).
-    plugins: [packedInboxApp(), inboxPageMarks()],
+    plugins: [excalidrawLocal(path.resolve(__dirname, '../..')), packedInboxApp(), inboxPageMarks()],
     resolve: { alias: { '@pierre/diffs': '@pierre/diffs-sem' } },
+    // Fonts and pictures over 4 KB are files in the pack, fetched when drawn and cached across releases
+    // (build/pack-inbox.ts); smaller ones stay data URLs. The surface (vite.surface.config.ts) keeps inlining all.
+    build: { assetsInlineLimit: 4096 },
     worker: { plugins: () => [webTreeSitterServedWasm()] },
   }),
 );

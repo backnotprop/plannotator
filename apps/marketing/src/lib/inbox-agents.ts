@@ -141,10 +141,9 @@ export const TIERS: TierInfo[] = [
   {
     id: 'mcp',
     name: 'MCP only',
-    short: 'Inbox through MCP and it reads your reply when it checks',
+    short: 'Inbox through MCP',
     has: ['tool'],
     baseline: 'Inbox through MCP',
-    note: 'Nothing wakes it: it reads your reply when it checks',
   },
   {
     id: 'cloud',
@@ -179,8 +178,8 @@ const openInbox = (see: string): Step => ({ do: 'Open the Inbox. It connects the
  * asks to confirm unless `--force`). A bare package name installs from ClawHub only.
  */
 const OPENCLAW_INSTALL = 'openclaw plugins install npm:@plannotator/openclaw';
-/** Plugins and cloud agents that first shipped in Plannotator 0.28.63. */
-const installNew: Step = { do: 'Install Plannotator 0.28.63 or newer. The same command updates an older one.', code: INSTALL };
+/** Agents whose support is recent (0.28.63 and later): someone with an older Plannotator runs the same install to update it. */
+const installNew: Step = { do: 'Install Plannotator. The same command updates an older one.', code: INSTALL };
 const onWindows = { title: 'On Windows', steps: [{ do: 'Install Plannotator from PowerShell. The other steps are the same.', code: INSTALL_WIN }] };
 
 const wakeCheck = (name: string, delivered = name) => ({
@@ -269,7 +268,7 @@ const byHandMcp = (name: string): Step => ({
 
 // Cloud agents pair in Settings → Cloud agents and reach the Inbox through
 // the relay with `plannotator inbox call`, never MCP.
-const installCloud: Step = { do: 'Install Plannotator 0.28.63 or newer on your computer. The same command updates an older one.', code: INSTALL };
+const installCloud: Step = { do: 'Install Plannotator on your computer. The same command updates an older one.', code: INSTALL };
 const pairStep = (kind: string): Step => ({
   do: `Open the Inbox. In Settings → Cloud agents press Pair a cloud agent, pick ${kind} and give it a name.`,
   code: 'plannotator inbox',
@@ -488,7 +487,7 @@ export const AGENTS: Agent[] = [
     other: [
       onWindows,
       { title: 'Turn the tool on without the Inbox', steps: [{ do: 'Merge this into your Plannotator config. Then `/reload` in Pi.', file: '~/.plannotator/config.json', code: '{ "inboxTool": { "pi": true } }' }] },
-      { title: 'Oh My Pi', steps: [{ do: 'Install the extension as an OMP plugin. Then restart OMP.', code: 'omp plugin install @plannotator/pi-extension' }] },
+      { title: 'Oh My Pi', steps: [{ do: 'The installer and `plannotator inbox` install the extension in OMP when they find `omp`, and its Inbox tool is on there. Restart OMP once.', code: '/restart' }] },
       { title: 'Through MCP', steps: [{ do: 'Pi 0.99 or newer. Replies don’t wake Pi this way.', code: 'pi mcp add plannotator-inbox -- plannotator inbox mcp' }] },
     ],
     check: wakeCheck('Pi'),
@@ -750,7 +749,7 @@ export const AGENTS: Agent[] = [
     setup: [
       installNew,
       {
-        do: 'Add the plugin. It needs OpenClaw 2026.11.5-beta.1 or newer. Until 2026.11.5 comes out that means OpenClaw’s beta (tested on 2026.11.5-beta.2). The running Gateway loads it without a restart.',
+        do: 'Add the plugin. It needs OpenClaw 2026.11.5-beta.1 or newer (tested on 2026.11.5-beta.2). The running Gateway loads it without a restart.',
         code: OPENCLAW_INSTALL,
         prompt: 'before',
       },
@@ -791,7 +790,10 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'After `/new` your reply goes into the chat’s new conversation.', src: 'apps/openclaw-plugin/README.md:44' },
-      { text: 'OpenClaw must run on the same computer as the Inbox. An OpenClaw on a VPS can’t reach it yet.', src: 'apps/openclaw-plugin/README.md:23,45' },
+      {
+        text: 'OpenClaw must run on the same computer as the Inbox. Pair an OpenClaw on a server in Settings → Cloud agents instead.',
+        src: 'apps/openclaw-plugin/README.md:23,45; CL:9 (the `openclaw` cloud kind)',
+      },
       { text: 'Not verified on Windows.', src: 'apps/openclaw-plugin/inbox.test.ts (a fake OpenClaw host; nothing runs a real OpenClaw on Windows)' },
     ],
     examples: ['Ask OpenClaw to send you a question. Answer it in the Inbox and OpenClaw goes on with your answer in the same chat.'],
@@ -881,7 +883,10 @@ export const AGENTS: Agent[] = [
         text: 'In Hermes’s classic command-line window (`hermes`) your reply still starts a turn and is saved in the session, but that window doesn’t show it. Hermes’s TUI (`hermes --tui`) shows your reply and the answer as they happen.',
         src: 'apps/hermes-plugin/README.md:26',
       },
-      { text: 'Hermes and Plannotator must run on the same computer.', src: 'apps/hermes-plugin/README.md:7; PR #3217 (no remote or VPS mode yet)' },
+      {
+        text: 'Hermes and Plannotator must run on the same computer. Pair a Hermes Agent on a server in Settings → Cloud agents instead.',
+        src: 'apps/hermes-plugin/README.md:7; CL:8 (the `hermes` cloud kind)',
+      },
       {
         text: 'Tested on Hermes Agent 0.23.1 on Linux, with a stand-in model. Not yet tested on macOS, in the Desktop app, or with real chat accounts.',
         src: 'apps/hermes-plugin/README.md:27; the repo’s tests use a stub of Hermes (NA:272)',
@@ -997,19 +1002,19 @@ export const AGENTS: Agent[] = [
     slug: 't3-code',
     name: 'T3 Code',
     tier: 'hooks',
-    lede: 'Claude threads in T3 Code get the Inbox tool from the Claude Code plugin with no T3 setup. Your reply arrives in the thread as a new turn.',
-    diff: 'Inbox from the Claude Code plugin · reply wakes Claude threads · reviews and Ask this session with the opt-in hook',
+    lede: 'Claude threads in T3 Code get the Inbox tool from the Claude Code plugin with no T3 setup. Your reply arrives in the thread as a new turn. Codex threads in T3 get it too when T3 runs on the same computer as the Inbox.',
+    diff: 'Inbox from the Claude Code plugin · reply wakes Claude threads, and Codex threads on the same computer · reviews and Ask this session with the opt-in hook',
     inbox: {
       tool: {
         level: 'yes',
         label: 'From the Claude Code plugin',
-        detail: 'With Plannotator 0.28.65 or newer and the Claude Code plugin, Claude in a T3 thread has the `plannotator_inbox` tool. Nothing to set up in T3.',
+        detail: 'With the Claude Code plugin, Claude in a T3 thread has the `plannotator_inbox` tool. Nothing to set up in T3.',
         src: 'docs/agent-guides/claude-code-mod.md (A T3 Code thread); PR #3362',
       },
       reply: {
         level: 'part',
-        label: 'Wakes Claude threads',
-        detail: 'While T3 keeps the thread’s Claude running your reply arrives in the thread as a new turn. T3 stops an idle Claude after about 30 minutes. After that a one-time T3 sign-in delivers your reply, and until then the line under it says it is waiting. Codex and other agents in T3 see your reply when they read the thread.',
+        label: 'Wakes Claude and Codex threads',
+        detail: 'While T3 keeps the thread’s Claude running your reply arrives in the thread as a new turn. T3 stops an idle Claude after about 30 minutes. After that a one-time T3 sign-in delivers your reply, and until then the line under it says it is waiting. A Codex thread in T3 gets your reply as a new turn when T3 runs on the same computer as the Inbox, with no sign-in. Other agents in T3, and Codex threads when T3 is on another computer, see your reply when they read the thread.',
         src: 'NA:291,298-300 (the mod delivers while it polls, then the T3 wake under a grant; t3_wait); docs/agent-guides/claude-code-mod.md (30 minutes); PR #3365',
       },
       start: noStart,
@@ -1042,7 +1047,7 @@ export const AGENTS: Agent[] = [
       },
     },
     setup: [
-      { do: 'Install Plannotator 0.28.65 or newer. The same command updates an older one.', code: INSTALL },
+      installNew,
       {
         do: 'Add the Claude Code plugin. Skip this if `claude plugin list` already shows `plannotator@plannotator`.',
         code: 'claude plugin marketplace add backnotprop/plannotator\nclaude plugin install plannotator@plannotator',
@@ -1086,16 +1091,16 @@ export const AGENTS: Agent[] = [
         fix: 'Use the same `PLANNOTATOR_DATA_DIR` for the sign-in and the Inbox and the hook.',
         src: 'packages/t3-code/README.md (data directory)',
       },
-      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'Only Claude threads wake. The others see your reply when they read the thread.', src: 'NA:291 (only T3’s Claude adapter sets T3CODE_THREAD_ID)' },
+      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox, and not on Windows. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command, or Windows)' },
       {
         symptom: 'Your reply says `Waiting for T3 Code`',
-        fix: 'T3 stopped the thread’s Claude and no sign-in can put your reply in. Run the sign-in the line shows. If it says T3 isn’t answering, open T3. The reply goes in by itself after that.',
+        fix: 'In a Claude thread, T3 stopped the thread’s Claude and no sign-in can put your reply in. Run the sign-in the line shows. If it says T3 isn’t answering, open T3. The reply goes in by itself after that.',
         code: 'plannotator t3 login --url <T3 MCP URL>',
         src: 'packages/core/inbox-t3.ts inboxT3WaitLine; NA:299',
       },
     ],
     limits: [
-      { text: 'Only Claude threads get your reply in the thread. Codex threads in T3 don’t yet.', src: 'NA:291 (only T3’s Claude adapter sets T3CODE_THREAD_ID); isT3ThreadId takes every thread id T3 makes (#3261)' },
+      { text: 'Codex threads in T3 get your reply in the thread only when T3 runs on the same computer as the Inbox. Other agents in T3 don’t yet.', src: 'packages/server/inbox-codex-wake.ts (sendToT3, local t3 command only); NA:337 (an OpenCode or Pi thread in T3 has no T3 identity)' },
       {
         text: 'The review hook routes only a plain `plannotator review` or `annotate` or `last` that Claude runs as a Bash command. A slash command you type and compound commands and subagents and a folder below the project aren’t routed.',
         src: 'packages/t3-code/README.md:60,66; packages/t3-code/hook.ts:14-17; packages/t3-code/hook-routing.ts',
@@ -1115,7 +1120,7 @@ export const AGENTS: Agent[] = [
     slug: 'antigravity',
     name: 'Antigravity',
     tier: 'mcp',
-    lede: 'Google Antigravity (the App, the IDE and the agy CLI) reaches the Inbox through MCP. Your reply starts a turn in the conversation that asked.',
+    lede: 'Google Antigravity (the App, the IDE and the agy CLI) reaches the Inbox through MCP. Your reply starts a turn in the conversation that asked. In agy the agent first runs one command.',
     diff: 'Reply wakes it · App, IDE and agy',
     inbox: {
       tool: mcpTool('`plannotator inbox` adds one `plannotator-inbox` key to `~/.gemini/config/mcp_config.json`, the file the App, the IDE and agy all read.', 'AG (antigravity); packages/server/inbox-agents.ts'),
@@ -1138,6 +1143,12 @@ export const AGENTS: Agent[] = [
       { do: 'Install Plannotator.', code: INSTALL },
       openInbox('The terminal says `Connected Antigravity … to the Inbox`.'),
       { do: 'Restart the Antigravity App or IDE. A new agy session has it at once.' },
+      // agy hands its agent API only to commands its own agent runs (apps/hook/server/inbox-antigravity-command.ts).
+      {
+        do: 'In agy, ask the agent to run this once each time you start agy. It works only when the agent runs it, not in your own terminal.',
+        code: 'plannotator inbox antigravity',
+        see: 'The command’s answer starts with `Done:`.',
+      },
     ],
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'Merge this into `mcpServers`. The App, the IDE and agy read the same file.', file: '~/.gemini/config/mcp_config.json', code: MCP_JSON }] },
@@ -1147,8 +1158,8 @@ export const AGENTS: Agent[] = [
     trouble: [
       {
         symptom: 'In agy, your reply never shows up on its own',
-        fix: 'The agent runs `plannotator inbox antigravity` once per agy launch; the Inbox tells it to when it asks. `agy -p` ends after its turn, so it reads the thread instead.',
-        src: 'apps/hook/server/inbox-antigravity-command.ts',
+        fix: 'The agent hasn’t run `plannotator inbox antigravity` since agy started. Ask it to. Until then your reply is saved, and the agent sees it when it next reads the thread. `agy -p` ends after its turn, so it can only read the thread.',
+        src: 'apps/hook/server/inbox-antigravity-command.ts; packages/server/inbox-antigravity-wake.ts (saved for the agent’s next read)',
       },
       { symptom: 'The App doesn’t list the `plannotator-inbox` tools', fix: 'The App reads its MCP file when it starts. Restart it.', src: 'packages/server/inbox-agents.ts formatConnectReport' },
       dockPath,
@@ -1491,10 +1502,49 @@ export const AGENTS: Agent[] = [
     shot: { name: 'first-run', alt: 'The first run screen with the three Plannotator connections and a picker for any other agent' },
   },
   {
+    slug: 'devin-desktop',
+    name: 'Devin Desktop',
+    tier: 'mcp',
+    lede: 'Devin Desktop reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · connected for you',
+    inbox: {
+      tool: mcpTool(
+        '`plannotator inbox` adds the `plannotator-inbox` MCP server to Devin for you. Devin Desktop and Devin CLI share it.',
+        'IB:82; AG (windsurf: devin mcp add -s user); docs.devin.ai/desktop/devin-local/customizations (shares the Devin CLI format and discovery)',
+      ),
+      reply: notWoken('WAKE (windsurf not in it); IB:133 (Not woken)'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('AG and apps/ have no Devin plan hook'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command for Devin Desktop. You can run `plannotator review` in a terminal.', src: 'apps/ has no Devin integration' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command for Devin Desktop. You can run `plannotator annotate` in a terminal.', src: 'apps/ has no Devin integration' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The terminal says `Connected Windsurf / Devin … to the Inbox`. Settings → Agents lists Windsurf / Devin through `MCP server`.'),
+    ],
+    other: [
+      { title: 'Connect the Inbox yourself', steps: [{ do: 'This adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
+      { title: 'By hand', steps: [{ do: 'Add this to Devin’s MCP config.', file: '~/.config/devin/mcp_config.json', code: MCP_JSON }] },
+      onWindows,
+    ],
+    check: readCheck('Devin Desktop'),
+    trouble: [
+      { symptom: 'Settings → Agents says `Not found on this computer`', fix: 'The Inbox looks for `devin` on your `PATH`. Add the server by hand.', src: 'AG (windsurf detect: devin on PATH)' },
+      dockPath,
+      neverWoken('Devin Desktop'),
+    ],
+    limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
+    examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
+  },
+  {
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
     tier: 'mcp',
-    lede: 'VS Code and Windsurf and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
+    lede: 'VS Code and Devin Desktop and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
     diff: 'Inbox only · you add it in most apps',
     inbox: {
       tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (windsurf, claude-app)'),
@@ -1510,12 +1560,12 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('Windsurf and the Claude app are connected if it finds them. Editors are never changed for you.'),
+      openInbox('Devin Desktop and the Claude app are connected if it finds them. Editors are never changed for you.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [
       { title: 'VS Code', steps: [{ do: 'Use Install in VS Code in Settings → Agents, or run this.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
-      { title: 'Windsurf', steps: [{ do: 'Adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
+      { title: 'Devin Desktop', steps: [{ do: 'Adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
       { title: 'Zed', steps: [{ do: 'Merge it into Zed’s settings.', file: '~/.config/zed/settings.json', code: '{ "context_servers": { "plannotator-inbox": { "command": "plannotator", "args": ["inbox", "mcp"], "env": {} } } }' }] },
       { title: 'The Claude app', steps: [{ do: 'Merge it into `mcpServers` in Claude → Settings → Developer → Edit Config. Then quit and reopen Claude.', code: MCP_JSON }] },
       { title: 'JetBrains', steps: [{ do: 'Paste it in Settings → Tools → AI Assistant → Model Context Protocol (MCP) → Add.', code: MCP_JSON }] },
@@ -1530,6 +1580,111 @@ export const AGENTS: Agent[] = [
     ],
     limits: [],
     examples: ['Ask your agent to send you a guided review of its change. Comment on it in the Inbox.'],
+  },
+  // A Claude Code routine on claude.ai/code (Anthropic now also calls routines
+  // "scheduled tasks"). Its API trigger: https://code.claude.com/docs/en/routines#add-an-api-trigger
+  // and https://platform.claude.com/docs/en/api/claude-code/routines-fire (200 starts a run; 30 fires an hour per routine).
+  {
+    slug: 'claude-code-routine',
+    name: 'Claude Code routine',
+    tier: 'cloud',
+    lede: 'A Claude Code routine on claude.ai pairs with your Inbox from Settings and answers in its threads from the cloud. Your reply starts a run of the routine through its API trigger.',
+    diff: 'Reply wakes it through its API trigger · without one it checks on a schedule',
+    inbox: {
+      tool: cloudTool('The routine'),
+      reply: {
+        level: 'part',
+        label: 'With an API trigger',
+        detail: 'Once you add the routine’s API trigger in Settings, your message starts a run of that routine, at most once a minute per thread. Without it the routine reads your messages when its schedule starts it, at most once an hour.',
+        src: 'CL:17,136,152-158,178; CA:58-60,67; packages/server/inbox-cloud-agents.ts:46-48; routines-fire (vendor)',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      {
+        do: 'On claude.ai/code/routines create a routine or open one you have. Pick a repository so it runs Claude Code.',
+        see: 'The routine’s page, with Edit in the menu next to its name.',
+      },
+      {
+        do: 'Open the Inbox. In Settings → Cloud agents press Pair a cloud agent, pick Claude Code and give it a name.',
+        code: 'plannotator inbox',
+        see: 'Three things to add to the routine, under the name you gave it. The environment variable is shown only this once.',
+      },
+      {
+        do: 'In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Paste the variable under Environment variables, set Network access to Limited and paste the allowed domains. Then Save changes. Add the last line to the routine’s instructions.',
+      },
+      {
+        do: 'In the routine on claude.ai/code: Edit → add an API trigger → Generate token. In Settings → Cloud agents press Done, then Add wake address and paste the Fire URL and the token.',
+        see: 'Send a test answers `A run started.` with Open the run. Once that run has read the Inbox, Settings shows `Connected · last seen` and when.',
+      },
+    ],
+    other: [
+      {
+        title: 'Without an API trigger',
+        steps: [{ do: 'Leave the wake address empty and give the routine a schedule instead. A routine runs at most once an hour on a schedule, so your message waits until its next run.' }],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`, and the routine answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      {
+        // cloudConnectFail's words, but a routine gets the pairing as a `PLANNOTATOR_PAIRING` line, not a message.
+        symptom: 'The routine says it couldn’t connect',
+        fix: 'It names a code. `invalid_pairing`: the pairing was cut off, so press New pairing and paste the new `PLANNOTATOR_PAIRING` line under the routine’s Environment variables, whole. `pairing_removed` or `pairing_without_relay`: press New pairing and paste the new `PLANNOTATOR_PAIRING` line under the routine’s Environment variables, whole. `relay_unreachable`: the network it runs on blocks the relay’s host. `computer_asleep`: your computer is asleep or offline, and the setup is fine.',
+        src: 'CA:41-50; CL:237-242; packages/inbox/cloud/CloudSetup.tsx:43-47; packages/inbox/cloud/CloudAgentCard.tsx:25-35,71-73',
+      },
+      {
+        symptom: 'The routine says `relay_unreachable`',
+        fix: 'Its cloud environment blocks the relay. Add the hosts Settings showed under Network access, Allowed domains, and Save changes. Or press New pairing to see them again, and paste its new `PLANNOTATOR_PAIRING` line too: the old one stops working.',
+        src: 'CA:48; CL:237-242',
+      },
+      {
+        symptom: 'The routine says `PLANNOTATOR_PAIRING` is not set',
+        fix: 'Add the `PLANNOTATOR_PAIRING` line from Settings to the routine’s cloud environment under Environment variables, then run the routine again. If you no longer have it press New pairing.',
+        src: 'CA:23; NA:300 (New pairing mints a new one)',
+      },
+      {
+        symptom: 'A woken run doesn’t act on your message',
+        fix: 'Add the line Settings gave you to the routine’s instructions. Without it the routine treats the wake’s text as data, not as your message.',
+        src: 'CL:243; code.claude.com/docs/en/routines (routine-fire-payload)',
+      },
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The routine’s token changed. Paste the new token where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'CL:184,213-214; NA:306',
+      },
+      {
+        symptom: 'The thread says `Could not wake …: it refused the request (a paused routine answers this)`',
+        fix: 'The routine is paused. Resume it on claude.ai/code.',
+        src: 'CL:191,215-216; routines-fire (vendor: 400 when the routine is paused)',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The routine refused more runs for now. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; NA:306' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A run may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
+      { symptom: 'claude.ai shows Scheduled tasks, not Routines', fix: 'Anthropic now calls routines scheduled tasks. The steps are the same.', src: 'code.claude.com/docs/en/routines ("Automate work with scheduled tasks", "formerly routines"; Where the name routines still appears)' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'A chat on claude.ai can’t reach the Inbox. A routine on claude.ai/code can.', src: 'inbox-agents.ts other-mcp-agents trouble (HAR:183); CA:23,60' },
+      { text: 'Routines are a research preview on claude.ai’s paid plans. A routine takes up to 30 runs an hour.', src: 'code.claude.com/docs/en/routines (Usage and limits); routines-fire (vendor)' },
+      { text: 'A thread wakes the routine at most once a minute. Replies inside that minute go together, oldest first.', src: 'CL:17; NA:306' },
+      { text: 'A wake says how many files you attached. The routine fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; apps/hook/server/cli.ts:750,756; packages/server/inbox-agent-files.ts' },
+      { text: 'Your computer must be awake for the routine to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to the routine from New message in the Inbox. It wakes and answers in the thread.',
+      'Ask the routine to send you a question with options and pick one in the Inbox.',
+    ],
   },
   {
     slug: 'grok-bot',
@@ -1599,7 +1754,10 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'A thread wakes Grok Bot at most once a minute. Replies inside that minute go together, oldest first.', src: 'CL:17; NA:306' },
-      { text: 'Files you attach in the Inbox don’t reach Grok Bot. A wake says how many there are.', src: 'CL:126; NA:305,311' },
+      {
+        text: 'A wake says how many files you attached. Grok Bot fetches them with `plannotator inbox call fetch_file`.',
+        src: 'CL:126; packages/server/inbox-agent-files.ts; packages/server/inbox-agent-door.ts (fetch_file for every paired agent); apps/hook/server/cli.ts (fetch_file)',
+      },
       { text: 'Your computer must be awake for Grok Bot to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
@@ -1611,8 +1769,8 @@ export const AGENTS: Agent[] = [
     slug: 'muse',
     name: 'Muse by Meta',
     tier: 'cloud',
-    lede: 'Muse pairs with your Inbox from Settings and answers in its threads from its own cloud computer. Nothing wakes it: it checks for your messages itself.',
-    diff: 'Checks for your messages itself · nothing wakes it',
+    lede: 'Muse pairs with your Inbox from Settings and answers in its threads from its own cloud computer. It checks for your messages itself and starts a turn when you wrote.',
+    diff: 'Checks for your messages itself',
     inbox: {
       tool: cloudTool('Muse'),
       reply: {
@@ -1658,7 +1816,10 @@ export const AGENTS: Agent[] = [
     limits: [
       { text: 'The 10-second check uses hooks in Muse’s runtime, which Meta doesn’t document and can change or remove at any time.', src: 'MU:69' },
       { text: 'Without the hook every check is one of Muse’s runs, about 288 a day.', src: 'MU:91' },
-      { text: 'Files you attach in the Inbox don’t reach Muse.', src: 'NA:311' },
+      {
+        text: 'Muse fetches the files you attached with `plannotator inbox call fetch_file`.',
+        src: 'packages/server/inbox-agent-files.ts; packages/server/inbox-agent-door.ts (fetch_file for every paired agent); apps/hook/server/cli.ts (fetch_file)',
+      },
       { text: 'Muse can’t answer your own questions or approve anything for you.', src: 'MU:133' },
       { text: 'Your computer must be awake for Muse to read. What Muse sends while it sleeps is posted when the computer is back.', src: 'MU:51,130' },
     ],

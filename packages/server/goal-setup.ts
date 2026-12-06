@@ -30,7 +30,7 @@ import {
   handleServerReady,
   handleUpload,
 } from "./shared-handlers";
-import { detectGitUser, getServerConfig, saveConfig } from "./config";
+import { detectGitUser, getServerConfig, parseDisplayOptionsConfig, saveConfig, saveFirstRunSeen } from "./config";
 import { agentToolHostForServer } from "./ai-runtime";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
 import { isWSL } from "./browser";
@@ -150,10 +150,12 @@ export async function startGoalSetupServer(
               const body = (await req.json()) as {
                 displayName?: string;
                 diffOptions?: Record<string, unknown>;
+                displayOptions?: unknown;
                 theme?: Record<string, unknown>;
                 favicon?: FaviconStyle;
                 conventionalComments?: boolean;
                 conventionalLabels?: unknown[] | null;
+                quickLabels?: unknown[] | null;
               };
               const toSave: Record<string, unknown> = {};
               if (body.displayName !== undefined) {
@@ -161,6 +163,13 @@ export async function startGoalSetupServer(
               }
               if (body.diffOptions !== undefined) {
                 toSave.diffOptions = body.diffOptions;
+              }
+              if (body.displayOptions !== undefined) {
+                const displayOptions = parseDisplayOptionsConfig(body.displayOptions);
+                if (!displayOptions) {
+                  return Response.json({ error: "Invalid displayOptions" }, { status: 400 });
+                }
+                toSave.displayOptions = displayOptions;
               }
               if (body.theme !== undefined) {
                 toSave.theme = body.theme;
@@ -174,9 +183,14 @@ export async function startGoalSetupServer(
               if (body.conventionalLabels !== undefined) {
                 toSave.conventionalLabels = body.conventionalLabels;
               }
+              if (body.quickLabels !== undefined) {
+                toSave.quickLabels = body.quickLabels;
+              }
               if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) {
                 return Response.json({ error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, { status: 500 });
               }
+              // The one-time dialogs seen (#1052), after the settings: a failure only warns, never fails the request.
+              saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen);
               return Response.json({ ok: true });
             } catch {
               return Response.json({ error: "Invalid request" }, { status: 400 });

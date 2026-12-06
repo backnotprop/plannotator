@@ -228,6 +228,11 @@ function writeForge(dir: string) {
     'if [ "$1" = api ] && [ "$2" = --hostname ] && [ "$5" = --jq ]; then',
     '  echo "gh head $4" >> "$calls"; n="${4##*/}"; body=null; [ -f "$dir/gh-body-$n.json" ] && body=$(cat "$dir/gh-body-$n.json"); sha=$(printf "%040d" "$n"); [ -f "$dir/gh-head-$n" ] && sha=$(cat "$dir/gh-head-$n"); case "$6" in *tojson*) printf \'{"sha":"%s","body":%s}\\n\' "$sha" "$body";; *) echo "$sha";; esac; exit 0',
     'fi',
+    // The PR as GitHub has it now, a plain read (an approval asks it first, as Merge does), for a PR the spec marks
+    // with `gh-state-<n>`: open, at the head the `--jq` read names.
+    'if [ "$1" = api ] && [ "$2" = --hostname ] && [ $# -eq 4 ] && [ -f "$dir/gh-state-${4##*/}" ]; then',
+    '  echo "gh state $4" >> "$calls"; n="${4##*/}"; sha=$(printf "%040d" "$n"); [ -f "$dir/gh-head-$n" ] && sha=$(cat "$dir/gh-head-$n"); printf \'{"state":"open","draft":false,"head":{"sha":"%s"}}\\n\' "$sha"; exit 0',
+    'fi',
     'if [ "$1" = api ] && [ "$2" = --hostname ]; then',
     '  echo "gh diff $4" >> "$calls"',
     '  f="$dir/gh-$(name "$4").patch"',
@@ -256,6 +261,8 @@ function writeForge(dir: string) {
     'if [ "$1" = api ] && [ "$4" = graphql ]; then',
     '  case "$*" in *"query InboxPullsOthers"*) echo "glab others" >> "$calls"; echo \'{"data":{"currentUser":{"username":"dana"}}}\'; exit 0;; esac',
     '  case "$*" in *reviewRequestedMergeRequests*) echo "glab pulls" >> "$calls"; cat "$dir/glab-pulls.json"; exit 0;; esac',
+    // The read's other lists, a query each: one "glab pulls" line a read.
+    '  case "$*" in *"query InboxPulls "*) cat "$dir/glab-pulls.json"; exit 0;; esac',
     '  echo "glab graphql-other" >> "$calls"; echo \'{"data":null}\'; exit 1',
     'fi',
     'if [ "$1" = api ] && [ "$2" = --hostname ]; then',
@@ -537,6 +544,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   forge.gh('repos/northwind/never-opened/pulls/77', JSON.stringify({ state: 'open', title: 'Never opened', html_url: 'https://github.com/northwind/never-opened/pull/77', head: { ref: 'x', sha: 'b'.repeat(40) }, base: { ref: 'main' }, user: { login: 'tomas' } }));
   forge.gh('repos/northwind/payments/pulls/234', JSON.stringify({ state: 'open', title: 'Yours', html_url: 'https://github.com/northwind/payments/pull/234', head: { ref: 'y', sha: 'd'.repeat(40) }, base: { ref: 'main' }, user: { login: 'dana' } }));
   forge.gh('repos/northwind/payments/pulls/233', JSON.stringify({ state: 'open', title: 'Not yours', html_url: 'https://github.com/northwind/payments/pull/233', head: { ref: 'x', sha: 'c'.repeat(40) }, base: { ref: 'main' }, user: { login: 'tomas' } }));
+  // The PRs approved here: the approval asks the forge for the head first (as Merge does). #880 answers its list's
+  // head; #231's patch read names its link's head, as GitHub would.
+  writeFileSync(join(forgeDir, 'gh-state-880'), '');
+  writeFileSync(join(forgeDir, 'gh-head-231'), 'a'.repeat(40));
   forge.glab(`projects/${encodeURIComponent('northwind/mobile')}/merge_requests/44`, JSON.stringify({ state: 'merged', merged_at: ago(90), title: 'Offline queue', web_url: 'https://gitlab.com/northwind/mobile/-/merge_requests/44', source_branch: 'offline', target_branch: 'main', author: { username: 'priya' } }));
 
   const billingRepo = 'northwind/billing-svc';
@@ -972,6 +983,14 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
   if ((await unfold.getAttribute('aria-expanded')) !== 'true') await unfold.click();
   expect(await treeReach()).toEqual([4, 4, 4, 4]);
   await expect(page.locator(`[data-pulls-stack="${STACK_ID}"]`)).toBeVisible();
+  // Escape closes the pane (the browser's Back to the list): focus is on the row that opened it, as its × leaves it,
+  // and stays there past the window's Back handler (app/traverseFocus.ts), never moved to the list's heading.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Escape');
+  await expect(page.locator(`[data-pulls-stack="${STACK_ID}"]`)).toHaveCount(0);
+  await expect(stackRow).toBeFocused();
+  await page.waitForTimeout(1200);
+  await expect(stackRow).toBeFocused();
   // A phone: the list alone, every row two lines, about 56px: the title, then the status words, Medium or Low, the
   // repository and number on one line cut with "…"; an unfolded stack's tree lines on their own rows.
   await page.goto(`${world.url}#reviews`);
@@ -1164,6 +1183,9 @@ test('compact rows: one row with every mark at once in the narrowest list, and a
     await expect(short.locator('.ib-rvr-t')).not.toHaveAttribute('title', /./);
     await expect(short).not.toHaveAttribute('title', /./);
   } finally {
+    // Routes off first, waiting for a handler still running (the list refetches its rows and risk on its own), so none
+    // reads its fetched answer after the context is gone ("Response has been disposed").
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close();
   }
 });
@@ -1561,7 +1583,7 @@ test('Review layer by layer: the layer\'s own diff, Next layer, Whole stack from
   await expect(review).toHaveCount(0);
   await expect(page.locator('[data-pulls-stack]')).toBeVisible();
   const verdict = await claude.nextReply(world.threads.stack);
-  expect(String(verdict.body)).toBe('I approved pull request #413 "Jitter on the retry backoff" (https://github.com/northwind/billing-svc/pull/413).');
+  expect(String(verdict.body)).toBe('I approved pull request #413 "Jitter on the retry backoff" at https://github.com/northwind/billing-svc/pull/413 .');
   verdictId = String(verdict.id);
 });
 
@@ -1649,7 +1671,8 @@ test("the details as real gh answers them: a running check, a template for a bod
     body: template, state: 'OPEN', isDraft: false, reviewDecision: '', mergeable: '', mergeStateStatus: '', closingIssuesReferences: [], labels: [],
     comments: [
       { id: 'c1', author: { login: 'kim' }, body: 'Plain words.\n\n<!-- bot-state\n\nhidden-bot-marker -->\n\nAfter.', createdAt: '2026-11-01T09:00:00Z', url: '' },
-      { id: 'c2', author: { login: 'kim' }, body: `\`\`\`mermaid\ngraph TD\n  ${posing}\n\`\`\``, createdAt: '2026-11-01T10:00:00Z', url: '' },
+      // An icon-only label is one Pele cannot draw, so Mermaid draws this fence, the posing label's markup and all.
+      { id: 'c2', author: { login: 'kim' }, body: `\`\`\`mermaid\ngraph TD\n  P["fa:fa-user"] --> ${posing}\n\`\`\``, createdAt: '2026-11-01T10:00:00Z', url: '' },
     ],
     reviews: [],
     statusCheckRollup: [
@@ -1671,15 +1694,16 @@ test("the details as real gh answers them: a running check, a template for a bod
     await expect(panel).not.toContainText('your-change-here');
     await expect(panel).not.toContainText('hidden-bot-marker');
 
-    // What a diagram in a comment draws can copy the marks of the window's overlays. It draws late, above the note
-    // below, so it is waited for first; Escape still closes the panel.
-    await expect(panel.locator('.pn-visible-viewport-overlay [data-pn-image-annotator-stage]').first()).toBeAttached({ timeout: 15_000 });
+    // What Mermaid draws for a diagram in a comment can copy the marks of the window's overlays. It draws late, above
+    // the note below, so it is waited for first; Escape still closes the panel.
+    const stage = panel.locator('[data-diagram-svg] > svg:not(.pele) .pn-visible-viewport-overlay [data-pn-image-annotator-stage]');
+    await expect(stage.first()).toBeAttached({ timeout: 15_000 });
 
     await expect(panel.locator('[data-pull-details-threads-missing]')).toBeVisible();
     write(`ctxg-${number}.json`, { data: { repository: { pullRequest: { comments: { nodes: [] }, reviews: { nodes: [] }, reviewThreads: { nodes: [] } } } } });
     await panel.locator('[data-pull-details-threads-missing] button').click();
     await expect(panel.locator('[data-pull-details-threads-missing]')).toHaveCount(0);
-    await expect(panel.locator('.pn-visible-viewport-overlay [data-pn-image-annotator-stage]').first()).toBeAttached();
+    await expect(stage.first()).toBeAttached();
     await page.mouse.move(700, 5);
     await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
@@ -2128,16 +2152,25 @@ test("a description's web links never replace the window, however they are spell
   }
 });
 
-test("a description's markup can't pose as the window's own overlays, even through a diagram's label: Escape still closes the details", async ({ browser }) => {
+test("a description's markup can't pose as the window's own overlays, even through a diagram label Mermaid draws: Escape still closes the details", async ({ browser }) => {
   const label = `A["<div class='pn-visible-viewport-overlay'><div data-pn-image-annotator-stage='1'>x</div></div>"]`;
-  for (const description of ['<div data-pn-annotation-toolbar-row>x</div>', '<div data-quick-label-picker>x</div>', `\`\`\`mermaid\ngraph TD\n  ${label}\n\`\`\``]) {
+  const stage = '.pn-visible-viewport-overlay [data-pn-image-annotator-stage]';
+  const cases = [
+    { description: '<div data-pn-annotation-toolbar-row>x</div>', posing: '[data-pn-annotation-toolbar-row]' },
+    { description: '<div data-quick-label-picker>x</div>', posing: '[data-quick-label-picker]' },
+    // An icon-only label is one Pele cannot draw, so Mermaid draws this fence, the posing label's markup and all.
+    { description: `\`\`\`mermaid\ngraph TD\n  P["fa:fa-user"] --> ${label}\n\`\`\``, posing: `[data-diagram-svg] > svg:not(.pele) ${stage}` },
+    // Pele draws this one and keeps no markup from a label: the drawing is there, the posing markup is not.
+    { description: `\`\`\`mermaid\ngraph TD\n  ${label}\n\`\`\``, posing: '[data-diagram-svg] > svg.pele', absent: stage },
+  ];
+  for (const { description, posing, absent } of cases) {
     const { context, page } = await stubbedReview(browser, 1440, COLLIDING_PATHS_DIFF, { description });
     try {
       const review = page.locator('[data-pull-review]');
       await openDetails(review);
       const section = page.locator('[data-pull-review] [data-pull-description]');
-      const posing = section.locator('[data-pn-annotation-toolbar-row], [data-quick-label-picker], .pn-visible-viewport-overlay [data-pn-image-annotator-stage]');
-      await expect(posing.first()).toBeAttached({ timeout: 15_000 });
+      await expect(section.locator(posing).first()).toBeAttached({ timeout: 15_000 });
+      if (absent) await expect(section.locator(absent)).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(review.locator('[data-pull-details]')).toHaveCount(0);
     } finally {
@@ -3154,6 +3187,57 @@ test('a PR of 21 small files on a tall window: every file on screen draws, all t
   }
 });
 
+/** Review parity's shots (code review in the Inbox brought up to the code review app). */
+const parityDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'review-parity');
+
+test("Whole file chosen in code review draws whole files on the PR page too; the bar's Diff display gear turns it off, back to hunks with expand arrows, and code review's cookie and config.json say so", async () => {
+  const { page, context } = world;
+  mkdirSync(parityDir, { recursive: true });
+  // Code review's Whole file, as code review leaves it: its cookie, which every port on this host shares.
+  await context.addCookies([{ name: 'plannotator-diff-expand-unchanged', value: 'true', url: world.url }]);
+  await page.goto(`${world.url}#pulls&stack=${encodeURIComponent(TEAMMATE)}&layer=${encodeURIComponent(TEAMMATE)}&scope=layer`);
+  await page.reload();
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  try {
+    const review = page.locator('[data-pull-review]');
+    const shell = review.locator(`[data-guide-file-shell="${TOKENS_PATH}"]`);
+    // Whole: line 20, in no hunk, is drawn with nothing opened, and no expand arrow is left.
+    await expect(shell.locator('[data-column-number="20"]').first()).toBeVisible({ timeout: 30_000 });
+    await expect(shell.locator('[data-expand-button]').filter({ visible: true })).toHaveCount(0);
+    const gear = review.locator('.ib-vhead [data-diff-controls] [data-diff-display-options]');
+    await expect(gear).toBeVisible();
+    await gear.click();
+    const popup = page.locator('[data-diff-display-popup]');
+    const whole = popup.getByRole('switch', { name: 'Whole file' });
+    await expect(whole).toHaveAttribute('aria-checked', 'true');
+    // Hide whitespace needs the local repository: not offered here.
+    await expect(popup.getByRole('switch', { name: 'Hide whitespace' })).toHaveCount(0);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(parityDir, 'b0-01-whole-file-light.png') });
+    await whole.click();
+    await expect(whole).toHaveAttribute('aria-checked', 'false');
+    // Hunks with their context, and the expand arrows to open more, as code review draws by default.
+    await expect(shell.locator('[data-expand-button]').filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(shell.locator('[data-column-number="20"]')).toHaveCount(0);
+    await gear.click();
+    await expect(popup).toHaveCount(0);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(parityDir, 'b0-02-diffs-light.png') });
+    // Kept where code review reads it: its cookie at once, config.json a moment later.
+    expect((await context.cookies(world.url)).find((cookie) => cookie.name === 'plannotator-diff-expand-unchanged')?.value).toBe('false');
+    await expect
+      .poll(() => (JSON.parse(readFileSync(join(world.dataDir, 'config.json'), 'utf8')) as { diffOptions?: { expandUnchanged?: unknown } }).diffOptions?.expandUnchanged)
+      .toBe(false);
+    // A reload opens on hunks: nothing turns Whole file back on.
+    await page.reload();
+    await expect(shell.locator('[data-expand-button]').filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(shell.locator('[data-column-number="20"]')).toHaveCount(0);
+  } finally {
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  }
+  expect(world.errors).toEqual([]);
+});
+
 test('the expand arrows on the PR page: read from the forge, opening a gap grows the box; a comment on an opened line posts in the main comment', async () => {
   const { page } = world;
   // A page with no diff holds no workers.
@@ -3243,7 +3327,7 @@ test('a saved line comment over a push: labelled, posted at the commit read, the
     writeFileSync(join(world.forge, 'gh-head-880'), `${pushed}\n`);
     writeFileSync(named(`${endpoint}/commits?per_page=100`), `${read}\n${pushed}\n`);
     writeFileSync(join(world.forge, 'gh-pulls.json'), list.replaceAll(read, pushed).replace(/("number":880,[^}]*?"updatedAt":")[^"]+/g, `$1${new Date().toISOString()}`));
-    // The list reads again on focus, at most every 20 s.
+    // The list reads again on focus after 20 s, the forge at most once a minute (usePulls): within the 90 s.
     await expect(async () => {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(page.getByText('ms-8').first()).toBeVisible({ timeout: 2_000 });
@@ -3509,7 +3593,9 @@ test('New review, local changes: the + opens the box, the summary follows the ch
     const box = page.locator('[data-review-box]');
     await expect(box.locator('[data-review-choice="local"]')).toBeChecked();
     await expect(box.locator('[data-review-choice="uncommitted"]')).toBeChecked();
-    // To is filled in, and the summary is that project's.
+    // Local asks first (Folder, Changes, Open the diff or Review with an agent); then To, and the summary is its project's.
+    await expect(box.locator('[data-review-open-diff]')).toBeVisible();
+    await box.locator('[data-review-with-agent]').click();
     await box.locator('[data-compose-to]').click();
     await box.locator('[data-compose-session="ses-web-claude"]').click();
     await expect(box.locator('[data-review-size]')).toContainText('1 file');
@@ -3539,6 +3625,8 @@ test('New review, local changes: the + opens the box, the summary follows the ch
     await page.keyboard.press('Escape');
     await expect(box).toBeVisible();
     await box.locator('[data-review-choice="local"]').check({ force: true });
+    // Back on Local it asks first again.
+    await box.locator('[data-review-with-agent]').click();
     await box.locator('[data-compose-to]').click();
     await box.locator('[data-compose-session="ses-web-claude"]').click();
     await expect(box.locator('[data-review-size]')).toContainText('+2');
@@ -3603,6 +3691,7 @@ test('New review: Code review turned off with the box open: it closes and says s
   await page.locator('[data-reviews-new]').first().click();
   const box = page.locator('[data-review-box]');
   await expect(box).toBeVisible();
+  await box.locator('[data-review-with-agent]').click();
   await box.locator('[data-compose-text] textarea').fill('Words for later.');
   const sends: string[] = [];
   page.on('request', (request) => {
@@ -4423,16 +4512,20 @@ test('Reviews: what waits on the person is never hidden, every row shows what it
   await expect(page.getByText('Before one.')).toHaveCount(0);
   await page.unroute('**/api/inbox/reviews*');
 
-  // The row goes while the person is in the thread (archived from another window): the link to what was left out went
-  // with it, so the thread shows whole, and stays whole if the row comes back.
+  // The row goes while the person is in the thread (archived from another window): what is open stays open, so the
+  // thread keeps its look, its fold and its context line (app/reviewView.ts), and still when the row comes back.
   const archive = (threadId: string, resolved: boolean) => page.request.post(`${world.url}api/inbox/messages/${threadId}/resolve`, { data: { resolved } });
   await fresh(long.thread_id);
   await expect(page.getByText('Before one.')).toHaveCount(0);
+  const without = page.waitForResponse(async (r) => new URL(r.url()).pathname === '/api/inbox/reviews' && !(await r.text()).includes(long.thread_id), { timeout: 15_000 });
   await archive(long.thread_id, true);
-  await expect(page.getByText('Before one.')).toBeVisible({ timeout: 15_000 });
+  await without;
+  await page.waitForTimeout(800);
+  await expect(page.locator('[data-review-context]')).toBeVisible();
+  await expect(page.getByText('Before one.')).toHaveCount(0);
   await archive(long.thread_id, false);
   await expect(page.locator('[data-review-context]')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Before one.')).toBeVisible();
+  await expect(page.getByText('Before one.')).toHaveCount(0);
 
   // A thread handed a PR and archived before its review: the PR's launchpad offers Guided review again, not "on the way".
   const handed = await claude.send({ project_path: world.projects.web, thread: 'handed-off', subject: 'Handed', body: 'On it.' });

@@ -914,6 +914,50 @@ describe("default uninstall", () => {
     expect(snapshotTree(fixture.root)).toEqual(before);
   });
 
+  test.each([
+    ["removed with the main plugin", 0],
+    ["a failure there is a warning, never an uninstall error", 1],
+  ] as const)("the plannotator-run companion Plannotator added by itself: %s", async (_name, companionExit) => {
+    const fixture = createFixture();
+    const settings = join(fixture.homeDir, ".claude", "settings.json");
+    writeJson(settings, { enabledPlugins: { "plannotator@plannotator": true, "plannotator-run@plannotator": true } });
+    const calls: string[] = [];
+
+    const result = await runPlannotatorUninstall(
+      { purge: false, dryRun: false },
+      {
+        ...fixture.environment,
+        which: (command) => (command === "claude" ? "/fake/claude" : null),
+        runCommand: async (command, args) => {
+          calls.push([command, ...args].join(" "));
+          const id = args[2]!;
+          if (id === "plannotator-run@plannotator" && companionExit !== 0) return { exitCode: companionExit, timedOut: false, stdout: "" };
+          const current = JSON.parse(readFileSync(settings, "utf8"));
+          delete current.enabledPlugins[id];
+          writeJson(settings, current);
+          return { exitCode: 0, timedOut: false, stdout: "" };
+        },
+      },
+    );
+
+    expect(calls).toContain("/fake/claude plugin uninstall plannotator-run@plannotator --scope user --keep-data --yes");
+    expect(result.removed).toContain("Claude Code plugin plannotator@plannotator");
+    expect(result.errors.filter((line) => line.includes("plannotator-run"))).toEqual([]);
+    if (companionExit === 0) expect(result.removed).toContain("Claude Code plugin plannotator-run@plannotator");
+    else expect(result.warnings.some((line) => line.startsWith("Claude Code plugin plannotator-run@plannotator was not removed (exit 1)"))).toBe(true);
+  });
+
+  test("an install that never had the companion runs no command for it", async () => {
+    const fixture = createFixture();
+    writeJson(join(fixture.homeDir, ".claude", "settings.json"), { enabledPlugins: { "plannotator@plannotator": true } });
+    const calls: string[] = [];
+    await runPlannotatorUninstall(
+      { purge: false, dryRun: false },
+      { ...fixture.environment, which: (command) => (command === "claude" ? "/fake/claude" : null), runCommand: async (command, args) => (calls.push([command, ...args].join(" ")), { exitCode: 0, timedOut: false, stdout: "" }) },
+    );
+    expect(calls.some((call) => call.includes("plannotator-run"))).toBe(false);
+  });
+
   test("strips the managed Vibe block, reports it, and keeps CRLF line endings", async () => {
     const fixture = createFixture();
     const vibeHooks = join(fixture.homeDir, ".vibe", "hooks.toml");
@@ -2013,6 +2057,71 @@ describe("host and platform integrations", () => {
       ["remove", "npm:@plannotator/pi-extension"],
       ["--uninstall-extension", "backnotprop.plannotator-webview"],
     ]);
+  });
+
+  test("removes the Oh My Pi extension with omp plugin uninstall; a failure or no omp is a warning with the command, never an error", async () => {
+    const manifest = (home: string) => join(home, ".omp", "plugins", "package.json");
+    const listed = (home: string) => {
+      writeJson(manifest(home), { name: "omp-plugins", private: true, dependencies: { "@plannotator/pi-extension": "^0.29.1" } });
+      writeJson(join(home, ".omp", "plugins", "node_modules", "@plannotator", "pi-extension", "package.json"), { name: "@plannotator/pi-extension", version: "0.29.1" });
+    };
+    // omp plugin uninstall takes it out of OMP's manifest, as OMP does.
+    const removed = createFixture();
+    listed(removed.homeDir);
+    const done = await runPlannotatorUninstall(
+      { purge: false, dryRun: false },
+      {
+        ...removed.environment,
+        which: (command) => (command === "omp" ? "/fake/omp" : null),
+        runCommand: async (command, args, _env, cwd) => {
+          removed.commandCalls.push({ command, args });
+          if (command === "/fake/omp") expect(cwd).toBe(removed.homeDir);
+          if (command === "/fake/omp") writeJson(manifest(removed.homeDir), { name: "omp-plugins", private: true, dependencies: {} });
+          return { exitCode: 0, timedOut: false, stdout: "" };
+        },
+      },
+    );
+    expect(removed.commandCalls.filter((call) => call.command === "/fake/omp").map((call) => call.args)).toEqual([["plugin", "uninstall", "@plannotator/pi-extension"]]);
+    expect(done.removed).toContain("Oh My Pi extension @plannotator/pi-extension");
+    expect(done.errors.filter((line) => line.includes("Oh My Pi"))).toEqual([]);
+
+    const failing = createFixture();
+    listed(failing.homeDir);
+    const failed = await runPlannotatorUninstall(
+      { purge: false, dryRun: false },
+      { ...failing.environment, which: (command) => (command === "omp" ? "/fake/omp" : null), runCommand: async () => ({ exitCode: 1, timedOut: false, stdout: "" }) },
+    );
+    expect(failed.warnings).toContain("Oh My Pi extension @plannotator/pi-extension was not removed (exit 1). To remove it, run `omp plugin uninstall @plannotator/pi-extension`.");
+    expect(failed.errors.filter((line) => line.includes("Oh My Pi"))).toEqual([]);
+
+    const noOmp = createFixture();
+    listed(noOmp.homeDir);
+    const skipped = await runPlannotatorUninstall({ purge: false, dryRun: false }, noOmp.environment);
+    expect(skipped.warnings).toContain("Skipped: Oh My Pi extension @plannotator/pi-extension (omp is not on PATH). To remove it, run `omp plugin uninstall @plannotator/pi-extension`.");
+    expect(skipped.errors.filter((line) => line.includes("Oh My Pi"))).toEqual([]);
+
+    // A local build (link:, file:, git) is the person's own: left, said, omp never run.
+    for (const spec of ["link:../plannotator/apps/pi-extension", "file:/work/pi-extension", "git+https://github.com/backnotprop/plannotator.git"]) {
+      const local = createFixture();
+      listed(local.homeDir);
+      writeJson(manifest(local.homeDir), { name: "omp-plugins", private: true, dependencies: { "@plannotator/pi-extension": spec } });
+      const kept = await runPlannotatorUninstall({ purge: false, dryRun: false }, { ...local.environment, which: (command) => (command === "omp" ? "/fake/omp" : null) });
+      expect(local.commandCalls.filter((call) => call.command === "/fake/omp")).toEqual([]);
+      expect(kept.warnings).toContain(`Left as is: Oh My Pi extension @plannotator/pi-extension is a local build (${spec}). To remove it, run \`omp plugin uninstall @plannotator/pi-extension\`.`);
+      expect(kept.errors.filter((line) => line.includes("Oh My Pi"))).toEqual([]);
+    }
+    // So is one `omp plugin link` made: a symlink and a lock entry, nothing in the manifest (oh-my-pi plugins/manager.ts `link`).
+    const linked = createFixture();
+    const checkout = join(linked.homeDir, "work", "plannotator", "apps", "pi-extension");
+    writeJson(join(checkout, "package.json"), { name: "@plannotator/pi-extension", version: "0.29.1" });
+    writeJson(manifest(linked.homeDir), { name: "omp-plugins", private: true, dependencies: {} });
+    writeJson(join(linked.homeDir, ".omp", "plugins", "omp-plugins.lock.json"), { plugins: { "@plannotator/pi-extension": { version: "0.29.1", enabledFeatures: null, enabled: true } }, settings: {} });
+    mkdirSync(join(linked.homeDir, ".omp", "plugins", "node_modules", "@plannotator"), { recursive: true });
+    symlinkSync(checkout, join(linked.homeDir, ".omp", "plugins", "node_modules", "@plannotator", "pi-extension"), "dir");
+    const leftLinked = await runPlannotatorUninstall({ purge: false, dryRun: false }, { ...linked.environment, which: (command) => (command === "omp" ? "/fake/omp" : null) });
+    expect(linked.commandCalls.filter((call) => call.command === "/fake/omp")).toEqual([]);
+    expect(leftLinked.warnings).toContain(`Left as is: Oh My Pi extension @plannotator/pi-extension is a local build (${checkout}). To remove it, run \`omp plugin uninstall @plannotator/pi-extension\`.`);
+    expect(existsSync(join(checkout, "package.json"))).toBe(true);
   });
 
   test("allows Claude to remove its plugin data during purge", async () => {
@@ -3246,5 +3355,205 @@ describe("Qwen Code", () => {
     );
 
     expect(fixture.commandCalls.filter((call) => call.command === "/fake/qwen")).toEqual([]);
+  });
+});
+
+describe("ZCode", () => {
+  const binaryPath = (homeDir: string) => join(homeDir, ".local", "bin", "plannotator");
+
+  function writeZcodeInstall(homeDir: string, dataDir: string): string {
+    const configPath = join(homeDir, ".zcode", "cli", "config.json");
+    const binary = binaryPath(homeDir);
+    writeText(binary);
+    writeJson(configPath, {
+      theme: "dark",
+      hooks: {
+        enabled: true,
+        events: {
+          Stop: [
+            { hooks: [{ type: "command", command: "/usr/bin/other-hook" }] },
+            { hooks: [{ type: "process", command: binary, args: ["--origin", "zcode", "zcode-stop-cache"], timeoutMs: 5000 }] },
+          ],
+          PreToolUse: [
+            { matcher: "EnterPlanMode", hooks: [{ type: "process", command: binary, args: ["--origin", "zcode", "improve-context"], timeoutMs: 5000 }] },
+            { matcher: "Bash", hooks: [{ type: "command", command: "/usr/bin/other-hook" }] },
+          ],
+          PermissionRequest: [
+            { matcher: "ExitPlanMode", hooks: [{ type: "process", command: binary, args: ["--origin", "zcode"], timeoutMs: 345600000 }] },
+          ],
+          SessionStart: [
+            { matcher: "compact", hooks: [{ type: "process", command: binary, args: ["--origin", "zcode", "zcode-session-start"], timeoutMs: 5000 }] },
+          ],
+        },
+      },
+      mcp: {
+        servers: {
+          other: { command: "/usr/bin/other", args: [] },
+          "plannotator-inbox": { type: "stdio", command: binary, args: ["inbox", "mcp"], enabled: true },
+        },
+      },
+    });
+    writeText(join(homeDir, ".zcode", "commands", "plannotator-review.md"), "<!-- plannotator-managed -->\nreview");
+    writeText(join(homeDir, ".zcode", "commands", "plannotator-annotate.md"), "my own command");
+    writeText(join(dataDir, "zcode-plugin", ".zcode-plugin", "plugin.json"), "{}");
+    return configPath;
+  }
+
+  test("removes only Plannotator's hooks, MCP server, marked commands and plugin source", async () => {
+    const fixture = createFixture();
+    const configPath = writeZcodeInstall(fixture.homeDir, fixture.dataDir);
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    expect(readJson(configPath)).toEqual({
+      theme: "dark",
+      hooks: {
+        enabled: true,
+        events: {
+          Stop: [{ hooks: [{ type: "command", command: "/usr/bin/other-hook" }] }],
+          PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/usr/bin/other-hook" }] }],
+        },
+      },
+      mcp: { servers: { other: { command: "/usr/bin/other", args: [] } } },
+    });
+    expect(existsSync(join(fixture.homeDir, ".zcode", "commands", "plannotator-review.md"))).toBe(false);
+    expect(existsSync(join(fixture.homeDir, ".zcode", "commands", "plannotator-annotate.md"))).toBe(true);
+    expect(existsSync(join(fixture.dataDir, "zcode-plugin"))).toBe(false);
+    expect(existsSync(binaryPath(fixture.homeDir))).toBe(false);
+  });
+
+  test("ZCODE_HOME names the ZCode folder", async () => {
+    const fixture = createFixture();
+    const zcodeDir = join(fixture.homeDir, "zcode-home");
+    const configPath = join(zcodeDir, "cli", "config.json");
+    const binary = binaryPath(fixture.homeDir);
+    writeText(binary);
+    writeJson(configPath, {
+      hooks: {
+        enabled: true,
+        events: {
+          Stop: [{ hooks: [{ type: "process", command: binary, args: ["--origin", "zcode", "zcode-stop-cache"], timeoutMs: 5000 }] }],
+        },
+      },
+    });
+
+    const result = await runPlannotatorUninstall(
+      { purge: false, dryRun: false },
+      { ...fixture.environment, env: { ZCODE_HOME: zcodeDir } },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readJson(configPath)).toEqual({ hooks: { enabled: true } });
+    expect(existsSync(binary)).toBe(false);
+  });
+
+  test("a Plannotator hook the person wrote with other args stays", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    const binary = binaryPath(fixture.homeDir);
+    writeText(binary);
+    const theirs = { type: "process", command: binary, args: ["--origin=zcode", "zcode-stop-cache"], timeoutMs: 9000 };
+    writeJson(configPath, { hooks: { events: { Stop: [{ hooks: [theirs] }] } } });
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    expect(readJson(configPath)).toEqual({ hooks: { events: { Stop: [{ hooks: [theirs] }] } } });
+  });
+
+  test("a plannotator-inbox MCP server the person wrote with other args stays", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    const binary = binaryPath(fixture.homeDir);
+    writeText(binary);
+    const theirs = { type: "stdio", command: binary, args: ["inbox", "mcp", "--t3"], enabled: true };
+    writeJson(configPath, { mcp: { servers: { "plannotator-inbox": theirs } } });
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    expect(readJson(configPath)).toEqual({ mcp: { servers: { "plannotator-inbox": theirs } } });
+  });
+
+  test("a same-named command without the marker is left alone", async () => {
+    const fixture = createFixture();
+    const binary = binaryPath(fixture.homeDir);
+    writeText(binary);
+    writeText(join(fixture.homeDir, ".zcode", "commands", "plannotator-review.md"), "my own command");
+
+    await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(existsSync(join(fixture.homeDir, ".zcode", "commands", "plannotator-review.md"))).toBe(true);
+  });
+
+  test("removes every marked plannotator-*.md, not only today's four", async () => {
+    const fixture = createFixture();
+    writeText(binaryPath(fixture.homeDir));
+    const commands = join(fixture.homeDir, ".zcode", "commands");
+    writeText(join(commands, "plannotator-review.md"), "<!-- plannotator-managed -->\nreview");
+    writeText(join(commands, "plannotator-future.md"), "<!-- plannotator-managed -->\nfuture");
+    writeText(join(commands, "notes.md"), "<!-- plannotator-managed -->\nnot a plannotator command");
+
+    await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(existsSync(join(commands, "plannotator-review.md"))).toBe(false);
+    expect(existsSync(join(commands, "plannotator-future.md"))).toBe(false);
+    expect(existsSync(join(commands, "notes.md"))).toBe(true);
+  });
+
+  test("recognizes a Windows .EXE hook and leaves a zcode-named user hook alone", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    writeText(binaryPath(fixture.homeDir));
+    writeJson(configPath, {
+      hooks: {
+        enabled: true,
+        events: {
+          Stop: [{
+            hooks: [
+              { type: "process", command: "C:\\Tools\\Plannotator.EXE", args: ["--origin", "zcode", "zcode-stop-cache"], timeoutMs: 5000 },
+              { type: "process", command: "/home/u/zcode-stuff/bin/plannotator", args: ["--serve"], timeoutMs: 5000 },
+            ],
+          }],
+        },
+      },
+    });
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    const config = readJson(configPath);
+    const commands = config.hooks.events.Stop.flatMap((group: { hooks: { command: string }[] }) =>
+      group.hooks.map((hook) => hook.command),
+    );
+    expect(commands).not.toContain("C:\\Tools\\Plannotator.EXE");
+    expect(commands).toContain("/home/u/zcode-stuff/bin/plannotator");
+  });
+
+  test("an empty config is a quiet no-op", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    writeText(binaryPath(fixture.homeDir));
+    writeText(configPath, "");
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(configPath, "utf8")).toBe("");
+  });
+
+  test("--purge removes the reply cache; a plain uninstall keeps it", async () => {
+    const fixture = createFixture();
+    const cache = join(fixture.dataDir, "zcode-last", "messages.jsonl");
+    writeText(cache, "{}\n");
+    writeText(binaryPath(fixture.homeDir));
+
+    await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+    expect(existsSync(cache)).toBe(true);
+
+    const purged = await runPlannotatorUninstall({ purge: true, dryRun: false }, fixture.environment);
+    expect(purged.ok).toBe(true);
+    expect(existsSync(join(fixture.dataDir, "zcode-last"))).toBe(false);
   });
 });

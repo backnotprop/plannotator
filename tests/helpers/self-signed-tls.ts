@@ -28,10 +28,39 @@ export function makeSelfSignedTls(dir: string): SelfSignedTls {
   openssl(dir, ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=Plannotator Test Inspecting Root", "-config", "ca.cnf", "-extensions", "v3_ca"]);
   openssl(dir, ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=127.0.0.1", "-config", "ca.cnf"]);
   openssl(dir, ["x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "leaf.pem", "-days", "2", "-extfile", "leaf.cnf"]);
+  writeFileSync(join(dir, "index.txt"), "");
+  writeFileSync(join(dir, "serial"), "1000\n");
   return {
     caPem: readFileSync(join(dir, "ca.pem"), "utf-8"),
     caFile: join(dir, "ca.pem"),
     cert: readFileSync(join(dir, "leaf.pem"), "utf-8"),
     key: readFileSync(join(dir, "leaf.key"), "utf-8"),
+  };
+}
+
+/**
+ * Another server certificate from the same private root (call
+ * makeSelfSignedTls on `dir` first): `san` as given (`DNS:other.example`, a
+ * wrong name for 127.0.0.1) and, optionally, validity dates in the past
+ * (`YYYYMMDDHHMMSSZ`) for an expired one. `openssl ca` takes explicit dates in
+ * OpenSSL 1.1 to 4 and LibreSSL alike, where `x509 -days` refuses a past end.
+ */
+export function signLeaf(
+  dir: string,
+  name: string,
+  opts: { san: string; startDate?: string; endDate?: string },
+): { cert: string; key: string } {
+  writeFileSync(join(dir, `${name}.ext`), `basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=${opts.san}\n`);
+  writeFileSync(join(dir, "signer.cnf"), "[ca]\ndefault_ca=c\n[c]\ndatabase=index.txt\nnew_certs_dir=.\nserial=serial\ndefault_md=sha256\ndefault_days=2\npolicy=p\nunique_subject=no\n[p]\ncommonName=supplied\n");
+  openssl(dir, ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", `${name}.key`, "-out", `${name}.csr`, "-subj", "/CN=127.0.0.1", "-config", "ca.cnf"]);
+  openssl(dir, [
+    "ca", "-batch", "-notext", "-config", "signer.cnf", "-cert", "ca.pem", "-keyfile", "ca.key",
+    "-in", `${name}.csr`, "-out", `${name}.pem`, "-extfile", `${name}.ext`,
+    ...(opts.startDate ? ["-startdate", opts.startDate] : []),
+    ...(opts.endDate ? ["-enddate", opts.endDate] : []),
+  ]);
+  return {
+    cert: readFileSync(join(dir, `${name}.pem`), "utf-8"),
+    key: readFileSync(join(dir, `${name}.key`), "utf-8"),
   };
 }

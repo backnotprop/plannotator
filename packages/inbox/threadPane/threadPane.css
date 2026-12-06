@@ -1,0 +1,103 @@
+/* The thread pane, "Work and decisions" (packages/inbox/threadPane/; docs/agent-guides/inbox-window.md "The thread
+   pane"): beside its thread in the thread's own slot, the list where it was; over the thread when the slot is too
+   narrow; a full-height sheet on a phone. Theme tokens only. */
+
+/* ── The pane ── */
+.ib-view.ib-tpane { display: flex; flex-direction: column; flex: none; width: 400px; min-width: 0; background: var(--card); outline: none; }
+/* Over the thread, inside its slot (drawn into the thread's section). */
+.ib-view.ib-tpane.ib-tp-covers { position: absolute; inset: 0; z-index: 30; width: auto; border-radius: inherit; }
+.ib-view.ib-tpane.ib-phone { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); width: auto; }
+
+/* One slim head: the name and ×, or "‹ Thread" then the name. */
+.ib-tp-head { flex: none; display: flex; align-items: center; gap: 6px; height: 46px; min-width: 0; padding: 0 10px 0 18px; border-bottom: 1px solid var(--ib-hair); }
+.ib-tp-head:has(.ib-pback) { padding-left: 8px; }
+.ib-tp-title { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-15, 15px); font-weight: 650; }
+.ib-tpane.ib-phone .ib-tp-head { height: 52px; }
+.ib-tpane.ib-phone .ib-tp-title { font-size: var(--ib-fs-16, 16px); }
+
+/* The tabs: the window's segmented control, across the pane. */
+.ib-seg.ib-tp-tabs { flex: none; display: flex; margin: 12px 16px 4px; }
+.ib-tp-tabs .ib-seg-o { flex: 1 1 0; justify-content: center; min-width: 0; padding: 0 6px; white-space: nowrap; }
+.ib-tp-tabs .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-tp-n { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--muted-foreground); }
+.ib-tpane.ib-phone .ib-tp-tabs .ib-seg-o { height: 40px; font-size: var(--ib-fs-15, 15px); }
+
+.ib-tp-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 28px; outline: none; }
+.ib-tp-body:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-tp-empty { margin: 14px 8px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
+
+/* ── The timeline: a thin rail down the marks' column ── */
+.ib-tp-rail, .ib-tp-rail ul { list-style: none; margin: 0; padding: 0; }
+.ib-tp-rail { position: relative; }
+.ib-tp-rail::before { content: ""; position: absolute; left: 19px; top: 18px; bottom: 18px; width: 1px; background: var(--ib-st-line); }
+.ib-tp-item { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; align-items: start; width: 100%; padding: 7px 6px; border-radius: var(--ib-lr-sm, 8px); text-align: start; color: var(--foreground); font: inherit; background: none; border: 0; }
+button.ib-tp-item { cursor: pointer; }
+button.ib-tp-item:hover { background: var(--ib-hover-s, var(--ib-hover)); }
+button.ib-tp-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-tp-mark { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; width: 28px; min-height: 20px; background: var(--card); color: var(--muted-foreground); }
+button.ib-tp-item:hover .ib-tp-mark { background: transparent; }
+.ib-tp-disc { width: 24px; height: 24px; margin: 0 2px; border-radius: 50%; background: var(--muted); }
+button.ib-tp-item:hover .ib-tp-disc { background: var(--muted); }
+.ib-tp-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ib-tp-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.ib-tp-when { flex: none; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-tp-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 2px; margin-top: 1px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.ib-tp-meta .ib-tp-when { font-size: inherit; }
+.ib-tp-note { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.ib-tp-who { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.ib-tp-who .ib-mk, .ib-tp-who .ib-mk > svg, .ib-tp-who .ib-mk > img { width: 14px; height: 14px; }
+.ib-tp-whoname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Working on ── */
+.ib-tp-group + .ib-tp-group { margin-top: 10px; }
+.ib-tp-agent { align-items: center; }
+.ib-tp-agentmark .ib-mk { width: var(--ib-mark-24); height: var(--ib-mark-24); border-radius: 50%; background: var(--muted); }
+.ib-tp-agentmark .ib-mk > svg, .ib-tp-agentmark .ib-mk > img { width: var(--ib-mark-24-g); height: var(--ib-mark-24-g); }
+.ib-tp-agentname { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14-5, 14.5px); font-weight: 650; }
+.ib-tp-step .ib-tp-mark { padding-top: 3px; }
+.ib-tp-steptext { min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.4; overflow-wrap: anywhere; }
+.ib-tp-step[data-step-status="doing"] .ib-tp-steptext { font-weight: 650; }
+.ib-tp-wait { font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--ib-st-amber); }
+.ib-tp-donebtn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); cursor: pointer; border-radius: 4px; }
+.ib-tp-donebtn:hover { color: var(--foreground); }
+.ib-tp-donebtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-tp-donelist { display: flex; flex-direction: column; gap: 6px; margin-top: 8px !important; }
+.ib-tp-doneitem { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-tp-doneitem[data-step-status="dropped"] > span { text-decoration: line-through; text-decoration-color: var(--ib-st-faint); }
+
+/* ── Waiting on you ── */
+.ib-tp-prompt { font-size: var(--ib-fs-14, 14px); line-height: 1.4; overflow-wrap: anywhere; }
+.ib-tp-stop, .ib-tp-hold, .ib-tp-draft { display: inline-flex; align-items: center; gap: 3px; font-weight: 650; }
+.ib-tp-stop { color: var(--ib-badge-stop-fg-soft); }
+.ib-tp-hold { color: var(--ib-st-amber); }
+.ib-tp-draft { color: var(--primary); }
+
+/* ── Decided ── */
+.ib-tp-day { margin: 12px 0 0 46px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
+.ib-tp-group:first-child > .ib-tp-day { margin-top: 2px; }
+.ib-tpane { --ib-tp-me-bg: color-mix(in oklab, var(--success) 86%, black); }
+.ib-tp-me { width: 24px; height: 24px; margin: 0 2px; border-radius: 50%; background: var(--ib-tp-me-bg); color: oklch(0.99 0 0); font-size: 10.5px; font-weight: 700; }
+button.ib-tp-item:hover .ib-tp-me { background: var(--ib-tp-me-bg); }
+.ib-tp-q { font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.4; color: color-mix(in oklch, var(--foreground) 82%, var(--muted-foreground)); overflow-wrap: anywhere; }
+.ib-tp-a { font-size: var(--ib-fs-15, 15px); font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.ib-tp-a.ib-tp-askip { color: var(--muted-foreground); }
+.ib-tp-fromreply { color: var(--primary); }
+
+/* ── The header button: pressed while the pane is open (the Artifacts button's look) ── */
+.pn-inbox .ib-iconbtn.ib-tp-btn .ib-artbtn-n { color: var(--primary); }
+/* A phone's bar short of room gives the button away to the ⋯ sheet (headFit.ts `pane`): the bar is drawn as it was
+   before the button came, the next button without the gap it keeps after it. */
+.pn-inbox .ib-phead[data-fit~="pane"] .ib-iconbtn.ib-tp-btn { display: none; }
+.pn-inbox .ib-phead[data-fit~="pane"] .ib-iconbtn.ib-tp-btn + .ib-iconbtn { margin-left: 0; }
+
+/* ── The popovers' ways in ── */
+.ib-oq-skipmode.ib-oq-pane { gap: 6px; }
+
+/* ── A phone: 44 px targets, the sheet's sizes ── */
+.ib-tpane.ib-phone .ib-tp-item { padding: 9px 6px; }
+.ib-tpane.ib-phone .ib-tp-prompt, .ib-tpane.ib-phone .ib-tp-steptext { font-size: var(--ib-fs-15, 15px); }
+.ib-tpane.ib-phone .ib-tp-a { font-size: var(--ib-fs-16, 16px); }
+.ib-tpane.ib-phone .ib-tp-q { font-size: var(--ib-fs-14-5, 14.5px); }
+@media (prefers-reduced-motion: no-preference) {
+  button.ib-tp-item { transition: background-color 120ms ease-out; }
+}
