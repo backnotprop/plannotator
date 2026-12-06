@@ -17,6 +17,8 @@
  * and when the Inbox refused the read (`refused`: an answer no retry changes).
  */
 
+import { LIST_QUIET_FAIL_MS } from './listRead';
+
 /** The waits before each new try of the first list read; the last one repeats. */
 export const FIRST_LIST_RETRY_MS = [250, 1000, 2000, 4000, 5000] as const;
 
@@ -46,6 +48,46 @@ export async function readFirstList<T>(deps: FirstListReadDeps<T>): Promise<T | 
     if (first) deps.onLateLanding?.();
   }
   return deps.cancelled() ? null : first;
+}
+
+/**
+ * Whether a failed list read puts its failure on screen: at once when the Inbox refused the page, else only once the
+ * reads have been failing for `LIST_QUIET_FAIL_MS` (`failingSince`: the first failure of this run). Until then the
+ * reads go on quietly and the window says it is loading: on a slow link a read that got no answer usually lands on
+ * the next try.
+ */
+export function listFailureShows(cause: unknown, failingSince: number, now: number): boolean {
+  return listReadRefused(cause) || now - failingSince >= LIST_QUIET_FAIL_MS;
+}
+
+/** The list reads' failures: why the last one failed, and since when they have been failing. */
+export interface ListReadFailures {
+  /** Why the last list read failed; null when it landed. */
+  cause: () => unknown;
+  /** A read landed: the failures are over. True when the read before it had failed. */
+  landed: () => boolean;
+  /** A read failed at `now`: whether its failure goes on screen now (`listFailureShows`). */
+  failed: (cause: unknown, now: number) => boolean;
+}
+
+/** One window's record of its list reads' failures (App.tsx keeps one for the page's life). */
+export function listReadFailures(): ListReadFailures {
+  let last: unknown = null;
+  let failingSince: number | null = null;
+  return {
+    cause: () => last,
+    landed: () => {
+      const failedBefore = last !== null;
+      last = null;
+      failingSince = null;
+      return failedBefore;
+    },
+    failed: (cause, now) => {
+      last = cause;
+      failingSince ??= now;
+      return listFailureShows(cause, failingSince, now);
+    },
+  };
 }
 
 /** Whether a failed list read is the Inbox's own refusal (a 4xx that is not "too early" or "too many"): never retried. */

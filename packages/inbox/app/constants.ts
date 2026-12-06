@@ -41,8 +41,12 @@ export const THREAD_READ_RETRY_MS = [250, 1000, 2000, 4000, 5000] as const;
  * A read of the open thread with no answer by then (a connection held behind
  * the browser's six per host, a stalled server) fails and is read again, as
  * a dropped one is; before this it waited for good.
+ *
+ * 30 s, and it counts only silence (api.ts `getWithin`: every chunk that arrives starts
+ * it again), so a thread coming in slowly over a satellite link is never cut off and never says it failed while its
+ * bytes are still arriving. Each failure in a row doubles it (paneReads.ts), as before.
  */
-export const THREAD_READ_TIMEOUT_MS = 8000;
+export const THREAD_READ_TIMEOUT_MS = 30_000;
 /** How long a fresh load's 404 waits for the first merged list before it says the thread is not here. */
 export const FIRST_LIST_WAIT_MS = 10_000;
 /** How long "Not sent to MacBook: it is no longer linked." stays: long enough to read and go to Settings. */
