@@ -264,7 +264,7 @@ import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } fr
 import { personWords } from "./person-words";
 import { InboxError, inboxDir } from "./schema";
 import type { InboxLog, InboxLogFactory } from "./store-log/log";
-import { agentNamesHere, agentRenamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
+import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 
@@ -669,12 +669,12 @@ function isUnlistedNote(message: InboxMessage): boolean {
 }
 
 /**
- * The person or an agent renamed this root after it was written (`renameThread` / `renameThreadByAgent`; compose's own
- * name has the root's time): its `thread_name` is no longer the one the first call sent, so a retry of that call does
- * not compare names.
+ * The person renamed this root after it was written (`renameThread`; compose's own name has the root's time), or an
+ * agent did with `rename_thread` (`agentToolNamed`; never a reply's naming): its `thread_name` is no longer the one the
+ * first call sent, so a retry of that call does not compare names.
  */
 function renamedSince(message: InboxMessage): boolean {
-  return (message.named_by?.kind === "person" || message.named_by?.kind === "agent") && message.named_by.at !== message.created_at;
+  return (message.named_by?.kind === "person" && message.named_by.at !== message.created_at) || agentToolNamed(message);
 }
 
 /** Two tray reactions are the same emoji with the same name (null is 👍 Looks good). */
@@ -1265,12 +1265,21 @@ export class InboxStore {
         // indexed at that line, in seq order, so later sends with the name join it and a replay
         // routes the same. A name the person typed, or compose's suggestion, never routes another
         // session's send into the person's thread (`personNamed`, for de-duplication only).
-        if (agentNamesHere(prev, record)) this.indexName(record.project_id, record.thread_name!, record.id);
+        const agentRenamed = agentRenamesHere(prev, record);
+        if (agentNamesHere(prev, record) && !agentRenamed) this.indexName(record.project_id, record.thread_name!, record.id);
         // The person renamed it (renameThread): a thread that routes by name (an agent's) routes by the new name
         // too, and keeps answering to every name it had (the index only grows), so an agent's later send with an
         // old name still joins it. A thread that never routed only keeps others from taking the new name.
         if (personRenamesHere(prev, record)) this.indexThreadName(record.project_id, { name: record.thread_name!, routes: this.routedRoots.has(record.id) || record.author.kind === "agent" }, record.id);
-        if (agentRenamesHere(prev, record)) this.indexThreadName(record.project_id, { name: record.thread_name!, routes: true }, record.id);
+        // An agent renamed it (rename_thread): the new name routes only where a reply's naming would have made it
+        // route: a thread that routes already, an agent's own, or one the person started that this session may still
+        // name (`canNameThread`, judged on the root before this line). Otherwise it is the person's rename's rule: the
+        // name only keeps others from taking it, so another session's send never lands in the person's thread.
+        if (agentRenamed) {
+          const session = record.named_by?.kind === "agent" ? record.named_by.session : null;
+          const routes = this.routedRoots.has(record.id) || record.author.kind === "agent" || this.canNameThread(record.id, session);
+          this.indexThreadName(record.project_id, { name: record.thread_name!, routes }, record.id);
+        }
         const first = !this.messageSeq.has(record.id);
         this.placeMessage(record, line.seq, first);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
@@ -4869,8 +4878,9 @@ export class InboxStore {
   /**
    * An agent's rename or subject update (`rename_thread` tool): updates `thread_name` and/or `subject` on the thread's
    * root. Accepts either the root `thread_id` or any message id in the thread. Reuses the same `checkInboxThreadName`
-   * and `thread_name_taken` rules as `renameThread`; every previous name keeps routing to the same thread. Writing the
-   * exact values already stored is a no-op.
+   * and `thread_name_taken` rules as `renameThread`. The new name routes only where a reply's naming would (`apply`, at
+   * `agentRenamesHere`); a thread that routes keeps every previous name. Writing the exact values already stored is a
+   * no-op.
    */
   renameThreadByAgent(
     threadIdOrMessageId: string,
@@ -4934,6 +4944,7 @@ export class InboxStore {
               kind: "agent" as const,
               host: input.actor?.host ?? null,
               session: input.actor?.session ?? "",
+              // The root itself, never a reply: how a replay tells this from a reply's naming (`agentToolNamed`).
               message_id: root.id,
               at,
             },

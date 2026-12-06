@@ -47,11 +47,19 @@ export function personRenamesHere(prev: InboxMessage | undefined, next: InboxMes
 }
 
 /**
+ * The root's name came from an agent's `rename_thread` (`renameThreadByAgent`): its `named_by` names the root itself,
+ * where a reply's naming (`sendMessage`) names that reply.
+ */
+export function agentToolNamed(message: InboxMessage): boolean {
+  return message.named_by?.kind === "agent" && message.named_by.message_id === message.id;
+}
+
+/**
  * An agent renamed a thread at this line (`renameThreadByAgent`, `rename_thread` tool): a later root line whose name
- * an agent changed from what it had before.
+ * an agent changed from what it had before. Never a reply's naming (`agentNamesHere`).
  */
 export function agentRenamesHere(prev: InboxMessage | undefined, next: InboxMessage): boolean {
-  return !!prev && next.thread_id === next.id && !!next.thread_name && next.named_by?.kind === "agent" && prev.thread_name !== next.thread_name;
+  return !!prev && next.thread_id === next.id && !!next.thread_name && agentToolNamed(next) && prev.thread_name !== next.thread_name;
 }
 
 /**
