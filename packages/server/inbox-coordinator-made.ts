@@ -21,22 +21,26 @@ import { isLiveCoordinator } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
 
-export interface CoordinatorMadeStore {
+export interface CoordinatorMadeStore<L = unknown> {
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
   tellAsCoordinator: (threadId: string, input: { body: string; to: InboxAddressee | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
-  /** Whether the chat's agent is live now (the watch's own read). */
-  chatLive: (c: InboxCoordinator) => boolean;
+  /** The Inbox's list model (costly): built at most once per look and given to `chatLive`. */
+  look: () => L;
+  /** Whether the chat's agent is live now (the watch's own read), in the list model `look` built. */
+  chatLive: (c: InboxCoordinator, look: L) => boolean;
 }
 
-/** Whether the made note can go now: the chat's owner is known and its agent is live. */
-const canTell = (store: CoordinatorMadeStore, c: InboxCoordinator): boolean => !!store.threadOwner(c.thread_id)?.host && store.chatLive(c);
+type ChatOwner = { host: string; session: string };
 
-/** Tells the chat's agent that it is a coordinator now; the note, or null when none was written. */
-export function tellCoordinatorMade(store: CoordinatorMadeStore, c: InboxCoordinator): InboxMessage | null {
-  // To its owner's session, as the watch addresses it; none while that session is not known or not live.
-  if (!canTell(store, c)) return null;
-  const owner = store.threadOwner(c.thread_id)!;
-  const to: InboxAddressee = { host: owner.host!, session: owner.session };
+/** The chat's owner when the made note can go now (its owner is known and its agent is live), else null. */
+function readyOwner<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator, look: () => L): ChatOwner | null {
+  const owner = store.threadOwner(c.thread_id);
+  return owner?.host && store.chatLive(c, look()) ? { host: owner.host, session: owner.session } : null;
+}
+
+/** Writes the made note to `owner`'s session, as the watch addresses it, without testing again. */
+function writeMade<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator, owner: ChatOwner): InboxMessage | null {
+  const to: InboxAddressee = { host: owner.host, session: owner.session };
   return store.tellAsCoordinator(c.thread_id, {
     body: COORDINATOR_MADE_NOTE,
     to,
@@ -44,14 +48,33 @@ export function tellCoordinatorMade(store: CoordinatorMadeStore, c: InboxCoordin
   });
 }
 
+/** Tells the chat's agent that it is a coordinator now; the note, or null when none was written. */
+export function tellCoordinatorMade<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator): InboxMessage | null {
+  // To its owner's session, as the watch addresses it; none while that session is not known or not live.
+  const owner = readyOwner(store, c, store.look);
+  return owner ? writeMade(store, c, owner) : null;
+}
+
+/** Reads `build` at most once: the list model shared by every held note of one look. */
+function once<L>(build: () => L): () => L {
+  let built: { value: L } | null = null;
+  return () => (built ??= { value: build() }).value;
+}
+
 /** A changed store or run line is read this long after (one read for a burst of changes). */
 export const COORDINATOR_MADE_SETTLE_MS = 1_000;
 
-export interface CoordinatorMadeNotesDeps extends CoordinatorMadeStore {
+export interface CoordinatorMadeNotesDeps<L = unknown> extends CoordinatorMadeStore<L> {
   /** The experimental switch. */
   on: () => boolean;
   /** The coordinators' record now. */
   coordinators: { get: (id: string) => InboxCoordinator | null };
+  /**
+   * The chat's agent cannot be live now: its start failed, its session is missing, or it was stopped (the launch's
+   * run line; cheap). A held note is kept, not dropped: the run line's Try again or the person's next words start
+   * that same chat's agent again, and it is told then. Absent: every held note is read in the list model.
+   */
+  startEnded?: (threadId: string) => boolean;
   /** A person's own message in the chat still waits for `session` (its wake, not built yet, will carry the recap). */
   personWaits: (threadId: string, session: string) => boolean;
   log?: (line: string) => void;
@@ -71,33 +94,46 @@ export interface CoordinatorMadeNotes {
   close(): void;
 }
 
-export function createCoordinatorMadeNotes(deps: CoordinatorMadeNotesDeps): CoordinatorMadeNotes {
+export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>): CoordinatorMadeNotes {
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
   /** Held notes: the coordinator's id and its chat. */
   const held = new Map<string, string>();
   let timer: unknown = null;
   let closed = false;
 
+  /** The owner to tell now, or null: not live yet, or a message of the person's in the chat still waits for it (its wake carries the recap). */
+  const ownerNow = (c: InboxCoordinator, look: () => L): ChatOwner | null => {
+    if (deps.startEnded?.(c.thread_id)) return null;
+    const owner = readyOwner(deps, c, look);
+    return owner && !deps.personWaits(c.thread_id, owner.session) ? owner : null;
+  };
+
   const check = (): number => {
     let written = 0;
+    // The list model, built only when a held note needs it, and once for all of them.
+    const look = once(deps.look);
     for (const [id, threadId] of [...held]) {
-      const c = deps.coordinators.get(id);
-      // Off, ended, or no longer this chat's: never told.
-      if (!deps.on() || !c || !isLiveCoordinator(c) || c.thread_id !== threadId) {
-        held.delete(id);
-        continue;
-      }
-      if (!canTell(deps, c)) continue;
-      const owner = deps.threadOwner(threadId)!;
-      // Its wake will carry the recap: the note would say the help twice.
-      if (deps.personWaits(threadId, owner.session)) continue;
-      // At most once: dropped before the write, so a write that throws is not tried again.
-      held.delete(id);
+      // One note's error never stops the others, nor ends the Inbox from the timer; it is kept and read again later.
       try {
-        if (tellCoordinatorMade(deps, c)) written++;
+        const c = deps.coordinators.get(id);
+        // Off, ended, or no longer this chat's: never told.
+        if (!deps.on() || !c || !isLiveCoordinator(c) || c.thread_id !== threadId) {
+          held.delete(id);
+          continue;
+        }
+        const owner = ownerNow(c, look);
+        if (!owner) continue;
+        // At most once: dropped before the write, so a write that throws is not tried again.
+        held.delete(id);
+        try {
+          if (writeMade(deps, c, owner)) written++;
+        } catch (error) {
+          deps.log?.(`[coordinator] the made note for ${id} could not be written: ${errorText(error)}`);
+        }
       } catch (error) {
-        deps.log?.(`[coordinator] the made note for ${id} could not be written: ${error instanceof Error ? error.message : String(error)}`);
+        deps.log?.(`[coordinator] a look at the made note for ${id} failed: ${errorText(error)}`);
       }
     }
     return written;
@@ -106,7 +142,8 @@ export function createCoordinatorMadeNotes(deps: CoordinatorMadeNotesDeps): Coor
   return {
     made(c) {
       // Live, and no message of the person's in the chat still waiting for it (whose wake would carry the recap): now.
-      if (canTell(deps, c) && !deps.personWaits(c.thread_id, deps.threadOwner(c.thread_id)!.session)) return tellCoordinatorMade(deps, c);
+      const owner = ownerNow(c, once(deps.look));
+      if (owner) return writeMade(deps, c, owner);
       held.set(c.id, c.thread_id);
       return null;
     },
@@ -117,7 +154,12 @@ export function createCoordinatorMadeNotes(deps: CoordinatorMadeNotesDeps): Coor
       if (closed || held.size === 0 || timer !== null) return;
       timer = setTimer(() => {
         timer = null;
-        if (!closed) check();
+        // An error thrown from a timer would end the Inbox: `check` logs each note's own, this anything else.
+        try {
+          if (!closed) check();
+        } catch (error) {
+          deps.log?.(`[coordinator] a look at the held made notes failed: ${errorText(error)}`);
+        }
       }, COORDINATOR_MADE_SETTLE_MS);
     },
     check,

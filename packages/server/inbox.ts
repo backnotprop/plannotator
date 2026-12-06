@@ -6372,7 +6372,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     coordinators,
     threadOwner: (id) => store.threadOwner(id),
     tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input),
-    chatLive: (made) => coordinatorChatLive(made, coordinatorReads.list()),
+    look: () => coordinatorReads.list(),
+    chatLive: coordinatorChatLive,
+    // Its start failed, went missing or was stopped: not live, read without building the list (Try again starts it again).
+    startEnded: (id) => {
+      const run = launch.threadRun(id)?.run?.state;
+      return run === "stopped" || run === "missing" || run === "failed";
+    },
     personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && m.author.kind === "person" && !m.coordinator_note),
     log: (line) => process.stderr.write(`${line}\n`),
   });

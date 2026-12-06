@@ -22,10 +22,11 @@ function setup() {
   roots.push(dir);
   const coordinators = createInboxCoordinators(dir);
   // `live`: the chat's agent is live; `waits`: a person's message in the chat still waits for its session.
-  const state = { on: true, live: false, waits: false };
+  // `ended`: the chat's start failed, went missing or was stopped (its run line); `looks`: list models built.
+  const state = { on: true, live: false, waits: false, ended: false, looks: 0, logs: [] as string[] };
   const tells: { threadId: string; body: string; to: unknown }[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
-  const deps: CoordinatorMadeNotesDeps = {
+  const deps: CoordinatorMadeNotesDeps<number> = {
     on: () => state.on,
     coordinators,
     threadOwner: (threadId) => ({ host: "t3", session: `ses_${threadId}` }),
@@ -33,8 +34,11 @@ function setup() {
       tells.push({ threadId, body: input.body, to: input.to });
       return { id: `msg_note_${tells.length}` } as never;
     },
+    look: () => ++state.looks,
     chatLive: () => state.live,
+    startEnded: () => state.ended,
     personWaits: () => state.waits,
+    log: (line) => state.logs.push(line),
     setTimer: (fn, ms) => timers.push({ fn, ms }),
     clearTimer: () => {},
   };
@@ -47,7 +51,7 @@ function setup() {
   const runTimers = () => {
     for (const t of timers.splice(0)) t.fn();
   };
-  return { coordinators, notes, state, tells, timers, make, runTimers };
+  return { coordinators, deps, notes, state, tells, timers, make, runTimers };
 }
 
 describe("a coordinator made while its chat's agent is still starting", () => {
@@ -160,6 +164,7 @@ describe("a coordinator made while its chat's agent is still starting", () => {
         tries++;
         throw new Error("disk full");
       },
+      look: () => null,
       chatLive: () => state.live,
       personWaits: () => false,
       log: () => {},
@@ -169,5 +174,58 @@ describe("a coordinator made while its chat's agent is still starting", () => {
     expect(notes.check()).toBe(0);
     expect(notes.check()).toBe(0);
     expect(tries).toBe(1);
+  });
+});
+
+describe("the held notes' looks", () => {
+  test("a look that throws for one held note is logged from the timer, and the other held notes are still written", () => {
+    const { coordinators, deps, state, tells, timers } = setup();
+    const first = coordinators.make({ thread_id: "msg_bad", name: null });
+    let broken = false;
+    const notes = createCoordinatorMadeNotes({
+      ...deps,
+      threadOwner: (threadId) => {
+        if (broken && threadId === "msg_bad") throw new Error("record unreadable");
+        return { host: "t3", session: `ses_${threadId}` };
+      },
+    });
+    notes.made(first);
+    notes.made(coordinators.make({ thread_id: "msg_good", name: null }));
+    broken = true;
+    state.live = true;
+    notes.changed();
+    expect(() => timers.splice(0)[0]!.fn()).not.toThrow();
+    expect(tells.map((t) => t.threadId)).toEqual(["msg_good"]);
+    expect(state.logs.some((line) => line.includes(first.id) && line.includes("record unreadable"))).toBe(true);
+  });
+
+  test("a held note whose start failed builds no list, and is told once that chat's agent is started again", () => {
+    const { notes, state, tells, make } = setup();
+    state.ended = true;
+    make();
+    const atMake = state.looks;
+    state.live = true;
+    expect(notes.check()).toBe(0);
+    expect(state.looks).toBe(atMake);
+    // Try again on its run line: the same chat, the same held note.
+    state.ended = false;
+    expect(notes.check()).toBe(1);
+    expect(tells.map((t) => t.threadId)).toEqual(["msg_chat"]);
+  });
+
+  test("two held notes share one list per look, and a write does not build it again", () => {
+    const { notes, state, tells, make } = setup();
+    make("msg_one");
+    make("msg_two");
+    state.looks = 0;
+    expect(notes.check()).toBe(0);
+    expect(state.looks).toBe(1);
+    state.live = true;
+    expect(notes.check()).toBe(2);
+    expect(state.looks).toBe(2);
+    expect(tells.length).toBe(2);
+    // Nothing held: a look builds nothing.
+    expect(notes.check()).toBe(0);
+    expect(state.looks).toBe(2);
   });
 });
