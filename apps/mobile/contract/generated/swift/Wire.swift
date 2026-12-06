@@ -4428,15 +4428,16 @@ public struct InboxDraft: Codable, Hashable, Sendable {
   public var card: InboxDraftCard?
   public var pulls: InboxDraftPulls?
   public var boardRequest: Bool?
+  public var coordinator: Bool?
   public var start: InboxDraftStart?
   public var startIn: InboxDraftStartIn?
   public var startPlace: InboxDraftStartPlace?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["v", "id", "created_at", "updated_at", "body", "to", "project", "files", "thread_name", "card", "pulls", "board_request", "start", "start_in", "start_place"]
+  static let knownKeys: Set<String> = ["v", "id", "created_at", "updated_at", "body", "to", "project", "files", "thread_name", "card", "pulls", "board_request", "coordinator", "start", "start_in", "start_place"]
 
-  public init(v: Double, id: String, createdAt: String, updatedAt: String, body: String, to: InboxDraftTo? = nil, project: InboxDraftProject? = nil, files: [InboxDraftFile], threadName: String? = nil, card: InboxDraftCard? = nil, pulls: InboxDraftPulls? = nil, boardRequest: Bool? = nil, start: InboxDraftStart? = nil, startIn: InboxDraftStartIn? = nil, startPlace: InboxDraftStartPlace? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(v: Double, id: String, createdAt: String, updatedAt: String, body: String, to: InboxDraftTo? = nil, project: InboxDraftProject? = nil, files: [InboxDraftFile], threadName: String? = nil, card: InboxDraftCard? = nil, pulls: InboxDraftPulls? = nil, boardRequest: Bool? = nil, coordinator: Bool? = nil, start: InboxDraftStart? = nil, startIn: InboxDraftStartIn? = nil, startPlace: InboxDraftStartPlace? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.v = v
     self.id = id
     self.createdAt = createdAt
@@ -4449,6 +4450,7 @@ public struct InboxDraft: Codable, Hashable, Sendable {
     self.card = card
     self.pulls = pulls
     self.boardRequest = boardRequest
+    self.coordinator = coordinator
     self.start = start
     self.startIn = startIn
     self.startPlace = startPlace
@@ -4469,6 +4471,7 @@ public struct InboxDraft: Codable, Hashable, Sendable {
     self.card = try c.decodeIfPresent(InboxDraftCard.self, forKey: WireKey("card"))
     self.pulls = try c.decodeIfPresent(InboxDraftPulls.self, forKey: WireKey("pulls"))
     self.boardRequest = try c.decodeIfPresent(Bool.self, forKey: WireKey("board_request"))
+    self.coordinator = try c.decodeIfPresent(Bool.self, forKey: WireKey("coordinator"))
     self.start = try c.decodeIfPresent(InboxDraftStart.self, forKey: WireKey("start"))
     self.startIn = try c.decodeIfPresent(InboxDraftStartIn.self, forKey: WireKey("start_in"))
     self.startPlace = try c.decodeIfPresent(InboxDraftStartPlace.self, forKey: WireKey("start_place"))
@@ -4489,6 +4492,7 @@ public struct InboxDraft: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.card, forKey: WireKey("card"))
     try c.encodeIfPresent(self.pulls, forKey: WireKey("pulls"))
     try c.encodeIfPresent(self.boardRequest, forKey: WireKey("board_request"))
+    try c.encodeIfPresent(self.coordinator, forKey: WireKey("coordinator"))
     try c.encodeIfPresent(self.start, forKey: WireKey("start"))
     try c.encodeIfPresent(self.startIn, forKey: WireKey("start_in"))
     try c.encodeIfPresent(self.startPlace, forKey: WireKey("start_place"))

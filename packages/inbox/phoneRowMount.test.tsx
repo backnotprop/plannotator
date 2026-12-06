@@ -668,17 +668,50 @@ test.skipIf(!hasDom)('rows at the end that take their real height a frame after 
 }, LONG);
 
 test.skipIf(!hasDom)('rows arriving at the bottom while the view sits at the last row after such a drag are drawn below it; the view stays', async () => {
-  draw({ phone: true });
-  scrollTo(0);
-  await settle();
-  scrollTo(drawnIds().length * ROW - VIEW);
-  await settle();
-  expect(scrolledTo).toBe(N * ROW - VIEW);
-  const arrived = ['a', 'b', 'c', 'd', 'e'].map((k) => row(`old_${k}`));
-  draw({ phone: true, sections: [{ id: 'new', label: 'New', threads: [...ROWS, ...arrived] }] });
-  await settle();
-  expect(drawnIds().length).toBe(N + arrived.length);
-  expect(scrolledTo).toBe(N * ROW - VIEW);
+  // Frames run when this test says. The drag keeps the view at the end until the end has stood still a step with
+  // every row drawn (`SETTLE`): two steps after the last row. Frames of wall time (`settle`) could end before those
+  // two steps on a loaded runner, so the rows arrived while the view was still kept at the end and it followed them
+  // (CI: 89,650, five rows down). Here the rows arrive once the list asks for no more frames: the keeping is over.
+  const [raf, caf] = [window.requestAnimationFrame, window.cancelAnimationFrame];
+  let queued = new Map<number, FrameRequestCallback>();
+  let next = 1;
+  window.requestAnimationFrame = (cb) => (queued.set(next, cb), next++);
+  window.cancelAnimationFrame = (id) => void queued.delete(id);
+  /** One frame: the callbacks asked for before it, then the step each queued in its own task. False: none was asked for. */
+  const paint = async () => {
+    if (!running || queued.size === 0) return false;
+    const now = queued;
+    queued = new Map();
+    inFrame = act(async () => {
+      now.forEach((f) => f(performance.now()));
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    });
+    await inFrame;
+    return true;
+  };
+  /** Frames until the list asks for none (a drag's keeping always asks for the next step while it lasts). */
+  const idle = async () => {
+    for (let i = 0; i < 500 && (await paint()); i++);
+    expect(queued.size).toBe(0);
+  };
+  try {
+    draw({ phone: true });
+    scrollTo(0);
+    await idle();
+    expect(drawnIds().length).toBeLessThan(N);
+    scrollTo(drawnIds().length * ROW - VIEW);
+    await idle();
+    expect(drawnIds().length).toBe(N);
+    expect(scrolledTo).toBe(N * ROW - VIEW);
+    const arrived = ['a', 'b', 'c', 'd', 'e'].map((k) => row(`old_${k}`));
+    draw({ phone: true, sections: [{ id: 'new', label: 'New', threads: [...ROWS, ...arrived] }] });
+    await idle();
+    expect(drawnIds().length).toBe(N + arrived.length);
+    expect(scrolledTo).toBe(N * ROW - VIEW);
+  } finally {
+    window.requestAnimationFrame = raf;
+    window.cancelAnimationFrame = caf;
+  }
 }, LONG);
 
 test.skipIf(!hasDom)('a scroll up after such a drag whose event comes after the next step is not pulled back to the end', async () => {

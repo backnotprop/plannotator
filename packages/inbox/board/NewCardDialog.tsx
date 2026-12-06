@@ -106,7 +106,7 @@ export function NewCardDialog({
   const target = sessions ? findTarget(sessions.projects, chosen) : null;
   const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
 
-  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host)}` : 'Send to an agent') : 'Add to Backlog';
+  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
   const submit = async () => {
     const text = title.replace(/\s+/g, ' ').trim();
     if (!text) {
@@ -265,13 +265,13 @@ export function NewCardDialog({
                   data-compose-to={target ? target.session : 'choose'}
                   aria-haspopup="listbox"
                   aria-expanded={picker}
-                  aria-label={target ? `To: ${hostLabel(target.host)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}. Change` : sessions ? 'To: choose an agent' : 'To: looking for live agents'}
+                  aria-label={target ? `To: ${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}. Change` : sessions ? 'To: choose an agent' : 'To: looking for live agents'}
                   onClick={() => sessions && setPicker((open) => !open)}
                 >
                   {target ? (
                     <>
                       <HostMark host={target.host} agent={target.session} />
-                      <b>{hostLabel(target.host)}</b>
+                      <b>{hostLabel(target.host, target.runtime)}</b>
                       <SessionDetail name={target.project.name} root={target.project.root} label={target.label} />
                     </>
                   ) : (

@@ -213,7 +213,7 @@ import { agentDeleteThreads } from './agents/agentDelete';
 import { type RowMenuAction } from './rowMenu';
 import { copyRowLink } from './app/rowCopy';
 import { movePin, sameMachinePins, unpinnedWhere } from './pins';
-import { noteStarred } from './starPop';
+import { saveStar } from './starPop';
 import type { PinnedAction } from './components/PinnedRow';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { newBatchId, projectAllArchived, projectBatchToast, type ProjectAction } from './projectMenu';
@@ -2228,12 +2228,12 @@ function Inbox() {
       {
         icon: 'check',
         // A launch (New <agent> session) starts the agent; its thread's run line says the rest.
-        lead: sent.launched ? `Starting ${hostLabel(sent.host)}` : `Sent to ${hostLabel(sent.host)}`,
+        lead: sent.launched ? `Starting ${hostLabel(sent.host, sent.runtime)}` : `Sent to ${hostLabel(sent.host, sent.runtime)}`,
         // The thread's own line says Queued / Sending / Delivered. A long project name is cut on screen (Toast.tsx), never in speech.
         detail: `in ${sent.projectName}`,
         speech: sent.launched
-          ? `Starting ${hostLabel(sent.host)} in ${sent.projectName}. Your message is its first turn.`
-          : `Sent to ${hostLabel(sent.host)} in ${sent.projectName}. It takes it as its next turn.`,
+          ? `Starting ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. Your message is its first turn.`
+          : `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
         action: { label: 'Open', onPress: () => {
           dismissToast();
           go({ page: 'inbox', project: routeRef.current.page === 'inbox' ? routeRef.current.project : null, thread: sent.threadId });
@@ -2967,15 +2967,13 @@ function Inbox() {
     const pinnedAt = index >= 0 ? (own[index]!.pinned_at ?? null) : null;
     // Where it still is, from the pinned row (an archived thread has none in the list) or the list.
     const listed = (latestRef.current?.pins ?? []).find((pin) => pin.thread_id === row.thread_id) ?? rowOf(row.thread_id) ?? (threadRow?.thread_id === row.thread_id ? threadRow : null);
-    if (pinned) noteStarred(row.thread_id);
-    // The star is drawn as pressed (rowActions.ts); the list read after the write brings the Pinned row itself.
+    // The star is drawn as pressed (rowActions.ts), its pop waits for the save; the list read after the write brings the Pinned row itself.
     const drawing = rowWrites.draw(row.thread_id, { pin: pinned });
     const unpatch = () => drawing.done();
     try {
-      await inboxApi.pin(row.thread_id, pinned);
+      await saveStar(row.thread_id, pinned, () => inboxApi.pin(row.thread_id, pinned));
     } catch (cause) {
       drawing.failed();
-      if (pinned) noteStarred(null);
       showError(cause);
       return;
     }
@@ -3002,11 +3000,9 @@ function Inbox() {
    * back a pin another tab removed meanwhile.
    */
   const restorePin = async (restore: { thread_id: string; index: number; pinned_at: string }, subject: string) => {
-    noteStarred(restore.thread_id);
     try {
-      await inboxApi.pinRestore(restore);
+      await saveStar(restore.thread_id, true, () => inboxApi.pinRestore(restore));
     } catch (cause) {
-      noteStarred(null);
       showError(cause);
       return;
     }
@@ -4719,7 +4715,7 @@ function Inbox() {
   // Remote launch: where the person last started an agent on each machine, from the merged list's launched rows.
   // The rows the window has: where the sidebar's Agents section finds each agent's thread, and the last agent started.
   const composeLastAgent = useMemo(() => lastLaunchAgent(windowRows), [windowRows]);
-  useComposerOpener(openCompose, composeLastAgent);
+  useComposerOpener(openCompose, composeLastAgent, showToast);
   // "+" on project rows (F1-F7): on while launch is on. This computer's launch block says
   // which rows can start anything (agents, the folder still there): read when "+" comes on, when the tab is shown, and
   // when the projects change; never on a timer.
@@ -5925,9 +5921,9 @@ function Inbox() {
             showToast(
               {
                 icon: 'check',
-                lead: `Sent to ${hostLabel(sent.host)}`,
+                lead: `Sent to ${hostLabel(sent.host, sent.runtime)}`,
                 detail: `in ${sent.projectName}`,
-                speech: `Sent to ${hostLabel(sent.host)} in ${sent.projectName}. It takes it as its next turn.`,
+                speech: `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
                 action: {
                   label: 'Open',
                   onPress: () => {
@@ -6042,7 +6038,7 @@ function Inbox() {
             const asked = machineAskCompose.current;
             if (asked && asked.request === compose && sent.machine === asked.machine) {
               machineAskCompose.current = null;
-              void inboxApi.machineUpdateAsked(asked.machine, sent.threadId, hostLabel(sent.host)).catch(() => {});
+              void inboxApi.machineUpdateAsked(asked.machine, sent.threadId, hostLabel(sent.host, sent.runtime)).catch(() => {});
             }
             // A New review opens beside the list, where it shows as Curating.
             if (compose.review) {

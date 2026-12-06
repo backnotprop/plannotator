@@ -15,6 +15,7 @@ import {
 	type CatalogModel,
 	type PiRpcModel,
 } from "@plannotator/core/model-catalog";
+import { writeToChild, type ChildInput } from "@plannotator/core/child-input";
 import type {
 	AIMessage,
 	AIProvider,
@@ -42,7 +43,8 @@ const PROVIDER_NAME = "pi-sdk";
 
 type EventListener = (event: Record<string, unknown>) => void;
 
-class PiProcess {
+/** Exported for the stdin-failure test (pi-sdk-stdin.test.ts). */
+export class PiProcess {
 	private proc: ReturnType<typeof Bun.spawn> | null = null;
 	private listeners: EventListener[] = [];
 	private pendingRequests = new Map<
@@ -184,36 +186,28 @@ class PiProcess {
 	 * The write is guarded for the same reason the Node variant's is (#1378):
 	 * the child can close the pipe between the liveness check and the write,
 	 * and a raw EPIPE escaping here would surface as a synchronous throw at
-	 * the caller (or an unhandled rejection out of flush()) instead of a
-	 * provider failure. Failing the process rejects anything in flight.
+	 * the caller (or an unhandled rejection out of write() or flush()) instead
+	 * of a provider failure. Failing the process rejects anything in flight.
 	 */
 	send(command: Record<string, unknown>): void {
-		const stdin = this.proc?.stdin;
+		const proc = this.proc;
+		const stdin = proc?.stdin;
 		if (!stdin || typeof stdin === "number") {
 			this.failProcess(new Error("Pi process stdin is closed"));
 			return;
 		}
-		// Bun.spawn stdin is a FileSink with .write(), not a WritableStream
-		const sink = stdin as { write(data: string): void; flush(): unknown };
-		try {
-			sink.write(`${JSON.stringify(command)}\n`);
-			const flushed = sink.flush();
-			if (flushed && typeof (flushed as Promise<number>).then === "function") {
-				(flushed as Promise<number>).catch((err: unknown) => {
-					this.failProcess(
-						new Error(
-							`Pi process stdin write failed: ${err instanceof Error ? err.message : String(err)}`,
-						),
-					);
-				});
-			}
-		} catch (err) {
+		// Bun.spawn stdin is a FileSink: a failed write throws, or rejects the
+		// promise write() or flush() hands back, at once or later. Each reaches
+		// failProcess once.
+		writeToChild(stdin as ChildInput, `${JSON.stringify(command)}\n`, (err) => {
+			// A late failure of a process already ended (or replaced) fails nothing new.
+			if (this.proc !== proc) return;
 			this.failProcess(
 				new Error(
 					`Pi process stdin write failed: ${err instanceof Error ? err.message : String(err)}`,
 				),
 			);
-		}
+		});
 	}
 
 	/** Send a command and wait for the correlated response. */

@@ -444,7 +444,7 @@ export function BoardPage(props: BoardPageProps) {
       if (input.mode === 'send' && input.to) {
         const sent = card.sent ? card : await sendCardTo(card, input.to, key);
         props.onChanged(sent);
-        setSaid(`Sent “${input.title}” to ${hostLabel(input.to.host)}${elsewhere}.`);
+        setSaid(`Sent “${input.title}” to ${hostLabel(input.to.host, input.to.runtime)}${elsewhere}.`);
       } else {
         props.onChanged(card);
         setSaid(`Added “${input.title}” to Backlog${elsewhere}.`);
@@ -467,7 +467,7 @@ export function BoardPage(props: BoardPageProps) {
       const next = await sendCardTo(card, input.to, key);
       props.onChanged(next);
       setSendingCard(null);
-      setSaid(`Sent “${card.title}” to ${hostLabel(input.to.host)}.`);
+      setSaid(`Sent “${card.title}” to ${hostLabel(input.to.host, input.to.runtime)}.`);
       return null;
     } catch (cause) {
       return cause instanceof Error ? cause.message : 'Nothing was sent. Try again.';

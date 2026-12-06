@@ -86,6 +86,8 @@ export interface InboxLiveSession {
   inbox_off?: true;
   /** The session's label (issue #2450), on the window's route; absent when it has none. */
   label?: string;
+  /** The app it runs in when not its host's own (Oh My Pi): what names it. */
+  runtime?: InboxAgentRuntime;
 }
 
 /** A session the Agents section may list (`agentSessions`): live, or ended and heard from since a day's start. Times in ms. */
@@ -427,6 +429,12 @@ export function createInboxLiveSessions(options: {
    * none) is outdated (packages/server/inbox-restart.ts). Absent: never.
    */
   outdatedOf?: (host: string, plugin: LoadedPlugin | null, folder: string | null) => InboxSessionOutdated | null;
+  /**
+   * Wait, off the event loop, for `outdatedOf`'s verdicts read from disk now (Claude Code's are read in the
+   * background: packages/server/inbox-restart-verdicts.ts). The thread's sessions route holds here: its line names
+   * what to run.
+   */
+  settleVerdicts?: () => Promise<void>;
   /** A working folder as the window shows it (the home folder as `~`). */
   displayFolder?: (path: string) => string;
   /** The command that restarts a session as itself, in its folder (shown); null for a host without one. */
@@ -1041,6 +1049,7 @@ export function createInboxLiveSessions(options: {
         wrote_thread: lastWrote.has(session),
         send_now: entry.sendNow,
         ...(entry.inboxOff === true ? { inbox_off: true as const } : {}),
+        ...runtimeField(entry),
         order: lastWrote.get(session) ?? -1,
         started: entry.startedAt,
       });
@@ -1536,6 +1545,7 @@ export function createInboxLiveSessions(options: {
     const sessionsMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/sessions$/.exec(path);
     if (sessionsMatch) {
       if (req.method !== "GET") return answer({ error: "Use GET." }, 405);
+      await options.settleVerdicts?.();
       const found = liveFor(sessionsMatch[1]!);
       // Send to another session's rows (issue #2450): the label, absent when the session has none.
       const live = {

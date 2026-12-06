@@ -40,6 +40,7 @@ import { ghAccountEnvForPRUrl } from "@plannotator/shared/pr-github-account";
 import type { GuideLaunchReview } from "@plannotator/shared/guide-format";
 import { crossOriginRefusalBody } from "@plannotator/shared/request-origin";
 import { isSameOriginRequest } from "./request-origin-guard";
+import { writeInputAndClose, type ChildInput } from "./child-input";
 import { checkServerSession, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 
 export type { AgentJobInfo, AgentJobEvent, AgentCapabilities } from "@plannotator/shared/agent-jobs";
@@ -394,18 +395,9 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
 
       // Write prompt to stdin and close (for providers that read prompt from stdin)
       if (hasStdinPrompt && proc.stdin) {
-        const sink = proc.stdin as import("bun").FileSink;
         // A child that exits before reading its prompt (EPIPE) must not take
         // the server down; the job's exit reports it.
-        const ignore = (result: unknown) => {
-          if (result instanceof Promise) result.catch(() => {});
-        };
-        try {
-          ignore(sink.write(stdinPrompt!));
-          ignore(sink.end());
-        } catch {
-          // The pipe is already closed.
-        }
+        writeInputAndClose(proc.stdin as ChildInput, stdinPrompt!);
       }
 
       info.status = "running";

@@ -142,7 +142,7 @@ export function OpenedCard({
       canAsk={askTarget !== null}
       askNote={
         askTarget && agentSession && askTarget.session !== agentSession
-          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host)} session in ${askTarget.project.name}.`
+          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host, askTarget.runtime)} session in ${askTarget.project.name}.`
           : null
       }
       rowOf={rowOf}

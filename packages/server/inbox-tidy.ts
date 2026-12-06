@@ -18,7 +18,7 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { inboxId, inboxTidyWords, isInboxId, type InboxSteps, type InboxTidyAgent, type InboxTidyCombine, type InboxTidyPlan, type InboxTidyReach, type InboxTidyRun } from "@plannotator/core/inbox-types";
+import { inboxId, inboxTidyWords, isInboxId, type InboxAgentRuntime, type InboxSteps, type InboxTidyAgent, type InboxTidyCombine, type InboxTidyPlan, type InboxTidyReach, type InboxTidyRun } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxTidyBody, inboxTidyPlan, inboxTidyRun, inboxTidyWakeThread, type InboxTidyPlanAgent, type InboxTidySurface } from "@plannotator/shared/inbox/tidy";
@@ -46,6 +46,8 @@ export interface InboxTidyDeps {
   combineLoading?: () => boolean;
   /** A session's title, as Combine's (the sidebar's Agents name). */
   titleOf?: (session: string) => string | null;
+  /** The app a session runs in when not its host's own (Oh My Pi): its agent is named after it. */
+  runtimeOf?: (session: string) => InboxAgentRuntime | undefined;
 }
 
 /** The person's Tidy instructions on disk (Recent, and each run's "You added"), outside the event log. */
@@ -128,13 +130,13 @@ export function createInboxTidy(deps: InboxTidyDeps) {
   const surfaceOf = (value: unknown): InboxTidySurface => (value === "board" ? "board" : "list");
 
   const runNow = (reachOf: (session: string) => InboxTidyReach | null): InboxTidyRun | null => {
-    const run = inboxTidyRun(store, { now: now(), idleSince: deps.idleSince, reachOf });
+    const run = inboxTidyRun(store, { now: now(), idleSince: deps.idleSince, reachOf, runtimeOf: deps.runtimeOf });
     const words = run ? readTidyWords(store.dir).find((entry) => entry.run === run.id)?.words : undefined;
     return run && words ? { ...run, words } : run;
   };
 
   const planFor = (projectId: string | null, surface: InboxTidySurface, reachOf: (session: string) => InboxTidyReach | null, threadIds: ReadonlySet<string> | null = null) =>
-    inboxTidyPlan(store, { projectId, surface, now: now(), reachOf, boardOn: deps.boardOn(), stepsStale: deps.stepsStale?.() ?? null, threadIds });
+    inboxTidyPlan(store, { projectId, surface, now: now(), reachOf, runtimeOf: deps.runtimeOf, boardOn: deps.boardOn(), stepsStale: deps.stepsStale?.() ?? null, threadIds });
 
   /** What names an agent in the picker beside its host (`inboxCombineAgentLabel`). */
   const labelParts = (agent: InboxTidyPlanAgent): Pick<InboxTidyAgent, "title" | "thread" | "project"> => {

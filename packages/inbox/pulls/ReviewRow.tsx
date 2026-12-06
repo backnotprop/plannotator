@@ -235,7 +235,10 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const mergedAt = mergedHere?.at ?? null;
   const rowRef = useRef<HTMLButtonElement>(null);
   useMergedTurn(rowRef, mergedHere);
-  const prState = mergedAt ? 'merged' : (focusPull?.state ?? landing?.state ?? 'open');
+  // The row says "Merged <time>" (its ship's, or this Merge's): its mark says merged with it, even while the list
+  // still reads the PR open (its ship saw it merge, by the agent, on GitHub or another computer, before a read did).
+  const merged = look === 'merged' || !!mergedAt;
+  const prState = merged ? 'merged' : (focusPull?.state ?? landing?.state ?? 'open');
   const platform = stack?.platform ?? landing?.platform ?? 'github';
   const failing = rowChecksFailing(row);
   // A phone: every row two lines (`PhoneLine`); a desktop: the open row's second line only.
@@ -246,11 +249,11 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   // The person's Reviewed mark (reviewedMarks.ts): every open PR of the row marked. It never moves the row. It takes
   // the place of the PR's (or stack's) icon; a shipping row's ship mark keeps that place.
   const marked = useRowReviewedLook(row);
-  const reviewedMark = look === 'shipping' || look === 'stuck' || mergedAt ? null : marked;
+  const reviewedMark = look === 'shipping' || look === 'stuck' || merged ? null : marked;
   // In the person's docket (docket.ts): any open PR of the row. Its clipboard takes the same place (a Reviewed mark
   // becomes a dot on it); a shipping row's ship mark keeps that place, and a screen reader still hears "Docket".
   const docket = useDocket();
-  const docketed = !mergedAt && rowInDocket(row, docket);
+  const docketed = !merged && rowInDocket(row, docket);
   const shipMark = look === 'shipping' || look === 'stuck';
   const docketMark = docketed && !shipMark;
   // Picking (reviewPicks.tsx): the box takes the same place, so no title moves; the marks it covers are still said.
@@ -425,8 +428,10 @@ const layerStateWord = (layer: InboxPull) => (layer.state === 'open' ? null : <s
  * reached by Tab after the stack's count, shows its own risk and failing checks, and opens like any row: selected, its
  * second line (the author, the number and repository, Medium or Low).
  */
-function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, menu, ship, picked, onOpen }: { layer: InboxPull; place: string; selected: boolean; phone: boolean; now: number; judgments: RiskJudgments; riskFailed: RiskFailures; menu: boolean; ship: InboxShipView | null; picked: boolean | null; onOpen: () => void }) {
+function LayerRow({ layer: listed, place, selected, phone, now, judgments, riskFailed, menu, ship, picked, onOpen }: { layer: InboxPull; place: string; selected: boolean; phone: boolean; now: number; judgments: RiskJudgments; riskFailed: RiskFailures; menu: boolean; ship: InboxShipView | null; picked: boolean | null; onOpen: () => void }) {
   const look = shipLook(ship, now);
+  // Its ship merged ("Merged <time>"): merged, as the row's mark does, even while the list still reads it open.
+  const layer: InboxPull = look === 'merged' && listed.state !== 'merged' ? { ...listed, state: 'merged' } : listed;
   const live = layer.state === 'open' || layer.state === 'draft';
   const judged = live ? (judgments[layer.key] ?? null) : null;
   const riskFailure = live && !judged ? (riskFailed[layer.key] ?? null) : null;

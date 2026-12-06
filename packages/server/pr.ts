@@ -9,6 +9,7 @@ import { childEnv } from "@plannotator/shared/child-env";
 import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { refRunnerKill } from "@plannotator/shared/ref-cards";
 import { loadConfig, resolveForgejoToken } from "@plannotator/shared/config";
+import { writeInputAndClose } from "./child-input";
 import type {
   PRRef,
   PRMetadata,
@@ -95,12 +96,7 @@ const bunCommandRuntime: PRRuntime = {
       windowsHide: true,
     });
 
-    // A gh that exits before reading its input (signed out, a bad flag) closes the pipe: the write then fails with
-    // EPIPE. Its exit code and stderr below are the real answer, so that write error is not thrown over them.
-    try {
-      proc.stdin.write(input);
-      Promise.resolve(proc.stdin.end()).catch(() => {});
-    } catch {}
+    writeInputAndClose(proc.stdin, input);
 
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),

@@ -4342,6 +4342,11 @@ export interface InboxDraft {
   /** Compose's Board chip was on (approval "inbox-compose-board-chip"): the Send asks the agent to track the work on the Board. */
   board_request?: true;
   /**
+   * New coordinator's Coordinator chip was pressed (experimental switch `coordinator`): reopened while the switch is on,
+   * it is New coordinator again; off, a plain draft that keeps the field. A reader that does not know it passes it by.
+   */
+  coordinator?: true;
+  /**
    * Where a new session would start, when the person picked a folder that is no project yet (approval
    * "launch-create-clone", D8/D9): the agent, the machine (null: this computer), the folder as `~/…`, its name, and
    * `create` when the Send makes it. Reopened, the pick comes back, checked again (a folder there by now is no longer made).
