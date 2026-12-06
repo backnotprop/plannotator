@@ -18,7 +18,7 @@
  * 02-inbox-pinned-reviews-off.png, 03-inbox-pinned-dark.png, 04-inbox-issue.png, 06-phone-tap.png (390 px), 07-phone-320.png, 08-phone-320-long-forge-name.png, 09-pinned-ignores-hover-light.png (05 is plan
  * review's, from ref-cards-review.spec.ts). Made-up people and repositories.
  */
-import { devices, expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { devices, expect, HELD_DRIFT_OFF, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -276,6 +276,24 @@ async function newContext(browser: Browser, options: Parameters<Browser['newCont
   return { context, page, popups };
 }
 
+/** Whether `closing` finished within `ms` (Playwright puts no time limit on a close). */
+async function within(closing: Promise<void>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([closing.then(() => true), new Promise<boolean>((done) => (timer = setTimeout(() => done(false), ms)))]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Closes a context that opens GitHub tabs, within a bound. In CI Chromium once never answered the first test's close
+ * (Target.disposeBrowserContext), and the test sat in its `finally` until the 240 s test timeout, hiding whatever
+ * the test itself had found. A close that does not answer is named in the log and left
+ * behind; its pages are left out of the held-copy check (inbox-test.ts), which would read them after the test.
+ */
+async function closeContext(context: BrowserContext): Promise<void> {
+  if (await within(context.close(), 15_000)) return;
+  console.log(`ref-card-click: the browser did not close the context within 15 s (pages: ${context.pages().map((p) => p.url()).join(', ')}); left open`);
+  test.info().annotations.push({ type: HELD_DRIFT_OFF, description: 'its context never closed' });
+}
+
 /**
  * The footer holds its buttons in one row, inside the card: nothing past its edge, no second row, no button cut
  * short of its words, and the comment count's words whole (not clipped). On the phone's sheet the count is a line of
@@ -381,7 +399,8 @@ test('a click pins the card with Open in Reviews beside Open on GitHub; Escape, 
     await tab.waitForLoadState();
     expect(tab.url()).toBe(`https://github.com/${REPO}/issues/12`);
     await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
-    for (const p of context.pages()) if (p !== page) await p.close();
+    // A GitHub tab that does not close (as a context once did not, closeContext) is left; the test goes on in this one.
+    for (const p of context.pages()) if (p !== page) await within(p.close(), 10_000);
     await page.mouse.move(2, 2);
 
     // Open in Reviews: the PR's page in Reviews, in this window.
@@ -404,7 +423,7 @@ test('a click pins the card with Open in Reviews beside Open on GitHub; Escape, 
     await page.mouse.move(2, 2);
     await proof(page, '04-inbox-issue');
   } finally {
-    await context.close();
+    await closeContext(context);
   }
 });
 
@@ -437,7 +456,7 @@ test('pinned: a hover on another ref opens nothing, a click there moves the pin;
     await commentTab.waitForLoadState();
     expect(commentTab.url()).toBe(PERMALINK);
     await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
-    await commentTab.close();
+    await within(commentTab.close(), 10_000);
 
     // #13: the forge does not know it. Its hover card says so; then a click opens it on GitHub, the first time.
     await page.mouse.move(2, 2);
@@ -450,7 +469,7 @@ test('pinned: a hover on another ref opens nothing, a click there moves the pin;
     expect(forgeTab.url()).toBe(`https://github.com/${REPO}/issues/13`);
     await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
   } finally {
-    await context.close();
+    await closeContext(context);
   }
 });
 
