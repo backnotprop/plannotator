@@ -94,7 +94,34 @@ test.skipIf(process.platform === "win32")("an agent that exits while a line is s
       expect(await proc.exited).toBe(4);
       closeChildInput(proc.stdin as ChildInput);
     }
+    // Each pending write rejects once Bun sees its pipe closed: wait for all five, however loaded the machine.
+    for (const deadline = Date.now() + 10_000; gone < 5 && Date.now() < deadline; ) await new Promise((resolve) => setTimeout(resolve, 10));
   });
   expect(unhandled).toEqual([]);
   expect(gone).toBe(5);
+});
+
+test("a failure callback that throws leaves no rejection unhandled", async () => {
+  const shapes: Record<string, ChildInput> = {
+    "write rejects": { write: () => Promise.reject(epipe()), flush: () => 0, end: () => 0 },
+    "write throws": {
+      write: () => {
+        throw epipe();
+      },
+      end: () => 0,
+    },
+  };
+  for (const [shape, sink] of Object.entries(shapes)) {
+    let threw = false;
+    const unhandled = await unhandledRejectionsDuring(() => {
+      try {
+        writeToChild(sink, "{}\n", () => {
+          throw new Error("the caller's own bug");
+        });
+      } catch {
+        threw = true;
+      }
+    });
+    expect({ shape, unhandled: unhandled.length, threw }).toEqual({ shape, unhandled: 0, threw: false });
+  }
 });

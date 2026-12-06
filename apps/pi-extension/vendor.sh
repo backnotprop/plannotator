@@ -144,7 +144,7 @@ printf '// @generated — DO NOT EDIT. Source: packages/ui/components/html-viewe
   | cat - "../../packages/ui/components/html-viewer/linkGuard.ts" > "generated/linkGuard.ts"
 
 # Vendor the moved AI context types and the model catalog from core into generated/ai/.
-for f in ai-context model-catalog model-fallbacks; do
+for f in ai-context model-catalog model-fallbacks child-input; do
   printf '// @generated — DO NOT EDIT. Source: packages/core/%s.ts\n' "$f" \
     | cat - "../../packages/core/$f.ts" > "generated/ai/$f.ts"
 done
@@ -160,7 +160,8 @@ done
 for f in claude-agent-sdk codex-app-server opencode-sdk opencode-v2 command-path child-io ask-ai-env pi-sdk pi-sdk-node pi-events pi-version qwen-sdk qwen-events; do
   src="../../packages/ai/providers/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/ai/providers/%s.ts\n' "$f" | cat - "$src" \
-    | sed "s|from ['\"]@plannotator/core/model-catalog['\"]|from '../model-catalog.ts'|g" \
+    | sed -e "s|from ['\"]@plannotator/core/model-catalog['\"]|from '../model-catalog.ts'|g" \
+          -e "s|from ['\"]@plannotator/core/child-input['\"]|from '../child-input.ts'|g" \
     > "generated/ai/providers/$f.ts"
 done
 
