@@ -29,7 +29,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PICTURE_IT_SKILL } from "@plannotator/core/picture-it-skill";
 import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
-import { CANVAS_SKILL, composeInboxSkillsBlock, DIAGRAM_SKILL, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
+import { BRO_SKILL, CANVAS_SKILL, composeInboxSkillsBlock, DIAGRAM_SKILL, inboxBuiltinSkillContent, SHOW_ME_SKILL } from "@plannotator/core/inbox-skills-compose";
 import { INBOX_MESSAGE_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import type { SkillCatalogEntry, SkillExportContent } from "@plannotator/core/skill-references-render";
 import { listReferenceSkills, readReferenceSkillContent, type ReferenceSkillContent } from "./review-skill-loader";
@@ -63,7 +63,7 @@ type DiscoverSkills = () => ReturnType<typeof listReferenceSkills>;
  * the window pastes their instructions into the reply that names one, and no
  * folder (the window carries their text, `@plannotator/core/inbox-review`).
  * A skill of the person's own with the same name wins: the built-in is left
- * out. `/create-routine` is offered while Routines are on. `/picture-it` always, first, then `/canvas`, then `/diagram`.
+ * out. `/create-routine` is offered while Routines are on. `/picture-it` always, first, then `/canvas`, then `/diagram`, `/bro` and `/show-me`.
  */
 export function inboxSkillCatalog(options: InboxCatalogOptions, discovered?: DiscoverSkills): Response;
 /** Older callers pass the review and routines switches positionally. */
@@ -86,7 +86,7 @@ export function inboxSkillEntries({ codeReview, routines, swarm }: InboxCatalogO
   // `/create-routine` (packages/core/create-routine-skill.ts) while Routines are on. `/canvas` always: the window
   // offers it only on a thread whose canvas is available (packages/inbox/skills.ts `inboxSkillFilter`).
   // `/swarm` (packages/core/swarm-skill.ts) while the experimental switch `swarm` is on: the Swarm badge puts it in the words.
-  const offered = [PICTURE_IT_SKILL, CANVAS_SKILL, DIAGRAM_SKILL, ...(swarm ? [SWARM_SKILL] : []), ...(codeReview ? INBOX_REVIEW_SKILLS : []), ...(routines ? [CREATE_ROUTINE_SKILL] : [])];
+  const offered = [PICTURE_IT_SKILL, CANVAS_SKILL, DIAGRAM_SKILL, BRO_SKILL, SHOW_ME_SKILL, ...(swarm ? [SWARM_SKILL] : []), ...(codeReview ? INBOX_REVIEW_SKILLS : []), ...(routines ? [CREATE_ROUTINE_SKILL] : [])];
   const builtins = offered.filter((skill) => !own.has(skill.name)).map((skill) => ({
     name: skill.name,
     root: INBOX_BUILTIN_SKILL_ROOT as SkillCatalogEntry["root"],
