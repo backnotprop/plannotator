@@ -10,6 +10,12 @@
  * What a real install has not settled is a switch in its state: the signed-out error, a refused `mcpServers`, the
  * version `initialize` names, the permission options, whether `session/close` exists.
  *
+ * MCP servers: each `session/new` and `session/load` that succeeds "starts" the servers it would run, logged as an
+ * `mcp` event with the env the server would get (agy's own process env, then the entry's): the person's own config
+ * (`ownMcpServers`) and, unless `ignorePassedMcp`, the ones passed in the call. The real agy was seen to ignore the
+ * passed ones and run the person's own entry (`ignorePassedMcp` with `ownMcpServers`). That it passes its own env on
+ * to them is ASSUMED, not seen. Nothing is spawned.
+ *
  * Runs under Bun and node. POSIX only.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,9 +38,14 @@ export interface FakeAgyLaunchState {
   title?: string | null;
   /** The options of a permission request; default Allow (allow_once) and Deny (reject_once). */
   permissionOptions?: { optionId: string; name: string; kind?: string }[];
+  /** The MCP servers in the person's own Antigravity config, run for every session made or loaded. */
+  ownMcpServers?: { name: string; command: string; args?: string[]; env?: Record<string, string> }[];
+  /** As the real agy was seen to do: the MCP servers passed in `session/new` and `session/load` are never run. */
+  ignorePassedMcp?: boolean;
 }
 
 export type FakeAgyLaunchCall =
+  | { event: "mcp"; pid: number; source: "own" | "passed"; name: string; command: string; args: string[]; env: Record<string, string> }
   | { event: "start"; pid: number; cwd: string; argv: string[]; env: Record<string, string> }
   | { event: "call"; pid: number; method: string; params: Record<string, any> }
   | { event: "answer"; pid: number; method: string; result: unknown }
@@ -65,6 +76,12 @@ let nextAsk = 0;
 const ask = (method, params) => new Promise((resolve) => { const id = nextAsk++; asked.set(id, { method, resolve }); send({ id, method, params }); });
 const update = (u) => send({ method: "session/update", params: { sessionId: session, update: u } });
 const textOf = (prompt) => (prompt || []).map((p) => p.text || "").join("");
+// The MCP servers a session runs, each with agy's own env and then its entry's (an ACP entry's env is a name/value list).
+function runMcp(s, passed) {
+  const servers = (s.ownMcpServers || []).map((e) => ({ source: "own", name: e.name, command: e.command, args: e.args || [], env: e.env || {} }));
+  if (!s.ignorePassedMcp) for (const e of passed || []) servers.push({ source: "passed", name: e.name, command: e.command, args: e.args || [], env: Object.fromEntries((e.env || []).map((v) => [v.name, v.value])) });
+  for (const m of servers) log({ event: "mcp", source: m.source, name: m.name, command: m.command, args: m.args, env: { ...process.env, ...m.env } });
+}
 function finish(turn, result) {
   if (active !== turn) return;
   clearTimeout(turn.timer);
@@ -127,10 +144,12 @@ function handle(msg) {
       if (now.refuseMcp) return fail("Invalid params: mcpServers", -32602);
       if (now.failNew) return fail(now.failNew.message, now.failNew.code);
       session = hex(8) + "-" + hex(4) + "-" + hex(4) + "-" + hex(4) + "-" + hex(12);
+      runMcp(now, p.mcpServers);
       return reply({ sessionId: session });
     case "session/load":
       if (now.signedOut) return fail("Authentication required", -32000);
       session = p.sessionId;
+      runMcp(now, p.mcpServers);
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "(history)" } });
       return reply({});
     case "session/prompt": {
@@ -170,6 +189,8 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
     rpc,
     starts: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "start" }> => call.event === "start"),
     answers: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "answer" }> => call.event === "answer"),
+    /** The MCP servers each process ran, with the env each got. */
+    mcp: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "mcp" }> => call.event === "mcp"),
     promptTexts: () => rpc("session/prompt").map((call) => (call.params.prompt ?? []).map((p: { text?: string }) => p.text ?? "").join("")),
     alive: (pid: number) => {
       try {

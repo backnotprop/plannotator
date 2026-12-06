@@ -12,9 +12,12 @@
  * - Start: `initialize`, `session/new { cwd, mcpServers }`. No first turn: the engine moves the root to the session,
  *   and the agent's wake (inbox-vibe-wake.ts) hands it over.
  * - Identity: the agent's MCP servers are not told which session they serve, so every `session/new` and
- *   `session/load` passes Plannotator's own Inbox MCP server (named as the person's `plannotator-inbox` entry, which it
- *   replaces for this session) with the Inbox's id for the session (`session`, a UUID) in its env, while the agent's
- *   own id is the launch's `session_ref`.
+ *   `session/load` passes Plannotator's own Inbox MCP server (named as the person's `plannotator-inbox` entry) with
+ *   the Inbox's id for the session (`session`, a UUID) in its env, while the agent's own id is the launch's
+ *   `session_ref`. Whether the passed entry replaces the person's own is the agent's choice: Vibe runs it, the real
+ *   agy was seen to ignore it and run the person's own entry instead. So a spec may also put the identity in the
+ *   process's own env (`spawnEnv`'s `identity`, on every process: a resume's too), which MCP servers the agent starts
+ *   from its own config inherit when it passes its env on.
  * - Turns: the wake's text goes in as `session/prompt`, which answers when the turn ends. One prompt at a time: a
  *   delivery during a turn waits for it to end before it counts as delivered, so a Stop, a hand-off or an exit
  *   meanwhile leaves the item waiting in the Inbox, never recorded as delivered and dropped.
@@ -133,8 +136,11 @@ export interface AcpAgentSpec {
   find(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string, which?: (command: string) => string | null): string | null;
   /** The argv that runs the ACP server. */
   argv(path: string): string[];
-  /** The process env: the login env through the launch filter, and the picked model. */
-  spawnEnv(login: Readonly<LaunchEnv>, model: string | undefined): LaunchEnv;
+  /**
+   * The process env: the login env through the launch filter, and the picked model. `identity`: the Inbox's id for
+   * the session this process runs and the Inbox's data dir, for an agent whose own MCP servers must find them there.
+   */
+  spawnEnv(login: Readonly<LaunchEnv>, model: string | undefined, identity: { session: string; dataDir: string }): LaunchEnv;
   /** The Inbox MCP server a session runs, named for `session`. */
   mcpServer(selfCommand: readonly string[], session: string, dataDir: string): unknown;
   /** `initialize`'s answer: words for the run line when the agent can't be used (too old), or null. */
@@ -352,7 +358,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
    * the session is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
    */
   const spawnAgent = async (launch: InboxLaunchRecord, session: string, ref: string | null, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
-    const env = spec.spawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), launch.model);
+    const env = spec.spawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), launch.model, { session, dataDir: ctx.dataDir });
     const path = spec.find(ctx.platform, env, launch.folder) ?? programIn(await ctx.environment(), launch.folder);
     if (!path) return { ok: false, cancelled: false, missing: true, text: `${program} is not on the login PATH.`, output: `${program} not found` };
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
