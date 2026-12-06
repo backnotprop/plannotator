@@ -12,6 +12,7 @@ import { INBOX_OH_MY_PI_RUNTIME, inboxCombineAgentLabel, type InboxAgentRuntime,
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxTidy } from "./inbox-tidy";
+import { createInboxLiveSessions } from "./inbox-sessions";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -68,6 +69,22 @@ test("Combine names an Oh My Pi session's agent Oh My Pi, a Pi session's Pi, whe
   // The window's own list (no `all`): only the ones that wrote in a pick.
   const wrote = ((await route(combine, "GET", `/api/inbox/combine?threads=${omp.id},${pi.id}`)) as unknown as InboxCombinePlan).agents!;
   expect(wrote.map((a) => inboxCombineAgentLabel(a, wrote)).sort()).toEqual(["Oh My Pi · quill-docs", "Pi · harbor"]);
+});
+
+test("a thread's live sessions carry runtime oh-my-pi for a session whose poll says Oh My Pi, none for a plain Pi one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-omp-live-"));
+  roots.push(dir);
+  const store = InboxStore.open(dir);
+  const live = createInboxLiveSessions({ store, serverSession: "srv", resolveRoot: async (path) => path });
+  const project = store.ensureProject({ name: "quill-docs", root: "/work/quill-docs" });
+  // As Plannotator's Pi extension polls: host `pi`; inside Oh My Pi its `plugin.host` says so.
+  await (await live.pollStarted("ses_omp", "pi", { project_path: "/work/quill-docs", plugin: { version: "0.28.70", host: "oh-my-pi" } }))();
+  await (await live.pollStarted("ses_pi", "pi", { project_path: "/work/quill-docs", plugin: { version: "0.28.70", host: "pi" } }))();
+  const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: "ses_omp", name: "Oh My Pi" }, subject: "Docs nav", body: "Docs nav." }).message;
+  const sessions = Object.fromEntries(live.liveFor(thread.id).sessions.map((s) => [s.session, s]));
+  expect(sessions.ses_omp?.runtime).toBe("oh-my-pi");
+  expect(sessions.ses_pi).toBeDefined();
+  expect("runtime" in sessions.ses_pi!).toBe(false);
 });
 
 test("Tidy's picker and its run name an Oh My Pi session's agent Oh My Pi, a Pi session's Pi", async () => {

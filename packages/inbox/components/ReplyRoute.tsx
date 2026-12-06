@@ -4,6 +4,7 @@ import { inboxApi, type LiveSession, type LiveSessionsModel } from '../api';
 import { whenTime } from '../format';
 import { HostMark, Icon } from '../icons';
 import { hostName, sessionWords } from './NewMessage';
+import { addressedHostName } from '../thread/lineNames';
 import { ShortcutHint, useShortcutHintShown } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { pollWhileShown } from '../data/shownPoll';
@@ -398,12 +399,12 @@ export function raceWhat(host: string | null, sent: { went: number; total: numbe
 /**
  * "Claude Code (another session)": the host of the session that took a reply
  * the person sent elsewhere, marked when it is the asker's own host, because
- * only then can the person confuse the two.
+ * only then can the person confuse the two. An Oh My Pi session is named so from the thread's messages (`addressedHostName`).
  */
-export function redirectedName(to: { host: string; session: string }, asked: InboxMessageWire | undefined): string {
-  const name = hostName(to.host);
+export function redirectedName(to: { host: string; session: string }, asked: InboxMessageWire | undefined, messages: readonly InboxMessageWire[] = []): string {
+  const name = addressedHostName(to.host, to.session, messages);
   if (!asked || asked.author.kind !== 'agent') return name;
-  const sameHost = asked.author.host !== null && hostName(asked.author.host) === name;
+  const sameHost = asked.author.host !== null && addressedHostName(asked.author.host, asked.author.session, [asked, ...messages]) === name;
   return sameHost && asked.author.session !== to.session ? `${name} (another session)` : name;
 }
 
