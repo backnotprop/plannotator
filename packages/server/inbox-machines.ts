@@ -30,6 +30,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
 import { refuseInboxSnoozeUntil } from "@plannotator/shared/inbox/snoozes";
+import { checkAgentRename } from "@plannotator/shared/inbox/agent-rename-check";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
 import { decodePathSegment } from "@plannotator/shared/path-segment";
@@ -375,6 +376,16 @@ export interface MachineSnoozeAnswer {
   held: string | null;
   /** `until: null` took off a snooze this machine's list showed running. */
   ended: boolean;
+}
+
+/** An agent's rename of a linked machine's thread: its answer there, or `held`, the words for a write that waits. */
+export interface MachineRenameAnswer {
+  machine: string;
+  name: string;
+  thread_name: string | null;
+  subject: string | null;
+  changed: boolean;
+  held: string | null;
 }
 
 /** What a held write says, by its machine's state: the same words as the window's `heldWords` (packages/inbox/api.ts). A revoked machine is forgotten as it is revoked, so it never holds one here. */
@@ -1389,13 +1400,13 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return new Response(JSON.stringify({ outbox: outboxView(entry), machine }), { status: 202, headers });
   };
 
-  // ── An agent's snooze of a linked machine's thread ──
+  // ── An agent's snooze or rename of a linked machine's thread ──
 
   /**
-   * The window's own write: the forward and the outbox, so a machine that is away gets it when it is back. Null: no
-   * linked machine lists the thread. A machine too old to keep snoozes is refused here, with nothing held or noticed.
+   * The one linked machine whose list holds the thread, for an agent's write there (`snooze_thread`, `rename_thread`).
+   * Null: no linked machine lists it. Refused when a machine not heard from yet may hold it, or when two claim it.
    */
-  const snoozeThread = async (threadId: string, until: string | null): Promise<MachineSnoozeAnswer | null> => {
+  const linkedThreadOwner = (threadId: string): { peer: PeerLink; row: InboxListRow; machine: string; name: string } | null => {
     const owners = [...peers.values()].flatMap((peer) => {
       const row = peer.list?.rows.find((candidate) => candidate.thread_id === threadId);
       return row ? [{ peer, row }] : [];
@@ -1409,31 +1420,66 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     if (owners.length > 1) throw new InboxError("machine_conflict", "Two linked machines both claim this thread, so it opens on neither.");
     const { peer, row } = owners[0]!;
-    const machine = peer.id;
-    const name = links.get(machine)?.name ?? "that machine";
+    return { peer, row, machine: peer.id, name: links.get(peer.id)?.name ?? "that machine" };
+  };
+
+  /**
+   * An agent's write on its thread's machine through the window's own forward and the outbox, so a machine that is
+   * away gets it when it is back: that machine's answer, or `held` (the words for a write that waits).
+   */
+  const agentWriteThere = async (machine: string, name: string, threadId: string, route: string, fields: Record<string, unknown>): Promise<{ body: Record<string, unknown>; held: string | null }> => {
+    const url = new URL(`http://inbox.local/api/inbox/m/${machine}/${route}`);
+    const asked = new Request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Plannotator-Thread": threadId },
+      body: JSON.stringify({ idempotency_key: `agent-${crypto.randomUUID()}`, ...fields }),
+    });
+    const response = await forward(asked, url, machine, route, "local");
+    const body = (await response.json().catch(() => ({}))) as { code?: unknown; error?: unknown; machine?: { state?: string } | null; outbox?: OutboxView };
+    if (response.status === 202) {
+      const state = body.outbox?.state;
+      if (state === "queued" || state === "sending") return { body, held: machineHeldWords(name, body.machine?.state ?? null) };
+      const why = (body.outbox?.answer as { error?: unknown } | null | undefined)?.error;
+      throw new InboxError("not_delivered", typeof why === "string" && why ? why : `Not delivered to ${name}.`);
+    }
+    if (!response.ok) throw new InboxError(typeof body.code === "string" ? body.code : "machine_refused", typeof body.error === "string" ? body.error : `${name} refused it.`);
+    return { body, held: null };
+  };
+
+  /**
+   * The window's own write: the forward and the outbox, so a machine that is away gets it when it is back. Null: no
+   * linked machine lists the thread. A machine too old to keep snoozes is refused here, with nothing held or noticed.
+   */
+  const snoozeThread = async (threadId: string, until: string | null): Promise<MachineSnoozeAnswer | null> => {
+    const owner = linkedThreadOwner(threadId);
+    if (!owner) return null;
+    const { peer, row, machine, name } = owner;
     if (!peer.list!.snoozes) throw new InboxError("machine_needs_update", `Update Plannotator on ${name}: it cannot snooze threads yet. Nothing changed.`);
     // Refused here, as that machine's store would: sent, an agent's mistake would wait as if it will apply, then leave the person a notice.
     if (until !== null) {
       refuseInboxSnoozeUntil(until, new Date());
       if (inboxRowArchived(row)) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
     }
-    const route = `threads/${encodeURIComponent(threadId)}/snooze`;
-    const url = new URL(`http://inbox.local/api/inbox/m/${machine}/${route}`);
-    const asked = new Request(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Plannotator-Thread": threadId },
-      body: JSON.stringify({ idempotency_key: `agent-${crypto.randomUUID()}`, until }),
-    });
-    const response = await forward(asked, url, machine, route, "local");
-    const body = (await response.json().catch(() => ({}))) as { snoozed?: MachineSnoozeAnswer["snoozed"]; code?: unknown; error?: unknown; machine?: { state?: string } | null; outbox?: OutboxView };
-    if (response.status === 202) {
-      const state = body.outbox?.state;
-      if (state === "queued" || state === "sending") return { machine, name, snoozed: null, held: machineHeldWords(name, body.machine?.state ?? null), ended: false };
-      const why = (body.outbox?.answer as { error?: unknown } | null | undefined)?.error;
-      throw new InboxError("not_delivered", typeof why === "string" && why ? why : `Not delivered to ${name}.`);
-    }
-    if (!response.ok) throw new InboxError(typeof body.code === "string" ? body.code : "machine_refused", typeof body.error === "string" ? body.error : `${name} refused it.`);
-    return { machine, name, snoozed: body.snoozed ?? null, held: null, ended: until === null && !!row.snoozed && inboxSnoozeRunning(row.snoozed.until) };
+    const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/snooze`, { until });
+    if (held) return { machine, name, snoozed: null, held, ended: false };
+    return { machine, name, snoozed: (body.snoozed as MachineSnoozeAnswer["snoozed"] | undefined) ?? null, held: null, ended: until === null && !!row.snoozed && inboxSnoozeRunning(row.snoozed.until) };
+  };
+
+  /**
+   * An agent's `rename_thread` of a linked machine's thread: the person's Rename… route there (`threads/:id/name`),
+   * carrying the agent, so that machine writes it as the agent's rename (`InboxStore.renameThreadByAgent`). Null: no
+   * linked machine lists the thread. A machine too old to take it (no mark `agent-rename`) is refused here, nothing sent.
+   */
+  const renameThread = async (threadId: string, input: { name?: string; subject?: string; agent: { session: string | null; host: string | null } }): Promise<MachineRenameAnswer | null> => {
+    const owner = linkedThreadOwner(threadId);
+    if (!owner) return null;
+    const { peer, machine, name } = owner;
+    if (!peer.list!.marks.includes("agent-rename")) throw new InboxError("machine_needs_update", `Update Plannotator on ${name}: it cannot rename threads for agents yet. Nothing changed.`);
+    // Refused here, as that machine's store would: sent, an agent's mistake would wait as if it will apply, then leave the person a notice.
+    checkAgentRename(input);
+    const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/name`, input);
+    const text = (value: unknown) => (typeof value === "string" ? value : null);
+    return { machine, name, thread_name: held ? null : text(body.thread_name), subject: held ? null : text(body.subject), changed: held ? false : body.changed !== false, held };
   };
 
   // ── A linked machine's accounts (Settings → Accounts, the Usage peek) ──
@@ -1815,6 +1861,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     mergedShips: () => machineShips.start(),
     farCard,
     snoozeThread,
+    renameThread,
     /**
      * A write this Inbox makes itself on a linked machine's thread (a Combine's archive there, and its Undo;
      * inbox-combine-far.ts): held in the outbox as the window's writes are, so one queue and one key per write, sent

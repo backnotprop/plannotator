@@ -16,7 +16,7 @@ const BYTES_PER_EXTRA_SECOND = 256 * 1024;
  */
 export const INBOX_AGENT_STALE_RESULT_MS = 10 * 60_000;
 
-export const INBOX_AGENT_WRITE_ACTIONS: readonly string[] = ["send_message", "resolve_message", "snooze_thread", "thread_pulls", "submit_guide", "card", "steps", "routine", "route"];
+export const INBOX_AGENT_WRITE_ACTIONS: readonly string[] = ["send_message", "resolve_message", "snooze_thread", "rename_thread", "thread_pulls", "submit_guide", "card", "steps", "routine", "route"];
 
 /** The `routine` ops that only read; every other op (create, update, on, off, run, delete, or one the Inbox refuses) writes. */
 const ROUTINE_READ_OPS: readonly unknown[] = ["list", "get"];

@@ -165,6 +165,7 @@
     "./plannotator-ports": "./plannotator-ports.ts",
     "./live-proxy-node": "./live-proxy-node.ts",
     "./inbox/snoozes": "./inbox/snoozes.ts",
+    "./inbox/agent-rename-check": "./inbox/agent-rename-check.ts",
     "./inbox/project-tags": "./inbox/project-tags.ts",
     "./inbox/agent-faces": "./inbox/agent-faces.ts",
     "./inbox/own-secrets": "./inbox/own-secrets.ts",

@@ -2119,6 +2119,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     chapterDiagramsOn: () => chapterDiagramsOn(),
     // A thread only a linked machine holds goes through the window's own forward (inbox-machines.ts).
     snoozeOnMachine: async (threadId, until) => (machines ? machines.snoozeThread(threadId, until) : null),
+    renameOnMachine: async (threadId, input) => (machines ? machines.renameThread(threadId, input) : null),
     readOnMachine: async (ask) => (machines ? machines.readThread(ask) : null),
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
@@ -9100,7 +9101,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // A thread's Rename… (its ⋯ menu and its row's menu): `{ name }` gives it the person's name
       // (store.renameThread). The same guards as every window write. A linked machine's window and a phone send it
-      // through the door (`threads/:id/name`, mark `thread-name`); never an agent's (no MCP action).
+      // through the door (`threads/:id/name`, mark `thread-name`). An agent's `rename_thread` on a linked machine comes
+      // the same way with `agent` (mark `agent-rename`, inbox-machines.ts renameThread): that agent's rename.
       const threadNameMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/name$/.exec(path);
       if (threadNameMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -9108,6 +9110,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const threadId = threadNameMatch[1]!;
         if (!isInboxId("msg", threadId)) throw new InboxError("validation_error", "A thread id (msg_).", { field: "thread" });
+        if (body.agent !== null && typeof body.agent === "object") {
+          const agent = body.agent as { session?: unknown; host?: unknown };
+          const actor = { session: typeof agent.session === "string" ? agent.session : null, host: typeof agent.host === "string" ? agent.host : null };
+          return json(store.renameThreadByAgent(threadId, { ...(body.name !== undefined ? { name: body.name } : {}), ...(body.subject !== undefined ? { subject: body.subject } : {}), actor }));
+        }
         if (typeof body.name !== "string") throw new InboxError("validation_error", "name: the thread's new name.", { field: "name" });
         return json(store.renameThread(threadId, body.name));
       }
