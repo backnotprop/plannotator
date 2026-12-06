@@ -70,7 +70,8 @@ function replacedThread(): InboxThread {
 
 // ── the stand-in layout: a column of 700 px messages in an 800 px view the test scrolls ──
 
-const VIEW = 800;
+/** The view's height: 800 px, taller in a test whose reply box closes. */
+let VIEW = 800;
 const TALL = 700;
 /** Messages drawn short (120 px), for a test that needs one. */
 const SHORT = new Set<string>();
@@ -112,6 +113,7 @@ beforeEach(() => {
   if (!hasDom) return;
   scrolledBy = [];
   SHORT.clear();
+  VIEW = 800;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -385,6 +387,57 @@ test.skipIf(!hasDom)('with Back up at the end of the thread, a short arrival und
   await frames(1400);
   expect(document.querySelector('[data-message-article="msg_A5"]')!.hasAttribute('data-sighted')).toBe(true);
   // Seen, Back comes back.
+  expect(pillSays()).toBe('up:Back');
+});
+
+test.skipIf(!hasDom)('an unseen arrival whose top is above the view does not keep Back off: only one whose top is in the view waits to be seen', async () => {
+  const t = thread();
+  await render(t);
+  await rerender(t, linkTo('msg_A2'));
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+  const arrived = thread({ extra: [A5, message('msg_A6', 6, 'Production next.')] });
+  await rerender(arrived);
+  // At the end: msg_A5's first lines are above the view (only its tail shows), msg_A6's top is in the view.
+  scrollTo(columnEnd());
+  expect(pillSays()).toBeNull();
+  await frames(1400);
+  expect(document.querySelector('[data-message-article="msg_A6"]')!.hasAttribute('data-sighted')).toBe(true);
+  // msg_A5 cannot be seen on sight here (its top is not in the view): it does not hold Back off.
+  expect(document.querySelector('[data-message-article="msg_A5"]')!.hasAttribute('data-sighted')).toBe(false);
+  expect(pillSays()).toBe('up:Back');
+});
+
+test.skipIf(!hasDom)('a place saved at the end before the view got taller is the end: there, no "↓ Back" that would scroll nowhere', async () => {
+  const t = thread();
+  await render(t);
+  scrollTo(columnEnd());
+  expect(scrolled()).toBe(2000);
+  await rerender(t, linkTo('msg_A1'));
+  await landed();
+  expect(pillSays()).toBe('down:Back');
+  // The reply box closes: the view is 200 px taller, and the thread's end is 200 px higher than the place was.
+  VIEW = 1000;
+  scrollTo(columnEnd());
+  expect(scrolled()).toBe(1800);
+  expect(pillSays()).toBeNull();
+  // Away from it, Back takes the thread to the end.
+  scrollTo(0);
+  expect(pillSays()).toBe('down:Back');
+  act(() => pill()!.click());
+  expect(scrolled()).toBe(1800);
+});
+
+test.skipIf(!hasDom)('on a slow device the landing scrolls frames after the link: the place is kept until it has, and Back shows', async () => {
+  const t = thread();
+  await render(t);
+  // Each frame takes 400 ms: the landing scrolls after the old 300 ms wait would have run out.
+  const slow = (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 400) as unknown as number;
+  stub(globalThis, 'requestAnimationFrame', { value: slow, writable: true });
+  stub(globalThis, 'cancelAnimationFrame', { value: (id: number) => clearTimeout(id), writable: true });
+  await rerender(t, linkTo('msg_A4'));
+  await frames(1400);
+  expect(scrolled()).toBe(2000);
   expect(pillSays()).toBe('up:Back');
 });
 

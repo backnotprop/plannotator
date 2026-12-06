@@ -46,13 +46,19 @@ interface SavedPlace {
 
 const articleIn = (body: HTMLElement, id: string | null) => (id ? body.querySelector<HTMLElement>(`[data-message-article="${CSS.escape(id)}"]`) : null);
 
-/** The scrollTop that puts the saved place back; when its element is gone, its message's top where it was (never above the view's top). */
+/**
+ * The scrollTop that puts the saved place back; when its element is gone, its message's top where it was (never above
+ * the view's top). Kept within what the view can scroll: a place saved at the end with the reply box open is the end
+ * once the view is taller, not a place below it Back can never reach.
+ */
 function savedTop(body: HTMLElement, saved: SavedPlace): number {
   const { el, selector } = saved.place;
   const live = (el !== body && el.isConnected && body.contains(el)) || (selector !== null && body.querySelector(selector) !== null);
   const article = live ? null : articleIn(body, saved.messageId);
-  if (!article) return placeTop(body, saved.place);
-  return body.scrollTop + article.getBoundingClientRect().top - body.getBoundingClientRect().top - Math.max(0, saved.articleOffset);
+  const top = article
+    ? body.scrollTop + article.getBoundingClientRect().top - body.getBoundingClientRect().top - Math.max(0, saved.articleOffset)
+    : placeTop(body, saved.place);
+  return Math.max(0, Math.min(body.scrollHeight - body.clientHeight, top));
 }
 
 /**
@@ -63,7 +69,7 @@ function savedTop(body: HTMLElement, saved: SavedPlace): number {
  * `n` forgets the place, and so does another thread (the pane's reset, which also forgets what a thread opened on a
  * message saved: it had no place before), and a landing that ends near the place (the link barely moved the thread);
  * nothing is saved. While a link's own landing scrolls (`landing`: until the view has been still LANDED_QUIET_MS,
- * twice that before it starts, as a folded message opens first), the pill counts as without a place, so Back never
+ * twice that from the frame it scrolls in, as a folded message opens first), the pill counts as without a place, so Back never
  * shows mid-landing; a second link waits again.
  */
 export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement | null>, threadRef: RefObject<{ thread_id: string }>) {
@@ -93,14 +99,19 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         }, ms);
       };
       const moved = () => quiet(LANDED_QUIET_MS);
+      // The landing scrolls a frame or two after the save (two when a folded message opens first): the wait for a
+      // landing that never moves starts from that frame, so a slow device does not forget the place before it scrolls.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => quiet(LANDED_QUIET_MS * 2));
+      });
       const stop = () => {
+        cancelAnimationFrame(frame);
         clearTimeout(timer);
         body.removeEventListener('scroll', moved);
         if (unwatch.current === stop) unwatch.current = null;
       };
       body.addEventListener('scroll', moved, { passive: true });
       unwatch.current = stop;
-      quiet(LANDED_QUIET_MS * 2);
     };
     return {
       forget,
@@ -130,10 +141,15 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         if (!place || place.landing) return { count: below.length, back: null };
         const away = savedTop(body, place) - body.scrollTop;
         const back: BackWay | null = Math.abs(away) < nearPlace(body) ? null : away < 0 ? 'up' : 'down';
-        if (!back || below.some((a) => a.hasAttribute('data-arrival'))) return { count: below.length, back: null };        const top = body.getBoundingClientRect().top;
-        for (const id of watch?.arrivals ?? []) {
-          const article = watch!.article(id);
-          if (article && !article.hasAttribute('data-sighted') && article.getBoundingClientRect().bottom > top) return { count: below.length, back: null };
+        if (!back || below.some((a) => a.hasAttribute('data-arrival'))) return { count: below.length, back: null };
+        if (!watch) return { count: 0, back };
+        // An arrival waits to be seen while its top is in the view (seen on sight reads its first lines there); one whose top is above it never will be there.
+        const view = body.getBoundingClientRect();
+        for (const id of watch.arrivals) {
+          const article = watch.article(id);
+          if (!article || article.hasAttribute('data-sighted')) continue;
+          const { top } = article.getBoundingClientRect();
+          if (top >= view.top - 1 && top < view.bottom) return { count: below.length, back: null };
         }
         return { count: 0, back };
       },
