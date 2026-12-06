@@ -3872,7 +3872,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   }
 
   /* the list: a compact header, sticky section bands, mail rows */
-  .ib-lhead { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 4px; border-bottom: 1px solid var(--ib-hair); }
+  .ib-lhead { position: sticky; top: 0; z-index: 2; background: var(--card); height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 4px; border-bottom: 1px solid var(--ib-hair); }
   .ib-lhead h1 { font-size: var(--ib-fs-22, 22px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* iOS 27 blurs the top of a home-screen web app unless an opaque sticky or fixed box meets the top edge
      (WebKit's fixed container edges), so every screen's top bar is one. */
@@ -3972,7 +3972,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-mrow[data-lit] { animation: ib-lit 3000ms ease-in-out both; }
 
   /* a thread: Back on the left, the actions on the right, the reply at the foot above the keyboard */
-  .ib-phead { height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0 max(0px, var(--ib-controls-left, 0px)); gap: 0; }
+  .ib-phead { position: sticky; top: 0; z-index: 2; background: var(--card); height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0 max(0px, var(--ib-controls-left, 0px)); gap: 0; }
   .pn-inbox .ib-pback { display: inline-flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 44px; max-width: 46%; height: 44px; padding: 0 10px 0 4px; border-radius: 8px; color: var(--primary); font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
   .pn-inbox .ib-pback:active { background: color-mix(in oklch, var(--primary) 10%, transparent); }
   .pn-inbox .ib-pback svg.ib-ic { width: 22px; height: 22px; stroke-width: 2; }
