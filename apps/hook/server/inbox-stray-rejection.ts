@@ -151,3 +151,18 @@ export function keepRunningThroughStrayRejections(write: (text: string) => void)
   process.on("unhandledRejection", strayRejectionListener({ write }));
   return true;
 }
+
+/**
+ * What the Inbox's CLI entry (inbox-command.ts `serveInbox`) calls once it
+ * serves: the listener, writing to `logFile` (`<inbox dir>/inbox.log`).
+ *
+ * Under the test sandbox only (`PLANNOTATOR_TEST_SANDBOX`), with
+ * `PLANNOTATOR_TEST_STRAY_REJECTION=1`, it then leaves one promise rejection
+ * unhandled shortly after, so a test can prove a running Inbox outlives one
+ * (inbox-stray-rejection-cli.test.ts). Anywhere else that variable does nothing.
+ */
+export function keepServingThroughStrayRejections(logFile: string, env: NodeJS.ProcessEnv = process.env): void {
+  keepRunningThroughStrayRejections(inboxLogAndStderr(logFile));
+  if (!env.PLANNOTATOR_TEST_SANDBOX || env.PLANNOTATOR_TEST_STRAY_REJECTION !== "1") return;
+  setTimeout(() => void Promise.reject(new Error("stray rejection asked for by the test sandbox")), 200);
+}
