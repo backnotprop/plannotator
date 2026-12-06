@@ -143,47 +143,51 @@ test('annotate: a comment highlight on a virtualized page comes back when its ro
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addCookies(COOKIES.map(([name, value]) => ({ name, value, url: url! })));
     const page = await context.newPage();
-    await page.goto(url);
+    await page.goto(url, { timeout: 30_000 });
     const frame = await pageFrame(page);
 
-    // A comment on section 40.
+    // A comment on section 40. The composer's textarea renders after it is placed and takes focus a tick
+    // later, so the words go in with fill() on the textarea itself, not typed at whatever has focus: typed
+    // too early they are lost, Save stays disabled, and the click on it would wait out the whole test.
     await scrollToSection(frame, 39);
-    await expect.poll(() => frame.evaluate(() => !!document.getElementById('s40'))).toBe(true);
+    await expect.poll(() => frame.evaluate(() => !!document.getElementById('s40')), { message: 'section 40 built', timeout: 5_000 }).toBe(true);
     await dragSelect(page, frame, 40, 'Marker phrase number 40');
-    await page.locator('button[title="Comment"]').click();
-    await page.keyboard.type(COMMENT);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect.poll(() => painted(frame)).toEqual({ highlights: 1, badges: 1 });
+    await page.locator('button[title="Comment"]').click({ timeout: 10_000 });
+    const composer = page.locator('[data-comment-popover]');
+    await composer.getByPlaceholder('Add a comment...').fill(COMMENT, { timeout: 10_000 });
+    await composer.getByRole('button', { name: 'Save', exact: true }).click({ timeout: 10_000 });
+    await expect(composer, 'composer closed after Save').toHaveCount(0, { timeout: 10_000 });
+    await expect.poll(() => painted(frame), { message: 'highlight and badge after Save', timeout: 10_000 }).toEqual({ highlights: 1, badges: 1 });
 
     // Scrolled to the top: section 40 is thrown away, and its highlight with it.
     await scrollToSection(frame, 1);
-    await expect.poll(() => frame.evaluate(() => !!document.getElementById('s40'))).toBe(false);
-    await expect.poll(() => painted(frame)).toEqual({ highlights: 0, badges: 0 });
+    await expect.poll(() => frame.evaluate(() => !!document.getElementById('s40')), { message: 'section 40 removed', timeout: 5_000 }).toBe(false);
+    await expect.poll(() => painted(frame), { message: 'nothing painted with section 40 away', timeout: 5_000 }).toEqual({ highlights: 0, badges: 0 });
 
     // From the top, a click on the comment in the list scrolls nothing: its row is not built.
     await page.mouse.move(700, 20);
     if (!(await page.locator('[data-annotation-panel]').isVisible().catch(() => false))) {
-      await page.locator('button[title="Show annotations"]').click();
+      await page.locator('button[title="Show annotations"]').click({ timeout: 10_000 });
     }
-    await page.locator('[data-annotation-id][role=button]').filter({ hasText: COMMENT }).click();
+    await page.locator('[data-annotation-id][role=button]').filter({ hasText: COMMENT }).click({ timeout: 10_000 });
     await page.waitForTimeout(1_000);
-    expect(await frame.evaluate(() => document.getElementById('scroller')!.scrollTop)).toBe(0);
+    expect(await frame.evaluate(() => document.getElementById('scroller')!.scrollTop), 'the list click scrolled nothing').toBe(0);
 
     // Scrolled back: a new section 40 is built, and the highlight and its badge are back on it.
     await scrollToSection(frame, 39);
-    await expect.poll(() => painted(frame), { timeout: 3_000 }).toEqual({ highlights: 1, badges: 1 });
+    await expect.poll(() => painted(frame), { message: 'highlight back on the rebuilt section 40', timeout: 3_000 }).toEqual({ highlights: 1, badges: 1 });
 
     // A reload with the saved draft, then scrolled to section 40: the highlight is back there too.
-    await expect.poll(async () => (await fetch(new URL('/api/draft', url!))).text(), { timeout: 15_000 }).toContain(COMMENT);
+    await expect.poll(async () => (await fetch(new URL('/api/draft', url!))).text(), { message: 'draft saved', timeout: 15_000 }).toContain(COMMENT);
     await page.close();
     const again = await context.newPage();
-    await again.goto(url);
+    await again.goto(url, { timeout: 30_000 });
     await again.getByRole('button', { name: 'Restore', exact: true }).click({ timeout: 15_000 });
     const reloaded = await pageFrame(again);
-    await expect.poll(() => reloaded.evaluate(() => !!document.getElementById('s1'))).toBe(true);
-    expect(await painted(reloaded)).toEqual({ highlights: 0, badges: 0 });
+    await expect.poll(() => reloaded.evaluate(() => !!document.getElementById('s1')), { message: 'reloaded page built', timeout: 5_000 }).toBe(true);
+    expect(await painted(reloaded), 'nothing painted at the top after the reload').toEqual({ highlights: 0, badges: 0 });
     await scrollToSection(reloaded, 39);
-    await expect.poll(() => painted(reloaded), { timeout: 3_000 }).toEqual({ highlights: 1, badges: 1 });
+    await expect.poll(() => painted(reloaded), { message: 'restored highlight on section 40', timeout: 3_000 }).toEqual({ highlights: 1, badges: 1 });
     await context.close();
   } finally {
     if (url) await fetch(new URL('/api/exit', url), { method: 'POST' }).catch(() => {});
