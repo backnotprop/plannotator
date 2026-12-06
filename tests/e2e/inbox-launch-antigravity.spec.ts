@@ -89,7 +89,11 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const bin = join(root, 'bin');
   const dataDir = join(root, 'data');
   for (const dir of [home, bin, dataDir]) mkdirSync(dir, { recursive: true });
-  // The fake login shell (no real agent on this PATH).
+  // Plannotator's Claude Code plugin is on in this HOME, so the fake Claude Code is offered: its start row shows New
+  // message's agents have loaded before the spec says Antigravity's row is absent (without the plugin nothing is offered).
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  // The fake Claude Code and login shell (no real agent on this PATH).
   fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
@@ -133,9 +137,9 @@ test.afterAll(async () => {
 });
 
 test('Antigravity: offered only with agy there; a Send starts agy acp with the Inbox MCP server; its approval is the card; Stop cancels; a reply loads the session again', async () => {
-  // No agy yet: no row.
+  // No agy yet: Claude Code's start row shows, Antigravity's does not.
   const none = await startRow();
-  await expect(dialog(page).locator('[data-compose-start]').first()).toBeVisible({ timeout: 20_000 });
+  await expect(dialog(page).locator('[data-compose-start="claude-code"]').first()).toBeVisible({ timeout: 20_000 });
   await expect(none).toHaveCount(0);
 
   const agy = installFakeAgyLaunch(join(root, 'agy'));
