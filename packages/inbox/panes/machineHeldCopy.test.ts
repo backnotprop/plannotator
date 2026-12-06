@@ -12,7 +12,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import type { InboxEvent, ListModel, ThreadModel } from '../api';
+import type { InboxEvent, ListModel, MachineView, ThreadModel } from '../api';
+import { hearMachines, resetMachineStates } from '../data/machineStates';
 import { heldThread, isThreadStale, putThread } from '../data/queries/thread';
 import { staleMachineRecord, staleMachineThreads } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
@@ -53,6 +54,7 @@ afterEach(() => {
   stop?.();
   stop = null;
   resetMachineRoutes();
+  resetMachineStates();
 });
 
 /** The window holding a copy of each thread (read at `cursor`), on `list`; `open` opens one in the one pane. */
@@ -80,6 +82,7 @@ function window(list: ListModel, held: Record<string, number>) {
 
 test("a linked machine's current copy draws at once on open, as this Inbox's own does, and the read that follows replaces it", async () => {
   rememberMachine(['thr_m'], MAC);
+  hearMachines(new QueryClient(), [{ id: MAC, self: false, state: 'online' } as MachineView]);
   const w = window(listOf('thr_m'), { thr_m: 4 });
   w.open('thr_m');
   expect(heldThread(w.client, 'thr_m')?.thread.messages.map((m) => m.id)).toEqual(['thr_m', 'thr_m_4']);

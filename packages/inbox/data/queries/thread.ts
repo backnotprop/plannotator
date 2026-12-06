@@ -4,6 +4,7 @@ import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
 import { THREAD_KEEP, THREAD_KEEP_MS } from '../client';
 import { inboxKeys } from '../keys';
+import { machineOf } from '../../inboxUrl';
 
 const readsOut = new Map<string, number>();
 
@@ -30,11 +31,33 @@ export function noteMissed(threadId: string, seq: number): void {
   missed.set(threadId, Math.max(seq, missed.get(threadId) ?? 0));
 }
 
-export function putThread(client: QueryClient, threadId: string, read: ThreadModel): HeldThread {
+/**
+ * Each time a held copy is marked stale, in order: one thread (`staleThread`), one linked machine's threads
+ * (`staleMachineThreads`) or every thread (`staleThreads`). A linked machine's thread read sent before a mark that
+ * concerns it lands stale (`putThread`'s `sentAt`): its answer may be from before what the mark stands for (a record of
+ * that machine, that machine going away, a gap in this window's stream, which never replays that machine's frames).
+ */
+let marks = 0;
+const markedAt = new Map<string, number>();
+const mark = (key: string) => void markedAt.set(key, ++marks);
+const ALL = '*';
+const machineKey = (machine: string) => `machine:${machine}`;
+
+/** The order of the latest stale mark: a read takes it as it is sent. */
+export const readMark = (): number => marks;
+
+function markedSince(threadId: string, sentAt: number): boolean {
+  const machine = machineOf(threadId);
+  if (!machine) return false;
+  return Math.max(markedAt.get(threadId) ?? 0, markedAt.get(machineKey(machine)) ?? 0, markedAt.get(ALL) ?? 0) > sentAt;
+}
+
+/** `sentAt`: `readMark()` when the read was sent; a linked machine's read sent before a mark of its thread lands stale. */
+export function putThread(client: QueryClient, threadId: string, read: ThreadModel, sentAt?: number): HeldThread {
   const held = reconcileRead(heldThread(client, threadId), read);
   client.setQueryData<HeldThread>(inboxKeys.thread(threadId), held);
   trimThreads(client);
-  if (read.cursor < (missed.get(threadId) ?? 0)) staleThread(client, threadId);
+  if (read.cursor < (missed.get(threadId) ?? 0) || (sentAt !== undefined && markedSince(threadId, sentAt))) staleThread(client, threadId);
   else missed.delete(threadId);
   return heldThread(client, threadId) ?? held;
 }
@@ -59,11 +82,19 @@ export function isThreadStale(client: QueryClient, threadId: string): boolean {
 }
 
 export function staleThread(client: QueryClient, threadId: string): void {
+  mark(threadId);
   void client.invalidateQueries({ queryKey: inboxKeys.thread(threadId), exact: true, refetchType: 'none' });
 }
 
-export function staleThreads(client: QueryClient, which?: (threadId: string) => boolean): void {
-  void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', ...(which ? { predicate: (query) => typeof query.queryKey[2] === 'string' && which(query.queryKey[2]) } : {}) });
+export function staleThreads(client: QueryClient): void {
+  mark(ALL);
+  void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none' });
+}
+
+/** Every held copy of a linked machine's threads, stale (its records were not heard here, or it is away). */
+export function staleMachineThreads(client: QueryClient, machine: string): void {
+  mark(machineKey(machine));
+  void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', predicate: (query) => typeof query.queryKey[2] === 'string' && machineOf(query.queryKey[2]) === machine });
 }
 
 export function dropThread(client: QueryClient, threadId: string): void {

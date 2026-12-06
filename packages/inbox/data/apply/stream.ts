@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { InboxEvent } from '../../api';
 import { threadOfRecord } from '../../openThreadReads';
 import { threadDrawReady } from '../../threadDrawReady';
-import { changeThread, heldThread, isThreadStale, noteMissed, staleThread, staleThreads } from '../queries/thread';
+import { changeThread, heldThread, isThreadStale, noteMissed, staleMachineThreads, staleThread, staleThreads } from '../queries/thread';
 import { drawSoon } from './drawGap';
 import { machineOf } from '../../inboxUrl';
 import { applyRecord, recordMovesFiles, type HeldThread } from './record';
@@ -86,7 +86,4 @@ export function staleMachineRecord(client: QueryClient, machine: string, seq: nu
   staleThread(client, threadId);
 }
 
-/** Every held copy of a linked machine's threads, stale: that machine is away, so its records are not heard here. */
-export function staleMachineThreads(client: QueryClient, machine: string): void {
-  staleThreads(client, (threadId) => machineOf(threadId) === machine);
-}
+export { staleMachineThreads };
