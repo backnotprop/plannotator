@@ -2197,8 +2197,10 @@ const ReviewApp: React.FC = () => {
     const path = target.path;
     setRecentPaths((recent) => pushRecentPath(recent, path));
     const file = files.find((candidate) => candidate.path === path);
-    if (file && target.line && fileViewOf(path) === 'changes' && isLineRangeInPatch(file.patch, target.line, target.line, 'new')) {
-      // A line the diff shows: the diff, with the line selected.
+    // A line the diff shows: the diff, with the line selected. With the guide open, any line of a changed file goes to
+    // the guide's own diff of it, as a guide `code:` link with a line does: the guide opens the folded lines that hold
+    // it. The dock, and with it a changed file's Whole file view, is hidden behind the guide.
+    if (file && target.line && (guideOpen || (fileViewOf(path) === 'changes' && isLineRangeInPatch(file.patch, target.line, target.line, 'new')))) {
       handleScrollToAILines(path, target.line, target.line, 'new');
       return;
     }
@@ -2214,7 +2216,7 @@ const ReviewApp: React.FC = () => {
       setRevealTarget({ path, line: target.line, symbol: target.symbol, token: revealCounterRef.current });
     }
     return flipped;
-  }, [dockApi, files, fileViewOf, handleFileViewChange, handleScrollToAILines, openRepoFile]);
+  }, [dockApi, files, fileViewOf, guideOpen, handleFileViewChange, handleScrollToAILines, openRepoFile]);
 
   const jumpTo = useCallback((target: NavLocation & { symbol?: string }, via: JumpVia, from?: NavLocation | null) => {
     const origin = from === undefined ? currentNavLocation() : from;
