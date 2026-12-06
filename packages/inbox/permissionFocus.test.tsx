@@ -104,13 +104,16 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: { path: string; body: Record<string, unknown> }[] = [];
+let gets: string[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
   posts = [];
+  gets = [];
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    if (init?.method !== 'POST') gets.push(path);
     if (init?.method === 'POST') {
       posts.push({ path, body: JSON.parse(String(init.body ?? '{}')) as Record<string, unknown> });
       if (path.includes('/picks')) return Response.json({ questions: [] });
@@ -251,6 +254,33 @@ test.skipIf(!hasDom)('Stop after answering a card: the stopped line shows under 
   expect(host!.querySelector(`[data-message-id="${CARD_1}"]`)).not.toBeNull();
   expect(runLine()).not.toBeNull();
   expect(runLine()!.textContent).toContain('You stopped Claude Code at');
+});
+
+// A `perm:` session is never live: reading it every few seconds while the thread is open only costs requests.
+const askerReads = (session: string) => gets.filter((p) => p.includes('/sessions') && p.includes(`asker=${encodeURIComponent(session)}`));
+
+test.skipIf(!hasDom)("after an answered card, the card's `perm:` session is never read for liveness; the stopped line shows once", async () => {
+  const thread = threadOf(...answered());
+  await render(thread, idsOf(thread), STOPPED);
+  expect(askerReads(inboxPermissionSession('ses_a'))).toEqual([]);
+  expect(host!.querySelectorAll('.ib-run[data-run="stopped"]').length).toBe(1);
+  expect(runLine()!.textContent).toContain('You stopped Claude Code at');
+});
+
+test.skipIf(!hasDom)('an unanswered card: its header carries the run line, and no session is read on its account', async () => {
+  const thread = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1));
+  await render(thread, idsOf(thread));
+  expect(!!once(CARD_1)).toBe(true);
+  expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-run-stop]`)).toBe(true);
+  expect(askerReads(inboxPermissionSession('ses_a'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)("a reply to the launched session's own message still reads that session while it waits", async () => {
+  const asked = { ...rootMessage, id: CARD_2, reply_to: ROOT_ID, author: { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null }, subject: null, body: 'Which folder?', created_at: '2026-11-02T10:01:00.000Z', started_by_person: false, to: undefined, launch: undefined } as unknown as InboxMessageWire;
+  const reply = { ...rootMessage, id: ANSWER_ID, reply_to: CARD_2, subject: null, body: 'apps/inbox', created_at: '2026-11-02T10:02:00.000Z', started_by_person: false, to: undefined, launch: undefined } as unknown as InboxMessageWire;
+  const thread = threadOf(asked, reply);
+  await render(thread, idsOf(thread), { ...RUN, state: 'working' } as InboxRun);
+  expect(askerReads('ses_a').length).toBeGreaterThan(0);
 });
 
 test.skipIf(!hasDom)('Stop with no card asked: the stopped line shows as before', async () => {
