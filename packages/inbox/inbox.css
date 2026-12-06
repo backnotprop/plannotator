@@ -3834,6 +3834,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   :is(.ib-lhead, .ib-phead, .ib-vhead, .ib-dh, .ib-shead, .ib-plist-h, .ib-sphead, .ib-bhead, .ib-pr-bar, .ib-crdp-top, .ib-sysfull-top) { position: sticky; top: 0; z-index: 3; background-color: var(--card); }
   .ib-sframe .ib-plist-h { margin-inline: -16px; padding-inline: 16px; }
   .ib-sframe .ib-sphead { margin-inline: -16px; padding-inline: 10px; }
+  /* Settings' header holds the notch gap itself (not .ib-sframe-in), so it is the top edge at rest and its title
+     stays below the status bar once it sticks. The 52 px row sits where it did. */
+  .ib-sframe :is(.ib-plist-h, .ib-sphead) { min-height: calc(52px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
   .pn-inbox .ib-sb-trigger { width: 44px; height: 44px; }
   .ib-listcol:not(.st-list, .ib-prlist) > .ib-lhead > .ib-sb-trigger:first-child { margin-left: 0; }
   .ib-sb-trigger-dot { top: 11px; right: 11px; }
@@ -4142,7 +4145,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-stbl td.ib-a { width: auto; padding-left: 8px; }
   .pn-inbox .ib-del-l { min-height: 44px; }
   /* Settings on a phone (design of record inbox-settings-tabs, shots 30 to 34): one section at a time. */
-  .ib-sframe-in { padding: env(safe-area-inset-top) 16px calc(32px + env(safe-area-inset-bottom)); }
+  .ib-sframe-in { padding: 0 16px calc(32px + env(safe-area-inset-bottom)); }
   .ib-scols { display: block; }
   .ib-spg { max-width: none; }
   .ib-spg > h1 { font-size: var(--ib-fs-24, 24px); margin-top: 4px; }
