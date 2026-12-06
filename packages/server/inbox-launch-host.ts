@@ -114,6 +114,11 @@ export interface LaunchTurnError {
   key: string;
   text: string;
   at: number;
+  /**
+   * The host wrote this turn's note in the thread itself when the turn ended (Codex, Pi, Oh My Pi, OpenCode, the ACP
+   * agents: their own words, author and key): the engine writes no second one, and only the run line follows it.
+   */
+  noted?: boolean;
 }
 
 /**
@@ -439,9 +444,10 @@ export interface LaunchHost {
    */
   deliver?(launch: InboxLaunchRecord, text: string, signal: AbortSignal): Promise<LaunchDelivery>;
   /**
-   * Only a host whose session writes its failed turns down where the Inbox can read them (Claude Code's transcript)
-   * and says nothing to the Inbox itself: the error the session's last turn ended in, or null (it ended well, a new
-   * turn began, nothing could be read). The engine asks only for a session this Inbox launched, while it is idle.
+   * The error the session's last turn ended in, or null (it ended well, a new turn began, nothing could be read):
+   * Claude Code's transcript, or what a host that runs the session itself saw end its last turn (`noted`: it wrote the
+   * note then). The engine asks only for a session this Inbox launched, while it is idle: the run line's "couldn't
+   * answer", with Try again.
    */
   turnError?(launch: InboxLaunchRecord, session: string): LaunchTurnError | null;
   /** The Inbox stops: let go of what this host holds (a connection, the processes it owns). No `close`: it holds nothing. */

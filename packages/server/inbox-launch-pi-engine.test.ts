@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { installFakePi } from "../../tests/helpers/fake-pi";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
@@ -187,5 +188,36 @@ describe("Pi through the launch engine, against the fake pi", () => {
     t.launch.sweep(true);
     await Bun.sleep(200);
     expect(t.fake.starts()).toHaveLength(1);
+  }, 30_000);
+
+  test("a turn that ends in a provider error: the line says Pi couldn't answer, with one note; the coordinator's watch reads it as failed; the next good turn clears it", async () => {
+    const t = setup();
+    t.fake.configure({ turnError: "401 expired" });
+    const target = t.launch.target({ launch: { agent: "pi", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "Tidy the readme.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    const notes = () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .filter((m) => m.author.kind === "agent")
+        .map((m) => m.body);
+    await until("the note", () => notes().length > 0);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true });
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    expect(notes()).toEqual(["Pi's turn ended with an error: 401 expired"]);
+    expect(coordinatorWatchStateOf(root.thread_id, failed)).toBe("failed");
+
+    t.fake.configure({ turnError: null });
+    const { reply } = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" });
+    await until("the reply delivered", () => t.fake.delivered().includes(reply.id) && t.store.message(reply.id)!.delivery);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    expect(notes()).toHaveLength(1);
   }, 30_000);
 });

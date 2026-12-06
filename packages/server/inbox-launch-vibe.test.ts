@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
@@ -232,6 +233,45 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     expect(note.body).toBe("Vibe's turn ended with an error: Rate limit exceeded for mistral-medium-latest.");
     expect(note.author).toMatchObject({ host: "mistral-vibe", name: "Vibe" });
     expect(note.turn_error).toBe(true);
+  });
+
+  /** The thread's agent lines, the run line (swept as the Inbox does), and the coordinator watch's read of it. */
+  const afterTurn = async (t: ReturnType<typeof setup>, root: { id: string; thread_id: string }) => {
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    const run = await t.launch.runOf(root.id);
+    const notes = t.store
+      .threadMessageIds(root.id)
+      .map((id) => t.store.message(id)!)
+      .filter((m) => m.author.kind === "agent")
+      .map((m) => m.body);
+    return { run, notes, watch: coordinatorWatchStateOf(root.thread_id, run) };
+  };
+
+  test("a turn that fails makes the run line \"couldn't answer\" with one note; the coordinator's watch reads it as failed; the next good turn clears it", async () => {
+    const t = setup({ state: { failTurn: "Rate limit exceeded for mistral-medium-latest." } });
+    const root = await t.send("Do it.");
+    await until("the note", () => t.store.threadMessageIds(root.id).some((id) => t.store.message(id)!.author.kind === "agent"));
+    const failed = await afterTurn(t, root);
+    expect(failed.run).toMatchObject({ state: "failed", turn_error: true });
+    expect(failed.notes).toEqual(["Vibe's turn ended with an error: Rate limit exceeded for mistral-medium-latest."]);
+    expect(failed.watch).toBe("failed");
+
+    t.fake.set({});
+    const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;
+    await until("the reply marked delivered", () => t.store.message(good.id)!.delivery);
+    await until("the line cleared", async () => (await afterTurn(t, root)).run === null);
+    expect((await afterTurn(t, root)).notes).toHaveLength(1);
+  });
+
+  test("a refusal is the same: \"couldn't answer\", and its own note only, never a second one", async () => {
+    const t = setup({ state: { stopReason: "refusal" } });
+    const root = await t.send("Do it.");
+    await until("the note", () => t.store.threadMessageIds(root.id).some((id) => t.store.message(id)!.author.kind === "agent"));
+    const refused = await afterTurn(t, root);
+    expect(refused.run).toMatchObject({ state: "failed", turn_error: true });
+    expect(refused.notes).toEqual([vibeStopNote("refusal")!]);
+    expect(refused.notes).toEqual(["Vibe's turn ended with an error: the model refused to answer"]);
+    expect(refused.watch).toBe("failed");
   });
 
   test("an approval is the permission card; Allow once answers allow_once", async () => {

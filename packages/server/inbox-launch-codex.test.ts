@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
@@ -293,6 +294,30 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(note.author).toMatchObject({ host: "codex", name: "Codex" });
     // Marked for the window's notification ("Codex couldn't answer").
     expect(note.turn_error).toBe(true);
+  });
+
+  test("a failed turn makes the run line \"couldn't answer\" (one note, however often swept), the coordinator's watch reads it as failed, and the next good turn clears it", async () => {
+    const t = setup({ state: { failTurn: "You've hit your usage limit." } });
+    const root = await t.send("Do it.");
+    const notes = () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .filter((m) => m.author.kind === "agent");
+    await until("the note", () => notes().length > 0);
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    const run = (await t.launch.runOf(root.id))!;
+    expect(run).toMatchObject({ state: "failed", turn_error: true });
+    expect(notes().map((m) => m.body)).toEqual(["Codex's turn ended with an error: You've hit your usage limit."]);
+    expect(coordinatorWatchStateOf(root.thread_id, run)).toBe("failed");
+
+    // The next turn ends well: the line goes, the note stays.
+    t.fake.set({});
+    const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;
+    await until("the good turn went in", () => t.fake.turnTexts().some((text) => text.includes("Try once more.")));
+    await until("the reply marked delivered", () => t.store.message(good.id)!.delivery);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    expect(notes()).toHaveLength(1);
   });
 
   test("an approval is the permission card, and Allow once answers accept", async () => {

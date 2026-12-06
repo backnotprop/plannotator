@@ -31,7 +31,7 @@ import { existsSync } from "node:fs";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext } from "./inbox-launch-host";
+import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -104,6 +104,8 @@ export interface AcpProcess extends AcpTarget {
   ready: boolean;
   /** The turn running now (or held for the caller `takeTurn` just woke), since when (ms). */
   turn: { since: number } | null;
+  /** The last turn's error, refusal or limit (its note is in the thread): null once a turn starts or one ends well. */
+  failed?: LaunchTurnError | null;
   /** Callers waiting for the turn to end, in order: each is told whether it holds the next turn. */
   waiting: ((ok: boolean) => void)[];
   waiters: Map<string, { resolve: (result: AcpRpc) => void; reject: (error: Error) => void }>;
@@ -276,13 +278,18 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   /** One turn: the text as `session/prompt`; when it ends, the next caller waiting gets the turn. */
   const prompt = (p: AcpProcess, text: string) => {
     p.turn = { since: Date.now() };
+    p.failed = null;
     threads?.onChange();
     // Unique across Inbox runs: a note's idempotency key never meets an earlier run's.
     const turnKey = `${p.ref}-${randomUUID()}`;
+    // The run line's "couldn't answer" (`turnError`) for a turn whose note is in the thread, until the next turn starts.
+    const failed = (text: string) => (p.failed = { key: turnKey, text, at: Date.now(), noted: true });
     void request(p, "session/prompt", { sessionId: p.ref, prompt: [{ type: "text", text }] }, null)
       .then((result) => {
         const said = spec.stopNote(result.stopReason);
-        if (said) note(p, said, `${spec.notePrefix}-stop-${p.launchId}-${turnKey}`, true);
+        if (!said) return;
+        note(p, said, `${spec.notePrefix}-stop-${p.launchId}-${turnKey}`, true);
+        failed(said);
       })
       .catch((error: unknown) => {
         if (p.exited) return;
@@ -290,6 +297,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${program} ${p.ref}: the turn ended with an error: ${text.slice(0, 2000)}`);
         ctx.log(`Inbox launch ${p.launchId}: a ${name} turn ended with an error: ${text.slice(0, 200)}`);
         note(p, launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
+        failed(text);
       })
       .finally(() => {
         permissions?.turnEnded(p.ref);
@@ -521,6 +529,11 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const p = bySession(session);
       if (!p || !p.ready) return null;
       return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
+    },
+
+    /** The error, refusal or limit its last `session/prompt` answered (its note is already in the thread). */
+    turnError(_launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
+      return bySession(session)?.failed ?? null;
     },
 
     /** A new process on the session (`session/load`): the waiting reply then goes in as a turn (`deliver`). */

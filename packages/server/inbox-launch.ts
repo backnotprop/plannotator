@@ -1130,9 +1130,10 @@ export function createInboxLaunch(options: {
   };
 
   /**
-   * A launched session whose host writes its failed turns down (Claude Code): once it is idle, the error its last turn
-   * ended in becomes one note in the thread, from the session, in the words Codex's and Pi's failed turns use, and the
-   * run line's "couldn't answer" with Try again. A turn that runs, or a last turn that ended well, clears the line;
+   * A launched session whose host says how its last turn ended (`LaunchHost.turnError`): once it is idle, the error
+   * that turn ended in is the run line's "couldn't answer" with Try again, and (Claude Code, which writes it only in
+   * its transcript) one note in the thread, from the session, in the words Codex's and Pi's failed turns use; a host
+   * that wrote its own note when the turn ended (`noted`) gets no second one. A turn that runs, or a last turn that ended well, clears the line;
    * the note stays. Only a session this Inbox started, never one it did not.
    */
   const watchTurnError = (root: InboxMessage) => {
@@ -1148,7 +1149,8 @@ export function createInboxLaunch(options: {
     if (!live || live.busy === true) memo.turnErrorRead = null;
     if (found && found.key === memo.turnErrorTried) found = null;
     memo.turnError = found ? { key: found.key, at: found.at } : null;
-    if (found && memo.turnErrorNoted !== found.key) {
+    // A host that wrote the note itself when the turn ended (`noted`) gets no second one: only the line follows it.
+    if (found && memo.turnErrorNoted !== found.key && !found.noted) {
       memo.turnErrorNoted = found.key;
       startLog(launch.id, `${launch.agent} ${session}: the turn ended with an error: ${found.text.slice(0, 2000)}`);
       log(`Inbox launch ${launch.id}: a ${host.name} turn ended with an error: ${found.text.slice(0, 200)}`);

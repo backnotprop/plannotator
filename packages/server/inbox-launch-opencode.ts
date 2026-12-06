@@ -12,7 +12,7 @@ import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCod
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure } from "./inbox-launch-host";
+import { launchNoteText, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure, type LaunchTurnError } from "./inbox-launch-host";
 import { createOpenCodePermissions, OPENCODE, OPENCODE_NAME, type OpenCodePermissionAsked } from "./inbox-launch-opencode-permission";
 import { readOpenCodeListsOnServer, type OpenCodeListAnswers } from "./inbox-opencode-list-server";
 import { sweepOpenCodeListLeftovers } from "./inbox-opencode-list-sweep";
@@ -359,6 +359,8 @@ interface OpenCodeServer {
   exitCode: number | null;
   ending: Ending | null;
   busySince: number | null;
+  /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
+  failed?: LaunchTurnError | null;
   stderr: string;
   ended: Promise<number>;
   events: AbortController;
@@ -418,19 +420,25 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     switch (event.type) {
       case "session.execution.started":
         s.busySince ??= Date.now();
+        s.failed = null;
         threads?.onChange();
         return;
       case "session.execution.failed": {
         s.busySince = null;
         const text = openCodeFailedTurnText(data);
         if (existsSync(ctx.launchDir(s.launchId))) ctx.startLog(s.launchId, `opencode ${s.session}: the turn ended with an error: ${text.slice(0, 2000)}`);
-        note(s.launchId, s.session, openCodeTurnErrorNote(text), `opencode-error-${s.launchId}-${Date.now()}-${++notes}`);
+        const at = Date.now();
+        const key = `${at}-${++notes}`;
+        note(s.launchId, s.session, openCodeTurnErrorNote(text), `opencode-error-${s.launchId}-${key}`);
+        // The run line's "couldn't answer" (`turnError`), until the next turn starts.
+        s.failed = { key, text, at, noted: true };
         threads?.onChange();
         return;
       }
       case "session.execution.succeeded":
       case "session.execution.interrupted":
         s.busySince = null;
+        s.failed = null;
         threads?.onChange();
         return;
       case "permission.asked":
@@ -883,6 +891,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const s = running(session);
       if (!polled || !s) return polled;
       return { ...polled, busy: s.busySince !== null, busySince: s.busySince };
+    },
+
+    /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */
+    turnError(_launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
+      return running(session)?.failed ?? null;
     },
 
     /** Any OpenCode session resumes as itself: `opencode serve` with its id, and the plugin there watches it. */
