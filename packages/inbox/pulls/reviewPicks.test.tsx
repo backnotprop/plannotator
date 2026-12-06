@@ -27,7 +27,7 @@ const marks = (hasDom ? await import('./reviewedMarks') : {}) as typeof import('
 const docket = (hasDom ? await import('./docket') : {}) as typeof import('./docket');
 const { forgetBulkRuns, CONFIRM_PAUSE_MS } = (hasDom ? await import('../prs/bulkActions') : {}) as typeof import('../prs/bulkActions');
 const { forgetClosed } = (hasDom ? await import('../prs/closedUndo') : {}) as typeof import('../prs/closedUndo');
-const { forgetMergedHere } = (hasDom ? await import('./mergedHere') : {}) as typeof import('./mergedHere');
+const { forgetMergedHere, MERGED_TIMING } = (hasDom ? await import('./mergedHere') : {}) as typeof import('./mergedHere');
 const { reviewsOfPulls } = (hasDom ? await import('./reviewsTestState') : {}) as typeof import('./reviewsTestState');
 const { HOLD_TIMING } = (hasDom ? await import('./heldReviews') : {}) as typeof import('./heldReviews');
 
@@ -307,12 +307,12 @@ test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusal
   expect($('[data-reviews-pick-bar]')).not.toBeNull();
   expect(toasts.at(-1)).toMatchObject({ icon: 'check', lead: 'Merged 2 pull requests', detail: '#8, #5 · 2 not merged, still selected' });
   expect(ran).toBe(1);
-  // The next pick lets the words go.
-  click(rowEl(8));
+  // The next pick lets the words go (#8 merged here: it can't be picked).
+  click(rowEl(9));
   expect(failWords(7)).toBeNull();
 });
 
-test('a Merge that takes every pick ends picking: each row shows merged (its icon and "Merged <time>"), never ticked, until the list is read again', async () => {
+test('a Merge that takes every pick ends picking: each row shows merged (its icon and "Merged <time>") from its turn, until the list is read again', async () => {
   if (!hasDom) return;
   mount();
   await selectFromMenu(8);
@@ -330,6 +330,8 @@ test('a Merge that takes every pick ends picking: each row shows merged (its ico
   await settle();
 
   expect($('[data-reviews-pick-bar]')).toBeNull();
+  // Answered a beat after #8, #7 keeps its ticked box until its turn.
+  await act(() => new Promise((done) => setTimeout(done, MERGED_TIMING.staggerMs + 20)));
   expect($$('.ib-pick-mark')).toEqual([]);
   expect([7, 8].map(mergedLook).every((words) => words?.startsWith('Merged '))).toBe(true);
   expect(mergedLook(5)).toBeNull();

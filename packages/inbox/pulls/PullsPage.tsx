@@ -97,6 +97,7 @@ import type { InboxToastModel } from '../components/Toast';
 import { focusWhenGone, hiddenLabel, hideWithUndo, itemsBy, showRepoWithToast, showWithToast } from './hiddenPulls';
 import { markReviewedWithToast, useReviewedMarks } from './reviewedMarks';
 import { ReviewPicksContext, useReviewPicks } from './reviewPicks';
+import { useHeldWhileMerging, useReadAfterHold } from './mergedHere';
 import { ReviewsPickBar } from './ReviewsPickBar';
 import { changeDocketWithToast, docketProgress, useDocket } from './docket';
 import { useKeptStack } from './keptStack';
@@ -184,8 +185,8 @@ const NO_LINKS: InboxPullsAnswer['links'] = {};
 const NO_FAILURES: RiskFailures = {};
 
 export function PullsPage(given: PullsPageProps) {
-  const model = given.state.model;
-  const answer = given.state.reviews;
+  // As they were while rows a Merge here just took are held merged (mergedHere.ts): they leave together, after it.
+  const { model, reviews: answer } = useHeldWhileMerging(given.state);
   // The filter offers the projects with a review here, or a GitHub or GitLab remote.
   const offered = useMemo(() => {
     const ids = answer ? reviewRowProjects(answer) : new Set(Object.values(model?.projects ?? {}).flat());
@@ -197,7 +198,7 @@ export function PullsPage(given: PullsPageProps) {
   const props = gone ? { ...given, project: null } : given;
   const { state, phone } = props;
   // The person's docket (docket.ts): the Docket view's rows, and its "3 of 7 reviewed".
-  const docket = useDocket();
+  const docket = useHeldWhileMerging(useDocket());
   const reviewedMarks = useReviewedMarks();
   const groups = useMemo(() => (model ? pullGroups(model, props.project, props.filter, docket) : null), [model, props.project, props.filter, docket]);
   // A stack the address names opens even when the view leaves it out (a link like `view=mine&stack=…`): never a blank pane.
@@ -252,6 +253,8 @@ export function PullsPage(given: PullsPageProps) {
   // Kept across renders: the picks read it, and a new list every render would draw every row again.
   const listRows = useMemo(() => (model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS), [model, answer, ranked]);
   const picks = useReviewPicks(listRows, `${props.filter}\n${props.project ?? ''}\n${activeRisk}`, col);
+  // After a run the list is read again, but rows a Merge just took stay, merged, for a moment first (mergedHere.ts).
+  const readAfter = useReadAfterHold(state.refresh, state.loading);
   const hidePulls = (pulls: InboxPull[]) => {
     // The PR open beside the list leaves with its row.
     if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);
@@ -260,7 +263,7 @@ export function PullsPage(given: PullsPageProps) {
 
   const list = (
     <section ref={col} className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="" data-reviews-picking={picks.view.on ? '' : undefined}>
-      {picks.view.on && model && <ReviewsPickBar picks={picks} model={model} phone={phone} onToast={props.onToast} onRan={state.refresh} onHide={hidePulls} />}
+      {picks.view.on && model && <ReviewsPickBar picks={picks} model={model} phone={phone} onToast={props.onToast} onRan={readAfter.later} onHide={hidePulls} />}
       <div className="ib-lhead" ref={head} hidden={picks.view.on && !!model}>
         <SidebarTrigger />
         <h1 dir="auto" tabIndex={-1} data-pulls-heading="">
@@ -377,7 +380,7 @@ export function PullsPage(given: PullsPageProps) {
         </ReviewPicksContext.Provider>
       </ReviewsMenu>
       {shipping.log}
-      <PullsFoot model={model} loading={state.loading} error={model ? state.error : null} onRefresh={state.refresh} />
+      <PullsFoot model={model} loading={state.loading} error={model ? state.error : null} onRefresh={readAfter.now} />
       {!phone && <ListColumnEdge onCollapse={props.threadId ? props.onHide : undefined} />}
       {rulesOpen && risk.answer && (
         <RiskRulesDialog
