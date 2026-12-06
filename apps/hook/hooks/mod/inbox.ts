@@ -58,6 +58,7 @@
 import { bridgeBaseUrl, createBridge, type BridgeHandle } from './bridge'
 import { PromptDropped, type Host, type HttpResult, type LoadedPluginInfo } from './host'
 import { isAbsolutePath } from './paths'
+import { statFailureText } from './folder-stat'
 import { shellArgv } from './shell'
 import {
   INBOX_ASK_POLL_FIELD,
@@ -1224,12 +1225,6 @@ export function inboxReleaseArgv(dir: string, claimant: string): string[] {
   return shellArgv('inbox-release', INBOX_RELEASE_SCRIPT, 'plannotator-inbox-release', [dir, claimant])
 }
 
-/**
- * An agent's `project_path` as an existing folder: `$2` as given when
- * absolute, else under the working folder `$1` (never through CDPATH, and
- * `./` first so a name starting with `-` is a name). Prints the physical
- * path; exit 3 when it is not a folder this process can enter.
- */
 async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>): Promise<{ result?: unknown; error?: { message?: string } } | null> {
   const response = await host.fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
@@ -1692,8 +1687,7 @@ export class InboxLink {
       try {
         resolved = await this.host.folderRealPath(named)
       } catch (error) {
-        const why = error instanceof Error ? error.message : String(error)
-        return { deny: `plannotator_inbox could not check project_path ${call.projectPath}: ${why}. Leave project_path out to file under your session's folder.` }
+        return { deny: `plannotator_inbox could not check project_path ${call.projectPath}: ${statFailureText(error)}. Leave project_path out to file under your session's folder.` }
       }
       if (resolved === null) return { deny: `Invalid plannotator_inbox call: project_path ${call.projectPath} is not an existing folder.` }
       call.arguments.project_path = resolved
