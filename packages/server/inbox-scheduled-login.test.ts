@@ -496,6 +496,8 @@ test("Linux: a user unit only where systemctl --user answers", async () => {
   expect(unit).toContain('ExecStart="/usr/local/bin/plannotator" "inbox" "--no-open"');
   expect(unit).toContain('Environment="PLANNOTATOR_DATA_DIR=/srv/100%%/data"');
   expect(unit).toContain(`Environment="${INBOX_LOGIN_ITEM_ENV}=1"`);
+  // A restart stops only the Inbox: the Claude daemon it started, and the sessions that daemon runs, keep going.
+  expect(unit).toContain("KillMode=process");
   // systemd's default scheduling, as for any app the person runs: nothing lowers the Inbox's CPU or disk priority.
   expect(unit).not.toMatch(/Nice=|CPUSchedulingPolicy=|IOSchedulingClass=|IOSchedulingPriority=|CPUWeight=|IOWeight=/);
   expect(w.ran).toEqual(["systemctl --user show-environment", "systemctl --user enable plannotator-inbox.service"]);
