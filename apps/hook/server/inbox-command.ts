@@ -88,13 +88,13 @@ import { INBOX_LOGIN_ITEM_ENV, loginCommandWithin } from "@plannotator/server/in
 import { handToLaunchd, INBOX_LAUNCHD_LOG, INBOX_LAUNCHD_PLACED_ENV, inboxLaunchdHere, shouldHandToLaunchd, startInboxProcess, takeLaunchdOffer } from "@plannotator/server/inbox-launchd";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, inboxNoteBodyWith, inboxNotesDisabled, markNotesAsked, noteRulesConfig, sharedNoteRules } from "@plannotator/server/inbox-agent-notes";
-import { INBOX_AGENT_LABELS, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, isInboxSessionId, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
 import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
 import { agyPrintRunAbove } from "./inbox-antigravity-command";
-import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
@@ -898,12 +898,13 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     const unknown = args.slice(1).find((arg) => arg !== "--t3");
     if (unknown !== undefined) usageError(`Unknown inbox mcp option: ${unknown}`);
     assertTestHome();
+    const hostSession = inboxHostSessionFromEnv(process.env);
     await runInboxMcpShim({
       dataDir,
       cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
       ensureRunning: () => ensureInboxRunning(dataDir),
-      hostSession: inboxHostSessionFromEnv(process.env),
-      antigravityStarted: isInboxSessionId(process.env[INBOX_ANTIGRAVITY_SESSION_ENV]),
+      hostSession,
+      antigravityStarted: inboxAntigravityStarted(hostSession, process.env),
       claude: inboxClaudeMcpSessionFromEnv(process.env),
       sessionProject: inboxSessionProjectFromEnv(process.env),
       qwen: inboxQwenShimContext(process.env, homedir(), process.cwd(), process.ppid),

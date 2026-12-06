@@ -4,7 +4,7 @@
  * not (UNKNOWN (a)), and a call from any other Antigravity conversation is filed as before, as its conversation.
  */
 import { describe, expect, test } from "bun:test";
-import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
+import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxAntigravityStarted, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 
 const INBOX_SESSION = "0b7c3a52-1d0e-4f6a-9b8c-2e5d4f3a1b90";
 const ACP_SESSION = "5f0e2d1c-3b4a-4c5d-8e6f-7a8b9c0d1e2f";
@@ -35,6 +35,13 @@ describe("a started Antigravity session's MCP server", () => {
       expect(out.params!._meta).toEqual({ other: 1 });
     });
   }
+
+  test("started only while the marker is the session the calls are filed under: another host's marker that outranks it (a Codex the agy ran) is not started", () => {
+    expect(inboxAntigravityStarted(started, { PLANNOTATOR_ANTIGRAVITY_SESSION: INBOX_SESSION })).toBe(true);
+    const codexEnv = { PLANNOTATOR_ANTIGRAVITY_SESSION: INBOX_SESSION, CODEX_THREAD_ID: ACP_SESSION };
+    expect(inboxAntigravityStarted(inboxHostSessionFromEnv(codexEnv), codexEnv)).toBe(false);
+    expect(inboxAntigravityStarted(null, { PLANNOTATOR_ANTIGRAVITY_SESSION: INBOX_SESSION })).toBe(false);
+  });
 
   test("any other conversation is filed as its own conversation, as before", () => {
     const out = fillInboxToolArguments(dropStartedAntigravityMeta(call(OTHER_CONVERSATION), false), "/w/harbor", "ses_own", null);

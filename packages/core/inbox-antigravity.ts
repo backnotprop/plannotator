@@ -35,9 +35,10 @@ export const INBOX_ANTIGRAVITY_ROOT_META_KEY = "antigravity.google/root_conversa
 export const INBOX_ANTIGRAVITY_ARTIFACTS_META_KEY = "antigravity.google/artifacts_dir";
 
 /**
- * New message's Antigravity (packages/server/inbox-launch-antigravity.ts): the Inbox runs `agy acp` and passes its
- * own MCP server in `session/new` with this variable set to the Inbox's id for the session, so a call from a session
- * the Inbox started is filed under that id whatever conversation id its `_meta` names (the shim drops those keys).
+ * New message's Antigravity (packages/server/inbox-launch-antigravity.ts): the Inbox runs `agy acp` with this variable
+ * set to the Inbox's id for the session in the process's own env (which the MCP servers agy starts from the person's
+ * config inherit; the real agy ignores the server passed in `session/new`, which carries it too), so a call from a
+ * session the Inbox started is filed under that id whatever conversation id its `_meta` names (the shim drops those keys).
  */
 export const INBOX_ANTIGRAVITY_SESSION_ENV = "PLANNOTATOR_ANTIGRAVITY_SESSION";
 
