@@ -2209,10 +2209,22 @@ ${SANDBOX_SHIM_SCRIPT}
   var QUOTE_CONTEXT_EXTRA = 24; // whitespace-free characters around the quote before the block is wide enough
   var QUOTE_CONTEXT_LEVELS = 4; // blocks climbed at most
   var QUOTE_CONTEXT_MAX_TEXT = 20000; // a block wider than this gives no context
+  var QUOTE_CONTEXT_MAX_RAW = 80000; // raw characters past which a block is too wide without reading its words
   var QUOTE_CANDIDATES_MAX = 64; // occurrences checked; more than this is ambiguous
 
   function wordsOnly(value) {
     return String(value).replace(/\\s+/g, '');
+  }
+
+  // A block's whitespace-free text, or null when it is far too wide to give
+  // context (decided on its raw length, before any regex). cache: a Map for
+  // one search, so blocks the candidates share are read once.
+  function blockWords(el, cache) {
+    if (cache && cache.has(el)) return cache.get(el);
+    var raw = el.textContent || '';
+    var words = raw.length > QUOTE_CONTEXT_MAX_RAW ? null : wordsOnly(raw);
+    if (cache) cache.set(el, words);
+    return words;
   }
 
   function quoteBlock(node) {
@@ -2223,17 +2235,18 @@ ${SANDBOX_SHIM_SCRIPT}
     return el && el !== body && el !== root ? el : null;
   }
 
-  function quoteContext(range, quote) {
+  function quoteContext(range, quote, cache) {
     try {
       var quoteLength = wordsOnly(quote).length;
       var block = quoteBlock(range.commonAncestorContainer);
       if (!block || !quoteLength) return null;
-      var text = wordsOnly(block.textContent || '');
+      var text = blockWords(block, cache);
+      if (text === null) return null;
       for (var level = 1; level < QUOTE_CONTEXT_LEVELS && text.length - quoteLength < QUOTE_CONTEXT_EXTRA; level++) {
         var wider = quoteBlock(block.parentElement);
         if (!wider) break;
-        var widerText = wordsOnly(wider.textContent || '');
-        if (widerText.length > QUOTE_CONTEXT_MAX_TEXT) break;
+        var widerText = blockWords(wider, cache);
+        if (widerText === null || widerText.length > QUOTE_CONTEXT_MAX_TEXT) break;
         block = wider;
         text = widerText;
       }
@@ -2250,21 +2263,33 @@ ${SANDBOX_SHIM_SCRIPT}
   function findQuoteInContext(quote, context) {
     if (!quote || !context || !document.body) return null;
     var index = indexPageText(document.body);
-    var match = null;
+    // Count the occurrences in the page text first: past the cap it is
+    // ambiguous, and no block around any of them is read.
+    var positions = [];
     var from = 0;
-    for (var n = 0; n <= QUOTE_CANDIDATES_MAX; n++) {
+    for (;;) {
       var idx = index.buffer.indexOf(quote, from);
-      if (idx === -1) return match;
-      if (n === QUOTE_CANDIDATES_MAX) return null;
+      if (idx === -1) break;
+      if (positions.length === QUOTE_CANDIDATES_MAX) return null;
+      positions.push(idx);
       from = idx + 1;
-      var range = rangeInPageText(index, idx, idx + quote.length);
-      var found = range && quoteContext(range, quote);
+    }
+    // Each block's words, read once for this search and dropped with it.
+    var blocks = typeof Map === 'function' ? new Map() : null;
+    var match = null;
+    for (var n = 0; n < positions.length; n++) {
+      var range = rangeInPageText(index, positions[n], positions[n] + quote.length);
+      var found = range && quoteContext(range, quote, blocks);
       if (found && found.digest === context.digest && found.length === context.length && found.offset === context.offset) {
-        if (match) return null;
+        if (match) {
+          match = null;
+          break;
+        }
         match = range;
       }
     }
-    return null;
+    if (blocks) blocks.clear();
+    return match;
   }
 
   // Called with each batch of page mutations: a text target without a live
@@ -2311,16 +2336,58 @@ ${SANDBOX_SHIM_SCRIPT}
     }
   }
 
-  // A search a page change asked for (revive) skips the generation and
-  // backoff gates but still spends the pass's budget.
+  // A search a page change asked for (revive) skips the dead-search gates
+  // and still spends the pass's budget. The first one after the words come
+  // back runs at once; after one fails (text that keeps changing, such as a
+  // ticking "CPU 43%" cell, adds the words in a block that no longer says
+  // the same) the target waits for its own revive backoff and a later page
+  // change (noteReviveResult), and a pass refused only by the backoff asks
+  // for one more pass when it ends.
   function reviveSearchAllowed(target) {
     if (!target.revive) return deadSearchAllowed(target);
+    if (target.reviveBackoffUntil) {
+      if (target.reviveFailedGeneration === domGeneration) return false;
+      var wait = target.reviveBackoffUntil - monotonicNow();
+      if (wait > 0) {
+        scheduleReviveRetry(wait);
+        return false;
+      }
+    }
     if (deadSearchBudget <= 0) {
       deadSearchSkipped = true;
       return false;
     }
     target.revive = false;
     return true;
+  }
+
+  // After a revive search: found resets the revive backoff; not found keeps
+  // revive set (a later page change may bring the words back as they were)
+  // and backs off 300ms, doubling to 5s (the dead-search values).
+  function noteReviveResult(target, found) {
+    if (found) {
+      target.revive = false;
+      target.reviveBackoffMs = 0;
+      target.reviveBackoffUntil = 0;
+      return;
+    }
+    target.revive = true;
+    target.reviveFailedGeneration = domGeneration;
+    target.reviveBackoffMs = target.reviveBackoffMs
+      ? Math.min(target.reviveBackoffMs * 2, DEAD_SEARCH_BACKOFF_MAX_MS)
+      : DEAD_SEARCH_BACKOFF_MS;
+    target.reviveBackoffUntil = monotonicNow() + target.reviveBackoffMs;
+  }
+
+  // One timer for all waiting targets: a pass when the backoff that asked
+  // first ends; a target still waiting then asks again.
+  var reviveRetryTimer = 0;
+  function scheduleReviveRetry(wait) {
+    if (reviveRetryTimer) return;
+    reviveRetryTimer = setTimeout(function() {
+      reviveRetryTimer = 0;
+      schedulePinpointReconcile();
+    }, Math.ceil(wait) + 1);
   }
 
   /**
@@ -2633,7 +2700,7 @@ ${SANDBOX_SHIM_SCRIPT}
           target.place.contextNode = null;
           target.range = rangeAtPlace(target.place, target.text);
           if (target.range) {
-            target.revive = false;
+            noteReviveResult(target, true);
           } else if (!target.place.context) {
             target.revive = false;
           } else if (target.revive && reviveSearchAllowed(target)) {
@@ -2641,8 +2708,10 @@ ${SANDBOX_SHIM_SCRIPT}
             // where they sit as they did.
             deadSearchBudget -= 1;
             target.range = findQuoteInContext(target.text, target.place.context);
+            noteReviveResult(target, !!target.range);
           }
         } else if (target.text) {
+          var reviving = !!target.revive;
           if (!reviveSearchAllowed(target)) continue;
           var scopeEl = record.params && record.params.anchor
             ? resolveAnchorElement(record.params.anchor)
@@ -2652,6 +2721,7 @@ ${SANDBOX_SHIM_SCRIPT}
           target.range = (scopeEl && findTextRange(target.text, scopeEl))
             || (target.place ? null : findTextRange(target.text, null));
           noteDeadSearchResult(target, !!target.range);
+          if (reviving) noteReviveResult(target, !!target.range);
         }
       } else {
         notePlace(target, anchored);

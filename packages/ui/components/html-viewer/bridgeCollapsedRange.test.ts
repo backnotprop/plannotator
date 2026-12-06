@@ -52,6 +52,7 @@ const declaration = (name: string): string => {
 
 type Target = {
   kind: 'range'; range: Range | null; text: string; markerless: boolean; searchBackoffUntil?: number; revive?: boolean;
+  reviveBackoffUntil?: number;
 };
 type Record = { id: string; params: { anchor: { id: string } | null }; targets: Target[] };
 /** What a MutationObserver hands the bridge, as much of it as the bridge reads. */
@@ -70,14 +71,22 @@ function bridge() {
      var deadSearchBudget = Infinity;
      var deadSearchSkipped = false;
      var clock = 1000;
-     ${['QUOTE_BLOCK_TAGS', 'QUOTE_CONTEXT_EXTRA', 'QUOTE_CONTEXT_LEVELS', 'QUOTE_CONTEXT_MAX_TEXT', 'QUOTE_CANDIDATES_MAX', 'REVIVE_TEXT_BUDGET'].map(declaration).join('\n')}
+     var reviveRetryTimer = 0;
+     var timers = [];
+     ${[
+       'QUOTE_BLOCK_TAGS', 'QUOTE_CONTEXT_EXTRA', 'QUOTE_CONTEXT_LEVELS', 'QUOTE_CONTEXT_MAX_TEXT', 'QUOTE_CONTEXT_MAX_RAW',
+       'QUOTE_CANDIDATES_MAX', 'REVIVE_TEXT_BUDGET',
+     ].map(declaration).join('\n')}
      function monotonicNow() { return clock; }
+     function setTimeout(fn, ms) { timers.push({ fn: fn, at: clock + ms }); return timers.length; }
+     function schedulePinpointReconcile() {}
      function isViewerOverlayNode() { return false; }
      function resolveAnchorElement(anchor) { return anchor ? document.getElementById(anchor.id) : null; }
      ${[
-       'rangeAlive', 'findTextRange', 'indexPageText', 'rangeInPageText', 'wordsOnly', 'quoteBlock', 'quoteContext',
-       'findQuoteInContext', 'noteRevivals', 'reviveSearchAllowed', 'anchorDigest', 'notePlace', 'rangeAtPlace',
-       'sameWords', 'rangeCollapsed', 'deadSearchAllowed', 'noteDeadSearchResult', 'refreshRecordTargets',
+       'rangeAlive', 'findTextRange', 'indexPageText', 'rangeInPageText', 'wordsOnly', 'blockWords', 'quoteBlock',
+       'quoteContext', 'findQuoteInContext', 'noteRevivals', 'reviveSearchAllowed', 'noteReviveResult',
+       'scheduleReviveRetry', 'anchorDigest', 'notePlace', 'rangeAtPlace', 'sameWords', 'rangeCollapsed',
+       'deadSearchAllowed', 'noteDeadSearchResult', 'refreshRecordTargets',
      ].map(extractFunction).join('\n')}
      return {
        rangeAlive: rangeAlive,
@@ -85,6 +94,9 @@ function bridge() {
        mutated: function(mutations, records) { noteRevivals(mutations, records); },
        pageChanged: function() { domGeneration += 1; },
        advance: function(ms) { clock += ms; },
+       now: function() { return clock; },
+       retriesAt: function() { return timers.map(function(t) { return t.at; }); },
+       fireRetries: function() { var due = timers; timers = []; due.forEach(function(t) { t.fn(); }); },
      };`,
   )(document, NodeFilter, constant('DEAD_SEARCH_BACKOFF_MS'), constant('DEAD_SEARCH_BACKOFF_MAX_MS'), KEEP_MS, MAX_QUOTE) as {
     rangeAlive: (range: Range | null) => boolean;
@@ -92,6 +104,10 @@ function bridge() {
     mutated: (mutations: Mutation[], records: Record[]) => void;
     pageChanged: () => void;
     advance: (ms: number) => void;
+    now: () => number;
+    /** When each pending backoff-end pass would run, on the test's clock. */
+    retriesAt: () => number[];
+    fireRetries: () => void;
   };
 }
 
@@ -638,7 +654,146 @@ describe.skipIf(!hasDom)('a highlight whose text the page builds again (virtuali
     b.refresh(record);
     expect((record.targets[0]!.range!.startContainer.parentNode!.parentNode as Element).id).toBe('s150');
   });
+
+  // Guards the cost on a big table of a common quote: past the candidate cap the search gives up before reading
+  // the text of any block around the occurrences, and under the cap a block they share is read once per search.
+  test('words on the page more often than the cap: no block around them is read', () => {
+    const page = virtualList([1, 2, 3]);
+    const words = 'reviews it every week';
+    const { range, record, b } = highlightIn(page.built.get(2)!, words);
+    b.mutated([page.hide(2, [range])], [record]);
+    pass(record, b);
+    const big = document.createElement('div');
+    big.innerHTML = Array.from({ length: constant('QUOTE_CANDIDATES_MAX') + 1 }, () => `<div>${words}</div>`).join('');
+    liveInsert(page.list, big, null, [range]);
+    b.mutated([{ type: 'childList', target: page.list, addedNodes: [big] }], [record]);
+    let sweeps = 0;
+    const reads = countTextReads(big, () => {
+      sweeps = countSweeps(() => pass(record, b));
+    });
+    expect(sweeps).toBe(1);
+    expect(reads).toBe(0);
+    expect(record.targets[0]!.range).toBeNull();
+
+    // Ten occurrences under the cap: their shared block is read once for the search, not once per occurrence.
+    big.innerHTML = Array.from({ length: 10 }, () => `<div>${words}</div>`).join('');
+    b.mutated([{ type: 'childList', target: big, addedNodes: [...big.childNodes] }], [record]);
+    const sharedReads = countTextReads(big, () => {
+      sweeps = countSweeps(() => pass(record, b));
+    });
+    expect(sweeps).toBe(1);
+    expect(sharedReads).toBe(1);
+  });
+
+  // Guards the cost of a comment on text that keeps changing (a ticking cell): each tick adds text with the quote
+  // in a block that no longer says the same, so each revive fails. After a failure the target waits 300ms,
+  // doubling to 5s, before the next search; ticks inside the wait search nothing, a pass with no page change after
+  // it searches nothing, the wait's end asks for one pass, and the words back as they were reset the wait.
+  test('a cell whose text keeps changing: one search per backoff, doubling to the cap, reset when back', () => {
+    const original = 'CPU 43% on the build machine that Ada Novak looks after';
+    document.body.innerHTML = `<div id="l"><p id="cell">${original}</p></div>`;
+    let text = byId('cell').firstChild as Text;
+    const words = 'build machine';
+    const range = document.createRange();
+    range.setStart(text, original.indexOf(words));
+    range.setEnd(text, original.indexOf(words) + words.length);
+    const b = bridge();
+    const record = makeRecord(range, words);
+    b.refresh(record);
+    expect(record.targets[0]!.range).toBe(range);
+    let percent = 44;
+    const tick = (ms: number, value = original.replace('43%', `${percent++}%`)) => {
+      b.advance(ms);
+      const live = record.targets[0]!.range;
+      replaceAllData(text, value, live ? [live] : []);
+      b.pageChanged();
+      b.mutated([{ type: 'characterData', target: text, addedNodes: [] }], [record]);
+      return countSweeps(() => b.refresh(record));
+    };
+
+    // The first revive runs at once, fails, and waits 300ms.
+    expect(tick(16)).toBe(1);
+    const failedAt = b.now();
+    expect(tick(100)).toBe(0);
+    // Refused only by the wait: one pass asked for when it ends; that pass searches without another tick.
+    expect(b.retriesAt()).toEqual([failedAt + 300 + 1]);
+    b.advance(failedAt + 301 - b.now());
+    b.fireRetries();
+    expect(countSweeps(() => b.refresh(record))).toBe(1);
+    // Doubling from there, capped at 5s.
+    for (const wait of [600, 1200, 2400, 4800, 5000, 5000]) {
+      expect(tick(wait - 1)).toBe(0);
+      expect(tick(1)).toBe(1);
+    }
+    // Past the wait with no page change: nothing to search for.
+    b.advance(20000);
+    expect(countSweeps(() => b.refresh(record))).toBe(0);
+    expect(record.targets[0]!.range).toBeNull();
+
+    // The words back as they were, in a new text node: found by the search, and the wait is reset, so the next
+    // loss searches at once.
+    b.advance(1);
+    const cell = byId('cell');
+    const rebuilt = document.createTextNode(original);
+    liveInsert(cell, rebuilt, null, []);
+    liveRemove(text, []);
+    text = rebuilt;
+    b.pageChanged();
+    b.mutated([{ type: 'childList', target: cell, addedNodes: [rebuilt] }], [record]);
+    expect(countSweeps(() => b.refresh(record))).toBe(1);
+    expect(record.targets[0]!.range!.toString()).toBe(words);
+    expect(tick(16)).toBe(1);
+    expect(record.targets[0]!.range).toBeNull();
+  });
+
+  // Guards the scroll case with no help from the test: no backoff cleared by hand, each pass only 16ms after the
+  // last, the highlight is back in the first pass after its row is built, every time.
+  test('scrolled away and back at frame pace: back in the first pass each time', () => {
+    const page = virtualList([1, 2, 3, 4]);
+    const { record, b } = highlightIn(page.built.get(3)!, 'reviews it every week');
+    const frame = () => {
+      b.pageChanged();
+      b.advance(16);
+      b.refresh(record);
+    };
+    for (let cycle = 0; cycle < 5; cycle += 1) {
+      const range = record.targets[0]!.range!;
+      b.mutated([page.hide(3, [range])], [record]);
+      frame();
+      expect(record.targets[0]!.range).toBeNull();
+      b.mutated([page.show(3, [range])], [record]);
+      frame();
+      expect((record.targets[0]!.range!.startContainer.parentNode!.parentNode as Element).id).toBe('s3');
+    }
+  });
 });
+
+/** Counts reads of el.textContent while `run` runs. */
+function countTextReads(el: Element, run: () => void): number {
+  let proto: object | null = Object.getPrototypeOf(el);
+  let descriptor: PropertyDescriptor | undefined;
+  while (proto && !(descriptor = Object.getOwnPropertyDescriptor(proto, 'textContent'))) proto = Object.getPrototypeOf(proto);
+  const get = descriptor?.get;
+  const set = descriptor?.set;
+  if (!get) throw new Error('no textContent getter to count');
+  let reads = 0;
+  Object.defineProperty(el, 'textContent', {
+    configurable: true,
+    get(this: Element) {
+      reads += 1;
+      return get.call(this);
+    },
+    set(this: Element, value: string) {
+      set?.call(this, value);
+    },
+  });
+  try {
+    run();
+  } finally {
+    delete (el as { textContent?: unknown }).textContent;
+  }
+  return reads;
+}
 
 /** The bridge's restore (find-and-mark) in a plain HTML file's document: no live config. */
 function restoreBridge() {
@@ -739,7 +894,10 @@ function twoRowHighlight() {
 function pass(record: Record, b: Bridge) {
   b.pageChanged();
   b.advance(16);
-  for (const target of record.targets) target.searchBackoffUntil = 0;
+  for (const target of record.targets) {
+    target.searchBackoffUntil = 0;
+    target.reviveBackoffUntil = 0;
+  }
   b.refresh(record);
 }
 
