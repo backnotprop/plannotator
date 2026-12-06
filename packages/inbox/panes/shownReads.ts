@@ -1,9 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import type { ListModel } from '../api';
+import type { InboxEvent, ListModel } from '../api';
+import { machineAway } from '../data/machineStates';
 import { heldThread, isThreadStale } from '../data/queries/thread';
 import { machineOf } from '../inboxUrl';
-import { listsThread, openThreadRead, type RecordBatch } from '../openThreadReads';
+import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch } from '../openThreadReads';
 import type { KeyedSignal } from '../signal';
 import { STALE_OPEN_MS } from '../threadFlights';
 import type { PaneReads } from './paneReads';
@@ -51,6 +52,19 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
     const owner = machineOf(id);
     return owner !== null && machines.has(owner);
   };
+  /** What `records` owe the thread on screen (`remote`: they are this Inbox's records and it is a linked machine's thread). */
+  const readOf = (records: RecordBatch, threadId: string, remote: boolean): OpenThreadRead => {
+    const { load, loaded, loadedAt } = reads.readOf(threadId);
+    return openThreadRead(records, {
+      threadId,
+      remote,
+      loaded,
+      loadedAt,
+      now: Date.now(),
+      settled: load === null || load.threadId !== threadId,
+      listed: listsThread(latest(), threadId),
+    });
+  };
   /** Each thread read again; none, nothing to wait for; one, its own read, as main awaited it. */
   const readAll = (threads: readonly string[]): Promise<unknown> | null =>
     threads.length === 0
@@ -73,17 +87,11 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
      */
     afterRecords: (records: RecordBatch, listRead: Promise<ListModel | null>): Promise<unknown> => {
       const owed: string[] = [];
-      const readFor = (threadId: string) => {
-        const { load, loaded, loadedAt } = reads.readOf(threadId);
-        return openThreadRead(records, {
-          threadId,
-          remote: machineOf(threadId) !== null,
-          loaded,
-          loadedAt,
-          now: Date.now(),
-          settled: load === null || load.threadId !== threadId,
-          listed: listsThread(latest(), threadId),
-        });
+      // A linked machine's thread reads on every record here, except while that machine is away: the read could only
+      // fail (after up to 5 s on the server, and a poke of the link each time), and it is read once that machine is back.
+      const readFor = (threadId: string): OpenThreadRead => {
+        const owner = machineOf(threadId);
+        return owner && machineAway(owner) ? 'none' : readOf(records, threadId, owner !== null);
       };
       owe((threadId) => readFor(threadId) !== 'none');
       // One off the page the list no longer lists is owed its read too, so its pane closes once back.
@@ -101,19 +109,34 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
       }
       return readAll(owed) ?? Promise.resolve(null);
     },
-    /** A record from a linked machine: its threads on screen read again once its frames pause. */
-    machineFrame: (machine: string) => {
+    /**
+     * A record from a linked machine: its threads on screen read again once its frames pause, by the rule this Inbox's
+     * own records follow for its own threads (openThreadReads.ts `openThreadRead`, which the server test
+     * inbox-open-thread-reads.test.ts holds to every kind of write): the thread the record names; every one of that
+     * machine's threads for a record that names none (a project, a card, a kind this build does not know); and one whose
+     * read can move with no record naming it (launched, not listed, a read that failed, a repo not known yet or older
+     * than INBOX_REPO_TTL_MS) on any record of that machine. Its steps and PR records never come here (eventFrames.ts).
+     */
+    machineFrame: (machine: string, record: InboxEvent | null = null) => {
+      const batch = newRecordBatch();
+      noteRecord(batch, record);
+      const decide = (threadId: string): OpenThreadRead => (machineOf(threadId) === machine ? readOf(batch, threadId, false) : 'none');
+      const concerns = (threadId: string) => {
+        const read = decide(threadId);
+        if (read === 'files') filesSignals.emit(threadId);
+        return read === 'thread';
+      };
       if (!split()) {
         // Main's: the open thread of that machine, on one timer whichever thread set it.
         const thread = open();
-        if (!thread || machineOf(thread) !== machine) return;
+        if (!thread || !concerns(thread)) return;
         if (oneTimer) clearTimeout(oneTimer);
         oneTimer = setTimeout(() => void reads.refreshThread(thread), MACHINE_THREAD_WAIT_MS);
         return;
       }
-      owe((threadId) => machineOf(threadId) === machine);
+      owe((threadId) => decide(threadId) !== 'none');
       for (const threadId of shown()) {
-        if (machineOf(threadId) !== machine) continue;
+        if (!concerns(threadId)) continue;
         const timer = machineTimers.get(threadId);
         if (timer) clearTimeout(timer);
         machineTimers.set(
