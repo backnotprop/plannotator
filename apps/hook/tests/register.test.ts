@@ -1460,6 +1460,31 @@ describe('register', () => {
     expect(second?.body.params._meta).toEqual({ 'ai.plannotator/inbox-wakes': true })
   })
 
+  // #4443. A project_path is checked with `$.fs.stat`, never a process (Claude Code's guard refuses an argv that
+  // repeats a call's text). The stat answered here has no `realPath`, as on an engine that does not know `resolve`:
+  // the folder still goes through as named, and an engine that will not look is never reported as a missing folder.
+  test('an agent-named project_path is checked in the engine: a folder goes through, a refused stat is not "missing"', async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls) })
+    let refuse = false
+    on('fs.stat', ($: any, e: any) => {
+      if (refuse) return { deny: 'not allowed' }
+      return String(e.path).replace(/\\/g, '/').endsWith('/work/api') ? { value: { kind: 'dir', size: 64, mtimeMs: 1, isLink: false } } : { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }
+    })
+    await $.session.start(SESSION)
+
+    const answer = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(answer.deny).toBeUndefined()
+    const sent = calls.find((c) => c.body?.method === 'tools/call')
+    expect(sent?.body.params.arguments.project_path).toBe('/work/api')
+    expect(w.runs.some((argv) => argv.includes('/work/api'))).toBe(false)
+
+    refuse = true
+    const refused = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(refused.deny).toContain('could not check project_path /work/api')
+    expect(refused.deny).not.toContain('is not an existing folder')
+  })
+
   test("the person's Send arrives as one plugin turn: the stable header, the fixed line, the reply verbatim, then acknowledged", async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []
     let delivered = false
