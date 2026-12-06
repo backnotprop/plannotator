@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { AGENT_TOOL_DEFAULTS, AUTO_RELOAD_DEFAULT, INBOX_TOOL_DEFAULTS, resolveAgentTool, resolveAutoReload, resolveClaudeCodeMod, resolveInboxReminder, resolveInboxTool, resolvePlanReview } from '@plannotator/shared/config'
-import { AGENT_TOOL_DEFAULT, INBOX_TOOL_DEFAULT, resolveAgentToolEnabled, resolveAutoReloadEnabled, resolveClaudeModEnabled, resolveInboxReminderEnabled, resolveInboxToolEnabled, resolvePlanReviewEnabled } from './enabled'
+import { AGENT_TOOL_DEFAULTS, AUTO_RELOAD_DEFAULT, INBOX_TOOL_DEFAULTS, resolveAgentTool, resolveAutoReload, resolveClaudeCodeMod, resolveInboxReminder, resolveInboxTool, resolvePlanApproval, resolvePlanReview } from '@plannotator/shared/config'
+import { AGENT_TOOL_DEFAULT, INBOX_TOOL_DEFAULT, resolveAgentToolEnabled, resolveAutoReloadEnabled, resolveClaudeModEnabled, resolveInboxReminderEnabled, resolveInboxToolEnabled, resolvePlanApprovalNative, resolvePlanReviewEnabled } from './enabled'
 
 // The mod cannot import packages/shared, so it mirrors resolveClaudeCodeMod.
 // The failure this guards: the two drift, and the CLI docs/settings say the
@@ -83,6 +83,37 @@ describe('plan review switch', () => {
   test('on by default', () => {
     expect(resolvePlanReviewEnabled(undefined, null)).toBe(true)
     expect(resolvePlanReview({}, {})).toBe(true)
+  })
+})
+
+// Same mirror for native plan approval (#4237): the failure is the mod passing
+// an approved plan on to Claude Code's dialog while the CLI allows it (or
+// the reverse), so the setting works in one half of the flow only.
+describe('plan approval switch', () => {
+  const envs = [undefined, '', 'native', ' NATIVE ', 'Native', 'plannotator', ' Plannotator ', '0', '1', 'true', 'off', 'garbage']
+  const configs: unknown[] = [undefined, 'native', ' Native ', 'plannotator', 'PLANNOTATOR', '', 'dialog', true, false, 1, null, {}, []]
+
+  test('the mod and packages/shared resolve every combination the same way', () => {
+    for (const env of envs) {
+      const processEnv = env === undefined ? {} : { PLANNOTATOR_PLAN_APPROVAL: env }
+      for (const value of configs) {
+        const config = value === undefined ? {} : { planApproval: value }
+        const shared = resolvePlanApproval(config as never, processEnv) === 'native'
+        expect([env, value, resolvePlanApprovalNative(env, JSON.stringify(config))]).toEqual([env, value, shared])
+      }
+      for (const text of [null, '', '{ not json']) {
+        expect([env, text, resolvePlanApprovalNative(env, text)]).toEqual([env, text, resolvePlanApproval({}, processEnv) === 'native'])
+      }
+    }
+  })
+
+  test("off by default, and the env var wins over config.json either way", () => {
+    expect(resolvePlanApprovalNative(undefined, null)).toBe(false)
+    expect(resolvePlanApproval({}, {})).toBe('plannotator')
+    expect(resolvePlanApprovalNative('native', JSON.stringify({ planApproval: 'plannotator' }))).toBe(true)
+    expect(resolvePlanApprovalNative('plannotator', JSON.stringify({ planApproval: 'native' }))).toBe(false)
+    // An unrecognized env value is unset: the file decides.
+    expect(resolvePlanApprovalNative('garbage', JSON.stringify({ planApproval: 'native' }))).toBe(true)
   })
 })
 

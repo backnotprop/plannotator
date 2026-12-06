@@ -272,6 +272,55 @@ describe('plan review', () => {
     expect([...host.files.keys()].some((path) => path.includes('/plan-approvals/'))).toBe(false)
   })
 
+  // #4237: with native plan approval the approved call's permission prompt
+  // goes on to Claude Code's own dialog, but only while the classic hook can
+  // find the record (else it would open a second review).
+  describe('native plan approval', () => {
+    async function approvedMod(options: { native: boolean; recordFails?: boolean }) {
+      const host = fakeHost()
+      serveOnLaunch(host)
+      const mod = new PlannotatorMod(host, { ...SESSION, ...(options.native ? { nativePlanApproval: true } : {}) })
+      await mod.onPlanCall({ tool_use_id: 't1', plan: PLAN })
+      decide(host, launches(host)[0]!, { surface: 'plan', decision: 'approved', message: 'ok', noop: false, approvedPlan: PLAN, permissionMode: 'acceptEdits' })
+      await host.tick()
+      if (options.recordFails) {
+        const serve = host.onRun
+        host.onRun = (call) => (call.argv[3] === 'plannotator-mkdir' ? { exitCode: 1, stdout: '', stderr: 'read-only' } : serve(call))
+      }
+      expect(await mod.onPlanCall({ tool_use_id: 't2', plan: PLAN })).toEqual({ pass: true })
+      return { host, mod }
+    }
+
+    test("the approved call's prompt is left to Claude Code's dialog once its record is on disk, until the call settles", async () => {
+      const { host, mod } = await approvedMod({ native: true })
+      expect(host.files.has('/data/claude-code-mod/session-1/plan-approvals/t2.json')).toBe(true)
+      expect(mod.onPlanPermission('t2', {})?.behavior).toBe('allow')
+      expect(mod.leavesPlanToDialog('t2')).toBe(true)
+      // A prompt without tool_use_id: the one approved call in flight, the call onPlanPermission answers.
+      expect(mod.onPlanPermission(undefined, {})?.behavior).toBe('allow')
+      expect(mod.leavesPlanToDialog(undefined)).toBe(true)
+
+      await mod.onPlanCallSettled('t2')
+      expect(mod.leavesPlanToDialog('t2')).toBe(false)
+    })
+
+    test('a record that cannot be written: the mod allows the call itself, so no second review opens', async () => {
+      const { mod } = await approvedMod({ native: true, recordFails: true })
+      expect(mod.onPlanPermission('t2', {})?.behavior).toBe('allow')
+      expect(mod.leavesPlanToDialog('t2')).toBe(false)
+    })
+
+    test('without the setting the mod allows the approved call, as before', async () => {
+      const { mod } = await approvedMod({ native: false })
+      expect(mod.leavesPlanToDialog('t2')).toBe(false)
+      expect(mod.onPlanPermission('t2', {})).toEqual({
+        behavior: 'allow',
+        updatedInput: { plan: PLAN },
+        updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+      })
+    })
+  })
+
   test('a revision while the review is open goes into the same tab', async () => {
     const host = fakeHost()
     serveOnLaunch(host)
