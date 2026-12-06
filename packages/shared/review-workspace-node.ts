@@ -121,18 +121,36 @@ function rewritePatchChunk(chunk: string, label: string): string {
   return lines.map((line, index) => index === 0 || index >= headerEnd ? line : rewritePatchLine(line, label)).join("\n");
 }
 
+/**
+ * The offsets where a file's `diff --git ` header starts: at the start of the
+ * patch or right after a `\n`. A multiline `^` also matches after a lone `\r`,
+ * U+2028 or U+2029, so a changed line holding one of those before
+ * `diff --git a/x b/y` used to split off a phantom chunk and prefix the
+ * changed line's text as if it were a path. Lines are `\n` lines everywhere
+ * else here, so ordinary and CRLF patches split as before.
+ */
+function patchFileStarts(rawPatch: string): number[] {
+  const header = "diff --git ";
+  const starts = rawPatch.startsWith(header) ? [0] : [];
+  for (let at = rawPatch.indexOf(`\n${header}`); at !== -1; at = rawPatch.indexOf(`\n${header}`, at + 1)) {
+    starts.push(at + 1);
+  }
+  return starts;
+}
+
 export function prefixWorkspacePatchPaths(rawPatch: string, label: string): string {
   if (!rawPatch.trim()) return rawPatch;
-  if (!rawPatch.includes("diff --git ")) {
+  const starts = patchFileStarts(rawPatch);
+  if (starts.length === 0) {
     return rawPatch
       .split("\n")
       .map((line) => rewritePatchLine(line, label))
       .join("\n");
   }
 
-  const chunks = rawPatch.split(/^diff --git /m);
-  const prefix = chunks.shift() ?? "";
-  return prefix + chunks.map((chunk) => rewritePatchChunk(`diff --git ${chunk}`, label)).join("");
+  return rawPatch.slice(0, starts[0]) + starts
+    .map((start, index) => rewritePatchChunk(rawPatch.slice(start, starts[index + 1] ?? rawPatch.length), label))
+    .join("");
 }
 
 export function resolveWorkspaceFilePath<T extends WorkspacePathEntry>(
