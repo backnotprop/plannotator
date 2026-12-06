@@ -115,9 +115,18 @@ export function standInOpenersFirstOnPathBefore(source: string, line: number): b
   return /["'`]open["'`]/.test(text) && /["'`]xdg-open["'`]/.test(text) && /\bPATH\s*[=:]\s*`\$\{\w+\}[:;]/.test(text);
 }
 
-/** True when a TS/JS `source` starts a child process (spawn, exec, fork, Bun's `$` shell). */
+/**
+ * True when a TS/JS `source` starts a child process (spawn, exec, fork, Bun's
+ * `$` shell). A bare `exec(` counts, and `.exec(` only on child_process: a
+ * RegExp's `.exec(` starts nothing.
+ */
 export function startsChild(source: string): boolean {
-  return /\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\s*\(|\bBun\.\$|\$`/.test(stripComments(source));
+  return [
+    /(?<![\w$])(?:spawn|spawnSync|execSync|execFile|execFileSync|fork)\s*\(/,
+    /(?<![\w$.])exec\s*\(/,
+    /\b(?:child_process|childProcess|cp)\.exec\s*\(/,
+    /\bBun\.\$|\$`/,
+  ].some((pattern) => pattern.test(stripComments(source)));
 }
 
 /** Each `[open, close]` pair of `{ }` in comment-stripped `text`, strings skipped. */
@@ -141,17 +150,18 @@ function braceRanges(text: string): Array<[number, number]> {
 
 /**
  * Each `<line>: NO_BROWSER` where a TS/JS `source` writes the shorthand
- * property `NO_BROWSER` in an object that does not set PLANNOTATOR_BROWSER.
+ * property `NO_BROWSER`, or a `NO_BROWSER` key (`NO_BROWSER: "1"`,
+ * `"NO_BROWSER": path`), in an object that does not set PLANNOTATOR_BROWSER.
  * In an env that makes a variable named NO_BROWSER, which nothing reads; the
  * child's browser is PLANNOTATOR_BROWSER. Imports, exports and destructuring
  * (`{ NO_BROWSER } from` / `= …`) are not objects and are skipped.
  */
 export function shorthandNoBrowserFindings(source: string): string[] {
-  if (!/[{,]\s*NO_BROWSER\s*[,}]/.test(source)) return [];
+  if (!/[{,]\s*["']?NO_BROWSER["']?\s*[,}:]/.test(source)) return [];
   const text = stripComments(source);
   const ranges = braceRanges(text);
   const found: string[] = [];
-  for (const match of text.matchAll(/(?<=[{,]\s*)NO_BROWSER(?=\s*[,}])/g)) {
+  for (const match of text.matchAll(/(?<=[{,]\s*)(?:NO_BROWSER(?=\s*[,}:])|(["'])NO_BROWSER\1(?=\s*:))/g)) {
     const at = match.index ?? 0;
     const inner = ranges.filter(([open, close]) => open < at && at < close).sort(([a], [b]) => b - a)[0];
     if (!inner) continue;

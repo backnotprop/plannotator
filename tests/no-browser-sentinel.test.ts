@@ -11,7 +11,7 @@
  * Also checked here: NO_BROWSER itself is an executable that opens nothing,
  * and the bun test preload gives every test that value.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -64,8 +64,12 @@ function sources(dir = repoRoot, found: string[] = []): string[] {
 /** The scan's own module and this file hold its fixtures. */
 const SCANNER_FILES = new Set(["tests/helpers/no-browser-scan.ts", "tests/no-browser-sentinel.test.ts"]);
 
-/** Each guarded file is read once, however many scans look at it. */
+/** Every guarded file, walked once for both describes below. */
+const guardedFiles = sources();
+
+/** Each guarded file is read once, however many scans look at it; dropped after the last test. */
 const texts = new Map<string, string>();
+afterAll(() => texts.clear());
 function textOf(file: string): string {
   let text = texts.get(file);
   if (text === undefined) {
@@ -101,7 +105,7 @@ const CLEARS_BROWSER_ON_PURPOSE = new Map<string, { reason: string; holds: (sour
 ]);
 
 describe("PLANNOTATOR_BROWSER in tests and scripts", () => {
-  const files = sources();
+  const files = guardedFiles;
 
   test("finds the files it guards", () => {
     // Sentinels: if the walk stops reaching these, the scan proves nothing.
@@ -167,7 +171,7 @@ describe("PLANNOTATOR_BROWSER in tests and scripts", () => {
 });
 
 describe("a child env keeps the no-op browser", () => {
-  const files = sources().filter((file) => isJsLike(file) && !SCANNER_FILES.has(file));
+  const files = guardedFiles.filter((file) => isJsLike(file) && !SCANNER_FILES.has(file));
 
   test("no test clears PLANNOTATOR_BROWSER for a child", () => {
     const findings = files
@@ -176,7 +180,8 @@ describe("a child env keeps the no-op browser", () => {
     if (findings.length > 0) {
       throw new Error(
         "These lines take the no-op browser away from a child, which then opens the SYSTEM DEFAULT browser: a real tab on the developer's screen. " +
-          "Give the child PLANNOTATOR_BROWSER: NO_BROWSER (tests/helpers/no-browser.ts), or leave it inherited from process.env:\n" +
+          "Give the child PLANNOTATOR_BROWSER: NO_BROWSER (tests/helpers/no-browser.ts), or leave it inherited from process.env. " +
+          "If a test must clear it on purpose, add its file to CLEARS_BROWSER_ON_PURPOSE in this file with the reason and a check that the reason holds:\n" +
           findings.join("\n"),
       );
     }
@@ -192,12 +197,12 @@ describe("a child env keeps the no-op browser", () => {
     expect(broken).toEqual([]);
   });
 
-  test("no test writes the shorthand NO_BROWSER in an env instead of PLANNOTATOR_BROWSER: NO_BROWSER", () => {
+  test("no test sets NO_BROWSER (shorthand or as a key) in an env without PLANNOTATOR_BROWSER", () => {
     const findings = files.flatMap((file) => shorthandNoBrowserFindings(textOf(file)).map((finding) => `${file}:${finding}`));
     if (findings.length > 0) {
       throw new Error(
         "These objects set a variable named NO_BROWSER, which nothing reads; the child's browser is PLANNOTATOR_BROWSER. " +
-          "Write PLANNOTATOR_BROWSER: NO_BROWSER:\n" +
+          "Give the object PLANNOTATOR_BROWSER: NO_BROWSER:\n" +
           findings.join("\n"),
       );
     }
@@ -227,6 +232,15 @@ describe("a child env keeps the no-op browser", () => {
     expect(shorthandNoBrowserFindings('import { NO_BROWSER } from "./helpers/no-browser";')).toEqual([]);
     expect(shorthandNoBrowserFindings('import { join, NO_BROWSER } from "./x";\nexport { NO_BROWSER };')).toEqual([]);
     expect(shorthandNoBrowserFindings("const { NO_BROWSER } = await import(helper);")).toEqual([]);
+    // The same mistake as a key.
+    expect(shorthandNoBrowserFindings('Bun.spawn([bin], { env: { ...process.env, NO_BROWSER: "1" } });')).toHaveLength(1);
+    expect(shorthandNoBrowserFindings("const env = {\n  HOME: h,\n  NO_BROWSER: NO_BROWSER,\n};")).toEqual(["3: NO_BROWSER"]);
+    expect(shorthandNoBrowserFindings("const env = { HOME: h, \"NO_BROWSER\": '1' };")).toHaveLength(1);
+    expect(shorthandNoBrowserFindings("const env = { 'NO_BROWSER': NO_BROWSER, nested: { PLANNOTATOR_BROWSER: x } };")).toHaveLength(1);
+    expect(shorthandNoBrowserFindings('const env = { NO_BROWSER: "1", PLANNOTATOR_BROWSER: NO_BROWSER };')).toEqual([]);
+    expect(shorthandNoBrowserFindings("const env = { \"PLANNOTATOR_BROWSER\": NO_BROWSER, \"NO_BROWSER\": NO_BROWSER };")).toEqual([]);
+    expect(shorthandNoBrowserFindings("const { NO_BROWSER: noBrowser } = await import(helper);")).toEqual([]);
+    expect(shorthandNoBrowserFindings("const browser = ok ? NO_BROWSER : other;")).toEqual([]);
     // The reasons the allow-list checks.
     const openers = 'for (const name of ["open", "xdg-open"]) write(name);\n';
     expect(standInOpenersFirstOnPathBefore(`${openers}box.env.PATH = \`\${bin}:\${box.env.PATH}\`;\ndelete box.env.PLANNOTATOR_BROWSER;`, 3)).toBe(true);
@@ -234,6 +248,12 @@ describe("a child env keeps the no-op browser", () => {
     expect(standInOpenersFirstOnPathBefore(`${openers}box.env.PATH = \`\${bin}:\${box.env.PATH}\`;${"\n".repeat(20)}delete box.env.PLANNOTATOR_BROWSER;`, 23)).toBe(false);
     expect(startsChild("const run = spawnSync(bin, []);")).toBe(true);
     expect(startsChild("expect(resolveBrowserIntent(env)).toEqual(x);")).toBe(false);
+    expect(startsChild("const proc = Bun.spawn([bin], { env });")).toBe(true);
+    expect(startsChild('exec("ls", done);')).toBe(true);
+    expect(startsChild("cp.exec(command);")).toBe(true);
+    // A RegExp's exec starts nothing.
+    expect(startsChild("const m = /x/.exec(s);")).toBe(false);
+    expect(startsChild("const m = pattern.exec(line);")).toBe(false);
   });
 });
 
