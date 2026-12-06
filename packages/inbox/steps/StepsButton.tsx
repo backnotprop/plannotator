@@ -31,10 +31,10 @@ export interface StepsButtonProps {
   /** Where a list's "Waiting on you ›" goes (its session's open question), or null: the words stay, with no link. */
   onWaiting: (list: InboxStepsWire) => (() => void) | null;
   /**
-   * The Board card that links the thread (approval part 4: "the small Board button in the head opens it"), while the
-   * Board is on and a card links it; null: no icon.
+   * The Board card of a checklist's session (approval part 4: "the small Board button in the head opens it"), for the
+   * first list's head, while the Board is on and such a card links the thread; null: no icon.
    */
-  boardCard?: { title: string; onOpen: () => void } | null;
+  boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null;
   /**
    * The person answered in the thread since a time (a reply or a 👍; `inboxPersonAnsweredSince` over its messages):
    * a list they answered no longer waits, by the row's rule, so the button and the row agree.
@@ -44,7 +44,7 @@ export interface StepsButtonProps {
   onPane?: (() => void) | null;
 }
 
-export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null }: StepsButtonProps) {
+export function StepsButton({ lists, phone, onWaiting, boardCard: cardOf = null, answeredSince, onPane = null }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
@@ -76,6 +76,8 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   }, [lists.length > 0]);
   const first = stepsButtonList(lists, answeredSince);
   if (!first) return null;
+  // The icon sits in the first list's head, so it opens that list's session's card (#3113).
+  const boardCard = cardOf?.(lists[0]!.agent.session) ?? null;
   // Another session's list too: "+1" says it is there (the panel shows them all).
   const more = lists.length - 1;
   const asOf = stepsAsOf(first);
