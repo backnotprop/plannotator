@@ -305,6 +305,7 @@
   "inbox-thread-parity.spec.ts": 1,
   "inbox-thread-pull-review-line.spec.ts": 4,
   "inbox-thread-pulls-phone-sheet.spec.ts": 4,
+  "inbox-thread-return-pill.spec.ts": 8,
   "inbox-thread-scroll-return.spec.ts": 103,
   "inbox-thread-sessions.spec.ts": 5,
   "inbox-thread-tags.spec.ts": 2,
