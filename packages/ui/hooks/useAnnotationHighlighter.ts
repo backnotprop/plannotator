@@ -1018,6 +1018,7 @@ export interface UseAnnotationHighlighterReturn {
     text: string,
     images?: ImageAttachment[],
     mentions?: readonly string[],
+    quickLabel?: QuickLabel,
   ) => void;
   handleCommentClose: () => void;
   handleFloatingQuickLabel: (label: QuickLabel) => void;
@@ -1388,6 +1389,7 @@ export function useAnnotationHighlighter({
     isQuickLabel?: boolean,
     quickLabelTip?: string,
     mentions?: readonly string[],
+    quickLabel?: string,
   ): Annotation | null => {
     // #881: the last line before an annotation exists. A quote of pure
     // whitespace cannot be re-anchored on the next load, so it would come back
@@ -1438,6 +1440,7 @@ export function useAnnotationHighlighter({
         })),
       } : {}),
       ...(isQuickLabel ? { isQuickLabel: true } : {}),
+      ...(quickLabel ? { quickLabel } : {}),
       ...(quickLabelTip ? { quickLabelTip } : {}),
     };
     return newAnnotation;
@@ -1452,8 +1455,9 @@ export function useAnnotationHighlighter({
     isQuickLabel?: boolean,
     quickLabelTip?: string,
     mentions?: readonly string[],
+    quickLabel?: string,
   ) => {
-    const newAnnotation = buildAnnotationFromSource(highlighter, source, type, text, images, isQuickLabel, quickLabelTip, mentions);
+    const newAnnotation = buildAnnotationFromSource(highlighter, source, type, text, images, isQuickLabel, quickLabelTip, mentions, quickLabel);
     if (!newAnnotation) return;
     const mathTargets = pendingMathTargetsRef.current;
 
@@ -1476,6 +1480,7 @@ export function useAnnotationHighlighter({
     isQuickLabel?: boolean,
     quickLabelTip?: string,
     mentions?: readonly string[],
+    quickLabel?: string,
   ) => {
     const id = annotationId();
     applyMathAnnotationClass(source.element, id, type, source.displayMode);
@@ -1496,6 +1501,7 @@ export function useAnnotationHighlighter({
       images,
       ...(mentions && mentions.length > 0 ? { mentions } : {}),
       ...(isQuickLabel ? { isQuickLabel: true } : {}),
+      ...(quickLabel ? { quickLabel } : {}),
       ...(quickLabelTip ? { quickLabelTip } : {}),
     };
 
@@ -2903,19 +2909,27 @@ export function useAnnotationHighlighter({
     text: string,
     images?: ImageAttachment[],
     mentions?: readonly string[],
+    quickLabel?: QuickLabel,
   ) => {
     if (!commentPopover) return;
-    countToolbarAction('comment');
+    countToolbarAction(quickLabel ? 'quick_label' : 'comment');
     if (images?.length) countToolbarAction('image');
+    const trimmed = text.trim();
+    const labelHeading = quickLabel ? `${quickLabel.emoji} ${quickLabel.text}` : undefined;
+    const finalText = quickLabel ? (trimmed || labelHeading!) : text;
+    const isQuick = quickLabel ? true : undefined;
+    const combinedLabel = quickLabel && trimmed ? labelHeading : undefined;
+    const tip = quickLabel?.tip;
     if (isMathAnnotationSource(commentPopover.source)) {
       createAnnotationFromMathSource(
         commentPopover.source,
         AnnotationType.COMMENT,
-        text,
+        finalText,
         images,
-        undefined,
-        undefined,
+        isQuick,
+        tip,
         mentions,
+        combinedLabel,
       );
       clearPendingSelection();
       window.getSelection()?.removeAllRanges();
@@ -2925,7 +2939,7 @@ export function useAnnotationHighlighter({
     if (commentPopover.source && highlighterRef.current) {
       createAnnotationFromSource(
         highlighterRef.current, commentPopover.source,
-        AnnotationType.COMMENT, text, images, undefined, undefined, mentions
+        AnnotationType.COMMENT, finalText, images, isQuick, tip, mentions, combinedLabel
       );
       clearPendingSelection();
       window.getSelection()?.removeAllRanges();

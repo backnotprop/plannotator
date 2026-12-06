@@ -100,9 +100,12 @@ import {
   isInboxReactionEmoji,
   parseInboxReaction,
   parseInboxSavedReactions,
+  parseInboxQuickLabels,
   parseInboxReactionChange,
   applyInboxReactionChange,
+  INBOX_QUICK_LABELS_MAX,
   INBOX_SAVED_REACTIONS_MAX,
+  type InboxQuickLabel,
   type InboxReaction,
   inboxRowsList,
   inboxRowsRead,
@@ -3406,6 +3409,35 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
+   * Quick Labels (config.json `quickLabels`, shared with plan review and annotate):
+   * null when unset or reset to defaults, otherwise a validated array of up to INBOX_QUICK_LABELS_MAX labels.
+   */
+  const quickLabelsState = (): InboxQuickLabel[] | null => {
+    const raw = loadConfig().quickLabels;
+    if (raw === undefined || raw === null) return null;
+    return parseInboxQuickLabels(raw);
+  };
+  const saveQuickLabels = (input: unknown, validateOnly = false): InboxQuickLabel[] | null => {
+    let next: InboxQuickLabel[] | null;
+    if (input === null) {
+      next = null;
+    } else {
+      const list = parseInboxQuickLabels(input);
+      if (!list || !Array.isArray(input) || list.length !== input.length || input.length > INBOX_QUICK_LABELS_MAX) {
+        throw new InboxError("validation_error", `quick_labels: null or up to ${INBOX_QUICK_LABELS_MAX} of { id?, emoji: one emoji, text: string, color?, tip?: string }.`, { field: "quick_labels" });
+      }
+      next = list;
+    }
+    if (validateOnly) return next;
+    saveConfig({ quickLabels: next });
+    const saved = quickLabelsState();
+    if (JSON.stringify(saved) !== JSON.stringify(next)) {
+      throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+    }
+    return saved;
+  };
+
+  /**
    * How the list's rows look (config.json `inboxRows`, approval "inbox-customize-rows"): the options that are on.
    * Null until a window first saves it, so the first window adopts its browser's old cookies. Lenient on read (a name
    * this build does not know is dropped, so a downgrade or a typo never reads as "never saved"), strict on write (a
@@ -4728,8 +4760,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     font: fontState(),
     /** The favicon (config.json `favicon`), shared with plan review, code review and annotate: glass unless chosen. */
     favicon: faviconState(),
-    /** The reaction tray's saved emoji (config.json `inboxReactions`): up to 5, in the order saved; [] until one is saved. `reactions_rev` counts the saves. */
+    /** The reaction tray's saved emoji (config.json `inboxReactions`): up to 8, in the order saved; [] until one is saved. `reactions_rev` counts the saves. */
     ...reactionsWire(reactionsState()),
+    /** Quick Labels (config.json `quickLabels`, shared with plan review and annotate): null for defaults. */
+    quick_labels: quickLabelsState(),
     /** How the list's rows look (config.json `inboxRows`): the options that are on, null until first saved; `rows_rev` counts the saves. */
     ...rowsWire(rowsState()),
     /** The sidebar's layout (config.json `inboxSidebar`): null until first saved; `sidebar_rev` counts the saves. */
@@ -8487,6 +8521,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.favicon === undefined &&
           body.reactions === undefined &&
           body.reaction_change === undefined &&
+          body.quick_labels === undefined &&
           body.rows === undefined &&
           body.rows_undo === undefined &&
           body.sidebar === undefined &&
@@ -8555,6 +8590,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.favicon !== undefined) saveFavicon(body.favicon, true);
         const reactionsChange = body.reactions !== undefined || body.reaction_change !== undefined;
         if (reactionsChange) saveReactions(body, true);
+        if (body.quick_labels !== undefined) saveQuickLabels(body.quick_labels, true);
         if (body.rows !== undefined) saveRows(body.rows, true);
         if (body.sidebar !== undefined) saveSidebar(body.sidebar, true);
         const diffOptionsChange = body.diff_style !== undefined || body.diff_options !== undefined;
@@ -8591,6 +8627,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const font = body.font === undefined ? fontState() : saveFont(body.font);
         const favicon = body.favicon === undefined ? faviconState() : saveFavicon(body.favicon);
         const reactions = reactionsWire(reactionsChange ? saveReactions(body) : reactionsState());
+        const quickLabels = body.quick_labels === undefined ? quickLabelsState() : saveQuickLabels(body.quick_labels);
         // `rows_by`: an agent's command says who it is (`plannotator inbox rows set`). `rows_undo`: the look before the last
         // save, put back (with no `rows`); with nothing to put back the answer says `rows_undone: false`.
         const rowsBy = inboxRowsBy(body.rows_by);
@@ -8631,7 +8668,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, favicon, ...reactions, quick_labels: quickLabels, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {

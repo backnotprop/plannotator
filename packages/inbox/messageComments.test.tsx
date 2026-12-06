@@ -302,13 +302,13 @@ test.skipIf(!hasDom)("words selected in an agent's message: the toolbar, the com
   const el = await renderApp(`#thread=${message.id}`);
   await until(() => messageBody(message.id)?.textContent?.includes('Retry-After') === true, 'the message');
 
-  // Delete, Comment and 👍 (approval "inbox-toolbar-delete"), no label picker.
+  // Delete, Comment, Quick label and 👍 (issue #4511 / approval "inbox-toolbar-delete").
   await select(messageBody(message.id)!, 'two, four and eight seconds');
   const names = toolbarButtons();
   expect(names).toContain('Delete');
   expect(names).toContain('Comment');
+  expect(names).toContain('Quick label');
   expect(names).toContain('Looks good');
-  expect(names).not.toContain('Quick label');
   // Escape closes the toolbar, not the thread.
   act(() => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

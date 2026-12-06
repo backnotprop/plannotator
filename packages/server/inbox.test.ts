@@ -1233,17 +1233,17 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(text).toContain(`event: reactions\ndata: ${JSON.stringify({ reactions: [{ emoji: "🚀" }], rev: 1 })}`);
       expect(text).toContain(`event: reactions\ndata: ${JSON.stringify({ reactions: [{ emoji: "🚀", label: "Ship it" }, { emoji: "🎉" }], rev: 4 })}`);
 
-      // Refused: not an emoji, 👍 (the tray's first), and a sixth emoji. Nothing changes.
+      // Refused: not an emoji, 👍 (the tray's first), and a ninth emoji. Nothing changes.
       for (const bad of [{ op: "add", emoji: "ok" }, { op: "add", emoji: "👍" }, { op: "rename", emoji: "🚀" }, { op: "change", emoji: "🚀" }]) {
         const refused = await change(bad);
         expect(refused.status).toBe(422);
         expect((await refused.json()).code).toBe("validation_error");
       }
-      for (const emoji of ["🧪", "👀", "❤️"]) expect((await change({ op: "add", emoji })).status).toBe(200);
+      for (const emoji of ["🧪", "👀", "❤️", "✨", "🎯", "🔥"]) expect((await change({ op: "add", emoji })).status).toBe(200);
       const full = await change({ op: "add", emoji: "🌮" });
       expect(full.status).toBe(422);
-      expect(await settings()).toMatchObject({ reactions_rev: 7 });
-      expect((await (await change({ op: "remove", emoji: "🚀" })).json()).reactions).toEqual([{ emoji: "🎉" }, { emoji: "🧪" }, { emoji: "👀" }, { emoji: "❤️" }]);
+      expect(await settings()).toMatchObject({ reactions_rev: 10 });
+      expect((await (await change({ op: "remove", emoji: "🚀" })).json()).reactions).toEqual([{ emoji: "🎉" }, { emoji: "🧪" }, { emoji: "👀" }, { emoji: "❤️" }, { emoji: "✨" }, { emoji: "🎯" }, { emoji: "🔥" }]);
 
       // A skill on a saved emoji (approval "inbox-reactions-every-message"): saved, read back, kept by a rename, '' takes it away.
       expect((await (await change({ op: "skill", emoji: "🧪", skill: "review-recheck" })).json()).reactions[1]).toEqual({ emoji: "🧪", skill: "review-recheck" });
@@ -1254,6 +1254,25 @@ describe("the window's routes: settings, restart, favicon", () => {
       const whole = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, reactions: [{ emoji: "🧪", skill: "../ledger" }] });
       expect(whole.status).toBe(422);
       expect((await (await change({ op: "skill", emoji: "🧪", skill: "" })).json()).reactions[1]).toEqual({ emoji: "🧪", label: "Test it" });
+
+      // Quick labels (config.json `quickLabels`, shared with plan review and annotate): null by default, saved, validated, reset.
+      expect((await settings()).quick_labels).toBeNull();
+      const customLabels = [
+        { id: "verify-this", emoji: "🔍", text: "Verify this", color: "orange", tip: "Read the code first." },
+        { id: "needs-tests", emoji: "🧪", text: "Needs tests", color: "blue" },
+      ];
+      const savedLabels = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, quick_labels: customLabels });
+      expect(savedLabels.status).toBe(200);
+      expect((await savedLabels.json()).quick_labels).toEqual(customLabels);
+      expect((await settings()).quick_labels).toEqual(customLabels);
+      expect(onDisk().quickLabels).toEqual(customLabels);
+      const badLabels = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, quick_labels: [{ emoji: "nope", text: "Bad" }] });
+      expect(badLabels.status).toBe(422);
+      expect((await badLabels.json()).field).toBe("quick_labels");
+      const resetLabels = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, quick_labels: null });
+      expect(resetLabels.status).toBe(200);
+      expect((await resetLabels.json()).quick_labels).toBeNull();
+      expect(onDisk().quickLabels).toBeNull();
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;

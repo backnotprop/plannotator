@@ -88,11 +88,11 @@ async function select(scope: HTMLElement, phrase: string) {
 
 const toolbarNames = () => [...document.querySelectorAll<HTMLButtonElement>('.annotation-toolbar button')].map((b) => b.getAttribute('aria-label') ?? b.title);
 
-test.skipIf(!hasDom)("words in an agent's message: Delete, Comment, 👍 (plan review's order, no label picker); Delete saves a DELETION the Send tells the agent to remove", async () => {
+test.skipIf(!hasDom)("words in an agent's message: Delete, Comment, Quick label, 👍 (plan review's order); Delete saves a DELETION the Send tells the agent to remove", async () => {
   const saved: Annotation[] = [];
   const el = await render(AGENT, saved);
   await select(el, 'and a 429 waits for Retry-After');
-  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Looks good', 'Cancel']);
+  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Quick label', 'Looks good', 'Cancel']);
 
   await act(async () => document.querySelector<HTMLButtonElement>('.annotation-toolbar button[aria-label="Delete"], .annotation-toolbar button[title="Delete"]')!.click());
   await settle();

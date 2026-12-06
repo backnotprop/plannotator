@@ -825,7 +825,8 @@ function messageCommentEntry(annotation: Annotation, number: number, options: { 
   const words = annotation.htmlBlockAnchor != null ? htmlBlockQuote(annotation) : (annotation.originalText ?? '');
   // A Delete on the words (approval "inbox-toolbar-delete"): plan review's "Remove this", and its "I don't want this" line.
   const deletion = annotation.type === AnnotationType.DELETION;
-  const label = annotation.isQuickLabel && annotation.text ? `[${annotation.text}] ` : '';
+  const labelText = annotation.quickLabel || (annotation.isQuickLabel ? annotation.text : undefined);
+  const label = labelText ? `[${labelText}] ` : '';
   const multiline = /[\r\n]/.test(words);
   let out = `### ${number}. ${label}${deletion ? MESSAGE_DELETION.heading : (options.entry ?? 'Feedback on')}${multiline ? ':' : `: "${words}"`}\n`;
   if (multiline) {
@@ -839,8 +840,13 @@ function messageCommentEntry(annotation: Annotation, number: number, options: { 
   // A comment on a question's words: which question, and which choice (approval "inbox-annotate-own-and-questions").
   if (options.question) out += `${options.question}\n`;
   // A label's words are its heading; its tip is quoted under it, as the main export writes it (#2626).
-  if (annotation.isQuickLabel) out += quickLabelTipLine(annotation);
-  else if (annotation.text) out += `${annotation.text.split(/\r\n|\r|\n/).map((line) => `> ${line}`).join('\n')}\n`;
+  // When a highlight carries both a quick label (`quickLabel`) and a written comment (`text`), quote both.
+  if (annotation.isQuickLabel) {
+    out += quickLabelTipLine(annotation);
+    if (annotation.quickLabel && annotation.text) {
+      out += `${annotation.text.split(/\r\n|\r|\n/).map((line) => `> ${line}`).join('\n')}\n`;
+    }
+  } else if (annotation.text) out += `${annotation.text.split(/\r\n|\r|\n/).map((line) => `> ${line}`).join('\n')}\n`;
   else if (deletion) out += `> ${MESSAGE_DELETION.line}\n`;
   out += pictureLines(annotation);
   return `${out}\n`;

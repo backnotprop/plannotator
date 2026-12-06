@@ -146,14 +146,14 @@ async function saveRocket(name: string) {
   return field;
 }
 
-test.skipIf(!hasDom)('the tray is 👍, the saved emoji, the free +, then …; one free + always, two at the start, none at five; no words', async () => {
-  const SAVED: InboxReaction[] = [{ emoji: '🚀', label: 'Ship it' }, { emoji: '🧪' }, { emoji: '👀' }, { emoji: '🎉' }, { emoji: '❤️', label: 'Love it' }];
+test.skipIf(!hasDom)('the tray is 👍, the saved emoji, the free +, then …; one free + always, two at the start, none at eight; no words', async () => {
+  const SAVED: InboxReaction[] = [{ emoji: '🚀', label: 'Ship it' }, { emoji: '🧪' }, { emoji: '👀' }, { emoji: '🎉' }, { emoji: '❤️', label: 'Love it' }, { emoji: '🔥' }, { emoji: '✨' }, { emoji: '🎯' }];
   const expected: Record<number, (string | null)[]> = {
     0: ['looks-good', 'add', 'add', 'any'],
     1: ['looks-good', 'saved-0', 'add', 'any'],
     2: ['looks-good', 'saved-0', 'saved-1', 'add', 'any'],
-    4: ['looks-good', 'saved-0', 'saved-1', 'saved-2', 'saved-3', 'add', 'any'],
-    5: ['looks-good', 'saved-0', 'saved-1', 'saved-2', 'saved-3', 'saved-4', 'any'],
+    7: ['looks-good', 'saved-0', 'saved-1', 'saved-2', 'saved-3', 'saved-4', 'saved-5', 'saved-6', 'add', 'any'],
+    8: ['looks-good', 'saved-0', 'saved-1', 'saved-2', 'saved-3', 'saved-4', 'saved-5', 'saved-6', 'saved-7', 'any'],
   };
   for (const [n, layout] of Object.entries(expected)) {
     await render({ saved: SAVED.slice(0, Number(n)) });

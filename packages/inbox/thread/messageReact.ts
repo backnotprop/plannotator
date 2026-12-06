@@ -124,7 +124,7 @@ export const faceHover = {
   },
 };
 
-/** A skill emoji under the pointer (or keyboard focus): its card opens beside `anchor`, to the left first. */
+/** A skill emoji under the pointer (or keyboard focus): its card opens above `anchor` (flips below when short of room). */
 export type SkillPreviewAt = { reaction: InboxReaction & { skill: string }; agent: string; anchor: Element; machine?: string | null };
 export const skillPreview = store<SkillPreviewAt | null>(null);
 export const useSkillPreview = () => useSyncExternalStore(skillPreview.subscribe, skillPreview.get, () => null);
