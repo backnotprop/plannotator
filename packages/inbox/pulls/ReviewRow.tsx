@@ -42,7 +42,7 @@ import { DocketRowMark, docketMarkWord } from './DocketMark';
 import { NEW_COMMITS_WORD, REVIEWED_WORD } from './reviewedMarks';
 import { useRowPick } from './reviewPicks';
 import { useRowMergedHere } from './mergedHere';
-import { useMergedTurn } from './mergedTurn';
+import { useMergedTurn, useMergedTurnReached } from './mergedTurn';
 import { PickMark } from '../components/PickBar';
 import { useRef, type CSSProperties } from 'react';
 
@@ -188,6 +188,8 @@ function prStateWords(state: InboxPull['state'], platform: InboxPull['platform']
 }
 
 /** A screen reader's words, each after a comma, for what has none. */
+/** A row merged here before its turn: as it was picked for the Merge (mergedTurn.ts). */
+const TICKED = { picked: true, failed: null } as const;
 const srList = (words: readonly (string | null | undefined | false)[]) => words.filter(Boolean).map((w) => `, ${w}`).join('');
 
 export interface ReviewRowProps {
@@ -227,8 +229,9 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const level = judged?.level ?? (riskFailure ? 'failed' : undefined);
   const landing = reviewRowLanding(row, shown);
   // A Merge from the picks just took its open PRs (mergedHere.ts): merged, as a shipped row, until the list is read
-  // again. It turns into merged as its merge is answered (mergedTurn.ts).
-  const mergedHere = useRowMergedHere(row);
+  // again. It turns into merged at its turn after its merge is answered, its ticked box until then (mergedTurn.ts).
+  const turn = useMergedTurnReached(useRowMergedHere(row));
+  const mergedHere = turn.merged;
   const mergedAt = mergedHere?.at ?? null;
   const rowRef = useRef<HTMLButtonElement>(null);
   useMergedTurn(rowRef, mergedHere);
@@ -252,7 +255,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const docketMark = docketed && !shipMark;
   // Picking (reviewPicks.tsx): the box takes the same place, so no title moves; the marks it covers are still said.
   const picking = useRowPick(row);
-  const pick = mergedAt ? null : picking;
+  const pick = mergedAt ? null : turn.waiting ? TICKED : picking;
   const coveredWords = pick && (docketMark || reviewedMark) ? (docketMark ? docketMarkWord(reviewedMark) : reviewedMark === 'reviewed' ? REVIEWED_WORD : NEW_COMMITS_WORD) : null;
   return (
     <button

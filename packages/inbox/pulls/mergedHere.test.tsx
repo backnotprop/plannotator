@@ -193,9 +193,10 @@ test('after a Merge the rows stay, merged, until the hold after the last one end
   await answerMerged(1);
 
   expect($('[data-reviews-pick-bar]')).toBeNull();
+  tick(MERGED_TIMING.staggerMs);
   expect(mergedLook(7) && mergedLook(8)).toBe(true);
   expect(reads).toBe(0);
-  tick(MERGED_TIMING.holdMs - 1);
+  tick(MERGED_TIMING.holdMs - 1 - MERGED_TIMING.staggerMs);
   expect(reads).toBe(0);
   expect(mergedLook(7) && mergedLook(8)).toBe(true);
   tick(1);
@@ -271,19 +272,24 @@ test('while picking goes on after a refusal, a row that merged here can’t be p
   expect(mergedLook(8)).toBe(true);
 });
 
+const turns = () => animations.filter(({ el }) => el.parentElement?.classList.contains('ib-rvr-mark')).map(({ el, keyframes, options }) => ({ row: el.closest('[data-reviews-row]')!.getAttribute('data-reviews-row'), from: keyframes[0], delay: options.delay }));
+
 test('each row turns into merged as its answer comes, a beat after one answered with it; reduced motion: nothing moves', async () => {
   if (!hasDom) return;
+  jest.useFakeTimers();
   mount();
   await mergePicked(7, 8);
-  const turns = () => animations.filter(({ el }) => el.parentElement?.classList.contains('ib-rvr-mark')).map(({ el, keyframes, options }) => ({ row: el.closest('[data-reviews-row]')!.getAttribute('data-reviews-row'), from: keyframes[0], delay: options.delay }));
   await answerMerged(0);
   // In the list's order: #8 first.
   expect(turns()).toEqual([{ row: rowId(8), from: { opacity: 0, transform: 'scale(0.9)' }, delay: 0 }]);
-  // The second answer at the same moment: its row turns `staggerMs` after the first.
+  // The second answer at the same moment: its row turns `staggerMs` after the first, its box ticked until then.
   await answerMerged(1);
+  expect(turns().map(({ row }) => row)).toEqual([rowId(8)]);
+  expect(rowEl(7)!.querySelector('.ib-rvr-mark > .ib-pick-mark')).not.toBeNull();
+  tick(MERGED_TIMING.staggerMs);
   expect(turns().map(({ row, delay }) => [row, delay])).toEqual([
     [rowId(8), 0],
-    [rowId(7), MERGED_TIMING.staggerMs],
+    [rowId(7), 0],
   ]);
   expect(animations.filter(({ el }) => el.matches('[data-ship-words]'))).toHaveLength(2);
 
@@ -298,7 +304,33 @@ test('each row turns into merged as its answer comes, a beat after one answered 
   await mergePicked(7, 8);
   await answerMerged(0);
   await answerMerged(1);
+  tick(MERGED_TIMING.staggerMs);
   expect(mergedLook(7) && mergedLook(8)).toBe(true);
   expect(animations.length).toBeGreaterThan(0);
   expect(animations.flatMap(({ keyframes }) => keyframes).some((frame) => 'transform' in frame)).toBe(false);
+});
+
+test('three merges answered at once: until the last turn, each row shows its ticked box or its merged icon, never an empty place', async () => {
+  if (!hasDom) return;
+  jest.useFakeTimers();
+  mount();
+  await mergePicked(7, 8, 9);
+  await answerMerged(0);
+  await answerMerged(1);
+  await answerMerged(2);
+  // Every pick went: picking is over and its bar gone.
+  expect($('[data-reviews-pick-bar]')).toBeNull();
+  // A merged icon waiting on a delayed animation is not yet seen (it fills backwards from nothing).
+  const seen = (n: number) => {
+    const row = rowEl(n)!;
+    if (row.querySelector('.ib-rvr-mark > .ib-pick-mark [data-on], .ib-rvr-mark > .ib-pick-mark[data-on]')) return 'box';
+    const icon = row.querySelector('.ib-rvr-mark > [data-card-mark="merged"]');
+    if (icon && turns().every((turn) => turn.row !== rowId(n) || !turn.delay)) return 'merged';
+    return 'empty';
+  };
+  for (let step = 0; step <= 3 * MERGED_TIMING.staggerMs; step += 10) {
+    expect([7, 8, 9].map(seen)).not.toContain('empty');
+    tick(10);
+  }
+  expect([7, 8, 9].map(seen)).toEqual(['merged', 'merged', 'merged']);
 });

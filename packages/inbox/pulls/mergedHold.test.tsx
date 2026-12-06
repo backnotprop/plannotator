@@ -5,7 +5,9 @@
  *    merged row away early, all at once: the Docket view keeps only open PRs in the docket, so it would;
  *  - the Docket line's count or the view's empty state saying something other than the rows on screen;
  *  - the board beside the list (useBoardInProject) dropping the merged PRs before the list does;
- *  - the page leaving during the hold dropping the read, so the list stays as it was.
+ *  - the page leaving during the hold dropping the read, so the list stays as it was;
+ *  - a long run, or a merge never answered, holding the list past the cap;
+ *  - a read between Confirm and the first answer leaving the held rows looking open.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No gh: the window's fetch is stubbed.
  */
@@ -242,6 +244,8 @@ test('Docket view: every picked row turns merged and stays, with the count and t
   await answerMerged(2);
   arrive(allMerged, {});
   expect(shownRows()).toHaveLength(3);
+  // Answered together, the rows turn a beat apart.
+  tick(2 * MERGED_TIMING.staggerMs);
   expect([7, 8, 9].every(mergedLook)).toBe(true);
   // What is said over the list agrees with the rows on screen; no empty view under them; the board keeps them.
   expect($('[data-pulls-scope-docket]')!.getAttribute('data-pulls-scope-docket')).toBe('0/3');
@@ -274,6 +278,7 @@ test('All: an answer during the hold that no longer lists the merged PRs leaves 
   arrive(modelOf([sent[0]!.key === key(7) ? pull(8) : pull(7), pull(9)]));
   await answerMerged(1);
   arrive(rest);
+  tick(MERGED_TIMING.staggerMs);
   expect(shownRows().sort()).toEqual([rowId(7), rowId(8), rowId(9)].sort());
   expect(mergedLook(7) && mergedLook(8)).toBe(true);
 
@@ -298,5 +303,66 @@ test('the page leaving during the hold reads the list then, once', async () => {
   leave();
   expect(reads).toBe(1);
   tick(10_000);
+  expect(reads).toBe(1);
+});
+
+test('a run whose last merge is never answered: the hold ends at its cap, the list and board read once', async () => {
+  if (!hasDom) return;
+  jest.useFakeTimers();
+  let rest: InboxPullsAnswer = MODEL;
+  const { arrive } = draw('all', () => rest);
+  await settle();
+  expect(boardCount()).toBe(3);
+  await mergePicked(7, 8, 9);
+  await answerMerged(0);
+  await answerMerged(1);
+  const left = [7, 8, 9].find((n) => !sent.slice(0, 2).some((s) => s.key === key(n)))!;
+  rest = modelOf([pull(left)]);
+  arrive(rest);
+  expect(shownRows()).toHaveLength(3);
+  expect(boardCount()).toBe(3);
+
+  // The third merge never answers: no 1.2 s after a last answer comes, but the cap from the first answer does.
+  tick(MERGED_TIMING.capMs - MARGIN);
+  expect(reads).toBe(0);
+  expect(shownRows()).toHaveLength(3);
+  tick(MARGIN);
+  tick(0);
+  expect(reads).toBe(1);
+  expect(shownRows()).toEqual([rowId(left)]);
+  expect(boardCount()).toBe(1);
+  tick(20_000);
+  expect(reads).toBe(1);
+});
+
+test('the page leaving mid-run, no read waiting yet, ends the hold and reads once', async () => {
+  if (!hasDom) return;
+  jest.useFakeTimers();
+  const { leave } = draw('all', () => MODEL);
+  await settle();
+  await mergePicked(7, 8);
+  await answerMerged(0);
+  expect(sent).toHaveLength(2);
+  leave();
+  expect(reads).toBe(1);
+  tick(20_000);
+  expect(reads).toBe(1);
+});
+
+test('a read landing between Confirm and the first answer: the held rows still turn merged', async () => {
+  if (!hasDom) return;
+  jest.useFakeTimers();
+  const { arrive } = draw('all', () => MODEL);
+  await settle();
+  await mergePicked(7, 8);
+  // The same PRs, read again (new objects), before any merge is answered.
+  arrive(modelOf([pull(7), pull(8), pull(9)]));
+  await answerMerged(0);
+  const first = Number(sent[0]!.key.split('#')[1]);
+  expect(mergedLook(first)).toBe(true);
+  await answerMerged(1);
+  tick(MERGED_TIMING.staggerMs);
+  expect(mergedLook(7) && mergedLook(8)).toBe(true);
+  tick(MERGED_TIMING.holdMs);
   expect(reads).toBe(1);
 });
