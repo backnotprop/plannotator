@@ -13,8 +13,8 @@ const originalFetch = globalThis.fetch;
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function Harness({ onInstalled }: { onInstalled: () => Promise<void> }) {
-  const install = useCallFlowInstall(onInstalled, 10);
+function Harness({ onInstalled, pollIntervalMs }: { onInstalled: () => Promise<void>; pollIntervalMs: number }) {
+  const install = useCallFlowInstall(onInstalled, pollIntervalMs);
   return (
     <div>
       <span data-state>{install.status.state}</span>
@@ -25,14 +25,14 @@ function Harness({ onInstalled }: { onInstalled: () => Promise<void> }) {
   );
 }
 
-async function render(onInstalled: () => Promise<void>) {
+async function render(onInstalled: () => Promise<void>, pollIntervalMs = 10) {
   if (!host) {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
   }
   await act(async () => {
-    root!.render(<Harness onInstalled={onInstalled} />);
+    root!.render(<Harness onInstalled={onInstalled} pollIntervalMs={pollIntervalMs} />);
     await Promise.resolve();
   });
 }
@@ -119,24 +119,29 @@ describe('useCallFlowInstall', () => {
 
   test.skipIf(!hasDom)('surfaces a failed start as error and retries with a fresh POST', async () => {
     let posts = 0;
-    globalThis.fetch = async (input, init) => {
-      const url = String(input);
+    // Like the server, install-status reports what the latest POST left
+    // behind: an error persists until the next POST retries. (A status stub
+    // that said done while the POST said error let a 10 ms poll overwrite the
+    // error before the test could see it.)
+    let serverStatus: CallFlowInstallStatus = { state: 'idle' };
+    globalThis.fetch = async (_input, init) => {
       if ((init?.method ?? 'GET') === 'POST') {
         posts++;
-        if (posts === 1) {
-          return jsonResponse({
-            state: 'error',
-            error: 'Call flow needs Node.js 22.18 or newer, which was not found on PATH.',
-            reason: 'node-unavailable',
-          });
-        }
-        return jsonResponse({ state: 'done', languageIds: ['javascript-typescript'] });
+        serverStatus = posts === 1
+          ? {
+              state: 'error',
+              error: 'Call flow needs Node.js 22.18 or newer, which was not found on PATH.',
+              reason: 'node-unavailable',
+            }
+          : { state: 'done', languageIds: ['javascript-typescript'] };
       }
-      return jsonResponse({ state: 'done', languageIds: ['javascript-typescript'] });
+      return jsonResponse(serverStatus);
     };
 
     let installedCalls = 0;
-    await render(async () => { installedCalls++; });
+    // Both POSTs answer with a final state, so this test needs no polling:
+    // an interval far longer than the test keeps timers out of it.
+    await render(async () => { installedCalls++; }, 60_000);
     await clickInstall();
     await waitForState('error');
     expect(host?.querySelector('[data-error]')?.textContent).toContain('Node.js 22.18 or newer');
