@@ -5,7 +5,7 @@ import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
-import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { RowAgents, RowAgentTiles, rowScriptOf } from './RowAgents';
@@ -18,7 +18,7 @@ import { notePressPointer, pressRow } from '../starPress';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
 import { SidebarTrigger, useSidebar } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
-import { inboxRowArchived } from '@plannotator/core/inbox-types';
+import { useListFold } from '../coordinator/useListFold';
 import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, useScheduled } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
@@ -58,7 +58,7 @@ import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
@@ -712,8 +712,8 @@ export function InboxList(props: InboxListProps) {
   // across a resize past the phone width, its scroll are kept).
   const bodyRef = useRef<HTMLDivElement>(null);
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
-  // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
-  const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
+  // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body. Then a coordinator's threads fold into its one row (coordinator/useListFold.tsx), grouped view and no typed words only.
+  const { sections: titled, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0), fold = useListFold(titled, !asList && !asAgents && !titleQuery, props.rememberLook !== false), sections = fold.sections;
   const pick = useListPicks({ sections: sections, isOpen: (id) => (asList && id !== 'snoozed') || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
   const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: asList ? 'list' : asAgents ? 'agents' : 'groups', filter: titleQuery, picks: props.listFilter?.filter }); // A phone draws rows as they are scrolled to; a computer every row.
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
@@ -806,7 +806,7 @@ export function InboxList(props: InboxListProps) {
     return true;
   }, []);
   const resizable = props.narrow && !isMobile;
-  const visible = sections.filter((s) => s.threads.length > 0);
+  const visible = sections.filter((s) => s.threads.length > 0 || fold.hosts(s.id));
   /** Mark all as read (the ⋮'s, a band's menu): these drawn rows, each written as its thread is now (bulkWrites.ts `markAllRead`). */
   const markAllRead = props.bulk ? (rows: readonly InboxListRow[]) => (rows.length > 0 ? props.bulk!.markAllRead(rows) : undefined) : undefined;
   // List's rows (listView.ts): every group's but the Snoozed band's, newest first, each keeping its place until the
@@ -1200,12 +1200,12 @@ export function InboxList(props: InboxListProps) {
                 >
                   {section.label}{' '}
                   <span className="ib-n" data-new={fresh ? '' : undefined}>
-                    {formatCount(liveCount(section.threads))}
+                    {formatCount(fold.count(section))}
                     {fresh && <span className="ib-sr">, new since closed</span>}
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}
                 </GroupBand>
-                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id))}
+                {open && fold.rows(section, mount, renderRow, props.phone ? 'phone' : twoLine ? 'narrow' : 'wide', look.relativeTime, pinColumn)}
               </div>
             );
           })}
