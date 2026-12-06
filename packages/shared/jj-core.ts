@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { splitPatchFiles } from "@plannotator/core/diff-paths";
 import {
   type DiffResult,
   type DiffType,
@@ -440,17 +441,16 @@ export async function getJjDiffFingerprint(
   }
 }
 
-function dropHunklessGitDiffChunks(patch: string): string {
+/**
+ * A file starts only after a `\n` (`splitPatchFiles`): a changed line holding
+ * a lone CR, U+2028 or U+2029 before `diff --git ` would otherwise split off a
+ * hunkless phantom chunk here, and the rest of its file would be dropped.
+ */
+export function dropHunklessGitDiffChunks(patch: string): string {
   if (!patch.includes("diff --git ")) return patch;
 
-  const chunks = patch.split(/^diff --git /m);
-  const prefix = chunks.shift() ?? "";
-  const filtered = chunks
-    .filter(hasReviewableGitDiffChunk)
-    .map((chunk) => `diff --git ${chunk}`)
-    .join("");
-
-  return `${prefix}${filtered}`;
+  const { prefix, files } = splitPatchFiles(patch);
+  return `${prefix}${files.filter(hasReviewableGitDiffChunk).join("")}`;
 }
 
 function hasReviewableGitDiffChunk(chunk: string): boolean {

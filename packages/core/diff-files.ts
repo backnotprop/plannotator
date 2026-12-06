@@ -7,7 +7,7 @@
  * Browser-safe and dependency-free.
  */
 
-import { parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines } from "./diff-paths";
+import { parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines, patchHeaderLines, splitPatchFiles } from "./diff-paths";
 
 /**
  * Change type derived from the diff's metadata lines. 'modified' is the
@@ -53,18 +53,13 @@ export function stripPatchColor(rawPatch: string): string {
 
 /**
  * One chunk per file: a file starts at a `diff --git ` that opens the patch or
- * follows a `\n`. Not a multiline `^`, which also matches after a lone `\r`,
- * U+2028 or U+2029: content holding one of those before `diff --git a/x b/y`
- * would split off a phantom file and cut the real one short. Lines are `\n`
- * lines everywhere else here, so a CRLF patch splits exactly as before.
+ * follows a `\n` (`splitPatchFiles`). Not a multiline `^`, which also matches
+ * after a lone `\r`, U+2028 or U+2029: content holding one of those before
+ * `diff --git a/x b/y` would split off a phantom file and cut the real one
+ * short.
  */
 function splitDiffChunks(rawPatch: string): string[] {
-  const header = "diff --git ";
-  const starts: number[] = rawPatch.startsWith(header) ? [0] : [];
-  for (let at = rawPatch.indexOf(`\n${header}`); at !== -1; at = rawPatch.indexOf(`\n${header}`, at + 1)) {
-    starts.push(at + 1);
-  }
-  return starts.map((start, index) => rawPatch.slice(start, starts[index + 1] ?? rawPatch.length));
+  return splitPatchFiles(rawPatch).files;
 }
 
 /**
@@ -146,9 +141,14 @@ export interface PatchBlobIds {
   newId: string;
 }
 
-/** A file's `index` blob ids; null when there is no such line (GitLab's rebuilt patches) or a side does not exist (all zeros). */
+/**
+ * A file's `index` blob ids; null when there is no such line (GitLab's and
+ * GitHub's rebuilt patches) or a side does not exist (all zeros). Read from
+ * the file's header lines only, so a changed line holding a lone CR, U+2028 or
+ * U+2029 before `index <id>..<id>` cannot name the blobs the file is read from.
+ */
 export function patchBlobIds(patch: string): PatchBlobIds | null {
-  const ids = /^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})/m.exec(patch);
+  const ids = patchHeaderLines(patch).map((line) => /^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})/.exec(line)).find((match) => match !== null) ?? null;
   if (!ids || /^0+$/.test(ids[1]!) || /^0+$/.test(ids[2]!)) return null;
   return { oldId: ids[1]!, newId: ids[2]! };
 }

@@ -26,6 +26,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { rmSync } from "node:fs";
+import { hasPatchLine, splitPatchFiles } from "@plannotator/core/diff-paths";
 import {
   type ReviewJjRuntime,
   detectJjWorkspace,
@@ -953,10 +954,18 @@ async function jjSnapshotPatch(
   if (result.exitCode !== 0) {
     throw new Error((result.stderr.trim() || "Jujutsu diff failed.").slice(0, 2_000));
   }
-  return result.stdout
-    .split(/(?=^diff --git )/m)
-    .filter((chunk) => !/^Binary files /m.test(chunk))
-    .join("");
+  return dropBinaryPatchFiles(result.stdout);
+}
+
+/**
+ * The patch without its binary files (`git apply` cannot replay jj's binary
+ * entries). Files start, and `Binary files ` lines are read, only after a
+ * `\n`: a changed line holding a lone CR, U+2028 or U+2029 before either text
+ * would otherwise split its file in two or drop it from the snapshot.
+ */
+export function dropBinaryPatchFiles(patch: string): string {
+  const { prefix, files } = splitPatchFiles(patch);
+  return [prefix, ...files].filter((chunk) => !hasPatchLine(chunk, "Binary files ")).join("");
 }
 
 async function materializeJjSnapshot(

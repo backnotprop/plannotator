@@ -1,3 +1,5 @@
+import { patchFileStarts } from '@plannotator/core/diff-paths';
+
 /**
  * Compose the per-message "changes under review" preamble for Ask AI.
  *
@@ -42,8 +44,13 @@ export function buildSessionReviewIdentity(review: {
   patch?: string | null;
 }): string {
   const files: string[] = [];
-  for (const match of (review.patch ?? '').matchAll(/^diff --git a\/.+? b\/(.+)$/gm)) {
-    files.push(match[1]);
+  // Header lines are `\n` lines: a changed line's `diff --git a/x b/y` after a
+  // lone CR, U+2028 or U+2029 is content, not a file to name.
+  const patch = review.patch ?? '';
+  for (const start of patchFileStarts(patch)) {
+    const end = patch.indexOf('\n', start);
+    const match = /^diff --git a\/.+? b\/(.+)$/m.exec(patch.slice(start, end === -1 ? patch.length : end));
+    if (match) files.push(match[1]);
   }
   const lines: string[] = [];
   if (review.diffType) {
