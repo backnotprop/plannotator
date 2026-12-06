@@ -262,6 +262,7 @@ import {
 import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
+import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
 import { InboxError, inboxDir } from "./schema";
 import type { InboxLog, InboxLogFactory } from "./store-log/log";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
@@ -4897,19 +4898,18 @@ export class InboxStore {
     let nextName: string | null = root.thread_name ?? null;
     let nameChanged = false;
     if (input.name !== undefined) {
-      const checked = checkInboxThreadName(input.name);
-      if (!checked.ok) throw new InboxError("validation_error", `name: ${checked.message}`, { field: "name" });
-      if (root.thread_name !== checked.name) {
-        const holders = this.openThreadsNamed(root.project_id, checked.name, rootId);
+      const name = checkAgentRenameName(input.name);
+      if (root.thread_name !== name) {
+        const holders = this.openThreadsNamed(root.project_id, name, rootId);
         if (holders.length > 0) {
           const shown = holders.length === 1 ? (this.messages.get(holders[0]!)?.thread_name ?? null) : null;
           const message =
-            shown === null || inboxThreadNameKey(shown) === inboxThreadNameKey(checked.name)
-              ? `Another open thread in this project is already named "${shown ?? checked.name}".`
-              : `Another open thread in this project, "${shown}", still answers to "${checked.name}".`;
+            shown === null || inboxThreadNameKey(shown) === inboxThreadNameKey(name)
+              ? `Another open thread in this project is already named "${shown ?? name}".`
+              : `Another open thread in this project, "${shown}", still answers to "${name}".`;
           throw new InboxError("thread_name_taken", message, { field: "name", ...(holders.length === 1 ? { thread_id: holders[0] } : {}) });
         }
-        nextName = checked.name;
+        nextName = name;
         nameChanged = true;
       }
     }
@@ -4917,15 +4917,9 @@ export class InboxStore {
     let nextSubject: string | null = root.subject ?? null;
     let subjectChanged = false;
     if (input.subject !== undefined) {
-      if (typeof input.subject !== "string" || input.subject.trim() === "") {
-        throw new InboxError("validation_error", "subject: must be a non-empty one-line string.", { field: "subject" });
-      }
-      const checked = checkInboxSubject(input.subject);
-      if (!checked.ok || checked.subject === null) {
-        throw new InboxError("validation_error", `subject: ${checked.ok ? "must be a non-empty one-line string." : checked.message}`, { field: "subject" });
-      }
-      if ((root.subject ?? null) !== checked.subject) {
-        nextSubject = checked.subject;
+      const subject = checkAgentRenameSubject(input.subject);
+      if ((root.subject ?? null) !== subject) {
+        nextSubject = subject;
         subjectChanged = true;
       }
     }
