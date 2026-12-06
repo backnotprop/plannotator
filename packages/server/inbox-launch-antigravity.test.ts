@@ -1,7 +1,9 @@
 /**
  * Antigravity through the real launch engine (inbox-launch.ts with its own hosts) and the real wake
  * (inbox-vibe-wake.ts, Antigravity's claim folder), against the fake `agy` (tests/helpers/fake-agy-launch.ts), never
- * the real one. What each test guards: To offers Antigravity only with `agy` there and the testing switch set; a Send runs `agy acp` in the
+ * the real one. What each test guards: To offers Antigravity only with `agy` there and the testing switch set, and
+ * with it unset every refusal and list reads as main's; a routine never names it; a session started with the switch on
+ * is still woken, stopped and resumed after it goes off, and its line never reads missing; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
  * reply during a turn waits for it; Stop is `session/cancel` then stdin (no `session/close`); the next reply runs a new
  * `agy acp` that loads the session with the same identity; signed out and too old are one plain line; an approval is
@@ -20,6 +22,9 @@ import { inboxAgentsGroup } from "./inbox-agents-list";
 import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
 import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-antigravity-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
+import { createInboxScheduled } from "./inbox-scheduled";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -99,7 +104,7 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchO
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
     deliver: (session, text) => launch.deliver("antigravity", session, text),
     launched,
-    agent: { host: "antigravity", claimDir: "antigravity-deliver" },
+    agent: { host: "antigravity", name: "Antigravity", claimDir: "antigravity-deliver" },
     log: () => {},
   });
   cleanup.push(() => wake.stop());
@@ -131,15 +136,80 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchO
 }
 
 describe("Antigravity through the launch engine, against the fake agy", () => {
-  test("with the testing switch unset, To never offers Antigravity even with agy on PATH, and a Send naming it runs nothing; set, it is offered", async () => {
+  test("with the testing switch unset, everything a person or an agent reads is main's: no row or not_ready entry, main's to.launch refusal, no availability; set, it is offered", async () => {
     const off = setup({ switchOn: false });
-    expect((await off.launch.composeBlock())!.agents.map((a) => a.agent)).not.toContain("antigravity");
-    await expect(off.send("Hello")).rejects.toThrow("Antigravity can't be started here");
+    // Not even a not_ready entry: a linked machine's window never gets the new kind.
+    expect(JSON.stringify(await off.launch.composeBlock())).not.toContain("antigravity");
+    const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe"';
+    const mains = `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
+    await expect(off.send("Hello")).rejects.toThrow(mains);
+    expect(() => off.launch.target({ launch: { agent: "nobody", project_id: off.project.id } })).toThrow(mains);
+    expect(off.launch.availableFor("antigravity")).toBeNull();
+    expect(off.launch.trustsFolder("antigravity", off.folder)).toBeNull();
     expect(off.fake.starts()).toHaveLength(0);
 
     const on = setup();
     expect((await on.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("antigravity");
+    expect(() => on.launch.target({ launch: { agent: "nobody", project_id: on.project.id } })).toThrow('"mistral-vibe" | "antigravity", project_id }');
   });
+
+  test("a routine never names Antigravity, the switch on or off: main's agent refusal, also when the agent comes from an Antigravity session's host", async () => {
+    for (const switchOn of [false, true]) {
+      const t = setup({ switchOn });
+      const scheduled = createInboxScheduled({
+        store: t.store,
+        launch: t.launch,
+        on: () => true,
+        launchOn: () => t.launch.settingsState().enabled,
+        resolveProject: async () => t.project,
+        recordAttachments: async () => [],
+        displayFolder: (p) => p,
+        log: () => {},
+      });
+      cleanup.push(() => scheduled.stop());
+      const mains = "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.";
+      const direct = scheduled.create({ name: "Daily", prompt: "Check.", schedule: null, folder: { project_id: t.project.id }, agent: "antigravity" }, { kind: "person" });
+      await expect(direct).rejects.toThrow(mains);
+      const tools: Record<string, (input: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
+      const server = { registerTool: (name: string, _config: unknown, handler: (input: Record<string, unknown>) => Promise<never>) => void (tools[name] = handler) } as unknown as McpServer;
+      registerInboxScheduledTool(server, { scheduledOn: () => true, scheduled: () => scheduled });
+      const made = await tools.routine!({ op: "create", name: "Daily", prompt: "Check.", folder: { scratch: true }, agent_host: "antigravity", agent_session: "0b3e5c1a-2f4d-4e6b-8a9c-1d2e3f4a5b6c", agent_name: "Antigravity" });
+      expect(made.isError).toBe(true);
+      expect(made.content[0]!.text).toContain(`validation_error: ${mains}`);
+      expect(scheduled.list()).toHaveLength(0);
+    }
+  });
+
+  test("a session started with the switch on is still woken, stopped and resumed once it is off, and its line never reads missing", async () => {
+    const t = setup();
+    const root = await t.send("First job.");
+    const ref = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+    delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
+
+    const one = t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" }).reply!;
+    await until("the reply woke it", () => t.store.message(one.id)!.delivery);
+    expect(t.fake.promptTexts().some((text) => text.includes("Also check the links."))).toBe(true);
+
+    expect((await t.stopRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+    const first = t.fake.starts()[0]!.pid;
+    await until("the process ended", () => !t.fake.alive(first));
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-2" });
+    const again = await until("a second agy acp", () => t.fake.starts()[1]);
+    expect((await until("it loaded the session", () => t.fake.rpc("session/load").find((call) => call.pid === again.pid))).params.sessionId).toBe(ref);
+    await until("the reply went in on it", () => t.fake.rpc("session/prompt").some((call) => call.pid === again.pid && JSON.stringify(call.params.prompt).includes("Please go on.")));
+
+    // A resume that fails reads agy's availability afresh: agy is there, so the line is the failure, never "missing".
+    expect((await t.stopRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+    await until("the second process ended", () => !t.fake.alive(again.pid));
+    t.fake.set({ signedOut: true });
+    t.store.sendReply(root.id, { words: "One more.", idempotency_key: "reply-3" });
+    const line = await until("the resume failed", async () => {
+      const run = await t.launch.runOf(root.id);
+      return run && (run.state === "failed" || run.state === "missing") ? run : null;
+    });
+    expect(line.state).toBe("failed");
+  }, 30_000);
 
   test("To offers Antigravity only when agy is there", async () => {
     const ready = setup();

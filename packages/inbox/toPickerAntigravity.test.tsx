@@ -102,8 +102,11 @@ function render(start: Awaited<ReturnType<typeof serverBlock>>) {
 
 const antigravityRow = (el: HTMLElement) => el.querySelector('[data-compose-start="antigravity"]');
 
-test.skipIf(!hasDom)('With agy on PATH but the testing switch unset, To has no Antigravity row', async () => {
-  const el = render(await serverBlock(false));
+test.skipIf(!hasDom)('With agy on PATH but the testing switch unset, To has no Antigravity row and the block names it nowhere', async () => {
+  const start = await serverBlock(false);
+  // As on main, where it has no host: no row, no not_ready entry (a linked machine's window never gets the new kind).
+  expect(JSON.stringify(start.block)).not.toContain('antigravity');
+  const el = render(start);
   expect(antigravityRow(el)).toBeNull();
   expect(el.textContent).not.toContain('Antigravity');
 });

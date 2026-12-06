@@ -79,7 +79,7 @@ import {
   type HomeFolderListing,
   type HomeFolderRefusal,
 } from "./inbox-home-folders";
-import { createFolderReader, driveOf, outsideHome } from "./inbox-folder-reader";
+import { createFolderReader, outsideHome } from "./inbox-folder-reader";
 import { createDriveList } from "./inbox-drives";
 import { checkGitRemote, cloneTarget, defaultCloneFolder, originKeyOf, readLastCloneFolder, runGitClone, tildeOf, writeLastCloneFolder, type CloneRun } from "./inbox-launch-clone";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
@@ -663,6 +663,13 @@ export function createInboxLaunch(options: {
   /** By each host's own `agent`, so the key a record is looked up by is the agent the host writes. */
   const hosts = Object.fromEntries([...ownHosts, ...(options.hosts?.(context) ?? [])].map((host) => [host.agent, host])) as Record<string, AgentHost>;
   const hostList: AgentHost[] = Object.values(hosts);
+  /**
+   * The hosts a new start may name now (`offered`): every lookup for a person or an agent (To, a Send, a routine, the
+   * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
+   * already started (wake, resume, Stop, their line).
+   */
+  const offeredHosts = (): AgentHost[] => hostList.filter((host) => host.offered?.() !== false);
+  const offeredHost = (agent: string): AgentHost | null => (Object.hasOwn(hosts, agent) && hosts[agent]!.offered?.() !== false ? hosts[agent]! : null);
   /** Whose trust a folder needs: the launch's own agent's, also when T3 Code runs it (the same agent runs in that folder). */
   const trustHostOf = (launch: InboxLaunchRecord, host: LaunchHost): LaunchHost => (isAppHost(host) && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : host);
   /** The host of a launch's agent; null for an agent with no host here. One that asked for T3 Code and didn't fall back: T3 Code's. */
@@ -2076,7 +2083,7 @@ ${result.text}`);
    * window only: an agent's call, MCP and the CLI (no same-origin fetch) and a linked
    * machine without the window's mark get `window_only`; a phone's door never reaches it (a machine-only door route).
    */
-  const homeFolders = async (req: Request, via: string, door: { platform: string; window: boolean } | null): Promise<Response> => {
+  const homeFolders = async (req: Request, _via: string, door: { platform: string; window: boolean } | null): Promise<Response> => {
     if (req.method !== "GET") return json({ error: "Use GET." }, 405);
     const window = door ? door.window : req.headers.get("sec-fetch-site") === "same-origin";
     if (!window) return json({ error: "Folders are listed in the Inbox window only.", code: "window_only" }, 403);
@@ -2119,7 +2126,7 @@ ${result.text}`);
   };
 
   /** The folder reads' guard (`homeFolders`): the owner's window only, here or through a linked machine's forward. */
-  const windowRead = (req: Request, via: string, door: { platform: string; window: boolean } | null): Response | null => {
+  const windowRead = (req: Request, _via: string, door: { platform: string; window: boolean } | null): Response | null => {
     if (req.method !== "GET") return json({ error: "Use GET." }, 405);
     const window = door ? door.window : req.headers.get("sec-fetch-site") === "same-origin";
     if (!window) return json({ error: "Folders are read in the Inbox window only.", code: "window_only" }, 403);
@@ -2131,7 +2138,7 @@ ${result.text}`);
    * places for the project, read now and only now (inbox-launch-places.ts), waited on at most START_PLACES_WAIT_MS.
    * The person's window only, as the folder listing (a linked machine's window through its forward, with the mark).
    */
-  const placesRoute = async (req: Request, via: string, door: { platform: string; window: boolean } | null): Promise<Response> => {
+  const placesRoute = async (req: Request, _via: string, door: { platform: string; window: boolean } | null): Promise<Response> => {
     if (req.method !== "GET") return json({ error: "Use GET." }, 405);
     const window = door ? door.window : req.headers.get("sec-fetch-site") === "same-origin";
     if (!window) return json({ error: "Places are listed in the Inbox window only.", code: "window_only" }, 403);
@@ -2657,7 +2664,7 @@ ${result.text}`);
       if (!to || typeof to !== "object" || !("launch" in to)) return null;
       if (!enabled()) return null;
       const value = (to as { launch: unknown }).launch as Record<string, unknown> | null;
-      const host = value && typeof value === "object" && typeof value.agent === "string" && Object.hasOwn(hosts, value.agent) ? hosts[value.agent]! : null;
+      const host = value && typeof value === "object" && typeof value.agent === "string" ? offeredHost(value.agent) : null;
       if (host && value!.scratch === true && value!.project_id === undefined) return { agent: host.agent, scratch: true, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
       // "Another folder on <machine>…": a folder under home that is not a project yet (`~/…`).
       // `create: true` (Create a folder): its last folder may not be there yet; the Send makes it.
@@ -2674,7 +2681,7 @@ ${result.text}`);
         return { agent: host.agent, folder: value!.folder, ...(value!.create === true ? { create: true as const } : {}), ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
       }
       if (!host || typeof value!.project_id !== "string") {
-        const agent = hostList.map((h) => `"${h.agent}"`).join(" | ");
+        const agent = offeredHosts().map((h) => `"${h.agent}"`).join(" | ");
         throw new InboxError("validation_error", `to.launch: { agent: ${agent}, project_id }, { agent: ${agent}, folder } or { agent: ${agent}, scratch: true }.`, { field: "to.launch" });
       }
       return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
@@ -2688,7 +2695,7 @@ ${result.text}`);
      */
     async resumeTarget(agent: string, project_id: string, session: string): Promise<InboxLaunchTarget | null> {
       if (!enabled()) return null;
-      const host = Object.hasOwn(hosts, agent) ? hosts[agent]! : null;
+      const host = offeredHost(agent);
       if (!host) throw new InboxError("agent_unavailable", `${inboxHostName(agent)} can't be started here. Nothing was sent.`);
       if (!host.adopts?.(session) || !(await listingHere())) throw new InboxError("validation_error", `${resumeRefusedText(host)} Nothing was sent.`);
       return { agent: host.agent, project_id, resume: session };
@@ -2705,7 +2712,7 @@ ${result.text}`);
       target: InboxLaunchTarget,
       input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
-      const host = Object.hasOwn(hosts, target.agent) ? hosts[target.agent]! : null;
+      const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
       const inOrca = input.inOrca === true && !!host && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume);
       if (!host) throw new InboxError("agent_unavailable", `${target.agent} can't be started here. Nothing was sent.`);
@@ -2997,9 +3004,10 @@ ${result.text}`);
         return untrusted;
       };
       // The saved line's Resume only where a session is known not to run elsewhere (a process list here).
-      const adoptable = hostList.some((h) => h.adopts) && (await listingHere());
+      const named = offeredHosts();
+      const adoptable = named.some((h) => h.adopts) && (await listingHere());
       const offered = await Promise.all(
-        hostList.map(async (host) => {
+        named.map(async (host) => {
           const state = stateOf(host);
           // Not available last time: look again (the person may have just installed or updated it).
           let ok = await available(host, state.lastAvailable !== null && !state.lastAvailable.ok);
@@ -3033,7 +3041,7 @@ ${result.text}`);
         }),
       );
       // Why the others can't start now, for a linked machine's window to say with this machine's name (remote launch).
-      const notReady = hostList.flatMap((host) => {
+      const notReady = named.flatMap((host) => {
         const last = stateOf(host).lastAvailable;
         if (!last || last.ok) return [];
         const code = last.code ?? "unknown";
@@ -3052,7 +3060,7 @@ ${result.text}`);
         // New message's "Starts in": the setting, and where each agent can start. Nothing is run or opened to know it:
         // Rex's last read as it stands (no read is started; null when none has come back since the Inbox started),
         // T3 Code's and Orca's commands found.
-        start_in: composeStartIn(config().startIn, hostList, { rex: options.rex?.attachedKnown ? options.rex.attachedKnown() : false, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
+        start_in: composeStartIn(config().startIn, named, { rex: options.rex?.attachedKnown ? options.rex.attachedKnown() : false, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
       };
     },
 
@@ -3134,14 +3142,15 @@ ${result.text}`);
       return result;
     },
 
-    /** Whether `agent` can start here now (its host's own check, the 30 s answer New message uses); null for no such host. */
+    /** Whether `agent` can start here now (its host's own check, the 30 s answer New message uses); null for no such host, or one not offered. */
     availableFor(agent: string): Promise<LaunchAvailability> | null {
-      return Object.hasOwn(hosts, agent) ? available(hosts[agent]!) : null;
+      const host = offeredHost(agent);
+      return host ? available(host) : null;
     },
 
-    /** Whether `agent` starts in `folder` without a trust prompt (a coordinator's `start` asks first); null for no such host. */
+    /** Whether `agent` starts in `folder` without a trust prompt (a coordinator's `start` asks first); null for no such host, or one not offered. */
     trustsFolder(agent: string, folder: string): boolean | null {
-      return Object.hasOwn(hosts, agent) ? hosts[agent]!.trusts(folder) : null;
+      return offeredHost(agent)?.trusts(folder) ?? null;
     },
 
     /** A folder a routine runs in, by a typed folder's rules (home, `/` and hidden folders refused): its real path. */

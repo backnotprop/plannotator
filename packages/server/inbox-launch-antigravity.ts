@@ -32,8 +32,8 @@ import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type Lau
 import { createVibePermissions } from "./inbox-launch-vibe-permission";
 
 /**
- * The testing switch (docs/agent-guides/environment.md): New message offers Antigravity only while the Inbox server
- * runs with this set to `1`. Temporary, until a start is checked against a real install; no setting in the UI.
+ * The testing switch (docs/agent-guides/environment.md): a new start may name Antigravity only while the Inbox server
+ * runs with this set to `1` (`offered`). Temporary, until a start is checked against a real install; no setting in the UI.
  */
 export const INBOX_ANTIGRAVITY_LAUNCH_ENV = "PLANNOTATOR_ANTIGRAVITY_LAUNCH";
 export const antigravityLaunchOn = (env: Readonly<Record<string, string | undefined>> = process.env): boolean => env[INBOX_ANTIGRAVITY_LAUNCH_ENV] === "1";
@@ -170,12 +170,13 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
   const host = createAcpLaunchHost(ctx, spec, options);
   return {
     ...host,
+    /** Named by a new start only with the testing switch on (`antigravityLaunchOn`, the server's own env). */
+    offered: () => antigravityLaunchOn(),
     /**
-     * `agy` on the plain env's PATH, on macOS or Linux, with the testing switch on (`antigravityLaunchOn`, the server's
-     * own env). Its version is read at start (`initialize`), never by running it here.
+     * `agy` on the plain env's PATH, on macOS or Linux; whatever the switch says, so a session started while it was on
+     * reads as before. Its version is read at start (`initialize`), never by running it here.
      */
     async available(): Promise<LaunchAvailability> {
-      if (!antigravityLaunchOn()) return { ok: false, missing: true, reason: "it is not verified on a real install yet", code: "missing" };
       if (ctx.platform === "win32") return { ok: false, missing: true, reason: "Antigravity starts from the Inbox on macOS and Linux only", code: "missing" };
       const e = await ctx.environment();
       const path = findAgy(e.platform, e.env);
