@@ -108,6 +108,11 @@ export interface InboxCloudWakeItem {
   at: string;
   body: string;
   files: number;
+  /**
+   * The person's coordinator wrote it, not the person (experimental `coordinator`): its approved notice
+   * (shared inbox/coordinator-words.ts, set by the server), said before its words. Absent: the person's own.
+   */
+  coordinator?: string;
 }
 
 export interface InboxCloudWakeInput {
@@ -119,7 +124,10 @@ export interface InboxCloudWakeInput {
 
 export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   const lines: string[] = [];
-  lines.push(`Plannotator Inbox: the person wrote to you (${input.name}).`);
+  // Words the coordinator wrote are never passed off as the person's: all of them its, its first line and heading;
+  // mixed, the person's, with each of its items marked by its notice.
+  const coordinator = input.items.length > 0 && input.items.every((item) => item.coordinator);
+  lines.push(coordinator ? `Plannotator Inbox: the person's coordinator wrote to you (${input.name}).` : `Plannotator Inbox: the person wrote to you (${input.name}).`);
   lines.push(`Thread: ${input.thread.subject.replace(/\s+/g, " ").trim() || "(no subject)"}`);
   lines.push(`Thread id: ${input.thread.id}`);
   lines.push(`Thread link (opens only on the person's computer): ${input.thread.url}`);
@@ -129,9 +137,11 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
   lines.push("");
-  lines.push(input.items.length === 1 ? "Their message:" : `Their ${input.items.length} messages, oldest first:`);
+  const whose = coordinator ? "The coordinator's" : "Their";
+  lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
   input.items.forEach((item, index) => {
     if (index > 0) lines.push("", "---");
+    if (item.coordinator) lines.push("", item.coordinator);
     lines.push("", item.body.trim() || "(no words)");
     if (item.files > 0) lines.push("", `(${item.files} file${item.files === 1 ? "" : "s"} attached in the Inbox; files are not sent with a wake.)`);
   });
@@ -150,7 +160,7 @@ export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWa
     agent: input.name,
     thread: { id: input.thread.id, subject: input.thread.subject, url: input.thread.url },
     still_open: { questions: input.open.questions, actions: input.open.actions },
-    messages: input.items.map((item) => ({ id: item.id, at: item.at, body: item.body, files: item.files })),
+    messages: input.items.map((item) => ({ id: item.id, at: item.at, body: item.body, files: item.files, ...(item.coordinator ? { coordinator: item.coordinator } : {}) })),
   };
 }
 
