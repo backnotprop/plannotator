@@ -418,7 +418,7 @@ import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@pl
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
-import { tellCoordinatorMade } from "./inbox-coordinator-made";
+import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
@@ -1655,6 +1655,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let heldStoppedSoon: () => void = () => {};
   /** The coordinators' watch (inbox-coordinator-watch.ts), made below: told when a run line moved; the recap a coordinator's chat adds. */
   let coordinatorWatch: CoordinatorWatch | null = null;
+  /** The made note held while a new coordinator's agent starts (inbox-coordinator-made.ts), made below. */
+  let coordinatorMadeNotes: CoordinatorMadeNotes | null = null;
   // PRs the person hid from Reviews, the PR board and the Inbox list (inbox-pull-hidden.ts): nothing is done on the forge.
   const pullHidden = createInboxPullHidden(dataDir);
   // The person's Reviewed marks (inbox-pull-reviewed.ts): kept on this machine, as Hide is; nothing goes to the forge.
@@ -5295,6 +5297,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
     // The person's own words in a coordinator's chat: the Inbox adds its threads' recap under them (inbox-coordinator-watch.ts).
     const recap = fromCoordinator ? null : (coordinatorWatch?.recap(reply) ?? null);
+    if (recap) coordinatorMadeNotes?.recapped(reply.thread_id);
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
       id: reply.id,
@@ -6095,6 +6098,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       shipLaunchMoved?.();
       heldStoppedSoon();
       coordinatorWatch?.changed();
+      coordinatorMadeNotes?.changed();
     },
     // Any start of a coordinator chat's agent (the run line's Try again, a reply's respawn): its "not running" goes at once.
     onStart: (threadId) => coordinatorWatch?.chatStarted(threadId),
@@ -6305,7 +6309,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     serverSession,
     // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
-    onMade: (c) => tellCoordinatorMade({ threadOwner: (id) => store.threadOwner(id), tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input), chatLive: (made) => coordinatorChatLive(made, coordinatorReads.list()) }, c),
+    // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
+    onMade: (c) => coordinatorMadeNotes!.made(c),
   });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
@@ -6382,7 +6387,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onNotRunning: () => heldStoppedSoon(),
     log: (line) => process.stderr.write(`${line}\n`),
   });
-  const unsubscribeCoordinatorWatch = store.subscribe(() => coordinatorWatch?.changed());
+  // A new coordinator's agent still starting at the make: the made note is written once it is live (inbox-coordinator-made.ts).
+  coordinatorMadeNotes = createCoordinatorMadeNotes({
+    on: coordinatorOn,
+    coordinators,
+    threadOwner: (id) => store.threadOwner(id),
+    tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input),
+    look: () => coordinatorReads.list(),
+    chatLive: coordinatorChatLive,
+    // Its start failed, went missing or was stopped: not live, read without building the list (Try again starts it again).
+    startEnded: (id) => {
+      const run = launch.threadRun(id)?.run?.state;
+      return run === "stopped" || run === "missing" || run === "failed";
+    },
+    personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && m.author.kind === "person" && !m.coordinator_note),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+  const unsubscribeCoordinatorWatch = store.subscribe(() => {
+    coordinatorWatch?.changed();
+    coordinatorMadeNotes?.changed();
+  });
   const shipRoutes = createInboxShipRoutes({
     ships,
     watch: shipWatch,
@@ -10254,6 +10278,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     shipWatch.close();
     unsubscribeCoordinatorWatch();
     coordinatorWatch?.close();
+    coordinatorMadeNotes?.close();
     void mcp.close().catch(() => {});
     server.stop(true);
     // The tailnet mapping and the door listener, the Wi-Fi listener and its

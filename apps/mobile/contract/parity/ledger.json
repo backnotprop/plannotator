@@ -26049,6 +26049,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-field-inboxdraft-coordinator",
+      "title": "field:InboxDraft.coordinator",
+      "surface": [
+        "field:InboxDraft.coordinator"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-06",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

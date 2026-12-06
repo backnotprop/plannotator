@@ -54,6 +54,7 @@ function setup(start: { on?: boolean } = {}) {
       tells.push({ threadId, input });
       return null;
     },
+    look: () => null,
     chatLive: () => state.live,
   };
   const route = createInboxCoordinatorRoutes({
