@@ -21,6 +21,7 @@ import { useCoordinatorUp } from './coordinatorUp';
 import { useCoordinatorTags } from './coordinatorTags';
 import type { TagOption } from '../tags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
+import { StatusOnTop } from './statusOnTop';
 
 interface ScreenProps {
   thread: InboxThread;
@@ -39,7 +40,8 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
   const up = useCoordinatorUp(thread.thread_id, coordinator !== null);
   // `@` names the agent to use; the message goes to the coordinator only (coordinatorTags.ts). A plain pane: no read.
   const tagSeam = useCoordinatorTags(coordinator !== null);
-  if (!coordinator) return <>{pane}{null}</>;
+  // The same shape for every pane (the pane keeps its place); only a coordinator's chat names its agent's sessions.
+  if (!coordinator) return <StatusOnTop.Provider value={null}>{pane}{null}</StatusOnTop.Provider>;
   const props = { coordinator, thread, phone, open };
   const notice = (
     <>
@@ -58,12 +60,12 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
     </>
   );
   return (
-    <>
+    <StatusOnTop.Provider value={speakers}>
       {cloneElement(pane, { notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers, tagSeam })}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part {...props} />
       </CoordinatorBoundary>
-    </>
+    </StatusOnTop.Provider>
   );
 }
 
