@@ -2,8 +2,8 @@
  * A linked machine's thread read through the forward (`/api/inbox/m/<machine>/threads/:id`, inbox-machines.ts):
  *  - it always goes to that machine, on its own request (`PeerLink.request`, a fetch of its own, never the link's dial),
  *    so a computer that just woke opens the thread at once, as before;
- *  - while the link is marked offline its answer has `MACHINE_AWAY_THREAD_WAIT_MS` to start, not the forward's 15 s,
- *    then it is `503 machine_offline`: within the window's own waits, so the pane says that machine is asleep and a
+ *  - while the link is marked offline its answer has `MACHINE_AWAY_THREAD_WAIT_MS` to start, then, if the link is
+ *    still marked offline, it is `503 machine_offline` (else it runs on to the forward's 15 s): within the window's own waits, so the pane says that machine is asleep and a
  *    Send's fresh read in Decision mode is held for it (`awayThreadRead`); and the link is poked to dial again now, as
  *    a write to that machine pokes it;
  *  - otherwise its headers wait the forward's limit (`PEER_LINK_TIMINGS.requestMs`);
@@ -15,7 +15,8 @@
 export const MACHINE_THREAD_SILENCE_MS = 30_000;
 
 /**
- * A thread read of a machine marked offline: this long for its answer to start, then `machine_offline`.
+ * A thread read of a machine marked offline: this long for its answer to start, then `machine_offline` if the link is
+ * still marked offline (one that came back online meanwhile runs on to the forward's 15 s, as before).
  * Shorter than the window's first wait for a thread (THREAD_READ_TIMEOUT_MS, 8 s, packages/inbox/app/constants.ts) and
  * a Send's fresh read (SEND_READ_MS, 10 s, packages/inbox/apiWrite.ts), so they get that answer, not their own timeout.
  * Longer than a machine that is up can take to start its answer: its thread read sends headers once the JSON is built
@@ -68,11 +69,16 @@ export async function forwardThreadRead(
   const away = peer.state === "offline";
   if (away) peer.poke();
   const silence = new AbortController();
+  // Still marked offline once the short wait is out (the poke's redial has not brought it online): given up. Back
+  // online or connecting: the read runs on to the forward's limit, as it would have before.
+  const giveUp = away ? timers.set(() => peer.state === "offline" && silence.abort(), MACHINE_AWAY_THREAD_WAIT_MS) : null;
   try {
-    const answer = await peer.request(route, search, { method: "GET", headers, signal: AbortSignal.any([outer, silence.signal]), ...(away ? { timeoutMs: MACHINE_AWAY_THREAD_WAIT_MS } : {}) });
+    const answer = await peer.request(route, search, { method: "GET", headers, signal: AbortSignal.any([outer, silence.signal]) });
     return silenceLimited(answer, MACHINE_THREAD_SILENCE_MS, () => silence.abort(), timers);
   } catch {
     return null;
+  } finally {
+    if (giveUp !== null) timers.clear(giveUp);
   }
 }
 

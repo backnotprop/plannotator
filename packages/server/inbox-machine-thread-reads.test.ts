@@ -121,11 +121,15 @@ describe("a forwarded thread read", () => {
       waits: [] as number[],
       answer: (_response: Response) => {},
       poke: () => void (link.pokes += 1),
-      request: (_route: string, _search: string, init: { timeoutMs?: number }) =>
+      request: (_route: string, _search: string, init: { timeoutMs?: number; signal?: AbortSignal }) =>
         new Promise<Response>((resolve, reject) => {
           const wait = init.timeoutMs ?? PEER_LINK_TIMINGS.requestMs;
           link.waits.push(wait);
           const timer = clock.timers.set(() => reject(new Error("no answer")), wait);
+          init.signal?.addEventListener("abort", () => {
+            clock.timers.clear(timer);
+            reject(new Error("aborted"));
+          });
           link.answer = (response) => {
             clock.timers.clear(timer);
             resolve(response);
@@ -144,11 +148,35 @@ describe("a forwarded thread read", () => {
     await clock.advance(MACHINE_AWAY_THREAD_WAIT_MS - 1_000);
     peer.answer(new Response('{"thread":"here"}'));
     expect(await got).toBe('{"thread":"here"}');
-    expect(peer.waits).toEqual([MACHINE_AWAY_THREAD_WAIT_MS]);
+    expect(peer.waits).toEqual([PEER_LINK_TIMINGS.requestMs]);
     expect(peer.pokes).toBe(1);
   });
 
-  test("marked away and silent: machine_offline once the short wait is out, not before, and the link poked once", async () => {
+  test("marked away, then back online at 3 s (the poke's redial), answering at 9 s: its answer passes through, as before", async () => {
+    const clock = testClock();
+    const peer = testPeer("offline", clock);
+    const got = read(peer, clock);
+    await clock.advance(3_000);
+    peer.state = "online";
+    await clock.advance(6_000);
+    peer.answer(new Response('{"thread":"here"}'));
+    expect(await got).toBe('{"thread":"here"}');
+  });
+
+  test("marked away, then back online at 3 s and never answering: given up at the forward's 15 s, not before", async () => {
+    const clock = testClock();
+    const peer = testPeer("offline", clock);
+    let settled = false;
+    const got = read(peer, clock).finally(() => (settled = true));
+    await clock.advance(3_000);
+    peer.state = "online";
+    await clock.advance(PEER_LINK_TIMINGS.requestMs - 3_000 - 1);
+    expect(settled).toBe(false);
+    await clock.advance(1);
+    expect(await got).toBe("machine_offline");
+  });
+
+  test("marked away and still away at the short wait: machine_offline then, not before, and the link poked once", async () => {
     const clock = testClock();
     const peer = testPeer("offline", clock);
     let settled = false;
