@@ -67,7 +67,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { INBOX_PLUGIN_REPORTS_LOADED_SINCE, type InboxReloadRuntime, type InboxSessionOutdated } from "@plannotator/core/inbox-types";
 import { compareStableVersions, parseStableVersion, CLAUDE_PLUGIN_UPDATE_COMMANDS } from "@plannotator/shared/update-check";
 import { readAgentFile, stripJsonComments } from "./agent-files";
-import { claudeConfigDir, openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
+import { openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
 
 /**
  * The first Plannotator release whose Claude Code mod reports `plugin` on its

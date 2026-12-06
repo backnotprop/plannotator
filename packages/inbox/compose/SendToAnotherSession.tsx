@@ -83,7 +83,7 @@ export function SendToAnotherSession({
       .map((s) => labelKey(s.label))
       .filter((key, index, keys): key is string => key !== null && keys.indexOf(key) !== index),
   );
-  const agentFirst = (label: string | undefined, host: string) => (shared.has(labelKey(label) ?? '') ? `${hostLabel(host)} · ` : '');
+  const agentFirst = (label: string | undefined, host: string, runtime: unknown) => (shared.has(labelKey(label) ?? '') ? `${hostLabel(host, runtime)} · ` : '');
 
   useEffect(() => {
     if (!open) return;
@@ -194,19 +194,19 @@ export function SendToAnotherSession({
                 {session.label ? (
                   // A named session (issue #2450): its label on top, cut with "…" (the whole of it on hover), the agent under it.
                   <span className="ib-opt-txt">
-                    <span className="ib-t" data-session-label="" title={`${agentFirst(session.label, session.host)}${session.label}`}>
-                      {agentFirst(session.label, session.host)}
+                    <span className="ib-t" data-session-label="" title={`${agentFirst(session.label, session.host, session.runtime)}${session.label}`}>
+                      {agentFirst(session.label, session.host, session.runtime)}
                       <bdi>{session.label}</bdi>
                     </span>
                     <span className="ib-d">
-                      {hostLabel(session.host)} · {startedLine(session)}
+                      {hostLabel(session.host, session.runtime)} · {startedLine(session)}
                       {busyWord(session) && ` · ${busyWord(session)}`}
                     </span>
                   </span>
                 ) : (
                   <span>
                     <span className="ib-t">
-                      {hostLabel(session.host)} · {startedLine(session)}
+                      {hostLabel(session.host, session.runtime)} · {startedLine(session)}
                     </span>
                     {busyWord(session) && <span className="ib-d">{busyWord(session)}</span>}
                   </span>
@@ -226,11 +226,11 @@ export function SendToAnotherSession({
                 {chosen.label ? (
                   // One flex item, so the button's gap does not open between "Send to" and the label.
                   <span>
-                    Send to {agentFirst(chosen.label, chosen.host)}
+                    Send to {agentFirst(chosen.label, chosen.host, chosen.runtime)}
                     <bdi>{shortLabel(chosen.label, SEND_LABEL_MAX)}</bdi>
                   </span>
                 ) : (
-                  <>Send to {hostLabel(chosen.host)}</>
+                  <>Send to {hostLabel(chosen.host, chosen.runtime)}</>
                 )}
               </button>
             )}
