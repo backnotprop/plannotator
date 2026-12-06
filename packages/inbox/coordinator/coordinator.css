@@ -233,18 +233,18 @@
 .pn-inbox .ib-co-sec:hover { background: none; color: var(--muted-foreground); }
 /* New coordinator's "+" (NewCoordinatorPlus) at the end of the "Coordinators" heading, or of the one coordinator's
    entry: a project row's "+" (inbox.css `.ib-pplus`), shown while the row is pointed at or focused, always where
-   nothing can hover. The heading and the entry are drawn as they are; the entry's count gives the "+" its place. */
+   nothing can hover. The heading and the entry are drawn as they are; the entry keeps the "+"'s place always (as the
+   Settings row keeps its toggle's, inbox.css `.ib-setrow`), so its name and count never move when it shows. */
 .ib-co-plusrow { position: relative; }
 .pn-inbox .ib-pplus.ib-co-plus { right: 4px; }
 .ib-co-plusrow:hover .ib-co-plus, .ib-co-plusrow:has(:focus-visible) .ib-co-plus { opacity: 1; }
-.ib-co-plusrow:is(:hover, :has(:focus-visible)) > .ib-co-nav { padding-right: 32px; }
+.ib-co-plusrow > .ib-co-nav { padding-right: 32px; }
 @media (hover: none) {
   .pn-inbox .ib-co-plusrow .ib-co-plus { opacity: 1; }
-  .ib-co-plusrow > .ib-co-nav { padding-right: 32px; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-pplus.ib-co-plus { right: 0; opacity: 1; }
-  .ib-co-plusrow > .ib-co-nav, .ib-co-plusrow:is(:hover, :has(:focus-visible)) > .ib-co-nav { padding-right: 48px; }
+  .ib-co-plusrow > .ib-co-nav { padding-right: 48px; }
 }
 
 /* A phone: the list behind a toggle above the messages. */
