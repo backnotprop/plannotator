@@ -220,7 +220,7 @@ import {
   waitForPlanReviewDecision,
 } from "@plannotator/shared/plan-review-lifecycle";
 import type { Origin } from "@plannotator/shared/agents";
-import { detectOrigin } from "./detect-origin";
+import { detectOrigin, takeOriginFlag } from "./detect-origin";
 import {
   findDroidSessionLogsByAncestorWalk,
   findDroidSessionLogsForCwd,
@@ -247,6 +247,8 @@ import { composeDshPlanOutput, dshPlanTimeoutFeedback, parseDshPlanInput } from 
 import { resolveLatestVibePlan } from "./vibe-plan";
 import { findQwenSessionLog, getRecentQwenMessages } from "./qwen-session";
 import { isQwenPlanPermissionRequest, qwenPlanFromEvent, qwenPlanHookOutput } from "./qwen-plan";
+import { zcodePlanHookOutput } from "./zcode-plan";
+import { readZcodeRecentMessages, recordZcodeStopMessage, zcodeSessionStartOutput } from "./zcode-session";
 import { resolveClaudePlan } from "./claude-plan";
 import { takeModPlanApproval } from "./mod-plan-approval";
 import {
@@ -361,7 +363,12 @@ const hostReviewId = takeHostReviewId();
 // jobs included, may inherit it. The switch is kept for this process's own plan hook.
 const modPlanReviewSwitch = scrubModSessionEnv();
 
-const rawArgs = process.argv.slice(2);
+// `--origin <agent>` names the calling agent explicitly. ZCode's plugin hooks
+// and slash commands pass it because the app is a GUI process whose PATH and
+// environment are not the shell's; it also works on Windows without a POSIX
+// env prefix. Read only in the first position, and removed before every
+// subcommand parser sees the arguments.
+const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(2));
 // The Board's cards from a shell (unreleased, HIDDEN_SUBCOMMANDS): a thin
 // client over the Inbox's `card` tool, starting a stopped Inbox like the shim.
 // Before the strict-annotate parse, which takes `--json` and other flags for itself.
@@ -376,6 +383,43 @@ const rawArgs = process.argv.slice(2);
         ensureRunning: () => ensureInboxRunning(cardDataDir),
       }),
     );
+  }
+}
+// `plannotator zcode-install …` (internal): the installers' one writer for
+// ZCode's user-scope commands, hooks and MCP server. Loaded only when asked
+// for, so a normal run does not read the installer's fs helpers.
+{
+  const args = rawArgs;
+  if (args[0] === "zcode-install") {
+    const { runZcodeInstall } = await import("./zcode-install");
+    process.exit(runZcodeInstall(args.slice(1)));
+  }
+}
+// ZCode's Stop hook: cache the reply before ZCode deletes the temporary
+// transcript. Stop hooks run inline, so a failed write must never fail the
+// turn; it exits 0 either way and logs to stderr only.
+{
+  const args = rawArgs;
+  if (args[0] === "zcode-stop-cache") {
+    try {
+      recordZcodeStopMessage(JSON.parse(await Bun.stdin.text()), {
+        dataDir: getPlannotatorDataDir(),
+      });
+    } catch (error) {
+      console.error(`zcode-stop-cache: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    process.exit(0);
+  }
+}
+// ZCode's SessionStart `compact` reminder: additionalContext only while the
+// Inbox is on, empty otherwise.
+{
+  const args = rawArgs;
+  if (args[0] === "zcode-session-start") {
+    await Bun.stdin.text();
+    const output = zcodeSessionStartOutput(getPlannotatorDataDir());
+    if (output) console.log(output);
+    process.exit(0);
   }
 }
 // `plannotator plans …`: Plans' switch and list (plans-command.ts; unreleased, HIDDEN_SUBCOMMANDS). Bare `plans`
@@ -1275,7 +1319,7 @@ const pasteApiUrl = process.env.PLANNOTATOR_PASTE_URL || undefined;
 
 // Detect calling agent from environment variables set by agent runtimes.
 // The priority chain (and how to add an agent) is documented on detectOrigin.
-const detectedOrigin: Origin = detectOrigin(process.env);
+const detectedOrigin: Origin = detectOrigin(process.env, originFlag);
 
 type OpenCodeBridgeAgent = {
   name: string;
@@ -2324,6 +2368,7 @@ if (args[0] === "sessions") {
   // explicit PLANNOTATOR_ORIGIN=dsh skips the Copilot ancestor check below.
   const isExplicitDsh = isDsh && process.env.PLANNOTATOR_ORIGIN === "dsh";
   const isQwen = detectedOrigin === "qwen-code";
+  const isZcode = detectedOrigin === "zcode";
 
   // Collect up to N recent assistant messages so the user can pick the right
   // one — defaults to the same selection as the legacy "last message"
@@ -2340,7 +2385,7 @@ if (args[0] === "sessions") {
   // earlier branch claims the invocation.
   let copilotLockSessionDir: string | null = null;
   let copilotSessionDir: string | null = null;
-  if (!stdinFlag && !isCodex && !isDroid && !isVibe && !isExplicitDsh && !isQwen) {
+  if (!stdinFlag && !isCodex && !isDroid && !isVibe && !isExplicitDsh && !isQwen && !isZcode) {
     copilotLockSessionDir = findCopilotSessionByAncestorPids();
     copilotSessionDir = copilotLockSessionDir ??
       (isCopilot ? findCopilotSessionForCwd(projectRoot) : null);
@@ -2479,6 +2524,20 @@ if (args[0] === "sessions") {
       recentMessages = getRecentQwenMessages(qwenLog, RECENT_MESSAGES_LIMIT);
       lastMessage = recentMessages[0] ?? null;
     }
+  } else if (isZcode) {
+    // ZCode deletes the hook's transcript_path with the hook, so the Stop
+    // hook's cache is the only durable copy (zcode-session.ts). A known
+    // session never borrows an older session's reply.
+    if (process.env.PLANNOTATOR_DEBUG) {
+      console.error(`[DEBUG] ZCode detected, project root: ${projectRoot}`);
+    }
+    recentMessages = readZcodeRecentMessages({
+      dataDir: getPlannotatorDataDir(),
+      cwd: projectRoot,
+      sessionId: process.env.ZCODE_SESSION_ID,
+      limit: RECENT_MESSAGES_LIMIT,
+    });
+    lastMessage = recentMessages[0] ?? null;
   } else {
     // Claude Code path: resolve session log
     //
@@ -2531,7 +2590,9 @@ if (args[0] === "sessions") {
   if (!lastMessage) {
     console.error(stdinFlag
       ? "No message content received on stdin."
-      : "No rendered assistant message found in session logs.");
+      : isZcode
+        ? "No ZCode assistant message cached yet. The ZCode Stop hook writes it after the agent finishes a reply; check that the Plannotator ZCode hooks are enabled, then run this again after the next reply."
+        : "No rendered assistant message found in session logs.");
     process.exit(1);
   }
 
@@ -3675,6 +3736,13 @@ if (args[0] === "sessions") {
   planFilename = isQwen ? "" : event.tool_input?.plan_filename || event.tool_input?.plan_path || "";
   isGemini = !!planFilename;
 
+  // ZCode: the same PermissionRequest/ExitPlanMode pair and inline plan as
+  // Claude Code; its origin comes from ZCODE_* or `--origin zcode`. A payload
+  // that names another host (Qwen's exit_plan_mode, Gemini's plan_filename)
+  // wins: a Qwen or Gemini session started from a ZCode terminal inherits the
+  // ZCODE_* variables, and its own decision shape must stay its own.
+  const isZcode = detectedOrigin === "zcode" && !isQwen && !isGemini;
+
   if (isQwen) {
     planContent = qwenPlanFromEvent(event);
   } else if (isGemini) {
@@ -3688,7 +3756,9 @@ if (args[0] === "sessions") {
     planContent = resolveClaudePlan(event.tool_input);
   }
 
-  permissionMode = event.permission_mode || "default";
+  // ZCode's mode vocabulary (plan/build/edit/yolo/guarded) does not map to
+  // Claude Code's setMode values, and this hook never changes the host mode.
+  permissionMode = isZcode ? "default" : event.permission_mode || "default";
 
   if (!planContent) {
     console.error("No plan content in hook event");
@@ -3704,8 +3774,8 @@ if (args[0] === "sessions") {
     origin: isQwen ? "qwen-code" : isGemini ? "gemini-cli" : detectedOrigin,
     // No approvalNotesSupported: Claude Code's PermissionRequest allow carries
     // no message, Gemini CLI shows a systemMessage to the person, not the
-    // model, and Qwen Code ignores a hook's allow on exit_plan_mode, so notes
-    // sent with an approval would be lost.
+    // model, Qwen Code ignores a hook's allow on exit_plan_mode, and ZCode's
+    // allow carries no message, so notes sent with an approval would be lost.
     // Claude Code writes the plan to disk before the hook fires.
     planFilePath: isGemini || isQwen ? undefined : event.tool_input?.planFilePath,
     // Claude Code sets CLAUDE_PROJECT_DIR (the session's project root) for
@@ -3715,7 +3785,9 @@ if (args[0] === "sessions") {
     // (the session's working directory) plays the same part for Qwen.
     historyRoot: isQwen
       ? process.env.QWEN_PROJECT_DIR || undefined
-      : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
+      : isZcode
+        ? process.env.ZCODE_PROJECT_DIR || (typeof event.cwd === "string" ? event.cwd : undefined)
+        : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
     permissionMode,
     sharingEnabled,
     shareBaseUrl,
@@ -3750,7 +3822,13 @@ if (args[0] === "sessions") {
   server.stop();
 
   // Output decision in the appropriate format for the harness
-  if (isQwen) {
+  if (isZcode) {
+    // ZCode stops the turn on a denied ExitPlanMode; the deny message carries
+    // the reviewer's feedback to the agent. No feedback file is written. An
+    // approval is a bare allow (no updatedInput: unverified against ZCode; a
+    // plan file edited after ZCode took its copy is approved as ZCode holds it).
+    console.log(zcodePlanHookOutput(result));
+  } else if (isQwen) {
     console.log(qwenPlanHookOutput(result));
   } else if (isGemini) {
     if (result.approved) {

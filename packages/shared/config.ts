@@ -32,7 +32,7 @@ import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './a
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
-import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, type AnnotateView, type FirstRunSeen } from '@plannotator/core/config-types';
+import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, parsePermissionMode, type AnnotateView, type FirstRunSeen, type PermissionMode } from '@plannotator/core/config-types';
 export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
 
 /** Single conventional comment label entry stored in config.json */
@@ -66,7 +66,8 @@ export type PromptRuntime =
   | "oh-my-pi"
   | "mistral-vibe"
   | "qwen-code"
-  | "dsh";
+  | "dsh"
+  | "zcode";
 
 interface PromptSectionConfig {
   [key: string]: string | Partial<Record<PromptRuntime, PromptSectionOverrides>> | undefined;
@@ -205,6 +206,12 @@ export interface PlannotatorConfig {
   quickLabels?: QuickLabelConfig[] | null;
   /** The one-time dialogs seen (#1052; machine state, in state.json): saveFirstRunSeen, packages/ui/utils/firstRunSeen.ts. */
   firstRunSeen?: FirstRunSeen;
+  /**
+   * The permission mode last chosen on this computer for after a plan is approved (#1052; Settings → Permission Mode
+   * or its first-run setup, through the plan server's POST /api/config). A browser that never chose one uses it; a
+   * browser's own choice (its cookie) still wins there. packages/ui/utils/permissionMode.ts.
+   */
+  permissionMode?: PermissionMode;
   /**
    * Where the annotate-mode Agent TUI docks: "left" (the historic default),
    * "right", or "hidden" to keep it out of the layout until the user opens it
@@ -1894,6 +1901,14 @@ export function saveConfigIf(decide: (current: PlannotatorConfig) => Partial<Pla
 }
 
 /**
+ * `POST /api/config`'s `permissionMode` on the plan servers (#1052): a known mode, saved to config.json with the other
+ * settings; anything else is left out and never fails the request (the store batches settings into one write).
+ */
+export function permissionModeToSave(body: unknown): PermissionMode | undefined {
+  return body && typeof body === "object" ? parsePermissionMode((body as { permissionMode?: unknown }).permissionMode) : undefined;
+}
+
+/**
  * `POST /api/config`'s `firstRunSeen` (#1052): the one-time dialogs a browser saw, added to the ones kept (never
  * replacing them: another browser's stay). Nothing well-formed, or nothing new: nothing is written. False only when a
  * write did not land.
@@ -2048,6 +2063,7 @@ export function getServerConfig(
   conventionalLabels?: CCLabelConfig[] | null;
   quickLabels?: QuickLabelConfig[] | null;
   firstRunSeen?: FirstRunSeen;
+  permissionMode?: PermissionMode;
   agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
   agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
@@ -2072,6 +2088,7 @@ export function getServerConfig(
   const agentToolHost = agentToolHostOf(agentToolIntegration);
   const annotateView = parseAnnotateView(cfg.annotateView);
   const firstRunSeen = parseFirstRunSeen(cfg.firstRunSeen);
+  const permissionMode = parsePermissionMode(cfg.permissionMode);
   return {
     displayName: cfg.displayName,
     diffOptions: cfg.diffOptions,
@@ -2091,6 +2108,7 @@ export function getServerConfig(
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
     ...(firstRunSeen && { firstRunSeen }),
+    ...(permissionMode && { permissionMode }),
     ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
     ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
       cfg.agentTerminalDefaultAgent !== "" && {
@@ -2759,13 +2777,23 @@ export function resolveInboxTool(
   return parseInboxToolEnv(env) ?? configuredInboxTool(config, host) ?? INBOX_TOOL_DEFAULTS[host];
 }
 
-/** config.inboxReminder for one host: the shared boolean, the host's own entry, or undefined. */
-export function configuredInboxReminder(config: PlannotatorConfig, host: InboxToolHost): boolean | undefined {
+/**
+ * config.inboxReminder for any host name: the shared boolean, the host's own
+ * entry, or undefined. ZCode's SessionStart hook is not an Inbox tool host but
+ * honors the same setting, so it reads the shared or `runtimes.zcode` value
+ * through here.
+ */
+export function configuredInboxReminderForHost(config: PlannotatorConfig, host: string): boolean | undefined {
   const value = config.inboxReminder;
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return parseConfigBoolean((value as Record<string, unknown>)[host]);
   }
   return parseConfigBoolean(value);
+}
+
+/** config.inboxReminder for one Inbox tool host. */
+export function configuredInboxReminder(config: PlannotatorConfig, host: InboxToolHost): boolean | undefined {
+  return configuredInboxReminderForHost(config, host);
 }
 
 /**

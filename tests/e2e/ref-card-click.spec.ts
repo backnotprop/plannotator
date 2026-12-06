@@ -355,9 +355,9 @@ test('a click pins the card with Open in Reviews beside Open on GitHub; Escape, 
     expect(popups).toEqual([]);
 
     // Cmd/Ctrl-click is the browser's: the page lets it through (nothing cancels it, no card pinned), and GitHub
-    // opens in a new tab, as a link does. Headless Chromium opens no tab for the first Ctrl-click on this link (seen
-    // in CI: the page had let the click through), and does for the next one: the first proves the page leaves the
-    // click alone, the next one the tab.
+    // opens in a new tab, as a link does. Headless Chromium now and then opens no tab for a Ctrl-click the page let
+    // through (seen in CI on the first click, and once on the second): every click is checked as let through, and
+    // the clicks go on until the browser opens the tab, a few at most.
     await page.mouse.move(2, 2);
     await pr.evaluate((el) => {
       const w = window as unknown as { __refClicks: { modified: boolean; prevented: boolean }[] };
@@ -368,21 +368,20 @@ test('a click pins the card with Open in Reviews beside Open on GitHub; Escape, 
       });
     });
     const clicks = () => page.evaluate(() => (window as unknown as { __refClicks: unknown[] }).__refClicks);
-    await pr.click({ modifiers: ['ControlOrMeta'] });
-    expect(await clicks()).toEqual([{ modified: true, prevented: false }]);
-    // The pointer resting on the link may bring its hover card; the click pinned none.
-    await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
-    await page.waitForTimeout(1_000);
-    for (const p of context.pages()) if (p !== page) await p.close();
-    const [tab] = await Promise.all([context.waitForEvent('page'), pr.click({ modifiers: ['ControlOrMeta'] })]);
+    let tab: Page | null = null;
+    for (let attempt = 1; !tab; attempt++) {
+      expect(attempt, 'no tab after four Ctrl-clicks the page let through').toBeLessThanOrEqual(4);
+      const opened = context.waitForEvent('page', { timeout: 5_000 }).catch(() => null);
+      await pr.click({ modifiers: ['ControlOrMeta'] });
+      expect(await clicks()).toEqual(Array.from({ length: attempt }, () => ({ modified: true, prevented: false })));
+      // The pointer resting on the link may bring its hover card; the click pinned none.
+      await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
+      tab = await opened;
+    }
     await tab.waitForLoadState();
     expect(tab.url()).toBe(`https://github.com/${REPO}/issues/12`);
-    expect(await clicks()).toEqual([
-      { modified: true, prevented: false },
-      { modified: true, prevented: false },
-    ]);
     await expect(page.locator('[data-ref-card-pinned]')).toHaveCount(0);
-    await tab.close();
+    for (const p of context.pages()) if (p !== page) await p.close();
     await page.mouse.move(2, 2);
 
     // Open in Reviews: the PR's page in Reviews, in this window.

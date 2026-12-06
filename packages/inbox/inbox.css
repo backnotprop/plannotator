@@ -3874,6 +3874,14 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* the list: a compact header, sticky section bands, mail rows */
   .ib-lhead { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 4px; border-bottom: 1px solid var(--ib-hair); }
   .ib-lhead h1 { font-size: var(--ib-fs-22, 22px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* iOS 27 blurs the top of a home-screen web app unless an opaque sticky or fixed box meets the top edge
+     (WebKit's fixed container edges), so every screen's top bar is one. */
+  :is(.ib-lhead, .ib-phead, .ib-vhead, .ib-dh, .ib-shead, .ib-plist-h, .ib-sphead, .ib-bhead, .ib-pr-bar, .ib-crdp-top, .ib-sysfull-top) { position: sticky; top: 0; z-index: 3; background-color: var(--card); }
+  .ib-sframe .ib-plist-h { margin-inline: -16px; padding-inline: 16px; }
+  .ib-sframe .ib-sphead { margin-inline: -16px; padding-inline: 10px; }
+  /* Settings' header holds the notch gap itself (not .ib-sframe-in), so it is the top edge at rest and its title
+     stays below the status bar once it sticks. The 52 px row sits where it did. */
+  .ib-sframe :is(.ib-plist-h, .ib-sphead) { min-height: calc(52px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
   .pn-inbox .ib-sb-trigger { width: 44px; height: 44px; }
   .ib-listcol:not(.st-list, .ib-prlist) > .ib-lhead > .ib-sb-trigger:first-child { margin-left: 0; }
   .ib-sb-trigger-dot { top: 11px; right: 11px; }
@@ -4182,7 +4190,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-stbl td.ib-a { width: auto; padding-left: 8px; }
   .pn-inbox .ib-del-l { min-height: 44px; }
   /* Settings on a phone (design of record inbox-settings-tabs, shots 30 to 34): one section at a time. */
-  .ib-sframe-in { padding: env(safe-area-inset-top) 16px calc(32px + env(safe-area-inset-bottom)); }
+  .ib-sframe-in { padding: 0 16px calc(32px + env(safe-area-inset-bottom)); }
   .ib-scols { display: block; }
   .ib-spg { max-width: none; }
   .ib-spg > h1 { font-size: var(--ib-fs-24, 24px); margin-top: 4px; }
@@ -4711,6 +4719,7 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* A table in a message keeps whole words in its cells and scrolls sideways (TableBlock) rather than standing
      one letter per line: the phone's "break anywhere" stops at the table. */
+  .ib-body :is(th, td) { min-width: 6em; }
   .ib-body :is(th, td), .ib-body :is(th, td) :not(pre) > code { overflow-wrap: break-word; word-break: normal; }
   /* "↓ N new" is laid over the middle of the foot's row (Thread.tsx): never over a sender's row, and the foot keeps its height. */
   .ib-pfoot .ib-acts:has(> .ib-npill-wrap) { position: relative; }
@@ -9681,12 +9690,9 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-lend { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; margin-left: auto; font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-lend:empty { display: none; }
 .ib-lend > * { flex: none; }
-/* Its unrendered estimates, measured, each the taller row's (a badge's 22px on line 2). Beside a thread the wrapper
-   (no padding) holds the whole row: 62px to 67px, roomy 72px to 77px. A phone's estimate is the row's content box,
+/* A phone's unrendered estimates, measured, each the taller row's (a badge's 22px on line 2): the row's content box,
    inside its padding and rule, as the compact phone row's: 64px to 67px in all, 40px to 43px inside; roomy 73px to
-   78px, 41px to 46px inside. */
-.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2 > .ib-lend) { contain-intrinsic-size: auto none auto 66px; }
-.ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2 > .ib-lend) { contain-intrinsic-size: auto none auto 76px; }
+   78px, 41px to 46px inside. Beside a thread these rows' estimates are in rowTwoLines.css. */
 .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend) { contain-intrinsic-size: auto none auto 43px; }
 .ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend) { contain-intrinsic-size: auto none auto 46px; }
 
@@ -13080,7 +13086,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 }
 .pn-inbox .ib-sb-sheet-in > .ib-side { overflow-x: hidden; overflow-y: hidden; border-right: 0; }
 .ib-sheet-head { display: flex; align-items: center; gap: 4px; min-height: 44px; margin: 0 -4px 6px 0; padding-left: 6px; }
-.ib-sheet-head .ib-brand { flex: 1 1 auto; min-width: 0; padding: 0; overflow: hidden; white-space: nowrap; }
+.ib-sb-sheet .ib-sheet-head { padding-left: 2px; }
+/* The brand clips its words at the close button. Its left padding takes the Tater's -4 px margin, which would clip the mark. */
+.ib-sheet-head .ib-brand { flex: 1 1 auto; min-width: 0; padding: 0 0 0 4px; overflow: hidden; white-space: nowrap; }
 /* Zoomed to 200% the words give way to the close button: "Inbox" is cut, never drawn under it. */
 .ib-sheet-head .ib-brand > :is(b, span:not(.ib-tater)) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-sheet-head .ib-brand > span:not(.ib-tater) { flex-shrink: 1000; }

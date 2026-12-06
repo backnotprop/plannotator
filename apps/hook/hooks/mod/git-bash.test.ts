@@ -3,7 +3,6 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findGitBash, gitBashShell } from './git-bash'
-import { inboxProjectDirArgv } from './inbox'
 import { launchArgv, privateDirArgv, STOP_EXIT, stopArgv } from './launch'
 import { POSIX_SHELL, resolveShell, useShell, type ShellHost } from './shell'
 
@@ -119,15 +118,9 @@ describe.skipIf(!GIT_BASH)("Git Bash's own variants of the scripts", () => {
     expect(run(stopArgv(decided.pid, [join(decided.dir, 'result.json')])).code).toBe(STOP_EXIT.decided)
   })
 
-  test('the project folder and the launch folder come back as C:/… paths a native program can open', () => {
+  test('the launch folder comes back as a C:/… path a native program can open', () => {
     useShell(gitBashShell(GIT_BASH as string))
     const dir = scratch()
-    mkdirSync(join(dir, 'sub'))
-    // `cd -P` gives the long path: a temp folder under an 8.3 name (`RUNNER~1`, CI's) is compared as that.
-    const want = realpathSync.native(dir).replaceAll('\\', '/')
-    expect(run(inboxProjectDirArgv(tmpdir(), dir))).toEqual({ code: 0, out: want })
-    expect(run(inboxProjectDirArgv(dir, 'sub'))).toEqual({ code: 0, out: `${want}/sub` })
-    expect(run(inboxProjectDirArgv(dir, 'missing')).code).toBe(3)
     expect(run(privateDirArgv(join(dir, 'private'))).out).toMatch(/^[A-Za-z]:\//)
   })
 })

@@ -170,6 +170,7 @@
   "inbox-phone-compose-send.spec.ts": 76,
   "inbox-phone-composer.spec.ts": 33,
   "inbox-phone-list-mount-webkit.spec.ts": 25,
+  "inbox-phone-sheet-brand.spec.ts": 3,
   "inbox-phone-stepping.spec.ts": 39,
   "inbox-phone-thread-header.spec.ts": 24,
   "inbox-phone-write-reply-webkit.spec.ts": 9,

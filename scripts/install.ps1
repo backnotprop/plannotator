@@ -21,6 +21,7 @@ param(
     [switch]$SkipVibe,
     [switch]$SkipOpencode,
     [switch]$SkipQwen,
+    [switch]$SkipZcode,
     # Same shape as the per-agent switches, but scoped to the skills/slash
     # command sparse checkout rather than one agent's home: -SkipSkills turns
     # the whole fetch into a no-op for every scope it writes (Claude,
@@ -282,6 +283,7 @@ function Write-InstallFlags {
     if ($SkipVibe) { $ids += "skip-vibe" }
     if ($SkipOpencode) { $ids += "skip-opencode" }
     if ($SkipQwen) { $ids += "skip-qwen" }
+    if ($SkipZcode) { $ids += "skip-zcode" }
     if ($SkipSkills) { $ids += "skip-skills" }
     if ($SkipClaudePlugin) { $ids += "skip-claude-plugin" }
     $quoted = ($ids | ForEach-Object { '"' + $_ + '"' }) -join ","
@@ -390,6 +392,7 @@ $skipKiroResolved = $false;   $skipKiroSource = ""
 $skipVibeResolved = $false;   $skipVibeSource = ""
 $skipOpencodeResolved = $false; $skipOpencodeSource = ""
 $skipQwenResolved = $false; $skipQwenSource = ""
+$skipZcodeResolved = $false; $skipZcodeSource = ""
 # skipInstall.skills is not an agent - it opts out of the skills/slash-command
 # checkout for every scope at once - but it shares the same three layers.
 $skipSkillsResolved = $false; $skipSkillsSource = ""
@@ -413,6 +416,9 @@ if ($cfg -and $cfg.skipInstall) {
     }
     if ($cfg.skipInstall.qwen -is [bool] -and $cfg.skipInstall.qwen) {
         $skipQwenResolved = $true; $skipQwenSource = "config skipInstall.qwen"
+    }
+    if ($cfg.skipInstall.zcode -is [bool] -and $cfg.skipInstall.zcode) {
+        $skipZcodeResolved = $true; $skipZcodeSource = "config skipInstall.zcode"
     }
     if ($cfg.skipInstall.skills -is [bool] -and $cfg.skipInstall.skills) {
         $skipSkillsResolved = $true; $skipSkillsSource = "config skipInstall.skills"
@@ -451,6 +457,11 @@ if ($env:PLANNOTATOR_SKIP_QWEN_INSTALL -match '^(1|true|yes)$') {
 } elseif ($env:PLANNOTATOR_SKIP_QWEN_INSTALL -match '^(0|false|no)$') {
     $skipQwenResolved = $false; $skipQwenSource = ""
 }
+if ($env:PLANNOTATOR_SKIP_ZCODE_INSTALL -match '^(1|true|yes)$') {
+    $skipZcodeResolved = $true; $skipZcodeSource = "PLANNOTATOR_SKIP_ZCODE_INSTALL"
+} elseif ($env:PLANNOTATOR_SKIP_ZCODE_INSTALL -match '^(0|false|no)$') {
+    $skipZcodeResolved = $false; $skipZcodeSource = ""
+}
 if ($env:PLANNOTATOR_SKIP_SKILLS_INSTALL -match '^(1|true|yes)$') {
     $skipSkillsResolved = $true; $skipSkillsSource = "PLANNOTATOR_SKIP_SKILLS_INSTALL"
 } elseif ($env:PLANNOTATOR_SKIP_SKILLS_INSTALL -match '^(0|false|no)$') {
@@ -467,6 +478,7 @@ if ($SkipKiro)   { $skipKiroResolved = $true;   $skipKiroSource = "-SkipKiro" }
 if ($SkipVibe)   { $skipVibeResolved = $true;   $skipVibeSource = "-SkipVibe" }
 if ($SkipOpencode) { $skipOpencodeResolved = $true; $skipOpencodeSource = "-SkipOpencode" }
 if ($SkipQwen) { $skipQwenResolved = $true; $skipQwenSource = "-SkipQwen" }
+if ($SkipZcode) { $skipZcodeResolved = $true; $skipZcodeSource = "-SkipZcode" }
 if ($SkipSkills) { $skipSkillsResolved = $true; $skipSkillsSource = "-SkipSkills" }
 if ($SkipClaudePlugin) { $skipClaudePluginResolved = $true; $skipClaudePluginSource = "-SkipClaudePlugin" }
 
@@ -1407,6 +1419,23 @@ $qwenAvailable = [bool](Test-Path -LiteralPath $qwenDir -PathType Container) -an
     (Test-Path -LiteralPath (Join-Path $qwenDir "projects") -PathType Container) -or
     (Test-Path -LiteralPath (Join-Path $qwenDir "extensions") -PathType Container))
 
+# ZCode keeps its user state in $env:ZCODE_HOME when set, else ~/.zcode. Like
+# Qwen, detection requires that folder, so an unrelated `zcode` on PATH never
+# gains a ~/.zcode. The folder alone is not enough (ZCode's preinstalled tools
+# create it); ZCode writes cli\config.json on first launch, so it also needs
+# that file or a zcode command on PATH.
+$zcodeDir = if ($env:ZCODE_HOME) { $env:ZCODE_HOME } else { Join-Path $env:USERPROFILE ".zcode" }
+if ($zcodeDir -eq "~") {
+    $zcodeDir = $env:USERPROFILE
+} elseif ($zcodeDir.StartsWith("~/") -or $zcodeDir.StartsWith("~\")) {
+    $zcodeDir = Join-Path $env:USERPROFILE $zcodeDir.Substring(2)
+} elseif (-not [System.IO.Path]::IsPathRooted($zcodeDir)) {
+    $zcodeDir = Join-Path (Get-Location).Path $zcodeDir
+}
+$zcodeAvailable = [bool](Test-Path -LiteralPath $zcodeDir -PathType Container) -and (
+    [bool](Get-Command zcode -CommandType Application -ErrorAction SilentlyContinue) -or
+    (Test-Path -LiteralPath (Join-Path $zcodeDir "cli\config.json") -PathType Leaf))
+
 if ($codexAvailable -and $skipCodexResolved) {
     # HONEST three-state reporting (#1178): detected-but-skipped is its own
     # state, never conflated with "not detected". The Windows installer
@@ -2343,7 +2372,7 @@ try {
             # plain-clone fallback (#1238): that git has no sparse-checkout
             # subcommand, and the full checkout needs no narrowing.
             if ($sparseClone) {
-                & { $local:ErrorActionPreference = 'Continue'; git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code 2>$null }
+                & { $local:ErrorActionPreference = 'Continue'; git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code apps/zcode 2>$null }
             }
 
             # Claude Code and Codex consume different skill bodies. Claude Code
@@ -2428,6 +2457,18 @@ try {
                     Copy-Item -Recurse -Force "apps\qwen-code\extension" (Join-Path $skillsTmp "qwen-extension") -ErrorAction Stop
                 } catch {
                     Remove-Item -Recurse -Force (Join-Path $skillsTmp "qwen-extension") -ErrorAction SilentlyContinue
+                }
+            }
+
+            # ZCode's plugin source (commands, hooks, MCP, skill) travels out
+            # of the checkout for the integration step below. With -SkipSkills
+            # the checkout never runs, so that step writes only the config
+            # hooks and MCP server.
+            if ($zcodeAvailable -and -not $skipZcodeResolved -and (Test-Path "apps\zcode")) {
+                try {
+                    Copy-Item -Recurse -Force "apps\zcode" (Join-Path $skillsTmp "zcode-source") -ErrorAction Stop
+                } catch {
+                    Remove-Item -Recurse -Force (Join-Path $skillsTmp "zcode-source") -ErrorAction SilentlyContinue
                 }
             }
 
@@ -2643,6 +2684,61 @@ function Install-QwenExtensionIfPresent {
 if (-not $checkoutFailed) {
     try { Install-QwenExtensionIfPresent (Join-Path $skillsTmp "qwen-extension") } catch { }
 }
+# ZCode (Desktop and CLI). ZCode runs process hooks without a shell, so the
+# Windows installer writes them with the absolute plannotator.exe path through
+# the binary's own `zcode-install` (the same merge install.sh runs): 4 events
+# and the plannotator-inbox MCP server in $zcodeDir\cli\config.json, plus the
+# commands and the plugin source. Like the Qwen Code extension step, it never
+# fails the install: the function runs under try/catch with
+# ErrorActionPreference Continue, because under Stop an older binary's stderr
+# from the `--help` probe becomes a terminating error in Windows PowerShell
+# 5.1 (see Repair-LegacyPluginHooks above). `zcode-install` creates its folders itself.
+function Install-ZcodeIfPresent {
+    $local:ErrorActionPreference = 'Continue'
+    if (-not $zcodeAvailable) { return }
+    if ($skipZcodeResolved) {
+        Write-Host ""
+        Write-Host "ZCode: detected, skipped ($skipZcodeSource)."
+        Write-Host "No files under $zcodeDir were written or removed."
+        return
+    }
+    & "$installDir\plannotator.exe" zcode-install --help *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ""
+        Write-Host "This Plannotator release predates the ZCode integration; nothing was written for ZCode."
+        return
+    }
+    $zcodeConfigPath = Join-Path $zcodeDir "cli\config.json"
+    $zcodeCommandsDir = Join-Path $zcodeDir "commands"
+    $zcodePluginDir = Join-Path $configDir "zcode-plugin"
+    $zcodeExePath = "$installDir\plannotator.exe"
+    $zcodeSource = Join-Path $skillsTmp "zcode-source"
+
+    $zcodeArgs = @(
+        "zcode-install",
+        "--config", $zcodeConfigPath,
+        "--binary", $zcodeExePath
+    )
+    if ($skipSkillsResolved) {
+        Write-Host "ZCode commands and plugin source skipped ($skipSkillsSource)."
+    } else {
+        if (Test-Path (Join-Path $zcodeSource "commands")) {
+            $zcodeArgs += @("--commands-source", (Join-Path $zcodeSource "commands"), "--commands-dest", $zcodeCommandsDir)
+        } else {
+            Write-Host "ZCode commands are not in this checkout; skipped the command files."
+        }
+        if (Test-Path $zcodeSource) {
+            $zcodeArgs += @("--plugin-source", $zcodeSource, "--plugin-dest", $zcodePluginDir)
+        }
+    }
+
+    & $zcodeExePath @zcodeArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "ZCode setup did not complete; see the message above. $zcodeConfigPath was left as it was."
+    }
+}
+try { Install-ZcodeIfPresent } catch { }
+
 
 Remove-Item -Recurse -Force $skillsTmp -ErrorAction SilentlyContinue
 

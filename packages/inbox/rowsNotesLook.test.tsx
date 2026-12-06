@@ -376,7 +376,8 @@ describe.if(hasDom)('the empty second line folds only when nothing shows on it',
       act(() => adoptSavedRows(on.length ? on : ['smallNames'], 1));
       for (const [shape, expected] of [['narrow', narrow], ['phone', phone]] as const) {
         const el = mount(shape);
-        for (const r of [STOP, WAIT, NEWS]) expect(shapeOf(rowOf(el, r.thread_id))).toEqual(expected);
+        // The New row has no preview: beside a thread it is two lines, its line 3's end at the end of line 2.
+        for (const r of [STOP, WAIT, NEWS]) expect(shapeOf(rowOf(el, r.thread_id))).toEqual(shape === 'narrow' && r === NEWS ? expected.slice(0, 2) : expected);
         expect(el.querySelectorAll('[data-lead-empty]').length).toBe(0);
         unmount();
       }

@@ -18,6 +18,8 @@ const STUBS: Array<[target: string, stub: string]> = [
   ['packages/review-editor/components/FileCommentBanner.tsx', 'viewer/stubs/FileCommentBanner.tsx'],
   // No server behind guides.show, so no app to open a file in.
   ['packages/ui/components/OpenInAppButton.tsx', 'viewer/stubs/OpenInAppButton.tsx'],
+  // No Whole file switch, so the setting never changes under a reader: no line to keep.
+  ['packages/review-editor/utils/wholeFileKeepsPlace.ts', 'viewer/stubs/wholeFileKeepsPlace.ts'],
 ];
 
 export function readOnlyStubsPlugin(): Plugin {

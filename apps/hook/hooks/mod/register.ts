@@ -170,6 +170,7 @@ import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
 import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal'
 import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, RUN_MATCHER } from './early-run'
+import { folderRealPath } from './folder-stat'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
@@ -286,6 +287,7 @@ function hostOf($: Engine, debugPath: string | null): Host {
     readFile: (path) => $.fs.read(path),
     writeFile: (path, text) => $.fs.write(path, text),
     exists: (path) => $.fs.exists(path),
+    folderRealPath: (path) => folderRealPath((at, options) => (options ? $.fs.stat(at, options) : $.fs.stat(at)), path),
     fileSize: async (path) => {
       const stat = await $.fs.stat(path)
       return stat && stat.kind === 'file' ? Number(stat.size) : null

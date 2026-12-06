@@ -190,6 +190,8 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   // Its own group, first, above the agents.
   expect(el.querySelector('.ib-agents')!.firstElementChild!.hasAttribute('data-launch-enabled-group')).toBe(true);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
+  // Every agent New message can start, Oh My Pi among them (#3443).
+  expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi and Vibe');
   expect(launchRows()).toEqual([true, true]);
   const press = async () => {
     await act(async () => (enabledRow()!.querySelector('[role="switch"]') as HTMLButtonElement).click());

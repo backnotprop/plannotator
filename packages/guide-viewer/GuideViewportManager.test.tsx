@@ -10,6 +10,7 @@ import {
   useGuideFileWindow,
 } from './GuideViewportManager';
 import { GuideView } from './GuideView';
+import { holdPagePlace, pagePlaceHeld } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -699,7 +700,13 @@ describe('a jump', () => {
     shell.getBoundingClientRect = () => new DOMRectReadOnly(0, targetTop, 1_000, 300);
     return {
       calls,
-      jump: (options?: { instant?: boolean }) => act(async () => jump(options)),
+      scroller,
+      /** `then`: what else happens in the same task as the jump, before any frame. */
+      jump: (options?: { instant?: boolean }, then?: () => void) =>
+        act(async () => {
+          jump(options);
+          then?.();
+        }),
       moveTarget: (top: number) => {
         targetTop = top;
       },
@@ -775,6 +782,41 @@ describe('a jump', () => {
     view.moveTarget(300);
     await view.frames(4);
     expect(view.top()).toBe(300);
+  });
+
+  // Guards a search match in the review app's full-height guide: the file's renderer moves the page to the matched line
+  // in the frame after the reveal's jump to the file, which can come before the landing's first look.
+  test.skipIf(!hasDom)('the page moved by someone else before the first frame lets the jump go', async () => {
+    const view = await setup(5_000);
+    let scrollTop = 0;
+    Object.defineProperty(view.scroller, 'scrollTop', { configurable: true, get: () => scrollTop, set: (top: number) => { scrollTop = top; } });
+    await view.jump({ instant: true }, () => {
+      scrollTop = 24_000;
+      view.moveTarget(-23_000);
+    });
+    await view.frames(4);
+    expect(view.top()).toBe(-23_000);
+    expect(view.calls).toEqual(['instant']);
+  });
+
+  // Guards a file picked in the Inbox's side rail (or J/K, a chapter) while Whole file holds the reader's line: that hold
+  // puts the page back after every resize, and this jump runs in a frame callback before that frame's scroll event.
+  test.skipIf(!hasDom)('Whole file keeping the reader\'s line lets go before the jump moves the page', async () => {
+    const view = await setup(5_000);
+    const ended: string[] = [];
+    const release = holdPagePlace(view.scroller, () => {
+      ended.push('ended');
+      release();
+    });
+    const move = HTMLElement.prototype.scrollIntoView;
+    let heldWhenMoved: boolean | null = null;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: boolean | ScrollIntoViewOptions) {
+      heldWhenMoved ??= pagePlaceHeld(view.scroller);
+      move.call(this, options);
+    };
+    await view.jump();
+    expect(ended).toEqual(['ended']);
+    expect(heldWhenMoved).toBe(false);
   });
 
   test.skipIf(!hasDom)('once settled the jump lets go: a later height change is not pulled back', async () => {

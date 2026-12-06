@@ -13,6 +13,7 @@
  *    go. The second press must be its own (bulkActions.ts `useDeliberateConfirm`): not a double-click, not a held key.
  *  - Close closes every pick with no confirm: Close's toast with Undo, as the board's.
  * After a run what went leaves the picks; what stayed stays picked with its reason on its row, and one toast sums it.
+ * A Merge that took every pick ends picking; each row it merged shows merged at once (mergedHere.ts).
  * A phone: the bar is the count and Done; the actions are a sheet at the bottom edge, the note above them.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -31,6 +32,7 @@ import { approveConfirmWords, approvePlan } from '../prs/bulkApprove';
 import { approveOne, closeOne, marksBeforeClose, mergeOne, pullsRan, reopenClosed, runEach, runToast, skippedWords, useBulkRun, useDeliberateConfirm, type Toast } from '../prs/bulkActions';
 import { closedToast, CLOSE_UNDO_MS, runningWords, type RunOutcome } from '../prs/bulkClose';
 import { keepClosed } from '../prs/closedUndo';
+import { noteMergedHere } from './mergedHere';
 import { BulkConfirmList } from '../prs/BulkConfirmList';
 import { useBarFit } from '../prs/useBarFit';
 import { DocketGlyph } from './DocketMark';
@@ -139,7 +141,8 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     for (const { pull, why } of skipped) failed.set(pull.key, skippedWords(verb, why));
     for (const outcome of outcomes) if (!outcome.ok) failed.set(outcome.pull.key, outcome.why);
     const went = outcomes.flatMap((outcome) => (outcome.ok ? [outcome.pull] : []));
-    picks.afterRun(failed, new Set(went.map((pull) => pull.key)));
+    if (verb === 'merge' && failed.size === 0) leave();
+    else picks.afterRun(failed, new Set(went.map((pull) => pull.key)));
     onToast?.(runToast(verb, went, failed.size), CLOSE_UNDO_MS);
     if (went.length > 0) onRan();
   };
@@ -155,7 +158,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     if (!deliberate.confirms(event)) return;
     setAsked(null);
     keepFocus();
-    if (verb === 'merge') void runEach('merge', plan, mergeOne).then((outcomes) => finish('merge', outcomes, merge.skip));
+    if (verb === 'merge') void runEach('merge', plan, mergeOne, (pull) => noteMergedHere(pull)).then((outcomes) => finish('merge', outcomes, merge.skip));
     else void runEach('approve', plan, approveOne).then((outcomes) => finish('approve', outcomes, approve.skip));
   };
   /** Close: no confirm (the toast's Undo is the pause, as the board's); what the host refused stays picked with its words. */

@@ -4,6 +4,8 @@ import { GRILL_ME_NOTE_TEXT, isGrillMeSkill } from './grill-me';
 import { createRoutineSkill } from './create-routine-skill';
 import { INBOX_BUILTIN_SKILL_ROOT, inboxReviewSkill } from './inbox-review';
 import { pictureItSkill } from './picture-it-skill';
+import { broSkill } from './bro-skill';
+import { showMeSkill } from './show-me-skill';
 import { swarmSkill } from './swarm-skill';
 import { inboxSkillNoteSection, type SkillBlockAudience } from './skill-reference-block';
 import { renderSkillReferencesBlock, type SkillCatalogEntry, type SkillExportContent } from './skill-references-render';
@@ -14,6 +16,9 @@ export { DIAGRAM_SKILL } from './diagram-skill';
 // `/canvas` (canvas-skill.ts), through this subpath: core 0.25.37 is published, and a new subpath would need a core
 // release (packages/ui smoke:package).
 export { CANVAS_SKILL, canvasSkill, canvasSkillBody } from './canvas-skill';
+// `/bro` and `/show-me` (bro-skill.ts, show-me-skill.ts), through this subpath for the same reason.
+export { BRO_SKILL, broSkill } from './bro-skill';
+export { SHOW_ME_SKILL, showMeSkill } from './show-me-skill';
 
 /** The most SKILL.md text one message pastes, over all its human-only skills. */
 export const INBOX_SKILL_INSTRUCTIONS_BUDGET = 40_000;
@@ -49,6 +54,6 @@ export function inboxBuiltinSkillContent(ref: SkillCatalogEntry, diagrams: boole
   if (ref.root !== INBOX_BUILTIN_SKILL_ROOT) return undefined;
   const skill = ref.name === DIAGRAM_SKILL.name
     ? DIAGRAM_SKILL
-    : inboxReviewSkill(ref.name, { diagrams }) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name) ?? canvasSkill(ref.name, threadId) ?? swarmSkill(ref.name);
+    : inboxReviewSkill(ref.name, { diagrams }) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name) ?? broSkill(ref.name) ?? showMeSkill(ref.name) ?? canvasSkill(ref.name, threadId) ?? swarmSkill(ref.name);
   return skill ? { content: skill.body, truncated: false, dir: '', path: '' } : undefined;
 }

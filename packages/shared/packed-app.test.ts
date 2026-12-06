@@ -82,6 +82,37 @@ describe("packed app", () => {
     expect(new Uint8Array(font.body as Buffer)).toEqual(FONT);
   });
 
+  // The Inbox window (sameNameFiles): a window left open across an update asks for the older release's hashed font
+  // and picture names. They used to be inside its page; now a 404 would draw its text in the fallback font or show a
+  // broken picture.
+  test("sameNameFiles: an older release's font or picture name gets this release's file, revalidated; a script never", async () => {
+    const MASCOT = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01]);
+    const bundle = packApp(PAGE, {
+      "/assets/index-AAAAAAAA.js": { type: "text/javascript; charset=utf-8", text: SCRIPT },
+      "/assets/inter-latin-wght-normal-Dx4kXJAl.woff2": { type: "font/woff2", base64: Buffer.from(FONT).toString("base64") },
+      "/assets/tater-sidebar-2H6kayZj.webp": { type: "image/webp", base64: Buffer.from(MASCOT).toString("base64") },
+      "/assets/mark-11111111.svg": { type: "image/svg+xml", text: "<svg/>" },
+      "/assets/mark-22222222.png": { type: "image/png", base64: "AA==" },
+      "/assets/twin-a1b2c3d4.png": { type: "image/png", base64: "AA==" },
+      "/assets/twin-e5f6g7h8.png": { type: "image/png", base64: "AQ==" },
+    });
+    const inbox = openPackedApp(bundle, { sameNameFiles: true });
+    const font = await inbox.answer("/assets/inter-latin-wght-normal-OLDHASH1.woff2", "GET", null, false);
+    expect([font.status, font.headers["Content-Type"], font.headers["Cache-Control"]]).toEqual([200, "font/woff2", "no-cache"]);
+    expect(new Uint8Array(font.body as Buffer)).toEqual(FONT);
+    const mascot = await inbox.answer("/assets/tater-sidebar-old_h-sh.webp", "GET", "gzip", true);
+    expect([mascot.status, mascot.headers["Content-Type"], mascot.headers["Content-Encoding"]]).toEqual([200, "image/webp", undefined]);
+    expect(new Uint8Array(mascot.body as Buffer)).toEqual(MASCOT);
+    // Its own name is still immutable.
+    expect((await inbox.answer("/assets/inter-latin-wght-normal-Dx4kXJAl.woff2", "GET", null, false)).headers["Cache-Control"]).toBe("public, max-age=31536000, immutable");
+    // A script of another release, a name two files share, another extension, or no hash: 404 as before.
+    for (const path of ["/assets/index-BBBBBBBB.js", "/assets/twin-zzzzzzzz.png", "/assets/mark-33333333.webp", "/assets/inter-latin-wght-normal.woff2"]) {
+      expect({ path, status: (await inbox.answer(path, "GET", null, false)).status }).toEqual({ path, status: 404 });
+    }
+    // Other apps keep exact names only.
+    expect((await openPackedApp(bundle).answer("/assets/inter-latin-wght-normal-OLDHASH1.woff2", "GET", null, false)).status).toBe(404);
+  });
+
   test("an unpacked page serves as-is and has no assets", async () => {
     const plain = openPackedApp(PAGE);
     expect(plain.html).toBe(PAGE);

@@ -12,6 +12,7 @@ import {
 } from '../utils/exportFeedback';
 import { useCompactTouchLayout } from '@plannotator/ui/hooks/useIsMobile';
 import { canPostInline } from '@plannotator/ui/utils/codeAnnotationAnchor';
+import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import {
   Dialog,
   DialogContent,
@@ -337,9 +338,11 @@ export function buildReviewSubmission(
   const targets: SubmissionTarget[] = [];
   const orphanAnnotations: { reason: 'full-stack' | 'unmapped'; ann: CodeAnnotation }[] = [];
 
-  // Separate postable (layer) from orphaned (full-stack)
+  // Separate postable (layer) from orphaned (full-stack). An outside tool's
+  // context notes are never posted under the reviewer's name (#2588).
   const layerAnnotations: CodeAnnotation[] = [];
   for (const ann of allAnnotations) {
+    if (isContextAnnotation(ann)) continue;
     if (ann.diffScope === 'full-stack') {
       orphanAnnotations.push({ reason: 'full-stack', ann });
     } else {

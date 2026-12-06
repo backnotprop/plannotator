@@ -165,12 +165,24 @@ function Window({ writes }: { writes: BulkWrites }) {
               // A row and its hover action's wrapper, as InboxList.tsx `RowWithAction` draws it.
               <div key={row.thread_id} className="ib-rw" data-row="">
                 <button type="button" className="ib-nrow" data-thread-id={row.thread_id} data-section={row.section}>
-                  <div className="ib-l2">
-                    <span className="ib-title">{row.subject}</span>
-                  </div>
-                  <div className="ib-l3">
-                    <span className="ib-pv">The latest words.</span>
-                  </div>
+                  {row === BILLING ? (
+                    // A row with no preview: two lines, line 3's end at the title's line's right end (rowTwoLines.css).
+                    <div className="ib-l2">
+                      <span className="ib-title">{row.subject}</span>
+                      <span className="ib-lend">
+                        <span className="ib-c ib-qn">?1</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="ib-l2">
+                        <span className="ib-title">{row.subject}</span>
+                      </div>
+                      <div className="ib-l3">
+                        <span className="ib-pv">The latest words.</span>
+                      </div>
+                    </>
+                  )}
                 </button>
               </div>
             ))}
@@ -570,6 +582,32 @@ describe.skipIf(!hasDom)('held on another row: Combine opens its dialog', () => 
     expect(document.querySelector('[data-dialog="combine"]')).toBeNull();
     expect(document.querySelector('[data-pick-bar]')).toBeNull();
     expect(actions).toEqual([]);
+  });
+
+  // A two-line row (no preview) has no line 3: the words take line 2's right end, where its marks were, not the
+  // whole row's height across the project's line and the title's.
+  test('the words sit over line 3 on a three-line row, and over line 2\'s right end on a two-line row', async () => {
+    draw();
+    const rect = (left: number, top: number, width: number, height: number) => () => ({ left, right: left + width, top, bottom: top + height, width, height, x: left, y: top, toJSON: () => null }) as DOMRect;
+    document.querySelector<HTMLElement>('.ib-listcol')!.getBoundingClientRect = rect(0, 0, 600, 2000);
+    rowEl(SEARCH.thread_id).querySelector<HTMLElement>('.ib-l3')!.getBoundingClientRect = rect(12, 274, 576, 18);
+    const two = rowEl(BILLING.thread_id).querySelector<HTMLElement>('.ib-l2')!;
+    two.getBoundingClientRect = rect(12, 352, 576, 22);
+    two.querySelector<HTMLElement>('.ib-lend')!.getBoundingClientRect = rect(398, 352, 190, 22);
+    const label = () => {
+      const el = document.querySelector<HTMLElement>('.ib-tcomb')!;
+      return { left: el.style.left, top: el.style.top, width: el.style.width, height: el.style.height, end: el.hasAttribute('data-end') };
+    };
+    pickUp(RATE.thread_id);
+    move(300, 250);
+    await wait(COMBINE_DWELL_MS + 60);
+    expect(rowEl(SEARCH.thread_id).getAttribute('data-thread-combine')).toBe('on');
+    expect(label()).toEqual({ left: '12px', top: '274px', width: '576px', height: '18px', end: false });
+    move(300, 350);
+    await wait(COMBINE_DWELL_MS + 60);
+    expect(rowEl(BILLING.thread_id).getAttribute('data-thread-combine')).toBe('on');
+    expect(label()).toEqual({ left: '398px', top: '352px', width: '190px', height: '22px', end: true });
+    release(300, 350);
   });
 
   test('several picked rows held on another: the dialog has all of them and that one', async () => {

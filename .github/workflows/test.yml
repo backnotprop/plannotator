@@ -351,17 +351,17 @@ jobs:
       # On CI the installer tests require PowerShell (scripts/install.test.ts
       # drives install.ps1 and install.cmd under it). GitHub's image has 7.6.9;
       # a self-hosted machine gets the same release's tarball, checked against
-      # its SHA-256 and kept between runs. Bun's shards decide which unit lane
-      # holds that file, so every unit-k lane gets it.
+      # its SHA-256 and kept between runs. That file runs in the heavy-agents
+      # lane (scripts/ci-test-lane.ts); every unit-k lane gets it too.
       - name: Restore the PowerShell download (self-hosted)
-        if: runner.environment == 'self-hosted' && startsWith(matrix.lane, 'unit-')
+        if: runner.environment == 'self-hosted' && (startsWith(matrix.lane, 'unit-') || matrix.lane == 'heavy-agents')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ci-tools/pwsh
           key: pwsh-7.6.9-1da6d6d6035d
 
       - name: Install PowerShell 7.6.9 (self-hosted)
-        if: runner.environment == 'self-hosted' && startsWith(matrix.lane, 'unit-')
+        if: runner.environment == 'self-hosted' && (startsWith(matrix.lane, 'unit-') || matrix.lane == 'heavy-agents')
         env:
           PWSH_SHA256: 1da6d6d6035d651f20e70ddee7c4c15ac6ab8b9fb40ee92240d91263f28a884b
           GH_TOKEN: ${{ github.token }}

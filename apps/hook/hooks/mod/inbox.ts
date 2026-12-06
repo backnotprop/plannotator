@@ -58,6 +58,7 @@
 import { bridgeBaseUrl, createBridge, type BridgeHandle } from './bridge'
 import { PromptDropped, type Host, type HttpResult, type LoadedPluginInfo } from './host'
 import { isAbsolutePath } from './paths'
+import { statFailureText } from './folder-stat'
 import { shellArgv } from './shell'
 import {
   INBOX_ASK_POLL_FIELD,
@@ -1414,22 +1415,6 @@ export function inboxReleaseArgv(dir: string, claimant: string): string[] {
   return shellArgv('inbox-release', INBOX_RELEASE_SCRIPT, 'plannotator-inbox-release', [dir, claimant])
 }
 
-/**
- * An agent's `project_path` as an existing folder: `$2` as given when
- * absolute, else under the working folder `$1` (never through CDPATH, and
- * `./` first so a name starting with `-` is a name). Prints the physical
- * path; exit 3 when it is not a folder this process can enter.
- */
-export const INBOX_PROJECT_DIR_SCRIPT = [
-  'CDPATH=',
-  'case "$2" in /*) cd -- "$2" ;; *) cd -- "$1" && cd -- "./$2" ;; esac 2>/dev/null || exit 3',
-  'pwd -P',
-].join('\n')
-
-export function inboxProjectDirArgv(cwd: string, given: string): string[] {
-  return shellArgv('inbox-project', INBOX_PROJECT_DIR_SCRIPT, 'plannotator-inbox-project', [cwd, given])
-}
-
 async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>): Promise<{ result?: unknown; error?: { message?: string } } | null> {
   const response = await host.fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
@@ -1887,9 +1872,14 @@ export class InboxLink {
     if (call.projectPath !== undefined) {
       // The agent named the project: an existing folder, relative to the working folder, or nothing reaches the Inbox.
       // Its relative paths stay relative to that folder, as before.
-      const dir = await this.host.run(inboxProjectDirArgv(cwd, call.projectPath), { timeoutMs: 5_000 }).catch(() => null)
-      const resolved = dir?.exitCode === 0 ? dir.stdout.replace(/\r?\n$/, '') : ''
-      if (!isAbsolutePath(resolved)) return { deny: `Invalid plannotator_inbox call: project_path ${call.projectPath} is not an existing folder.` }
+      const named = isAbsolutePath(call.projectPath) ? call.projectPath : `${cwd}/${call.projectPath}`
+      let resolved: string | null
+      try {
+        resolved = await this.host.folderRealPath(named)
+      } catch (error) {
+        return { deny: `plannotator_inbox could not check project_path ${call.projectPath}: ${statFailureText(error)}. Leave project_path out to file under your session's folder.` }
+      }
+      if (resolved === null) return { deny: `Invalid plannotator_inbox call: project_path ${call.projectPath} is not an existing folder.` }
       call.arguments.project_path = resolved
     } else if (isAbsolutePath(cwd) && cwd !== project && INBOX_WORKING_FOLDER_ACTIONS.has(call.name)) {
       // The project stays where the session started, the agent works here: its relative paths resolve here, as they did

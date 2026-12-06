@@ -434,7 +434,7 @@ describe("install.sh", () => {
     expect(script).toContain("continue # explicit false is a veto, never a skip");
     // skills rides the same loop: not an agent, but the same three layers
     // and the same skipInstall key region.
-    expect(script).toContain("for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do");
+    expect(script).toContain("for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do");
     // The old whole-file grep form is gone.
     expect(script).not.toContain('grep -q \'"codex"[[:space:]]*:[[:space:]]*true\' "$_config_dir/config.json"');
     // Precedence by textual layering (later assignment wins): config grep,
@@ -1166,7 +1166,7 @@ describe("install.cmd", () => {
     // findstr - so a "codex": true under some OTHER key can never opt
     // anyone out and an explicit false inside skipInstall is honored.
     expect(script).toContain("$c.skipInstall.$k");
-    expect(script).toContain("@('codex','gemini','kiro','vibe','opencode','qwen','skills','claudePlugin')");
+    expect(script).toContain("@('codex','gemini','kiro','vibe','opencode','qwen','zcode','skills','claudePlugin')");
     expect(script).toContain("$v -is [bool] -and $v");
     expect(script).toContain("PLN_CONFIG_JSON");
     expect(script).toContain("skipInstall.codex");
@@ -2295,6 +2295,7 @@ if [ "$1" = "clone" ]; then
     cp -R "${join(scriptsDir, "..", "apps", "vibe")}" "$dest/apps/vibe"
   fi
   [ -n "$GIT_SHIM_NO_QWEN" ] || cp -R "${join(scriptsDir, "..", "apps", "qwen-code")}" "$dest/apps/qwen-code"
+  [ -z "$GIT_SHIM_ZCODE" ] || cp -R "${join(scriptsDir, "..", "apps", "zcode")}" "$dest/apps/zcode"
   exit 0
 fi
 if [ "$1" = "sparse-checkout" ]; then
@@ -3275,7 +3276,7 @@ describe("install-flags.json is written by every installer", () => {
   test("install.ps1 and install.cmd record the same neutral ids after both exits", () => {
     const ps = readScript("install.ps1");
     const cmd = readScript("install.cmd");
-    for (const id of ["minimal", "no-minimal", "verify-attestation", "skip-attestation", "with-call-flow", "skip-codex", "skip-gemini", "skip-kiro", "skip-vibe", "skip-opencode", "skip-qwen", "skip-skills", "skip-claude-plugin"]) {
+    for (const id of ["minimal", "no-minimal", "verify-attestation", "skip-attestation", "with-call-flow", "skip-codex", "skip-gemini", "skip-kiro", "skip-vibe", "skip-opencode", "skip-qwen", "skip-zcode", "skip-skills", "skip-claude-plugin"]) {
       expect(ps).toContain(`$ids += "${id}"`);
       expect(cmd).toContain(`call :AddInstallFlag ${id}`);
     }
@@ -5394,13 +5395,13 @@ describe("Claude Code plugin update: every installer (source scan)", () => {
     const cmd = readScript("install.cmd");
     expect(sh).toContain("        --skip-claude-plugin)");
     expect(sh).toContain('case "${PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE:-}" in');
-    expect(sh).toContain("for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do");
+    expect(sh).toContain("for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do");
     expect(ps).toContain("[switch]$SkipClaudePlugin");
     expect(ps).toContain("$env:PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE -match");
     expect(ps).toContain("$cfg.skipInstall.claudePlugin -is [bool]");
     expect(cmd).toContain('if /i "%~1"=="--skip-claude-plugin" (');
     expect(cmd).toContain('if /i "!PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE!"=="%%V"');
-    expect(cmd).toContain("'skills','claudePlugin'");
+    expect(cmd).toContain("'zcode','skills','claudePlugin'");
   });
 
   test("each installer runs the update after the legacy hooks.json repair", () => {
@@ -7409,4 +7410,155 @@ describe.skipIf(PS_SHELLS.length === 0)("install.ps1 always leaves a plannotator
       expect(existsSync(tmpFile)).toBe(false);
     }, QWEN_PS_TIMEOUT_MS);
   }
+});
+
+// install.sh's ZCode step with a fake binary that logs its zcode-install
+// calls (the merge itself is covered by apps/hook/server/zcode-install.test.ts).
+// GIT_SHIM_ZCODE=1 hands the installer this checkout's apps/zcode.
+describe.skipIf(process.platform === "win32")("ZCode integration (install.sh, fake binary)", () => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+  const binary = '#!/bin/sh\nif [ "$1" = "zcode-install" ]; then printf \'%s\\n\' "$*" >> "$FAKE_ZCODE_LOG"; exit 0; fi\necho plannotator-fixture\n';
+
+  function zcodeSandbox(opts: { configFile?: boolean; folderOnly?: boolean; zcodeCli?: boolean } = {}) {
+    const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", binary });
+    roots.push(join(sandbox.home, ".."));
+    const zcodeDir = join(sandbox.home, ".zcode");
+    if (opts.configFile) {
+      mkdirSync(join(zcodeDir, "cli"), { recursive: true });
+      writeFileSync(join(zcodeDir, "cli", "config.json"), "{}\n");
+    } else if (opts.folderOnly) {
+      mkdirSync(join(zcodeDir, "tools"), { recursive: true });
+    }
+    if (opts.zcodeCli) writeFileSync(join(sandbox.stub, "zcode"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const log = join(sandbox.home, "zcode-install.log");
+    const data = join(sandbox.home, "plannotator data");
+    const run = (args: string[] = [], env: Record<string, string> = {}) =>
+      runInstallSh(sandbox, ["--version", "v99.9.9", "--non-interactive", "--no-extras", ...args], {
+        FAKE_ZCODE_LOG: log,
+        GIT_SHIM_ZCODE: "1",
+        PLANNOTATOR_DATA_DIR: data,
+        ...env,
+      });
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : []);
+    return { home: sandbox.home, zcodeDir, data, run, calls };
+  }
+
+  test("detected by its config file: the binary writes ZCode's config, commands and plugin source; the run succeeds", () => {
+    const z = zcodeSandbox({ configFile: true });
+    const r = z.run();
+    expect(r.code).toBe(0);
+    const install = z.calls().filter((call) => !call.includes("--help"));
+    expect(install).toHaveLength(1);
+    const call = install[0]!;
+    expect(call).toContain(`--config ${join(z.zcodeDir, "cli", "config.json")}`);
+    expect(call).toContain(`--binary ${join(z.home, ".local", "bin", "plannotator")}`);
+    expect(call).toContain(`--commands-dest ${join(z.zcodeDir, "commands")}`);
+    expect(call).toContain(`--plugin-dest ${join(z.data, "zcode-plugin")}`);
+    expect(readFileSync(join(z.home, "git-sparse.log"), "utf8")).toContain(" apps/zcode");
+  });
+
+  test("a zcode command on PATH with the ZCode folder is detection enough", () => {
+    const z = zcodeSandbox({ zcodeCli: true, folderOnly: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls().filter((call) => !call.includes("--help"))).toHaveLength(1);
+  });
+
+  test("a zcode command on PATH without the ZCode folder is not ZCode, and no folder appears", () => {
+    const z = zcodeSandbox({ zcodeCli: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(z.zcodeDir)).toBe(false);
+  });
+
+  test("a failing zcode-install never fails the install", () => {
+    const failing = '#!/bin/sh\nif [ "$1" = "zcode-install" ]; then printf \'%s\\n\' "$*" >> "$FAKE_ZCODE_LOG"; case "$*" in *--help*) exit 0;; esac; echo "zcode-install: boom" >&2; exit 1; fi\necho plannotator-fixture\n';
+    const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", binary: failing });
+    roots.push(join(sandbox.home, ".."));
+    mkdirSync(join(sandbox.home, ".zcode", "cli"), { recursive: true });
+    writeFileSync(join(sandbox.home, ".zcode", "cli", "config.json"), "{}\n");
+    const log = join(sandbox.home, "zcode-install.log");
+    const r = runInstallSh(sandbox, ["--version", "v99.9.9", "--non-interactive", "--no-extras"], {
+      FAKE_ZCODE_LOG: log,
+      GIT_SHIM_ZCODE: "1",
+      PLANNOTATOR_DATA_DIR: join(sandbox.home, "plannotator data"),
+    });
+    expect(r.code).toBe(0);
+    expect(readFileSync(log, "utf8")).toContain("--config");
+    expect(r.out).toContain("ZCode setup did not complete");
+  });
+
+  test("no ZCode: nothing is written for it, and no folder appears", () => {
+    const z = zcodeSandbox();
+    const r = z.run();
+    expect(r.code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(z.zcodeDir)).toBe(false);
+    expect(r.out).not.toContain("ZCode");
+  });
+
+  test("a ~/.zcode folder without ZCode's config file is not ZCode", () => {
+    const z = zcodeSandbox({ folderOnly: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(join(z.zcodeDir, "cli"))).toBe(false);
+    expect(existsSync(join(z.zcodeDir, "commands"))).toBe(false);
+  });
+
+  for (const [label, args, env] of [
+    ["--skip-zcode", ["--skip-zcode"], {}],
+    ["PLANNOTATOR_SKIP_ZCODE_INSTALL", [], { PLANNOTATOR_SKIP_ZCODE_INSTALL: "1" }],
+  ] as const) {
+    test(`${label}: detected, skipped, nothing written`, () => {
+      const z = zcodeSandbox({ configFile: true });
+      const r = z.run([...args], env);
+      expect(r.code).toBe(0);
+      expect(z.calls()).toEqual([]);
+      expect(r.out).toContain(`ZCode: detected, skipped (${label}).`);
+      expect(readFileSync(join(z.zcodeDir, "cli", "config.json"), "utf8")).toBe("{}\n");
+    });
+  }
+
+  test("--skip-skills: the binary still writes the hooks and MCP server, without commands or plugin source", () => {
+    const z = zcodeSandbox({ configFile: true });
+    expect(z.run(["--skip-skills"]).code).toBe(0);
+    const install = z.calls().filter((call) => !call.includes("--help"));
+    expect(install).toHaveLength(1);
+    expect(install[0]).not.toContain("--commands-source");
+    expect(install[0]).not.toContain("--plugin-source");
+  });
+});
+
+describe("ZCode integration in the installers", () => {
+  const sh = readScript("install.sh");
+  const ps1 = readScript("install.ps1");
+  const cmd = readScript("install.cmd");
+
+  test("all three detect ZCode, offer the skip switch and use the binary writer", () => {
+    for (const script of [sh, ps1, cmd]) {
+      expect(script).toContain("apps/zcode");
+      expect(script).toContain("zcode-install");
+      expect(script).toContain("zcode-install --help");
+      expect(script).toContain("PLANNOTATOR_SKIP_ZCODE_INSTALL");
+      expect(script).toContain("skipInstall.zcode");
+      expect(script).toContain("ZCODE_HOME");
+    }
+    expect(sh).toContain("--skip-zcode");
+    expect(ps1).toContain("-SkipZcode");
+    expect(cmd).toContain("--skip-zcode");
+  });
+
+  test("the sparse checkout carries the plugin source", () => {
+    for (const script of [sh, ps1, cmd]) {
+      expect(script).toMatch(/git sparse-checkout set [^\n]*apps\/zcode/);
+    }
+  });
+
+  test("the skip switch is recorded for a later auto-update", () => {
+    expect(sh).toContain('_if_add skip-zcode');
+    expect(ps1).toContain('"skip-zcode"');
+    expect(cmd).toContain("AddInstallFlag skip-zcode");
+  });
 });

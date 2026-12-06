@@ -535,6 +535,26 @@ describe("parseRgJsonOutput", () => {
     expect(result.filter((loc) => loc.filePath === "src/pay.js").map((loc) => loc.line)).toEqual([4, 6]);
   });
 
+  test("a line or path that is not valid UTF-8 leaves the other matches", () => {
+    const row = (path: object, lines: object, line_number: number) =>
+      JSON.stringify({
+        type: "match",
+        data: { path, lines, line_number, submatches: [{ start: 9, end: 15 }] },
+      });
+    const stdout = [
+      // `function charge() {} // café` in Latin-1, as rg reports it.
+      row({ text: "./legacy.js" }, { bytes: "ZnVuY3Rpb24gY2hhcmdlKCkge30gLy8gY2Fm6Qo=" }, 1),
+      row({ text: "./src/pay.js" }, { text: "export function charge() {\n" }, 42),
+      // A file name that is not valid UTF-8.
+      row({ bytes: "Zm9v6S5qcw==" }, { text: "function charge() {}\n" }, 3),
+    ].join("\n");
+    const result = parseRgJsonOutput(stdout, "charge", "javascript");
+    expect(result.map((loc) => [loc.filePath, loc.line, loc.kind, loc.snippet])).toEqual([
+      ["legacy.js", 1, "definition", "function charge() {} // caf�"],
+      ["src/pay.js", 42, "definition", "export function charge() {"],
+    ]);
+  });
+
   test("truncates long snippets", () => {
     const longLine = "x".repeat(300);
     const line = JSON.stringify({
@@ -1395,14 +1415,18 @@ describe("resolveCodeNav from a file full of uses", () => {
     expect(calls[1].args.slice(-2)).toEqual(["charge", "./src/pay.js"]);
   });
 
-  const bytes = JSON.stringify({
-    type: "match",
-    data: { path: { text: "./src/pay.js" }, lines: { bytes: "6Q==" }, line_number: 1, submatches: [] },
+  test("a line that is not valid UTF-8 in the second search still finds the definition", async () => {
+    const bytes = JSON.stringify({
+      type: "match",
+      data: { path: { text: "./src/pay.js" }, lines: { bytes: "6Q==" }, line_number: 1, submatches: [] },
+    });
+    const { definitions } = await resolve([...uses(50), ...defs(1)], { rows: [bytes, ...uses(60), own(900)] });
+    expect(definitions).toEqual(["src/pay.js:900", "lib/d0.js:1"]);
   });
+
   for (const [label, second] of [
     ["fails", undefined],
     ["is killed", { rows: uses(60), exitCode: 143 }],
-    ["has a row with no text", { rows: [bytes] }],
     ["has as many rows as we parse", { rows: [...uses(499), own(900)] }],
   ] as [string, Second | undefined][]) {
     test(`when the second search ${label}, nothing changes`, async () => {
