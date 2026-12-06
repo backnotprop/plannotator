@@ -784,10 +784,12 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
 
 /**
  * The fields that mean something else per action (`name`: rename_thread's new thread name, routine's few words the
- * person knows it by): shared, each action's own words follow its name ("rename_thread: … routine: …"); one action
- * alone reads as any field ("(routine) …"). Every other shared field is described once, from its first action.
+ * person knows it by; `subject`: rename_thread's new subject, send_message's and submit_guide's for a new thread):
+ * the actions that say the same words share them, and each set of words follows its actions ("(rename_thread) …
+ * (routine) …"). Where every action says the same, it reads as any field ("(send_message, submit_guide) …"). Every
+ * other shared field is described once, from its first action.
  */
-export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name']
+export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name', 'subject']
 
 /**
  * The one-line reminder a session that has `plannotator_inbox` gets once, at
@@ -963,7 +965,7 @@ export function inboxAgentTool(
     action: { type: 'string', enum: tools.map((tool) => tool.name), description: 'Which Inbox tool to call.' },
   }
   const usedBy = new Map<string, string[]>()
-  const perAction = new Map<string, string[]>()
+  const perAction = new Map<string, Map<string, string[]>>()
   const describe = (tool: InboxToolInfo, name: string, schema: Record<string, unknown>): string => {
     // The agent tool's own short words where the Inbox's are long; the rest is the Inbox's.
     const own = INBOX_AGENT_FIELD_DESCRIPTIONS[tool.name]?.[name]
@@ -977,7 +979,12 @@ export function inboxAgentTool(
       // No steps here (code review only): send_message's field goes with the action, as the Inbox's own list leaves it out
       // (a host falling back to its bundled list, which carries it, would offer it otherwise).
       if (name === 'steps' && !words.action('steps')) continue
-      if (INBOX_AGENT_FIELDS_PER_ACTION.includes(name)) perAction.set(name, [...(perAction.get(name) ?? []), `${tool.name}: ${describe(tool, name, schema)}`])
+      if (INBOX_AGENT_FIELDS_PER_ACTION.includes(name)) {
+        const said = perAction.get(name) ?? new Map<string, string[]>()
+        const text = describe(tool, name, schema)
+        said.set(text, [...(said.get(text) ?? []), tool.name])
+        perAction.set(name, said)
+      }
       const users = usedBy.get(name)
       if (users) {
         users.push(tool.name)
@@ -994,9 +1001,15 @@ export function inboxAgentTool(
   }
   for (const [name, users] of usedBy) {
     const schema = properties[name]!
-    // A field that means something else per action: each action's own words, after its name.
-    const each = users.length > 1 ? perAction.get(name) : undefined
-    properties[name] = { ...schema, description: each ? each.join(' ') : `(${users.join(', ')}) ${schema.description}`.trim() }
+    // A field that means something else per action: each set of words after the actions that say it.
+    const said = perAction.get(name)
+    properties[name] = {
+      ...schema,
+      description:
+        said && said.size > 1
+          ? [...said].map(([text, actions]) => `(${actions.join(', ')}) ${text}`.trim()).join(' ')
+          : `(${users.join(', ')}) ${schema.description}`.trim(),
+    }
   }
   return { name: INBOX_TOOL_NAME, description, inputSchema: { type: 'object', properties, required: ['action'], additionalProperties: false } }
 }
