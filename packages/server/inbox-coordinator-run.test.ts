@@ -11,8 +11,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import type { InboxLaunchRecord, InboxMessage, InboxStartInPlace } from "@plannotator/core/inbox-types";
 import { isInboxNote } from "@plannotator/core/inbox-types";
+import { startInTakes } from "./inbox-launch-start-in";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
 import { inboxWakeText } from "@plannotator/shared/inbox/connection";
@@ -30,6 +31,9 @@ afterEach(() => {
 
 const T0 = Date.parse("2026-12-03T12:00:00Z");
 const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id: id, project_id: "prj_h", author: { kind: "person" }, body: "x", subject: null, thread_name: `Thread ${id}`, created_at: new Date(T0).toISOString(), ...extra }) as unknown as InboxMessage;
+
+// The launch engine's `startsIn`: the real pair rule, with Codex the one kind without a Rex tab command (as its host).
+const startsIn = (place: InboxStartInPlace, agent: string) => startInTakes(place, { agent, rexCommand: agent === "codex" ? undefined : ["run"] });
 
 function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; offered?: (agent: string) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
@@ -56,6 +60,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     projects: () => [{ id: "prj_l", name: "ledger", root: "/work/ledger" }, { id: "prj_h", name: "harbor", root: "/work/harbor" }],
     trusts: opts.trusts ?? (() => !opts.untrusted),
     ...(opts.offered ? { offered: opts.offered } : {}),
+    startsIn,
     home: "/home/charlie",
     start: async (body, note) => {
       if (state.gate) await state.gate;
@@ -171,6 +176,54 @@ describe("start", () => {
     const refused = await untrusted.start();
     expect([refused.status, refused.json.code]).toEqual([409, "folder_untrusted"]);
     expect(w.started.length + untrusted.started.length).toBe(0);
+  });
+
+  describe("where it starts: where the coordinator's own session runs, when that place can run the agent", () => {
+    const inChat = (launch: Partial<InboxLaunchRecord> | undefined) => {
+      const w = setup();
+      w.roots.msg_chat = root("msg_chat", launch ? { launch: { id: "lnc_chat", session_ref: "ses_coord", ...launch } as InboxLaunchRecord } : {});
+      return w;
+    };
+    const rex = { rex: { line: "Rex · harbor / Coordinator", session: "rex_s", block: "rex_b" } };
+
+    test("a chat started in Rex: its starts carry start_in rex, for a project and a folder; T3 Code and Orca the same", async () => {
+      const w = inChat(rex);
+      expect((await w.start({ agent: "claude-code" })).status).toBe(200);
+      expect(w.started[0]!.body.to).toEqual({ launch: { agent: "claude-code", project_id: "prj_l", start_in: "rex" } });
+      expect((await w.start({ agent: "pi", project: undefined, folder: "/work/ledger", name: "Second" })).status).toBe(200);
+      expect(w.started[1]!.body.to).toEqual({ launch: { agent: "pi", folder: "/work/ledger", start_in: "rex" } });
+      const t3 = inChat({ t3: {} });
+      expect((await t3.start({ agent: "codex" })).status).toBe(200);
+      expect(t3.started[0]!.body.to).toEqual({ launch: { agent: "codex", project_id: "prj_l", start_in: "t3" } });
+      const orca = inChat({ orca: {} });
+      expect((await orca.start({ agent: "claude-code" })).status).toBe(200);
+      expect(orca.started[0]!.body.to).toEqual({ launch: { agent: "claude-code", project_id: "prj_l", start_in: "orca" } });
+    });
+
+    test("an agent its place cannot run (Codex in a Rex chat, Pi in an Orca chat): no start_in, and started, never refused", async () => {
+      for (const [launch, agent] of [[rex, "codex"], [{ orca: {} }, "pi"]] as const) {
+        const w = inChat(launch);
+        const answer = await w.start({ agent });
+        expect(answer.status).toBe(200);
+        expect(w.started[0]!.body.to).toEqual({ launch: { agent, project_id: "prj_l" } });
+      }
+    });
+
+    test("a chat in the background, or not launched by the Inbox: no start_in (the person's setting decides)", async () => {
+      for (const launch of [{}, undefined]) {
+        const w = inChat(launch);
+        expect((await w.start({ agent: "claude-code" })).status).toBe(200);
+        expect(w.started[0]!.body.to).toEqual({ launch: { agent: "claude-code", project_id: "prj_l" } });
+      }
+    });
+
+    test("a chat whose own start fell back to the background (Rex unavailable or refused, T3 Code or Orca the same): no start_in", async () => {
+      for (const launch of [{ rex: { ...rex.rex, unavailable: true as const } }, { rex: { line: "", refused: true as const } }, { t3: { unavailable: true as const } }, { orca: { refused: true as const, missing: true as const } }]) {
+        const w = inChat(launch);
+        expect((await w.start({ agent: "claude-code" })).status).toBe(200);
+        expect(w.started[0]!.body.to).toEqual({ launch: { agent: "claude-code", project_id: "prj_l" } });
+      }
+    });
   });
 
   test("the person's open cap holds; adopted threads do not count; done frees a place; 30 starts in 24 hours, then when it works again", async () => {
