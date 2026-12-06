@@ -273,7 +273,15 @@ export function useHeldReviews(
     [],
   );
   const holding = open || inHand;
-  const differs = holdDiffers(fresh, notices, held.current);
+  let differs = holdDiffers(fresh, notices, held.current);
+  // Free to take the latest read (nothing holds it, `minMs` passed): taken in this drawing, never a beat behind what
+  // is drawn around the list (its count, the board beside it).
+  if (!holding && differs && Date.now() >= takenAt.current + HOLD_TIMING.minMs) {
+    held.current = kept = takeHold(scope, fresh, notices);
+    takenAt.current = Date.now();
+    view = heldPlaces(fresh, held.current, hidden);
+    differs = false;
+  }
   const latest = useRef({ scope, fresh, notices });
   latest.current = { scope, fresh, notices };
   const take = () => {

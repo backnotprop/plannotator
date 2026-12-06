@@ -10,6 +10,7 @@ packages/ui/markdownEditorFidelity.test.tsx
 packages/ui/annotationDraftPersistence.test.tsx
 packages/ui/codeAnnotationDraftPersistence.test.tsx
 packages/ui/utils/richClipboard.test.ts
+packages/ui/utils/fontDetect.dom.test.ts
 packages/ui/utils/usageCount.test.ts
 packages/ui/components/Viewer.richCopy.test.tsx
 packages/ui/components/Viewer.questionTextComments.test.tsx
@@ -883,6 +884,8 @@ packages/inbox/pulls/hidePulls.test.tsx
 packages/inbox/pulls/reviewedMark.test.tsx
 packages/inbox/pulls/docketMark.test.tsx
 packages/inbox/pulls/reviewPicks.test.tsx
+packages/inbox/pulls/mergedHere.test.tsx
+packages/inbox/pulls/mergedHold.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
 packages/inbox/compose/reviewBoxAsksFirst.test.tsx

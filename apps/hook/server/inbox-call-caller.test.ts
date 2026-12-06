@@ -104,6 +104,28 @@ test("the stdio shim fills resolve_message's session only with moved_to (no proj
   expect(codex).toEqual({ message_id: "msg_old", moved_to: "msg_brief", agent_session: "019a7d3e-5c1b-7f20-9b8e-2d4c6a8e0f13" });
 });
 
+/**
+ * rename_thread's new name routes for the session that set it (store.ts `canNameThread`), so the stdio shim (Codex,
+ * Antigravity) and `inbox call` fill `agent_session` on it, as on send_message. Its schema is strict: no
+ * `project_path`, no `agent_name`.
+ */
+test("the stdio shim fills rename_thread's session, with no project and no author", () => {
+  const fill = (args: Record<string, unknown>, hostSession: { host: string; session: string; name: string } | null, meta?: Record<string, unknown>, clientName?: string) =>
+    fillInboxToolArguments({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "rename_thread", arguments: args, ...(meta ? { _meta: meta } : {}) } }, "/work", "ses_OWN", hostSession, clientName).params!.arguments;
+  const claude = { host: "claude-code", session: "ses-claude", name: "Claude Code" };
+  expect(fill({ thread_id: "msg_root", name: "Billing export" }, claude)).toEqual({ thread_id: "msg_root", name: "Billing export", agent_session: "ses-claude" });
+  // No host session: the shim's own id, the one its send_message wrote with.
+  expect(fill({ thread_id: "msg_root", subject: "CSV export" }, null)).toEqual({ thread_id: "msg_root", subject: "CSV export", agent_session: "ses_OWN" });
+  // The agent's own session stands.
+  expect(fill({ thread_id: "msg_root", name: "Billing export", agent_session: "mine" }, claude)).toEqual({ thread_id: "msg_root", name: "Billing export", agent_session: "mine" });
+  // A Codex call is its thread's, as its send_message is.
+  expect(fill({ thread_id: "msg_root", name: "Billing export" }, claude, { threadId: "019a7d3e-5c1b-7f20-9b8e-2d4c6a8e0f13" }, "codex-mcp-client")).toEqual({
+    thread_id: "msg_root",
+    name: "Billing export",
+    agent_session: "019a7d3e-5c1b-7f20-9b8e-2d4c6a8e0f13",
+  });
+});
+
 test("inbox call resolve_message with moved_to sends --session's session, with no project and no author; with no session, none; a plain one, none", async () => {
   const bodies: { name: string; arguments: Record<string, unknown> }[] = [];
   const stub = Bun.serve({
