@@ -39,7 +39,8 @@ describe('withAgentKinds', () => {
   });
 
   test("a coordinator's chat offers only the kinds its start accepts (the server's own list), Mistral Vibe included", () => {
-    const kinds = [{ agent: 'mistral-vibe', name: 'Mistral Vibe' }, { agent: 'someday-agent', name: 'Someday' }];
+    // Antigravity too, when New message offers it (its testing switch): not yet verified on a real install.
+    const kinds = [{ agent: 'mistral-vibe', name: 'Mistral Vibe' }, { agent: 'someday-agent', name: 'Someday' }, { agent: 'antigravity', name: 'Antigravity' }];
     expect(coordinatorTagList([], kinds).map((r) => r.id)).toEqual([`${KIND_TAG_PREFIX}mistral-vibe`]);
     expect(coordinatorTagList([], COORDINATOR_START_AGENTS.map((agent) => ({ agent, name: agent }))).map((r) => r.id.slice(KIND_TAG_PREFIX.length))).toEqual([...COORDINATOR_START_AGENTS]);
   });
