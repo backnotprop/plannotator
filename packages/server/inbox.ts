@@ -6384,6 +6384,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       threadOwner: (threadId) => store.threadOwner(threadId),
       projects: () => store.listProjects(),
       trusts: (agent, folder) => launch.trustsFolder(agent, folder),
+      offered: (agent) => launch.offers(agent),
       home: homedir(),
       start: (body, note) => compose.startForCoordinator(body, note),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
