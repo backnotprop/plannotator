@@ -52,6 +52,7 @@ import { inboxForwardedPlace } from "./inbox-sent-from";
 import { createMachineBranches } from "./inbox-machine-branches";
 import { createMachineDrafts, heldReplyState, lostDraftParts, MACHINE_DRAFT_ROUTE, type LostDraft } from "./inbox-machine-drafts";
 import { createMachineShips } from "./inbox-machine-ships";
+import { answersAwayAtOnce, isMachineThreadRead, MACHINE_THREAD_SILENCE_MS, silenceLimited } from "./inbox-machine-thread-reads";
 import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, PeerLink, readCapped, type PeerCards, type PeerLinkTimings, type PeerRecord, type PeerRereadEvent } from "./inbox-peer-link";
 import { installCommandFor, isNewerStableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
 import { openTransport, type InboxTransportSpec } from "./inbox-transport";
@@ -1170,8 +1171,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       json({ error: `${links.get(machine)?.name ?? "That machine"} cannot be reached now.`, code: "machine_offline", machine: machinesView().find((m) => m.id === machine) }, 503);
     const fileRead = forwardedFileReadRefusal(route, req);
     if (fileRead) return json(fileRead.body, fileRead.status);
-    // A linked-reads read of a machine known to be away answers at once: never a wait to the request's limit.
-    if (req.method === "GET" && peer.state === "offline" && LINKED_READ_ROUTES.some((read) => read.test(route))) return offline();
+    // A linked-reads read or a thread read of a machine known to be away answers at once: never a wait to the request's
+    // limit. The link dials again now, as for a write (inbox-machine-thread-reads.ts).
+    if (answersAwayAtOnce(peer, req.method, route, LINKED_READ_ROUTES)) return offline();
     // HEAD as a local page and its folder answer it: the far GET's headers, no body.
     const head = req.method === "HEAD" && (MACHINE_PAGE_ROUTE.test(route) || MACHINE_ASSET_ROUTE.test(route) || MACHINE_MARKDOWN_IMAGE_ROUTE.test(route) || MACHINE_GUIDE_IMAGE_ROUTE.test(route));
     // A thread's reply draft (inbox-machine-drafts.ts): one waiting to land there, or (away) the last one heard, is answered here.
@@ -1196,7 +1198,12 @@ export function createInboxMachines(context: InboxMachinesContext) {
       // An attached page's own tab is made here from its door's `view` (inbox-machine-page.ts): no page route there.
       const page = MACHINE_PAGE_ROUTE.exec(route);
       try {
-        const answer = await peer.request(page ? `attachments/${page[1]}/view` : route, search, { method: "GET", headers, signal: req.signal });
+        // A thread read's body is given up after MACHINE_THREAD_SILENCE_MS with no byte between its chunks; its headers
+        // wait the forward's limit, as every read's do.
+        const silence = isMachineThreadRead(route) ? new AbortController() : null;
+        const signal = silence ? AbortSignal.any([req.signal, silence.signal]) : req.signal;
+        const answer = await peer.request(page ? `attachments/${page[1]}/view` : route, search, { method: "GET", headers, signal });
+        if (silence) return passAnswer(silenceLimited(answer, MACHINE_THREAD_SILENCE_MS, () => silence.abort()));
         if (sessionsRead !== null && answer.ok) void launchReads.keep(machine, sessionsRead, answer.clone(), () => peers.has(machine));
         if (draftRoute && !draftRoute[2]) {
           drafts.noteRead(machine, draftRoute[1]!, answer.clone());
