@@ -200,6 +200,7 @@ import {
   INBOX_REMOVED_ACTION,
   INBOX_REMOVED_ACTION_TEXT,
   INBOX_SEND_NOW_POLL_FIELD,
+  INBOX_AUTO_RELOAD_POLL_FIELD,
   INBOX_SESSION_LIVE_MS,
   INBOX_STEER_POLLS_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
@@ -296,14 +297,13 @@ import { createInboxCloudWake, type InboxCloudWaker } from "./inbox-cloud-wake";
 import {
   claudePluginBehindInbox,
   claudeRestartCommand,
-  claudeSessionOutdated,
   CLAUDE_PLUGIN_UPDATE_COMMAND,
-  createClaudePluginInstallReader,
   createOpenCodeSpecReader,
   createPiPinReader,
   openCodeSessionOutdated,
   piSessionOutdated,
 } from "./inbox-restart";
+import { createClaudeRestartVerdicts, type PluginVerdictFs } from "./inbox-restart-verdicts";
 import { createInboxCompose, INBOX_UPLOAD_SWEEP_MS } from "./inbox-compose";
 import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
@@ -684,6 +684,8 @@ export interface InboxServerOptions {
   storeNow?: () => Date;
   /** A clock for the live sessions (their grace), for tests. */
   sessionsNow?: () => number;
+  /** Tests: the file system the Claude Code restart verdicts read with (inbox-restart-verdicts.ts), so a test can make it slow. */
+  claudePluginFs?: PluginVerdictFs;
   /**
    * The argv that runs this CLI (the compiled binary's absolute path, or bun
    * plus the entry script), so the window's connect snippets name a command
@@ -2958,6 +2960,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return { id, label: INBOX_AGENT_LABELS[id], detected, reach, tool, reminder, note, plugin: inboxPluginStatus(id, agentEnvironment), ...wakes };
       }),
     );
+    // "Open sessions" names what to run: wait (off the event loop) for the Claude Code verdicts read from disk now.
+    await settleRestartVerdicts();
     return {
       agents,
       records,
@@ -2973,7 +2977,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // The open sessions that poll now, per host, and which need a restart or an update (inbox-restart.ts).
       sessions: live.hostSessions((host) => {
         if (host !== "claude-code") return { installed: host === "pi" && version !== "dev" ? version : null, update_command: null };
-        const install = claudePluginInstall.read();
+        const install = claudeVerdicts.installed();
         return {
           installed: install?.version ?? null,
           update_command: claudePluginBehindInbox(install, version) ? CLAUDE_PLUGIN_UPDATE_COMMAND : null,
@@ -4923,6 +4927,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Windows only: the phone's door (contract 7.9) gets hello, record, status and the heartbeat.
         const sendReach = () => send(`event: reach\ndata: ${JSON.stringify(windows.reach(notificationsState().enabled))}\n\n`);
         const stopReach = windowId ? windows.subscribe(sendReach) : () => {};
+        // A window opens its stream after its first list read, whose restart verdicts may be the ones last published
+        // (inbox-restart-verdicts.ts): a read that lands in between was pushed before this stream listened. So a
+        // window hears the status as it is now, at once; a later change comes as it lands.
+        if (windowId) onStatus(live.restartAgents());
         // A reply draft changed (any window's, or this one's): the list reads the rows' `unsent` again. Windows, and a
         // linked machine that asks (`drafts=1`, mark `reply-drafts`: its windows show this Inbox's threads' drafts).
         // A compose draft has no thread: `{ compose: true }` (additive; a window that predates it skips the frame).
@@ -5348,6 +5356,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Set once a held poll's listeners are all in place: from then on its `finish` releases it.
     let held = false;
     try {
+      // A connection that reloads itself acts on its verdict (auto reload): wait, off the event loop, for it read from disk now.
+      if (body[INBOX_AUTO_RELOAD_POLL_FIELD] === true) {
+        live.reloadOfferFor(session);
+        await claudeVerdicts.settle();
+      }
       const sendNow = body[INBOX_SEND_NOW_POLL_FIELD] === true;
       // Tags: what this session was only tagged in goes to a connection that words it truthfully.
       const tags = body[INBOX_TAGS_POLL_FIELD] === true;
@@ -5545,8 +5558,28 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   // ── New message (step 8): the live sessions and the window's two routes (packages/server/inbox-sessions.ts) ──
-  // Which polling sessions run an older plugin than a restart loads (inbox-restart.ts).
-  const claudePluginInstall = createClaudePluginInstallReader(agentEnvironment);
+  // Which polling sessions run an older plugin than a restart loads (inbox-restart.ts), read off the event loop
+  // (inbox-restart-verdicts.ts): a list read answers with the verdicts last published, and a read that changes one
+  // pushes the sidebar's count at once.
+  const claudeVerdicts = createClaudeRestartVerdicts(agentEnvironment, {
+    cliVersion: version,
+    ...(options.claudePluginFs ? { fs: options.claudePluginFs } : {}),
+    onChange: () => pushRestartCount(),
+  });
+  /** A route that acts on a verdict: ask for every live session's (queues the stale ones), then wait for the read. */
+  const settleRestartVerdicts = async (): Promise<void> => {
+    live.restartAgents();
+    await claudeVerdicts.settle();
+  };
+  /** The sidebar's "Reload Claude Code N", pushed to every window when it changes. */
+  let lastRestartCount = "";
+  const pushRestartCount = () => {
+    const restartAgents = live.restartAgents();
+    const count = JSON.stringify(restartAgents);
+    if (count === lastRestartCount) return;
+    lastRestartCount = count;
+    for (const listener of statusListeners) listener(restartAgents);
+  };
   // Pi's settings pin an exact extension version: `pi update --extensions` skips it.
   const piPinned = createPiPinReader(agentEnvironment);
   // OpenCode 2's configured spec: `opencode2 plugin update` takes it as its target (only Plannotator), and a pinned one never moves.
@@ -5569,22 +5602,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     resolveRoot: async (path) => (await projectRoots.resolveNamed(path)).root,
     outdatedOf: (host, plugin, folder) => {
-      if (host === "claude-code") {
-        return claudeSessionOutdated({
-          loaded: plugin,
-          records: claudePluginInstall.records(),
-          folder,
-          cliVersion: version,
-          pluginsDir: claudePluginInstall.pluginsDir(),
-          changedAt: claudePluginInstall.changedAt,
-          realPath: claudePluginInstall.realPath,
-        });
-      }
+      if (host === "claude-code") return claudeVerdicts.get({ loaded: plugin, folder });
       if (host === "pi") return piSessionOutdated(plugin, version, { pinned: piPinned() });
       return host === "opencode" ? openCodeSessionOutdated(plugin, version, { spec: openCodeSpec() }) : null;
     },
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     restartCommandOf: (host, folder, session) => (host === "claude-code" ? claudeRestartCommand(folder, session) : null),
+    settleVerdicts: settleRestartVerdicts,
     autoSendAfterMs: options.autoSendAfterMs ?? INBOX_AUTO_SEND_AFTER_MS,
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
@@ -5824,14 +5848,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const autoSendWatch = setInterval(autoSendSweep, options.autoSendSweepMs ?? INBOX_AUTO_SEND_SWEEP_MS);
   (autoSendWatch as { unref?: () => void }).unref?.();
   // The sidebar's "Reload Claude Code N" is pushed as it changes (a session restarts, goes away, or an update lands).
-  let lastRestartCount = "";
-  const restartWatch = setInterval(() => syncSection("timer:restart", () => {
-    const restartAgents = live.restartAgents();
-    const count = JSON.stringify(restartAgents);
-    if (count === lastRestartCount) return;
-    lastRestartCount = count;
-    for (const listener of statusListeners) listener(restartAgents);
-  }), INBOX_RESTART_WATCH_MS);
+  // Each tick also asks for the stale Claude Code verdicts, so a served one is never much older than this interval.
+  const restartWatch = setInterval(() => syncSection("timer:restart", pushRestartCount), INBOX_RESTART_WATCH_MS);
+  // Read Claude Code's plugin registry now, before the first session polls: its first verdict then needs only its own folders.
+  claudeVerdicts.warm();
   (restartWatch as { unref?: () => void }).unref?.();
 
   // The list rows' delivery (approval "inbox-row-delivery"): the store reads the live sessions for it.
