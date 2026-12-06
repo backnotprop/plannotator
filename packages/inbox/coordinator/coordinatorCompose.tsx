@@ -5,15 +5,20 @@
  * "…" → "Make this a coordinator" (`coordinatorWrites.make`), and opens its chat. A To that cannot give a coordinator's
  * chat (a running session, another computer's agent) is refused before anything is sent, in the rules' own words
  * (packages/shared/inbox/coordinator.ts `chatRefusal`). A make that fails leaves the thread as an ordinary one: it
- * opens, and the toast says why. Its words are kept as a draft as New message's are (Escape keeps them); a kept draft
- * reopens as a plain New message. To starts on this computer by default while the chip is pressed. With it pressed,
- * compose never offers "Send to that thread" (an old thread could not be made a coordinator by this Send).
+ * opens, and the toast says why. Its words are kept as a draft as New message's are (Escape keeps them), the chip
+ * with them (`InboxDraft.coordinator`): reopened while the switch is on, the draft is New coordinator again, its Send
+ * makes the coordinator; off, it is a plain draft that keeps the field. To starts on this computer by default while the
+ * chip is pressed; turned off, To starts as New message's would. With it pressed, compose never offers "Send to that
+ * thread" (an old thread could not be made a coordinator by this Send).
  */
 import { useState } from 'react';
 import { chatRefusal } from '../../shared/inbox/coordinator';
 import { Tip } from '../components/Tip';
 import { Icon } from '../icons';
-import { openComposer } from '../compose/openComposer';
+import { composerToast, openComposer } from '../compose/openComposer';
+import type { ComposeSent } from '../compose/ComposeDialog';
+import { useCoordinators } from './coordinatorStore';
+import { makeSentCoordinator } from './makeSentCoordinator';
 
 export const NEW_COORDINATOR = 'New coordinator';
 /** The thread "…" menu's own words, the chip's Tip and name. */
@@ -37,17 +42,29 @@ export function localStartsOf<L extends { projects: readonly object[] }>(launch:
 }
 
 /**
- * Compose's side of it: the chip (only when opened as New coordinator; turned off, compose is a plain New message
- * beside it), the check its Send makes, and To's default start on this computer while it is pressed (`starts`).
+ * Compose's side of it: the chip (only when opened as New coordinator, or reopening a draft kept with it while the
+ * switch is on; turned off, compose is a plain New message beside it), the check its Send makes, To's default start on
+ * this computer while it is pressed (`starts`), what the draft keeps (`kept`, `draft`), and the make after a kept
+ * draft's Send (`onSent`; New coordinator's own request makes it, composeRequestOf).
  */
-export function useCoordinatorCompose(asked: boolean | undefined) {
-  const [on, setOn] = useState(!!asked);
-  const pressed = !!asked && on;
+export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = false) {
+  const switchOn = useCoordinators().on;
+  const fromDraft = !asked && keptOnDraft && switchOn;
+  const shown = !!asked || fromDraft;
+  const [on, setOn] = useState(true);
+  const pressed = shown && on;
+  // Off, the field is kept as the draft had it: the switch on again, the draft is New coordinator again.
+  const kept = pressed || (keptOnDraft && !switchOn);
   return {
     on: pressed,
+    kept,
+    draft: kept ? { coordinator: true as const } : {},
     refusal: (start: { machine: string | null } | null) => (pressed ? coordinatorSendRefusal(start) : null),
     starts: <L extends { projects: readonly object[] }>(launch: L | undefined) => localStartsOf(launch, pressed),
-    chip: asked ? <CoordinatorChip on={on} onToggle={() => setOn(!on)} /> : null,
+    onSent: (sent: ComposeSent) => {
+      if (fromDraft && sent.coordinator) void makeSentCoordinator(sent.threadId, composerToast);
+    },
+    chip: shown ? <CoordinatorChip on={on} onToggle={() => setOn(!on)} /> : null,
   };
 }
 

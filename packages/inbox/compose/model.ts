@@ -238,9 +238,11 @@ export interface ComposeSnapshot {
   board?: boolean;
   /** "Starts in" changed for this message (approval "new-message-starts-in"); absent counts as not changed. */
   startIn?: string | null;
+  /** New coordinator's chip is kept with the draft (`InboxDraft.coordinator`); absent counts as not. */
+  coordinator?: boolean;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
@@ -248,6 +250,7 @@ export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 
     threadName: draft?.thread_name ?? '',
     board: draft?.board_request === true,
     startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null),
+    coordinator: draft?.coordinator === true,
   };
 }
 
@@ -288,6 +291,7 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
     now.files.join('\n') !== saved.files.join('\n') ||
     (now.threadName ?? '').trim() !== (saved.threadName ?? '').trim() ||
     (now.board === true) !== (saved.board === true) ||
+    (now.coordinator === true) !== (saved.coordinator === true) ||
     (now.startIn ?? null) !== (saved.startIn ?? null)
   );
 }

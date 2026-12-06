@@ -69,10 +69,15 @@ export function composeRequestOf(prefill: ComposerPrefill, lastAgent: string | n
   };
 }
 
+let windowToast: CoordinatorSentToast | undefined;
+/** The window's toast (App's showToast, given to `useComposerOpener`): a kept New coordinator draft's Send says a failed make with it. */
+export const composerToast: CoordinatorSentToast = (...args) => windowToast?.(...args);
+
 /** App.tsx: open compose when anything asks (`open`: App's own openCompose; `toast`: its showToast). */
 export function useComposerOpener(open: (request: ComposeRequest) => void, lastAgent: string | null, toast?: CoordinatorSentToast): void {
   const latest = useRef({ open, lastAgent, toast });
   latest.current = { open, lastAgent, toast };
+  windowToast = toast;
   useEffect(() => {
     const onOpen = (event: Event) => {
       const prefill = (event as CustomEvent<ComposerPrefill>).detail;

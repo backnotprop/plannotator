@@ -47,6 +47,8 @@ let makeAnswer: () => Response;
 let starts: unknown[] = [];
 /** The drafts compose kept (`POST /api/inbox/drafts/:id`), the newest body by id. */
 let kept = new Map<string, string>();
+/** The whole save each kept draft was sent with, by id. */
+let keptAs = new Map<string, Record<string, unknown>>();
 /** More of the Inbox's routes, for compose over the real api (no transport): answered first, null to fall through. */
 let routes: (url: URL, init?: RequestInit) => Response | null = () => null;
 
@@ -58,6 +60,7 @@ beforeEach(() => {
   makes = [];
   starts = [];
   kept = new Map();
+  keptAs = new Map();
   routes = () => null;
   window.location.hash = '';
   window.localStorage.clear();
@@ -72,6 +75,7 @@ beforeEach(() => {
     if (draft && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { body: string };
       kept.set(draft[1]!, body.body);
+      keptAs.set(draft[1]!, body);
       const at = new Date().toISOString();
       return json({ draft: { v: 1, id: draft[1], created_at: at, updated_at: at, body: body.body, to: null, project: null, files: [], status: 'none' } });
     }
@@ -383,6 +387,59 @@ test.skipIf(!hasDom)('Escape with the chip pressed keeps the typed words as a dr
   expect(closed).toBe(0);
   expect(starts).toEqual([]);
   expect(makes).toEqual([]);
+  // The chip is kept with them, so the draft reopens as New coordinator.
+  expect([...keptAs.values()].at(-1)?.coordinator).toBe(true);
+});
+
+/** A draft kept from New coordinator, its To a folder on this computer. */
+const KEPT_DRAFT = {
+  v: 1 as const,
+  id: 'drf_01KBZ00000000000000000000D',
+  created_at: '2026-12-05T15:00:00.000Z',
+  updated_at: '2026-12-05T15:00:00.000Z',
+  body: 'Look after the harbor release.',
+  to: null,
+  project: null,
+  files: [],
+  start: { agent: 'claude-code', machine: null, folder: '~/work/harbor', name: 'harbor' },
+  coordinator: true as const,
+  status: 'none' as const,
+};
+
+test.skipIf(!hasDom)('a kept New coordinator draft reopened with the switch on: the chip pressed, its title, and Send makes the coordinator', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose({ body: '', draft: KEPT_DRAFT });
+  await until(() => inDialog('[data-compose-coordinator]') !== null, 'the chip');
+  expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(inDialog('h2')?.textContent).toBe('New coordinator');
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => makes.length === 1, 'the make');
+  expect(starts.length).toBe(1);
+  expect(makes[0]).toMatchObject({ thread_id: 'thr_1' });
+});
+
+test.skipIf(!hasDom)('the same draft with the switch off: a plain draft that sends an ordinary thread and keeps the field', async () => {
+  setCoordinatorsForTest(false, []);
+  await compose({ body: '', draft: KEPT_DRAFT }, { drafts: true });
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  expect(inDialog('[data-compose-coordinator]')).toBeNull();
+  expect(inDialog('h2')?.textContent).toBe('Draft');
+  // A change saved while the switch is off keeps the chip for when it is on again.
+  const area = inDialog<HTMLTextAreaElement>('textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Look after the harbor release today.');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => void document.querySelector('dialog[data-compose]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await until(() => keptAs.get(KEPT_DRAFT.id)?.body === 'Look after the harbor release today.', 'the change kept');
+  expect(keptAs.get(KEPT_DRAFT.id)?.coordinator).toBe(true);
+  act(() => root?.unmount());
+  host?.remove();
+  await compose({ body: '', draft: KEPT_DRAFT });
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => starts.length === 1, 'the send');
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  expect(makes).toEqual([]);
 });
 
 test.skipIf(!hasDom)('the chip turned off: a plain New message (its title, the Board chip back, Escape keeps the words)', async () => {
@@ -398,6 +455,7 @@ test.skipIf(!hasDom)('the chip turned off: a plain New message (its title, the B
   typeWords();
   act(() => void document.querySelector('dialog[data-compose]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await until(() => [...kept.values()].includes('Look after the harbor release.'), 'the words kept');
+  expect([...keptAs.values()].at(-1)?.coordinator).toBeUndefined();
 });
 
 /** The open thread already named "launch notes" in harbor. */
@@ -457,26 +515,27 @@ test.skipIf(!hasDom)("To starts on this computer while the chip is pressed, thou
     return json({});
   };
   /** The folder a new session starts in (To's folder chip, with its machine when it is a linked one's), once the reads are in. */
-  const folderOf = async (request: ComposeRequest) => {
+  const folder = () => inDialog('[data-compose-folder]')?.textContent ?? '';
+  const open = async (request: ComposeRequest) => {
     await compose(request, { api: true, current: { id: FERN.id, root: FERN.root, name: FERN.name } });
     await act(() => new Promise((r) => setTimeout(r, 250)));
-    const words = inDialog('[data-compose-folder]')?.textContent ?? '';
-    act(() => root?.unmount());
-    host?.remove();
-    return words;
   };
   // A plain new session: the project shown, the linked machine's.
-  expect(await folderOf(composeRequestOf({ body: '', to: 'new' }, 'claude-code'))).toContain('fern-api');
+  await open(composeRequestOf({ body: '', to: 'new' }, 'claude-code'));
+  expect(folder()).toContain('fern-api');
+  act(() => root?.unmount());
+  host?.remove();
   // New coordinator: never a linked machine's project the person did not choose (its Send would be refused); To waits for them.
-  expect(await folderOf(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'))).not.toContain('fern-api');
-});
-
-test.skipIf(!hasDom)('To starts in a project on this computer while the chip is pressed, the one shown when it is here', async () => {
-  setCoordinatorsForTest(true, []);
-  const QUILL = { id: 'prj_quill', name: 'quill-docs', root: '/Users/me/code/quill-docs', exists: true };
-  routes = (url) => (url.pathname === '/api/inbox/sessions' ? json({ serverSession: 's', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [PROJECT, QUILL] } }) : json({}));
-  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true, current: { id: QUILL.id, root: QUILL.root, name: QUILL.name } });
-  await until(() => (inDialog('[data-compose-folder]')?.textContent ?? '').includes('quill-docs'), 'the project shown in To');
+  await open(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));
+  expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(folder()).not.toContain('fern-api');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => document.querySelector('dialog[data-compose]')!.textContent!.includes('Nothing sent: choose a live agent first.'), 'Send asking for an agent');
+  expect(makes).toEqual([]);
+  // The chip turned off: To starts as a plain New message's would, in the project shown.
+  act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
+  await until(() => folder().includes('fern-api'), "To filled as New message's");
 });
 
 test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made', async () => {
