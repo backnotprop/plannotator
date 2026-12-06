@@ -82,7 +82,7 @@ describe('Plannotator Inbox launch switch', () => {
   });
 
   test('on: the page, the post and the images are built and linked', async () => {
-    expect(files(join(dist.on, 'assets/inbox')).length).toBe(63);
+    expect(files(join(dist.on, 'assets/inbox')).length).toBe(64);
     const home = inboxLinks(await read(dist.on, 'index.html')).map(text);
     // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), Footer.
     expect(home).toHaveLength(3);
@@ -101,6 +101,10 @@ describe('Plannotator Inbox launch switch', () => {
     expect(sitemap).toContain('<loc>https://plannotator.ai/blog/the-age-of-the-inbox/</loc>');
     expect(sitemap).toContain('<loc>https://plannotator.ai/inbox/review/</loc>');
     expect(await read(dist.on, reviewPath)).toContain('<title>Plannotator Inbox for code review</title>');
+    // The review page has its own share image; /inbox/ and the post keep theirs.
+    expect(await read(dist.on, reviewPath)).toContain(
+      '<meta property="og:image" content="https://plannotator.ai/assets/inbox/inbox-review-og.jpg">',
+    );
   });
 
   test('on: no comma in any h1 h2 h3 or button on the page and the post', async () => {

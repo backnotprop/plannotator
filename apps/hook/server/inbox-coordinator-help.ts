@@ -56,7 +56,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 **Run threads**
 
-- \`start\`: a new agent session in its own thread. Give the agent, the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. Where it starts and its permission mode are the person's settings.
+- \`start\`: a new agent session in its own thread. Give the agent, the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person. One per thread per minute.
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`

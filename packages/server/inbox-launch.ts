@@ -121,10 +121,10 @@ import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
-import { checkStartInPair, composeStartIn } from "./inbox-launch-start-in";
+import { checkStartInPair, composeStartIn, startInTakes } from "./inbox-launch-start-in";
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
-import type { InboxStartIn, InboxStartPlace } from "@plannotator/core/inbox-types";
+import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
@@ -3176,6 +3176,12 @@ ${result.text}`);
     /** Whether a new start may name `agent` now (its host's `offered()`, read each time): a coordinator's `start` asks. */
     offers(agent: string): boolean {
       return offeredHost(agent) !== null;
+    },
+
+    /** Whether `place` can run `agent` (`startInTakes` of its offered host): a coordinator's `start` asks before it names its own place. */
+    startsIn(place: InboxStartInPlace, agent: string): boolean {
+      const host = offeredHost(agent);
+      return !!host && startInTakes(place, host);
     },
 
     /** A folder a routine runs in, by a typed folder's rules (home, `/` and hidden folders refused): its real path. */
