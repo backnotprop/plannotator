@@ -24,7 +24,7 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
-import { pruneThreads, readThread, staleThreads } from './data/queries/thread';
+import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { putList, readListTaking, useListModel } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyListRecord } from './data/apply/list';
@@ -1766,8 +1766,8 @@ function Inbox() {
         },
         onOutbox: (entry) => {
           setOutbox((current) => new Map(current).set(entry.key, entry));
-          // Delivered: the reply is in that machine's thread now; the open thread shows it there.
-          if (entry.state === 'delivered') void shownReads.onMachines(new Set([entry.machine]));
+          // Delivered: the reply is in that machine's thread now (its held copies go stale); the open thread shows it there.
+          if (entry.state === 'delivered') void (staleMachineThreads(queryClient, entry.machine), shownReads.onMachines(new Set([entry.machine])));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.
           const lead = `Not sent to ${entry.machine_name}: it is no longer linked.`;
           if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && toastNow.current?.lead !== lead) {

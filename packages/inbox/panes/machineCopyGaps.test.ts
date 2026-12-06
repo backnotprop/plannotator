@@ -14,13 +14,13 @@
  *    window's stream, landing as current; an older answer replacing a newer copy on screen;
  *  - a held copy drawn as current while its machine is away or not heard yet, after a gap, or past 5 minutes.
  */
-import { afterEach, expect, jest, test } from 'bun:test';
+import { afterEach, expect, jest, spyOn, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import { InboxApiError, type InboxEvent, type ListModel, type MachineView, type ThreadModel } from '../api';
+import { InboxApiError, inboxApi, type InboxEvent, type ListModel, type MachineView, type ThreadModel } from '../api';
 import { THREAD_KEEP_MS } from '../data/client';
 import { hearMachines, resetMachineStates } from '../data/machineStates';
-import { heldThread, isThreadStale, putThread, staleThreads } from '../data/queries/thread';
+import { dropThread, heldThread, isThreadStale, marksKept, putThread, readMark, readThread, showableThread, staleThread, staleThreads } from '../data/queries/thread';
 import { staleMachineRecord } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { newRecordBatch, noteRecord } from '../openThreadReads';
@@ -161,7 +161,7 @@ test("a change no record names still reaches the open thread on any record of th
 test('a record of that machine marks the held copy of the thread it names stale, and every copy of it when it names none', () => {
   rememberMachine(['thr_a', 'thr_b'], STUDIO);
   const client = new QueryClient();
-  for (const id of ['thr_a', 'thr_b']) putThread(client, id, { serverSession: 's', cursor: 4, thread: threadOf(id, [2]) });
+  for (const id of ['thr_a', 'thr_b']) putThread(client, id, { serverSession: 's', cursor: 4, thread: threadOf(id, [2]) }, readMark());
   staleMachineRecord(client, STUDIO, 5, msg('thr_a', 5));
   expect([isThreadStale(client, 'thr_a'), isThreadStale(client, 'thr_b')]).toEqual([true, false]);
   staleMachineRecord(client, STUDIO, 6, { seq: 6, kind: 'question', id: 'q', question: {} } as unknown as InboxEvent);
@@ -277,6 +277,89 @@ test('a read sent before that machine went away, before a record of it naming no
   }
 });
 
+/** `inboxApi.thread` answering when the test says; `readThread` (Decision mode, the sitting card, thread refs) sends through it. */
+function heldRead() {
+  let answer: (model: ThreadModel) => void = () => {};
+  const spy = spyOn(inboxApi, 'thread').mockImplementation(() => new Promise<ThreadModel>((done) => (answer = done)));
+  stops.push(() => spy.mockRestore());
+  return (cursor: number) => answer({ serverSession: 's', cursor, thread: threadOf('thr_m', [2, cursor]) });
+}
+
+test("a read Decision mode or the sitting card stores (readThread, then putThread with no mark) lands stale when sent before a break here or that machine going away", async () => {
+  rememberMachine(['thr_m'], STUDIO);
+  for (const mark of [(client: QueryClient) => staleThreads(client), (client: QueryClient) => void hearMachines(client, machine('offline'))]) {
+    const client = new QueryClient();
+    hearMachines(client, machine('online'));
+    const answer = heldRead();
+    // DecisionMode.tsx `readThread` then `putThread(client, threadId, model)`: the connection breaks while it is out.
+    const read = readThread('thr_m', 1_000);
+    mark(client);
+    answer(8);
+    putThread(client, 'thr_m', await read);
+    expect(isThreadStale(client, 'thr_m')).toBe(true);
+    expect(showableThread(client, 'thr_m')).toBeNull();
+    resetMachineStates();
+  }
+  // Sent after the break: current, and drawn from memory while that machine is online.
+  const client = new QueryClient();
+  hearMachines(client, machine('online'));
+  staleThreads(client);
+  const answer = heldRead();
+  const read = readThread('thr_m', 1_000);
+  answer(9);
+  putThread(client, 'thr_m', await read);
+  expect(isThreadStale(client, 'thr_m')).toBe(false);
+});
+
+test("a copy read while that machine was away is not drawn when it is back, before the records it missed are replayed; a read after is", async () => {
+  rememberMachine(['thr_m'], STUDIO);
+  const client = new QueryClient();
+  hearMachines(client, machine('online'));
+  hearMachines(client, machine('offline'));
+  // The forward still sends while it is away: this read succeeds, from before what it missed.
+  putThread(client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, readMark());
+  // Back: the server says "online" first, then replays.
+  expect(hearMachines(client, machine('online'))).toEqual([STUDIO]);
+  expect(showableThread(client, 'thr_m')).toBeNull();
+  putThread(client, 'thr_m', { serverSession: 's', cursor: 6, thread: threadOf('thr_m', [2, 4, 6]) }, readMark());
+  expect(showableThread(client, 'thr_m')?.cursor).toBe(6);
+});
+
+test('a copy whose read is not known to be current (no mark, not from readThread) is stale; one of this Inbox is stored as before', () => {
+  rememberMachine(['thr_m'], STUDIO);
+  const client = new QueryClient();
+  putThread(client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) });
+  expect(isThreadStale(client, 'thr_m')).toBe(true);
+  putThread(client, 'thr_here', { serverSession: 's', cursor: 4, thread: threadOf('thr_here', [2, 4]) });
+  expect(isThreadStale(client, 'thr_here')).toBe(false);
+});
+
+test("marking this Inbox's own threads keeps nothing; a linked machine's marks are bounded and go with their copy, and a read sent before one still lands stale", () => {
+  rememberMachine(['thr_m'], STUDIO);
+  const client = new QueryClient();
+  const kept = marksKept();
+  const before = readMark();
+  for (let i = 0; i < 1_000; i += 1) staleThread(client, `thr_here_${i}`);
+  expect([readMark(), marksKept()]).toEqual([before, kept]);
+  // A linked thread's copy read, then marked: its mark goes with the copy, and the read sent before it is still stale.
+  const sent = readMark();
+  putThread(client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, sent);
+  staleThread(client, 'thr_m');
+  const withIt = marksKept();
+  dropThread(client, 'thr_m');
+  expect(marksKept()).toBe(withIt - 1);
+  putThread(client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, sent);
+  expect(isThreadStale(client, 'thr_m')).toBe(true);
+  // Thousands of linked threads marked with no copy here: the marks kept stay bounded, and the oldest still counts.
+  const ids = Array.from({ length: 2_000 }, (_, i) => `thr_far_${i}`);
+  rememberMachine(ids, STUDIO);
+  const early = readMark();
+  for (const id of ids) staleThread(client, id);
+  expect(marksKept()).toBeLessThanOrEqual(300);
+  putThread(client, ids[0]!, { serverSession: 's', cursor: 4, thread: threadOf(ids[0]!, [2, 4]) }, early);
+  expect(isThreadStale(client, ids[0]!)).toBe(true);
+});
+
 test('a read sent after the mark lands current', async () => {
   rememberMachine(['thr_m'], STUDIO);
   const w = window(listOf('thr_m'));
@@ -292,7 +375,7 @@ test("an answer older than the copy on screen (that machine's cursor) never repl
   rememberMachine(['thr_m'], STUDIO);
   const w = window(listOf('thr_m'));
   hearMachines(w.client, machine('online'));
-  putThread(w.client, 'thr_m', { serverSession: 's', cursor: 7, thread: threadOf('thr_m', [2, 7]) });
+  putThread(w.client, 'thr_m', { serverSession: 's', cursor: 7, thread: threadOf('thr_m', [2, 7]) }, readMark());
   w.open('thr_m');
   w.pending.shift()!.answer(5, threadOf('thr_m', [2, 5]));
   await settle();
@@ -319,7 +402,7 @@ test('a newer read that lands after the person left the thread marks its older h
   rememberMachine(['thr_m', 'thr_x'], STUDIO);
   const w = window(listOf('thr_m', 'thr_x'));
   hearMachines(w.client, machine('online'));
-  putThread(w.client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) });
+  putThread(w.client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, readMark());
   w.open('thr_m');
   const read = w.pending.shift()!;
   w.open('thr_x');
@@ -335,7 +418,7 @@ test('a held copy is not drawn while its machine is away or not heard yet, after
   rememberMachine(['thr_m'], STUDIO);
   const drawn = (setup: (client: QueryClient) => void, at = Date.now()) => {
     const w = window(listOf('thr_m'));
-    putThread(w.client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) });
+    putThread(w.client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, readMark());
     setup(w.client);
     const now = Date.now;
     Date.now = () => at;

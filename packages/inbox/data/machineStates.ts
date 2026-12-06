@@ -22,7 +22,7 @@ export const machineAway = (machine: string): boolean => {
   return state !== undefined && state !== 'online';
 };
 
-/** A `machines` frame: copies of an away machine's threads go stale. Returns the machines seen again (away before, online now). */
+/** A `machines` frame: copies of an away machine's threads go stale, and again as it is back. Returns the machines seen again (away before, online now). */
 export function hearMachines(client: QueryClient, next: readonly MachineView[]): string[] {
   const back: string[] = [];
   for (const machine of next) {
@@ -30,7 +30,12 @@ export function hearMachines(client: QueryClient, next: readonly MachineView[]):
     const before = states.get(machine.id);
     states.set(machine.id, machine.state);
     if (machine.state !== 'online') staleMachineThreads(client, machine.id);
-    else if (before !== undefined && before !== 'online') back.push(machine.id);
+    else if (before !== undefined && before !== 'online') {
+      // Back: its server says so before it replays the records missed meanwhile, so a copy read while it was away (the
+      // forward still sends) is not drawn until a read after this frame (`machineBack` reads the ones on screen).
+      staleMachineThreads(client, machine.id);
+      back.push(machine.id);
+    }
   }
   return back;
 }
