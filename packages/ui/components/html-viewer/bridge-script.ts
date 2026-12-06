@@ -1848,6 +1848,12 @@ ${SANDBOX_SHIM_SCRIPT}
   var MARKER_SPREAD_EDGE = 28.5;   // effective edge clamp while spreading
   var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
   var MARKER_ABOVE_LIFT = 13;      // markersAbove: the bubble's tail just over the element's top edge
+  // A text highlight's bubble sits above its last line, its tail's tip on the
+  // top of the highlight's end, so it hides none of the highlighted words and
+  // none of the word after them. The tip is 5.4 px in and 23.4 px down the 25 px
+  // bubble, which is centred on its point.
+  var MARKER_RANGE_LIFT_X = 7;     // centre right of the highlight's end
+  var MARKER_RANGE_LIFT_Y = 11;    // centre above the top of the highlight's last line
   // The host's opt-in (set-markers-above): an element's marker sits on its
   // top edge, above it, at the clicked x, so it never covers a small element
   // (a chart's bar). Where that is not shown, the clicked point, as always.
@@ -3359,11 +3365,17 @@ ${SANDBOX_SHIM_SCRIPT}
           if (!target.markerless) {
             var rangePlaced = null;
             if (geometry.last && geometry.vis) {
-              rangePlaced = markerViewportPoint(
-                geometry.vis,
-                rectRight(geometry.last),
-                geometry.last.top + (geometry.last.height || 0) / 2
-              );
+              var liftedY = geometry.last.top - MARKER_RANGE_LIFT_Y;
+              // Above the line, unless that is off the top of the window (a
+              // highlight on the first visible line): then beside its end, on its
+              // line, still clear of the highlighted words.
+              rangePlaced = !layoutActive() || liftedY >= MARKER_EDGE_INSET
+                ? markerViewportPoint(geometry.vis, rectRight(geometry.last) + MARKER_RANGE_LIFT_X, liftedY)
+                : markerViewportPoint(
+                  geometry.vis,
+                  rectRight(geometry.last) + 12.5,
+                  geometry.last.top + (geometry.last.height || 0) / 2
+                );
             }
             if (rangePlaced) {
               markers.push({ key: markerKey, id: record.id, number: number, x: rangePlaced.x, y: rangePlaced.y });
