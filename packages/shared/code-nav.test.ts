@@ -664,6 +664,15 @@ rename to src/newName.ts`;
     expect(result).toContain("src/newName.ts");
   });
 
+  test.each([
+    ['diff --git a/cafe.ts "b/caf\\303\\251.ts"', "cafe.ts", '"caf\\303\\251.ts"', ["cafe.ts", "café.ts"]],
+    ['diff --git "a/caf\\303\\251.ts" b/cafe menu.ts', '"caf\\303\\251.ts"', "cafe menu.ts", ["café.ts", "cafe menu.ts"]],
+  ])("extracts both paths for a rename with one quoted side: %s", (header, from, to, paths) => {
+    const patch = [header, "similarity index 100%", `rename from ${from}`, `rename to ${to}`].join("\n");
+
+    expect(extractChangedFiles(patch)).toEqual(paths);
+  });
+
   test("deduplicates when paths are the same", () => {
     const patch = `diff --git a/src/server.ts b/src/server.ts
 --- a/src/server.ts
