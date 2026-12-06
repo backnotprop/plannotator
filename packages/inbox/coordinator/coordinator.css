@@ -231,6 +231,9 @@
 .ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
 .pn-inbox h3.ib-co-sec { margin-bottom: 0; line-height: inherit; letter-spacing: normal; }
 .pn-inbox .ib-co-sec:hover { background: none; color: var(--muted-foreground); }
+/* The group heading's "+" (New coordinator) at the row's end, as Agents' Add agent; the heading stays quiet while the row is pointed at. */
+.pn-inbox .ib-proj-sort.ib-co-add { right: 4px; }
+.pn-inbox .ib-co-secrow:hover > .ib-co-sec { background: none; color: var(--muted-foreground); }
 
 /* A phone: the list behind a toggle above the messages. */
 .ib-co-phone { margin: 0 0 12px; display: grid; gap: 8px; }

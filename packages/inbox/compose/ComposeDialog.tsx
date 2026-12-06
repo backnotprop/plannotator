@@ -70,6 +70,7 @@ import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { THREAD_NAME_TAKEN, threadNameHolder, type ThreadNameHolder } from './threadNameHolder';
 import { BoardChip } from './BoardChip';
+import { NEW_COORDINATOR, useCoordinatorCompose } from '../coordinator/coordinatorCompose';
 import { ThreadPill } from './ThreadPill';
 import { useSwarmPicks } from '../swarm/useSwarmPicks';
 import { useSwarmSwitch } from '../swarm/swarmOn';
@@ -171,6 +172,8 @@ export interface ComposeRequest extends ComposeProjectRequest {
   pickTo?: boolean;
   /** Told once this message is sent, after the window's own `onSent`, or held for another machine (`{ held }`): a plan's Send. */
   onSent?: (sent: ComposeSent | { held: ComposeHeld }) => void;
+  /** New coordinator (coordinator/coordinatorCompose.tsx): the Coordinator chip in the Board chip's place, no draft kept. */
+  coordinator?: boolean;
 }
 
 export interface ComposeTransport {
@@ -233,7 +236,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const { request, phone, lastSent, home, transport } = props, current = request.project ?? props.current;
   // New review keeps no draft: its words are a few, and what it reviews is chosen again in a moment.
   const box = request.review ?? null;
-  const keepsDrafts = (transport?.drafts ?? true) && !box;
+  const keepsDrafts = (transport?.drafts ?? true) && !box && !request.coordinator;
+  const co = useCoordinatorCompose(request.coordinator);
   const takesFiles = transport?.uploads ?? true;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -279,7 +283,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // The Board chip: a draft's own choice, else this browser's last one. Never in Create thread (the card is the Board's
   // already), and shown only while the Board is on; a draft keeps its choice while the Board is off.
   const [boardOn, setBoardOn] = useState(() => (request.draft ? request.draft.board_request === true : composeBoardChoice()));
-  const boardChip = props.board === true && !card && !box;
+  const boardChip = props.board === true && !card && !box && !request.coordinator;
   const boardRequest = !card && boardOn;
   // The thread's name (its chip): follows the message until the person types in it (ThreadNameChip).
   const [nameState, setNameState] = useState<ThreadNameState>(() => threadNameStateOf(request.draft ?? (request.threadName ?? (box && typed.threadName) ? { thread_name: request.threadName ?? typed.threadName! } : null)));
@@ -789,6 +793,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError(anyLive || canStart ? 'Nothing sent: choose a live agent first.' : box ? 'Nothing sent: no live agent is chosen.' : NOTHING_SENT_NO_AGENT);
       return;
     }
+    const coRefused = co.refusal(start); // New coordinator: a To whose thread cannot be one is refused in the rules' words.
+    if (coRefused) return void setError(coRefused);
     if (box && reviewKind === 'pr' && !boxPull && !linkOnly) {
       setError('Nothing sent: choose a pull request first.');
       return;
@@ -890,7 +896,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }
         : { session: target!.session, host: target!.host, projectName: targetMachineName ? `${target!.project.name} · ${targetMachineName}` : target!.project.name };
       if (box) forgetUnsentReview();
-      const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}) };
+      const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}), ...(co.on ? { coordinator: true as const } : {}) };
       for (const tell of [props.onSent, request.onSent, reviewWork.comments?.onSent]) tell?.(sent); // The review page's comments, only when they went (their own work).
     } catch (cause) {
       if (cause instanceof InboxHeldError && (start?.machine || targetOn) && props.onHeld) {
@@ -1123,7 +1129,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const loading = !model;
   // Save draft only for something written: an empty compose offers none.
   const saveOffered = keepsDrafts && !sendable && !loading && !empty;
-  const title = box ? 'New review' : draft ? 'Draft' : 'New message';
+  const title = box ? 'New review' : draft ? 'Draft' : request.coordinator ? NEW_COORDINATOR : 'New message';
   // A scratch start names the folder a Send would make now (from the thread's name).
   const scratchFolder = launch?.scratch ? scratchFolderOf(launch.scratch.root, threadName.trim() || (reviewName ?? suggested)) : null;
   // Linked machines: the folder menu's groups, each scratch row named for its own machine's root and the thread's name.
@@ -1812,15 +1818,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }}
           idBase={`ib-cp-tname-${uid}`}
         />
-        {boardChip && (
-          <BoardChip
-            on={boardOn}
-            onToggle={() => {
-              setBoardOn(!boardOn);
-              rememberComposeBoardChoice(!boardOn);
-            }}
-          />
-        )}
+        {co.chip ?? (boardChip && <BoardChip on={boardOn} onToggle={() => (setBoardOn(!boardOn), rememberComposeBoardChoice(!boardOn))} />)}
       </div>
       {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}

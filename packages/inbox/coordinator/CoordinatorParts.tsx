@@ -26,6 +26,7 @@ import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
+import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
 import { coordinatorFaceOf } from './CoordinatorPeek';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
@@ -154,7 +155,8 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
 
 /**
  * One coordinator: its entry under Inbox, as a destination of its own. Two or more (`group`): the "Coordinators" group
- * above Agents, a quiet heading and an entry each. No "New coordinator": a coordinator is made from a thread's "…".
+ * above Agents, a quiet heading and an entry each; the heading's "+" is New coordinator (coordinatorCompose.tsx), as
+ * Agents' heading carries Add agent. None yet: New coordinator under Inbox (CoordinatorNav.tsx).
  */
 export function CoordinatorNavEntries({ live, current, wrap, group = false }: { live: readonly InboxCoordinator[]; current: string | null; wrap: (fn: () => void) => () => void; group?: boolean }) {
   const headingId = useId();
@@ -162,10 +164,17 @@ export function CoordinatorNavEntries({ live, current, wrap, group = false }: { 
   if (!group) return <>{entries}</>;
   return (
     <section className="ib-co-group" aria-labelledby={headingId} data-coordinator-group="">
-      <h3 className="ib-side-sec ib-co-sec" id={headingId}>
-        <Icon name="layers" />
-        <span className="ib-side-sec-l">Coordinators</span>
-      </h3>
+      <div className="ib-secrow ib-co-secrow">
+        <h3 className="ib-side-sec ib-co-sec" id={headingId}>
+          <Icon name="layers" />
+          <span className="ib-side-sec-l">Coordinators</span>
+        </h3>
+        <Tip content={NEW_COORDINATOR}>
+          <button type="button" className="ib-proj-sort ib-co-add" aria-label={NEW_COORDINATOR} aria-haspopup="dialog" data-coordinator-new="group" onClick={wrap(openNewCoordinator)}>
+            <Icon name="plus" />
+          </button>
+        </Tip>
+      </div>
       {entries}
     </section>
   );

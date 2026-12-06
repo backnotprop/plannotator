@@ -11,6 +11,8 @@ export interface ComposeSent {
   pullKeys?: readonly string[] | null;
   machine?: string | null;
   pullAsk?: 'guide' | 'custom' | 'picture_it' | null;
+  /** Sent as New coordinator with its chip pressed (coordinator/coordinatorCompose.tsx): the thread is to be made one. */
+  coordinator?: true;
 }
 
 export interface ComposeHeld {
