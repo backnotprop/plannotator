@@ -673,6 +673,19 @@ rename to src/newName.ts`;
     expect(extractChangedFiles(patch)).toEqual(paths);
   });
 
+  test("reads a modified file whose name holds ' b/' as one path", () => {
+    const patch = ["diff --git a/x b/y.ts b/x b/y.ts", "--- a/x b/y.ts", "+++ b/x b/y.ts", "@@ -1 +1 @@"].join("\n");
+
+    expect(extractChangedFiles(patch)).toEqual(["x b/y.ts"]);
+  });
+
+  test("reads a CRLF header's paths without the trailing CR", () => {
+    const CR = String.fromCharCode(13);
+    const patch = [`diff --git a/src/old.ts b/src/new.ts${CR}`, `index 1111111..2222222 100644${CR}`, "@@ -1 +1 @@"].join("\n");
+
+    expect(extractChangedFiles(patch)).toEqual(["src/old.ts", "src/new.ts"]);
+  });
+
   test("deduplicates when paths are the same", () => {
     const patch = `diff --git a/src/server.ts b/src/server.ts
 --- a/src/server.ts

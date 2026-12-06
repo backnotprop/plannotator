@@ -2,7 +2,8 @@
  * Antigravity through the real launch engine (inbox-launch.ts with its own hosts) and the real wake
  * (inbox-vibe-wake.ts, Antigravity's claim folder), against the fake `agy` (tests/helpers/fake-agy-launch.ts), never
  * the real one. What each test guards: To offers Antigravity only with `agy` there and the testing switch set, and
- * with it unset every refusal and list reads as main's; a routine never names it; a session started with the switch on
+ * with it unset every refusal and list reads as main's; a routine never names it; a coordinator's start does only with
+ * it set, and then runs `agy acp` as a Send does; a session started with the switch on
  * is still woken, stopped and resumed after it goes off, and its line never reads missing; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
  * reply during a turn waits for it; Stop is `session/cancel` then stdin (no `session/close`); the next reply runs a new
@@ -28,6 +29,8 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
 import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxAntigravityStarted, inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxScheduled } from "./inbox-scheduled";
+import { createCoordinatorRun } from "./inbox-coordinator-run";
+import { createInboxCoordinators } from "./inbox-coordinators";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -180,6 +183,51 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       expect(made.isError).toBe(true);
       expect(made.content[0]!.text).toContain(`validation_error: ${mains}`);
       expect(scheduled.list()).toHaveLength(0);
+    }
+  });
+
+  test("a coordinator's start names Antigravity only with the switch on: off, main's refusal and no agy; on, `agy acp` in the project's folder, its goal the first prompt", async () => {
+    for (const switchOn of [false, true]) {
+      const t = setup({ switchOn });
+      const coordinators = createInboxCoordinators(t.dataDir);
+      const c = coordinators.make({ thread_id: "msg_chat", name: "Release week" });
+      // Wired as inbox.ts wires it; the start is New message's Send with a new session in To (as `send` above).
+      const run = createCoordinatorRun({
+        coordinators,
+        root: (id) => t.store.message(id),
+        threadOwner: () => null,
+        projects: () => [{ id: t.project.id, name: "harbor", root: t.folder }],
+        trusts: (agent, folder) => t.launch.trustsFolder(agent, folder),
+        offered: (agent) => t.launch.offers(agent),
+        home: t.folder,
+        start: async (body) => {
+          const target = t.launch.target(body.to as Record<string, unknown>)!;
+          const prepared = await t.launch.prepare(target, { name: String(body.thread_name), body: String(body.body), resolveProject: async () => t.project });
+          const message = t.store.startPersonThread({ project_id: t.project.id, body: String(body.body), to: prepared.to, idempotency_key: String(body.idempotency_key), thread_name: String(body.thread_name), launch: prepared.launch }).message;
+          t.launch.begin(message);
+          return { thread_id: message.thread_id, project: { name: t.project.name }, launch: { state: "starting" } };
+        },
+        tell: () => null,
+        newestChatMessage: () => null,
+        now: () => Date.now(),
+      });
+      const ask = { verb: "start" as const, agent: "antigravity", project: "harbor", name: "Tidy", body: "Tidy the changelog." };
+      expect(t.launch.offers("antigravity")).toBe(switchOn);
+      expect(t.launch.offers("codex")).toBe(true);
+      if (!switchOn) {
+        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe.");
+        expect(t.fake.starts()).toHaveLength(0);
+        expect(coordinators.get(c.id)!.managed).toEqual([]);
+        continue;
+      }
+      const answer = (await run(ask, coordinators.get(c.id)!, "ses_coord")) as { json: { thread: string; agent: string } };
+      expect(answer.json.agent).toBe("antigravity");
+      const start = await until("agy acp started", () => t.fake.starts()[0]);
+      expect(start.argv).toEqual(["acp"]);
+      expect(start.cwd).toBe(t.folder);
+      expect(t.store.message(answer.json.thread)!.to!.host).toBe("antigravity");
+      expect(coordinators.get(c.id)!.managed).toMatchObject([{ thread_id: answer.json.thread, how: "started" }]);
+      await until("the goal went in as a prompt", () => t.fake.promptTexts().some((text) => text.includes("Tidy the changelog.")));
     }
   });
 

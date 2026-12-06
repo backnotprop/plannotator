@@ -31,7 +31,7 @@ afterEach(() => {
 const T0 = Date.parse("2026-12-03T12:00:00Z");
 const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id: id, project_id: "prj_h", author: { kind: "person" }, body: "x", subject: null, thread_name: `Thread ${id}`, created_at: new Date(T0).toISOString(), ...extra }) as unknown as InboxMessage;
 
-function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean } = {}) {
+function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; offered?: (agent: string) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
   dirs.push(dir);
   const state: { on: boolean; now: number; n: number; gate: Promise<void> | null; fail: boolean } = { on: opts.on ?? true, now: T0, n: 0, gate: null, fail: false };
@@ -55,6 +55,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     threadOwner: (id) => owners[id] ?? null,
     projects: () => [{ id: "prj_l", name: "ledger", root: "/work/ledger" }, { id: "prj_h", name: "harbor", root: "/work/harbor" }],
     trusts: opts.trusts ?? (() => !opts.untrusted),
+    ...(opts.offered ? { offered: opts.offered } : {}),
     home: "/home/charlie",
     start: async (body, note) => {
       if (state.gate) await state.gate;
@@ -134,6 +135,30 @@ describe("start", () => {
     const w = setup();
     expect((await w.start({ agent: "oh-my-pi" })).status).toBe(200);
     expect(w.started[0]!.body.to).toEqual({ launch: { agent: "oh-my-pi", project_id: "prj_l" } });
+  });
+
+  test("Antigravity: refused in main's words while New message does not offer it (its testing switch off); taken while it does", async () => {
+    const mains = "agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe.";
+    const mainsNone = "agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe.";
+    // Off: no `offered` at all (as before this change), and one that says no: the same refusals, byte for byte.
+    for (const off of [setup(), setup({ offered: () => false })]) {
+      const refused = await off.start({ agent: "antigravity" });
+      expect([refused.status, refused.json.code, refused.json.error]).toEqual([422, "validation_error", mains]);
+      const none = await off.start({ agent: undefined });
+      expect([none.status, none.json.error]).toEqual([422, mainsNone]);
+      expect(off.started).toEqual([]);
+    }
+    // On: the start goes to New message's start naming Antigravity; the refusals name it last; the six are unchanged.
+    const asked: string[] = [];
+    const on = setup({ offered: (agent) => (asked.push(agent), agent === "antigravity") });
+    const ok = await on.start({ agent: "antigravity" });
+    expect(ok.status).toBe(200);
+    expect(on.started[0]!.body.to).toEqual({ launch: { agent: "antigravity", project_id: "prj_l" } });
+    expect(on.started[0]!.note).toEqual({ coordinator: on.me().id, name: "Release week", host: "claude-code", kind: "start" });
+    expect(asked).toEqual(["antigravity"]);
+    expect((await on.start({ agent: "grok" })).json.error).toBe("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
+    expect((await on.start({ agent: undefined })).json.error).toBe("agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
+    expect((await on.start({ agent: "codex", name: "Codex too" })).status).toBe(200);
   });
 
   test("refused, with nothing started: an agent it cannot start, no or two places, a project not here, a folder its agent does not trust", async () => {

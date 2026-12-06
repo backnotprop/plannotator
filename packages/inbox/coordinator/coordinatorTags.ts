@@ -8,8 +8,8 @@
  *
  * In the window's main bundle, tiny; no read and no state for a pane that is not a coordinator's chat.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { isCoordinatorStartAgent } from '../../shared/inbox/coordinator-agents';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { coordinatorStartAgents } from '../../shared/inbox/coordinator-agents';
 import { inboxApi } from '../api';
 import { TAG_READERS_GROUP, type TagOption } from '../tags';
 
@@ -37,13 +37,25 @@ export function withAgentKinds(options: readonly TagOption[], kinds: readonly Ag
 
 /**
  * The list in a coordinator's chat: its own session left out (it cannot be named to itself), the kinds added: only
- * the ones its `start` accepts (COORDINATOR_START_AGENTS, the list the server checks).
+ * the ones its `start` accepts (coordinatorStartAgents, the list the server checks). `kinds` are what New message
+ * offers now, so Antigravity (COORDINATOR_WHEN_OFFERED) is among them only while its testing switch is on.
  */
-export const coordinatorTagList = (options: readonly TagOption[], kinds: readonly AgentKind[]): TagOption[] =>
-  withAgentKinds(
+export const coordinatorTagList = (options: readonly TagOption[], kinds: readonly AgentKind[]): TagOption[] => {
+  const startable = coordinatorStartAgents((agent) => kinds.some((k) => k.agent === agent));
+  return withAgentKinds(
     options.filter((o) => !o.owner),
-    kinds.filter((k) => isCoordinatorStartAgent(k.agent)),
+    kinds.filter((k) => startable.includes(k.agent)),
   );
+};
+
+/** The agents New message offered when a coordinator's chat last read them: the page's "Starts new threads with" reads it, no read of its own. */
+let offeredNow: readonly string[] = [];
+const offeredListeners = new Set<() => void>();
+const subscribeOffered = (listener: () => void) => {
+  offeredListeners.add(listener);
+  return () => void offeredListeners.delete(listener);
+};
+export const useCoordinatorOffered = (): readonly string[] => useSyncExternalStore(subscribeOffered, () => offeredNow, () => offeredNow);
 
 /** The pane's `tagSeam` for a coordinator's chat (`on`), else null. Reads the kinds once per chat opened. */
 export function useCoordinatorTags(on: boolean): ((options: TagOption[]) => TagOption[]) | null {
@@ -52,7 +64,13 @@ export function useCoordinatorTags(on: boolean): ((options: TagOption[]) => TagO
     if (!on) return;
     let live = true;
     inboxApi.composeSessions().then(
-      (model) => live && setKinds((model.launch?.agents ?? []).map((a) => ({ agent: a.agent, name: a.name }))),
+      (model) => {
+        if (!live) return;
+        const read = (model.launch?.agents ?? []).map((a) => ({ agent: a.agent, name: a.name }));
+        setKinds(read);
+        offeredNow = read.map((k) => k.agent);
+        for (const listener of offeredListeners) listener();
+      },
       () => {},
     );
     return () => {

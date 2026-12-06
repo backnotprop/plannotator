@@ -2,7 +2,9 @@
  * `plannotator inbox coordinator --help` (docs/agent-guides/inbox-coordinator.md): agent-facing words, behind the
  * experimental switch `coordinator`. Only the commands that exist are named; a later piece adds its own part when it
  * lands. Any change here is a change to words an agent acts on: the owner approves it. The kinds `start --agent`
- * takes come from `COORDINATOR_START_AGENTS`, the list the server checks and the page offers.
+ * takes come from `COORDINATOR_START_AGENTS`, the list the server checks and the page offers. Antigravity, which the
+ * server also takes while its testing switch is on (`COORDINATOR_WHEN_OFFERED`), is not named here: this text is
+ * printed without asking the Inbox, so it cannot know the switch; the server's refusal names it while it is on.
  */
 import { COORDINATOR_START_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
