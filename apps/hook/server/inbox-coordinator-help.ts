@@ -58,7 +58,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 - \`start\`: a new agent session in its own thread. Give the agent, the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
-- \`agents\`: the agents already running that you can write to, in the projects you look after: session, name, agent, project, and "cloud" for one that runs in the cloud.
+- \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project, and "cloud" for one that runs in the cloud.
   \`plannotator inbox coordinator agents\`
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
   \`plannotator inbox coordinator send cloud.3f9a1c2b7d4e --name "Weekly changelog" --body "Draft the changelog for this week's merged PRs. Done means the draft in this thread."\`

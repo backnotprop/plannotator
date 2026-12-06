@@ -1,8 +1,34 @@
 import { inboxLaunchInOrca, inboxLaunchInT3, type InboxLaunchRecord, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { selfMachineId } from '../inboxUrl';
 import { startedWords } from '../scheduled/thread';
+import { labelOf, useSessionLabels } from '../sessionLabels';
 import { LaunchChoiceMeta } from './LaunchChoiceMeta';
 import { hostName } from './NewMessage';
+
+/**
+ * A thread a coordinator opened to an agent already running (its root's stored `coordinator_note` of kind `send`, never
+ * its words; no launch, so no StartedBy): "Release week opened this thread with Grok helper in ledger". The agent by
+ * the name New message's To shows it (its session's name), else its agent's; " in <project>" only when the project is known.
+ */
+export function SentBy({ root, project }: { root: InboxMessageWire | undefined; project: string | null | undefined }) {
+  const labels = useSessionLabels();
+  const note = root?.coordinator_note;
+  const to = root?.to;
+  if (note?.kind !== 'send' || !to) return null;
+  return (
+    <div className="ib-tmeta" data-sent-by="">
+      <span>
+        {note.name || 'Coordinator'} opened this thread with <bdi>{labelOf(labels, to.session) ?? hostName(to.host)}</bdi>
+        {project ? (
+          <>
+            {' '}
+            in <bdi>{project}</bdi>
+          </>
+        ) : null}
+      </span>
+    </div>
+  );
+}
 
 /**
  * A launched thread's meta line: "You started Claude Code in acme-api" ("Routine · Claude Code in acme-api"

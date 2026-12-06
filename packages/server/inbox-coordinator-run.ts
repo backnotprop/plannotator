@@ -24,7 +24,7 @@
  */
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
+import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
@@ -199,7 +199,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   /**
    * The running agents it may open a thread to (`agents`, and `send`'s check): New message's To list (`sessions`, its
-   * projects as To groups them, a cloud agent under its home), inside "Looks after", less its own chat's session, another
+   * projects as To groups them, a cloud agent under its home), inside "Looks after" (a paired cloud agent always), less its own chat's session, another
    * coordinator's chat session, and a session working on a thread another coordinator holds.
    */
   const reachable = (c: InboxCoordinator) => {
@@ -224,8 +224,13 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       if (thread) return new InboxError("thread_held", `That agent works on ${thread}, which another coordinator looks after. The person can ask it to release the thread.`, { thread });
       return null;
     };
-    /** Where it works: refused outside "Looks after" (a project To groups it under; a folder no project has is outside unless it looks after everything). */
-    const outside = (project: { id: string | null; name: string }): InboxError | null => {
+    /**
+     * Where it works: refused outside "Looks after" (a project To groups it under; a folder no project has is outside
+     * unless it looks after everything). A paired cloud agent is every coordinator's, wherever its home is (the owner,
+     * 2026-12-06: "Cloud agents are always available to any coordinator").
+     */
+    const outside = (s: { session: string; host: string }, project: { id: string | null; name: string }): InboxError | null => {
+      if (isInboxCloudSession(s.session) && isInboxCloudHost(s.host)) return null;
       if (looks === "all" || (project.id !== null && looks.includes(project.id))) return null;
       return looksAfterError(looks.map((id) => deps.projects().find((p) => p.id === id)?.name ?? id).join(", "), project.name);
     };
@@ -235,7 +240,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   const agents = (c: InboxCoordinator) => {
     const { all, whose, outside } = reachable(c);
     const list = all
-      .filter(({ s, project }) => !whose(s.session) && !outside(project))
+      .filter(({ s, project }) => !whose(s.session) && !outside(s, project))
       .map(({ s, project }) => ({ session: s.session, name: s.label ?? hostAgentName(s.host), host: s.host, project: project.name, cloud: isInboxCloudHost(s.host), busy: s.busy }));
     const text = list.length
       ? list.map((a) => [a.session, a.name, a.host, a.project, a.cloud && "cloud", a.busy && "busy"].filter(Boolean).join(" · ")).join("\n")
@@ -255,7 +260,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (refused) throw refused;
     const found = all.find(({ s }) => s.session === to);
     if (!found) throw new InboxError("session_not_live", `${to} is not a running agent here now. Running agents you can write to: plannotator inbox coordinator agents.`);
-    const away = outside(found.project);
+    const away = outside(found.s, found.project);
     if (away) throw away;
     const t = deps.now();
     // The same words to the same agent while that thread is still yours: the thread it already sent (a retry), never a

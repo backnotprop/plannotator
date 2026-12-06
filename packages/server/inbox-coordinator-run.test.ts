@@ -280,11 +280,24 @@ describe("agents and send: a new thread to an agent already running", () => {
       { session: "ses_loose", name: "OpenCode", host: "opencode", project: "scratch", cloud: false, busy: false },
     ]);
     expect(all.json.text.split("\n")[2]).toBe("cloud.3f9a1c2b7d4e · Grok helper · cloud-grok · Grok helper · cloud");
-    // Looks after ledger and the cloud agent's home: only those; a folder no project has is outside.
-    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_l", "prj_g"] });
+    // Looks after ledger only: its agents, and the cloud agent; a folder no project has is outside.
+    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_l"] });
     expect(((await w.call({ verb: "agents" })).json.json.agents as { session: string }[]).map((a) => a.session)).toEqual(["ses_ledger", "cloud.3f9a1c2b7d4e"]);
+  });
+
+  test("a paired cloud agent is every coordinator's: listed and sent to outside Looks after; a local agent there is still refused", async () => {
+    const w = setup();
+    // Its home ("Grok helper") is not looked after; harbor is the only project that is.
     w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"] });
-    expect(((await w.call({ verb: "agents" })).json.json.agents as { session: string }[]).map((a) => a.session)).toEqual(["ses_harbor"]);
+    expect(((await w.call({ verb: "agents" })).json.json.agents as { session: string }[]).map((a) => a.session)).toEqual(["ses_harbor", "cloud.3f9a1c2b7d4e"]);
+    const sent = await send(w, { to: "cloud.3f9a1c2b7d4e" });
+    expect(sent.status).toBe(200);
+    expect(w.started[0]!.body.to).toEqual({ host: "cloud-grok", session: "cloud.3f9a1c2b7d4e" });
+    expect(w.me().managed[0]).toMatchObject({ thread_id: "msg_new1", how: "sent" });
+    w.state.now += 11_000;
+    const local = await send(w, { to: "ses_ledger" });
+    expect([local.status, local.json.code]).toEqual([409, "not_looked_after"]);
+    expect(w.started).toHaveLength(1);
   });
 
   test("send to a local agent: New message's Send with that session in To, marked a send, held as sent and logged", async () => {
@@ -321,7 +334,6 @@ describe("agents and send: a new thread to an agent already running", () => {
     expect(await refused("ses_gone")).toEqual([409, "session_not_live"]);
     w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"] });
     expect(await refused("ses_ledger")).toEqual([409, "not_looked_after"]);
-    expect(await refused("cloud.3f9a1c2b7d4e")).toEqual([409, "not_looked_after"]);
     w.state.now += 11_000;
     expect((await send(w, { to: "ses_ledger" })).json.error).toBe("The person asked you to look after harbor only; ledger is not in it.");
     expect(w.started).toEqual([]);
