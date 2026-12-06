@@ -3153,6 +3153,11 @@ ${result.text}`);
       return offeredHost(agent)?.trusts(folder) ?? null;
     },
 
+    /** Whether a new start may name `agent` now (its host's `offered()`, read each time): a coordinator's `start` asks. */
+    offers(agent: string): boolean {
+      return offeredHost(agent) !== null;
+    },
+
     /** A folder a routine runs in, by a typed folder's rules (home, `/` and hidden folders refused): its real path. */
     async startFolder(typed: string): Promise<string> {
       const read = await resolveFolderAnywhere(typed);

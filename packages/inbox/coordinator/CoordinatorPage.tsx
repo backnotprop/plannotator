@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorSettings } from '../../shared/inbox/coordinator-types';
-import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, COORDINATOR_START_AGENTS } from '../../shared/inbox/coordinator-fields';
+import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorStartAgents } from '../../shared/inbox/coordinator-fields';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { hostName } from '../components/NewMessage';
@@ -17,6 +17,7 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorPick } from './CoordinatorPick';
+import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
@@ -98,6 +99,9 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
     return [...seen].sort((a, b) => a[1].localeCompare(b[1]));
   }, [list?.sections]);
   const scope = s.looks_after === 'all' ? 'all' : (s.looks_after[0] ?? 'all');
+  // The kinds `start` takes: Antigravity only while New message offers it (as the chat's `@` last read it).
+  const offered = useCoordinatorOffered();
+  const startAgents = coordinatorStartAgents((agent) => offered.includes(agent));
   return (
     <section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
       <h3 id="ib-co-runs-h">How it runs</h3>
@@ -106,7 +110,7 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
         <CoordinatorPick
           label="Starts new threads with"
           value={s.starts_with ?? ''}
-          options={[{ value: '', label: "The chat's agent" }, ...COORDINATOR_START_AGENTS.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
+          options={[{ value: '', label: "The chat's agent" }, ...startAgents.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
           onChange={(next) => change({ starts_with: next || null })}
         />
       </div>

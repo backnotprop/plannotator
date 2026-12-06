@@ -23,7 +23,7 @@ import { realpathSync } from "node:fs";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_START_AGENTS, isCoordinatorStartAgent } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { readsAsYou } from "./inbox-sessions";
@@ -66,6 +66,8 @@ export interface CoordinatorRunDeps {
   projects: () => { id: string; name: string; root: string }[];
   /** Whether the agent starts in the folder without a trust prompt; null: no such agent here. */
   trusts: (agent: string, folder: string) => boolean | null;
+  /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
+  offered?: (agent: string) => boolean;
   /** The person's home folder (a `~/…` folder). */
   home: string;
   /** New message's Send with a new session in To, marked as the coordinator's. */
@@ -139,8 +141,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
     const agent = ask.agent ?? coordinatorSettings(c).starts_with ?? undefined;
-    if (!agent) throw bad("agent", `which agent to start: ${COORDINATOR_START_AGENTS.join(", ")}.`);
-    if (!isCoordinatorStartAgent(agent)) throw bad("agent", `one of ${COORDINATOR_START_AGENTS.join(", ")}.`);
+    // The fixed kinds, and Antigravity only while New message offers it (its testing switch): read per start.
+    const startable = coordinatorStartAgents((kind) => deps.offered?.(kind) === true);
+    if (!agent) throw bad("agent", `which agent to start: ${startable.join(", ")}.`);
+    if (!startable.includes(agent)) throw bad("agent", `one of ${startable.join(", ")}.`);
     if ((ask.project === undefined) === (ask.folder === undefined)) throw bad("project", "a project (--project) or a folder (--folder), one of them.");
     const name = cleanLine(ask.name, COORDINATOR_RUN_LIMITS.name);
     if (!name) throw bad("name", "a short name the person will know the thread by.");
