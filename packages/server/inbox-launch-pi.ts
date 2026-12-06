@@ -56,6 +56,7 @@ import { childEnv } from "@plannotator/shared/child-env";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { piSessionClaimFileOf, readPiSessionClaims, type PiSessionClaim } from "@plannotator/shared/inbox/pi-session-claim";
 import { agentVersionRun, createAgentEnvironmentFor } from "./inbox-agents";
+import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { inboxCommandBeforeName, inboxProcessStartedAt } from "./inbox-rex-resume";
 import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch-choice";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
@@ -591,15 +592,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     return false;
   };
 
-  const send = (p: PiProcess, command: Record<string, unknown>) => {
-    try {
-      const stdin = p.proc.stdin as { write(text: string): void; flush?(): void };
-      stdin.write(`${JSON.stringify(command)}\n`);
-      stdin.flush?.();
-    } catch {
-      // Gone: its exit is recorded by `ended`.
-    }
-  };
+  // A failed write is Pi gone: its exit is recorded by `ended`, which also answers a waiting request null.
+  const send = (p: PiProcess, command: Record<string, unknown>) => void writeToChild(p.proc.stdin as ChildInput, `${JSON.stringify(command)}\n`);
   const request = (p: PiProcess, command: Record<string, unknown>, ms: number): Promise<Record<string, unknown> | null> =>
     new Promise((done) => {
       const id = `inbox-${++rpcIds}`;
@@ -825,9 +819,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const endedItself = p.exited;
     // Never leave a process running that did not come up as the session asked for.
     if (!p.exited) {
-      try {
-        (p.proc.stdin as { end(): void }).end();
-      } catch {}
+      closeChildInput(p.proc.stdin as ChildInput);
       p.proc.kill("SIGTERM");
     }
     await Promise.race([p.ended, Bun.sleep(2_000)]);
@@ -841,9 +833,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     if (p.exited) return p.exitCode;
     p.ending ??= why;
     await request(p, { type: "abort" }, 2_000);
-    try {
-      (p.proc.stdin as { end(): void }).end();
-    } catch {}
+    closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
     p.proc.kill("SIGTERM");
@@ -860,9 +850,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       if (p.exited) continue;
       p.ending ??= "close";
       send(p, { type: "abort", id: `inbox-${++rpcIds}` });
-      try {
-        (p.proc.stdin as { end(): void }).end();
-      } catch {}
+      closeChildInput(p.proc.stdin as ChildInput);
       // The next Inbox reads it: a file Pi wrote in this run counts as written.
       noteWritten(p.launchId);
       // Fires only while the Inbox still runs; past its exit, the next Inbox starts nothing beside a Pi that lingers (`othersOn`).
