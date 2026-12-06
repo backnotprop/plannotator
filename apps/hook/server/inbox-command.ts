@@ -105,7 +105,7 @@ import { inboxPairedRouteFetch } from "./inbox-call-command";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
 import { detachedInboxArgv } from "./inbox-own-scope";
-import { inboxLogAndStderr, keepRunningThroughStrayRejections } from "./inbox-stray-rejection";
+import { keepServingThroughStrayRejections } from "./inbox-stray-rejection";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
 export const INBOX_LOG_FILE = "inbox.log";
@@ -564,7 +564,7 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
     release?.();
   }
   // Serving now: a stray unhandled rejection goes to inbox.log and the Inbox keeps running (inbox-stray-rejection.ts).
-  keepRunningThroughStrayRejections(inboxLogAndStderr(join(inboxDir(dataDir), INBOX_LOG_FILE)));
+  keepServingThroughStrayRejections(join(inboxDir(dataDir), INBOX_LOG_FILE));
   trace.step("serving", { port: inbox.port });
   const shutdown = (code: number) => {
     inbox.stop();
