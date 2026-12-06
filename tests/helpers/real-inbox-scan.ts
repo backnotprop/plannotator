@@ -231,3 +231,17 @@ export function inboxServerFindings(source: string, isStandaloneScript: boolean)
   }
   return found;
 }
+
+/**
+ * A test that starts the Inbox CLI as a process (an argv `"inbox", "--background"`
+ * or `"inbox", "--no-open"`) but never registers its folder for the sweep that
+ * outlives the runner: `stopInboxesUnderWhenGone(root)`, directly or through
+ * `createInboxWorld` (tests/helpers/inbox-process.ts, inbox-world.ts). Without
+ * it a runner killed before its hooks leaves a detached Inbox running for good.
+ */
+export function unsweptInboxFindings(source: string): string[] {
+  const text = stripComments(source);
+  const start = /["']inbox["'],\s*["']--(?:background|no-open)["']/.exec(text);
+  if (!start || /\b(?:stopInboxesUnderWhenGone|createInboxWorld)\s*\(/.test(text)) return [];
+  return [`${lineOf(text, start.index)}: starts an Inbox process without stopInboxesUnderWhenGone(root) or createInboxWorld`];
+}

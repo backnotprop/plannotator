@@ -33,9 +33,9 @@ import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { provenInbox, signalProvenInbox } from "./helpers/inbox-process";
+import { inboxPidsUnder, provenInbox, signalProvenInbox, stopInboxesUnder } from "./helpers/inbox-process";
 import { accountHome as accountHomeOf, isRealDataDir, isScratchDataDir, realDataDirs, refuseRealDataDir } from "./helpers/real-data-dir";
-import { agentConnectFindings, agentHomeFindings, homePathFindings, inboxServerFindings, OWN_CHILD_MARK, signalFindings } from "./helpers/real-inbox-scan";
+import { agentConnectFindings, agentHomeFindings, homePathFindings, inboxServerFindings, OWN_CHILD_MARK, signalFindings, unsweptInboxFindings } from "./helpers/real-inbox-scan";
 
 const repoRoot = resolve(import.meta.dir, "..");
 
@@ -79,6 +79,12 @@ const HOME_PATH_ALLOWED = new Set(["tests/helpers/real-data-dir.ts", ...SCANNER_
  */
 const AGENT_HOME_ALLOWED = new Set(["apps/hook/server/vibe-plan.test.ts", "scripts/launch-smoke/day1.ts", "scripts/launch-smoke/claude.ts", "scripts/launch-smoke/permission.ts", ...SCANNER_FILES]);
 
+/**
+ * Name an Inbox argv but start no real Inbox: inbox-own-scope's and registry-stop's stand-ins are scripts that end
+ * themselves or are the test's own children, and unknown-subcommand only parses the argv.
+ */
+const UNSWEPT_ALLOWED = new Set(["apps/hook/server/inbox-own-scope.test.ts", "apps/hook/server/unknown-subcommand.test.ts", "packages/shared/inbox/registry-stop.test.ts", ...SCANNER_FILES]);
+
 const isStandaloneScript = (rel: string) => !/\.(?:test|spec)\.(?:ts|tsx|mts|js|mjs)$/.test(rel);
 
 describe("the source scan", () => {
@@ -112,6 +118,16 @@ describe("the source scan", () => {
   test("no path from the real home to an agent's own folder, and no agent connection without a scratch environment", () => {
     expect(collect(AGENT_HOME_ALLOWED, (text) => agentHomeFindings(text))).toEqual([]);
     expect(collect(SCANNER_FILES, (text) => agentConnectFindings(text))).toEqual([]);
+  });
+
+  test("every test that starts an Inbox process registers its folder for the sweep that outlives a killed runner", () => {
+    const isTest = (file: string) => /\.test\.(?:ts|tsx)$/.test(file);
+    expect(collect(UNSWEPT_ALLOWED, (text, file) => (isTest(file) ? unsweptInboxFindings(text) : []))).toEqual([]);
+    expect(unsweptInboxFindings('Bun.spawnSync([bin, "inbox", "--background"]);')).toHaveLength(1);
+    expect(unsweptInboxFindings('Bun.spawn([bun, entry, "inbox", "--no-open"]);')).toHaveLength(1);
+    expect(unsweptInboxFindings('stopInboxesUnderWhenGone(root);\nBun.spawnSync([bin, "inbox", "--background"]);')).toEqual([]);
+    expect(unsweptInboxFindings('const w = createInboxWorld("p-", "n", "d");\nBun.spawnSync([bin, "inbox", "--background"]);')).toEqual([]);
+    expect(unsweptInboxFindings('// stopInboxesUnderWhenGone(root)\nBun.spawnSync([bin, "inbox", "--background"]);')).toHaveLength(1);
   });
 
   test("the scan catches what it is for (fixtures in memory, not on disk)", () => {
@@ -365,6 +381,52 @@ describe("a pid is signalled only once it is proven to be the test's own Inbox",
       other.stop(true);
     }
   }, 20_000);
+
+  test("an Inbox no registry names is found and stopped by its folder alone: inside the test's folder yes, elsewhere never", async () => {
+    const root = scratch("plannotator-proof-");
+    const elsewhere = scratch("plannotator-proof-elsewhere-");
+    const inside = fakeInbox(join(root, "bin"), join(root, "bin"));
+    const outside = fakeInbox(elsewhere, join(elsewhere, "bin"));
+    await Bun.sleep(200);
+    expect(inboxPidsUnder(root)).toEqual([inside.pid]);
+    expect(inboxPidsUnder(join(accountHome, ".plannotator"))).toEqual([]);
+    expect(await stopInboxesUnder(root)).toEqual([inside.pid]);
+    await inside.exited;
+    expect(isRunning(outside.pid)).toBe(true);
+  }, 20_000);
+
+  test("a detached Inbox under a registered folder is stopped once the test process that registered it is killed", async () => {
+    const root = scratch("plannotator-proof-");
+    mkdirSync(join(root, "bin"), { recursive: true });
+    const script = join(root, "bin", "plannotator");
+    writeFileSync(script, "#!/bin/sh\nwhile :; do sleep 1; done\n");
+    chmodSync(script, 0o755);
+    // A test process: it starts an Inbox in its own session (as `inbox --background` does), registers the folder, and
+    // is then killed, so none of its hooks run.
+    const runner = join(root, "runner.ts");
+    writeFileSync(runner, [
+      `import { spawn } from "node:child_process";`,
+      `import { stopInboxesUnderWhenGone } from ${JSON.stringify(join(repoRoot, "tests", "helpers", "inbox-process.ts"))};`,
+      `const inbox = spawn(${JSON.stringify(script)}, ["inbox"], { cwd: ${JSON.stringify(root)}, detached: true, stdio: "ignore" });`,
+      `inbox.unref();`,
+      `stopInboxesUnderWhenGone(${JSON.stringify(root)});`,
+      `console.log(inbox.pid);`,
+      `setInterval(() => {}, 1000);`,
+    ].join("\n"));
+    const child = spawn(process.execPath, [runner], { cwd: root, env: process.env, stdio: ["ignore", "pipe", "ignore"] });
+    children.push(child);
+    const pid = await new Promise<number>((done) => child.stdout.once("data", (chunk) => done(Number(String(chunk).trim()))));
+    try {
+      await Bun.sleep(300);
+      expect(isRunning(pid)).toBe(true);
+      child.kill("SIGKILL");
+      const deadline = Date.now() + 10_000;
+      while (isRunning(pid) && Date.now() < deadline) await Bun.sleep(100);
+      expect(isRunning(pid)).toBe(false);
+    } finally {
+      await stopInboxesUnder(root);
+    }
+  }, 30_000);
 
   test("health answering for the entry is not enough: the process's folder must be the test's", async () => {
     const root = scratch("plannotator-proof-");
