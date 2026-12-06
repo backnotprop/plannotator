@@ -966,8 +966,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       landedHits.current = { messageId: target.messageId, terms: target.terms };
       onLandedRef.current?.();
     };
-    // A folded message opens first, then the landing measures it. A place held after a file must not pull it back.
-    returnPlace.save();
+    // A folded message opens first, then the landing measures it. A place held after a file must not pull it back. No Back from decision mode's way in.
+    if (target.focus !== 'prompt') returnPlace.save();
     stopHold();
     if (unfold(target.messageId)) requestAnimationFrame(() => requestAnimationFrame(land));
     else requestAnimationFrame(land);
@@ -1586,7 +1586,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const body = bodyRef.current;
     if (!body) return;
     const shown = showingRef.current && (typeof document === 'undefined' || document.visibilityState !== 'hidden');
-    const { count, back } = returnPlace.pill(body, newBelow(body, passedIds(), shown, pillWatch.current));
+    const { count, back } = returnPlace.pill(body, newBelow(body, passedIds(), shown, pillWatch.current), pillWatch.current);
     pillCount.set(count);
     setChrome((current) => (current.pill === (count > 0 || back !== null) && current.back === back ? current : { pill: count > 0 || back !== null, back }));
   }, [passedIds, pillCount, pillWatch, returnPlace.pill]);
@@ -4131,7 +4131,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // The row comes and goes (the reply box, the route choice, the stale guard, compose).
   }, [footRowShown]);
   const [pillAbove, setPillAbove] = useState(false);
-  const pillOnRow = (showNew || returnPlace.here !== null) && phone && !waiting && !draftKept;
+  const pillOnRow = (showNew || chrome.back !== null) && phone && !waiting && !draftKept;
   const placePill = useCallback(() => {
     const row = footRowRef.current;
     const pill = row?.querySelector<HTMLElement>('.ib-npill');

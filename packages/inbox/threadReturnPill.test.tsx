@@ -72,8 +72,17 @@ function replacedThread(): InboxThread {
 
 const VIEW = 800;
 const TALL = 700;
+/** Messages drawn short (120 px), for a test that needs one. */
+const SHORT = new Set<string>();
+const heightOf = (id: string) => (SHORT.has(id) ? 120 : TALL);
+const drawnIds = () => [...document.querySelectorAll('[data-message-article]')].map((a) => a.getAttribute('data-message-article')!);
 /** Where each message starts in the column (absent: under the last one drawn). */
-const tops = (): Record<string, number> => Object.fromEntries([...document.querySelectorAll('[data-message-article]')].map((a, i) => [a.getAttribute('data-message-article')!, i * TALL]));
+const tops = (): Record<string, number> => {
+  let y = 0;
+  return Object.fromEntries(drawnIds().map((id) => [id, (y += heightOf(id)) - heightOf(id)]));
+};
+/** The furthest the column scrolls. */
+const columnEnd = () => Math.max(0, drawnIds().reduce((sum, id) => sum + heightOf(id), 0) - VIEW);
 const scrollTops = new WeakMap<Element, number>();
 const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 100, width: 100, height, x: 0, y: top, toJSON() {} });
 const bodyOf = () => document.querySelector<HTMLElement>('.ib-pbody')!;
@@ -95,14 +104,14 @@ function stub<T extends object>(target: T, key: string, descriptor: PropertyDesc
 /** Scroll the thread to `top` (clamped to the column) and tell the pane, as a scroll does. */
 function scrollTo(top: number) {
   const body = bodyOf();
-  const end = Math.max(0, document.querySelectorAll('[data-message-article]').length * TALL - VIEW);
-  scrollTops.set(body, Math.max(0, Math.min(end, top)));
+  scrollTops.set(body, Math.max(0, Math.min(columnEnd(), top)));
   act(() => void body.dispatchEvent(new Event('scroll')));
 }
 
 beforeEach(() => {
   if (!hasDom) return;
   scrolledBy = [];
+  SHORT.clear();
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -116,19 +125,20 @@ beforeEach(() => {
       return scrollTops.get(this) ?? 0;
     },
     set(this: HTMLElement, value: number) {
-      const end = this.classList.contains('ib-pbody') ? Math.max(0, document.querySelectorAll('[data-message-article]').length * TALL - VIEW) : 0;
+      const end = this.classList.contains('ib-pbody') ? columnEnd() : 0;
       scrollTops.set(this, Math.max(0, Math.min(end, value)));
     },
   });
   stub(HTMLElement.prototype, 'clientHeight', { get: (function (this: HTMLElement) { return this.classList.contains('ib-pbody') ? VIEW : 0; }) });
-  stub(HTMLElement.prototype, 'scrollHeight', { get: (function (this: HTMLElement) { return this.classList.contains('ib-pbody') ? document.querySelectorAll('[data-message-article]').length * TALL : 0; }) });
+  stub(HTMLElement.prototype, 'scrollHeight', { get: (function (this: HTMLElement) { return this.classList.contains('ib-pbody') ? columnEnd() + VIEW : 0; }) });
   stub(HTMLElement.prototype, 'getBoundingClientRect', {
     value(this: HTMLElement) {
       if (this.classList.contains('ib-pbody')) return rect(0, VIEW);
       const article = this.closest<HTMLElement>('[data-message-article]');
       if (!article) return rect(0, 0);
-      const top = (tops()[article.getAttribute('data-message-article')!] ?? 0) - scrolled();
-      if (this === article) return rect(top, TALL);
+      const id = article.getAttribute('data-message-article')!;
+      const top = (tops()[id] ?? 0) - scrolled();
+      if (this === article) return rect(top, heightOf(id));
       // A message's head row is its first 30 px; what is inside its body has no box of its own here.
       return this.matches('[data-fold-head], [data-open-head], .ib-fline') ? rect(top, 30) : { ...rect(top, 0), width: 0, right: 0 };
     },
@@ -137,8 +147,8 @@ beforeEach(() => {
   // A jump lands at once: the element's message centred in the view (it is shorter than the view).
   stub(HTMLElement.prototype, 'scrollIntoView', {
     value(this: HTMLElement) {
-      const article = this.closest<HTMLElement>('[data-message-article]');
-      if (article) scrollTo((tops()[article.getAttribute('data-message-article')!] ?? 0) - (VIEW - TALL) / 2);
+      const id = this.closest<HTMLElement>('[data-message-article]')?.getAttribute('data-message-article');
+      if (id) scrollTo((tops()[id] ?? 0) - (VIEW - heightOf(id)) / 2);
     },
   });
   // A scroll by (Back's, an arrival followed) lands at once too; its behavior is kept, so a test can tell smooth from instant.
@@ -148,7 +158,15 @@ beforeEach(() => {
       scrollTo(scrolled() + (options.top ?? 0));
     },
   });
-  stub(document, 'elementFromPoint', { value: () => bodyOf() });
+  // What is drawn at a point: the message whose box holds it (its sender row), else the thread's body.
+  stub(document, 'elementFromPoint', {
+    value: (_x: number, y: number) => {
+      const top = tops();
+      const id = drawnIds().find((m) => y >= top[m]! - scrolled() && y < top[m]! - scrolled() + heightOf(m));
+      return (id && document.querySelector(`[data-message-article="${id}"] .ib-fline`)) || document.querySelector(`[data-message-article="${id}"]`) || bodyOf();
+    },
+  });
+  stub(document, 'hasFocus', { value: () => true });
 });
 
 afterEach(() => {
@@ -170,7 +188,7 @@ async function frames(ms = 60) {
 /** Long enough for a link's landing scroll to count as over (the view still LANDED_QUIET_MS; twice that before it moves). */
 const landed = () => frames(LANDED_QUIET_MS * 2 + 80);
 
-type Landing = { messageId: string; terms: readonly string[]; questionKey: string | null } | null;
+type Landing = { messageId: string; terms: readonly string[]; questionKey: string | null; focus?: 'prompt' } | null;
 
 function pane(t: InboxThread, landing: Landing = null, lookSeq = 4) {
   return (
@@ -254,8 +272,12 @@ test.skipIf(!hasDom)('the arrow points to the place: scrolled past it, "↑ Back
   expect(pillSays()).toBe('up:Back');
   scrollTo(0);
   expect(pillSays()).toBe('down:Back');
-  // Scrolled back to the place by hand: nowhere to go back to, until the view leaves it again.
+  // Scrolled back to about the place by hand (within 48 px): nowhere to go back to, until the view leaves it again.
   scrollTo(700);
+  expect(pillSays()).toBeNull();
+  scrollTo(740);
+  expect(pillSays()).toBeNull();
+  scrollTo(660);
   expect(pillSays()).toBeNull();
   scrollTo(0);
   expect(pillSays()).toBe('down:Back');
@@ -271,6 +293,99 @@ test.skipIf(!hasDom)('a link to a message already where it lands (the thread doe
   await landed();
   expect(scrolled()).toBe(2000);
   expect(pillSays()).toBeNull();
+  // The place is forgotten, not only hidden: scrolling away by hand shows no Back.
+  scrollTo(1000);
+  expect(pillSays()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a jump that barely moves the thread (within 48 px of the place) forgets the place', async () => {
+  const t = thread();
+  await render(t);
+  // msg_A2 lands centred at 650; the view was at 680.
+  scrollTo(680);
+  await rerender(t, linkTo('msg_A2'));
+  await landed();
+  expect(scrolled()).toBe(650);
+  expect(pillSays()).toBeNull();
+  scrollTo(0);
+  expect(pillSays()).toBeNull();
+});
+
+test.skipIf(!hasDom)('decision mode\'s way into the thread (its landing focuses the prompt) saves no place: no Back', async () => {
+  const t = thread();
+  await render(t);
+  await rerender(t, { ...linkTo('msg_A4')!, focus: 'prompt' });
+  await landed();
+  expect(scrolled()).toBe(2000);
+  expect(pillSays()).toBeNull();
+  expect(document.querySelector('[data-back-pill]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a second link waits for its own landing too: no Back while it scrolls, then Back to the first place', async () => {
+  const t = thread();
+  await render(t);
+  await rerender(t, linkTo('msg_A4'));
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+  await rerender(t, linkTo('msg_A2'));
+  expect(scrolled()).toBe(650);
+  expect(pillSays()).toBeNull();
+  scrollTo(652);
+  await frames(LANDED_QUIET_MS / 2);
+  expect(pillSays()).toBeNull();
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+  act(() => pill()!.click());
+  expect(scrolled()).toBe(0);
+});
+
+test.skipIf(!hasDom)('the saved message folded while away: Back still lands on it and focuses its head', async () => {
+  const t = thread();
+  await render(t);
+  // The place is msg_A4's open head.
+  scrollTo(2000);
+  await rerender(t, linkTo('msg_A1'));
+  await landed();
+  expect(pillSays()).toBe('down:Back');
+  const before = document.querySelector('[data-message-article="msg_A4"] [data-fold-head]');
+  act(() => head('msg_A4')!.click());
+  await frames();
+  // Folded: its head is another element now.
+  expect(document.querySelector('[data-message-article="msg_A4"] [data-fold-head]')).not.toBe(before);
+  act(() => head(ROOT)!.focus());
+  scrollTo(0);
+  act(() => pill()!.click());
+  expect(scrolled()).toBe(2000);
+  expectFocusOn(head('msg_A4'), "msg_A4's head");
+});
+
+test.skipIf(!hasDom)('an arrival not yet seen takes the pill from Back even when it came before the link', async () => {
+  const t = thread();
+  await render(t);
+  // The agent writes while the view is at the top: it lands below, unseen.
+  await rerender(thread({ extra: [A5] }));
+  expect(pillSays()).toBe('new:1 new');
+  await rerender(thread({ extra: [A5] }), linkTo('msg_A2'));
+  await landed();
+  expect(scrolled()).toBe(650);
+  expect(pillSays()).toBe('new:1 new');
+});
+
+test.skipIf(!hasDom)('with Back up at the end of the thread, a short arrival under the pill\'s band is still seen on sight', async () => {
+  SHORT.add('msg_A5');
+  const t = thread();
+  await render(t);
+  await rerender(t, linkTo('msg_A4'));
+  await landed();
+  expect(scrolled()).toBe(2000);
+  expect(pillSays()).toBe('up:Back');
+  await rerender(thread({ extra: [A5] }));
+  // At the end, the short arrival fills the bottom 120 px of the view: its first lines run into the band.
+  scrollTo(columnEnd());
+  await frames(1400);
+  expect(document.querySelector('[data-message-article="msg_A5"]')!.hasAttribute('data-sighted')).toBe(true);
+  // Seen, Back comes back.
+  expect(pillSays()).toBe('up:Back');
 });
 
 test.skipIf(!hasDom)('a replaced card\'s link (a jump in the thread) saves the place too: "↓ Back" goes back down to it', async () => {
