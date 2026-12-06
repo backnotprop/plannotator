@@ -1343,7 +1343,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
       {noteOpen && (!readOnly || !!answer?.note?.trim()) && (
         <div className="mt-2">
-          <p id={noteLabelId} className="annotation-exclude select-none mb-1 ml-0.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-muted-foreground">
+          <p id={noteLabelId} data-question-note-label="" className="annotation-exclude select-none mb-1 ml-0.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-muted-foreground">
             Note
           </p>
           <textarea
