@@ -1862,7 +1862,12 @@ const ReviewApp: React.FC = () => {
     // containing the file expands/focuses/scrolls, and the selection below
     // lands in that viewer.
     if (guideOpen) {
-      setGuideRevealFile(prev => ({ path: filePath, token: (prev?.token ?? 0) + 1 }));
+      setGuideRevealFile(prev => ({
+        path: filePath,
+        token: (prev?.token ?? 0) + 1,
+        // Guide line targets refer to the new side of the file.
+        ...(side === 'new' ? { lines: { start: lineStart, end: lineEnd } } : {}),
+      }));
     } else {
       openDiffFile(filePath);
     }
