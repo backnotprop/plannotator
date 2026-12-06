@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { GuideAwayContext } from './guideAway';
 import { createPortal } from 'react-dom';
 import type { Annotation, CodeAnnotation, GuideProseAnchor } from '@plannotator/ui/types';
 import { AnnotationType } from '@plannotator/ui/types';
@@ -62,6 +63,8 @@ const GuideProseComments: React.FC<{
   children: React.ReactNode;
 }> = ({ where, annotations, onAdd, onSelect, selectedId, children }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Left for a file outside the review: the open box is not drawn over the file; it and its words come back with the guide.
+  const away = useContext(GuideAwayContext);
   const whereKey = where.kind === 'chapter' ? where.index : 'overview';
   const highlighterAnnotations = useMemo(
     () => annotations.flatMap((ann) => (ann.guideProse && isAt(ann.guideProse, where) ? [toHighlighterAnnotation(ann, ann.guideProse)] : [])),
@@ -116,7 +119,7 @@ const GuideProseComments: React.FC<{
   return (
     <div ref={containerRef} className="contents" data-guide-prose-comments={whereKey}>
       {children}
-      {popover &&
+      {popover && !away &&
         createPortal(
           <CommentPopover
             anchorEl={popover.anchorEl}

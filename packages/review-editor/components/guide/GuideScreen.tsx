@@ -61,6 +61,9 @@ interface GuideScreenProps {
   barSlot?: HTMLElement | null;
   /** AI features are off: the landing page lists the saved guides only, with no launch. */
   launchOff?: boolean;
+  /** The guide is kept, hidden, while a file outside the review is shown (Go to Definition): its keys stand aside and
+   *  what it draws holds still, so Back finds it as it was left. */
+  away?: boolean;
 }
 
 /** A `scope: 'general'` comment as the guide's Global comments list shows it, with the quote of one made on its prose. */
@@ -93,6 +96,7 @@ export const GuideScreen: React.FC<GuideScreenProps> = ({
   onAddGlobalComment,
   onShowGlobalComment,
   barSlot,
+  away = false,
 }) => {
   const [cancelling, setCancelling] = useState(false);
   // GuideScreen renders inside ReviewStateProvider (ActiveGuide below already
@@ -206,6 +210,7 @@ export const GuideScreen: React.FC<GuideScreenProps> = ({
         onAddGlobalComment={onAddGlobalComment}
         onShowGlobalComment={onShowGlobalComment}
         barSlot={barSlot}
+        away={away}
       />
     );
   }
@@ -256,9 +261,10 @@ function ActiveGuide({
   onAddGlobalComment,
   onShowGlobalComment,
   barSlot,
+  away = false,
 }: Pick<
   GuideScreenProps,
-  'jobs' | 'capabilities' | 'launchJob' | 'onOpenFixedGuide' | 'onOpenSavedGuide' | 'onMarkFilesViewed' | 'viewedReady' | 'onAddGlobalComment' | 'onShowGlobalComment' | 'barSlot'
+  'jobs' | 'capabilities' | 'launchJob' | 'onOpenFixedGuide' | 'onOpenSavedGuide' | 'onMarkFilesViewed' | 'viewedReady' | 'onAddGlobalComment' | 'onShowGlobalComment' | 'barSlot' | 'away'
 > & {
   jobId: string;
   /** A LATER guide job (different id, newer than `jobId`) that failed or was
@@ -273,7 +279,7 @@ function ActiveGuide({
   const state = useReviewState();
   // J / K: next / previous chapter (GuideView fills the ref while the guide is drawn).
   const chapterStepRef = useRef<GuideChapterStep | null>(null);
-  useGuideChapterKeys(chapterStepRef);
+  useGuideChapterKeys(chapterStepRef, away);
   // Global comments: the review's `scope: 'general'` comments, the same ones
   // the sidebar lists under "Global comments" and the export sends first.
   const [globalAnchor, setGlobalAnchor] = useState<HTMLElement | null>(null);
@@ -487,7 +493,7 @@ function ActiveGuide({
     <div className="w-full [overflow-anchor:none]">
       {failureStrip}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
-      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined}>
+      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined} away={away}>
         <GuideView
           guide={guide}
           reviewed={reviewed}
@@ -501,7 +507,8 @@ function ActiveGuide({
           fitFileHeights
         />
       </ReviewGuideHost>
-      {globalAnchor && onAddGlobalComment && (
+      {/* Not drawn over the file shown while the guide is away; it and its words (its draft) come back with the guide. */}
+      {globalAnchor && onAddGlobalComment && !away && (
         <GuideGlobalCommentPopover
           anchorEl={globalAnchor}
           jobId={jobId}
