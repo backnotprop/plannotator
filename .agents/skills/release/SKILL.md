@@ -147,6 +147,7 @@ Bump the version string in these **13 files** (and only these — other package.
 | `apps/pi-extension/package.json` | `"version"` |
 | `apps/hook/.claude-plugin/plugin.json` | `"version"` |
 | `apps/hook-run/.claude-plugin/plugin.json` | `"version"` (the companion plugin `plannotator-run`, kept in step with the main one) |
+| `apps/skills/.codex-plugin/plugin.json` | `"version"` |
 | `apps/copilot/plugin.json` | `"version"` |
 | `apps/zcode/.zcode-plugin/plugin.json` | `"version"` |
 | `.github/plugin/marketplace.json` | `"version"` of the `plannotator-copilot` entry |
@@ -218,7 +219,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    ```
    chore: bump version to X.Y.Z
    ```
-   Stage only the 12 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
+   Stage only the 13 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
 
 2. **Push the bump, then run the heavy suites on main and wait for them.** A push to main runs only the fast tier (Test, Security), plus the Mobile contract workflow, which no release waits on. The full browser tests (Inbox window e2e) run on main only every two hours, and the Windows, Inbox Pi, Inbox Claude Code and relay suites only nightly, so start them on the bump commit by hand:
    ```bash
@@ -310,7 +311,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
 ## Checklist
 
 Before tagging, verify:
-- [ ] All 12 version files bumped consistently, `.github/plugin/marketplace.json` included (`bun run check:release-version` passes)
+- [ ] All 13 version files bumped consistently, `.github/plugin/marketplace.json` included (`bun run check:release-version` passes)
 - [ ] `bun scripts/feedback-search-index.ts` run, and `packages/inbox/feedbackSearch.data.json` in the release commit
 - [ ] The published-package floor guard is green (`bun test tests/published-package-floors.test.ts`), and no `engines.node`/`npm`/`opencode`/`vscode`/`bun`, `os`, `cpu`, `libc` or host peer was added or changed on a published package without an `ALLOWED` entry the owner signed off (`engines.vscode` is pinned at `^1.85.0`: a raise stops updates for Cursor, Windsurf and older VS Code). npm silently installs an older version for anyone whose runtime misses such a field: 0.28.32's Pi Node floor kept older-Node users on 0.28.31
 - [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, publish core before ui, and run it with every package going out (`bun run check:sibling-deps @plannotator/core @plannotator/ui`): ui pins an exact core, and a ui published first fails to install with ETARGET
