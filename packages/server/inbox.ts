@@ -82,6 +82,7 @@ import {
   INBOX_T3_HOST,
   isT3ThreadId,
   INBOX_ANTIGRAVITY_HOST,
+  INBOX_ANTIGRAVITY_NAME,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
@@ -279,6 +280,7 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
@@ -5676,19 +5678,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // The same wake for an Antigravity session New message started: the person's items go in as a turn over the
   // `agy acp` its host runs (inbox-launch-antigravity.ts). Every other Antigravity session keeps the agentapi wake below.
-  const launchedAntigravity = (): Set<string> =>
-    new Set(
-      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
-        .filter((m) => m.launch?.agent === INBOX_ANTIGRAVITY_HOST && !m.launch.deleted_at && m.to?.host === INBOX_ANTIGRAVITY_HOST)
-        .map((m) => m.to!.session),
-    );
+  const antigravityLaunches = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_ANTIGRAVITY_HOST);
+  // With the testing switch off and no Antigravity session ever started here, none can be: no scan of the launches.
+  let antigravityStartedHere = antigravityLaunches().length > 0;
+  const launchedAntigravity = (): Set<string> => {
+    if (!antigravityStartedHere && !antigravityLaunchOn()) return new Set();
+    const launches = antigravityLaunches();
+    if (launches.length > 0) antigravityStartedHere = true;
+    return new Set(launches.filter((m) => !m.launch!.deleted_at && m.to?.host === INBOX_ANTIGRAVITY_HOST).map((m) => m.to!.session));
+  };
   const antigravityStartedWake = createInboxVibeWake({
     store: farHosts.store,
     commandOf: wakeCommandOf,
     deliver: (session, text) => (launchReady ? launch.deliver(INBOX_ANTIGRAVITY_HOST, session, text) : Promise.resolve("hold" as const)),
     launched: launchedAntigravity,
     skip: (item) => withdrawnTidy(item),
-    agent: { host: INBOX_ANTIGRAVITY_HOST, claimDir: "antigravity-deliver" },
+    agent: { host: INBOX_ANTIGRAVITY_HOST, name: INBOX_ANTIGRAVITY_NAME, claimDir: "antigravity-deliver" },
   });
 
   // The Qwen Code wake: the person's items for a running Qwen session go in over Qwen's cross-session
