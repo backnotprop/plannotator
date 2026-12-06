@@ -28,8 +28,8 @@ import "../setup/sandbox-data-dir";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { accountHome, isScratchDataDir } from "./real-data-dir";
+import { inboxPidsInPs, isInboxCommand, sweepableRoot } from "./sweep-root";
 
 /**
  * Throw unless `home` is a scratch folder, before a spec's agent starts an Inbox
@@ -79,12 +79,12 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** A command line that runs the Inbox server (or its `inbox --background` starter), never `inbox mcp`. */
-const isInboxCommand = (args: string) => /(?:^|[\s/])(?:plannotator|index\.ts) inbox(?:\s|$)/.test(args) && !/ inbox mcp(?:\s|$)/.test(args);
-
-/** The command line runs the Inbox server, never `inbox mcp`. */
+/**
+ * The command line runs the Inbox server, never `inbox mcp`. `-ww`: without it BSD ps cuts the line at the
+ * terminal's width (or 79 columns with none), and a long path to the binary would never match.
+ */
 function runsInbox(pid: number): boolean {
-  return isInboxCommand(spawnSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8" }).stdout ?? "");
+  return isInboxCommand(spawnSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" }).stdout ?? "");
 }
 
 /** What the port says: the Inbox's own health answer, nothing (refused or no answer), or something else. */
@@ -219,20 +219,14 @@ function runsInboxUnder(pid: number, realRoot: string): boolean {
  * Every process that runs the Inbox, or its `inbox --background` starter, with its working directory inside the
  * scratch folder `root`, whether or not a registry names it: one a start under test made after the last registry
  * read, or one a replaced registry no longer names. The working directory is the proof `provenInbox` asks for when
- * nothing answers: a detached Inbox runs in `<data dir>/inbox`, a starter where the test ran it.
+ * nothing answers: a detached Inbox runs in `<data dir>/inbox`, a starter where the test ran it. A `root` that
+ * `sweepableRoot` (tests/helpers/sweep-root.ts) refuses finds nothing.
  */
 export function inboxPidsUnder(root: string): number[] {
-  if (!isScratchDataDir(root)) return [];
-  const realRoot = realOrResolved(root);
+  const realRoot = sweepableRoot(root);
+  if (realRoot === null || process.platform === "win32") return [];
   const out = spawnSync("ps", ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8" }).stdout ?? "";
-  const pids: number[] = [];
-  for (const line of out.split("\n")) {
-    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (!match || !isInboxCommand(match[2]!)) continue;
-    const pid = Number(match[1]);
-    if (runsInboxUnder(pid, realRoot)) pids.push(pid);
-  }
-  return pids;
+  return inboxPidsInPs(out).filter((pid) => runsInboxUnder(pid, realRoot));
 }
 
 /**
@@ -240,7 +234,8 @@ export function inboxPidsUnder(root: string): number[] {
  * before each signal, until none is left or `ms` has passed. Returns the pids signalled.
  */
 export async function stopInboxesUnder(root: string, ms = 5_000): Promise<number[]> {
-  const realRoot = realOrResolved(root);
+  const realRoot = sweepableRoot(root);
+  if (realRoot === null) return [];
   const deadline = Date.now() + ms;
   const stopped: number[] = [];
   for (;;) {
@@ -266,17 +261,24 @@ let sweeper: ChildProcess | null = null;
  * no afterEach or afterAll runs (the runner ended by Ctrl-C or a time limit): a detached Inbox has its own session,
  * so it outlives the runner, and its folder stays, so its own data-gone exit never comes. One sweeper per test
  * process (tests/helpers/inbox-sweep.ts, in its own session) reads the roots on a pipe and, when the pipe ends or
- * this process is gone, runs `stopInboxesUnder` on each. Bun only; nothing on Windows (no `ps` to find them by).
+ * this process is gone, runs `stopInboxesUnder` on each.
+ *
+ * Under Bun only: the sweeper is TypeScript run by this same Bun (`process.execPath`). Under node (the Playwright
+ * specs) no runtime here can run it, so nothing is started and nothing is swept; those specs stop their Inboxes in
+ * their own teardown. Nothing on Windows either (no `ps` to find them by).
  */
 export function stopInboxesUnderWhenGone(root: string): void {
-  if (!isScratchDataDir(root)) throw new Error(`refusing to sweep ${root}: not a scratch folder`);
-  if (process.platform === "win32") return;
+  if (sweepableRoot(root) === null) throw new Error(`refusing to sweep ${root}: not one scratch folder strictly inside the OS temp dir`);
+  if (process.platform === "win32" || !process.versions.bun) return;
   if (!sweeper || sweeper.exitCode !== null || sweeper.signalCode !== null) {
-    sweeper = spawn(process.execPath, [fileURLToPath(new URL("./inbox-sweep.ts", import.meta.url)), String(process.pid)], {
+    // Its working directory is "/", which no scratch folder holds, so its own refusals never see this test's.
+    sweeper = spawn(process.execPath, [join(__dirname, "inbox-sweep.ts"), String(process.pid)], {
+      cwd: "/",
       detached: true,
       stdio: ["pipe", "ignore", "ignore"],
     });
     sweeper.stdin!.on("error", () => {});
+    // Neither the child nor its pipe holds this process open (Bun's pipe has no unref; `unref()` alone lets Bun exit).
     sweeper.unref();
     (sweeper.stdin as unknown as { unref?: () => void }).unref?.();
   }

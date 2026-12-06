@@ -79,11 +79,13 @@ const HOME_PATH_ALLOWED = new Set(["tests/helpers/real-data-dir.ts", ...SCANNER_
  */
 const AGENT_HOME_ALLOWED = new Set(["apps/hook/server/vibe-plan.test.ts", "scripts/launch-smoke/day1.ts", "scripts/launch-smoke/claude.ts", "scripts/launch-smoke/permission.ts", ...SCANNER_FILES]);
 
-/**
- * Name an Inbox argv but start no real Inbox: inbox-own-scope's and registry-stop's stand-ins are scripts that end
- * themselves or are the test's own children, and unknown-subcommand only parses the argv.
- */
-const UNSWEPT_ALLOWED = new Set(["apps/hook/server/inbox-own-scope.test.ts", "apps/hook/server/unknown-subcommand.test.ts", "packages/shared/inbox/registry-stop.test.ts", ...SCANNER_FILES]);
+/** Files that name an Inbox-starting CLI argv but start no real Inbox, each with why. */
+const UNSWEPT_REASONS: Record<string, string> = {
+  "apps/hook/server/inbox-own-scope.test.ts": "its Inbox is a stand-in script that ends itself once the test process is gone",
+  "apps/hook/server/unknown-subcommand.test.ts": "it only parses the argv; nothing is spawned with it",
+  "packages/shared/inbox/registry-stop.test.ts": "its Inbox is a stand-in index.ts the test spawns as its own child",
+};
+const UNSWEPT_ALLOWED = new Set([...Object.keys(UNSWEPT_REASONS), ...SCANNER_FILES]);
 
 const isStandaloneScript = (rel: string) => !/\.(?:test|spec)\.(?:ts|tsx|mts|js|mjs)$/.test(rel);
 
@@ -123,11 +125,24 @@ describe("the source scan", () => {
   test("every test that starts an Inbox process registers its folder for the sweep that outlives a killed runner", () => {
     const isTest = (file: string) => /\.test\.(?:ts|tsx)$/.test(file);
     expect(collect(UNSWEPT_ALLOWED, (text, file) => (isTest(file) ? unsweptInboxFindings(text) : []))).toEqual([]);
-    expect(unsweptInboxFindings('Bun.spawnSync([bin, "inbox", "--background"]);')).toHaveLength(1);
-    expect(unsweptInboxFindings('Bun.spawn([bun, entry, "inbox", "--no-open"]);')).toHaveLength(1);
-    expect(unsweptInboxFindings('stopInboxesUnderWhenGone(root);\nBun.spawnSync([bin, "inbox", "--background"]);')).toEqual([]);
-    expect(unsweptInboxFindings('const w = createInboxWorld("p-", "n", "d");\nBun.spawnSync([bin, "inbox", "--background"]);')).toEqual([]);
-    expect(unsweptInboxFindings('// stopInboxesUnderWhenGone(root)\nBun.spawnSync([bin, "inbox", "--background"]);')).toHaveLength(1);
+    const bin = 'const bin = join(root, "bin", "plannotator");\n';
+    const entry = 'const entry = resolve(import.meta.dir, "index.ts");\nconst cli = (argv) => Bun.spawn([process.execPath, "run", entry, ...argv]);\n';
+    // Every way the CLI starts (or reaches, starting it) a detached Inbox.
+    expect(unsweptInboxFindings(`${bin}Bun.spawnSync([bin, "inbox", "--background"]);`)).toHaveLength(1);
+    expect(unsweptInboxFindings(`${entry}Bun.spawn([process.execPath, entry, "inbox", "--no-open"]);`)).toHaveLength(1);
+    expect(unsweptInboxFindings(`${entry}await cli(["inbox", "call", "send_message", "{}"]);`)).toHaveLength(1);
+    expect(unsweptInboxFindings(`${entry}await cli(["inbox", "projects", "--json"]);`)).toHaveLength(1);
+    expect(unsweptInboxFindings(`${entry}Bun.spawn([process.execPath, "run", entry, "card", ...args]);`)).toHaveLength(1);
+    expect(unsweptInboxFindings(`${entry}await cli(["card", '{"op":"list"}']);`)).toHaveLength(1);
+    // Registered: directly, or through a world when the file makes no temp folder of its own.
+    expect(unsweptInboxFindings(`stopInboxesUnderWhenGone(root);\n${bin}Bun.spawnSync([bin, "inbox", "--background"]);`)).toEqual([]);
+    expect(unsweptInboxFindings(`const w = createInboxWorld("p-", "n", "d");\n${bin}Bun.spawnSync([bin, "inbox", "--background"]);`)).toEqual([]);
+    expect(unsweptInboxFindings(`const w = createInboxWorld("p-", "n", "d");\nconst root = mkdtempSync(join(tmpdir(), "x-"));\n${bin}Bun.spawnSync([bin, "inbox", "--background"]);`)).toHaveLength(1);
+    expect(unsweptInboxFindings(`// stopInboxesUnderWhenGone(root)\n${bin}Bun.spawnSync([bin, "inbox", "--background"]);`)).toHaveLength(1);
+    // Not a start: a path, a list of tool actions, an argv nothing spawns.
+    expect(unsweptInboxFindings(`${entry}readdirSync(join(dataDir, "inbox", "projects"));`)).toEqual([]);
+    expect(unsweptInboxFindings(`${entry}expect(names).toEqual(["card", "steps"]);`)).toEqual([]);
+    expect(unsweptInboxFindings('expect(findUnknownSubcommand(["inbox", "--background"])).toBeNull();')).toEqual([]);
   });
 
   test("the scan catches what it is for (fixtures in memory, not on disk)", () => {
@@ -395,14 +410,26 @@ describe("a pid is signalled only once it is proven to be the test's own Inbox",
     expect(isRunning(outside.pid)).toBe(true);
   }, 20_000);
 
-  test("a detached Inbox under a registered folder is stopped once the test process that registered it is killed", async () => {
+  test("an Inbox whose command line is far longer than a terminal line is still found, proven again and stopped", async () => {
     const root = scratch("plannotator-proof-");
-    mkdirSync(join(root, "bin"), { recursive: true });
-    const script = join(root, "bin", "plannotator");
-    writeFileSync(script, "#!/bin/sh\nwhile :; do sleep 1; done\n");
-    chmodSync(script, 0o755);
-    // A test process: it starts an Inbox in its own session (as `inbox --background` does), registers the folder, and
-    // is then killed, so none of its hooks run.
+    const deep = join(root, `a-folder-name-long-enough-to-pass-any-terminal-width-${"x".repeat(150)}`, "bin");
+    const inbox = fakeInbox(deep, deep);
+    await Bun.sleep(200);
+    // A ps that cut the line short (BSD ps without -ww) would lose `plannotator inbox`, and nothing would be stopped.
+    const columns = process.env.COLUMNS;
+    process.env.COLUMNS = "80";
+    try {
+      expect(inboxPidsUnder(root)).toEqual([inbox.pid]);
+      expect(await stopInboxesUnder(root)).toEqual([inbox.pid]);
+    } finally {
+      if (columns === undefined) delete process.env.COLUMNS;
+      else process.env.COLUMNS = columns;
+    }
+    await inbox.exited;
+  }, 20_000);
+
+  /** A test process's file: it starts a stand-in Inbox in its own session (as `inbox --background` does) under `root` and registers `root`. */
+  function runnerScript(root: string, script: string, keepRunning: boolean): string {
     const runner = join(root, "runner.ts");
     writeFileSync(runner, [
       `import { spawn } from "node:child_process";`,
@@ -411,9 +438,51 @@ describe("a pid is signalled only once it is proven to be the test's own Inbox",
       `inbox.unref();`,
       `stopInboxesUnderWhenGone(${JSON.stringify(root)});`,
       `console.log(inbox.pid);`,
-      `setInterval(() => {}, 1000);`,
+      ...(keepRunning ? [`setInterval(() => {}, 1000);`] : []),
     ].join("\n"));
-    const child = spawn(process.execPath, [runner], { cwd: root, env: process.env, stdio: ["ignore", "pipe", "ignore"] });
+    return runner;
+  }
+
+  function standInBinary(root: string): string {
+    mkdirSync(join(root, "bin"), { recursive: true });
+    const script = join(root, "bin", "plannotator");
+    writeFileSync(script, "#!/bin/sh\nwhile :; do sleep 1; done\n");
+    chmodSync(script, 0o755);
+    return script;
+  }
+
+  /** The sweepers a runner started: `inbox-sweep.ts <its pid>`. */
+  const sweepersOf = (runnerPid: number) =>
+    String(Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=,args="]).stdout)
+      .split("\n")
+      .filter((line) => line.trimEnd().endsWith(`inbox-sweep.ts ${runnerPid}`));
+
+  test("a runner that ends normally is not held up by its sweeper, and the sweeper stops what it left and is gone", async () => {
+    const root = scratch("plannotator-proof-");
+    const runner = runnerScript(root, standInBinary(root), false);
+    // Not in `root`: a folder holding the runner's working directory is never swept.
+    const child = spawn(process.execPath, [runner], { cwd: tmpdir(), env: process.env, stdio: ["ignore", "pipe", "ignore"] });
+    children.push(child);
+    const exited = new Promise<number>((done) => child.on("exit", () => done(Date.now())));
+    const pid = await new Promise<number>((done) => child.stdout.once("data", (chunk) => done(Number(String(chunk).trim()))));
+    const printed = Date.now();
+    try {
+      expect(await Promise.race([exited, Bun.sleep(2_000).then(() => -1)])).not.toBe(-1);
+      expect(Date.now() - printed).toBeLessThan(2_000);
+      const deadline = Date.now() + 5_000;
+      while ((isRunning(pid) || sweepersOf(child.pid!).length > 0) && Date.now() < deadline) await Bun.sleep(100);
+      expect(isRunning(pid)).toBe(false);
+      expect(sweepersOf(child.pid!)).toEqual([]);
+    } finally {
+      await stopInboxesUnder(root);
+    }
+  }, 30_000);
+
+  test("a detached Inbox under a registered folder is stopped once the test process that registered it is killed", async () => {
+    const root = scratch("plannotator-proof-");
+    // The runner is then killed, so none of its hooks run.
+    const runner = runnerScript(root, standInBinary(root), true);
+    const child = spawn(process.execPath, [runner], { cwd: tmpdir(), env: process.env, stdio: ["ignore", "pipe", "ignore"] });
     children.push(child);
     const pid = await new Promise<number>((done) => child.stdout.once("data", (chunk) => done(Number(String(chunk).trim()))));
     try {
