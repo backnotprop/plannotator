@@ -14,6 +14,7 @@ import { rowTimeIso } from '../rowDelivery';
 import { StillFace, useChatAgent } from './CoordinatorStillFace';
 import { coordinatorName } from './coordinatorName';
 import { useFoldFacts } from './foldFacts';
+import { foldIndentCss } from './foldIndent';
 import { waitsOnAnswer, type FoldGroup } from './listFold';
 
 export type FoldShape = 'wide' | 'narrow' | 'phone';
@@ -89,6 +90,8 @@ export function CoordinatorFoldRow({ group, shape, relative, pinColumn, compact,
     </span>
   );
   const inside = <Inside group={group} stuck={stuck} />;
+  // Unfolded, its threads sit a little in from it, so it is clear where they end (foldIndent.ts).
+  const indent = open ? <style data-co-indent="">{foldIndentCss(rows.map((row) => row.thread_id))}</style> : null;
   // Its id in its group's run, on the element straight in the group (a phone's list finds its last drawn row by it).
   const run = { 'data-run-id': foldRunId(coordinator), 'data-co-open': holds ?? undefined };
   const props = {
@@ -115,6 +118,7 @@ export function CoordinatorFoldRow({ group, shape, relative, pinColumn, compact,
           </span>
         )}
         <span className="ib-m3">{inside}</span>
+        {indent}
       </button>
     );
   // A computer's row sits in the wrapper every row has (`.ib-rw`: the card under it, drawn only when on screen).
@@ -151,6 +155,7 @@ export function CoordinatorFoldRow({ group, shape, relative, pinColumn, compact,
           <div className="ib-l3">{inside}</div>
         </button>
       )}
+      {indent}
     </div>
   );
 }

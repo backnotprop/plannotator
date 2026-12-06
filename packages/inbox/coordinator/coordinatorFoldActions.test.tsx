@@ -288,6 +288,22 @@ describe.skipIf(!hasDom)('a coordinator’s folded row and what the list does ar
     expect(thread.querySelector('.ib-l2')).toBeNull();
   });
 
+  test('unfolded, its threads (and only they) are set in a little; folded, nothing is', () => {
+    setCoordinatorsForTest(true, [HARBOR]);
+    draw({ narrow: false });
+    expect(host!.querySelector('style[data-co-indent]')).toBeNull();
+    act(() => foldRow()!.click());
+    const css = host!.querySelector('style[data-co-indent]')!.textContent!;
+    // Every rule's rows, as the list draws them: the coordinator's three threads, each in its own row's shape.
+    const matched = new Set<string>();
+    for (const rule of css.split('\n')) for (const el of host!.querySelectorAll(rule.slice(0, rule.indexOf('{')))) matched.add(el.closest('[data-row]')?.getAttribute('data-row') ?? el.getAttribute('data-thread-id')!);
+    expect([...matched].sort()).toEqual(['n-held', 'q-held', 'w-held']);
+    expect(css).toContain('padding-left');
+    expect(css).not.toMatch(/border|outline|box-shadow|background/);
+    act(() => foldRow()!.click());
+    expect(host!.querySelector('style[data-co-indent]')).toBeNull();
+  });
+
   test('two folded rows read the list as Grid does once per list read, not once each', () => {
     setCoordinatorsForTest(true, [coordinator('coo_a', 'Harbor release', ['n-held']), coordinator('coo_b', 'Docs pass', ['s-own'])]);
     const before = foldFactsPasses();
