@@ -22,6 +22,8 @@ export interface HostResultRecord {
   withNotes?: boolean
   approvedPlan?: string
   permissionMode?: string
+  /** Approved with "Approve in Claude Code's dialog": the approved call is passed on to Claude Code's own plan dialog. */
+  hostDialog?: boolean
   /** A dismissal the host asked for (the tool's `close`), not the reviewer's. */
   closedBy?: 'agent'
   unsentAnnotations?: number
@@ -187,7 +189,9 @@ export function deliveryFor(record: HostResultRecord, context: DeliveryContext):
 
   // The record's target is the submitting server's own: it wins over the launch's.
   const prefix = plannotatorDecisionHeading(subject, context.sessionId, outcomeOf(record), record.target ?? context.target)
-  const nextStep = record.surface === 'plan' && record.decision === 'approved' ? `\n\n${PLAN_APPROVAL_NEXT_STEP}` : ''
+  // "Approve in Claude Code's dialog": the CLI's message is already whole
+  // (PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE in apps/hook/server/host-result.ts).
+  const nextStep = record.surface === 'plan' && record.decision === 'approved' && record.hostDialog !== true ? `\n\n${PLAN_APPROVAL_NEXT_STEP}` : ''
   const body = record.message.trim()
   const inline = body ? `${prefix}\n\n${body}${nextStep}` : `${prefix}${nextStep}`
   const limit = context.inlineLimitBytes ?? INLINE_LIMIT_BYTES

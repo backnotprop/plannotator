@@ -1394,6 +1394,43 @@ Decisions: deny and answers-only submit the denied / answered prompt; approval
 submits the approved (or approved-with-notes) prompt plus
 `PLAN_APPROVAL_NEXT_STEP` ("Call ExitPlanMode once more …"), the two-hop
 approval of spec open question 1 (the one-hop `$.tool.call` path is untested).
+**"Approve in Claude Code's dialog"** (plan-review.md): the mod steps aside
+for that one plan, as with plan review off. Only a `terminal` session the
+Inbox did not launch (register.ts `planHostDialog`: no `PLANNOTATOR_LAUNCH`,
+which a `claude --bg` launch's settings file sets) sends `hostDialog: true` on
+`claude-mod-plan`'s stdin. Whether `$.env.get` sees a settings file's env is
+unproven, so `claude-mod-plan` checks again on the environment it inherited
+from the session (the one the classic hook reads, `claudeCodeDialogHere` in
+`apps/hook/server/claude-dialog-approval.ts`: only `CLAUDE_CODE_ENTRYPOINT=cli`
+with no `PLANNOTATOR_LAUNCH`); the plan server advertises the row only when
+both say yes, so an older mod, an older binary, or a session either check
+cannot place never shows it. A panel (VS Code: unverified; Orca draws its own
+card) never sends it; T3, the desktop app and headless sessions have no mod
+plan review, and the classic hook's `claudeCodeDialogHere` leaves the row out
+there. Picking the row publishes an approval with `hostDialog: true`
+(`planHostResult`, never with notes, no `permissionMode`) whose whole message
+is `PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE` (`host-result.ts`; the person's
+configured approved prompt is not used for it); `settle` stores it on the
+approval (kept in `$.store`, so a reload keeps it), the turn carries that
+message under the decision heading with no `PLAN_APPROVAL_NEXT_STEP`, the
+next ExitPlanMode passes `tool.call` as usual and writes the record with
+`hostDialog: true`, `onPlanPermission` answers null so
+`classic.PermissionRequest` calls `next(e)` and marks a permission prompt up
+in the terminal (`terminal-prompts.ts`, the Inbox's blocked state, until the
+call runs or settles), and `takeModPlanApproval` takes that record and the
+command hook exits 0 with no output (also under the guard above). Claude Code
+then shows its own plan dialog ("Yes, clear context" with
+`showClearContextOnPlanAccept`). **Fails closed:** where no one sees that
+dialog (the session has no `planHostDialog`, e.g. the approval resumed in an
+Inbox-launched background session), `onPlanPermission` answers the plain
+allow; and if the record still reaches the command hook in a session where
+`claudeCodeDialogHere` is false, the hook prints the plain allow. The approval
+is used either way: "No, keep planning" there ends the call denied, and the
+next ExitPlanMode opens a fresh review. A permission mode that allows
+ExitPlanMode without asking raises no PermissionRequest, so the plan just
+proceeds (unverified on a real Claude Code). Tests: `controller.test.ts`,
+`mod-plan-approval.test.ts`, `claude-mod-plan.test.ts`,
+`plan-host-dialog.test.ts`, and the engine harness (`tests/register.test.ts`).
 The claim the subcommand records (`currentPlan` after each accepted revision) is
 what `approvedPlan` carries. If the plan server cannot start, the call falls
 back to Claude Code's own flow (and the classic hook). A subagent's

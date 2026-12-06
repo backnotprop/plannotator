@@ -56,6 +56,11 @@ export interface HostResultRecord {
   approvedPlan?: string;
   /** Plan only: the permission mode the reviewer chose for execution. */
   permissionMode?: string;
+  /**
+   * Plan only: approved with "Approve in Claude Code's dialog". The mod passes
+   * the approved call on, so Claude Code's own plan dialog confirms it.
+   */
+  hostDialog?: boolean;
   /** A `dismissed` the host itself asked for (`POST /api/host/close`), not the reviewer. */
   closedBy?: "agent";
   /** With `closedBy`: the reviewer's unsent comments, kept in the draft. */
@@ -290,6 +295,25 @@ interface PlanDecisionLike {
   savedPath?: string;
   permissionMode?: string;
   answersOnly?: boolean;
+  inHostDialog?: boolean;
+}
+
+/**
+ * The whole message the agent receives after "Approve in Claude Code's
+ * dialog" (the mod adds only the decision heading above it): the plan is not
+ * allowed by Plannotator; the agent calls ExitPlanMode again and Claude
+ * Code's own plan dialog asks the user. Agent-facing words, awaiting the
+ * owner's: for now exactly what that approval said before (the approved
+ * prompt, then the mod's next step). Not the person's configured approved
+ * prompt, which promises full tool access this approval does not give yet.
+ */
+export const PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE =
+  "Plan approved. You now have full tool access (read, bash, edit, write). Execute the plan in {{planFilePath}}. {{doneMsg}}\n\nCall ExitPlanMode once more with the approved plan, without editing the plan file first; the user confirms it in Claude Code's own plan dialog.";
+
+function planApprovedInHostDialogMessage(vars: { planFilePath: string; doneMsg: string }): string {
+  return PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE.replace(/\{\{(planFilePath|doneMsg)\}\}/g, (_, name: "planFilePath" | "doneMsg") => vars[name])
+    // As the approved prompt was trimmed before the next step went under it: no space left by an empty {{doneMsg}}.
+    .replace(/[ \t]+$/gm, "");
 }
 
 /** Plan review in a host that does not block on ExitPlanMode (the Claude Code mod). */
@@ -312,9 +336,14 @@ function planHostRecord(
       feedback: result.feedback ?? "",
     };
     const withNotes = !!result.feedback && result.feedback.trim() !== "";
-    const message = withNotes
-      ? getPlanApprovedWithNotesPrompt(runtime, context.config, vars)
-      : getPlanApprovedPrompt(runtime, context.config, vars);
+    // Claude Code's dialog takes no notes and picks the mode itself (the server
+    // already drops `inHostDialog` from an approval that carries feedback).
+    const hostDialog = result.inHostDialog === true && !withNotes;
+    const message = hostDialog
+      ? planApprovedInHostDialogMessage(vars)
+      : withNotes
+        ? getPlanApprovedWithNotesPrompt(runtime, context.config, vars)
+        : getPlanApprovedPrompt(runtime, context.config, vars);
     return {
       v: 1,
       surface: "plan",
@@ -323,7 +352,7 @@ function planHostRecord(
       noop: false,
       ...(withNotes && { withNotes: true }),
       approvedPlan: context.approvedPlan,
-      ...(result.permissionMode && { permissionMode: result.permissionMode }),
+      ...(hostDialog ? { hostDialog: true } : result.permissionMode ? { permissionMode: result.permissionMode } : {}),
     };
   }
   const answersOnly = result.answersOnly === true;

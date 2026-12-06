@@ -41,7 +41,7 @@ interface PlanHeaderMenuProps {
 }
 
 export interface CompactPlanAction {
-  id: 'exit' | 'feedback' | 'approve' | 'copy' | 'done' | 'edit' | 'tools' | 'annotate' | 'refresh' | 'annotations' | 'ai' | 'review' | 'note' | 'discard-finish' | 'bundle-previous' | 'bundle-next';
+  id: 'exit' | 'feedback' | 'approve' | 'approve-in-dialog' | 'copy' | 'done' | 'edit' | 'tools' | 'annotate' | 'refresh' | 'annotations' | 'ai' | 'review' | 'note' | 'discard-finish' | 'bundle-previous' | 'bundle-next';
   label: string;
   subtitle?: string;
   onSelect: () => void;
@@ -343,7 +343,7 @@ const CompactPlanActionIcon = ({ kind }: { kind: CompactPlanAction['id'] }) => {
       </svg>
     );
   }
-  if (kind === 'approve' || kind === 'done') {
+  if (kind === 'approve' || kind === 'approve-in-dialog' || kind === 'done') {
     return (
       <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />

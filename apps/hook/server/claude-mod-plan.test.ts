@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseModPlanInput, readModPlanRevision } from "./claude-mod-plan";
+import { PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE } from "./host-result";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 
 const entry = resolve(import.meta.dir, "index.ts");
@@ -33,7 +34,10 @@ async function waitFor<T>(read: () => T | null | undefined, ms = 20_000): Promis
   }
 }
 
-function start(plan: string) {
+/** A terminal Claude Code session the Inbox did not launch, as the review CLI inherits it from the session. */
+const TERMINAL_ENV = { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "" };
+
+function start(plan: string, input: Record<string, unknown> = {}, env: Record<string, string> = TERMINAL_ENV) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-claude-mod-plan-")));
   roots.push(root);
   // The launch layout the mod uses: result.json must sit under the data dir's
@@ -57,8 +61,9 @@ function start(plan: string) {
       PLANNOTATOR_HOST_RESULT_FILE: files.result,
       PLANNOTATOR_AI: "disabled",
       PLANNOTATOR_SHARE: "disabled",
+      ...env,
     },
-    stdin: new TextEncoder().encode(JSON.stringify({ plan, revisionFile: files.revision })),
+    stdin: new TextEncoder().encode(JSON.stringify({ plan, revisionFile: files.revision, ...input })),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -78,12 +83,15 @@ describe("claude-mod-plan", () => {
     const ack = await waitFor(() => (existsSync(`${files.revision}.ack`) ? readFileSync(`${files.revision}.ack`, "utf8") : null));
     expect(JSON.parse(ack)).toMatchObject({ seq: 1, accepted: true, revision: 1 });
 
-    const shown = (await (await fetch(`${base}/api/plan`)).json()) as { plan: string; planRevision?: number; approvalNotesSupported?: boolean };
+    const shown = (await (await fetch(`${base}/api/plan`)).json()) as { plan: string; planRevision?: number; approvalNotesSupported?: boolean; hostDialogApproval?: boolean };
     expect(shown.plan).toBe("# Plan\n\n1. First.\n2. Second.\n");
     expect(shown.planRevision).toBe(1);
     // #1057: the mod delivers an approval's notes, so the tab offers
     // "Approve with notes" here (the classic hook's tab must not).
     expect(shown.approvalNotesSupported).toBe(true);
+    // No opt-in on stdin (an older mod, or a session that is not a terminal):
+    // no "Approve in Claude Code's dialog", since that mod would allow the call itself.
+    expect(shown.hostDialogApproval).toBeUndefined();
 
     const approve = await fetch(`${base}/api/approve`, {
       method: "POST",
@@ -102,6 +110,61 @@ describe("claude-mod-plan", () => {
       approvedPlan: "# Plan\n\n1. First.\n2. Second.\n",
       permissionMode: "acceptEdits",
     });
+  }, 30_000);
+
+  test("the mod opts in on stdin: the tab offers Approve in Claude Code's dialog, and that approval is marked for it", async () => {
+    const { proc, files, port } = start("# Plan\n\n1. Ship.\n", { hostDialog: true });
+    const base = `http://localhost:${await port()}`;
+
+    const shown = (await (await fetch(`${base}/api/plan`)).json()) as { hostDialogApproval?: boolean };
+    expect(shown.hostDialogApproval).toBe(true);
+
+    const approve = await fetch(`${base}/api/approve`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ inHostDialog: true }),
+    });
+    expect(approve.status).toBe(200);
+    expect(await proc.exited).toBe(0);
+
+    const record = JSON.parse(readFileSync(files.result, "utf8"));
+    expect(record).toMatchObject({ surface: "plan", decision: "approved", approvedPlan: "# Plan\n\n1. Ship.\n", hostDialog: true });
+    // Claude Code's dialog picks the mode.
+    expect(record.permissionMode).toBeUndefined();
+    // The whole message comes from the one constant (the mod adds only the heading).
+    const [head, tail] = PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE.replace("{{planFilePath}}", "the approved plan").split(" {{doneMsg}}");
+    expect([record.message.startsWith(head!), record.message.endsWith(tail!)]).toEqual([true, true]);
+  }, 30_000);
+
+  // The mod's own check (`$.env.get`) may not see a background launch's settings env: the CLI checks the
+  // environment it inherited, and where it says no dialog is seen (or cannot tell), the row is not offered.
+  test("the mod opts in, but the session is Inbox-launched or not the terminal CLI: no row", async () => {
+    for (const env of [{ CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" }, { CLAUDE_CODE_ENTRYPOINT: "", PLANNOTATOR_LAUNCH: "" }]) {
+      const { proc, port } = start("# Plan\n\n1. Ship.\n", { hostDialog: true }, env);
+      const base = `http://localhost:${await port()}`;
+      const shown = (await (await fetch(`${base}/api/plan`)).json()) as { hostDialogApproval?: boolean };
+      expect([env, shown.hostDialogApproval]).toEqual([env, undefined]);
+      await fetch(`${base}/api/approve`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(await proc.exited).toBe(0);
+    }
+  }, 60_000);
+
+  test("an approval carrying notes is never left to Claude Code's dialog: the notes are delivered", async () => {
+    const { proc, files, port } = start("# Plan\n\n1. Ship.\n", { hostDialog: true });
+    const base = `http://localhost:${await port()}`;
+
+    const approve = await fetch(`${base}/api/approve`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ inHostDialog: true, feedback: "Mind the migration order." }),
+    });
+    expect(approve.status).toBe(200);
+    expect(await proc.exited).toBe(0);
+
+    const record = JSON.parse(readFileSync(files.result, "utf8"));
+    expect(record).toMatchObject({ decision: "approved", withNotes: true });
+    expect(record.message).toContain("Mind the migration order.");
+    expect(record.hostDialog).toBeUndefined();
   }, 30_000);
 
   test("an answers-only deny publishes the answered prompt, not the denied one", async () => {
@@ -134,6 +197,9 @@ describe("claude-mod-plan input", () => {
       permissionMode: undefined,
       revisionFile: "/x/r.json",
     });
+    // Only a literal true opts in.
+    expect(parseModPlanInput('{"plan":"# P","hostDialog":true}')?.hostDialog).toBe(true);
+    expect(parseModPlanInput('{"plan":"# P","hostDialog":"yes"}')?.hostDialog).toBeUndefined();
   });
 
   test("a revision file being written, or an old one, reads as nothing new", () => {

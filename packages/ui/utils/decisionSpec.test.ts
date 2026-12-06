@@ -444,6 +444,34 @@ describe('buildDecisionSpec plan arm (#1057)', () => {
     expect(itemIds(pi)).toEqual(['note-with-approval', 'request-changes']);
   });
 
+  // "Approve in Claude Code’s dialog": a plain approval row (no composer, no
+  // confirm), after any note row and before the divider; never with
+  // something to send, because that dialog takes no notes.
+  it('a host dialog: one approval row with nothing to send, none with feedback', () => {
+    const empty = buildDecisionSpec({
+      app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: false, plan: plan({ hostDialogApproval: true }),
+    });
+    expect(itemIds(empty)).toEqual(['approve-in-host-dialog', 'request-changes']);
+    const row = empty.items[0];
+    expect(row.label).toBe('Approve in Claude Code’s dialog');
+    expect(row.composer).toBeUndefined();
+    expect(row.confirm).toBeUndefined();
+    expect(empty.items[1].dividerBefore).toBe(true);
+    expect(empty.primary.label).toBe('Approve');
+
+    const withNote = buildDecisionSpec({
+      app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan({ hostDialogApproval: true }),
+    });
+    expect(itemIds(withNote)).toEqual(['note-with-approval', 'approve-in-host-dialog', 'request-changes']);
+
+    for (const approvalNotesSupported of [false, true]) {
+      const feedback = buildDecisionSpec({
+        app: 'plan', gate: true, count: 2, hasFeedback: true, approvalNotesSupported, plan: plan({ hostDialogApproval: true }),
+      });
+      expect(itemIds(feedback)).not.toContain('approve-in-host-dialog');
+    }
+  });
+
   // OpenCode: the primary names the agent approval hands off to; a long name
   // is cut so the header never grows past it.
   it('names the hand-off agent on Approve and Approve with notes', () => {
