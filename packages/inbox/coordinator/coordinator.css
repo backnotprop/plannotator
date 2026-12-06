@@ -233,14 +233,21 @@
 .pn-inbox .ib-co-sec:hover { background: none; color: var(--muted-foreground); }
 /* New coordinator's "+" (NewCoordinatorPlus) at the end of the "Coordinators" heading, or of the one coordinator's
    entry: a project row's "+" (inbox.css `.ib-pplus`), shown while the row is pointed at or focused, always where
-   nothing can hover. The heading and the entry are drawn as they are; the entry keeps the "+"'s place always (as the
-   Settings row keeps its toggle's, inbox.css `.ib-setrow`), so its name and count never move when it shows. */
+   nothing can hover. The heading and the entry are drawn as they are. With a mouse, as a project row's ⋯ (inbox.css
+   `.ib-projrow`), the "+" shows in the count's place and the count gives way for the eye only (it stays in the
+   entry's accessible name); here the count keeps its width while hidden, so the name never moves or re-truncates.
+   With no count the row makes room as a project row does. Where nothing can hover, and on a phone, the "+" is always
+   shown after the count, its place kept. */
 .ib-co-plusrow { position: relative; }
 .pn-inbox .ib-pplus.ib-co-plus { right: 4px; }
 .ib-co-plusrow:hover .ib-co-plus, .ib-co-plusrow:has(:focus-visible) .ib-co-plus { opacity: 1; }
-.ib-co-plusrow > .ib-co-nav { padding-right: 32px; }
+@media (hover: hover) and (min-width: 768px) {
+  .ib-co-plusrow:hover .ib-co-navn, .ib-co-plusrow:has(:focus-visible) .ib-co-navn { opacity: 0; }
+  .ib-co-plusrow:hover > .ib-co-nav:not(:has(.ib-co-navn)), .ib-co-plusrow:has(:focus-visible) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 32px; }
+}
 @media (hover: none) {
   .pn-inbox .ib-co-plusrow .ib-co-plus { opacity: 1; }
+  .ib-co-plusrow > .ib-co-nav { padding-right: 32px; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-pplus.ib-co-plus { right: 0; opacity: 1; }

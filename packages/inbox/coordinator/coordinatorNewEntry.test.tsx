@@ -538,6 +538,17 @@ test.skipIf(!hasDom)("To starts on this computer while the chip is pressed, thou
   await until(() => folder().includes('fern-api'), "To filled as New message's");
 });
 
+test.skipIf(!hasDom)('To starts in a project on this computer while the chip is pressed, the one shown when it is here', async () => {
+  setCoordinatorsForTest(true, []);
+  const QUILL = { id: 'prj_quill', name: 'quill-docs', root: '/Users/me/code/quill-docs', exists: true };
+  // quill-docs is not this computer's first project: To shows it only because it is the project shown.
+  routes = (url) => (url.pathname === '/api/inbox/sessions' ? json({ serverSession: 's', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [PROJECT, QUILL] } }) : json({}));
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true, current: { id: QUILL.id, root: QUILL.root, name: QUILL.name } });
+  expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('true');
+  await until(() => (inDialog('[data-compose-folder]')?.textContent ?? '').includes('quill-docs'), 'the project shown in To');
+  expect(inDialog('[data-compose-folder]')?.textContent).not.toContain('harbor');
+});
+
 test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made', async () => {
   setCoordinatorsForTest(true, []);
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));

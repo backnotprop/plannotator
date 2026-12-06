@@ -142,7 +142,13 @@ export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>)
   return {
     made(c) {
       // Live, and no message of the person's in the chat still waiting for it (whose wake would carry the recap): now.
-      const owner = ownerNow(c, once(deps.look));
+      // A look that throws holds the note, so a later check reads it again; it is never lost.
+      let owner: ChatOwner | null = null;
+      try {
+        owner = ownerNow(c, once(deps.look));
+      } catch (error) {
+        deps.log?.(`[coordinator] a look at the made note for ${c.id} failed; held: ${errorText(error)}`);
+      }
       if (owner) return writeMade(deps, c, owner);
       held.set(c.id, c.thread_id);
       return null;

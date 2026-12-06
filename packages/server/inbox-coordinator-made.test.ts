@@ -199,6 +199,44 @@ describe("the held notes' looks", () => {
     expect(state.logs.some((line) => line.includes(first.id) && line.includes("record unreadable"))).toBe(true);
   });
 
+  test("a look that throws during the make holds the note (logged), and a later check writes it once", () => {
+    const { coordinators, deps, state, tells } = setup();
+    // Each read the make's look makes: the list model, the chat's owner, its run line.
+    for (const read of ["look", "threadOwner", "startEnded"] as const) {
+      tells.length = 0;
+      state.logs.length = 0;
+      let broken = true;
+      const fail = (which: typeof read) => {
+        if (broken && which === read) throw new Error(`${read} unreadable`);
+      };
+      const notes = createCoordinatorMadeNotes({
+        ...deps,
+        look: () => {
+          fail("look");
+          return deps.look();
+        },
+        threadOwner: (threadId) => {
+          fail("threadOwner");
+          return deps.threadOwner(threadId);
+        },
+        startEnded: (threadId) => {
+          fail("startEnded");
+          return deps.startEnded!(threadId);
+        },
+      });
+      state.live = true;
+      const c = coordinators.make({ thread_id: `msg_${read}`, name: null });
+      expect(notes.made(c)).toBeNull();
+      expect(tells).toEqual([]);
+      expect(state.logs.some((line) => line.includes(c.id) && line.includes(`${read} unreadable`))).toBe(true);
+      broken = false;
+      expect(notes.check()).toBe(1);
+      expect(tells.map((t) => t.threadId)).toEqual([`msg_${read}`]);
+      expect(notes.check()).toBe(0);
+      notes.close();
+    }
+  });
+
   test("a held note whose start failed builds no list, and is told once that chat's agent is started again", () => {
     const { notes, state, tells, make } = setup();
     state.ended = true;
