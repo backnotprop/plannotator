@@ -54,6 +54,11 @@ const START_MS_PER_ROW = 0.3;
 const MAX_REACH = 1500;
 /** Steps closer together than this are in one frame. */
 const FRAME_MS = 12;
+/** Steps (a frame apart) the end must stand still before a drag to the bottom stops keeping the view there. */
+const SETTLE = 1;
+/** The person's input the driver hears (its `input`): on the list, and where a key or a mouse button's release lands. */
+const ON_LIST = ['touchstart', 'touchmove', 'touchcancel', 'wheel', 'pointerdown'] as const;
+const ON_WINDOW = ['keydown', 'pointerup', 'pointercancel'] as const;
 
 /** What a run draws: its first `n` rows, the last of them `last` when the run was `len` long. */
 type Mark = { readonly n: number; readonly last: string | null; readonly len: number };
@@ -149,14 +154,24 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   let lastTop: number | null = null;
   /**
    * Such a jump landed at the very end of the rows drawn (the indicator dragged to the bottom): the list draws on, a
-   * step a frame, the view kept at its growing end, to the last row. Any scroll up, touch or wheel ends it at once.
+   * step a frame, the view kept at its growing end, to the last row. The person's input ends it at once: a touch, a
+   * wheel, a key, a click (the list's `input`).
    */
   let pinned = false;
+  /** Steps the end stood still while pinned (see `SETTLE`). */
+  let still = 0;
+  /**
+   * Since the drag landed, the finger still on the indicator moved (or the browser took its touch), or a mouse button is
+   * still held there (a scrollbar's drag tells the page no moves): a scroll up is then the person's. Else nothing of
+   * theirs can scroll the list, so a scroll up is rows taking their real height (below) and the view is kept at the end.
+   */
+  let free = false;
+  let mouse = false;
   const undrawn = () => [...runs.values()].some((run) => run.n < run.ids.length);
   /**
-   * The view went up from where it was left and is no longer at the end: the person scrolled up (the indicator, a key).
-   * Not a drop that leaves it at the very end: rows that came into view took their real height, shorter than their
-   * estimate (inbox.css), and the browser kept the scroll position inside the shorter list.
+   * The view went up from where it was left and is no longer at the end. While pinned and not `free` this is not the
+   * person: rows that came into view took their real height (inbox.css's estimate until then), those above the view
+   * shorter, so the browser moved the view up inside the shorter list, and those in view taller, so the end moved down.
    */
   const leftEnd = (root: HTMLElement) => lastTop !== null && root.scrollTop < lastTop - 1 && root.scrollTop < root.scrollHeight - root.clientHeight - 1;
 
@@ -188,7 +203,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     const root = body.current;
     if (!now.on || !root) return false;
     // A scroll up whose event has not come yet: the view is not pulled back to the end.
-    if (pinned && leftEnd(root)) pinned = false;
+    if (pinned && free && leftEnd(root)) pinned = false;
     const view = now.paused ? null : root.getBoundingClientRect();
     let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
@@ -234,12 +249,18 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     if (pinned && now.paused) pinned = false;
     if (pinned) {
       // Kept at the end while steps draw, then until the end stays put (rows coming into view take their own height).
-      // A step at the end that draws nothing (every row drawn, or a run that cannot grow) ends it: nothing is scheduled,
-      // so a later step for something else must not pull the view to the end.
+      // The end must stand still for `SETTLE` steps, a frame apart: a row brought into view at the end takes its real
+      // height a frame after (its estimate until then, inbox.css), so one step's look is not enough. Then a step at the
+      // end that draws nothing (every row drawn, or a run that cannot grow) ends it: nothing is scheduled, so a later
+      // step for something else must not pull the view to the end.
       const end = root.scrollHeight - root.clientHeight;
       if (rows > 0 || root.scrollTop < end - 1) {
+        still = 0;
         root.scrollTop = end;
         lastTop = root.scrollTop; // The list's own scroll.
+        schedule();
+      } else if (still < SETTLE) {
+        still += 1;
         schedule();
       } else pinned = false;
     }
@@ -300,9 +321,14 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       forget();
     },
     schedule,
-    /** A touch or a wheel: the person scrolls again, so the view is no longer kept at the end. */
-    unpin() {
-      pinned = false;
+    /** The person's input on the list: a new one scrolls again, so the view is no longer kept at the end (see `free`). */
+    input(e: Event) {
+      if (e.type === 'touchmove' || e.type === 'touchcancel') free = true;
+      else if (e.type === 'pointerup' || e.type === 'pointercancel') mouse = false;
+      else {
+        pinned = false;
+        if (e.type === 'pointerdown') mouse = (e as PointerEvent).pointerType !== 'touch';
+      }
     },
     /** A scroll: a step before this frame paints when a run's end is near, and a look after it. */
     onScroll() {
@@ -311,11 +337,15 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
         // Down, far, to the drawn end at once: the scroll indicator dragged. Not the list sent to its top (another
         // project) or a jump that stops short of the end (a row brought into view).
         const moved = lastTop === null ? 0 : root.scrollTop - lastTop;
-        if (leftEnd(root)) pinned = false;
+        if (free && leftEnd(root)) pinned = false;
         const atEnd = root.scrollTop >= root.scrollHeight - 2 * root.clientHeight;
         if (moved > URGENT * root.clientHeight && atEnd) {
           jump = Math.max(jump, moved);
-          if (root.scrollTop >= root.scrollHeight - root.clientHeight - 1 && undrawn()) pinned = true;
+          if (root.scrollTop >= root.scrollHeight - root.clientHeight - 1 && undrawn()) {
+            pinned = true;
+            still = 0;
+            free = mouse;
+          }
         }
         lastTop = root.scrollTop;
       }
@@ -447,15 +477,15 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
     drivers.set(root, driver);
     driver.forget(); // So the first scroll, a drag of the indicator on a list just shown, is measured too.
     root.addEventListener('scroll', driver.onScroll, { passive: true });
-    root.addEventListener('touchstart', driver.unpin, { passive: true });
-    root.addEventListener('wheel', driver.unpin, { passive: true });
+    for (const type of ON_LIST) root.addEventListener(type, driver.input, { passive: true });
+    for (const type of ON_WINDOW) window.addEventListener(type, driver.input, { passive: true });
     window.addEventListener('resize', driver.schedule);
     document.addEventListener('visibilitychange', driver.schedule);
     return () => {
       drivers.delete(root);
       root.removeEventListener('scroll', driver.onScroll);
-      root.removeEventListener('touchstart', driver.unpin);
-      root.removeEventListener('wheel', driver.unpin);
+      for (const type of ON_LIST) root.removeEventListener(type, driver.input);
+      for (const type of ON_WINDOW) window.removeEventListener(type, driver.input);
       window.removeEventListener('resize', driver.schedule);
       document.removeEventListener('visibilitychange', driver.schedule);
       driver.stop();
