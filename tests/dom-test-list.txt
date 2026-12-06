@@ -182,6 +182,7 @@ packages/inbox/composeStartName.test.tsx
 packages/inbox/choiceLabels.test.tsx
 packages/inbox/pasteTarget.test.ts
 packages/inbox/seenOnSight.test.tsx
+packages/inbox/threadReturnPill.test.tsx
 packages/inbox/thread/newBelowWatch.test.ts
 packages/inbox/panes/twoSlots.test.tsx
 packages/inbox/panes/usePaneOpens.test.tsx
