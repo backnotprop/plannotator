@@ -9,6 +9,7 @@ import {
   parseDiffMetadataPathLines,
   parseDiffMetadataPathToken,
   parsePatchPathToken,
+  splitPatchFiles,
 } from "./diff-paths";
 import { validateFilePath } from "./review-core";
 import { getFileBrowserMaxFiles } from "./resolve-file";
@@ -122,35 +123,22 @@ function rewritePatchChunk(chunk: string, label: string): string {
 }
 
 /**
- * The offsets where a file's `diff --git ` header starts: at the start of the
- * patch or right after a `\n`. A multiline `^` also matches after a lone `\r`,
- * U+2028 or U+2029, so a changed line holding one of those before
- * `diff --git a/x b/y` used to split off a phantom chunk and prefix the
- * changed line's text as if it were a path. Lines are `\n` lines everywhere
- * else here, so ordinary and CRLF patches split as before.
+ * Files start only at a `diff --git ` that opens the patch or follows a `\n`
+ * (`splitPatchFiles`): a changed line holding a lone `\r`, U+2028 or U+2029
+ * before `diff --git a/x b/y` is content, not a chunk whose text gets
+ * prefixed as if it were a path.
  */
-function patchFileStarts(rawPatch: string): number[] {
-  const header = "diff --git ";
-  const starts = rawPatch.startsWith(header) ? [0] : [];
-  for (let at = rawPatch.indexOf(`\n${header}`); at !== -1; at = rawPatch.indexOf(`\n${header}`, at + 1)) {
-    starts.push(at + 1);
-  }
-  return starts;
-}
-
 export function prefixWorkspacePatchPaths(rawPatch: string, label: string): string {
   if (!rawPatch.trim()) return rawPatch;
-  const starts = patchFileStarts(rawPatch);
-  if (starts.length === 0) {
+  const { prefix, files } = splitPatchFiles(rawPatch);
+  if (files.length === 0) {
     return rawPatch
       .split("\n")
       .map((line) => rewritePatchLine(line, label))
       .join("\n");
   }
 
-  return rawPatch.slice(0, starts[0]) + starts
-    .map((start, index) => rewritePatchChunk(rawPatch.slice(start, starts[index + 1] ?? rawPatch.length), label))
-    .join("");
+  return prefix + files.map((file) => rewritePatchChunk(file, label)).join("");
 }
 
 export function resolveWorkspaceFilePath<T extends WorkspacePathEntry>(

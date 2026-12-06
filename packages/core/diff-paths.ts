@@ -392,9 +392,10 @@ export function hasPatchLine(text: string, linePrefix: string): boolean {
  * (`index`, `similarity index`, …) is never one a changed line wrote.
  */
 export function patchHeaderLines(filePatch: string): string[] {
-  const lines = filePatch.split("\n");
-  const hunk = lines.findIndex((line) => line.startsWith("@@"));
-  return hunk === -1 ? lines : lines.slice(0, hunk);
+  // Cut before splitting, so a large file's body is never split into lines.
+  if (filePatch.startsWith("@@")) return [];
+  const hunk = filePatch.indexOf("\n@@");
+  return (hunk === -1 ? filePatch : filePatch.slice(0, hunk)).split("\n");
 }
 
 export function parseDiffMetadataPathLines(lines: string[]): DiffPathPair {

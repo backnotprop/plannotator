@@ -67,6 +67,18 @@ describe("a workspace prefix rewrites header paths only", () => {
     expect(prefixWorkspacePatchPaths(crlf(filePatch("-- a/foo.sql", "++ b/foo.sql")), "repo-a")).toContain("\n--- a/foo.sql\r\n+++ b/foo.sql\r\n");
   });
 
+  test("a file with no hunks is prefixed as before", () => {
+    const pureRename = "diff --git a/old name.ts b/new.ts\nsimilarity index 100%\nrename from old name.ts\nrename to new.ts\n";
+    expect(prefixWorkspacePatchPaths(pureRename, "repo-a")).toBe(
+      'diff --git "a/repo-a/old name.ts" b/repo-a/new.ts\nsimilarity index 100%\nrename from "repo-a/old name.ts"\nrename to repo-a/new.ts\n',
+    );
+    const binary = "diff --git a/img/logo.png b/img/logo.png\nindex 5555555..6666666 100644\nBinary files a/img/logo.png and b/img/logo.png differ\n";
+    // As before, the `Binary files` line keeps its paths: only the header line is prefixed.
+    expect(prefixWorkspacePatchPaths(binary, "repo-a")).toBe(
+      "diff --git a/repo-a/img/logo.png b/repo-a/img/logo.png\nindex 5555555..6666666 100644\nBinary files a/img/logo.png and b/img/logo.png differ\n",
+    );
+  });
+
   test("a removed `-- a/x` and an added `++ b/x` keep their text", () => {
     const patch = filePatch("-- a/foo.sql", "++ b/foo.sql");
     expect(patch).toContain("\n--- a/foo.sql\n+++ b/foo.sql\n");

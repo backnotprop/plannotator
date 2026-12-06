@@ -71,6 +71,21 @@ describe("ordinary patches read exactly as main's multiline patterns read them",
     expect(patchHeaderLines(secondFile)).toEqual(secondFile.split("\n").slice(0, 4));
     expect(patchHeaderLines(secondFile.replace(/\n/g, "\r\n"))).toEqual(secondFile.replace(/\n/g, "\r\n").split("\n").slice(0, 4));
     expect(patchHeaderLines("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n")).toEqual(["diff --git a/x b/x", "old mode 100644", "new mode 100755", ""]);
+    expect(patchHeaderLines("@@ -1 +1 @@\n-a\n+b\n")).toEqual([]);
+    expect(patchHeaderLines("")).toEqual([""]);
+  });
+
+  test("a later hunk (a body line starting @@) does not move the header's end", () => {
+    const twoHunks = `${secondFile}@@ -9 +9 @@\n-x\n+y\n`;
+    const byLines = (patch: string) => {
+      const lines = patch.split("\n");
+      const hunk = lines.findIndex((line) => line.startsWith("@@"));
+      return hunk === -1 ? lines : lines.slice(0, hunk);
+    };
+    for (const patch of [twoHunks, twoHunks.replace(/\n/g, "\r\n")]) {
+      expect(patchHeaderLines(patch)).toEqual(byLines(patch));
+    }
+    expect(patchHeaderLines(twoHunks)).toEqual(secondFile.split("\n").slice(0, 4));
   });
 });
 
