@@ -66,7 +66,7 @@ export function readCoordinators(): Promise<void> {
 }
 
 /**
- * Whether the switch is on, from the window's settings (`experimental.coordinator`, present only while it is on: the
+ * Whether the switch is on, from the window's settings (`experimental.coordinator.on`, its Settings row; an older Inbox sent it only while on: the
  * settings answer and the `capabilities` frame). Off, nothing is asked: no read, no timer, the record is empty.
  */
 let switchOn = false;
@@ -118,6 +118,8 @@ export const coordinatorWrites = {
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   decide: (id: string, threadId: string, questionId: string, decision: 'dismissed' | 'kept') => write(`/coordinators/${id}/flags`, { thread_id: threadId, question_id: questionId, decision }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
+  /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
+  restart: (id: string) => write(`/coordinators/${id}/restart`, {}),
 };
 
 /**

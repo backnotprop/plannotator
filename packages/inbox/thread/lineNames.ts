@@ -2,6 +2,15 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { hostName } from '../components/NewMessage';
 
 /**
+ * The name of the agent a message is addressed to. An Oh My Pi session New message started is host `pi` on the wire
+ * (its sessions poll as Pi): the launch that started it names it Oh My Pi (#3443). Any other host is its own name.
+ */
+export function addressedHostName(host: string, session: string | null | undefined, messages: readonly InboxMessageWire[]): string {
+  if (host === 'pi' && session && messages.some((m) => m.launch?.agent === 'oh-my-pi' && m.launch.session_ref === session)) return hostName('oh-my-pi');
+  return hostName(host);
+}
+
+/**
  * Who a restart note names (the "Steps" line, owner approval "restart-warning"): Oh My Pi by its runtime, else the agent
  * the reply is addressed to, else the agent it answers, else the thread's asker.
  */

@@ -190,6 +190,8 @@ What each seam asks of a host, and how much adapter work it usually takes. The h
 
 A host that installs its own `serverSync` also receives a `firstRunSeen` object (`{ [dialog storage key]: version seen }`) when one of Plannotator's one-time dialogs is dismissed; it may ignore it, as the dialog's cookie still records it.
 
+It also receives `permissionMode` (one of `acceptEdits`, `auto`, `bypassPermissions`, `default`) when a person picks a Claude Code permission mode in the plan review's first-run setup or Settings; it may ignore it, as the browser's own cookies still record the choice. A host whose `serverConfig` carries `permissionMode` makes the setup skip in a browser that has not chosen one.
+
 **Backend follow-up (host side, not a UI change):** readable author names instead of raw user ids in comments need the host's user and annotation data to carry a display-name field.
 
 ---
@@ -759,6 +761,93 @@ Mermaid diagrams used to render from one static config in every palette and both
 Behavior is pinned by `../core/html-anchor.test.ts` (the wire fingerprint of a context-less row, the shed order, and the projection) and the element-context cases in `utils/parser.test.ts`.
 
 ---
+
+## Displayed context through the host seam
+
+`HtmlViewer` accepts an optional `displayedContextAttributes` list of `{ key,
+attribute }` pairs. These pairs select labels from `document.documentElement`
+(the framed page's `<html>` element), not from the selected element. The page
+owns the label values. No form fields, descendant attributes, or nested state
+are read. With no prop, capture is off and a `displayedContext` field is
+ignored everywhere, including on a reopened annotation and on a snapshot the
+bridge sends anyway. Plannotator's own hosts do not pass it.
+
+```tsx
+import { HtmlViewer, type HtmlDisplayedContextAttribute } from '@plannotator/ui/components/html-viewer';
+import type { Annotation } from '@plannotator/ui/types';
+
+const labels = [
+  { key: 'screen', attribute: 'data-demo-screen' },
+  { key: 'state', attribute: 'data-demo-state' },
+] satisfies readonly HtmlDisplayedContextAttribute[];
+
+function CartReview({ annotations, onAdd }: {
+  annotations: Annotation[];
+  onAdd: (annotation: Annotation) => void;
+}) {
+  return (
+    <HtmlViewer
+      rawHtml={'<!doctype html><html data-demo-screen="cart" data-demo-state="empty"><body><p>No items</p></body></html>'}
+      displayedContextAttributes={labels}
+      annotations={annotations}
+      onAddAnnotation={onAdd}
+      onSelectAnnotation={() => {}}
+      selectedAnnotationId={null}
+      mode="selection"
+      inputMethod="pinpoint"
+    />
+  );
+}
+```
+
+A comment in this frame can carry `displayedContext: { entries: [{ key: 'screen',
+value: 'cart' }, { key: 'state', value: 'empty' }] }`. Use the same attribute
+names as the page when it updates those values.
+
+- **Timing.** Text selections and pins capture when the bridge reports the
+  selection. Each shift-clicked target captures separately. Removing the primary
+  target promotes the next target and its snapshot. A reopened target draft
+  keeps the saved annotation's snapshot, including its absence. Global comments
+  capture at each composer opening, even when the composer restores kept words.
+  A missing or stale bridge reply does not delay Save and adds no context.
+- **Limits.** Up to eight pairs. Keys are unique, start with a letter, and use
+  1–40 letters, digits, `_`, `-`, or `.`. Attribute names are unique lowercase
+  `data-*` names of up to 64 characters. Values are non-empty strings of up to
+  160 UTF-16 units. Missing or empty attributes are omitted. If no labels
+  remain, the annotation has no snapshot. A malformed or over-limit snapshot, including one whose UTF-8 JSON exceeds 2 KiB, is dropped
+  whole. Values are never cut. Invalid configuration turns capture off and logs
+  one warning per viewer. Configuration is sent after each bridge `ready` for
+  inline HTML, a script URL, or a live frame. Older bridges ignore these
+  messages; there is no protocol version change.
+- **Persistence.** With `{ displayedContext: true }` in their options,
+  `buildPersistedHtmlAnchor` and `projectHostThreads` preserve
+  `displayedContext` on the primary annotation and each extra target
+  (`parseHtmlAdditionalTargets` takes the same option as its third argument).
+  Without it they ignore the field and return exactly what they returned
+  before this feature, for any input. The new
+  fields serialize after the existing fields. If the row exceeds the 16 KiB
+  default byte budget, the helper trims the quote to its 400-unit floor, sheds extra-target
+  element context from the end, then primary element context, extra-target
+  displayed context from the end, then primary displayed context. It then drops
+  targets from the end and only then cuts the rest of the quote. Shedding
+  metadata is silent and does not change the target-drop counts.
+- **Export and trust.** With `includeDisplayedContext: true` in the options of
+  `exportAnnotationEntry` or `exportAnnotations` (or the second argument of
+  `additionalTargetsExportBlock`), feedback prints an escaped line for each
+  snapshot, including on global comments. Without it the field is ignored and
+  the export is byte-identical to before. Plannotator's own exports never pass
+  it. Labels are descriptions, not proof of state,
+  permission, or revision. They do not replay state. The external annotations
+  API does not author them; PATCH preserves an existing value. The feedback
+  archive keeps them only in exported text. The Inbox store passes annotations
+  through. Share URLs and WebMCP replies do not include the field.
+
+`@plannotator/core/html-anchor` owns `HtmlDisplayedContext`,
+`HtmlDisplayedContextAttribute`, `parseHtmlDisplayedContext`,
+`parseHtmlDisplayedContextAttributes`, and the `MAX_DISPLAYED_CONTEXT_*` limits.
+`@plannotator/ui/components/html-viewer` re-exports all of these unchanged;
+`@plannotator/ui/types` re-exports the two types only. **Publish core before UI**, and update UI's exact core
+dependency to that release before packing UI.
 
 ## Mermaid 12 (0.40.0)
 
@@ -1886,6 +1975,7 @@ Everything below is opt-in and byte-identical when a host passes none of it.
 ## Publishing & versioning
 
 - **Unreleased: ui and core (plugin skills).** Additive, nothing removed or renamed. `SkillRootId` (core `skill-references-render`, ui `skillCatalog`) gains `opencode`, `gemini` and `qwen` beside `claude`, `codex`, `universal` and `plannotator`, with the menu labels OpenCode, Gemini and Qwen. An unknown root still normalizes to `universal`, so a host with an exhaustive `switch` or root-to-label map on `SkillRootId` must add the three. A skill name may now contain `:` (`writing:writing`): `findSkillTrigger` and `findSkillReferenceTokens` accept it inside a name and trim a trailing run of `.` and `:` as punctuation ("try /review:" still names `review`).
+- **Unreleased: core (code-path fences).** No name added, removed or renamed; results change for ordinary input. `withoutCodeBlocksAndComments` and `extractCandidateCodePaths` (`./extract-code-paths`) now take a fenced code block out exactly where the document renderer ends it (`codeFenceCloseIndex` in `./markdown-structure`): a fence opened with N backticks closes only at a line starting with at least N backticks (any indent, words after it go too), a fence nobody closes runs to the end, and `~~~` blocks are kept as text. Before, any ``` line closed a fence, `~~~` blocks were taken out and an unclosed fence was kept. So a path after a four-backtick fence that holds a ``` line is a candidate again, and the result no longer starts with the line break a removed block left.
 - **ui 0.71.2 + core 0.25.41: not yet published. Publish core first, then ui.** ui pins `@plannotator/core` `0.25.41` and `@plannotator/diagrams` `0.1.0` exactly. This pair carries what merged after the v0.29.18 tag, the commit core 0.25.40 and ui 0.71.1 were packed from. core must move: main added the subpath `./inbox-scheduled-words`, so the package smoke (`bun run --cwd packages/ui smoke:package`) failed against the published core 0.25.40, and ui now imports names from `./inbox-format` that core 0.25.40 does not have. A ui published first fails to install with ETARGET. Nothing under `packages/diagrams` changed, so diagrams stays at 0.1.0. The guide viewer's pin: built at Bun 1.4.4 from main at this bump, core 0.25.41 pins `viewer.CoXCkR8Q.js` and `viewer.CF9rR6Bn.css`; read the pin from the packed core and check guides.show answers 200 for both before publishing (see "guides.show before a core publish" below).
   - **ui 0.71.2 is a patch.** No `exports` subpath added or removed; nothing removed or renamed. The dates and times drawn by `AnnotationCardParts`, `MenuVersionSection`, `RefHoverCard`, the frame's `Card` and `lib/formatTime`, and `VersionsPanel` now come from core's `./inbox-format` helpers (`dayDate`, `monthDayClock`, `monthDayYear`, `mediumDateTime`, `weekdayName`). One change a host sees without doing anything: the frame's `formatTime` ("Oct 26, 9:14 AM") was always en-US and now follows the person's locale; the others already used the person's locale. `dompurify` moves from `^3.4.17` to `^3.5.0`.
   - **core 0.25.41 is a patch.** One `exports` subpath added, none removed or renamed, and no exported name removed. `./inbox-scheduled-words` holds `inboxScheduleWords` (moved from `./inbox-scheduled`, which still re-exports it) and the new `inboxScheduleWordsForPerson(schedule, locale?)`. `./inbox-format` gains `AGENT_DATE_LOCALE`, the type `DateInput`, `dateFormat`, `isEnglishDateLocale`, `monthDayTime`, `agentWhenTime`, `agentClockTime`, `dayDate`, `monthDay`, `monthDayYear`, `monthDayClock`, `weekdayMonthDay`, `weekdayName`, `dayOfMonth`, `hourOfDay` and `mediumDateTime`. `shortTime`, `whenTime`, `fullTime`, `dayWords` and `dateTime` take an optional `locale`; `clockTime` now takes a string, number or `Date` and an optional `locale` and `timeZone`; `./inbox-ship`'s `shipRowWords` and `shipTimeWords` take an optional `locale`. Results change for ordinary input: without a `locale`, these functions format in the runtime's locale, where core 0.25.40 always used en-US; under an en-US runtime the words are the same. Text an agent reads uses `agentWhenTime` and `agentClockTime`, which stay en-US. `./inbox-types` gains the optional `InboxMessage.coordinator_note`, and `isInboxNote` is true for a coordinator's `tell` note.

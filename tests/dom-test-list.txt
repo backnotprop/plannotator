@@ -10,6 +10,7 @@ packages/ui/markdownEditorFidelity.test.tsx
 packages/ui/annotationDraftPersistence.test.tsx
 packages/ui/codeAnnotationDraftPersistence.test.tsx
 packages/ui/utils/richClipboard.test.ts
+packages/ui/utils/fontDetect.dom.test.ts
 packages/ui/utils/usageCount.test.ts
 packages/ui/components/Viewer.richCopy.test.tsx
 packages/ui/components/Viewer.questionTextComments.test.tsx
@@ -108,10 +109,12 @@ packages/inbox/codeAttachment.test.tsx
 packages/inbox/copyFile.test.tsx
 packages/inbox/attachmentRefCards.test.tsx
 packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
+packages/inbox/coordinator/coordinatorNotRunning.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
 packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
+packages/inbox/coordinator/coordinatorSettings.test.tsx
 packages/inbox/coordinator/coordinatorStartedThread.test.tsx
 packages/inbox/coordinator/presenceClear.test.tsx
 packages/inbox/fileViewClean.test.tsx
@@ -145,9 +148,11 @@ packages/inbox/reask.test.tsx
 packages/inbox/openQuestions.test.tsx
 packages/inbox/threadPulls/ThreadPulls.test.tsx
 packages/inbox/threadPulls/PullActions.test.tsx
+packages/inbox/threadRefs/threadRefs.test.tsx
 packages/inbox/threadSteps.test.tsx
 packages/inbox/threadPane/threadPane.test.tsx
 packages/inbox/threadPane/threadPaneSettings.test.tsx
+packages/inbox/threadPane/workingSpinner.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
 packages/inbox/decisionCardContract.test.tsx
@@ -504,6 +509,7 @@ packages/review-editor/components/AgentGoneNotice.dom.test.tsx
 packages/review-editor/App.panelView.test.tsx
 packages/review-editor/App.agentTool.test.tsx
 packages/review-editor/App.agentGone.test.tsx
+packages/review-editor/App.contextNotes.test.tsx
 packages/review-editor/App.guideViewed.test.tsx
 packages/review-editor/App.folderViewed.test.tsx
 packages/review-editor/App.semanticSwitch.test.tsx
@@ -551,6 +557,7 @@ packages/guide-viewer/GuideSectionCard.fileKinds.test.tsx
 packages/guide-viewer/GuideView.test.tsx
 packages/guide-viewer/GuideChapterJump.test.tsx
 packages/guide-viewer/GuideViewportManager.test.tsx
+packages/guide-viewer/CollapseAllKeepsPlace.test.tsx
 packages/guide-viewer/GuideOverview.test.tsx
 packages/review-editor/components/guide/GuideExportButton.test.tsx
 packages/review-editor/components/guide/guideChapterKeys.test.tsx
@@ -736,6 +743,7 @@ packages/ui/components/Settings.experimental.test.tsx
 packages/ui/components/Settings.reviewDefaults.test.tsx
 packages/ui/components/Settings.gridChoice.test.tsx
 packages/editor/App.planLookNotice.test.tsx
+packages/editor/App.firstRunOnComputer.test.tsx
 packages/editor/App.displayOptions.test.tsx
 packages/ui/config/documentTextSizeSetting.test.ts
 packages/ui/utils/diffFonts.test.ts
@@ -875,6 +883,8 @@ packages/inbox/pulls/hidePulls.test.tsx
 packages/inbox/pulls/reviewedMark.test.tsx
 packages/inbox/pulls/docketMark.test.tsx
 packages/inbox/pulls/reviewPicks.test.tsx
+packages/inbox/pulls/mergedHere.test.tsx
+packages/inbox/pulls/mergedHold.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
 packages/inbox/compose/reviewBoxAsksFirst.test.tsx
@@ -905,6 +915,9 @@ packages/inbox/attachmentDrawReady.test.tsx
 packages/inbox/lazyRecovery.test.tsx
 packages/review-editor/components/guide/GuideGlobalCommentPopover.test.tsx
 packages/review-editor/utils/scrollWithPage.test.ts
+packages/review-editor/utils/wholeFileKeepsPlace.test.ts
+packages/review-editor/components/AllFilesCodeView.wholeFilePlace.test.tsx
+packages/review-editor/components/AllFilesCodeView.searchRevealOnce.test.tsx
 packages/ui/components/AnnotationToolstrip.hideActionModes.test.tsx
 packages/ui/components/CommentPopover.extraAction.test.tsx
 packages/inbox/reviewPaneAt.test.tsx
@@ -948,6 +961,7 @@ packages/inbox/prototypeWindow.test.tsx
 packages/ui/utils/pageMarks.test.tsx
 packages/inbox/pageMarks.test.tsx
 packages/review-editor/components/guide/GuideDiffControls.test.tsx
+packages/review-editor/components/guide/GuideScreen.fitHeights.test.tsx
 packages/review-editor/components/ReviewHeaderMenu.test.tsx
 packages/inbox/prs/prsInReviews.test.tsx
 packages/inbox/prs/sheetTable.test.tsx

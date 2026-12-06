@@ -646,7 +646,7 @@ describe('register', () => {
     expect(w.tools.map((t) => t.name)).toEqual(['plannotator_inbox', 'plannotator'])
     const registered = w.tools.find((t) => t.name === 'plannotator_inbox')
     // Every action a real Inbox offers, in the contract's order (INBOX_TOOL_ACTIONS); `steps` is every agent's (2026-12-04).
-    expect(registered?.inputSchema.properties.action.enum).toEqual(['send_message', 'read_thread', 'search', 'resolve_message', 'snooze_thread', 'thread_pulls', 'submit_guide', 'get_guide_brief', 'steps'])
+    expect(registered?.inputSchema.properties.action.enum).toEqual(['send_message', 'read_thread', 'search', 'resolve_message', 'snooze_thread', 'rename_thread', 'thread_pulls', 'submit_guide', 'get_guide_brief', 'steps'])
     expect(calls).toEqual([])
     expect([...w.files.keys()].filter((path) => path.includes('/inbox') && path !== TURNED_ON)).toEqual([])
     expect(w.runs.filter((argv) => argv.includes('inbox'))).toEqual([])
@@ -1458,6 +1458,31 @@ describe('register', () => {
     const second = calls.filter((c) => c.body?.method === 'tools/call').at(-1)
     expect(second?.body.params.arguments.agent_session).toBe('session-2')
     expect(second?.body.params._meta).toEqual({ 'ai.plannotator/inbox-wakes': true })
+  })
+
+  // #4443. A project_path is checked with `$.fs.stat`, never a process (Claude Code's guard refuses an argv that
+  // repeats a call's text). The stat answered here has no `realPath`, as on an engine that does not know `resolve`:
+  // the folder still goes through as named, and an engine that will not look is never reported as a missing folder.
+  test('an agent-named project_path is checked in the engine: a folder goes through, a refused stat is not "missing"', async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls) })
+    let refuse = false
+    on('fs.stat', ($: any, e: any) => {
+      if (refuse) return { deny: 'not allowed' }
+      return String(e.path).replace(/\\/g, '/').endsWith('/work/api') ? { value: { kind: 'dir', size: 64, mtimeMs: 1, isLink: false } } : { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }
+    })
+    await $.session.start(SESSION)
+
+    const answer = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(answer.deny).toBeUndefined()
+    const sent = calls.find((c) => c.body?.method === 'tools/call')
+    expect(sent?.body.params.arguments.project_path).toBe('/work/api')
+    expect(w.runs.some((argv) => argv.includes('/work/api'))).toBe(false)
+
+    refuse = true
+    const refused = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(refused.deny).toContain('could not check project_path /work/api')
+    expect(refused.deny).not.toContain('is not an existing folder')
   })
 
   test("the person's Send arrives as one plugin turn: the stable header, the fixed line, the reply verbatim, then acknowledged", async ($: any, on: any) => {

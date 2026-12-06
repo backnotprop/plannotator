@@ -23,6 +23,9 @@ import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorUnder } from './CoordinatorChat';
 import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { CoordinatorPage } from './CoordinatorPage';
+import { CoordinatorNotRunning } from './CoordinatorNotRunning';
+import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
+import { Tip } from '../components/Tip';
 import { coordinatorFaceOf } from './CoordinatorPeek';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
@@ -82,6 +85,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   return (
     <>
+      <CoordinatorNotRunning coordinator={coordinator} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
       {phone && lines.lines.length > 0 && (
         <div className="ib-co-phone">
@@ -133,6 +137,16 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
+      {/* Its own session not running while something needs it (coordinator-wake.ts): the warning icon before its count,
+          its words the Tip (above it, as the sidebar's other Tips, so it covers neither the name nor the count) and the
+          accessible name, so the name is not cut further and the count stays. */}
+      {coordinator.not_running && (
+        <Tip content={COORDINATOR_NOT_RUNNING_NAV}>
+          <span className="ib-co-navdown" role="img" aria-label={COORDINATOR_NOT_RUNNING_NAV} data-co-nav-not-running={coordinator.not_running.why}>
+            <Icon name="warn" size={13} />
+          </span>
+        </Tip>
+      )}
       {waiting > 0 && <span className="ib-n ib-co-navn">{formatCount(waiting)}</span>}
     </button>
   );

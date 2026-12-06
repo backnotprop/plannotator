@@ -4,8 +4,8 @@
  * Agent-facing: the owner approves any change. `<host>` is the coordinator's agent named from its host ("Claude Code"),
  * never a name it gave itself.
  */
-import { INBOX_LAUNCHED_LINE, inboxLaunchedLines } from "./connection";
-import { coordinatorWatchNoticeOf } from "./coordinator-watch-words";
+import { INBOX_LAUNCHED_LINE, INBOX_MOVED_WAKE_INSTRUCTION, inboxLaunchedLines } from "./connection";
+import { COORDINATOR_MADE_NOTE, coordinatorWatchNoticeOf } from "./coordinator-watch-words";
 
 /**
  * The launched line without its first sentence ("they started this session from it"), which is not true of a session
@@ -47,7 +47,8 @@ export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" 
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
   // The Inbox's watch, to the coordinator's own agent in its chat (server inbox-coordinator-watch.ts): a change note, a
-  // digest or a reminder, each with its own first line.
-  if (kind === "watch") return { moved: true, notice: coordinatorWatchNoticeOf(body), body };
+  // digest or a reminder, each with its own first line; the note that the chat was just made a coordinator takes the
+  // Inbox's plain notice line, being about no thread.
+  if (kind === "watch") return { moved: true, notice: body.startsWith(COORDINATOR_MADE_NOTE) ? INBOX_MOVED_WAKE_INSTRUCTION : coordinatorWatchNoticeOf(body), body };
   return null;
 }

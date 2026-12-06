@@ -51,7 +51,7 @@ function PickMark({ row }: { row: InboxListRow }) {
   if (marks.style === 'dot' && showsThreads(marks.what)) return <HueDot seed={row.thread_id} />;
   if (look.hideAgents) return null;
   const agent = rowAgent(row);
-  return <RowAgents participants={row.participants} agent={agent} script={rowScriptOf(row, agent, row.project?.name ?? '')} />;
+  return <RowAgents participants={row.participants} agent={agent} lastAgent={row.last_agent} script={rowScriptOf(row, agent, row.project?.name ?? '')} />;
 }
 
 export function ThreadPickerMenu({

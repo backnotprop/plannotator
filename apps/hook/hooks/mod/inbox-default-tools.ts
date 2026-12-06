@@ -316,6 +316,40 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
     }
   },
   {
+    "name": "rename_thread",
+    "description": "Rename an existing thread or update its one-line subject. A thread that routes by name keeps answering to its previous names.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "thread_id": {
+          "type": "string",
+          "description": "Thread or message id."
+        },
+        "name": {
+          "description": "New thread name (1-120 characters, one line).",
+          "type": "string"
+        },
+        "subject": {
+          "description": "New one-line subject / scope summary for the thread.",
+          "type": "string"
+        },
+        "agent_session": {
+          "description": "Session id (filled by the connection).",
+          "type": "string"
+        },
+        "agent_host": {
+          "description": "Agent host (filled by the connection).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "thread_pulls",
     "description": "A thread's pull/merge requests: `add`, `remove`, or neither to list them with live state and who added each. The thread's agent owns the list; the person can change it too.",
     "inputSchema": {

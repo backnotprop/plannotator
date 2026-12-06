@@ -724,9 +724,11 @@ const App: React.FC = () => {
   const [autoUpdateNotice, setAutoUpdateNotice] = useState<AutoUpdateNotice | undefined>();
   const [autoUpdateSetting, setAutoUpdateSetting] = useState<{ env?: boolean } | undefined>();
   useEffect(() => {
-    if (!autoUpdateNotice || !claimAutoUpdateNotice(autoUpdateNotice)) return;
+    if (!autoUpdateNotice) return;
     const { title, description } = describeAutoUpdateNotice(autoUpdateNotice);
     const t = setTimeout(() => {
+      // Claimed as it shows: a page closed before then has not seen it.
+      if (!claimAutoUpdateNotice(autoUpdateNotice)) return;
       toast(title, {
         description,
         duration: autoUpdateNotice.kind === 'failed' ? 10000 : 6000,
@@ -943,6 +945,7 @@ const App: React.FC = () => {
     prompt: lookAndFeelPrompt,
     open: showLookAndFeelAnnouncement,
     dismiss: dismissLookAndFeelAnnouncement,
+    takeSavedLook,
   } = usePlanLookDialog(gridEnabled);
   // One-time terminal-tools announcement (Plannotator TUI + Herdr Annotate),
   // shared with the code review editor through one cookie. Latched at mount:
@@ -4066,6 +4069,8 @@ const App: React.FC = () => {
         // The one-time dialogs another browser saw (#1052, firstRunSeen.ts): read the gates again now, before any can
         // open (they wait for the load), and give the server the ones only this browser's cookies know.
         shareFirstRunSeen();
+        // A plan look saved on this computer answers the first-run chooser in a browser with no record of choosing.
+        takeSavedLook(data.serverConfig as Record<string, unknown> | undefined);
         setTerminalToolsIntroPending(needsTerminalToolsAnnouncement());
         setInboxIntroPending(needsInboxAnnouncement());
         setAskSessionIntroPending(askSessionAnnouncementPendingThisLoad());
@@ -7235,8 +7240,10 @@ const App: React.FC = () => {
   // Only greet in a normal authoring context — not on a read-only shared session
   // (a viewer would also be able to flip the owner's gridEnabled), nor over the
   // goal-setup / permission-mode flows. Deferred (not marked seen) until then.
+  // It also waits for the page's first answer, which may hold a look saved on this computer (takeSavedLook).
   const shouldShowLookAndFeelAnnouncement =
     showLookAndFeelAnnouncement &&
+    !isLoading &&
     !isSharedSession &&
     !goalSetupMode &&
     !showPermissionModeSetup;

@@ -17,6 +17,7 @@ import { LazyRowTips, opensTips, RowTip } from './RowTip';
 import { RowSlotNames } from './RowSlot';
 import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
+import { ListOhMyPiScope } from '../agents/ohMyPiMark';
 import { AuthorMark, Icon } from '../icons';
 import { canMarkUnread, offersRowMarkRead } from '../markRead';
 import { inboxHasUnsent, inboxRowArchived } from '@plannotator/core/inbox-types';
@@ -107,7 +108,7 @@ export function useListPreview(row: InboxListRow): string | null {
  * (`RowTimeBy`) and their preview (`RowPreviewBy`), and what every row reads from a store, read once for the list: the session names their slots and
  * agent tiles show (`RowSlotNames`, RowSlot.tsx), their letter marks (`ListRowMarks`, letterMarks.tsx) and the
  * agents' Rex marks and faces on their icons (`ListRexMarksScope`, agents/rexMark.tsx; `ListAgentFacesScope`,
- * agents/listFaces.tsx).
+ * agents/listFaces.tsx), and which sessions run in Oh My Pi (`ListOhMyPiScope`, agents/ohMyPiMark.ts).
  */
 export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) => string) | null; children: ReactNode }) {
   return (
@@ -117,7 +118,9 @@ export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) =
           <RowSlotNames>
             <ListRowMarks>
               <ListRexMarksScope>
-                <ListAgentFacesScope>{children}</ListAgentFacesScope>
+                <ListAgentFacesScope>
+                  <ListOhMyPiScope>{children}</ListOhMyPiScope>
+                </ListAgentFacesScope>
               </ListRexMarksScope>
             </ListRowMarks>
           </RowSlotNames>

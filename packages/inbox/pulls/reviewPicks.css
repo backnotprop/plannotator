@@ -58,3 +58,10 @@
 .ib-rvpick-sheet > .ib-rvpick-note { position: static; padding: 4px 6px 6px; box-shadow: none; background: none; }
 .ib-rvpick-tools { display: flex; gap: 6px; }
 .ib-rvpick-sheet > .ib-prs-merging { padding: 14px 8px; text-align: center; }
+
+/* A row a Merge from the picks just took (pulls/mergedHere.ts, mergedTurn.ts): a hint of the merged ink over its pill
+   as its icon turns, fading in 600 ms, a row answered with others a beat behind them (`--ib-merged-delay`). Only a
+   colour fades, so reduced motion keeps it (as `ib-lit`); hover and the selection paint over it. */
+@keyframes ib-merged-tint { from { background-color: color-mix(in oklch, var(--ib-merged-ink) 14%, transparent); } to { background-color: transparent; } }
+.ib-nrow.ib-prrow[data-merged-here]::before,
+.ib-mrow.ib-prrow[data-merged-here] { animation: ib-merged-tint 600ms ease-out var(--ib-merged-delay, 0ms) backwards; }

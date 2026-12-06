@@ -518,17 +518,6 @@ if ($holder -ne $me) { exit 0 }
 if ((Test-Path -LiteralPath (Join-Child $dir 'delivered')) -or (Test-Path -LiteralPath (Join-Child $dir 'reported'))) { exit 0 }
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 exit 0`,
-
-  /** Prints the folder `argv[1]` names (absolute, or relative to the session folder `argv[0]`; empty for the session folder itself) as a full Windows path; exit 3 when it is not a folder. */
-  'inbox-project': String.raw`$cwd = $argv[0]
-$given = $argv[1]
-try {
-  if ($given -eq '') { $folder = $cwd }
-  elseif ($given -match '^([A-Za-z]:[\\/]|[\\/])') { $folder = $given }
-  else { $folder = Join-Path $cwd $given }
-  if (-not [IO.Directory]::Exists($folder)) { exit 3 }
-  Write-Line (Resolve-Path -LiteralPath $folder).ProviderPath
-} catch { exit 3 }`,
 }
 
 /** `text` as PowerShell's `-EncodedCommand` wants it: UTF-16LE, base64. Built by hand: a hooks module has no Buffer. */

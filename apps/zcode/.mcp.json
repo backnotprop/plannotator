@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "plannotator-inbox": {
+      "type": "stdio",
+      "command": "plannotator",
+      "args": ["inbox", "mcp"],
+      "enabled": true,
+      "timeoutMs": 60000
+    }
+  }
+}

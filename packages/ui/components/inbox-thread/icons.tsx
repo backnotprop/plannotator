@@ -8,7 +8,9 @@ import type React from 'react';
 import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
+import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
 import type { InboxAuthor } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 
 const PATHS = {
   inbox:
@@ -298,6 +300,9 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       );
     case 'pi':
       return <PiIcon />;
+    case 'oh-my-pi':
+      // Oh My Pi's own π, in its own colours in every theme, an image like Antigravity's (its gradient keeps its id to itself).
+      return <img src={OH_MY_PI_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="oh-my-pi" />;
     case 'hermes':
       return <HermesAgentIcon />;
     case 'opencode':
@@ -359,5 +364,6 @@ export function HostMark({ host, big, children }: { host: string | null | undefi
 }
 
 export function AuthorMark({ author, big }: { author: InboxAuthor | null | undefined; big?: boolean }) {
-  return <HostMark host={author?.kind === 'agent' ? author.host : null} big={big} />;
+  // An Oh My Pi session's messages are a `pi` author named "Oh My Pi": its own mark.
+  return <HostMark host={author?.kind === 'agent' ? inboxMarkHost(author.host, undefined, author.name) : null} big={big} />;
 }

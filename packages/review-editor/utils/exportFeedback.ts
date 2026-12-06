@@ -4,6 +4,7 @@ import { getMRLabel, getMRNumberLabel, getDisplayRepo } from '@plannotator/share
 import { exportAnnotations, parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { artifactAnchorLabel } from './artifactAnnotations';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
+import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import { attachedLines } from '@plannotator/ui/utils/attachedLines';
 
 /**
@@ -452,11 +453,14 @@ function renderScopedGroups(annotations: CodeAnnotation[], headingLevel: string,
 }
 
 export function exportReviewFeedback(
-  annotations: CodeAnnotation[],
+  allAnnotations: CodeAnnotation[],
   prMeta?: PRMetadata | null,
   diffContext?: FeedbackDiffContext,
   prReviewScope?: string,
 ): string {
+  // An outside tool's context notes are for the reviewer to read, not the
+  // reviewer's feedback (#2588): never exported, whoever calls this.
+  const annotations = allAnnotations.filter((a) => !isContextAnnotation(a));
   if (annotations.length === 0) {
     return '# Code Review\n\nNo feedback provided.';
   }
