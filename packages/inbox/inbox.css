@@ -5867,6 +5867,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox :is(.ib-body, .ib-docscroll) fieldset.question-block { border-color: var(--ib-qc-border-s, color-mix(in oklab, var(--border) 85%, transparent)); border-radius: var(--ib-qc-r-s, 10px); background: var(--ib-qc-bg-s, color-mix(in oklab, var(--background) 35%, var(--card))); }
 .pn-inbox :is(.ib-body, .ib-docscroll) fieldset.question-block[data-question-status="answered"] { border-color: var(--ib-qc-border-s, color-mix(in oklab, var(--primary) 45%, transparent)); box-shadow: var(--ib-qc-answered-s, none); }
 .pn-inbox .question-block > div:first-child > span:first-child { font-weight: var(--ib-qc-eye-w-s, 600); letter-spacing: var(--ib-qc-eye-track-s, 0.08em); text-transform: var(--ib-qc-eye-case-s, uppercase); }
+/* A replaced question's card (ReplacedQuestion.tsx) reads its eyebrow as the live card's (off: 600 capitals spaced 0.08em). */
+.pn-inbox .ib-q-eye { font-weight: var(--ib-qc-eye-w-s, 600); letter-spacing: var(--ib-qc-eye-track-s, 0.08em); text-transform: var(--ib-qc-eye-case-s, uppercase); }
 /* The note's label reads as the eyebrow does (off: ui's 600 capitals spaced 0.07em). */
 .pn-inbox .question-block [data-question-note-label] { font-weight: var(--ib-qc-eye-w-s, 600); letter-spacing: var(--ib-qc-eye-track-s, 0.07em); text-transform: var(--ib-qc-eye-case-s, uppercase); }
 /* The eyebrow's tags. Off, each keeps its tone (ui's Tag: rec primary/15, ok success/15, skip muted, open a
@@ -6203,6 +6205,12 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-sp-gh { font-size: var(--ib-lbl-size-s, var(--ib-fs-11, 11px)); letter-spacing: var(--ib-lbl-track-s, 0.07em); text-transform: var(--ib-lbl-case-s, uppercase); }
 .ib-sp-row { border-radius: var(--ib-rl-sm-s, 8px); }
 .ib-sp-chip { border-radius: var(--ib-pill-s, 4px); }
+/* The empty state's lead label ("Next step", "All set") in sentence case, unspaced (off: capitals spaced 0.02em). */
+.ib-cn-eb { letter-spacing: var(--ib-lbl-track-s, 0.02em); }
+.ib-cn-eb .ib-cn-ebl { text-transform: var(--ib-lbl-case-s, uppercase); }
+/* ui's card for a PR or issue (the reference hover card, and a thread's pull request popover): "Closes" / "Closed by"
+   as a small sentence-case label (off: ui's 10.5 px capitals spaced 0.025em). */
+.pn-inbox [data-ref-card-linked-label] { font-size: var(--ib-lbl-size-s, 10.5px); letter-spacing: var(--ib-lbl-track-s, 0.025em); text-transform: var(--ib-lbl-case-s, uppercase); }
 
 /* On a phone the rules above keep the phone's own shapes: buttons at 9 px, and the annotations list and New
    message's sessions as bottom sheets (rounded on top, no float around them). */
