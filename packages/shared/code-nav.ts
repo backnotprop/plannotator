@@ -398,9 +398,15 @@ export function buildRgArgs(
 // rg JSON output parsing
 // ---------------------------------------------------------------------------
 
+/** rg sends text that is not valid UTF-8 as base64 `bytes`, with no `text`. */
+interface RgText {
+  text?: string;
+  bytes?: string;
+}
+
 interface RgMatchData {
-  path: { text: string };
-  lines: { text: string };
+  path: RgText;
+  lines: RgText;
   line_number: number;
   submatches: Array<{ start: number; end: number }>;
 }
@@ -418,6 +424,13 @@ export function normalizeRgPath(
 ): string {
   const slashed = platform === "win32" ? rgPath.replace(/\\/g, "/") : rgPath;
   return slashed.startsWith("./") ? slashed.slice(2) : slashed;
+}
+
+/** A line's text, decoded leniently from `bytes` when rg could not send it as text. */
+function rgLineText(lines: RgText | undefined): string | null {
+  if (typeof lines?.text === "string") return lines.text;
+  if (typeof lines?.bytes !== "string") return null;
+  return Buffer.from(lines.bytes, "base64").toString("utf8");
 }
 
 export function parseRgJsonOutput(
@@ -466,12 +479,17 @@ export function parseRgJsonOutput(
     ) {
       continue;
     }
+    // A path in `bytes` names a file the file endpoint could not open: skip it.
+    if (typeof d.path.text !== "string") continue;
     const filePath = normalizeRgPath(d.path.text, platform);
     // rg's parallel output order is arbitrary. Keep origin-file matches even
     // after the repository-wide cap, so ranking can still prefer that file.
     const target = filePath === originFilePath ? originLocations : locations;
     if (target.length >= PARSE_CAP) continue;
-    const snippet = d.lines.text.trimEnd();
+    // A line in `bytes` is still a match: show it, invalid bytes as U+FFFD.
+    const lineText = rgLineText(d.lines);
+    if (lineText === null) continue;
+    const snippet = lineText.trimEnd();
     const column = d.submatches?.[0]?.start ?? 0;
     const kind = classifyMatch(snippet, symbol, language);
 
