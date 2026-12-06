@@ -10,20 +10,23 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { MachineRenameAnswer } from "./inbox-machines";
 import { guarded, okComplete } from "./inbox-mcp-result";
 
 export const INBOX_RENAME_DESCRIPTION = "Rename an existing thread or update its one-line subject. Previous thread names keep routing to the same thread.";
 
 export interface InboxRenameMcpContext {
   store: InboxStore;
+  /** A thread only a linked machine holds, through the forward and the outbox (as `snoozeOnMachine`). Null: no linked machine lists it. Absent: no machines here. */
+  renameOnMachine?: (threadId: string, input: { name?: string; subject?: string; agent: { session: string | null; host: string | null } }) => Promise<MachineRenameAnswer | null>;
 }
 
-function summaryLine(result: { thread_id: string; thread_name: string | null; subject: string | null; changed: boolean }): string {
+function summaryLine(result: { thread_id: string; thread_name: string | null; subject: string | null; changed: boolean }, where = ""): string {
   const parts: string[] = [];
   if (result.thread_name) parts.push(`name "${result.thread_name}"`);
   if (result.subject) parts.push(`subject "${result.subject}"`);
   const desc = parts.length > 0 ? `: ${parts.join(", ")}` : "";
-  return result.changed ? `Thread ${result.thread_id} updated${desc}.` : `Thread ${result.thread_id} unchanged${desc}.`;
+  return result.changed ? `Thread ${result.thread_id}${where} updated${desc}.` : `Thread ${result.thread_id}${where} unchanged${desc}.`;
 }
 
 export function registerInboxRenameTool(server: McpServer, context: InboxRenameMcpContext): void {
@@ -46,6 +49,17 @@ export function registerInboxRenameTool(server: McpServer, context: InboxRenameM
     async (input) =>
       guarded(async () => {
         if (!input.thread_id.trim()) throw new InboxError("validation_error", "thread_id: required.", { field: "thread_id" });
+        // A thread only a linked machine holds: renamed there, as that agent's rename (`snooze_thread` goes the same way).
+        if (!context.store.message(input.thread_id) && context.renameOnMachine) {
+          if (input.name === undefined && input.subject === undefined) throw new InboxError("validation_error", "Provide name, subject, or both.");
+          const agent = { session: input.agent_session ?? null, host: input.agent_host ?? null };
+          const far = await context.renameOnMachine(input.thread_id, { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.subject !== undefined ? { subject: input.subject } : {}), agent });
+          if (!far) throw new InboxError("thread_not_found", `No thread ${input.thread_id}.`);
+          // The sentences ride the structured result too: an MCP client may show the agent only that.
+          if (far.held) return okComplete(far.held, { thread_id: input.thread_id, machine: far.machine, held: far.held });
+          const there = { thread_id: input.thread_id, thread_name: far.thread_name, subject: far.subject, changed: far.changed };
+          return okComplete(summaryLine(there, ` on ${far.name}`), { thread_id: input.thread_id, machine: far.machine, thread_name: far.thread_name, subject: far.subject });
+        }
         const result = context.store.renameThreadByAgent(input.thread_id, {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.subject !== undefined ? { subject: input.subject } : {}),
