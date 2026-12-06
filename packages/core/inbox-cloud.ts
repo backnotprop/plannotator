@@ -59,6 +59,20 @@ export function isInboxCloudSession(session: unknown): session is string {
   return typeof session === "string" && INBOX_CLOUD_SESSION_PATTERN.test(session);
 }
 
+/** The folder under the Inbox's own folder that holds each paired cloud agent's own place (server inbox-cloud-agents.ts). */
+export const INBOX_CLOUD_PLACES_DIR = "cloud-agents";
+
+/**
+ * Whether a project's root is the cloud agent's own place (`<inbox>/cloud-agents/<session>/<its name>`, server
+ * inbox-cloud-agents.ts `placeRoot`), the home a pairing gets when no project was chosen for it; never a project the
+ * person chose.
+ */
+export function isInboxCloudOwnPlace(root: string, session: string): boolean {
+  if (!isInboxCloudSession(session)) return false;
+  const parts = root.split(/[\\/]+/).filter(Boolean);
+  return parts.length >= 3 && parts[parts.length - 3] === INBOX_CLOUD_PLACES_DIR && parts[parts.length - 2] === session;
+}
+
 /**
  * Whether a message was written by a paired cloud agent: the agent door fills its host and session from the pairing and
  * refuses either from the agent. Either sign is enough. Its pictures and files came with it as bytes, so nothing it names

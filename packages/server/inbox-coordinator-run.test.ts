@@ -76,7 +76,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
       if (state.fail) throw new InboxError("launch_off", "Starting agents from the Inbox is off.");
       // A replayed key answers the thread it wrote (compose's Send), and starts nothing.
       const replay = keys.get(body.idempotency_key as string);
-      if (replay) return { thread_id: replay, project: { name: "ledger" } };
+      if (replay) return { thread_id: replay, project: { name: "ledger" }, replayed: true };
       started.push({ body, note });
       const id = `msg_new${++state.n}`;
       keys.set(body.idempotency_key as string, id);
@@ -87,6 +87,8 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     },
     sessions: () => sessions,
     threadByKey: (key) => keys.get(key) ?? null,
+    // The cloud agents store: only Grok helper is paired here.
+    pairedCloud: (session) => session === "cloud.3f9a1c2b7d4e",
     tell: (thread, input) => {
       told.push({ thread, input });
       return { id: `msg_note${told.length}` } as InboxMessage;
@@ -113,7 +115,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
   };
   const start = (extra: Record<string, unknown> = {}) => call({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Refunds come out one cent off. Done means a PR with green checks.", ...extra });
   const me = () => coordinators.get(mine.id)!;
-  return { state, coordinators, call, start, started, told, me, roots, other, dir };
+  return { state, coordinators, call, start, started, told, me, roots, other, dir, sessions };
 }
 
 describe("off, the door, and who may call", () => {
@@ -365,6 +367,75 @@ describe("agents and send: a new thread to an agent already running", () => {
     const fresh = await send(w);
     expect(fresh.json.json.thread).not.toBe(first.json.json.thread);
     expect(w.started.length).toBe(2);
+  });
+
+  test("a retry of a send made again after the first was released lands on that second thread, never a third", async () => {
+    const w = setup();
+    const first = await send(w);
+    expect((await w.call({ verb: "release", thread: first.json.json.thread })).status).toBe(200);
+    w.state.now += 11_000;
+    const second = await send(w);
+    expect(second.json.json.thread).not.toBe(first.json.json.thread);
+    w.state.now += 11_000;
+    const retry = await send(w);
+    expect(retry.status).toBe(200);
+    expect(retry.json.json).toMatchObject({ thread: second.json.json.thread, replayed: true });
+    expect(w.started.length).toBe(2);
+  });
+
+  test("a retry of a send that went through answers its thread even when the session ended or left Looks after since", async () => {
+    const w = setup();
+    const first = await send(w);
+    // Its session ended: no longer in To.
+    w.sessions[0]!.sessions = w.sessions[0]!.sessions.filter((s) => s.session !== "ses_ledger");
+    w.state.now += 11_000;
+    const ended = await send(w);
+    expect([ended.status, ended.json.json?.thread, ended.json.json?.replayed]).toEqual([200, first.json.json.thread, true]);
+    // And outside "Looks after" now.
+    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"] });
+    w.state.now += 11_000;
+    const away = await send(w);
+    expect([away.status, away.json.json?.thread, away.json.json?.replayed]).toEqual([200, first.json.json.thread, true]);
+    expect(w.started.length).toBe(1);
+  });
+
+  test("a local session with a cloud agent's shape of id and host is not a paired cloud agent: still inside Looks after only", async () => {
+    const w = setup();
+    w.sessions[1]!.sessions.push({ session: "cloud.aaaaaaaaaaaa", host: "cloud-grok", started_at: new Date(T0).toISOString(), last_seen_at: new Date(T0).toISOString(), busy: false, idle_since: null, last_thread: null } as never);
+    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_l"] });
+    const listed = (await w.call({ verb: "agents" })).json.json.agents as { session: string; cloud: boolean }[];
+    expect(listed.map((a) => [a.session, a.cloud])).toEqual([["ses_ledger", false], ["cloud.3f9a1c2b7d4e", true]]);
+    const sent = await send(w, { to: "cloud.aaaaaaaaaaaa" });
+    expect([sent.status, sent.json.code]).toEqual([409, "not_looked_after"]);
+    expect(w.started).toEqual([]);
+  });
+
+  test("`to` not shaped as a session, or past a session's length, is refused without being echoed back", async () => {
+    const w = setup();
+    for (const to of ["x".repeat(5000), "ses ledger‮evil", "../ses_ledger"]) {
+      w.state.now += 11_000;
+      const answer = await send(w, { to });
+      expect([answer.status, answer.json.code]).toEqual([422, "validation_error"]);
+      expect(JSON.stringify(answer.json)).not.toContain(to);
+    }
+    expect(w.started).toEqual([]);
+  });
+
+  test("the same send twice at the same moment: one thread, one started line, and the second answer is the replay", async () => {
+    const w = setup();
+    let open!: () => void;
+    w.state.gate = new Promise<void>((resolve) => (open = resolve));
+    const both = Promise.all([send(w), send(w)]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    w.state.gate = null;
+    open();
+    const answers = await both;
+    expect(answers.map((a) => a.status)).toEqual([200, 200]);
+    expect(answers.map((a) => a.json.json.thread)).toEqual(["msg_new1", "msg_new1"]);
+    expect(answers.filter((a) => a.json.json.replayed === true)).toHaveLength(1);
+    expect(w.started.length).toBe(1);
+    expect((w.me().activity ?? []).filter((a) => a.kind === "started")).toHaveLength(1);
+    expect(w.me().managed).toHaveLength(1);
   });
 
   test("its agent reads it as the coordinator's, with the tell notice and how to answer; never the start notice or the launched lines", () => {

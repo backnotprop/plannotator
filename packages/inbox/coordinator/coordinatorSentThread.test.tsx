@@ -94,6 +94,17 @@ test.skipIf(!hasDom)("with no session name, the agent's own name; with no projec
   expect(top(el)).toBe('Release week opened this thread with Grok Bot');
 });
 
+test.skipIf(!hasDom)("a cloud agent at its own place (its home, named after it): no \"in\"; a project the person chose for it keeps it", async () => {
+  setSessionLabels({ [CLOUD.session]: 'Grok helper' });
+  const own: InboxProject = { id: 'prj_g', key: 'grok-helper-123abc', name: 'Grok helper', root: `/home/charlie/.plannotator/inbox/cloud-agents/${CLOUD.session}/Grok helper`, created_at: '2026-12-06T10:00:00.000Z' };
+  const el = await render(thread({ coordinator_note: SENT }, own));
+  expect(top(el)).toBe('Release week opened this thread with Grok helper');
+  act(() => root?.unmount());
+  host?.remove();
+  const chosen = await render(thread({ coordinator_note: SENT }, { ...own, root: '/work/grok-helper' }));
+  expect(top(chosen)).toBe('Release week opened this thread with Grok helper in Grok helper');
+});
+
 test.skipIf(!hasDom)('a thread the person started keeps its own line, and no coordinator line', async () => {
   setSessionLabels({ [CLOUD.session]: 'Grok helper' });
   const el = await render(thread());
