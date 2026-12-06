@@ -312,6 +312,8 @@ export function createInboxLaunch(options: {
   ownEnv: () => Readonly<Record<string, string | undefined>>;
   /** Folders agents install themselves in (Claude Code's), searched after the Inbox's PATH (none in a sandboxed test). */
   installDirs: readonly string[];
+  /** `LaunchHostContext.ownScope`: the real Inbox's Claude Code calls in a systemd scope of their own (Linux). */
+  ownScope?: boolean;
   displayFolder: (path: string) => string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -629,6 +631,7 @@ export function createInboxLaunch(options: {
         const other = m.launch!;
         return other.id !== launchId && starting.has(other.id) && !other.session_ref && !other.deleted_at && other.folder === folder && inboxLaunchInT3(other) && t3TitleOf(launchNameOf(m)) === title;
       }),
+    ...(options.ownScope ? { ownScope: true } : {}),
     log,
   };
   const claude = createClaudeLaunchHost(context);

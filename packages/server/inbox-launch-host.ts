@@ -245,6 +245,11 @@ export interface LaunchHostContext {
    * thread yet: a thread of that title T3 lists may be that start's, whose `thread start` hasn't answered.
    */
   t3StartingBeside?: (launchId: string, folder: string, title: string) => boolean;
+  /**
+   * The real Inbox (not a sandboxed test): on Linux, in a unit other than a login session, Claude Code's calls run in a
+   * systemd scope of their own, so the supervisor one of them starts outlives the Inbox's unit (systemd-own-scope.ts).
+   */
+  ownScope?: boolean;
   log: (line: string) => void;
 }
 

@@ -43,6 +43,7 @@
     "./inbox": "./inbox.ts",
     "./inbox-project-root": "./inbox-project-root.ts",
     "./inbox-tailscale": "./inbox-tailscale.ts",
+    "./systemd-own-scope": "./systemd-own-scope.ts",
     "./inbox-mcp": "./inbox-mcp.ts",
     "./inbox-mcp-read": "./inbox-mcp-read.ts",
     "./inbox-mcp-search": "./inbox-mcp-search.ts",

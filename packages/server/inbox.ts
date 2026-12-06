@@ -6120,6 +6120,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     loginEnv,
     ownEnv: launchOwnEnv,
     installDirs: process.env.PLANNOTATOR_TEST_SANDBOX ? [] : [join(homedir(), ".local", "bin"), join(homedir(), ".claude", "local")],
+    // Linux: a Claude supervisor this Inbox starts outlives the Inbox's systemd unit (never in a sandboxed test).
+    ownScope: !process.env.PLANNOTATOR_TEST_SANDBOX,
     // Read once: the env this Inbox started with. Over SSH, macOS keeps Claude Code's login locked (remote launch);
     // that is the Keychain's rule, so only on a Mac.
     startedOverSsh: process.platform === "darwin" && !!process.env.SSH_CONNECTION,

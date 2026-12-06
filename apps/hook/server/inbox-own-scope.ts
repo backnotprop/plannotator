@@ -12,50 +12,15 @@
  * wrapper (`LAUNCH_SCRIPT` in apps/hook/hooks/mod/launch.ts): a login session
  * (`session-*.scope`), another OS or an unreadable /proc/self/cgroup keeps the
  * plain start, since a scope in the user manager would not outlive logout.
+ * The rule and the worker that runs in the scope are shared with the Inbox's
+ * Claude Code calls: packages/server/systemd-own-scope.ts.
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { inStoppableUnit, ownCgroup, SCOPE_WORKER } from "@plannotator/server/systemd-own-scope";
 
-/** Whether /proc/self/cgroup's text puts this process in a unit other than a login session. */
-export function inStoppableUnit(cgroup: string | null): boolean {
-  let unit = false;
-  for (const line of (cgroup ?? "").split("\n")) {
-    if (!line.startsWith("0::") && !line.includes(":name=systemd:")) continue;
-    if (/^session-.*\.scope$/.test(line.slice(line.lastIndexOf("/") + 1))) return false;
-    unit = true;
-  }
-  return unit;
-}
-
-function ownCgroup(): string | null {
-  if (process.platform !== "linux") return null;
-  try {
-    return readFileSync("/proc/self/cgroup", "utf8");
-  } catch {
-    return null;
-  }
-}
-
-// Runs inside the new scope. systemd-run (254 and later) expands `${NAME}`,
-// `$$` and a word that is `$NAME` in the command it runs, so the marker and the
-// Inbox's argv never go on its command line: they travel in
-// PLANNOTATOR_SCOPE_ARG_<n> and are put back here as "$@". This text sits in
-// single quotes and must never hold a single quote, `${` or `$$`.
-const SCOPE_WORKER = [
-  'n=$PLANNOTATOR_SCOPE_ARGC; i=0',
-  'set --',
-  'while [ "$i" -lt "$n" ]; do',
-  '  eval "set -- \\"\\$@\\" \\"\\$PLANNOTATOR_SCOPE_ARG_$i\\""',
-  '  unset "PLANNOTATOR_SCOPE_ARG_$i"',
-  '  i=$((i + 1))',
-  'done',
-  'unset PLANNOTATOR_SCOPE_ARGC',
-  'marker=$1; shift',
-  ': > "$marker" || exit 1',
-  'exec "$@"',
-].join("\n");
+export { inStoppableUnit };
 
 /**
  * `$1` is a marker file the scoped start creates; the Inbox's argv follows.

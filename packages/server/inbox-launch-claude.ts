@@ -56,6 +56,8 @@ import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks } from "./i
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
 import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
+import { inboxDir } from "@plannotator/shared/inbox/schema";
+import { ownCgroup, runInOwnScope } from "./systemd-own-scope";
 import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
 /**
@@ -468,14 +470,26 @@ export function createClaudeHost(options: {
   files: () => AgentEnvironment;
   /** Where a host read that could not be used is told (default: stderr): never silently "no host". */
   log?: (line: string) => void;
+  /**
+   * Linux, in a unit other than a login session (the start-at-login unit, a scope a restart made, a terminal's
+   * scope): every call but `--help` runs in a systemd scope of its own (systemd-own-scope.ts), so a supervisor it
+   * starts outlives the Inbox's unit. `markerDir`: the scope's start marker; `cgroup`: /proc/self/cgroup (tests).
+   */
+  scope?: { markerDir: string; cgroup?: string | null };
 }) {
   const log = options.log ?? ((line: string) => console.error(line));
+  const scope = options.scope && { markerDir: options.scope.markerDir, cgroup: options.scope.cgroup === undefined ? ownCgroup() : options.scope.cgroup };
+  let fellBack = false;
   const run = async (argv: string[], cwd: string | undefined, timeoutMs = COMMAND_TIMEOUT_MS, environment?: AgentEnvironment, outputCap?: number) => {
     const e = environment ?? (await options.environment());
     // A start's own env may not reach `claude` (its shell read failed): the plain env also searches Claude's install folders.
     const claude = e.which("claude") ?? (environment ? (await options.environment()).which("claude") : null);
     if (!claude) return { result: { exitCode: 127, timedOut: false, stdout: "", stderr: "claude is not on PATH" } as AgentRunResult, missing: true };
-    return { result: await e.run([claude, ...argv], { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}), ...(outputCap ? { outputCap } : {}) }), missing: false };
+    const runOptions = { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}), ...(outputCap ? { outputCap } : {}) };
+    if (!scope || argv[0] === "--help") return { result: await e.run([claude, ...argv], runOptions), missing: false };
+    // Told once: a unit with no user manager to ask would otherwise log on every status read.
+    const told = (line: string) => void (fellBack || ((fellBack = true), log(`claude ${argv[0]}: ${line}`)));
+    return { result: await runInOwnScope(e, [claude, ...argv], runOptions, { ...scope, fellBack: told }), missing: false };
   };
 
   /**
@@ -611,7 +625,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     }
     return createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env });
   };
-  const cli = createClaudeHost({ environment: ctx.environment, files: claudeFiles, log: ctx.log });
+  const cli = createClaudeHost({ environment: ctx.environment, files: claudeFiles, log: ctx.log, ...(ctx.ownScope ? { scope: { markerDir: inboxDir(ctx.dataDir) } } : {}) });
   /** Launch folders' real paths, for the turn-error read (`claudeFolderReals`). */
   const folderReal = claudeFolderReals();
   /**
