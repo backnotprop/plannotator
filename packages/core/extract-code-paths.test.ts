@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { extractCandidateCodePaths } from "./extract-code-paths";
+import { extractCandidateCodePaths, withoutCodeBlocksAndComments } from "./extract-code-paths";
 
 describe("extractCandidateCodePaths", () => {
 	test("extracts backtick code-file paths", () => {
@@ -56,4 +56,52 @@ describe("extractCandidateCodePaths", () => {
 		const md = "see https://en.wikipedia.org/wiki/Foo_(bar).ts in the docs";
 		expect(extractCandidateCodePaths(md)).toEqual([]);
 	});
+
+	test("fences and comments are taken out exactly as the earlier patterns took them out", () => {
+		// The patterns the scan replaced, kept here only as the reference for ordinary documents.
+		const reference = (md: string) =>
+			md.replace(/(^|\n)([ \t]*)(```|~~~)[\s\S]*?\n\2\3/g, "").replace(/<!--[\s\S]*?-->/g, "");
+		const docs = [
+			"",
+			"plain text\nwith lines",
+			"```ts\nimport a from 'src/a.ts';\n```\nafter src/b.ts",
+			"intro\n```\ncode\n```\nmiddle\n~~~py\nx = 1\n~~~\nend",
+			"  ```\n  indented src/a.ts\n  ```\nafter",
+			"- item\n\t```sh\n\tls\n\t```\n- next",
+			"```\nnot closed by a tilde\n~~~\nstill code src/a.ts",
+			"```\nclosed by a longer fence\n``````\nafter src/b.ts",
+			"```\nnever closed src/a.ts",
+			"  ```\nwrong indent\n```\nsrc/a.ts\n  ```\nafter",
+			"```js\na\n``` trailing src/c.ts\nmore",
+			"\n```\nleading break\n```\n",
+			"``` a\n```` b\n```\n~~~\n~~~~\n",
+			"<!-- one -->kept<!-- two\nlines -->kept",
+			"<!-- src/a.ts -->\n```\n<!-- inside -->\n```\n<!-- open src/b.ts",
+			"<!--->text-->after<!-->x-->",
+			"```\n<!--\n```\nsrc/a.ts -->\nend",
+			"text\r\n```\r\ncode\r\n```\r\nend",
+		];
+		for (const md of docs) {
+			expect(withoutCodeBlocksAndComments(md)).toBe(reference(md));
+		}
+	});
+
+	test("many unclosed comment openers finish quickly", () => {
+		const md = "<!--".repeat(60_000) + " src/after.ts";
+		const started = performance.now();
+		expect(extractCandidateCodePaths(md)).toEqual(["src/after.ts"]);
+		expect(performance.now() - started).toBeLessThan(1000);
+	}, 20_000);
+
+	test("many fence lines that never close finish quickly", () => {
+		// Each line's indent is different (spaces and tabs), so no line closes another.
+		const lines: string[] = [];
+		for (let i = 1; lines.length < 24_000; i++) {
+			lines.push(i.toString(2).replace(/0/g, " ").replace(/1/g, "\t") + "```");
+		}
+		const md = lines.join("\n") + "\nsee src/after.ts";
+		const started = performance.now();
+		expect(extractCandidateCodePaths(md)).toEqual(["src/after.ts"]);
+		expect(performance.now() - started).toBeLessThan(1000);
+	}, 20_000);
 });

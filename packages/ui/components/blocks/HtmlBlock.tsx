@@ -81,6 +81,13 @@ function resolveHostMedia(
       return;
     }
     const resolved = resolveImage(src);
+    if (resolved?.kind === 'unavailable' && resolved.plain) {
+      // Only the image's words, as text: nothing when it has none.
+      const words = img.getAttribute('alt') ?? '';
+      if (words) img.replaceWith(doc.createTextNode(words));
+      else img.remove();
+      return;
+    }
     if (resolved?.kind === 'unavailable') {
       img.replaceWith(unavailableMedia(doc, alt, resolved.title));
       return;

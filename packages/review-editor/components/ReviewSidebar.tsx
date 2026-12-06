@@ -25,7 +25,7 @@ import type { DiffFile } from '../types';
 import type { AIProviderOption } from '@plannotator/ui/utils/aiProvider';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { useConfigValue } from '@plannotator/ui/config';
-import { isCommentSubmitKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { holdsImeEscape, isCommentSubmitKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { artifactAnchorLabel, artifactAnnotationQuote } from '../utils/artifactAnnotations';
 import { isAgentGeneratedFinding } from '../utils/explainFinding';
 
@@ -45,6 +45,7 @@ interface ReviewSidebarProps {
   isOpen: boolean;
   onClose: () => void;
   presentation?: 'panel' | 'overlay';
+  closing?: boolean;
   activeTab: ReviewSidebarTab;
   onSelectTab?: (tab: ReviewSidebarTab) => void;
   extraTabs?: readonly ReviewSidebarExtraTab[];
@@ -249,6 +250,11 @@ const GeneralCommentComposer: React.FC<{
 
 const SCOPE_ORDER = { general: 0, file: 1, line: 2 } as const;
 
+/** The rendered words a comment was made on: in a Markdown preview, or in a guide's prose. */
+function quotedText(annotation: CodeAnnotation): string | undefined {
+  return (annotation.markdownPreview ?? annotation.guideProse)?.originalText;
+}
+
 function getAnnotationScope(annotation: CodeAnnotation): CodeAnnotationScope {
   return annotation.scope ?? 'line';
 }
@@ -275,6 +281,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   onSelectTab,
   extraTabs = NO_EXTRA_TABS,
   presentation = 'panel',
+  closing = false,
   activeTab,
   annotations,
   files,
@@ -497,9 +504,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           author={annotation.author}
           createdAt={annotation.createdAt}
         />
-        {annotation.markdownPreview && (
+        {quotedText(annotation) && (
           <div className="mt-1 mb-1 border-l-2 border-border/40 pl-1.5 text-xs italic text-muted-foreground/80 line-clamp-2">
-            {annotation.markdownPreview.originalText}
+            {quotedText(annotation)}
           </div>
         )}
         {editingOutdated?.id === annotation.id ? (
@@ -510,6 +517,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
               value={editingOutdated.draft}
               onChange={(e) => setEditingOutdated({ id: annotation.id, draft: e.target.value })}
               onKeyDown={(e) => {
+                if (holdsImeEscape(e)) return;
                 if (e.key === 'Escape') { e.preventDefault(); setEditingOutdated(null); }
                 else if (isCommentSubmitKey(e, enterSavesComment)) { e.preventDefault(); saveOutdatedEdit(); }
               }}
@@ -637,6 +645,10 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   return (
     <aside
       data-pn-review-transient-overlay={presentation === 'overlay' || undefined}
+      data-pn-panel-side={presentation === 'overlay' ? 'right' : undefined}
+      data-pn-panel-state={presentation === 'overlay' ? closing ? 'closed' : 'open' : undefined}
+      aria-hidden={presentation === 'overlay' && closing || undefined}
+      inert={presentation === 'overlay' && closing || undefined}
       role={presentation === 'overlay' ? 'dialog' : undefined}
       aria-label={presentation === 'overlay' ? 'Review sidebar' : undefined}
       className={presentation === 'overlay'

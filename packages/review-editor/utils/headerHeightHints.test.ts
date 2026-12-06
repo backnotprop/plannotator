@@ -25,6 +25,13 @@ describe('header height hints: a hinted item is first laid out at the hinted hei
     expect(headerHeightFor('item-image', { measured: new Map(), measuredOnce: new Set(['item-image']), hints, baseHeight: 33 })).toBe(33);
   });
 
+  test('a collapsed card is its header, never the picture it hides; expanded again it takes the hint', () => {
+    const sources = { measured: new Map<string, number>(), measuredOnce: new Set<string>(), hints, baseHeight: 33 };
+    expect(headerHeightFor('item-image', { ...sources, collapsed: { measured: undefined } })).toBe(33);
+    expect(headerHeightFor('item-image', { ...sources, collapsed: { measured: 61 } })).toBe(61);
+    expect(headerHeightFor('item-image', { ...sources, collapsed: null })).toBe(219);
+  });
+
   test('no hint function, no hints', () => {
     expect(collectHeaderHeightHints([['item-image', 'assets/logo.png']], undefined).size).toBe(0);
   });

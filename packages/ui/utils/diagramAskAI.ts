@@ -28,8 +28,8 @@ import type { CommentAskAIContext } from '../components/CommentPopover';
  * so a huge whole-file diagram never floods a turn.
  */
 
-const ENGINE_LABELS: Record<DiagramKind, string> = { mermaid: 'Mermaid', graphviz: 'Graphviz' };
-const FENCE_LANGUAGE: Record<DiagramKind, string> = { mermaid: 'mermaid', graphviz: 'dot' };
+const ENGINE_LABELS: Record<DiagramKind, string> = { mermaid: 'Mermaid', graphviz: 'Graphviz', excalidraw: 'Excalidraw' };
+const FENCE_LANGUAGE: Record<DiagramKind, string> = { mermaid: 'mermaid', graphviz: 'dot', excalidraw: 'json' };
 
 /** Most diagram source lines a question carries. */
 export const MAX_ASK_AI_DIAGRAM_SOURCE_LINES = 40;

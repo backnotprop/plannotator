@@ -62,13 +62,7 @@ struct ThreadMenuItems: View {
 
   @ViewBuilder private func reads(_ offered: [RowOffers.Action]) -> some View {
     item(.read, offered)
-    if place == .thread {
-      item(.unread, offered)
-      item(.markUnread, offered)
-    } else {
-      item(.markUnread, offered)
-      item(.unread, offered)
-    }
+    item(.markUnread, offered)
   }
 
   var body: some View {
@@ -120,7 +114,7 @@ struct ThreadMenuItems: View {
 }
 
 /// What a row offers a screen reader as its actions, beyond its swipes: the star, Priority, the copies, Unsnooze,
-/// Move back, and Snooze with each of its times, in the menu's words. The menu itself needs a press and hold.
+/// and Snooze with each of its times, in the menu's words. The menu itself needs a press and hold.
 struct RowSpokenActions: View {
   let row: InboxListRow
   let drawn: InboxListGroupId?
@@ -129,7 +123,7 @@ struct RowSpokenActions: View {
 
   var body: some View {
     let offered = ThreadMenuItems.offered(row, drawn: drawn, starred: starred, session: actions.session)
-    ForEach([RowOffers.Action.pin, .unpin, .priorityAdd, .priorityRemove, .copyLink, .copyId, .unsnooze, .unread].filter(offered.contains), id: \.self) { item in
+    ForEach([RowOffers.Action.pin, .unpin, .priorityAdd, .priorityRemove, .copyLink, .copyId, .unsnooze].filter(offered.contains), id: \.self) { item in
       Button(ThreadMenuItems.label(item, place: .row).0) { actions.perform(item, on: row) }
     }
     if offered.contains(.snooze) {

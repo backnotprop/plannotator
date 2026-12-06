@@ -15,6 +15,9 @@ import {
   parseDiffMetadataPathLines,
   OVERSIZED_REVIEW_STUB_MARKER,
   oversizedReviewStubBytesLine,
+  parseLfsPointerDiff,
+  isReviewImagePath,
+  type LfsPointer,
 } from "./diff-paths";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
 
@@ -65,6 +68,8 @@ export interface WorktreeInfo {
   path: string;
   branch: string | null;
   head: string;
+  /** git's `bare` line: the bare repository a worktree hangs off, no working folder of its own. */
+  bare?: boolean;
 }
 
 export interface AvailableBranches {
@@ -754,6 +759,7 @@ export async function getWorktrees(
           path: current.path,
           head: current.head || "",
           branch: current.branch ?? null,
+          ...(current.bare ? { bare: true } : {}),
         });
       }
       current = { path: line.slice("worktree ".length) };
@@ -765,6 +771,8 @@ export async function getWorktrees(
         .replace("refs/heads/", "");
     } else if (line === "detached") {
       current.branch = null;
+    } else if (line === "bare") {
+      current.bare = true;
     }
   }
 
@@ -773,6 +781,7 @@ export async function getWorktrees(
       path: current.path,
       head: current.head || "",
       branch: current.branch ?? null,
+      ...(current.bare ? { bare: true } : {}),
     });
   }
 
@@ -2858,6 +2867,7 @@ export interface PatchFileEntry {
   hasHunks: boolean;
   isBinary: boolean;
   isOversizedStub: boolean;
+  lfsPointers?: { old?: LfsPointer; new?: LfsPointer };
 }
 
 /**
@@ -2904,6 +2914,11 @@ export function findPatchFileEntry(patch: string, filePath: string): PatchFileEn
         : oldPath && newPath && oldPath !== newPath
           ? "renamed"
           : "modified";
+    // Only an image chunk with a hunk can be an LFS image preview: skip the parse for the rest.
+    const pointers = hunkIndex !== -1 && (isReviewImagePath(newPath) || isReviewImagePath(oldPath))
+      ? parseLfsPointerDiff(patch.slice(start, end))
+      : null;
+    const lfsPointers = pointers && !!pointers.old === !!oldPath && !!pointers.new === !!newPath ? pointers : null;
     return {
       path,
       ...(oldPath ? { oldPath } : {}),
@@ -2912,6 +2927,7 @@ export function findPatchFileEntry(patch: string, filePath: string): PatchFileEn
       hasHunks: hunkIndex !== -1,
       isBinary: binaryLine !== undefined,
       isOversizedStub: headerLines.includes(OVERSIZED_REVIEW_STUB_MARKER),
+      ...(lfsPointers ? { lfsPointers } : {}),
     };
   }
   return null;

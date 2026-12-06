@@ -14,9 +14,11 @@ import { bytesOfBase64, createInboxAgentPieces, inboxAgentPieceAction } from "./
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
+import { createFarCloudFiles } from "./inbox-far-cloud-read";
 import { createTurns } from "./inbox-machine-agent-piece";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { fail, ok, okComplete, type ToolResult } from "./inbox-mcp-result";
+import { firstPathIn, notSentFileRefusal } from "./inbox-no-local-reads";
 
 export const INBOX_AGENT_DOOR_PATH = "/api/inbox/agent/call";
 export const INBOX_AGENT_ATTACHMENTS_MAX_BYTES = 16 * 1024 * 1024;
@@ -40,6 +42,8 @@ export interface InboxAgentDoorContext {
   mcp: InboxMcpContext;
   /** The Inbox's own handler for the window routes the agent's commands use (inbox-agent-routes.ts). */
   route?: (req: Request) => Promise<Response>;
+  /** The experimental Swarm switch (hidden): while off, `route` neither carries nor names `swarm`. */
+  swarm?: () => boolean;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -63,7 +67,7 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
  * fetch_file of a message this store does not hold, while a machine is linked: that machine's piece, in the same
  * answer as one of this computer's (inbox-agent-files.ts `inboxAgentFetchAction`). Null: not a far message.
  */
-async function farFetchAction(store: InboxStore, mcp: InboxMcpContext, args: Record<string, unknown>, turn: <T>(read: () => Promise<T>) => Promise<T>): Promise<ToolResult | null> {
+async function farFetchAction(store: InboxStore, mcp: InboxMcpContext, args: Record<string, unknown>, turn: <T>(read: () => Promise<T>) => Promise<T>, cloudFile: ReturnType<typeof createFarCloudFiles>): Promise<ToolResult | null> {
   const messageId = typeof args.message_id === "string" ? args.message_id.trim() : "";
   if (!messageId || store.message(messageId) || !mcp.filePieceOnMachine) return null;
   const extra = Object.keys(args).find((field) => !inboxAgentFetchFields.includes(field));
@@ -72,7 +76,8 @@ async function farFetchAction(store: InboxStore, mcp: InboxMcpContext, args: Rec
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) throw new DoorRefusal("validation_error", "offset: where the piece starts, in bytes from 0 (the next_offset of the piece before).");
   const file = typeof args.file === "string" ? args.file.trim() : "";
   const read = mcp.filePieceOnMachine;
-  const piece = await turn(() => read({ message_id: messageId, file }, offset));
+  // Of a person's message there, only what its read lists for a cloud agent (inbox-far-cloud-read.ts).
+  const piece = await turn(async () => read({ message_id: messageId, file: file ? ((await cloudFile(mcp.readOnMachine, messageId, file)) ?? file) : file }, offset));
   if (!piece) return null;
   const end = piece.next_offset ?? piece.size;
   return ok(`${piece.name}: bytes ${offset} to ${end} of ${piece.size}${piece.next_offset === null ? ", the end" : `; next offset ${piece.next_offset}`}.`, { message_id: messageId, file, ...piece });
@@ -83,6 +88,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
   const pieces = createInboxAgentPieces(store.dir);
   // A linked machine's pieces, a few at a time per agent: each is held in memory for its answer.
   const farTurns = createTurns();
+  const farCloudFile = createFarCloudFiles();
   const inScope = (threadId: string | null | undefined, session: string): boolean => {
     if (!threadId) return false;
     for (const message of store.thread(threadId)?.messages ?? []) {
@@ -95,51 +101,34 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
   };
 
   /**
-   * The context of one call: a local agent's (`context.mcp`), the same checks and the same reach on the person's
-   * computer, plus what only the pairing has. The agent's own place (a folder under the Inbox's data, its threads'
-   * project when it names none) and "every project" (a list or search with none named) resolve here; every other
-   * folder, a `project_path` it names included, goes through the local agent's own lookups. `uploads`: the files it
-   * sent as bytes in this send (inbox-cloud-pictures.ts); `given`: the send's list as the agent gave it (receive()'s
-   * items), which a refusal names a path's place in.
+   * The context of one call: a local agent's (`context.mcp`), the same checks, plus what only the pairing has. It works
+   * from content (`noLocalReads`, inbox-no-local-reads.ts): its files are the bytes it sent. The agent's own place (a
+   * folder under the Inbox's data, its threads' project when it names none) and "every project" (a list or search with
+   * none named) resolve here; every other folder goes through the local agent's own lookups. `uploads`: the files it
+   * sent as bytes in this send (inbox-cloud-pictures.ts).
    */
-  const contextFor = (agent: InboxCloudAgent, uploads: readonly InboxSendUpload[], given: readonly string[] = []): InboxMcpContext => {
+  const contextFor = (agent: InboxCloudAgent, uploads: readonly InboxSendUpload[]): InboxMcpContext => {
     const homeRoot = agents.homeRoot(agent);
     const local = context.mcp;
     const sent = new Set(uploads.map((upload) => upload.id));
     return {
       ...local,
+      noLocalReads: true,
       inlineImageFiles: uploads,
-      resolveProject: async (path) => store.projectByRoot(path) ?? (path === homeRoot ? agents.home(agent) : local.resolveProject(path)),
-      projectRootOf: local.projectRootOf ? (path) => (path === homeRoot || path === EVERY_PROJECT ? Promise.reject(new Error("no root")) : local.projectRootOf!(path)) : undefined,
+      // Projects the Inbox has, and its own place: no folder is looked up, and none is made a project.
+      resolveProject: async (path) => store.projectByRoot(path) ?? (path === homeRoot ? agents.home(agent) : Promise.reject(projectNotFound(path))),
+      projectRootOf: local.projectRootOf ? (path) => (store.projectByRoot(path) && path !== homeRoot ? local.projectRootOf!(path) : Promise.reject(new Error("no root"))) : undefined,
       findProjects: async (path) => {
         if (path === EVERY_PROJECT) return { projects: [], unresolved: false, every: true };
         const known = store.projectByRoot(path);
-        if (known || path === homeRoot || !local.findProjects) return { projects: known ? [known] : [], unresolved: false };
-        return local.findProjects(path);
+        return { projects: known ? [known] : [], unresolved: false };
       },
-      // Each item as the agent gave it, in its order: a file it sent as bytes in this send, or a path, which the local
-      // agent's own rule reads on the person's computer (the same .env, folder and missing-file refusals).
-      recordAttachments: async (items, project, base) => {
-        const paths = items.filter((item) => !(typeof item === "string" && sent.has(item)));
-        const ids = items.filter((item): item is string => typeof item === "string" && sent.has(item));
-        if (new Set(ids).size !== ids.length) throw new InboxError("validation_error", "attachments: each file once.");
-        if (paths.length > 0 && !local.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
-        // A refusal names the path by its place in the agent's own list, not among the paths alone. The list given
-        // here may have lost the uploads the body shows as pictures, never a path: the k-th path is the k-th given.
-        const at = (given.length > 0 ? given : items).flatMap((item, i) => (typeof item === "string" && sent.has(item) ? [] : [i]));
-        const fromDisk =
-          paths.length > 0
-            ? await local.recordAttachments!(paths, project, base).catch((error: unknown) => {
-                if (!(error instanceof InboxError)) throw error;
-                const place = (text: string) => text.replace(/^attachments\[(\d+)\]/, (whole, k: string) => (at[Number(k)] === undefined ? whole : `attachments[${at[Number(k)]}]`));
-                const field = typeof error.details.field === "string" ? place(error.details.field) : error.details.field;
-                throw new InboxError(error.code, place(error.message), { ...error.details, ...(field === undefined ? {} : { field }) });
-              })
-            : [];
-        const fromBytes = ids.length > 0 ? await inboxUploadAttachments(store.dir, ids, new Date(local.now?.() ?? Date.now()).toISOString()) : [];
-        let disk = 0;
-        let bytes = 0;
-        return items.map((item) => (typeof item === "string" && sent.has(item) ? fromBytes[bytes++]! : fromDisk[disk++]!));
+      // Only the files it sent as bytes in this send, each once, in its order: a path is never opened here.
+      recordAttachments: async (items) => {
+        const path = items.findIndex((item) => typeof item !== "string" || !sent.has(item));
+        if (path >= 0) throw notSentFileRefusal(path);
+        if (new Set(items).size !== items.length) throw new InboxError("validation_error", "attachments: each file once.");
+        return inboxUploadAttachments(store.dir, [...items], new Date(local.now?.() ?? Date.now()).toISOString());
       },
       // Branch reviews: a cloud agent's report is a branch that lives wherever it pushed it (inbox-mcp-branch.ts).
       cloudAgent: { homeRoot },
@@ -176,20 +165,27 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const byRemote = context.mcp.branches?.projectOfRemote?.(value.trim()) ?? null;
     if (byRemote) return byRemote;
     if (sameName(agents.homeName(agent), value)) return agents.home(agent);
-    throw new DoorRefusal("project_not_found", `No project is named ${JSON.stringify(value.trim())}. Projects: ${projectNames().join(", ") || "none yet"}.`);
+    throw projectNotFound(value);
   };
 
   const projectNames = () => store.listProjects().map((project) => project.name);
+  const projectNotFound = (value: string) => new InboxError("project_not_found",`No project is named ${JSON.stringify(value.trim())}. Projects: ${projectNames().join(", ") || "none yet"}.`);
+  /** A folder it names (`project_path`, a routine's `folder.path`): a project's root here, or its own place; else refused, with nothing looked up. */
+  const knownFolder = (agent: InboxCloudAgent, value: unknown) => {
+    if (typeof value === "string" && value !== EVERY_PROJECT && (store.projectByRoot(value) || value === agents.homeRoot(agent))) return;
+    throw projectNotFound(typeof value === "string" ? value : "");
+  };
   /**
-   * The send's attachments: each path as it is (read on the person's computer by the local agent's own rule, in
-   * `recordAttachments`), each file sent as bytes (`{ name, data }`, or `{ upload }` for one sent in pieces) kept as an
-   * upload. `items`: the list for the tool, in the agent's order, a path or an upload's id; `received`: the uploads.
+   * The send's attachments, each a file sent as bytes (`{ name, data }`, or `{ upload }` for one sent in pieces), kept
+   * as an upload; a path is refused before anything is kept (inbox-no-local-reads.ts). `items`: the uploads' ids for
+   * the tool, in the agent's order; `received`: the uploads.
    */
   const receive = async (agent: InboxCloudAgent, value: unknown): Promise<{ items: string[]; received: AgentAttachedFile[] }> => {
     if (value === undefined) return { items: [], received: [] };
     if (!Array.isArray(value)) throw new DoorRefusal("validation_error", "attachments: a list of paths, or of { name, data } (data: the file's bytes as base64), or { upload } for a file sent in pieces.");
-    const files = value.map((item, i): { path: string } | { piece: ReturnType<typeof pieces.take> } | { name: string; bytes: Buffer } => {
-      if (typeof item === "string") return { path: item };
+    const path = firstPathIn(value);
+    if (path >= 0) throw notSentFileRefusal(path);
+    const files = value.map((item, i): { piece: ReturnType<typeof pieces.take> } | { name: string; bytes: Buffer } => {
       const file = item as { name?: unknown; data?: unknown; upload?: unknown } | null;
       if (file && typeof file === "object" && "upload" in file) return { piece: pieces.take(agent.session, file.upload) };
       const bytes = file && typeof file === "object" && typeof file.name === "string" ? bytesOfBase64(file.data) : null;
@@ -205,10 +201,6 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const received: AgentAttachedFile[] = [];
     try {
       for (const file of files) {
-        if ("path" in file) {
-          items.push(file.path);
-          continue;
-        }
         const name = "piece" in file ? file.piece.name : file.name;
         const stream =
           "piece" in file
@@ -269,7 +261,10 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     if (has("agent_name")) call.agent_name = agent.name;
     if (has("agent_host")) call.agent_host = inboxCloudHostOf(agent.preset);
     if (projectName !== undefined && call.project_path !== undefined) throw new DoorRefusal("validation_error", "project, project_path: pass one of them.");
-    // A folder it names is the local agent's project_path, as it is; with none, the project it names or its default.
+    if (call.project_path !== undefined) knownFolder(agent, call.project_path);
+    const folder = tool === "routine" && call.folder && typeof call.folder === "object" ? (call.folder as { path?: unknown }).path : undefined;
+    if (folder !== undefined) knownFolder(agent, folder);
+    // A folder it names is a project's root, as it is; with none, the project it names or its default.
     if (has("project_path") && call.project_path === undefined) {
       const named = projectName === undefined ? null : projectNamed(agent, projectName);
       if (tool === "search") {
@@ -304,11 +299,11 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const pieceResult = inboxAgentPieceAction(pieces, agent.session, tool, args);
     if (pieceResult) return pieceResult;
     // A file of a linked machine's thread: its pieces come from there, as this computer's own do (inbox-machine-agent-piece.ts).
-    const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(store, context.mcp, args, (read) => farTurns(agent.session, read)) : null;
+    const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(store, context.mcp, args, (read) => farTurns(agent.session, read), farCloudFile) : null;
     if (far) return far;
     const fetched = await inboxAgentFetchAction(store, agent.session, tool, args);
     if (fetched) return fetched;
-    const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session }, tool, args);
+    const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session, name: agent.name }, tool, args, context.swarm?.() === true);
     if (routed) return routed;
 
     const tools = await servedTools(contextFor(agent, []));
@@ -323,12 +318,12 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const pathAt = guidePictures && Array.isArray(args.attachments) ? args.attachments.findIndex((item) => typeof item === "string") : -1;
     if (pathAt >= 0) throw new DoorRefusal("validation_error", `attachments[${pathAt}]: ${tool} takes only the pictures its body or its guide's intent shows, each as bytes ({ name, data } or { upload }), named as the picture names its file.`);
 
-    // A routine's files are paths each run reads on the person's computer: given to the tool as they are.
+    // A routine's files are paths each run reads: given to the tool as they are, which refuses them for a cloud agent.
     const { items, received } = (tool !== "routine" && fields.includes("attachments")) || guidePictures ? await receive(agent, args.attachments) : { items: null, received: [] };
     try {
       const sent = argumentsFor(agent, tool, fields, args, guidePictures ? null : items, commandId);
       if (guidePictures) delete sent.attachments;
-      const answer = await mcpRequest(contextFor(agent, uploadsOf(received), items ?? []), "tools/call", { name: tool, arguments: sent });
+      const answer = await mcpRequest(contextFor(agent, uploadsOf(received)), "tools/call", { name: tool, arguments: sent });
       if (!answer || answer.error) return fail("internal_error", answer?.error?.message ?? "The Inbox gave no answer.");
       return answer.result as ToolResult;
     } finally {

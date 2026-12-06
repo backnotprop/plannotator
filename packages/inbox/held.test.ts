@@ -5,7 +5,11 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { addOwnThreads, adoptKeepingOpen, drawnSection, heldNotice, listGroups, markHeldRowArchived, markHeldRowLooked, priorityChangedRows, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, settleOwn, settlesOnBack, settleThread, snoozeChangedRows } from './held';
+import { addOwnThreads, adoptKeepingOpen, drawnSection, goneRows, heldNotice, listGroups, markHeldRowLooked, priorityChangedRows, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, settleOwn, settlesOnBack, settleThread, snoozeChangedRows } from './held';
+
+/** A row drawn archived on screen: the held rules still take one (the person's own archive leaves at once, archiveLeave.ts). */
+const drawnArchived = (shown: InboxListSection[], threadId: string, at: string): InboxListSection[] =>
+  shown.map((section) => ({ ...section, threads: section.threads.map((r) => (r.thread_id === threadId ? { ...r, resolved_at: at, section: 'quiet', unread: false } : r)) }));
 
 function row(id: string, project: string, last_at: string, last_author: 'agent' | 'person'): InboxListRow {
   return { thread_id: id, project: { id: `prj_${project}`, name: project }, last_at, last_author } as InboxListRow;
@@ -192,14 +196,13 @@ describe('settleOwn', () => {
     expect(ids(settled)).toEqual({ new: ['kept'] });
   });
 
-  // The failure this guards: a thread archived while it was open (held in
-  // place by markHeldRowArchived) stayed in the list after the close, or an
-  // agent's message that brought it back from the archive came in with the
-  // close instead of waiting behind "N new".
-  test('a thread archived while open leaves at the settle; an agent bringing it back waits for Show', () => {
+  // The failure this guards: a row drawn archived stayed in the list after
+  // the close, or an agent's message that brought it back from the archive
+  // came in with the close instead of waiting behind "N new".
+  test('a row drawn archived leaves at the settle; an agent bringing it back waits for Show', () => {
     const open = { ...r('archived', 'waiting', 3), resolved_at: null, unread: true } as InboxListRow;
     const other = { ...r('other', 'waiting', 2), resolved_at: null } as InboxListRow;
-    const shown = markHeldRowArchived(six({ waiting: [open, other] }), 'archived', at(4));
+    const shown = drawnArchived(six({ waiting: [open, other] }), 'archived', at(4));
     // The list the window reads leaves the archived thread out.
     expect(ids(settleOwn(shown, six({ waiting: [other] })))).toEqual({ waiting: ['other'] });
     // An agent wrote in it after the archive: it is back in the list, as news, which waits.
@@ -245,21 +248,17 @@ describe('a thread the person brought back', () => {
   });
 });
 
-describe('markHeldRowArchived', () => {
-  // The failure this guards: the window's list leaves archived threads out, so
-  // refreshHeldRows keeps a row whose thread was just archived as it was (bold,
-  // "Waiting") for as long as the person stays in the thread.
-  test('the archived row shows archived in place; the others and the order stay; the next list read keeps it', () => {
-    const a = { ...row('a', 'billing-svc', '2026-10-07T10:00:00Z', 'agent'), section: 'waiting', unread: true, resolved_at: null } as InboxListRow;
-    const b = { ...row('b', 'docs-site', '2026-10-07T09:00:00Z', 'agent'), section: 'waiting', unread: true, resolved_at: null } as InboxListRow;
-    const marked = markHeldRowArchived(sections(a, b), 'a', '2026-10-07T10:30:00Z');
-    expect(marked[0]!.threads.map((r) => r.thread_id)).toEqual(['a', 'b']);
-    expect(marked[0]!.threads[0]).toMatchObject({ resolved_at: '2026-10-07T10:30:00Z', section: 'quiet', unread: false });
-    expect(marked[0]!.threads[1]).toBe(b);
-    // The next read of the list (archived left out) keeps it as shown.
-    expect(refreshHeldRows(marked, sections(b))[0]!.threads[0]).toBe(marked[0]!.threads[0]);
-    // Unarchived again: the list has it, and its fresh state replaces the archived one.
-    expect(refreshHeldRows(marked, sections(a, b))[0]!.threads[0]).toBe(a);
+describe('goneRows', () => {
+  // The failure this guards: a thread archived in another window, on the phone or by its agent stayed on screen
+  // here until the list settled; or the open thread's row vanished under the reader.
+  test('a row the read no longer lists leaves; the open thread and a row drawn archived stay', () => {
+    const a = { ...row('a', 'billing-svc', '2026-10-07T10:00:00Z', 'agent'), section: 'waiting', resolved_at: null } as InboxListRow;
+    const b = { ...row('b', 'docs-site', '2026-10-07T09:00:00Z', 'agent'), section: 'waiting', resolved_at: null } as InboxListRow;
+    const c = { ...row('c', 'docs-site', '2026-10-07T08:00:00Z', 'agent'), section: 'waiting', resolved_at: '2026-10-07T08:30:00Z' } as InboxListRow;
+    const latest = sections();
+    expect([...goneRows(sections(a, b, c), latest, null)]).toEqual(['a', 'b']);
+    expect([...goneRows(sections(a, b, c), latest, 'a')]).toEqual(['b']);
+    expect([...goneRows(sections(a, b), sections(a, b), null)]).toEqual([]);
   });
 });
 
@@ -347,7 +346,7 @@ describe('the open thread', () => {
   // not see vanished from the list on close.
   test('archived while open, then the agent writes in it before the close: unseen, it settles back unread', () => {
     const open = { ...r('open', 'billing-svc', 1, 'new', 0), unread: false, resolved_at: null } as InboxListRow;
-    const archivedShown = markHeldRowArchived(bySection(open, other), 'open', at(2));
+    const archivedShown = drawnArchived(bySection(open, other), 'open', at(2));
     // The agent's reply brings it back from the archive while it is still open: the row tells it in place.
     const cameBack = { ...r('open', 'billing-svc', 4, 'new', 1), resolved_at: at(2), back_from_archive: true } as InboxListRow;
     const whileOpen = refreshHeldRows(archivedShown, bySection(cameBack, other), OPEN);
@@ -402,6 +401,19 @@ describe('the open thread', () => {
     expect(settlesOnBack(drawnWaiting, answered)).toBe(true);
     expect(ids(settleThread(drawnWaiting, bySection(answered, other), 'open'))).toEqual(['new:other', 'sent:open']);
     expect(settlesOnBack(drawnWaiting, waitingOpen)).toBe(false);
+  });
+
+  // The failure this guards: on a phone the person opened a routine's thread from Quiet and a run started while it was
+  // open (routineRunsEnter leaves the open thread's row alone). Back said no (nothing unseen, New waits on no one), so
+  // the row stayed folded in Quiet, and the next unchanged read never brought it in: folded for the whole run.
+  test("settlesOnBack: a routine's run that started while the thread was open brings its row from Quiet or Sent up under New", () => {
+    const quietOpen = r('open', 'billing-svc', 1, 'quiet', 0);
+    const runGoing = { ...r('open', 'billing-svc', 1, 'new', 0), unread: false, scheduled_running: true } as InboxListRow;
+    expect(settlesOnBack(bySection(quietOpen, other), runGoing)).toBe(true);
+    expect(ids(settleThread(bySection(quietOpen, other), bySection(runGoing, other), 'open'))).toEqual(['new:open,other']);
+    expect(settlesOnBack(bySection({ ...quietOpen, section: 'sent' }, other), runGoing)).toBe(true);
+    // Already drawn in New: as left.
+    expect(settlesOnBack(bySection({ ...quietOpen, section: 'new' }, other), runGoing)).toBe(false);
   });
 });
 
@@ -473,8 +485,8 @@ describe('adoptKeepingOpen', () => {
     expect(adoptKeepingOpen(shown, latest, 'a')[0]!.threads.map((r) => r.thread_id)).toEqual(['x', 'a', 'y']);
   });
 
-  // The window reads without archived threads: a thread the person archived while it is open is
-  // not in the read, and its row (drawn Archived by markHeldRowArchived) must not vanish under them.
+  // The window reads without archived threads: an open thread's row the read leaves out must not
+  // vanish under the reader (archiveLeave.ts `rowsBack` puts a row back by the same rule).
   test('an open thread the read leaves out (archived while open) stays as drawn, still Archived', () => {
     const archivedRow = { ...at('a', '2026-10-20T10:00:00Z', 'quiet'), resolved_at: '2026-10-20T10:05:00Z' } as InboxListRow;
     const shown = two([at('b', '2026-10-20T11:00:00Z', 'new'), archivedRow, at('c', '2026-10-20T09:00:00Z', 'new')], []);

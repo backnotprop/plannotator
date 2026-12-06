@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -8,11 +8,15 @@ import {
   inboxReleaseArgv,
   TRANSCRIPT_CONTINUED_IN_SCRIPT,
   TRANSCRIPT_FORKED_FROM_SCRIPT,
+  TRANSCRIPT_HANDED_WATCH_SCRIPT,
   TRANSCRIPT_TITLE_SCRIPT,
+  transcriptFolderHandoversOf,
+  transcriptFolderPassOf,
   transcriptForkedFromOf,
-  transcriptHandoversOf,
+  transcriptScanInputOf,
   transcriptTitleOf,
 } from './inbox'
+import type { TranscriptScanFile } from './inbox'
 import {
   aliveArgv,
   CLAIM_EXIT,
@@ -358,14 +362,58 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     mkdirSync(dir)
     const handover = (from: string, to: string) => `${JSON.stringify({ type: 'continued-in', sessionId: from, continuedInSessionId: to })}\n`
     writeFileSync(join(dir, 's1.jsonl'), `{"type":"user","sessionId":"s1"}\n${handover('s1', 's2')}{"type":"custom-title","customTitle":"T"}\n`)
-    // A real turn after the record does not undo it.
+    // A real turn after the record does not undo it; the read says it follows (the person went back there).
     writeFileSync(join(dir, 's3.jsonl'), `${handover('s3', 's5')}{"type":"assistant","sessionId":"s3"}\n`)
     writeFileSync(join(dir, 's2.jsonl'), '{"type":"user","sessionId":"s2"}\n')
     writeFileSync(join(dir, 'notes.txt'), handover('s4', 's2'))
-    const result = run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [dir, '4096', '50']))
-    expect(result.code).toBe(0)
-    expect(transcriptHandoversOf(result.out).sort((a, b) => a.from.localeCompare(b.from))).toEqual([{ from: 's1', to: 's2' }, { from: 's3', to: 's5' }])
-    expect(run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [join(scratch(), 'missing'), '4096', '50']))).toMatchObject({ code: 0, out: '' })
+    const look = (folder: string, known: Map<string, TranscriptScanFile>) => {
+      const result = run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, '4096', '50', String(1 << 30), '30']), transcriptScanInputOf(known))
+      expect(result.code).toBe(0)
+      const pass = transcriptFolderPassOf(result.out, known)
+      expect(pass.complete).toBe(true)
+      return { ...pass, found: transcriptFolderHandoversOf(pass.files, pass.order, 4096).sort((a, b) => a.from.localeCompare(b.from)) }
+    }
+    const first = look(dir, new Map())
+    expect(first.found).toEqual([{ from: 's1', to: 's2' }, { from: 's3', to: 's5', wentBack: true }])
+    // Nothing changed: nothing read. One file grew: only its new bytes, and a turn there marks its record.
+    expect(look(dir, first.files).spent).toBe(0)
+    appendFileSync(join(dir, 's1.jsonl'), '{"type":"assistant","sessionId":"s1"}\n')
+    const grown = look(dir, first.files)
+    expect(grown.spent).toBe('{"type":"assistant","sessionId":"s1"}\n'.length)
+    expect(grown.found).toEqual([{ from: 's1', to: 's2', wentBack: true }, { from: 's3', to: 's5', wentBack: true }])
+    // Cut and written again past its old size: read whole, and the old record is gone.
+    writeFileSync(join(dir, 's1.jsonl'), `{"type":"user","sessionId":"s1"}\n${handover('s1', 's9')}${'{"type":"system"}\n'.repeat(4)}`)
+    expect(look(dir, grown.files).found).toEqual([{ from: 's1', to: 's9' }, { from: 's3', to: 's5', wentBack: true }])
+    expect(look(join(scratch(), 'missing'), new Map())).toMatchObject({ order: [], found: [] })
+    // A byte order mark and CRLF lines: offsets stay byte offsets. A record on a last line with no newline counts, and
+    // the file read on from there after it grew finds the turn after it.
+    const crlf = join(scratch(), 'crlf')
+    mkdirSync(crlf)
+    const record = JSON.stringify({ type: 'continued-in', sessionId: 's6', continuedInSessionId: 's7' })
+    const text = `﻿{"type":"user","sessionId":"s6"}\r\n{"type":"system"}\r\n${record}`
+    writeFileSync(join(crlf, 's6.jsonl'), text)
+    const once = look(crlf, new Map())
+    expect(once.found).toEqual([{ from: 's6', to: 's7' }])
+    expect(once.files.get('s6.jsonl')?.records.map((r) => r.offset)).toEqual([Buffer.byteLength(text) - Buffer.byteLength(record)])
+    appendFileSync(join(crlf, 's6.jsonl'), '\r\n{"type":"assistant","sessionId":"s6"}\r\n')
+    expect(look(crlf, once.files).found).toEqual([{ from: 's6', to: 's7', wentBack: true }])
+  })
+
+  test("transcript handed-watch: one old transcript's last bytes or its appended bytes, read as the POSIX script's", () => {
+    ps()
+    const file = join(scratch(), 's1.jsonl')
+    const record = JSON.stringify({ type: 'continued-in', sessionId: 's1', continuedInSessionId: 's2' })
+    const head = `{"type":"user","sessionId":"s1"}\n${record}\n`
+    writeFileSync(file, `${head}{"type":"custom-title","customTitle":"T"}\n`)
+    const watch = (from: string) => run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [file, from]))
+    // The last bytes: the turn before the record is seen, but none follows it.
+    expect(watch('4096')).toMatchObject({ code: 0, out: `turn-seen\n${record}\n` })
+    // Only what comes after the record (1-based): bookkeeping, then a real turn.
+    expect(watch(`+${head.length + 1}`)).toMatchObject({ code: 0, out: '' })
+    writeFileSync(file, `${head}{"type":"custom-title","customTitle":"T"}\n{"type":"assistant","sessionId":"s1"}\n`)
+    expect(watch(`+${head.length + 1}`)).toMatchObject({ code: 0, out: 'turn-seen\n' })
+    expect(watch('4096')).toMatchObject({ code: 0, out: `turn-seen\nturn-after\n${record}\n` })
+    expect(run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [join(scratch(), 'missing.jsonl'), '4096']))).toMatchObject({ code: 0, out: '' })
   })
 
   test('the project folder: absolute, relative or missing, as a path Windows opens', () => {

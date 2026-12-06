@@ -23,16 +23,15 @@
 
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { INBOX_SEARCH_GROUPS, middleCutInboxName, type InboxSearchGroupId, type InboxSearchRow, type InboxSearchSort } from '@plannotator/core/inbox-search';
-import { inboxApi, saveRecentSearch, searchInbox, type MachineView, type SearchModel } from '../api';
+import { saveRecentSearch, searchInbox, type MachineView, type SearchModel } from '../api';
 
 import { HostMark, Icon } from '../icons';
 import { rowTintTitle, tintAttrs, type RowTint } from '../tagColours';
-import { ShapeThumb } from '@plannotator/ui/components/shape/ShapeGrid';
 import { KeyCaps } from '../shortcuts/hint';
 import { isTextCut, ProjectTipText, Tip } from '../components/Tip';
 import { actionLabel, busyWord, namesActionWord, startedLine, type ComposeAction } from '../compose/model';
 import { useThreadTags } from '../threadTags';
-import { tagChipText, tagPicked, toggledTag } from './searchTags';
+import { searchTagIds, tagChipText, tagPicked, toggledTag } from './searchTags';
 import {
   FROM_OPTIONS,
   GROUP_LABELS,
@@ -53,7 +52,6 @@ import {
   searchTime,
   searchGroups,
   searchRowMark,
-  type SearchShape,
   sectionLabel,
   termMarks,
   typeCountWords,
@@ -64,6 +62,8 @@ import {
 } from './model';
 import { readSearchSort, SEARCH_SORT_OPTIONS, setSearchSort, useSearchSort } from './searchSort';
 import { keepingRow, optionKey, searchPasses, unansweredWords } from './searchMachines';
+import { useSearchTip } from './searchTip';
+import { SearchTipCard } from './SearchTipCard';
 
 /** How long typing settles before a query goes out. */
 export const SEARCH_DEBOUNCE_MS = 120;
@@ -97,10 +97,10 @@ export interface SearchPaletteProps {
   actions?: (q: string) => ComposeAction[];
   /** An action chosen: the palette closes and the window opens compose. */
   onAction?: (action: ComposeAction) => void;
-  /** Shape's boards the words find (the "Shape" group, under the results). Absent: none (Shape off). */
-  shapes?: (q: string) => SearchShape[];
   /** A thread result's tag colour (tagColours.ts), as its row in the list has: tinted, the tag named. Absent or null: as usual. */
   tintOf?: (threadId: string) => RowTint | null;
+  /** The Search tip (searchTip.ts): the Inbox has it for this page and no other one-time thing holds it back. Required, so the window cannot leave it out. */
+  searchTip: boolean;
 }
 
 type FilterKind = 'project' | 'status' | 'from';
@@ -459,7 +459,7 @@ function keepInputFocus(event: ReactMouseEvent): void {
 }
 
 export default function SearchPalette(props: SearchPaletteProps) {
-  const { open, phone, currentProject, projects, projectLabels, linkedMachines, onClose, onOpenResult, actions, onAction, shapes } = props;
+  const { open, phone, currentProject, projects, projectLabels, linkedMachines, onClose, onOpenResult, actions, onAction } = props;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   /** An IME composition is under way in the input (its Escape is not the palette's). */
@@ -486,6 +486,9 @@ export default function SearchPalette(props: SearchPaletteProps) {
     setTypeState(next);
   };
   const [live, setLive] = useState('');
+  const rowRef = useRef<HTMLDivElement>(null);
+  const tip = useSearchTip({ open, offered: props.searchTip, q, say: setLive });
+  const tipUp = tip.stage === 'trying' || tip.stage === 'shown' || tip.stage === 'leaving';
   /** Best match or Newest: this browser's pick, kept across opens (searchSort.ts). */
   const sort = useSearchSort();
   const [fades, setFades] = useState({ top: false, bottom: false });
@@ -571,7 +574,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
       // A picked type asks for its group alone, the first page ("Show all"'s request); with no words, the request is today's.
       const one = nextType && query.trim() ? { group: nextType, limit: SEARCH_PAGE } : {};
       const passes = searchPasses(nextFilters);
-      const request = { q: query, ...nextFilters, current: currentProject, sort: nextSort, ...one };
+      const request = { q: query, ...nextFilters, tags: searchTagIds(tagListRef.current, nextFilters.tags), current: currentProject, sort: nextSort, ...one };
       merged.current = null;
       setPending(true);
       setError(false);
@@ -668,17 +671,14 @@ export default function SearchPalette(props: SearchPaletteProps) {
     const found = answered.model.indexing ? [] : searchGroups(answered.model, expanded);
     // A picked type lists its group alone, without Actions.
     if (answered.type) return found;
-    // Shape's boards the words find: their own group, under the results.
-    const shapeList = shapes && answered.q.trim() ? shapes(answered.q) : [];
-    const withShapes = shapeList.length ? [...found, { id: 'shapes' as const, heading: 'Shape', total: null, options: shapeList.map((shape) => ({ kind: 'shape' as const, shape })) }] : found;
     const actionList = actions ? actions(answered.q) : [];
-    if (actionList.length === 0) return withShapes;
+    if (actionList.length === 0) return found;
     const group: SearchGroupView = { id: 'actions', heading: 'Actions', total: null, options: actionList.map((action) => ({ kind: 'action' as const, action })) };
     // Above everything (Recent searches included) with no words, when nothing
     // matched, or when the words name an action; below real results otherwise.
-    const first = !answered.q.trim() || withShapes.length === 0 || namesActionWord(answered.q);
-    return first ? [group, ...withShapes] : [...withShapes, group];
-  }, [answered, expanded, actions, shapes]);
+    const first = !answered.q.trim() || found.length === 0 || namesActionWord(answered.q);
+    return first ? [group, ...found] : [...found, group];
+  }, [answered, expanded, actions]);
   const options = useMemo(() => groups.flatMap((g) => g.options), [groups]);
   const optionsKey = answered?.key ?? '';
   optionsRef.current = options;
@@ -763,7 +763,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
     const already = expanded[option.group] ?? (answered.type === option.group ? (answered.model.groups?.[option.group] ?? null) : null);
     const offset = already ? already.length : 0;
     try {
-      const model = await searchInbox({ q: answered.q, ...filters, current: currentProject, sort: answered.sort, group: option.group, offset, limit: SEARCH_PAGE, machines: searchPasses(filters) !== 'local' });
+      const model = await searchInbox({ q: answered.q, ...filters, tags: searchTagIds(tagList, filters.tags), current: currentProject, sort: answered.sort, group: option.group, offset, limit: SEARCH_PAGE, machines: searchPasses(filters) !== 'local' });
       // A message that came in since the last page moves the next one down: a row already shown is not shown twice.
       const shown = new Set((already ?? []).map((row) => `${row.type}-${row.id}`));
       const more = (model.groups?.[option.group] ?? []).filter((row) => !shown.has(`${row.type}-${row.id}`));
@@ -791,15 +791,6 @@ export default function SearchPalette(props: SearchPaletteProps) {
     if (option.kind === 'action') {
       close('opened');
       onAction?.(option.action);
-      return;
-    }
-    if (option.kind === 'shape') {
-      if (newTab) {
-        window.open(`${window.location.pathname}${window.location.search}${option.shape.hash}`, '_blank', 'noopener');
-        return;
-      }
-      close('opened');
-      onOpenResult(option.shape.hash, null);
       return;
     }
     if (option.kind === 'recent-q') {
@@ -867,6 +858,10 @@ export default function SearchPalette(props: SearchPaletteProps) {
         const kind = menu.kind;
         setMenu(null);
         filtersRef.current?.querySelector<HTMLElement>(`[data-chip="${kind}"]`)?.focus();
+      } else if (tip.stage === 'shown') {
+        // The first Escape closes only the Search tip, as the Launch tip's does; focus goes back to the box.
+        tip.close();
+        inputRef.current?.focus();
       } else close('dismissed');
       return;
     }
@@ -1177,22 +1172,6 @@ export default function SearchPalette(props: SearchPaletteProps) {
                 </div>
               );
             }
-            if (option.kind === 'shape') {
-              const shape = option.shape;
-              return (
-                <div key={`shape-${shape.id}`} className="ib-sp-row" {...common} data-result="shape" data-result-id={shape.id}>
-                  <span className="ib-sp-shape-prev" aria-hidden="true">
-                    <ShapeThumb picture={shape.picture} refs={shape.refs} resolveSrc={(src) => inboxApi.shapeFileUrl(shape.id, src)} />
-                  </span>
-                  <span className="ib-sp-rs">
-                    <span className="ib-sp-p">{shape.title}</span>
-                  </span>
-                  <span className="ib-sp-time ib-sp-shape-meta">
-                    {shape.project} · {shape.meta}
-                  </span>
-                </div>
-              );
-            }
             if (option.kind === 'more') {
               return (
                 <div key={`more-${option.group}`} className="ib-sp-row ib-sp-more" {...common} data-show-more={option.group}>
@@ -1244,6 +1223,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
         // An Escape that cancelled an IME composition closes nothing.
         if (composing.current) return;
         if (menu) setMenu(null);
+        else if (tip.stage === 'shown') tip.close();
         else close('dismissed');
       }}
       onClick={(event) => {
@@ -1254,7 +1234,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
         if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) close('dismissed');
       }}
     >
-      <div className="ib-sp-inrow">
+      <div className="ib-sp-inrow" ref={rowRef}>
         <Icon name="search" />
         <input
           ref={inputRef}
@@ -1271,6 +1251,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
           aria-activedescendant={hl !== null && options[hl] ? optionId(hl) : undefined}
           placeholder="Search threads, messages and files"
           aria-label="Search threads, messages and files"
+          aria-describedby={tip.stage === 'shown' ? `ib-sp-tipl-${uid}` : undefined}
           dir="auto"
           maxLength={400}
           value={q}
@@ -1293,6 +1274,22 @@ export default function SearchPalette(props: SearchPaletteProps) {
           Cancel
         </button>
       </div>
+      {tipUp && (
+        <SearchTipCard
+          phone={phone}
+          leaving={tip.stage === 'leaving'}
+          dialogRef={dialogRef}
+          rowRef={rowRef}
+          listRef={listRef}
+          onPlaced={tip.placed}
+          titleId={`ib-sp-tipt-${uid}`}
+          lineId={`ib-sp-tipl-${uid}`}
+          onOk={(keyboard) => {
+            tip.close();
+            if (keyboard) inputRef.current?.focus();
+          }}
+        />
+      )}
       {/* The filters and Clear filters on one line. A phone's filters scroll sideways, the order pinned at the line's end. */}
       <div className="ib-sp-fbar" data-search-filter-bar="">
         <div className="ib-sp-filters" ref={filtersRef}>

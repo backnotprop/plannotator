@@ -359,3 +359,41 @@ describe('comments made in a Markdown preview', () => {
     });
   }
 });
+
+// #2588: an outside tool's context notes are words for the reviewer, never
+// comments posted under the reviewer's name. What regresses: Post Comments
+// sends them inline, as file threads, in the body, or counts them.
+describe('context notes are never posted', () => {
+  const PR_URL = 'https://github.com/acme/widgets/pull/42';
+  const meta = { number: 42, title: 'Retries', repo: 'acme/widgets' };
+  const base = { type: 'comment' as const, side: 'new' as const, createdAt: 1, prUrl: PR_URL };
+  const note = { source: 'why', role: 'context' as const };
+  const annotations: CodeAnnotation[] = [
+    { ...base, ...note, id: 'n1', scope: 'line', filePath: 'src/a.ts', lineStart: 3, lineEnd: 4, text: 'Retries moved here.' },
+    { ...base, ...note, id: 'n2', scope: 'file', filePath: 'src/b.ts', lineStart: 0, lineEnd: 0, text: 'Split from a.ts.' },
+    { ...base, ...note, id: 'n3', scope: 'line', filePath: 'src/a.ts', lineStart: 9, lineEnd: 9, text: 'Old wording.', outdated: true },
+    { ...base, id: 'mine', scope: 'line', filePath: 'src/a.ts', lineStart: 3, lineEnd: 3, text: 'Cap the retries.' },
+  ];
+  const paths = new Set(['src/a.ts', 'src/b.ts']);
+
+  test.each(['github', 'gitlab', 'bitbucket'] as const)('%s gets only the reviewer\'s comment', (platform) => {
+    const plan = buildReviewSubmission(annotations, [], PR_URL, paths, meta, undefined, platform);
+    expect(plan.targets).toHaveLength(1);
+    const [target] = plan.targets;
+    const posted = JSON.stringify([target.fileComments, target.fileLevelComments, target.fileScopedBody]);
+    expect(posted).toContain('Cap the retries.');
+    for (const words of ['Retries moved here.', 'Split from a.ts.', 'Old wording.']) expect(posted).not.toContain(words);
+    expect(target.annotationCount).toBe(1);
+    expect(target.fileCount).toBe(1);
+  });
+
+  test('a review of context notes alone posts nothing', () => {
+    const plan = buildReviewSubmission(annotations.filter((a) => a.role === 'context'), [], PR_URL, paths, meta, undefined, 'github');
+    expect(plan).toEqual({ targets: [], orphans: [] });
+  });
+
+  test('a full-stack context note is not offered as an orphan to copy', () => {
+    const plan = buildReviewSubmission([{ ...annotations[0], diffScope: 'full-stack' }], [], PR_URL, paths, meta, undefined, 'github');
+    expect(plan.orphans).toEqual([]);
+  });
+});

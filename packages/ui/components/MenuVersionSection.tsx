@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { UpdateInfo } from '../hooks/useUpdateCheck';
 import type { Origin } from '@plannotator/core/agents';
+import { monthDayClock } from '@plannotator/core/inbox-format';
 import { isWindows } from '../utils/platform';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { requestUpdateNow } from '../utils/updateNotice';
@@ -13,12 +14,9 @@ function fallbackCommand(origin?: Origin | null, isWSL = false): string {
     : 'curl -fsSL https://plannotator.ai/install.sh | bash';
 }
 
-/** "Oct 26, 9:14 AM", from the server's ISO time. */
+/** "Oct 26, 9:14 AM" (en-US's own join), from the server's ISO time, in the person's locale. */
 function failingSince(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return monthDayClock(iso) || iso;
 }
 
 interface MenuVersionSectionProps {

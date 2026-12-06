@@ -29,7 +29,11 @@ import {
   resolveReviewProgress,
   resolveAgentTool,
   resolveExperimental,
+  savedExperimental,
   parseExperimentalEnv,
+  EXPERIMENTAL_FEATURES,
+  inboxDecisionModeEnvOff,
+  inboxDecisionModeOn,
   agentToolHostOf,
   agentToolSaveFailed,
   AGENT_TOOL_DEFAULTS,
@@ -40,14 +44,19 @@ import {
   isValidPublicUrl,
   isValidUrlHost,
   parseReviewAnalysisConfig,
+  parseDisplayOptionsConfig,
+  resolveHtmlStartsInInteract,
   loadConfig,
+  loadConfigOrNull,
   saveConfig,
   getServerConfig,
   resolveGuideShareUrl,
+  resolveForgejoToken,
   resolveSharingEnabled,
   resolveDefaultDiffType,
   resolveDefaultDiffTypeFor,
   resolveInboxLaunch,
+  resolveInboxMcpCommand,
   DEFAULT_GUIDE_SHARE_URL,
   __setConfigLockTimingsForTest,
   __setConfigSaveMergeWindowHookForTest,
@@ -155,6 +164,81 @@ describe("reviewDefaults persistence", () => {
     expect(cfg.diffOptions?.defaultDiffType).toBe("uncommitted");
     expect(cfg.reviewDefaults).toEqual({ other: { defaultDiffType: "x" }, jj: { defaultDiffType: "jj-evolog" } });
     expect(getServerConfig(null).reviewDefaults?.jj).toEqual({ defaultDiffType: "jj-evolog" });
+  });
+});
+
+describe("displayOptions persistence", () => {
+  const originalDataDir = process.env.PLANNOTATOR_DATA_DIR;
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), "plannotator-config-test-"));
+    process.env.PLANNOTATOR_DATA_DIR = tempDir;
+  });
+
+  afterEach(() => {
+    if (originalDataDir !== undefined) {
+      process.env.PLANNOTATOR_DATA_DIR = originalDataDir;
+    } else {
+      delete process.env.PLANNOTATOR_DATA_DIR;
+    }
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test("saving one display option keeps the others, and the server sends them", () => {
+    saveConfig({ displayOptions: { textSize: 17, inputMethod: "pinpoint" } });
+    saveConfig({ displayOptions: { fontFamily: "Georgia" } });
+    expect(loadConfig().displayOptions).toEqual({ textSize: 17, inputMethod: "pinpoint", fontFamily: "Georgia" });
+    expect(getServerConfig(null).displayOptions).toEqual({ textSize: 17, inputMethod: "pinpoint", fontFamily: "Georgia" });
+  });
+
+  test("a hand-edited key the UI does not know, or of the wrong type, is kept on disk but not sent", () => {
+    writeFileSync(
+      join(tempDir, "config.json"),
+      JSON.stringify({ displayOptions: { textSize: "17", futureKnob: 1, showGrid: true } }),
+    );
+    saveConfig({ displayOptions: { planWidth: "wide" } });
+    expect(loadConfig().displayOptions).toEqual({ textSize: "17", futureKnob: 1, showGrid: true, planWidth: "wide" });
+    expect(getServerConfig(null).displayOptions).toEqual({ showGrid: true, planWidth: "wide" });
+  });
+
+  test("no displayOptions, or none usable, sends nothing", () => {
+    expect("displayOptions" in getServerConfig(null)).toBe(false);
+    writeFileSync(join(tempDir, "config.json"), JSON.stringify({ displayOptions: { textSize: "17" } }));
+    expect("displayOptions" in getServerConfig(null)).toBe(false);
+  });
+});
+
+describe("parseDisplayOptionsConfig", () => {
+  test("keeps the known keys of the right primitive type", () => {
+    const all = {
+      textSize: 19,
+      fontFamily: "",
+      showGrid: false,
+      diagramShadow: 0,
+      autoOpenSidebar: false,
+      stickyActions: true,
+      planWidth: "wide",
+      taterMode: true,
+      inputMethod: "pinpoint",
+      htmlAnnotateOnStartup: false,
+    };
+    expect(parseDisplayOptionsConfig(all)).toEqual(all);
+    expect(parseDisplayOptionsConfig({ textSize: "19", showGrid: 1, extra: true, planWidth: "wide" })).toEqual({ planWidth: "wide" });
+    expect(parseDisplayOptionsConfig({})).toEqual({});
+  });
+
+  test("refuses anything that is not a plain object", () => {
+    for (const bad of [null, [], "wide", 17, true]) expect(parseDisplayOptionsConfig(bad)).toBeUndefined();
+  });
+});
+
+describe("resolveHtmlStartsInInteract (the live bridge's start mode)", () => {
+  test("only an explicit off starts pages in Interact; unset or unreadable stays armed", () => {
+    expect(resolveHtmlStartsInInteract({ displayOptions: { htmlAnnotateOnStartup: false } })).toBe(true);
+    expect(resolveHtmlStartsInInteract({ displayOptions: { htmlAnnotateOnStartup: true } })).toBe(false);
+    expect(resolveHtmlStartsInInteract({})).toBe(false);
+    expect(resolveHtmlStartsInInteract({ displayOptions: { htmlAnnotateOnStartup: "false" } } as unknown as PlannotatorConfig)).toBe(false);
   });
 });
 
@@ -1327,14 +1411,54 @@ describe("experimental features", () => {
   });
 
   test("off by default; config.json turns it on; the env var decides both ways", () => {
-    expect(resolveExperimental({}, "decision-mode", {})).toBe(false);
-    expect(resolveExperimental({ experimental: { decisionMode: true } }, "decision-mode", {})).toBe(true);
-    expect(resolveExperimental({ experimental: { decisionMode: "true" as unknown as boolean } }, "decision-mode", {})).toBe(true);
-    expect(resolveExperimental({ experimental: [] as unknown as { decisionMode?: boolean } }, "decision-mode", {})).toBe(false);
-    expect(resolveExperimental({}, "decision-mode", { PLANNOTATOR_EXPERIMENTAL: "x, Decision-Mode" })).toBe(true);
-    expect(resolveExperimental({ experimental: { decisionMode: true } }, "decision-mode", { PLANNOTATOR_EXPERIMENTAL: "-decision-mode" })).toBe(false);
-    expect(resolveExperimental({ experimental: { decisionMode: true } }, "decision-mode", { PLANNOTATOR_EXPERIMENTAL: "something-else" })).toBe(true);
-    expect(parseExperimentalEnv("decision-mode", { PLANNOTATOR_EXPERIMENTAL: "" })).toBeUndefined();
+    expect(resolveExperimental({}, "grid", {})).toBe(false);
+    expect(resolveExperimental({ experimental: { grid: true } }, "grid", {})).toBe(true);
+    expect(resolveExperimental({ experimental: { grid: "true" as unknown as boolean } }, "grid", {})).toBe(true);
+    expect(resolveExperimental({ experimental: [] as unknown as { grid?: boolean } }, "grid", {})).toBe(false);
+    expect(resolveExperimental({}, "grid", { PLANNOTATOR_EXPERIMENTAL: "x, Grid" })).toBe(true);
+    expect(resolveExperimental({ experimental: { grid: true } }, "grid", { PLANNOTATOR_EXPERIMENTAL: "-grid" })).toBe(false);
+    expect(resolveExperimental({ experimental: { grid: true } }, "grid", { PLANNOTATOR_EXPERIMENTAL: "something-else" })).toBe(true);
+    expect(parseExperimentalEnv("grid", { PLANNOTATOR_EXPERIMENTAL: "" })).toBeUndefined();
+  });
+
+  test("the thread pane (Work and decisions) is off by default: named thread-pane in the env var, saved as experimental.threadPane", () => {
+    expect(resolveExperimental({}, "thread-pane", {})).toBe(false);
+    expect(resolveExperimental({ experimental: { threadPane: true } }, "thread-pane", {})).toBe(true);
+    expect(resolveExperimental({}, "thread-pane", { PLANNOTATOR_EXPERIMENTAL: "grid, Thread-Pane" })).toBe(true);
+    expect(resolveExperimental({ experimental: { threadPane: true } }, "thread-pane", { PLANNOTATOR_EXPERIMENTAL: "-thread-pane" })).toBe(false);
+    // Another feature's switch is not this one's.
+    expect(resolveExperimental({ experimental: { swarm: true } }, "thread-pane", { PLANNOTATOR_EXPERIMENTAL: "swarm" })).toBe(false);
+  });
+
+  test("decision mode is no longer an experimental feature: PLANNOTATOR_EXPERIMENTAL does not name it", () => {
+    expect(Object.keys(EXPERIMENTAL_FEATURES)).not.toContain("decision-mode");
+    // The env var's old name is ignored like any unknown name.
+    expect(resolveExperimental({}, "grid", { PLANNOTATOR_EXPERIMENTAL: "-decision-mode, decision-mode" })).toBe(false);
+  });
+
+  test("decision mode is on unless turned off; an old experimental choice is kept; the new key wins", () => {
+    expect(inboxDecisionModeOn({})).toBe(true);
+    expect(inboxDecisionModeOn({ inboxDecisionMode: false })).toBe(false);
+    expect(inboxDecisionModeOn({ inboxDecisionMode: true })).toBe(true);
+    expect(inboxDecisionModeOn({ experimental: { decisionMode: false } })).toBe(false);
+    expect(inboxDecisionModeOn({ experimental: { decisionMode: true } })).toBe(true);
+    expect(inboxDecisionModeOn({ experimental: { grid: true } })).toBe(true);
+    expect(inboxDecisionModeOn({ inboxDecisionMode: true, experimental: { decisionMode: false } })).toBe(true);
+    expect(inboxDecisionModeOn({ inboxDecisionMode: false, experimental: { decisionMode: true } })).toBe(false);
+    // A hand-edited value that is not a boolean decides nothing: the next reading does.
+    expect(inboxDecisionModeOn({ inboxDecisionMode: "maybe" as unknown as boolean, experimental: { decisionMode: false } })).toBe(false);
+    expect(inboxDecisionModeOn({ experimental: [] as unknown as { decisionMode?: boolean } })).toBe(true);
+  });
+
+  test("PLANNOTATOR_EXPERIMENTAL=-decision-mode, the documented way to force it off, still turns it off; any other mention is ignored", () => {
+    expect(inboxDecisionModeOn({}, { PLANNOTATOR_EXPERIMENTAL: "-decision-mode" })).toBe(false);
+    expect(inboxDecisionModeOn({ inboxDecisionMode: true }, { PLANNOTATOR_EXPERIMENTAL: "grid, -Decision-Mode " })).toBe(false);
+    expect(inboxDecisionModeEnvOff({ PLANNOTATOR_EXPERIMENTAL: "grid,-decision-mode" })).toBe(true);
+    // The plain name, or no mention: the config decides, without error.
+    expect(inboxDecisionModeOn({ inboxDecisionMode: false }, { PLANNOTATOR_EXPERIMENTAL: "decision-mode" })).toBe(false);
+    expect(inboxDecisionModeOn({}, { PLANNOTATOR_EXPERIMENTAL: "decision-mode" })).toBe(true);
+    expect(inboxDecisionModeOn({}, { PLANNOTATOR_EXPERIMENTAL: "grid" })).toBe(true);
+    expect(inboxDecisionModeOn({}, {})).toBe(true);
   });
 
   test("saving one flag keeps the other experimental keys", () => {
@@ -1359,6 +1483,20 @@ describe("experimental features", () => {
     expect(loadConfig().inboxLaunch).toEqual({ enabled: true });
   });
 
+  test("inboxCapabilityFlips merges key by key: a switch's flip time saved never drops another's saved meanwhile", () => {
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxCapabilityFlips: { board: { at: 1_000, by: null } } }));
+    saveConfig({ inboxCapabilityFlips: { steps: { at: 2_000, by: null } } });
+    saveConfig({ inboxCapabilityFlips: { board: { at: 3_000, by: null } } });
+    expect(loadConfig().inboxCapabilityFlips).toEqual({ board: { at: 3_000, by: null }, steps: { at: 2_000, by: null } });
+  });
+
+  test("a saved experimental choice is told from the untouched default", () => {
+    expect(savedExperimental({}, "grid")).toBeUndefined();
+    expect(savedExperimental({ experimental: { grid: false } }, "grid")).toBe(false);
+    // Decision mode left Experimental (its own `inboxDecisionMode`): Grid is the one feature read here.
+    expect(savedExperimental({ experimental: { grid: "true" as unknown as boolean } }, "grid")).toBe(true);
+  });
+
   test("a hand-edited experimental value that is not an object is replaced, never spread", () => {
     for (const bad of ["on", ["decisionMode"], 7, null]) {
       writeFileSync(join(dir, "config.json"), JSON.stringify({ experimental: bad }));
@@ -1371,10 +1509,10 @@ describe("experimental features", () => {
   // hidden `plannotator telemetry --off` could write `usageCounts`. Such a file
   // still loads quietly, its flags still work, and a save leaves the old keys be.
   test("a config.json with the removed usage-count keys loads with no warning and keeps them on save", () => {
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ experimental: { decisionMode: true }, usageCounts: false, usageCountsNotice: { decisionMode: 1 } }));
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ experimental: { grid: true }, usageCounts: false, usageCountsNotice: { decisionMode: 1 } }));
     const warn = spyOn(process.stderr, "write");
     try {
-      expect(resolveExperimental(loadConfig(), "decision-mode", {})).toBe(true);
+      expect(resolveExperimental(loadConfig(), "grid", {})).toBe(true);
       saveConfig({ inboxTextSize: 13 });
       expect(warn).not.toHaveBeenCalled();
     } finally {
@@ -1436,10 +1574,70 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
     expect(warnings).toEqual([]);
   });
 
+  test("inboxNotifications.allowedOrigin lands in state.json and config.json keeps settings (#3779)", () => {
+    writeFileSync(configPath(), JSON.stringify({ displayName: "Ada" }, null, 2) + "\n");
+    expect(saveConfig({ inboxNotifications: { enabled: false, dismissed: true, allowedOrigin: "http://localhost:51234" } })).toBe(true);
+    expect(json(configPath())).toEqual({ displayName: "Ada", inboxNotifications: { enabled: false, dismissed: true } });
+    expect(json(statePath())).toEqual({ inboxNotifications: { allowedOrigin: "http://localhost:51234" } });
+    expect(loadConfig().inboxNotifications).toEqual({ enabled: false, dismissed: true, allowedOrigin: "http://localhost:51234" });
+
+    // Saving settings alone does not wipe out allowedOrigin from state.json
+    expect(saveConfig({ inboxNotifications: { ...loadConfig().inboxNotifications, enabled: true } })).toBe(true);
+    expect(json(configPath()).inboxNotifications).toEqual({ enabled: true, dismissed: true });
+    expect(json(statePath()).inboxNotifications).toEqual({ allowedOrigin: "http://localhost:51234" });
+    expect(loadConfig().inboxNotifications).toEqual({ enabled: true, dismissed: true, allowedOrigin: "http://localhost:51234" });
+  });
+
+  test("inboxCloudflareAccess lands in state.json and leaves config.json untouched (#3779)", () => {
+    writeFileSync(configPath(), JSON.stringify({ displayName: "Ada" }, null, 2) + "\n");
+    const cf = { on: true, host: "inbox.example.com", port: 8443, team: "acme" };
+    expect(saveConfig({ inboxCloudflareAccess: cf })).toBe(true);
+    expect(json(configPath())).toEqual({ displayName: "Ada" });
+    expect(json(statePath()).inboxCloudflareAccess).toEqual(cf);
+    expect(loadConfig().inboxCloudflareAccess).toEqual(cf);
+  });
+
+  test("removing Cloudflare state clears config.json's legacy copy, keeps its other settings, and resurrects nothing (#3779)", () => {
+    const legacy = { on: true, host: "old.example.com", port: 8443, team: "acme" };
+    const kept = { starAsk: { shownAt: "2026-11-01T00:00:00.000Z" } };
+    const bytes = JSON.stringify({ displayName: "Ada", inboxCloudflareAccess: legacy }, null, 2) + "\n";
+    writeFileSync(configPath(), bytes);
+    writeFileSync(statePath(), JSON.stringify(kept));
+    expect(loadConfig().inboxCloudflareAccess).toEqual(legacy);
+    expect(saveConfig({ inboxCloudflareAccess: undefined })).toBe(true);
+    expect(loadConfig().inboxCloudflareAccess).toBeUndefined();
+    expect(loadConfigOrNull()?.inboxCloudflareAccess).toBeUndefined();
+    expect(json(statePath())).toEqual({ ...kept, inboxCloudflareAccess: null });
+    // The legacy copy names deleted resources: an older version reading config.json must see it off.
+    expect(json(configPath())).toEqual({ displayName: "Ada" });
+
+    expect(saveConfig({ inboxNotifications: { enabled: true } })).toBe(true);
+    expect(loadConfig().inboxCloudflareAccess).toBeUndefined();
+    const next = { on: true, host: "new.example.com", port: 9443, team: "new-team" };
+    expect(saveConfig({ inboxCloudflareAccess: next })).toBe(true);
+    expect(loadConfig().inboxCloudflareAccess).toEqual(next);
+    expect(json(statePath()).inboxCloudflareAccess).toEqual(next);
+    expect(json(statePath()).starAsk).toEqual(kept.starAsk);
+    expect(json(configPath()).inboxCloudflareAccess).toBeUndefined();
+  });
+
   test("a fresh machine gets no config.json from a dialog record alone", () => {
     expect(saveConfig({ starAsk: { shownAt: "2026-11-06T00:00:00.000Z" } })).toBe(true);
     expect(existsSync(configPath())).toBe(false);
     expect(loadConfig().starAsk).toEqual({ shownAt: "2026-11-06T00:00:00.000Z" });
+  });
+
+  test("a save of a record with machine-state fields replaces them: the sound dialog's claim leaves no dialogDueFor behind", () => {
+    writeFileSync(statePath(), JSON.stringify({ inboxSound: { dialogDueFor: "0.29.0" }, inboxNotifications: { allowedOrigin: "http://localhost:51234" } }));
+    // As the Inbox's claim saves it (claimSoundDialog in packages/server/inbox.ts).
+    const { dialogDueFor, ...rest } = loadConfig().inboxSound!;
+    expect(dialogDueFor).toBe("0.29.0");
+    expect(saveConfig({ inboxSound: { ...rest, dialogShownFor: dialogDueFor } })).toBe(true);
+    expect(json(statePath()).inboxSound).toEqual({ dialogShownFor: "0.29.0" });
+    // A notifications record saved without the origin no longer holds it.
+    expect(saveConfig({ inboxNotifications: { enabled: true } })).toBe(true);
+    expect(json(statePath()).inboxNotifications).toBeUndefined();
+    expect(loadConfig().inboxNotifications).toEqual({ enabled: true });
   });
 
   test("records an older version left in config.json are read, never removed, and config.json is never rewritten for them", () => {
@@ -1591,6 +1789,23 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
       // Builds that are not versions: state.json's own fields.
       expect(merged("inboxSound", { dialogShownFor: "tidy-e2e" }, { dialogDueFor: "0.0.0-dev" })).toEqual({ dialogDueFor: "0.0.0-dev" });
     });
+
+    test("inboxNotifications: state.json allowedOrigin wins over config.json (#3779)", () => {
+      expect(merged("inboxNotifications", { enabled: true, allowedOrigin: "http://config:5000" }, { allowedOrigin: "http://state:3000" }))
+        .toEqual({ enabled: true, allowedOrigin: "http://state:3000" });
+      expect(merged("inboxNotifications", { enabled: false, allowedOrigin: "http://config:5000" }, {}))
+        .toEqual({ enabled: false, allowedOrigin: "http://config:5000" });
+      expect(merged("inboxNotifications", { enabled: true }, { allowedOrigin: "http://state:3000" }))
+        .toEqual({ enabled: true, allowedOrigin: "http://state:3000" });
+    });
+
+    test("inboxCloudflareAccess: state.json copy wins over config.json (#3779)", () => {
+      const configCf = { on: false, host: "old.example.com", port: 1000 };
+      const stateCf = { on: true, host: "new.example.com", port: 2000, team: "my-team" };
+      expect(merged("inboxCloudflareAccess", configCf, stateCf)).toEqual(stateCf);
+      expect(merged("inboxCloudflareAccess", configCf, {})).toEqual(configCf);
+      expect(merged("inboxCloudflareAccess", {}, stateCf)).toEqual(stateCf);
+    });
   });
 
   test("a save with no settings change leaves config.json byte for byte, hand formatting included", () => {
@@ -1684,6 +1899,54 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
     expect(saveConfig({ inboxPriorityIntro: { usedAt: "later" } })).toBe(false);
     expect(readFileSync(configPath(), "utf-8")).toBe("{ broken");
     expect(json(statePath())).toEqual({ inboxPriorityIntro: { usedAt: "2026-11-06T00:00:00.000Z" } });
+  });
+});
+
+
+describe("resolveForgejoToken (a token goes only to the origin it was configured for)", () => {
+  const ORIGIN = "https://forgejo.example.com";
+
+  test("takes the token configured for the origin, however the origin is spelled", () => {
+    const config = { forgejoTokens: { "https://Forgejo.Example.com:443": "cfg-token" } };
+    expect(resolveForgejoToken(config, ORIGIN, {})).toBe("cfg-token");
+    expect(resolveForgejoToken(config, "https://forgejo.example.com/acme/widgets/pulls/1", {})).toBe("cfg-token");
+  });
+
+  test("never returns a token for another host, another port, or the same host over http", () => {
+    const config = { forgejoTokens: { [ORIGIN]: "cfg-token" } };
+    for (const other of [
+      "https://elsewhere.example.com",
+      "https://forgejo.example.com:8443",
+      "http://forgejo.example.com",
+      "https://forgejo.example.com.evil.test",
+    ]) {
+      expect(resolveForgejoToken(config, other, {})).toBeNull();
+    }
+  });
+
+  test("the environment token applies only to the origin PLANNOTATOR_FORGEJO_URL names", () => {
+    const env = { PLANNOTATOR_FORGEJO_TOKEN: "env-token", PLANNOTATOR_FORGEJO_URL: ORIGIN };
+    expect(resolveForgejoToken({}, ORIGIN, env)).toBe("env-token");
+    expect(resolveForgejoToken({}, "https://elsewhere.example.com", env)).toBeNull();
+    // A token with no URL to bind it to is not sent anywhere.
+    expect(resolveForgejoToken({}, ORIGIN, { PLANNOTATOR_FORGEJO_TOKEN: "env-token" })).toBeNull();
+  });
+
+  test("the environment wins over config for its origin, and config still serves the others", () => {
+    const config = { forgejoTokens: { [ORIGIN]: "cfg-token", "http://forgejo.lan:3000": "lan-token" } };
+    const env = { PLANNOTATOR_FORGEJO_TOKEN: "env-token", PLANNOTATOR_FORGEJO_URL: ORIGIN };
+    expect(resolveForgejoToken(config, ORIGIN, env)).toBe("env-token");
+    expect(resolveForgejoToken(config, "http://forgejo.lan:3000", env)).toBe("lan-token");
+  });
+
+  test("ignores empty, non-string and malformed entries, and an origin that is not http(s)", () => {
+    const config = {
+      forgejoTokens: { [ORIGIN]: "   ", "not a url": "x", "ftp://forgejo.example.com": "x" },
+    } as unknown as Parameters<typeof resolveForgejoToken>[0];
+    expect(resolveForgejoToken(config, ORIGIN, {})).toBeNull();
+    expect(resolveForgejoToken({ forgejoTokens: ["x"] } as never, ORIGIN, {})).toBeNull();
+    expect(resolveForgejoToken({ forgejoTokens: { [ORIGIN]: "t" } }, "ftp://forgejo.example.com", {})).toBeNull();
+    expect(resolveForgejoToken({ forgejoTokens: { [ORIGIN]: "t" } }, "https://u:p@forgejo.example.com", {})).toBeNull();
   });
 });
 
@@ -2019,5 +2282,52 @@ describe("loadConfig reads config.json and state.json only when they change", ()
       expect(loadConfig().displayName).toBe("Ada");
       expect(loadConfig().inboxTour?.version).toBe(2);
     });
+  });
+});
+
+describe("resolveInboxMcpCommand (the agents' MCP command override)", () => {
+  // The failures this guards: a wrapper that is set but not written (agents bypass it), a malformed value written
+  // into every agent's config, or the config file winning over the env var that the app hosting the Inbox set.
+  const WRAP = ["/opt/wrap/bin/inbox", "--host", "orca"];
+
+  test("unset: null, so the Inbox writes its own `inbox mcp`", () => {
+    expect(resolveInboxMcpCommand({}, {})).toBeNull();
+    expect(resolveInboxMcpCommand({}, { PLANNOTATOR_INBOX_MCP_COMMAND: "  " })).toBeNull();
+  });
+
+  test("config.json: argv of 1 to 4 strings, the first an absolute path; anything else counts as unset", () => {
+    expect(resolveInboxMcpCommand({ inboxMcpCommand: WRAP }, {})).toEqual({ command: WRAP, source: "config" });
+    expect(resolveInboxMcpCommand({ inboxMcpCommand: ["/opt/wrap"] }, {})).toEqual({ command: ["/opt/wrap"], source: "config" });
+    for (const bad of [[], ["wrap"], ["./wrap"], ["/a", "b", "c", "d", "e"], ["/a", ""], ["/a", 1], ["/a", "line\nbreak"], "/opt/wrap", null]) {
+      expect([bad, resolveInboxMcpCommand({ inboxMcpCommand: bad as never }, {})]).toEqual([bad, null]);
+    }
+  });
+
+  test("PLANNOTATOR_INBOX_MCP_COMMAND: a JSON array or one absolute path (spaces kept), and it wins over config.json", () => {
+    const config = { inboxMcpCommand: ["/from/config"] };
+    expect(resolveInboxMcpCommand(config, { PLANNOTATOR_INBOX_MCP_COMMAND: JSON.stringify(WRAP) })).toEqual({ command: WRAP, source: "env" });
+    const spaced = "/Users/me/Library/Application Support/wrap/inbox";
+    expect(resolveInboxMcpCommand(config, { PLANNOTATOR_INBOX_MCP_COMMAND: ` ${spaced} ` })).toEqual({ command: [spaced], source: "env" });
+    // Invalid: it does not decide, so config.json does.
+    for (const bad of ["wrap", "[\"wrap\"]", "[\"/a\",", "[]", "{\"command\":\"/a\"}"]) {
+      expect([bad, resolveInboxMcpCommand(config, { PLANNOTATOR_INBOX_MCP_COMMAND: bad })]).toEqual([bad, { command: ["/from/config"], source: "config" }]);
+    }
+  });
+
+  test("an invalid value is said once per process, on one line, then ignored", () => {
+    const writes: string[] = [];
+    const spy = spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+      writes.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write);
+    try {
+      const env = { PLANNOTATOR_INBOX_MCP_COMMAND: "relative/wrap\nPlannotator session ready" };
+      for (let i = 0; i < 3; i++) expect(resolveInboxMcpCommand({ inboxMcpCommand: ["once/relative"] }, env)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    const said = writes.filter((line) => line.includes("PLANNOTATOR_INBOX_MCP_COMMAND") || line.includes("inboxMcpCommand"));
+    expect(said).toHaveLength(2);
+    for (const line of said) expect(line.slice(0, -1)).not.toContain("\n");
   });
 });

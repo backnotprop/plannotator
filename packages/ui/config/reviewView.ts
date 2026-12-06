@@ -1,6 +1,6 @@
 import { configStore } from './configStore';
 import { SETTINGS } from './settings';
-import { storage } from '../utils/storage';
+import { firstRunGate } from '../utils/firstRunSeen';
 
 export interface ReviewSettingsDiffOption {
   id: string;
@@ -8,7 +8,7 @@ export interface ReviewSettingsDiffOption {
   description: string;
 }
 
-/** The default-diff choices Settings → Review offers for one VCS. */
+/** The default-diff choices Settings → Reviews › Files and defaults offers for one VCS. */
 export interface VcsReviewSettingsDescriptor {
   id: string;
   label: string;
@@ -40,8 +40,11 @@ export interface VcsReviewSettingsDescriptor {
  * 'sections'.
  */
 
-/** Store seam for tests (fresh ConfigStoreForTest); production always uses the singleton. */
-type PanelViewConfigStore = typeof configStore;
+/**
+ * Store seam: tests pass a fresh ConfigStoreForTest; Settings → Reviews passes
+ * the singleton's `get` with its host's writer, so a host routes these writes.
+ */
+type PanelViewConfigStore = Pick<typeof configStore, 'get' | 'set'>;
 
 export function setReviewPanelView(
   view: 'sections' | 'tree',
@@ -130,19 +133,21 @@ export function setProviderReviewDefaultDiffType(
  * meaningful revision can re-show it.
  *
  * It lives beside the setting rather than in the review app because BOTH
- * writers of the setting (Settings → Review here, and the file-list gear in the
+ * writers of the setting (Settings → Reviews here, and the file-list gear in the
  * review app) must consume the gate: someone who found the switch has
  * demonstrably discovered the feature and must never be told about it.
+ *
+ * The server keeps "seen" beside the cookie (#1052, utils/firstRunSeen.ts), so a
+ * browser that keeps no cookies does not show it again.
  */
-const AUTO_VIEWED_NOTICE_SEEN_KEY = 'plannotator-auto-viewed-notice-seen';
-const AUTO_VIEWED_NOTICE_VERSION = '1';
+const autoViewedNoticeGate = firstRunGate('plannotator-auto-viewed-notice-seen', '1');
 
 export function needsAutoViewedNotice(): boolean {
-  return storage.getItem(AUTO_VIEWED_NOTICE_SEEN_KEY) !== AUTO_VIEWED_NOTICE_VERSION;
+  return !autoViewedNoticeGate.seen();
 }
 
 export function markAutoViewedNoticeSeen(): void {
-  storage.setItem(AUTO_VIEWED_NOTICE_SEEN_KEY, AUTO_VIEWED_NOTICE_VERSION);
+  autoViewedNoticeGate.mark();
 }
 
 /**

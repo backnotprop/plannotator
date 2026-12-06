@@ -1,5 +1,5 @@
 import { inboxUrl } from '../inboxUrl';
-import { useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
@@ -16,8 +16,9 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import type { OpenInFileCode, OpenInFileScope } from '../openInWire';
 import { Icon } from '../icons';
-import { newTabUrl, onAnotherMachine, openInMenu, openInMenuFor, remembersOpenInItem, type OpenInItem, type OpenInMenu } from '../openIn';
+import { newTabMenu, newTabUrl, onAnotherMachine, openInMenu, openInMenuFor, remembersOpenInItem, type OpenInItem, type OpenInMenu } from '../openIn';
 import { readableVersion } from '../attachments';
+import { onLinkedMachine, readsServedFor, useLinkedReadsRev } from '../linkedReads';
 import { projectFileOfLink } from '../links';
 import { useInboxFileSource } from '../fileSource';
 import { usePhone, useTouchScreen } from '../phone';
@@ -25,6 +26,7 @@ import { Tip } from './Tip';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
 import { copyImageToClipboard } from '../copyImage';
 import { useMessageArm } from '../messageArming';
+import { ReuseMenuItem, useReuse } from '../reuse';
 
 /**
  * "Open in" for an attachment (design record "inbox-open-in", approved
@@ -82,19 +84,19 @@ function useOpenInActions(path: string | null, open: (id: string) => Promise<{ o
 }
 
 /**
- * Everything an attachment's control needs: the menu, and picking from it. `enabled: false` (off this computer): no
- * list is read, no menu. A file on another machine (`here: false`): no list is read either, and the menu is what
- * works from here (`openInMenu`).
+ * Everything an attachment's control needs: the menu, and picking from it. `enabled: false`: no list is read, no
+ * menu. A file on another machine, or a window over the tailnet (`tab`), is `here: false`: no list is read either, and
+ * the menu is what works with no app (`newTabMenu`: a new tab, Copy path).
  */
-function useOpenIn(attachment: InboxAttachmentState, version: 'current' | 'sent', enabled = true) {
-  const here = !onAnotherMachine(attachment);
+function useOpenIn(attachment: InboxAttachmentState, version: 'current' | 'sent', enabled = true, tab = false) {
+  const here = !tab && !onAnotherMachine(attachment);
   // A read that did not answer (a restarting Inbox) is asked again for the next file.
   const answer = useOpenInApps(INBOX_OPEN_IN_APPS_URL, enabled && here, attachment.id);
   const [remembered, remember] = useRememberedOpenInApp();
   const menu: OpenInMenu | null = !enabled
     ? null
     : !here
-      ? openInMenu(attachment, [], 'linux', remembered, version)
+      ? newTabMenu(attachment, version)
       : answer?.available
         ? openInMenu(attachment, answer.apps, answer.platform ?? 'linux', remembered, version)
         : null;
@@ -163,8 +165,10 @@ function Status({ status }: { status: { text: string; error: boolean } | null })
 
 /**
  * The pane header's control. On this computer: the split button (or, while
- * the apps are unknown to this server, the new-tab icon). Over the tailnet
- * and on a phone: the new-tab icon for HTML and images, nothing otherwise.
+ * the apps are unknown to this server, the new-tab icon). Over the tailnet:
+ * what a file on another machine shows, a new tab for HTML and images and
+ * Copy path (no server call: the path is the record's). On a phone: the
+ * new-tab icon (its Copy path is in full screen's ⋯ and the tile's menu).
  */
 export function OpenInControl({
   attachment,
@@ -181,8 +185,8 @@ export function OpenInControl({
   /** A phone's 44 px icon. */
   big?: boolean;
 }) {
-  if (surface === 'tab') return <NewTabButton attachment={attachment} version={version} big={big} />;
-  return <OpenInSplit attachment={attachment} version={version} label={label} />;
+  if (surface === 'tab' && big) return <NewTabButton attachment={attachment} version={version} big={big} />;
+  return <OpenInSplit attachment={attachment} version={version} label={label} tab={surface === 'tab'} />;
 }
 
 function NewTabButton({ attachment, version, big }: { attachment: InboxAttachmentState; version: 'current' | 'sent'; big: boolean }) {
@@ -197,9 +201,9 @@ function NewTabButton({ attachment, version, big }: { attachment: InboxAttachmen
   );
 }
 
-function OpenInSplit({ attachment, version, label }: { attachment: InboxAttachmentState; version: 'current' | 'sent'; label: boolean }) {
-  const { here, answer, menu, busy, status, launch, copyPath } = useOpenIn(attachment, version);
-  // A file on another machine with nothing but Copy path: a plain button, not a one-item list.
+function OpenInSplit({ attachment, version, label, tab }: { attachment: InboxAttachmentState; version: 'current' | 'sent'; label: boolean; tab: boolean }) {
+  const { here, answer, menu, busy, status, launch, copyPath } = useOpenIn(attachment, version, true, tab);
+  // A file on another machine (or over the tailnet) with nothing but Copy path: a plain button, not a one-item list.
   if (!here && menu && menu.items.length === 0) return <CopyPathButton id={attachment.id} status={status} copyPath={copyPath} />;
   if (!here && menu) return <SplitButton id={attachment.id} kind={attachment.kind} missingWord="" menu={menu} label={label} busy={busy} status={status} launch={launch} copyPath={copyPath} />;
   if (!answer) return null;
@@ -306,9 +310,10 @@ function SplitButton({
 const knownFiles = new Map<string, { path: string; kind: string } | null>();
 
 /**
- * "Open in" for a file something references, by its project-relative path (Shape's references and Code view, a review's
- * diff headers). The split button, without "Open". Nothing at all when the file is not on this computer, through the
- * tailnet (the apps route refuses it) or on a phone, as for an attachment there is no app to launch. `line` goes along
+ * "Open in" for a file something references, by its project-relative path (a message's code spans, a review's
+ * diff headers). The split button, without "Open". Through the tailnet (the apps route refuses it), and for a file on
+ * the thread's linked machine (asked there, its path there), Copy path alone; nothing at all when the file is not on
+ * the thread's computer, or on a phone, as there is no app to launch. `line` goes along
  * when the app's launcher takes one. `label`: the word "Open" on the button (the code window's header). `note`: added to the button's hover words.
  */
 export function OpenInFile({ scope, path, line, label = false, onListOpenChange, note }: { scope: OpenInFileScope; path: string; line?: number; label?: boolean; onListOpenChange?: (open: boolean) => void; note?: string }) {
@@ -324,7 +329,9 @@ async function checkOpenInFile(scope: OpenInFileScope, path: string): Promise<{ 
   try {
     const found = await inboxApi.openInFileCheck(scope, path);
     const next = found.found && found.path && found.kind ? { path: found.path, kind: found.kind } : null;
-    knownFiles.set(key, next);
+    // Not asked there yet (that machine has not said it serves these reads): nothing known, so nothing kept.
+    if ('thread' in scope && !readsServedFor(scope.thread)) knownFiles.delete(key);
+    else knownFiles.set(key, next);
     return next;
   } catch {
     knownFiles.delete(key);
@@ -338,9 +345,15 @@ function OpenInFileSplit({ scope, path, line, label, onListOpenChange, note }: {
   const key = JSON.stringify([scope, path]);
   const [file, setFile] = useState(() => knownFiles.get(key) ?? null);
   const available = answer?.available === true;
+  // Asked once the app list answered either way: without apps (over the tailnet) a file that is here still has its path.
+  const answered = answer !== null;
+  // A linked machine's file is asked again when that machine's facts change: its marks came, or it is back online.
+  // This computer's own files are not asked again for another machine's comings and goings.
+  const linkedRev = useLinkedReadsRev();
+  const farRev = 'thread' in scope && onLinkedMachine(scope.thread) ? linkedRev : 0;
   useEffect(() => {
     setFile(knownFiles.get(key) ?? null);
-    if (!available) return;
+    if (!answered) return;
     let live = true;
     void checkOpenInFile(scope, path).then((next) => {
       if (live) setFile(next);
@@ -350,9 +363,12 @@ function OpenInFileSplit({ scope, path, line, label, onListOpenChange, note }: {
     };
     // `key` names the scope and the path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, available]);
+  }, [key, answered, farRev]);
   const { busy, status, launch, copyPath } = useOpenInActions(file?.path ?? null, (id) => inboxApi.openInFile(scope, path, id, line), remember);
-  if (!answer?.available || !file) return null;
+  if (!file) return null;
+  // No app to launch here (a window over the tailnet), or the file is on the thread's linked machine (its path there;
+  // an app here cannot open a file that is not on this disk): Copy path alone, as for an attachment there.
+  if (!available || ('thread' in scope && onLinkedMachine(scope.thread))) return <CopyPathButton id={path} status={status} copyPath={copyPath} />;
   const menu = openInMenuFor(file, answer.apps, answer.platform ?? 'linux', remembered, null, false);
   return <SplitButton id={path} kind={file.kind} missingWord="" menu={menu} label={label} busy={busy} status={status} launch={launch} copyPath={copyPath} onOpenChange={onListOpenChange} note={note} />;
 }
@@ -415,9 +431,14 @@ function useCodeHover({ scope, path, line, lineEnd }: CodeHoverWords, raised = f
   const touch = useTouchScreen();
   const [missing, setMissing] = useState(false);
   const [told, setTold] = useState(false);
+  // The read out now: a new rest, or the words gone, stops it (a sleeping machine's read never lingers).
+  const reading = useRef<AbortController | null>(null);
+  useEffect(() => () => reading.current?.abort(), []);
   const hover = useHoverPreview<Extract<OpenInFileCode, { found: true }>>(async () => {
+    reading.current?.abort();
+    const read = (reading.current = new AbortController());
     // Open's own answer comes with the code, so the window opens whole.
-    const [answer] = await Promise.all([inboxApi.openInFileCode(scope, path).catch(() => null), phone ? null : checkOpenInFile(scope, path)]);
+    const [answer] = await Promise.all([inboxApi.openInFileCode(scope, path, read.signal).catch(() => null), phone ? null : checkOpenInFile(scope, path)]);
     setMissing(!answer?.found);
     // Still resting on the words: they say so now, with no second rest.
     if (!answer?.found && (pointerIn.current || document.activeElement === hover.anchorRef.current)) setTold(true);
@@ -703,10 +724,15 @@ function CodeHoverPreview({ contents, path, line, lineEnd, pull, ...window }: {
   );
 }
 
-/** The list a tile's ⋯ and its right-click menu show: Open side by side / full screen, Download, Pin, then the apps and Copy path. */
+/**
+ * The list a tile's ⋯ and its right-click menu show: Open side by side / full screen, Download, Pin, then the apps
+ * and Copy path. A message's file tile (`fileTile`) leads with Add to your reply and Download, then the rest in that order.
+ */
 function TileMenuItems({
   attachment,
   version,
+  fileTile,
+  reusable,
   onOpenAs,
   download,
   pin,
@@ -717,6 +743,10 @@ function TileMenuItems({
 }: {
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
+  /** A message's file tile: Add to your reply first, Download after it, then the rest. */
+  fileTile: boolean;
+  /** Add to your reply (reuse.tsx: the tile button's action and words); false with no provider, as no button. */
+  reusable: boolean;
   onOpenAs?: (view: 'full' | 'side') => void;
   download: string | null;
   /** Pin / Unpin beside Download (the viewer's, ArtifactPinMenuItem); null: no pin. */
@@ -727,31 +757,28 @@ function TileMenuItems({
   onLaunch: (item: OpenInItem) => void;
   onCopyPath: () => void;
 }) {
-  return (
+  const openAs = onOpenAs && (
     <>
-      {onOpenAs && (
-        <>
-          {/* This file in that view; the remembered choice is unchanged (fileView.ts). */}
-          <DropdownMenuItem className="text-xs" onClick={() => onOpenAs('side')} data-open-as="side">
-            <Icon name="sideBySide" size={15} className="ib-appi ib-glyph" />
-            <span className="flex-1">Open side by side</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem className="text-xs" onClick={() => onOpenAs('full')} data-open-as="full">
-            <Icon name="frame" size={15} className="ib-appi ib-glyph" />
-            <span className="flex-1">Open full screen</span>
-          </DropdownMenuItem>
-          {(download || pin || onCopyImage || menu) && <DropdownMenuSeparator />}
-        </>
-      )}
-      {download && (
-        <>
-          {/* The version the tile opens, under the file's own name: an HTML page or a Markdown file is saved, never opened. */}
-          <DropdownMenuItem className="text-xs" render={<a href={download} download={attachment.name} />} data-tile-download={attachment.id}>
-            <Icon name="download" size={15} className="ib-appi ib-glyph" />
-            <span className="flex-1">{version === 'sent' ? 'Download the sent version' : 'Download'}</span>
-          </DropdownMenuItem>
-        </>
-      )}
+      {/* This file in that view; the remembered choice is unchanged (fileView.ts). */}
+      <DropdownMenuItem className="text-xs" onClick={() => onOpenAs('side')} data-open-as="side">
+        <Icon name="sideBySide" size={15} className="ib-appi ib-glyph" />
+        <span className="flex-1">Open side by side</span>
+      </DropdownMenuItem>
+      <DropdownMenuItem className="text-xs" onClick={() => onOpenAs('full')} data-open-as="full">
+        <Icon name="frame" size={15} className="ib-appi ib-glyph" />
+        <span className="flex-1">Open full screen</span>
+      </DropdownMenuItem>
+    </>
+  );
+  const save = download && (
+    // The version the tile opens, under the file's own name: an HTML page or a Markdown file is saved, never opened.
+    <DropdownMenuItem className="text-xs" render={<a href={download} download={attachment.name} />} data-tile-download={attachment.id}>
+      <Icon name="download" size={15} className="ib-appi ib-glyph" />
+      <span className="flex-1">{version === 'sent' ? 'Download the sent version' : 'Download'}</span>
+    </DropdownMenuItem>
+  );
+  const keep = (pin || onCopyImage) && (
+    <>
       {pin && <ArtifactPinMenuItem threadId={pin.threadId} artifactKey={pin.key} name={attachment.name} separator={false} />}
       {onCopyImage && (
         <DropdownMenuItem className="text-xs" onClick={onCopyImage} data-tile-copy-image={attachment.id}>
@@ -759,8 +786,25 @@ function TileMenuItems({
           <span className="flex-1">Copy image</span>
         </DropdownMenuItem>
       )}
-      {(download || pin || onCopyImage) && menu && <DropdownMenuSeparator />}
-      {menu && <OpenInMenuItems kind={attachment.kind} missingWord={missingLabel(attachment)} menu={menu} onLaunch={onLaunch} onCopyPath={onCopyPath} />}
+    </>
+  );
+  const apps = menu && <OpenInMenuItems kind={attachment.kind} missingWord={missingLabel(attachment)} menu={menu} onLaunch={onLaunch} onCopyPath={onCopyPath} />;
+  const lead = (reusable || save) && (
+    <>
+      {reusable && <ReuseMenuItem file={attachment} version={version} />}
+      {save}
+    </>
+  );
+  // With no Open as between them, Download keeps Pin and Copy image beside it, as today.
+  const groups = (fileTile ? (openAs ? [lead, openAs, keep, apps] : [(lead || keep) && <>{lead}{keep}</>, apps]) : [openAs, (save || keep) && <>{save}{keep}</>, apps]).filter(Boolean);
+  return (
+    <>
+      {groups.map((group, index) => (
+        <Fragment key={index}>
+          {index > 0 && <DropdownMenuSeparator />}
+          {group}
+        </Fragment>
+      ))}
     </>
   );
 }
@@ -776,8 +820,9 @@ const NO_SLOT = { order: [], fallback: () => null };
  * A file's menu on a tile and on an Artifacts card (the owner, 2026-11-08: "a
  * simpler, faster way to download attachments ... the context menu should
  * also have Download"). On this computer a ⋯ sits beside the tile (a sibling
- * of its button, never inside it; shown on hover, keyboard focus or open,
- * always on a touch screen). A right-click anywhere on the tile opens the same
+ * of its button, never inside it); on an Artifacts card it shows on hover,
+ * keyboard focus or open, always on a touch screen, and on a message's file
+ * tile always (below). A right-click anywhere on the tile opens the same
  * list at the pointer, here and through the tailnet alike: Open side by side /
  * Open full screen, Download (the version the tile opens, as the file's own
  * name), Pin / Unpin (a thread of this machine, as the viewer's pin), then the
@@ -789,19 +834,28 @@ const NO_SLOT = { order: [], fallback: () => null };
  * An image also gets Copy image: what the browser's own Copy Image leaves, so a
  * paste into a reply is still the same file (reusePaste.ts).
  *
+ * A message's file tile (`fileTile`; the owner, 2026-11-29: "file attachments
+ * need the three ellipses popover menu where one option is an add as an
+ * attachment, the other is download") has its ⋯ everywhere, always shown: on
+ * this computer, through the tailnet and on a phone. Its list leads with Add
+ * to your reply (where the tile's own button was) and Download.
+ *
  * `render` draws the tile (or its wrapper) with `more`, the ⋯ (null off this
- * computer), and `status`, the line that says why a launch or a copy failed,
- * placed inside it where it has a wrapper.
+ * computer, but on a file tile), and `status`, the line that says why a launch
+ * or a copy failed, placed inside it where it has a wrapper.
  */
 export function TileMenu({
   attachment,
   surface,
+  fileTile = false,
   onOpenAs,
   pin: pinOf,
   render,
 }: {
   attachment: InboxAttachmentState;
   surface?: OpenInSurface;
+  /** A message's file tile (AttachmentTiles): the ⋯ on every surface, Add to your reply and Download first. */
+  fileTile?: boolean;
   onOpenAs?: (view: 'full' | 'side') => void;
   /** The file's pin (its thread and artifact key); absent (the tour): none. */
   pin?: { threadId: string; key: string };
@@ -810,7 +864,12 @@ export function TileMenu({
   const version = readableVersion(attachment);
   const source = useInboxFileSource();
   const apps = surface === 'apps';
-  const { menu, status, launch, copyPath, flash } = useOpenIn(attachment, version, apps);
+  const reuse = useReuse();
+  const reusable = fileTile && reuse !== null;
+  // The ⋯: on this computer, and on a message's file tile everywhere.
+  const dots = apps || fileTile;
+  // Over the tailnet or on a phone the tile's menu has a new tab and Copy path (a ⋯ only on a message's file tile).
+  const { menu, status, launch, copyPath, flash } = useOpenIn(attachment, version, apps || (surface === 'tab' && source.writes), surface === 'tab');
   const arm = useMessageArm();
   const [open, setOpen] = useState(false);
   // A source that writes nothing (the tour): no Download, as the viewer's.
@@ -821,7 +880,18 @@ export function TileMenu({
       ? () => void copyImageToClipboard(source.imageUrl(attachment, version), attachment.name).then((ok) => flash(ok ? 'Image copied' : 'Could not copy the image', !ok))
       : null;
   const pin = pinOf && artifactPinnable(pinOf.threadId) ? pinOf : null;
-  const empty = !onOpenAs && !download && !pin && !menu;
+  const empty = !reusable && !onOpenAs && !download && !pin && !menu;
+  // Closed by a key (an item, Escape), the ⋯'s menu puts focus back on the ⋯, as the tile's own button kept it. Not
+  // after a pointer (no ring left on a tile the pointer has left), nor after Open as: that moves focus into the pane.
+  const toPane = useRef(false);
+  const openAs = onOpenAs && ((view: 'full' | 'side') => {
+    toPane.current = true;
+    onOpenAs(view);
+  });
+  const openMenu = (next: boolean) => {
+    if (next) toPane.current = false;
+    setOpen(next);
+  };
   // The wrapper `render` draws, or the tile's own button or link when it draws no wrapper (typed as Base UI's div).
   const trigger = useRef<HTMLDivElement>(null);
   const control = (): HTMLElement | null => {
@@ -829,7 +899,7 @@ export function TileMenu({
     return el ? (el.matches(TILE_CONTROL) ? el : el.querySelector<HTMLElement>(TILE_CONTROL)) : null;
   };
   const context = useContextMenuTrigger({
-    // Anywhere on the tile (its ⋯ and add-to-reply too); never the ⋯'s own popup, which React bubbles here.
+    // Anywhere on the tile (its ⋯ and a gallery picture's add-to-reply too); never the ⋯'s own popup, which React bubbles here.
     itemOf: (target) => (target instanceof Node && trigger.current?.contains(target) ? control() : null),
     idOf: () => attachment.id,
     has: () => !empty,
@@ -842,22 +912,24 @@ export function TileMenu({
   // Shift+F10 stays the rows', cards' and messages' (no new shortcut): the platform's own context-menu key still sends `contextmenu`.
   const { onKeyDown: _key, ...triggerProps } = context.trigger;
   const items = (
-    <TileMenuItems attachment={attachment} version={version} onOpenAs={onOpenAs} download={download} pin={pin} onCopyImage={copyImage} menu={menu} onLaunch={(item) => void launch(item)} onCopyPath={() => void copyPath()} />
+    <TileMenuItems attachment={attachment} version={version} fileTile={fileTile} reusable={reusable} onOpenAs={openAs} download={download} pin={pin} onCopyImage={copyImage} menu={menu} onLaunch={(item) => void launch(item)} onCopyPath={() => void copyPath()} />
   );
   // Far from the view (messageArming.tsx): the same ⋯, with no menu behind it yet; a press arms its message and opens
   // the menu. Only the ⋯ changes: the tile (and its right-click menu) stays the same element, so arming never remounts
   // a tile or its picture (a phone's thread would lose its place).
   const plain =
-    apps && !empty ? (
+    dots && !empty ? (
       <button
         type="button"
         className="ib-att-more"
         aria-label={`More: ${attachment.name}`}
         aria-haspopup="menu"
         aria-expanded={false}
+        // Explicit, as the armed trigger's: Safari's Tab skips a button without one (by default).
+        tabIndex={0}
         data-open-in-more={attachment.id}
         onClick={() => {
-          setOpen(true);
+          openMenu(true);
           arm.arm();
         }}
       >
@@ -866,14 +938,14 @@ export function TileMenu({
     ) : null;
   const more = !arm.armed
     ? plain
-    : apps && !empty ? (
-      <DropdownMenu open={open} onOpenChange={setOpen}>
+    : dots && !empty ? (
+      <DropdownMenu open={open} onOpenChange={openMenu}>
         <Tip content="More">
           <DropdownMenuTrigger render={<button type="button" className="ib-att-more" aria-label={`More: ${attachment.name}`} data-open-in-more={attachment.id} />}>
             <Icon name="dots" size={16} />
           </DropdownMenuTrigger>
         </Tip>
-        <DropdownMenuContent align="end" sideOffset={6} className="min-w-[12rem]" finalFocus={false} data-open-in-menu={attachment.id}>
+        <DropdownMenuContent align="end" sideOffset={6} className="min-w-[12rem]" finalFocus={(type) => !toPane.current && type === 'keyboard'} data-open-in-menu={attachment.id}>
           {items}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -920,8 +992,23 @@ interface FullScreenMoreProps {
  * Open in list is the header's; through the tailnet or on a phone, a new tab.
  */
 export function FullScreenMore(props: FullScreenMoreProps) {
-  return props.surface === 'apps' ? <FullScreenMoreApps {...props} /> : <FullScreenMoreMenu {...props} openIn={null} />;
+  if (props.surface === 'apps') return <FullScreenMoreApps {...props} />;
+  return props.surface === 'tab' ? <FullScreenMoreTab {...props} /> : <FullScreenMoreMenu {...props} openIn={null} />;
 }
+
+/** Through the tailnet or on a phone: the new tab, and Copy path (the record's path; no server call). */
+function FullScreenMoreTab(props: FullScreenMoreProps) {
+  const { status, copyPath } = useOpenInActions(props.attachment.path, NO_LAUNCH, NO_REMEMBER);
+  return (
+    <>
+      <FullScreenMoreMenu {...props} openIn={null} onCopyPath={() => void copyPath()} />
+      <Status status={status} />
+    </>
+  );
+}
+
+const NO_LAUNCH = async () => ({ ok: false });
+const NO_REMEMBER = () => {};
 
 function FullScreenMoreApps(props: FullScreenMoreProps) {
   const { menu, status, launch, copyPath } = useOpenIn(props.attachment, props.version);
@@ -943,14 +1030,15 @@ function FullScreenMoreApps(props: FullScreenMoreProps) {
   );
 }
 
-function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNode }) {
+function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNode; onCopyPath?: () => void }) {
   const { attachment, version } = props;
   // A source that writes nothing (the tour): no Open in, no Download; the menu says so.
   const source = useInboxFileSource();
   const { writes } = source;
   // Through the tailnet or on a phone (or a server without the app list): a new tab, for HTML and images.
   const tab = writes && props.openIn === null && props.surface !== undefined ? newTabUrl(attachment, version) : null;
-  const named = [props.openIn || tab ? 'open in' : null, writes ? 'download' : null, props.versionAction ? 'versions' : null].filter(Boolean).join(', ') || 'not in the tour';
+  const copyPath = writes && props.openIn === null ? props.onCopyPath : undefined;
+  const named = [props.openIn || tab || copyPath ? 'open in' : null, writes ? 'download' : null, props.versionAction ? 'versions' : null].filter(Boolean).join(', ') || 'not in the tour';
   return (
     <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}>
       <DropdownMenuTrigger
@@ -967,7 +1055,13 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
             <span className="flex-1">Open in new tab</span>
           </DropdownMenuItem>
         )}
-        {writes && (props.openIn || tab) && <DropdownMenuSeparator />}
+        {copyPath && (
+          <DropdownMenuItem className="text-xs" onClick={copyPath} data-open-in-item="copy-path">
+            <Icon name="copy" size={15} className="ib-appi ib-glyph" />
+            <span className="flex-1">Copy path</span>
+          </DropdownMenuItem>
+        )}
+        {writes && (props.openIn || tab || copyPath) && <DropdownMenuSeparator />}
         {writes ? (
           <DropdownMenuItem className="text-xs" render={<a href={source.downloadUrl(attachment, version)} download={attachment.name} />} data-attachment-download="">
             <Icon name="download" size={15} className="ib-appi ib-glyph" />

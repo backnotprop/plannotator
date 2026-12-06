@@ -13,6 +13,9 @@
  *
  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
  */
+import { useCallback, useState } from 'react';
+import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
+import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
 import { HostMark, Icon } from '../icons';
 import { canAddRecipient, type RecipientRow } from '../replyRecipients';
 import { labelOf, type SessionLabels } from '../sessionLabels';
@@ -21,6 +24,8 @@ import { recipientNames } from '../thread/recipientNames';
 import { AgentMark, AgentPill } from './AgentPill';
 import { BottomSheet } from './BottomSheet';
 import { SheetLine, SheetRow } from './SheetRow';
+import { SwipeToRemove } from './SwipeToRemove';
+import { SwarmToButton } from '../swarm/SwarmToButton';
 
 
 const AtSign = () => (
@@ -37,10 +42,14 @@ export function PhoneReplyRecipient({
   onOnly,
   onToggle,
   onTagAnother,
+  onRemove,
+  rename,
   section,
   labels,
   folderOf,
   noun = 'reply',
+  max,
+  many,
 }: {
   /** Every agent the sheet offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -53,6 +62,10 @@ export function PhoneReplyRecipient({
   onToggle?: (row: RecipientRow) => void;
   /** The last row, "Tag another agent". Absent: no such row. */
   onTagAnother?: () => void;
+  /** Remove a row's agent from the thread (a row with `removable`): its row swipes left over "Remove". */
+  onRemove?: (row: RecipientRow) => void;
+  /** Rename… (thread/recipientRename.tsx): each agent row it offers has a ⋯, always shown; the row's name becomes the field. */
+  rename?: RecipientRename;
   /** The thread's pane: the sheet is drawn in it. */
   section: HTMLElement | null;
   /** Each session's title, where it has one. */
@@ -61,6 +74,14 @@ export function PhoneReplyRecipient({
   folderOf: (session: string) => string;
   /** What is sent: a reply, or a PR's new thread's first message (`PullThreadStart`), as the sheet and names say it. */
   noun?: 'reply' | 'message';
+  /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
+  max?: number;
+  /**
+   * A swarm thread (swarm/useThreadSwarm.tsx `useSwarmReply`, its rules swarm/swarmReplyPicks.ts): a row's tap ticks it
+   * in or out and the sheet stays open, under its `head` ("Select all"); several agents show as New message's
+   * several-agents button (swarm/SwarmToButton.tsx). Absent: as ever.
+   */
+  many?: RecipientPicks;
 }) {
   const titleOf = (row: RecipientRow) => labelOf(labels, row.session);
   const names = recipientNames(rows, labels, folderOf);
@@ -76,17 +97,25 @@ export function PhoneReplyRecipient({
     ariaLabel: `${noun === 'reply' ? 'Reply' : 'Message'} goes to ${spoken || 'nobody yet'}${ended ? ', ended' : ''}. Change`,
     attrs: { 'data-recipient': '', 'data-recipient-chosen': chosenIds.join(' ') },
   };
+  const renames = useRowRename(rename, open, () => document);
+  // A row's menu is drawn in the sheet: the sheet keeps focus inside itself, and its menu rises from its foot.
+  const [sheet, setSheet] = useState<HTMLElement | null>(null);
+  const listRef = useCallback((node: HTMLDivElement | null) => setSheet(node?.closest<HTMLElement>('[data-sheet]') ?? null), []);
   return (
     <>
       {!first ? (
         <AgentPill {...control} label="Choose an agent" ask />
       ) : chosen.length === 1 ? (
         <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : null} />
+      ) : many ? (
+        <SwarmToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
       ) : (
         <AgentMark {...control} host={first.host} agent={first.session} count={chosen.length} />
       )}
-      <BottomSheet open={open} onClose={() => onOpen(false)} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
-        <div className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
+      {/* Escape, the scrim or a drag down with a row's menu or rename field open: that closes first, the sheet stays. */}
+      <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
+        <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
+          {many?.head?.(true)}
           {rows.map((row) => {
             const on = chosenIds.includes(row.session);
             if (row.start) {
@@ -118,42 +147,85 @@ export function PhoneReplyRecipient({
               );
             }
             const title = titleOf(row);
-            const named = names.get(row.session) ?? { name: title ?? row.label, detail: undefined };
-            return (
+            const named = names.get(row.session) ?? { name: title ?? row.label, added: null, detail: undefined };
+            // A swarm thread: a row that can be ticked ticks; an ended one, or one on an older Plannotator, is main's.
+            const swarmTick = many?.ticks(row) ? many : undefined;
+            const offers = renameOffers(rename, row);
+            if (offers && renames.renaming === row.session) {
+              // Rename…: the sidebar's agent name field in the title's place (thread/recipientRename.tsx). Still the
+              // list's option, chosen or not, as the row it stands in for; a paste in the field is the field's, not the reply's.
+              return (
+                <div key={row.session} className="ib-sheet-row" role="option" aria-selected={on} data-recipient-row={row.session} data-recipient-rename={row.session} onPaste={(event) => event.stopPropagation()}>
+                  <span className="ib-sheet-mark">
+                    <HostMark host={row.host} agent={row.session} />
+                  </span>
+                  {renames.field(row, title ?? row.label)}
+                </div>
+              );
+            }
+            const tick = !onToggle || swarmTick ? (
+              <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
+                <Icon name="check" size={13} />
+              </span>
+            ) : (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={on}
+                aria-label={`Also send to ${named.name}`}
+                className="ib-sheet-tick"
+                data-recipient-tick={row.session}
+                disabled={!canAddRecipient(row, chosenIds, rows, max)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggle(row);
+                }}
+              >
+                <Icon name="check" size={13} />
+              </button>
+            );
+            const sheetRow = (
               <SheetRow
                 key={row.session}
                 host={row.host}
                 agent={row.session}
                 title={named.name}
+                titleAdded={named.added}
                 detail={named.detail}
                 selected={on}
-                disabled={row.alone === false}
+                disabled={swarmTick ? !swarmTick.can(row) : row.alone === false}
                 attrs={{ 'data-recipient-row': row.session }}
-                onClick={() => onOnly(row)}
+                // A swarm thread: the row ticks its agent in or out (its circle only shows it), and the sheet stays open.
+                onClick={() => (swarmTick ? swarmTick.onRow(row) : onOnly(row))}
                 end={
-                  !onToggle ? (
-                    <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
-                      <Icon name="check" size={13} />
-                    </span>
+                  offers ? (
+                    <>
+                      <RecipientRowMenu
+                        session={row.session}
+                        name={named.name}
+                        words={REPLY_BOX_WORDS}
+                        open={renames.menuFor === row.session}
+                        onOpenChange={(next) => renames.onMenu(row.session, next)}
+                        onRename={() => renames.start(row.session)}
+                        container={sheet}
+                        phone
+                        className="ib-sheet-dots"
+                      />
+                      {tick}
+                    </>
                   ) : (
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={on}
-                    aria-label={`Also send to ${named.name}`}
-                    className="ib-sheet-tick"
-                    data-recipient-tick={row.session}
-                    disabled={!canAddRecipient(row, chosenIds, rows)}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onToggle(row);
-                    }}
-                  >
-                    <Icon name="check" size={13} />
-                  </button>
+                    tick
                   )
                 }
               />
+            );
+            // An agent the person can remove from the thread: its row slides left over "Remove" (SwipeToRemove.tsx).
+            return row.removable && onRemove ? (
+              <SwipeToRemove key={row.session} session={row.session} onRemove={() => onRemove(row)}>
+                {sheetRow}
+              </SwipeToRemove>
+            ) : (
+              sheetRow
             );
           })}
           {onTagAnother && (

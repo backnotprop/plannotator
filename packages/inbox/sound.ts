@@ -1,33 +1,33 @@
 /**
- * The Inbox's sounds: a soft two-tone doorbell ("Ding-dong", chosen by the
- * owner from twelve) for a new question or a new thread, and one quiet "Felt"
- * note for a plain reply in a thread the person already has. Both are
- * generated live with Web Audio, so there are no audio files. Design of
- * record: .product/approved/inbox-sound/ (kept privately, not in this repo).
+ * The Inbox's sound: a soft two-tone doorbell ("Ding-dong", chosen by the
+ * owner from twelve), generated live with Web Audio, so there are no audio
+ * files. Design of record: .product/approved/inbox-sound/ (kept privately, not
+ * in this repo).
  *
- * When they play (the person's choice, `InboxSoundSettings.when`; the rules
- * are soundRing.ts): "for every agent message" (the default) rings the
- * Ding-dong for a new question or thread and plays the note for a plain reply;
- * "when an agent asks you or starts a thread" only the Ding-dong.
- * Either way only while no Inbox tab is in front, and one list read plays one
- * sound (the Ding-dong when it brought a question or a new thread). A question
- * rings unless another question came within 30 s; a plain reply plays unless
- * any news came within 30 s, and never holds a question back; a tab coming to
- * the front ends both bursts. Play in Settings plays the Ding-dong. It does
- * not depend on notifications. Several Inbox tabs ring once:
+ * When it rings (the person's choice, `InboxSoundSettings.when`; the rules
+ * are soundRing.ts): "for every agent message" (the default) for any new
+ * message from an agent (a reply, a new thread, a question); "when an agent
+ * asks you or starts a thread" for a new question or a new thread.
+ * Either way only while no Inbox tab is in front, and one list read rings
+ * once. A question rings unless another question came within 30 s; a plain
+ * reply rings unless any news came within 30 s, and never holds a question
+ * back; a tab coming to the front ends both bursts. It does not depend on
+ * notifications. Several Inbox tabs ring once:
  * they share a BroadcastChannel (who is in front, who rang) and a tab rings
  * only while it holds a short lock (a Web Lock, or localStorage without one).
  *
  * Chrome lets a page play sound only after a click or key press in that tab,
- * so the AudioContext is made and resumed on the first gesture ("armed").
+ * so with the sound on the AudioContext is made while the page is idle after load (suspended until then) and resumed
+ * on the first gesture ("armed"); with it off, or a gesture before that idle moment, the gesture makes it, as it
+ * always did.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { INBOX_SOUND_DEFAULT_VOLUME, INBOX_SOUND_DEFAULT_WHEN, inboxSoundWhen, isInboxSoundVolume, type InboxSoundSettings, type InboxSoundWhen } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
-import { decideRing, heardRing, QUIET_GATE, RING_LOCK_MS, type RangFor, type RingGate, type RingNews, type RingSound } from './soundRing';
+import { decideRing, heardRing, QUIET_GATE, RING_LOCK_MS, type RangFor, type RingGate, type RingNews } from './soundRing';
 
-export { decideRing, heardRing, plainMessageRings, questionRings, QUIET_GATE, RING_BURST_MS, RING_LOCK_MS, ringsFor, type RangFor, type RingGate, type RingNews, type RingSound } from './soundRing';
+export { decideRing, heardRing, plainMessageRings, questionRings, QUIET_GATE, RING_BURST_MS, RING_LOCK_MS, ringsFor, type RangFor, type RingGate, type RingNews } from './soundRing';
 
 // ───────────────────────────── The sound ─────────────────────────────
 
@@ -55,39 +55,6 @@ export const DING_DONG: readonly Note[] = [
 export const DING_DONG_MS = 1100;
 
 const ATTACK = 0.005;
-
-export const FELT_D5 = 440 * Math.pow(2, 5 / 12);
-const FELT_LEVEL = 0.1585;
-const FELT_TAU = 0.16;
-const FELT_PARTIALS = [
-  { ratio: 1, amp: 1, tau: FELT_TAU },
-  { ratio: 3.93, amp: 0.1, tau: FELT_TAU / 5 },
-  { ratio: 9.2, amp: 0.015, tau: FELT_TAU / 12 },
-  { ratio: 2, amp: 0.04, tau: FELT_TAU / 2 },
-] as const;
-const FELT_LENGTH = 0.45;
-const FELT_ATTACK = 0.003;
-const FELT_FADE = 0.008;
-
-function scheduleFelt(ctx: AudioContext, master: GainNode): void {
-  const start = ctx.currentTime;
-  for (const partial of FELT_PARTIALS) {
-    const amp = FELT_LEVEL * partial.amp;
-    const peak = amp * Math.exp(-FELT_ATTACK / partial.tau);
-    const tail = amp * Math.exp(-(FELT_LENGTH - FELT_FADE) / partial.tau);
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(FELT_D5 * partial.ratio, start);
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(peak, start + FELT_ATTACK);
-    gain.gain.exponentialRampToValueAtTime(tail, start + FELT_LENGTH - FELT_FADE);
-    gain.gain.exponentialRampToValueAtTime(tail / 1000, start + FELT_LENGTH);
-    osc.connect(gain).connect(master);
-    osc.start(start);
-    osc.stop(start + FELT_LENGTH + 0.01);
-  }
-}
 
 function scheduleNote(ctx: AudioContext, master: GainNode, note: Note): void {
   const now = ctx.currentTime + note.t;
@@ -121,15 +88,25 @@ function autoplayPolicy(): string | null {
   }
 }
 
-/** One AudioContext for the page, made on the first gesture (or the first Play). */
+/** One AudioContext for the page, made at the first idle moment after load (or the first gesture or Play before it). */
 class InboxAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
 
-  /** Make the context (and resume it): call from a click or key press. */
+  /**
+   * Make the context ahead of the first gesture (the page idle after load): it starts suspended where the browser
+   * wants a gesture first, and making it takes long enough that the first press felt late when it was made there.
+   * The gesture then only resumes it (`arm`), which is what the browsers' unlock asks for.
+   */
+  prepare(): void {
+    this.ensure();
+  }
+
+  /** Make the context if it is not made yet, and resume it: call from a click or key press. */
   arm(): void {
     const ctx = this.ensure();
-    if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    // Not only 'suspended': WebKit also has 'interrupted' (a call, another app's audio), which a gesture resumes too.
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
   }
 
   unlock(): boolean {
@@ -140,14 +117,13 @@ class InboxAudio {
     return allowed || ctx.state === 'running';
   }
 
-  /** Play `sound` at `volume` (10–100). Without a context yet, nothing (a ring before the first gesture is lost). */
-  play(volume: number, sound: RingSound, options: { create: boolean }): boolean {
+  /** Play the sound at `volume` (10–100). Without a context yet, nothing (a ring before the first gesture is lost). */
+  play(volume: number, options: { create: boolean }): boolean {
     const ctx = options.create ? this.ensure() : this.ctx;
     if (!ctx || !this.master) return false;
     if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
     this.master.gain.value = Math.max(0, Math.min(1, volume / 100));
-    if (sound === 'note') scheduleFelt(ctx, this.master);
-    else for (const note of DING_DONG) scheduleNote(ctx, this.master, note);
+    for (const note of DING_DONG) scheduleNote(ctx, this.master, note);
     return true;
   }
 
@@ -284,6 +260,11 @@ export interface InboxSound {
   setWhen: (next: InboxSoundWhen) => Promise<boolean>;
 }
 
+/** The context is made at the page's first idle moment after load, and no later than this. */
+const SOUND_PREPARE_LATEST_MS = 3000;
+/** Without requestIdleCallback (Safari): this long after the hook mounts. */
+const SOUND_PREPARE_FALLBACK_MS = 1000;
+
 /** The gestures a browser may count as a user activation. */
 const ARMING_EVENTS = ['pointerdown', 'pointerup', 'click', 'touchend', 'keydown'] as const;
 
@@ -338,7 +319,9 @@ export function useInboxSound(options: {
   if (audio.current === null) audio.current = new InboxAudio();
   const [armed, setArmed] = useState(() => typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive === true);
   const armedRef = useRef(armed);
-  armedRef.current = armed;
+  // Never back to false: the gesture sets the ref at once and `armed` only in a transition, so an urgent render before
+  // that transition commits still reads `armed` false, and a ring in that window must still play.
+  armedRef.current = armedRef.current || armed;
   const [playing, setPlaying] = useState(false);
   const playingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gate = useRef<RingGate>(QUIET_GATE);
@@ -358,13 +341,30 @@ export function useInboxSound(options: {
       if (!userActivated()) return;
       audio.current?.arm();
       armedRef.current = true;
-      setArmed(true);
+      // Only Settings' sound row reads `armed` (rings read `armedRef`): drawn after the press, not inside it.
+      startTransition(() => setArmed(true));
     };
     for (const type of ARMING_EVENTS) window.addEventListener(type, arm, { capture: true });
     return () => {
       for (const type of ARMING_EVENTS) window.removeEventListener(type, arm, { capture: true });
     };
   }, [armed]);
+
+  // With the sound on (as read from the Inbox, not the default before it answers), the context is made once the page
+  // is idle after load (`prepare`), so the first press only resumes it. With it off, nothing is made ahead: the first
+  // gesture makes it, as before, and turning the sound on later prepares it at the next idle moment.
+  const prepareAhead = options.settings != null && options.settings.enabled;
+  useEffect(() => {
+    if (!prepareAhead || armedRef.current) return;
+    const prepare = () => audio.current?.prepare();
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(prepare, { timeout: SOUND_PREPARE_LATEST_MS });
+      const cancel = typeof window.cancelIdleCallback === 'function' ? window.cancelIdleCallback.bind(window) : null;
+      return () => cancel?.(handle);
+    }
+    const timer = setTimeout(prepare, SOUND_PREPARE_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [prepareAhead]);
 
   // The tabs tell each other who is in front and who rang.
   useEffect(() => {
@@ -461,11 +461,10 @@ export function useInboxSound(options: {
     }
     const decided = decideRing(gate.current, { now, enabled, when, armed: armedRef.current, inFront: pageInFront(), otherTabInFront: otherTabInFront(), ...news });
     gate.current = decided.gate;
-    const sound = decided.sound;
-    if (!sound) return decided.rangFor;
+    if (!decided.ring) return decided.rangFor;
     // This tab rings, or another that decided the same within the lock's hold does: either way the bell rang for it.
     void withRingLock(() => {
-      audio.current?.play(settingsRef.current.volume, sound, { create: true });
+      audio.current?.play(settingsRef.current.volume, { create: true });
       try {
         channel.current?.postMessage({ type: 'rang', id: id.current, at: now, asked: decided.rangFor.asks, fresh: decided.rangFor.fresh } satisfies ChannelMessage);
       } catch {
@@ -500,7 +499,7 @@ export function useInboxSound(options: {
     // Play is a click: it arms the sound too.
     audio.current?.arm();
     setArmed(true);
-    audio.current?.play(volume ?? settingsRef.current.volume, 'bell', { create: true });
+    audio.current?.play(volume ?? settingsRef.current.volume, { create: true });
     setPlaying(true);
     if (playingTimer.current) clearTimeout(playingTimer.current);
     playingTimer.current = setTimeout(() => setPlaying(false), DING_DONG_MS);

@@ -4,8 +4,8 @@
  * also have Download"). A right-click on a tile at a message's foot, or on an
  * Artifacts card, opens the tile's menu at the pointer with Download: the
  * version the tile opens, saved under the file's own name (an HTML page and a
- * Markdown file too, never opened). On this computer the tile's ⋯ holds the
- * same list, and a picture in the gallery opens it too; an image's list has
+ * Markdown file too, never opened). The tile's ⋯ holds the same list
+ * (tileMenuEverywhere.test.tsx: off this computer too), and a picture in the gallery opens it too; an image's list has
  * Copy image, which pastes back into a reply as the same file. A touch keeps
  * the browser's own menu.
  * The viewer's bar beside the thread has Download for every kind, for the
@@ -170,7 +170,8 @@ test.skipIf(!hasDom)('on this computer the tile ⋯ and the right-click list the
   await rightClick(host!.querySelector(`[data-attachment-id="${plan.id}"]`)!);
   await until(() => contextMenu() !== null, 'the right-click menu');
   expect(labelsOf(contextMenu()!)).toEqual(dotsLabels);
-  expect(dotsLabels).toEqual(['Open side by side', 'Open full screen', 'Download', 'VS Code', 'Default app', 'Copy path']);
+  // A message's file tile: Download first (Add to your reply before it where a reply takes files), then today's list.
+  expect(dotsLabels).toEqual(['Download', 'Open side by side', 'Open full screen', 'VS Code', 'Default app', 'Copy path']);
   // An item acts as the ⋯'s does.
   await act(async () => contextMenu()!.querySelector<HTMLElement>('[data-open-as="side"]')!.click());
   expect(opened).toEqual([`${plan.id}:side`]);

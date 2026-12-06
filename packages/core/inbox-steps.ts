@@ -5,9 +5,9 @@
  *
  * Steps are their own records (store.ts, `steps.jsonl`): nothing that routes,
  * lists, counts unread or notifies reads them. The window shows them behind
- * the foot's steps button and in the thread's Board card; agents send them
- * only while the person has the switch on (Settings → Capabilities,
- * config.json `inboxSteps`, off by default).
+ * the foot's steps button while the person's Checklist switch is on
+ * (Settings → Capabilities, config.json `inboxSteps`, on unless turned off);
+ * agents send them whatever the switch says.
  *
  * Pure: no runtime APIs, so the window, the server and the tools share it.
  */
@@ -76,11 +76,23 @@ export function inboxStepsProgress(steps: readonly Pick<InboxStep, "step" | "sta
   };
 }
 
-/** A status as an agent may send it: trimmed, any case. Anything else is refused by the caller. */
+const INBOX_STEP_STATUS_ALIASES: Readonly<Record<string, InboxStepStatus>> = {
+  active: "doing",
+  in_progress: "doing",
+  "in-progress": "doing",
+  "in progress": "doing",
+  pending: "todo",
+  completed: "done",
+  complete: "done",
+  skipped: "dropped",
+};
+
+/** A status as an agent may send it: trimmed, any case, or a common other word for one (`in_progress`, `pending`, `completed`, `skipped`). Anything else is refused by the caller. */
 export function inboxStepStatusOf(value: unknown): InboxStepStatus | null {
   if (typeof value !== "string") return null;
   const key = value.trim().toLowerCase();
-  return (INBOX_STEP_STATUSES as readonly string[]).includes(key) ? (key as InboxStepStatus) : null;
+  if ((INBOX_STEP_STATUSES as readonly string[]).includes(key)) return key as InboxStepStatus;
+  return Object.hasOwn(INBOX_STEP_STATUS_ALIASES, key) ? INBOX_STEP_STATUS_ALIASES[key]! : null;
 }
 
 /**
