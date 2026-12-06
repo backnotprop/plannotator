@@ -22,7 +22,7 @@
  * Activity and becomes `#settings/activity` in place.
  */
 
-export const SETTINGS_SECTIONS = ['general', 'appearance', 'capabilities', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'activity', 'archived', 'storage', 'about'] as const;
+export const SETTINGS_SECTIONS = ['general', 'appearance', 'capabilities', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'labels', 'devices', 'machines', 'accounts', 'voice', 'activity', 'archived', 'storage', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SETTINGS_SECTION_LABEL: Record<SettingsSection, string> = {
