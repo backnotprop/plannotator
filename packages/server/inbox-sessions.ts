@@ -207,6 +207,8 @@ interface SeenSession {
   taken?: number;
   /** The id of the last item it took as a turn: what a launch's failed turn was for (`launchTurnItem`). */
   tookId?: string;
+  /** When it took that item: this entry outlives a restart of the session's process, whose turns came later. */
+  tookAt?: number;
   /** The last time it was seen idle (busy false); null when never. Decides whether an automatic mark went into a turn. */
   idleAt?: number | null;
   /**
@@ -778,6 +780,7 @@ export function createInboxLiveSessions(options: {
     if (!entry) return;
     entry.taken = (entry.taken ?? 0) + 1;
     entry.tookId = id;
+    entry.tookAt = now();
   };
 
   const isLive = (entry: SeenSession) =>
@@ -1499,10 +1502,10 @@ export function createInboxLiveSessions(options: {
   };
 
   /** A live session's turn state (a launched thread's run line); null when it is not live. */
-  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null } | null => {
+  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null } | null => {
     const entry = sessions.get(session);
     return entry && isLive(entry)
-      ? { busy: entry.busy, busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null }
+      ? { busy: entry.busy, busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null }
       : null;
   };
 

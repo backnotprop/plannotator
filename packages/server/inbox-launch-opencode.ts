@@ -361,8 +361,11 @@ interface OpenCodeServer {
   busySince: number | null;
   /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
   failed?: LaunchTurnError | null;
-  /** The session's count of items taken when its last turn ended (`launchTurnItem`): null before one did. */
-  takenBefore?: number | null;
+  /**
+   * Since when an item the session took is this server's next turn's (`launchTurnItem`): its spawn, then each turn's
+   * end. The item the session took before a restart is never the new server's.
+   */
+  itemsSince: number;
   stderr: string;
   ended: Promise<number>;
   events: AbortController;
@@ -434,8 +437,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         note(s.launchId, s.session, openCodeTurnErrorNote(text), `opencode-error-${s.launchId}-${key}`);
         // The run line's "couldn't answer" (`turnError`), until the next turn starts; Try again sends the item the
         // plugin handed it for this turn (`delivered`), if it took one since the turn before.
-        s.failed = { key, text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(s.session), s.takenBefore ?? null) };
-        s.takenBefore = ctx.bridge.runStateOf(s.session)?.taken ?? null;
+        s.failed = { key, text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(s.session), s.itemsSince) };
+        s.itemsSince = Date.now();
         threads?.onChange();
         return;
       }
@@ -443,7 +446,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       case "session.execution.interrupted":
         s.busySince = null;
         s.failed = null;
-        s.takenBefore = ctx.bridge.runStateOf(s.session)?.taken ?? null;
+        s.itemsSince = Date.now();
         threads?.onChange();
         return;
       case "permission.asked":
@@ -508,7 +511,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: openCodeCause(text), output: text };
     }
-    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
+    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
     s.ended = proc.exited.then((code) => {
       s.exited = true;
       s.exitCode = code;

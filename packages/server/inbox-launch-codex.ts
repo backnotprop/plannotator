@@ -490,6 +490,8 @@ interface CodexProcess {
   failed?: LaunchTurnError | null;
   /** The item each turn not yet ended was handed for (`deliver`'s `item`), by turn id: what its failure's Try again sends. */
   items?: Map<string, string | null>;
+  /** The last turn that ended, by id: a `turn/start` answer read after that turn's `turn/completed` keeps nothing in `items`. */
+  endedTurn?: string | null;
 }
 
 /** A restart under way (`resume`): what cancelled it, and when it is over. */
@@ -630,6 +632,7 @@ export function createCodexLaunchHost(
         // A turn not begun through `deliver` (none recorded) was for nothing Try again may send.
         const item = typeof turn.id === "string" ? (p.items?.get(turn.id) ?? null) : null;
         if (typeof turn.id === "string") p.items?.delete(turn.id);
+        p.endedTurn = typeof turn.id === "string" ? turn.id : null;
         if (turn.status === "failed") {
           const text = typeof turn.error?.message === "string" ? turn.error.message : (p.turnError ?? "");
           if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `codex ${p.thread}: the turn ended with an error: ${text.slice(0, 2000)}`);
@@ -954,12 +957,18 @@ export function createCodexLaunchHost(
       if (signal.aborted) return { failed: "stopped" };
       const input = [{ type: "text", text, text_elements: [] }];
       // The turn's item, for its failure's Try again (a steered one: the turn's latest).
-      const forTurn = (id: unknown) => typeof id === "string" && (p.items ??= new Map()).set(id, item ?? null);
+      // A turn whose `turn/completed` was read first (the same stdout chunk) is over: nothing is kept for it, and the
+      // failure it ended in, if any, is the item's.
+      const forTurn = (id: unknown) => {
+        if (typeof id !== "string") return;
+        if (id !== p.endedTurn) (p.items ??= new Map()).set(id, item ?? null);
+        else if (p.failed?.item === null) p.failed = { ...p.failed, item: item ?? null };
+      };
       try {
         const started = await request(p, "turn/start", { threadId: thread, input });
         const id = started.turn?.id;
         forTurn(id);
-        if (typeof id === "string" && !p.turn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) p.turn = { id, since: Date.now() };
+        if (typeof id === "string" && id !== p.endedTurn && !p.turn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) p.turn = { id, since: Date.now() };
         threads?.onChange();
         return "delivered";
       } catch (error) {

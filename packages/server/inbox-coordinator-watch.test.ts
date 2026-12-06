@@ -45,7 +45,7 @@ interface Shape {
   mergedMany?: string[];
   pull?: { state: "open" | "merged"; checks?: "passing" | "failing" | null };
   /** `byCoordinator`: the launch record keeps the coordinator's own stop (`stopped_by_coordinator_at`). */
-  run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string; noRetry?: boolean };
+  run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string; noRetry?: boolean; turnError?: boolean };
   takenOver?: boolean;
 }
 
@@ -60,7 +60,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
   const coordinators = createInboxCoordinators(dir);
   const runOf = (id: string): InboxRun | null => {
     const r = id === "msg_chat" ? state.chatRun : state.shapes.get(id)?.run;
-    return r ? ({ state: r.state, launch_id: `lch_${id}`, agent: "codex", project: "ledger", folder: "/x", since: iso(r.since ?? T0), again: false, stopped_by_person: !!r.byPerson, cause: r.cause ?? null, untrusted: false, attach_command: null, ...(r.noRetry ? { no_retry: true } : {}) } as InboxRun) : null;
+    return r ? ({ state: r.state, launch_id: `lch_${id}`, agent: "codex", project: "ledger", folder: "/x", since: iso(r.since ?? T0), again: false, stopped_by_person: !!r.byPerson, cause: r.cause ?? null, untrusted: false, attach_command: null, ...(r.noRetry ? { no_retry: true } : {}), ...(r.turnError ? { turn_error: true } : {}) } as InboxRun) : null;
   };
   const threadIn = (entry: CoordinatorThreadIn["entry"]): CoordinatorThreadIn => {
     const id = entry.thread_id;
@@ -900,6 +900,24 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.watch.check()).toBe(0);
     expect(w.notes).toHaveLength(0);
     expect(w.watch.notRunning(w.id)).toEqual({ why: "cannot", threads: 1, reminders: 0, cause: "T3 Code never connected.", agent: "codex" });
+  });
+
+  test("a failed turn with nothing to send again (no_retry) is woken; when the note cannot be written it is `cannot`, never a Try again its run line lacks", () => {
+    const w = setup();
+    ended(w, { state: "failed", turnError: true, noRetry: true, since: T0 });
+    asks(w);
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    w.state.noteFails = true;
+    expect(w.watch.check()).toBe(0);
+    expect(w.watch.notRunning(w.id)?.why).toBe("cannot");
+    // The same line with Try again: `failed`, the run line's.
+    const v = setup();
+    ended(v, { state: "failed", turnError: true, since: T0 });
+    asks(v);
+    later(v, 2 * COORDINATOR_WATCH_GAP_MS);
+    v.state.noteFails = true;
+    expect(v.watch.check()).toBe(0);
+    expect(v.watch.notRunning(v.id)?.why).toBe("failed");
   });
 
   test("Restart with nothing said while its chat is live or starting writes nothing (two windows, a double press)", () => {

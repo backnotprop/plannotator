@@ -8,7 +8,7 @@ export function stubBridge(dataDir: string, store: InboxStore) {
   const polls = new Map<string, { count: number; last: number }>();
   const busy = new Map<string, boolean>();
   const handed = new Map<string, number>();
-  const took = new Map<string, { count: number; id: string }>();
+  const took = new Map<string, { count: number; id: string; at: number }>();
   const isLive = (session: string) => {
     const entry = polls.get(session);
     return !!entry && Date.now() - entry.last < 2_000;
@@ -27,8 +27,8 @@ export function stubBridge(dataDir: string, store: InboxStore) {
         const event = (await req.json()) as { session: string; host: string; type: string; id?: string; busy?: boolean };
         if (event.type === "delivered" && event.id) {
           store.recordDelivery(event.id, { host: event.host, session: handedAs.get(event.id) ?? event.session });
-          // What the session took as a turn, as the Inbox's bridge counts it (`taken`, `tookId`).
-          took.set(event.session, { count: (took.get(event.session)?.count ?? 0) + 1, id: event.id });
+          // What the session took as a turn, as the Inbox's bridge counts it (`taken`, `tookId`, `tookAt`).
+          took.set(event.session, { count: (took.get(event.session)?.count ?? 0) + 1, id: event.id, at: Date.now() });
         }
         if (event.type === "state") busy.set(event.session, event.busy === true);
         return Response.json({ ok: true });
@@ -59,7 +59,7 @@ export function stubBridge(dataDir: string, store: InboxStore) {
     polls,
     runStateOf: (session: string) => {
       const entry = polls.get(session);
-      return entry && Date.now() - entry.last < 2_000 ? { busy: busy.get(session) === true, busySince: null, polls: entry.count, taken: took.get(session)?.count ?? 0, tookId: took.get(session)?.id ?? null } : null;
+      return entry && Date.now() - entry.last < 2_000 ? { busy: busy.get(session) === true, busySince: null, polls: entry.count, taken: took.get(session)?.count ?? 0, tookId: took.get(session)?.id ?? null, tookAt: took.get(session)?.at ?? null } : null;
     },
     stop: () => server.stop(true),
   };

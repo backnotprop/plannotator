@@ -238,6 +238,30 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(notes()).toHaveLength(1);
   }, 30_000);
 
+  test("after the server restarts, a turn that fails before the plugin says which item it took offers no Try again: the answered root is never sent again", async () => {
+    const t = setup({ state: { turnMs: 300 } });
+    const root = await t.send("Tidy the readme.");
+    await until("the root taken", async () => (t.launch.sweep(true), t.store.message(root.id)!.delivery && (await t.launch.runOf(root.id))?.state === "working"));
+    await until("the root's turn ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    const launchId = t.store.message(root.id)!.launch!.id;
+    const pid = t.fake.starts()[0]!.pid;
+    expect((await t.stopRoute(launchId))!.status).toBe(200);
+    await until("the server ended", () => !t.fake.alive(pid));
+
+    t.fake.set({ turnMs: 100, failTurn: "No API key for provider openai.", deliveredLate: true });
+    const { reply } = t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    await until("a second server", () => t.fake.starts()[1]);
+    await until("the reply said delivered, late", () => t.store.message(reply.id)!.delivery);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+    await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+    expect(t.store.threadMessageIds(root.id).filter((id) => t.store.message(id)!.sent_again_to)).toEqual([]);
+  }, 30_000);
+
   test("Stop ends the server; the next reply starts one that watches the session from the start, and the reply goes in there", async () => {
     const t = setup({ state: { turnMs: 60_000 } });
     const root = await t.send("A long job.");

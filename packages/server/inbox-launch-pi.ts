@@ -420,8 +420,11 @@ interface PiProcess {
   turnError: { text: string; timer: ReturnType<typeof setTimeout> | null } | null;
   /** The last run's error once noted (its note is in the thread): null once a run starts. */
   failed?: LaunchTurnError | null;
-  /** The session's count of items taken when its last run ended (`launchTurnItem`): null before one did. */
-  takenBefore?: number | null;
+  /**
+   * Since when an item the session took is this process's next run's (`launchTurnItem`): its spawn, then each run's
+   * end. The item the session took before a restart is never the new process's.
+   */
+  itemsSince: number;
   /** Notes said before the agent named its new session (an extension's dialog at its start): written once it has. */
   later?: (() => void)[];
 }
@@ -661,10 +664,10 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     if (event.type === "agent_end" && event.willRetry !== true) {
       const error = piTurnError(event.messages);
       holdError(p, error === undefined ? null : error);
-      if (error === undefined) p.takenBefore = takenNow(p);
+      if (error === undefined) p.itemsSince = Date.now();
     } else if (event.type === "agent_settled") {
       turnErrorNote(p);
-      p.takenBefore = takenNow(p);
+      p.itemsSince = Date.now();
     }
     // A compaction may continue the run (an overflow): the held error waits for it.
     else if (event.type === "compaction_start" && p.turnError?.timer) {
@@ -695,12 +698,10 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const key = `${at}-${++errorNotes}`;
     note(p.launchId, p.session, piTurnErrorNote(held.text, NAME), `pi-error-${p.launchId}-${key}`, true);
     // The run line's "couldn't answer" (`turnError`), until the next run starts; Try again sends the item the
-    // extension handed it for this run (`delivered`), if it took one since the run before.
-    p.failed = { key, text: held.text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(p.session), p.takenBefore ?? null) };
-    p.takenBefore = takenNow(p);
+    // extension handed it for this run (`delivered`), if it took one since the run before on this process.
+    p.failed = { key, text: held.text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(p.session), p.itemsSince) };
+    p.itemsSince = Date.now();
   };
-  /** How many items the session took so far (its connection's `delivered`), null while it is not connected. */
-  const takenNow = (p: PiProcess): number | null => ctx.bridge.runStateOf(p.session)?.taken ?? null;
 
   type SpawnResult = { ok: true; session: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; stray?: true };
 
@@ -741,7 +742,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       return { ok: false, cancelled: false, missing: false, text: piCause(text), output: text };
     }
     // A new session of an agent that picks its own id is kept under the launch until it says which.
-    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null };
+    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now() };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;

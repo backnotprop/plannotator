@@ -348,6 +348,23 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.fake.turnTexts().filter((text) => text.includes("Plan the move."))).toHaveLength(1);
   });
 
+  test("a turn that fails as it starts (its end read before turn/start's answer): the line is \"couldn't answer\" for that message, never stuck working, and Try again sends it", async () => {
+    const t = setup();
+    const root = await t.send("Plan the move.");
+    await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    t.fake.set({ failTurn: "You've hit your usage limit.", failAtOnce: true });
+    const reply = t.store.sendReply(root.id, { words: "Now the ledger.", idempotency_key: "reply-ledger" }).reply!;
+    await until("the reply marked delivered", () => t.store.message(reply.id)!.delivery);
+    const run = await until("the failed line", async () => (t.launch.sweep(true), ((await t.launch.runOf(root.id))?.turn_error ? await t.launch.runOf(root.id) : null)));
+    expect(run).toMatchObject({ state: "failed", turn_error: true });
+    expect(run!.no_retry).toBeUndefined();
+
+    t.fake.set({});
+    await t.retryRoute(root.launch!.id);
+    await until("the reply went in again", () => t.fake.turnTexts().filter((text) => text.includes("Now the ledger.")).length === 2);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+  });
+
   for (const what of ["a Ship note", "another thread's message"] as const) {
     test(`a failed turn for ${what}: the line offers no Try again, and a press sends nothing again`, async () => {
       const t = setup();

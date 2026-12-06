@@ -130,12 +130,13 @@ export interface LaunchTurnError {
 
 /**
  * The item a plugin-fed host's turn that just ended was for (Pi, Oh My Pi, OpenCode: their plugin hands the session
- * its items and says which with `delivered`): the last one the session took, when it took one since `before` (its
- * `taken` count when the turn before ended, null for none seen yet); null when it took none (a turn no item began).
+ * its items and says which with `delivered`): the last one the session took, when it took it at or after `since` (when
+ * this process started, then when its turn before ended); null when it took none since (a turn no item began, or one
+ * that failed before its `delivered` came: the item the session took before is an answered one, never sent again).
  */
-export function launchTurnItem(live: LaunchLive | null, before: number | null): string | null {
-  if (!live?.tookId) return null;
-  return before === null || (live.taken ?? 0) > before ? live.tookId : null;
+export function launchTurnItem(live: LaunchLive | null, since: number): string | null {
+  if (!live?.tookId || typeof live.tookAt !== "number") return null;
+  return live.tookAt >= since ? live.tookId : null;
 }
 
 /**
@@ -220,6 +221,8 @@ export interface LaunchLive {
   taken?: number;
   /** The id of the last item it took as a turn (its connection's `delivered`), when it took one. */
   tookId?: string | null;
+  /** When it took that item (ms): the item kept across a restart of its process is not the new process's turn's. */
+  tookAt?: number | null;
 }
 
 /** One read of every session the host knows: a session's state by its `session_ref`, `absent` when not listed. */
