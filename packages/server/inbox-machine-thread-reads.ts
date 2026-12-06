@@ -1,15 +1,30 @@
 /**
  * A linked machine's thread read through the forward (`/api/inbox/m/<machine>/threads/:id`, inbox-machines.ts):
- *  - while the link is marked offline it is answered at once (`503 machine_offline`), as the linked-reads routes are,
- *    never after a wait to the request's limit on a link that swallows packets; and the link dials again now, as a
- *    write to that machine makes it, so a computer that just woke opens its threads on the window's next read;
- *  - otherwise its headers wait the forward's limit (`PEER_LINK_TIMINGS.requestMs`), and its body is given up once
- *    `MACHINE_THREAD_SILENCE_MS` pass with no byte from that machine between its chunks (before, a stall mid-body held
- *    the read for good).
+ *  - it always goes to that machine, on its own request (`PeerLink.request`, a fetch of its own, never the link's dial),
+ *    so a computer that just woke opens the thread at once, as before;
+ *  - while the link is marked offline its answer has `MACHINE_AWAY_THREAD_WAIT_MS` to start, not the forward's 15 s,
+ *    then it is `503 machine_offline`: within the window's own waits, so the pane says that machine is asleep and a
+ *    Send's fresh read in Decision mode is held for it (`awayThreadRead`); and the link is poked to dial again now, as
+ *    a write to that machine pokes it;
+ *  - otherwise its headers wait the forward's limit (`PEER_LINK_TIMINGS.requestMs`);
+ *  - its body is given up once `MACHINE_THREAD_SILENCE_MS` pass with no byte from that machine between its chunks
+ *    (before, a stall mid-body held the read for good).
  */
 
 /** This long with no byte from that machine between a forwarded thread read's chunks and the read is given up. */
 export const MACHINE_THREAD_SILENCE_MS = 30_000;
+
+/**
+ * A thread read of a machine marked offline: this long for its answer to start, then `machine_offline`.
+ * Shorter than the window's first wait for a thread (THREAD_READ_TIMEOUT_MS, 8 s, packages/inbox/app/constants.ts) and
+ * a Send's fresh read (SEND_READ_MS, 10 s, packages/inbox/apiWrite.ts), so they get that answer, not their own timeout.
+ * Longer than a machine that is up can take to start its answer: its thread read sends headers once the JSON is built
+ * (`windowThreadRead`, inbox.ts), which may first wait up to 3 s for git on a project it has not read yet
+ * (INBOX_REPO_GIT_TIMEOUT_MS, inbox-repos.ts) and 250 ms for a launched thread's run line (RUN_FIRST_READ_WAIT_MS,
+ * inbox-launch.ts), plus building a large thread's JSON; and over a slow tailnet (300 ms round trips) a fresh TLS
+ * connection and the request take about four round trips (1.2 s). About 4.5 s at worst: 5 s.
+ */
+export const MACHINE_AWAY_THREAD_WAIT_MS = 5_000;
 
 /** The forwarded route that is a thread read: `threads/:id` (not the archived list, not a thread's other reads). */
 const MACHINE_THREAD_READ_ROUTE = /^threads\/(?!archived$)[^/]+$/;
@@ -24,15 +39,41 @@ export interface AwayPeer {
 }
 
 /**
- * Whether a forwarded read is answered `machine_offline` at once: a GET of a thread or of a linked-reads route
- * (`linkedReads`) while that machine is marked offline. When it is, the link is poked first, as a write to an offline
- * machine pokes it (a read that went to the network would have poked it too, `PeerLink.request`).
+ * Whether a forwarded linked-reads read (`linkedReads`) is answered `machine_offline` at once: a GET while that machine
+ * is marked offline. When it is, the link is poked first, as a write to an offline machine pokes it.
  */
 export function answersAwayAtOnce(peer: AwayPeer, method: string, route: string, linkedReads: readonly RegExp[]): boolean {
-  if (method !== "GET" || peer.state !== "offline") return false;
-  if (!isMachineThreadRead(route) && !linkedReads.some((read) => read.test(route))) return false;
+  if (method !== "GET" || peer.state !== "offline" || !linkedReads.some((read) => read.test(route))) return false;
   peer.poke();
   return true;
+}
+
+/** The link to a machine as a forwarded thread read uses it (`PeerLink`). */
+export interface ThreadReadPeer extends AwayPeer {
+  request(route: string, search: string, init: { method: "GET"; headers: Record<string, string>; signal?: AbortSignal; timeoutMs?: number }): Promise<Response>;
+}
+
+/**
+ * A forwarded thread read (see the top of this file): that machine's answer, silence-limited, or null when none came
+ * (the forward answers `machine_offline`).
+ */
+export async function forwardThreadRead(
+  peer: ThreadReadPeer,
+  route: string,
+  search: string,
+  headers: Record<string, string>,
+  outer: AbortSignal,
+  timers: SilenceTimers = REAL_TIMERS,
+): Promise<Response | null> {
+  const away = peer.state === "offline";
+  if (away) peer.poke();
+  const silence = new AbortController();
+  try {
+    const answer = await peer.request(route, search, { method: "GET", headers, signal: AbortSignal.any([outer, silence.signal]), ...(away ? { timeoutMs: MACHINE_AWAY_THREAD_WAIT_MS } : {}) });
+    return silenceLimited(answer, MACHINE_THREAD_SILENCE_MS, () => silence.abort(), timers);
+  } catch {
+    return null;
+  }
 }
 
 /** The timers the silence limit runs on (tests give their own clock). */

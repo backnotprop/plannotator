@@ -1,7 +1,7 @@
 /**
  * Two real Inboxes linked through B's tailnet door listener: with B away behind a link that swallows packets, a thread
- * read of B through A's forward is answered `machine_offline` at once (inbox-machine-thread-reads.ts), never after the
- * forward's 15 s limit to the answer's headers, longer than the window's own 8 s wait.
+ * read of B through A's forward is answered `machine_offline` after the short wait (MACHINE_AWAY_THREAD_WAIT_MS,
+ * inbox-machine-thread-reads.ts), within the window's own 8 s, never after the forward's 15 s limit to the headers.
  *
  * What regresses: a thread read of a machine known to be away waiting out the request's limit, so the window gives up
  * with "The Inbox did not answer" first, and a Send's fresh read in Decision mode fails instead of being held for that
@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { THREAD_READ_TIMEOUT_MS } from "../inbox/app/constants";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
@@ -101,7 +102,7 @@ describe("a thread read of a linked machine marked away", () => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   });
 
-  test("B away behind a link that swallows packets: a thread read through A answers machine_offline at once, never after the 15 s request limit", async () => {
+  test("B away behind a link that swallows packets: a thread read through A answers machine_offline after the short wait, within the pane's 8 s, never after the 15 s request limit", async () => {
     const threadUrl = `${at(a!)}/api/inbox/m/${machineB}/threads/${thread}`;
     expect((await fetch(threadUrl)).status).toBe(200);
     b!.stop();
@@ -109,14 +110,13 @@ describe("a thread read of a linked machine marked away", () => {
     // B's door port now takes connections and never answers (a link that drops packets: nothing refuses).
     const hole = Bun.listen({ hostname: "127.0.0.1", port: Number(new URL(doorB).port), socket: { data() {}, open() {} } });
     try {
-      const started = Date.now();
-      const read = await fetch(threadUrl);
-      expect(Date.now() - started).toBeLessThan(5_000);
-      expect(read.status).toBe(503);
-      expect(((await read.json()) as Json).code).toBe("machine_offline");
-      // The poke it made redials into the hole: B stays marked away, so the next read is answered at once too.
-      const again = await fetch(threadUrl);
-      expect([again.status, ((await again.json()) as Json).code]).toEqual([503, "machine_offline"]);
+      for (const attempt of ["first", "after the poke's redial into the hole (B stays marked away)"]) {
+        const started = Date.now();
+        const read = await fetch(threadUrl);
+        const took = Date.now() - started;
+        expect([attempt, read.status, ((await read.json()) as Json).code]).toEqual([attempt, 503, "machine_offline"]);
+        expect(took).toBeLessThan(THREAD_READ_TIMEOUT_MS);
+      }
     } finally {
       hole.stop(true);
     }
