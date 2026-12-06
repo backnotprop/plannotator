@@ -15,7 +15,8 @@
  *   very end of the rows drawn (the indicator dragged to the bottom) keeps the view at the end while the steps go on,
  *   to the last row, as a computer's list goes there in one drag. A touch, a wheel, a key or a press on the list stops
  *   that at once, as does the person's scroll up, also one the page hears no input for (a screen reader, find in page),
- *   but not the view moved as rows in view take their real height; and it never lasts past `HOLD_MS`.
+ *   but not the view moved as rows in view take their real height; and it lasts no longer than `HOLD_MS` after the
+ *   last step that drew rows, and never past `HOLD_MAX_MS`.
  *   Otherwise it never draws the whole list by itself: fewer rows keep opening a thread and Back fast.
  * - A step that adds rows to a run ending above the view (a fling went past it into the next group) holds a row in the
  *   view where it is, as a phone's list has no scroll anchoring.
@@ -64,12 +65,18 @@ const SETTLE = 1;
  * view up with the end (the list got shorter) or the end down (rows in view got taller), not both: measured at most
  * 9 px at a step (WebKit and Chromium, titles short to long; the view up alone to 337 px, the end down alone to 146 px;
  * 13 px in all over a drag), here 36 px on a 607 px view. Added up over looks (a step or a scroll, one a frame) each
- * within `AWAY_MS` of the one before: a slow scroll, which each step puts back, so each finds it a little up.
+ * within `AWAY_MS` of the one before: a slow scroll, which each step puts back, so each finds it a little up. (A look
+ * that finds the view back at the end does not start the count again: the keeping put it there, after noise and the
+ * slow scroll alike.)
  */
 const AWAY = 0.06;
+/** `AWAY` at least this (px): a short view (a phone held sideways, about 280 px) leaves the measured noise a margin. */
+const AWAY_MIN_PX = 32;
 const AWAY_MS = 100;
-/** The longest a drag to the bottom keeps the view at the end, whatever happens. */
+/** How long a drag to the bottom keeps the view at the end after the last step that drew rows (or the drag). */
 const HOLD_MS = 3000;
+/** The longest it keeps the view there from the drag, though steps go on drawing rows. */
+const HOLD_MAX_MS = 10_000;
 /** Steps after every row is drawn that the keeping may go on (the last rows taking their height), whatever happens. */
 const DRAWN_STEPS = SETTLE + 2;
 /** The person's input the driver hears (its `input`): on the list, and where a key or a mouse button's release lands. */
@@ -173,7 +180,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
    * step a frame, the view kept at its growing end, to the last row. It ends: on the person's input, at once (a touch, a
    * wheel, a key, a press on the list: the list's `input`); on their scroll up (`free`), or one the page heard no input
    * for (`movedUp`); once the end stood still `SETTLE` steps with nothing left to draw; `DRAWN_STEPS` steps after every
-   * row is drawn and `HOLD_MS` after the drag, whatever happens; when a thread covers the list, or the list shows another
+   * row is drawn, `HOLD_MS` after the last step that drew rows (or the drag) and `HOLD_MAX_MS` after the drag, whatever
+   * happens; when a thread covers the list, or the list shows another
    * project, view or filter, or stops growing.
    */
   let pinned = false;
@@ -211,7 +219,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       awayPx = (t - awayAt <= AWAY_MS ? awayPx : 0) + px;
       awayAt = t;
     }
-    return Math.max(px, awayPx) > AWAY * root.clientHeight;
+    return Math.max(px, awayPx) > Math.max(AWAY * root.clientHeight, AWAY_MIN_PX);
   };
 
   const lastRow = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(id)}"]`);
@@ -242,8 +250,10 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     const root = body.current;
     if (!now.on || !root) return false;
     // A scroll up whose event has not come yet, or one the page heard no input for: the view is not pulled back to the
-    // end. Nor ever past `HOLD_MS` from the drag.
-    if (pinned && ((free ? leftEnd(root) : movedUp(root)) || performance.now() - pinnedAt > HOLD_MS)) pinned = false;
+    // end. Nor past `HOLD_MS` from the last step that drew rows (a slow phone may still be drawing), nor ever past
+    // `HOLD_MAX_MS` from the drag.
+    const t = performance.now();
+    if (pinned && ((free ? leftEnd(root) : movedUp(root)) || t - Math.max(pinnedAt, lastStep) > HOLD_MS || t - pinnedAt > HOLD_MAX_MS)) pinned = false;
     const view = now.paused ? null : root.getBoundingClientRect();
     let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];

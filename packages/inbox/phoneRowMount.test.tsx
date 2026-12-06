@@ -89,6 +89,8 @@ let scrolledTo: number | null = null;
 let flat = false;
 /** How much shorter the list is than its rows at 90 px (rows that came into view took their real, shorter height). */
 let shorter = 0;
+/** The list's view height (`VIEW`, a phone held upright; a test sets it shorter). */
+let view = VIEW;
 const realRect = hasDom ? Element.prototype.getBoundingClientRect : null;
 const realFromPoint = hasDom ? document.elementFromPoint : null;
 const box = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect;
@@ -98,9 +100,10 @@ beforeEach(() => {
   scrolledTo = null;
   flat = false;
   shorter = 0;
+  view = VIEW;
   Element.prototype.getBoundingClientRect = function (this: Element) {
     if (scrolledTo === null || !host) return box(0, 0);
-    if (this.classList.contains('ib-lbody')) return box(0, VIEW);
+    if (this.classList.contains('ib-lbody')) return box(0, view);
     if (flat) return box(0, 0);
     if (this.matches('.ib-group > [data-thread-id]')) return box([...host.querySelectorAll('.ib-group > [data-thread-id]')].indexOf(this) * ROW - scrolledTo, ROW);
     return box(0, 0);
@@ -203,8 +206,8 @@ const scrollTo = (px: number) => {
   scrolledTo = px;
   const el = list();
   if (!Object.getOwnPropertyDescriptor(el, 'scrollTop')) {
-    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: (px: number) => void (scrolledTo = Math.max(0, Math.min(px, el.scrollHeight - VIEW))) });
-    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => VIEW });
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: (px: number) => void (scrolledTo = Math.max(0, Math.min(px, el.scrollHeight - view))) });
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => view });
     Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => el.querySelectorAll('.ib-group > [data-thread-id]').length * ROW - shorter });
   }
   act(() => void el.dispatchEvent(new Event('scroll')));
@@ -699,15 +702,15 @@ test.skipIf(!hasDom)('a scroll up after such a drag whose event comes after the 
 });
 
 /** The indicator dragged to the bottom, the finger lifted (no input of the person's after): the list keeps the view at its end. */
-async function dragToBottom() {
-  draw({ phone: true });
+async function dragToBottom(sections?: InboxListSection[]) {
+  draw({ phone: true, sections });
   scrollTo(0);
   await settle();
   send(list(), 'touchstart');
   send(list(), 'touchend');
-  scrollTo(drawnIds().length * ROW - VIEW);
+  scrollTo(drawnIds().length * ROW - view);
   await frame();
-  expect(scrolledTo).toBe(drawnIds().length * ROW - VIEW);
+  expect(scrolledTo).toBe(drawnIds().length * ROW - view);
   expect(drawnIds().length).toBeLessThan(N);
 }
 
@@ -764,6 +767,53 @@ test.skipIf(!hasDom)('such a drag keeps the view at the end no longer than its t
   } finally {
     performance.now = realNow;
   }
+}, LONG);
+
+test.skipIf(!hasDom)('on a slow phone still drawing rows past three seconds such a drag keeps the view at the end, until ten seconds from the drag', async () => {
+  const realNow = performance.now.bind(performance);
+  let skew = 0;
+  performance.now = () => realNow() + skew;
+  try {
+    // More rows than the steps of ten seconds here draw.
+    const rows = Array.from({ length: 4 * N }, (_, i) => row(i));
+    await dragToBottom([{ id: 'new', label: 'New', threads: rows }]);
+    /** The view moved up 20 px with no input: true when the keeping put it back. */
+    const kept = async () => {
+      const left = scrolledTo! - 20;
+      scrollTo(left);
+      await frame();
+      return scrolledTo !== left;
+    };
+    // Each step on this phone comes 2.5 s after the one before (each draws rows), so the list keeps drawing.
+    skew = 2_500;
+    await frame();
+    skew = 5_000;
+    expect(await kept()).toBe(true);
+    skew = 7_500;
+    await frame();
+    expect(drawnIds().length).toBeLessThan(rows.length);
+    skew = 10_001;
+    expect(await kept()).toBe(false);
+  } finally {
+    performance.now = realNow;
+  }
+}, LONG);
+
+test.skipIf(!hasDom)('on a short view (a phone held sideways) resize noise added up does not end such a drag’s keeping; a scroll up a little larger does', async () => {
+  view = 280;
+  await dragToBottom();
+  // Rows taking their real height move the view up 10 px, twice a frame apart: 20 px in all (more than 6% of 280 px).
+  for (let i = 0; i < 2; i++) {
+    scrollTo(scrolledTo! - 10);
+    await frame();
+    expect(scrolledTo).toBe(list().scrollHeight - view);
+  }
+  // A screen reader's scroll up of 40 px: left where it is.
+  const left = scrolledTo! - 40;
+  scrollTo(left);
+  await settle();
+  expect(scrolledTo).toBe(left);
+  expect(drawnIds().length).toBeLessThan(N);
 }, LONG);
 
 test.skipIf(!hasDom)('such a drag keeps the view at the end only a few steps after every row is drawn, though the rows at the end go on moving it', async () => {
