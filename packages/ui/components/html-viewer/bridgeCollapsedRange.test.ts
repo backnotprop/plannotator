@@ -43,8 +43,19 @@ const constant = (name: string): number => {
 const KEEP_MS = constant('LOST_PLACE_KEEP_MS');
 const MAX_QUOTE = constant('MAX_SELECTION_TEXT');
 
-type Target = { kind: 'range'; range: Range | null; text: string; markerless: boolean; searchBackoffUntil?: number };
+/** The bridge's `var NAME = <literal>;` line, verbatim, so the harness runs with the shipped values. */
+const declaration = (name: string): string => {
+  const match = new RegExp(`var ${name} = [^\\n]*?;`).exec(BRIDGE_SCRIPT);
+  if (!match) throw new Error(`bridge no longer defines ${name}`);
+  return match[0];
+};
+
+type Target = {
+  kind: 'range'; range: Range | null; text: string; markerless: boolean; searchBackoffUntil?: number; revive?: boolean;
+};
 type Record = { id: string; params: { anchor: { id: string } | null }; targets: Target[] };
+/** What a MutationObserver hands the bridge, as much of it as the bridge reads. */
+type Mutation = { type: 'childList' | 'characterData'; target: Node; addedNodes: Node[] };
 
 /** The bridge's per-pass target refresh in this document, on a clock the test moves. */
 function bridge() {
@@ -59,19 +70,26 @@ function bridge() {
      var deadSearchBudget = Infinity;
      var deadSearchSkipped = false;
      var clock = 1000;
+     ${['QUOTE_BLOCK_TAGS', 'QUOTE_CONTEXT_EXTRA', 'QUOTE_CONTEXT_LEVELS', 'QUOTE_CONTEXT_MAX_TEXT', 'QUOTE_CANDIDATES_MAX', 'REVIVE_TEXT_BUDGET'].map(declaration).join('\n')}
      function monotonicNow() { return clock; }
      function isViewerOverlayNode() { return false; }
      function resolveAnchorElement(anchor) { return anchor ? document.getElementById(anchor.id) : null; }
-     ${['rangeAlive', 'findTextRange', 'notePlace', 'rangeAtPlace', 'sameWords', 'rangeCollapsed', 'deadSearchAllowed', 'noteDeadSearchResult', 'refreshRecordTargets'].map(extractFunction).join('\n')}
+     ${[
+       'rangeAlive', 'findTextRange', 'indexPageText', 'rangeInPageText', 'wordsOnly', 'quoteBlock', 'quoteContext',
+       'findQuoteInContext', 'noteRevivals', 'reviveSearchAllowed', 'anchorDigest', 'notePlace', 'rangeAtPlace',
+       'sameWords', 'rangeCollapsed', 'deadSearchAllowed', 'noteDeadSearchResult', 'refreshRecordTargets',
+     ].map(extractFunction).join('\n')}
      return {
        rangeAlive: rangeAlive,
        refresh: function(record) { deadSearchBudget = Infinity; refreshRecordTargets(record); },
+       mutated: function(mutations, records) { noteRevivals(mutations, records); },
        pageChanged: function() { domGeneration += 1; },
        advance: function(ms) { clock += ms; },
      };`,
   )(document, NodeFilter, constant('DEAD_SEARCH_BACKOFF_MS'), constant('DEAD_SEARCH_BACKOFF_MAX_MS'), KEEP_MS, MAX_QUOTE) as {
     rangeAlive: (range: Range | null) => boolean;
     refresh: (record: Record) => void;
+    mutated: (mutations: Mutation[], records: Record[]) => void;
     pageChanged: () => void;
     advance: (ms: number) => void;
   };
@@ -134,28 +152,36 @@ describe.skipIf(!hasDom)('a text highlight whose text leaves the page', () => {
     expect(back.toString()).toBe('et revenue fell');
   });
 
-  // Guards the accepted limit: a page that destroys the row and builds a new one with identical text (most
-  // virtualizers) leaves the highlight unanchored, reported so, rather than guessed onto the new nodes. A reload
-  // restores it from its stored text (restoreAnnotation, not exercised here).
-  test('the row recreated with identical text: stays unanchored and is reported unanchored', () => {
+  // Guards the virtualized page (most virtualizers): the row is destroyed when it scrolls away and a new one with
+  // identical text is built when it scrolls back. The highlight is unanchored while the row is away and back on
+  // the new row's words once the page adds them, at exactly the quoted characters.
+  test('the row recreated with identical text: unanchored while away, back on the new row when it is built', () => {
     const { list, range, record, b } = setup(
       '<div id="l"><p id="r0">First row</p><p id="r1">The quoted sentence.</p><p id="r2">Last row</p></div>',
       'r1', 4, 10, 'quoted',
     );
     liveRemove(byId('r1'), [range]);
-    pass(record, b);
-    const again = document.createElement('p');
-    again.textContent = 'The quoted sentence.';
-    liveInsert(list, again, byId('r2'), [range]);
+    b.mutated([{ type: 'childList', target: list, addedNodes: [] }], [record]);
     for (let i = 0; i < 3; i += 1) {
       pass(record, b);
       expect(record.targets[0]!.range).toBeNull();
       expect(reportedUnanchored(record, b)).toBe(true);
     }
+    const again = document.createElement('p');
+    again.textContent = 'The quoted sentence.';
+    liveInsert(list, again, byId('r2'), [range]);
+    b.mutated([{ type: 'childList', target: list, addedNodes: [again] }], [record]);
+    pass(record, b);
+    const back = record.targets[0]!.range!;
+    expect(reportedUnanchored(record, b)).toBe(false);
+    expect(back.startContainer).toBe(again.firstChild!);
+    expect(back.startOffset).toBe(4);
+    expect(back.toString()).toBe('quoted');
   });
 
   // Guards: two rows share the quoted word; the highlighted row leaves (scrolled away) and later a new copy of it
-  // is mounted. In no pass may the highlight sit on the other row ("Revenue grew."), and it is reported unanchored.
+  // is mounted. In no pass may the highlight sit on the other row ("Revenue grew."): unanchored while its row is
+  // away, then on the new copy of its own row.
   test('two rows share the word, the highlighted one is removed: never placed on the other row', () => {
     const { list, range, record, b } = setup(
       '<div id="l"><p id="r0">Revenue grew.</p><p id="r1">Revenue fell.</p></div>',
@@ -163,18 +189,19 @@ describe.skipIf(!hasDom)('a text highlight whose text leaves the page', () => {
     );
     liveRemove(byId('r1'), [range]);
     for (let i = 0; i < 3; i += 1) {
+      b.mutated([{ type: 'childList', target: list, addedNodes: [byId('r0')] }], [record]);
       pass(record, b);
       expect(rowOf(record)).not.toBe('r0');
       expect(reportedUnanchored(record, b)).toBe(true);
     }
     const again = document.createElement('p');
+    again.id = 'r1-again';
     again.textContent = 'Revenue fell.';
     liveInsert(list, again, null, [range]);
-    for (let i = 0; i < 3; i += 1) {
-      pass(record, b);
-      expect(rowOf(record)).not.toBe('r0');
-      expect(reportedUnanchored(record, b)).toBe(true);
-    }
+    b.mutated([{ type: 'childList', target: list, addedNodes: [again] }], [record]);
+    pass(record, b);
+    expect(rowOf(record)).toBe('r1-again');
+    expect(reportedUnanchored(record, b)).toBe(false);
   });
 
   // Guards (identical rows): the middle of three identical rows is removed; the highlight never moves to a neighbour.
@@ -217,23 +244,30 @@ describe.skipIf(!hasDom)('a text highlight whose text leaves the page', () => {
     expect(back.endOffset).toBe(7);
   });
 
-  // Guards (text node replaced, replaceChild): the new node is not the node the person highlighted.
-  test('the text node replaced by a new one (replaceChild): unanchored, not re-found', () => {
+  // Guards (text node replaced, replaceChild, as a framework re-render does): the new node holds the same words
+  // in the same row, so the highlight is back on it; a replacement with other words leaves it unanchored.
+  test('the text node replaced by a new one (replaceChild): back on the new node only when it says the same', () => {
     const { range, record, b } = setup(
       '<div id="l"><p id="r0">Revenue grew.</p><p id="r1">Revenue fell.</p></div>',
       'r1', 0, 7, 'Revenue',
     );
     const row = byId('r1');
-    const old = row.firstChild as Text;
-    const fresh = document.createTextNode('Revenue fell.');
+    const other = document.createTextNode('Revenue rose.');
     // replaceChild = remove the old child, insert the new one at its index.
-    liveRemove(old, [range]);
+    liveRemove(row.firstChild!, [range]);
+    liveInsert(row, other, row.firstChild, [range]);
+    b.mutated([{ type: 'childList', target: row, addedNodes: [other] }], [record]);
+    pass(record, b);
+    expect(record.targets[0]!.range).toBeNull();
+    expect(reportedUnanchored(record, b)).toBe(true);
+
+    const fresh = document.createTextNode('Revenue fell.');
+    liveRemove(other, [range]);
     liveInsert(row, fresh, row.firstChild, [range]);
-    for (let i = 0; i < 3; i += 1) {
-      pass(record, b);
-      expect(record.targets[0]!.range).toBeNull();
-      expect(reportedUnanchored(record, b)).toBe(true);
-    }
+    b.mutated([{ type: 'childList', target: row, addedNodes: [fresh] }], [record]);
+    pass(record, b);
+    expect(record.targets[0]!.range!.startContainer).toBe(fresh);
+    expect(record.targets[0]!.range!.toString()).toBe('Revenue');
   });
 
   // Guards (rewrite, then removal): once lost, nothing ever falls back to the first occurrence in the document.
@@ -445,6 +479,207 @@ describe.skipIf(!hasDom)('a text highlight whose text leaves the page', () => {
     const range = setup('<p id="r0">Revenue fell.</p>', 'r0', 0, 7, 'Revenue');
     Object.defineProperty(range.range, 'collapsed', { get() { throw new Error('page getter'); } });
     expect(() => pass(range.record, range.b)).not.toThrow();
+  });
+});
+
+/** A virtualized list: rows of their own words, built and destroyed as they "scroll" in and out. */
+const ROW_WORDS = (n: number) => `Section ${n}. Charlie Dunn owns this part and reviews it every week with Bob Tully.`;
+
+function virtualList(rows: number[]) {
+  document.body.innerHTML = '<div id="list"></div>';
+  const list = byId('list');
+  const built = new Map<number, HTMLElement>();
+  const show = (n: number, ranges: Range[] = []) => {
+    const row = document.createElement('section');
+    row.id = `s${n}`;
+    const p = document.createElement('p');
+    p.textContent = ROW_WORDS(n);
+    row.appendChild(p);
+    const after = [...built.keys()].filter((k) => k > n).sort((a, z) => a - z)[0];
+    liveInsert(list, row, after === undefined ? null : built.get(after)!, ranges);
+    built.set(n, row);
+    return { type: 'childList' as const, target: list, addedNodes: [row] as Node[] };
+  };
+  const hide = (n: number, ranges: Range[] = []) => {
+    liveRemove(built.get(n)!, ranges);
+    built.delete(n);
+    return { type: 'childList' as const, target: list, addedNodes: [] as Node[] };
+  };
+  for (const n of rows) show(n);
+  return { list, built, show, hide };
+}
+
+/** A live highlight on `words` in row n's paragraph, painted once. */
+function highlightIn(row: HTMLElement, words: string) {
+  const text = row.querySelector('p')!.firstChild as Text;
+  const at = text.data.indexOf(words);
+  const range = document.createRange();
+  range.setStart(text, at);
+  range.setEnd(text, at + words.length);
+  const b = bridge();
+  const record = makeRecord(range, words);
+  b.refresh(record);
+  expect(record.targets[0]!.range).toBe(range);
+  return { range, record, b };
+}
+
+/** Counts whole-scope text sweeps (findTextRange / findQuoteInContext) while `run` runs. */
+function countSweeps(run: () => void): number {
+  const original = document.createTreeWalker;
+  let sweeps = 0;
+  document.createTreeWalker = function counting(this: Document, ...args: Parameters<Document['createTreeWalker']>) {
+    sweeps += 1;
+    return original.apply(this, args);
+  } as Document['createTreeWalker'];
+  try {
+    run();
+  } finally {
+    document.createTreeWalker = original;
+  }
+  return sweeps;
+}
+
+describe.skipIf(!hasDom)('a highlight whose text the page builds again (virtualized pages)', () => {
+  // Guards the reported bug: scrolled away and back over and over, the highlight is back on the rebuilt row
+  // every time, on exactly its words, as ONE target (never a second copy of it).
+  test('scrolled away and back five times: back each time, one target, page untouched', () => {
+    const page = virtualList([1, 2, 3, 4]);
+    const words = 'reviews it every week';
+    const { record, b } = highlightIn(page.built.get(3)!, words);
+    for (let cycle = 0; cycle < 5; cycle += 1) {
+      // The live Range of this cycle (the one the highlight came back on), moved by the DOM as a browser does.
+      const range = record.targets[0]!.range!;
+      b.mutated([page.hide(3, [range]), page.hide(4, [range])], [record]);
+      pass(record, b);
+      expect(reportedUnanchored(record, b)).toBe(true);
+      b.mutated([page.show(3, [range]), page.show(4, [range])], [record]);
+      pass(record, b);
+      expect(record.targets).toHaveLength(1);
+      const back = record.targets[0]!.range!;
+      expect(reportedUnanchored(record, b)).toBe(false);
+      expect((back.startContainer.parentNode!.parentNode as Element).id).toBe('s3');
+      expect(back.toString()).toBe(words);
+    }
+  });
+
+  // Guards: every row shares the quoted words ("reviews it every week"); while its own row is away the highlight
+  // never lands on a neighbour that is built, and it comes back on its own row.
+  test('words every row shares: never on another row while its own is away', () => {
+    const page = virtualList([1, 2, 3, 4, 5]);
+    const { range, record, b } = highlightIn(page.built.get(2)!, 'reviews it every week');
+    b.mutated([page.hide(1, [range]), page.hide(2, [range])], [record]);
+    b.mutated([page.show(6, [range]), page.show(7, [range])], [record]);
+    pass(record, b);
+    expect(record.targets[0]!.range).toBeNull();
+    b.mutated([page.show(2, [range])], [record]);
+    pass(record, b);
+    expect((record.targets[0]!.range!.startContainer.parentNode!.parentNode as Element).id).toBe('s2');
+  });
+
+  // Guards ambiguity: two blocks with identical text both on the page leave the highlight unanchored rather than
+  // guess which one the person commented on.
+  test('two identical blocks on the page: unanchored, not guessed', () => {
+    document.body.innerHTML = '<div id="l"><p id="a">The same long sentence appears in two places on this page.</p></div>';
+    const list = byId('l');
+    const { range, record, b } = highlightIn(list, 'long sentence');
+    liveRemove(byId('a'), [range]);
+    const one = document.createElement('p');
+    one.textContent = 'The same long sentence appears in two places on this page.';
+    const two = one.cloneNode(true) as HTMLElement;
+    liveInsert(list, one, null, [range]);
+    liveInsert(list, two, null, [range]);
+    b.mutated([{ type: 'childList', target: list, addedNodes: [one, two] }], [record]);
+    pass(record, b);
+    expect(record.targets[0]!.range).toBeNull();
+    expect(reportedUnanchored(record, b)).toBe(true);
+  });
+
+  // Guards the cost of a highlight whose text is gone for good: page changes that never bring its words back cost
+  // no text sweep at all (only a lookup in the added text), on a page that keeps mutating.
+  test('text removed for good: no sweep of the page per change, however many changes', () => {
+    const page = virtualList([1, 2, 3]);
+    const { range, record, b } = highlightIn(page.built.get(2)!, 'Section 2.');
+    b.mutated([page.hide(2, [range])], [record]);
+    pass(record, b);
+    const sweeps = countSweeps(() => {
+      for (let n = 10; n < 60; n += 1) {
+        b.mutated([page.show(n, [range]), page.hide(n, [range])], [record]);
+        pass(record, b);
+      }
+    });
+    expect(sweeps).toBe(0);
+    expect(record.targets[0]!.range).toBeNull();
+  });
+
+  // Guards an ordinary page: a highlight in place is never searched for or moved when other text with its words
+  // is added.
+  test('a highlight in place stays where it is when its words are added elsewhere', () => {
+    const page = virtualList([1, 2]);
+    const { range, record, b } = highlightIn(page.built.get(1)!, 'reviews it every week');
+    const sweeps = countSweeps(() => {
+      b.mutated([page.show(3, [range])], [record]);
+      pass(record, b);
+    });
+    expect(sweeps).toBe(0);
+    expect(record.targets[0]!.range).toBe(range);
+  });
+
+  // Guards first load and reload: a restored comment whose row is not built yet (a placeholder target, never in
+  // place) is found as soon as the page adds its words, even while a failed search's backoff is still running.
+  test('a restored comment whose row is not built yet: found when the row is built, not after a backoff', () => {
+    const page = virtualList([1, 2]);
+    const b = bridge();
+    const record: Record = { id: 'restored', params: { anchor: null }, targets: [{ kind: 'range', range: null, text: 'Section 150.', markerless: false }] };
+    b.refresh(record);
+    expect(record.targets[0]!.range).toBeNull();
+    record.targets[0]!.searchBackoffUntil = Number.MAX_SAFE_INTEGER;
+    b.pageChanged();
+    b.mutated([page.show(150)], [record]);
+    b.refresh(record);
+    expect((record.targets[0]!.range!.startContainer.parentNode!.parentNode as Element).id).toBe('s150');
+  });
+});
+
+/** The bridge's restore (find-and-mark) in a plain HTML file's document: no live config. */
+function restoreBridge() {
+  return new Function(
+    'document',
+    `var LIVE = null;
+     var annRecords = [];
+     var restoreFailedIds = new Set();
+     var focusedAnnotationId = null;
+     ${declaration('MAX_MULTI_TARGETS')}
+     function isViewerOverlayNode() { return false; }
+     function resolveAnchorElement() { return null; }
+     function anchorsEqual() { return false; }
+     function schedulePinpointReconcile() {}
+     ${[
+       'restoreAnnotation', 'findAnnRecord', 'ensureAnnRecord', 'removeAnnRecord', 'addElementTarget', 'addRangeTarget',
+       'normalizedPointOf', 'validNormalizedPoint', 'findTextRange', 'indexPageText', 'rangeInPageText',
+     ].map(extractFunction).join('\n')}
+     return {
+       restore: function(id, text) { return restoreAnnotation(id, 'comment', text, null, null); },
+       record: function(id) { return findAnnRecord(id); },
+       failed: function(id) { return restoreFailedIds.has(id); },
+     };`,
+  )(document) as {
+    restore: (id: string, text: string) => boolean;
+    record: (id: string) => Record | null;
+    failed: (id: string) => boolean;
+  };
+}
+
+describe.skipIf(!hasDom)('restoring a comment into an HTML file whose text is not built yet', () => {
+  // Guards reload with a saved draft on a virtualized HTML file: the restore finds nothing (its row is not built),
+  // and the comment is kept with a text target to find later instead of being dropped for good.
+  test('kept with its text to find later, not dropped', () => {
+    virtualList([1, 2]);
+    const r = restoreBridge();
+    expect(r.restore('far', 'Section 150.')).toBe(false);
+    expect(r.failed('far')).toBe(false);
+    const target = r.record('far')!.targets.find((t) => t.kind === 'range')!;
+    expect(target.text).toBe('Section 150.');
+    expect(target.range).toBeNull();
   });
 });
 
