@@ -317,7 +317,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
   },
   {
     "name": "rename_thread",
-    "description": "Rename an existing thread or update its one-line subject. Previous thread names keep routing to the same thread.",
+    "description": "Rename an existing thread or update its one-line subject. A thread that routes by name keeps answering to its previous names.",
     "inputSchema": {
       "type": "object",
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -327,7 +327,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "description": "Thread or message id."
         },
         "name": {
-          "description": "New thread name (1-120 characters, one line). Previous names keep routing here.",
+          "description": "New thread name (1-120 characters, one line).",
           "type": "string"
         },
         "subject": {

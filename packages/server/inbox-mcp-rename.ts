@@ -13,7 +13,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { MachineRenameAnswer } from "./inbox-machines";
 import { guarded, okComplete } from "./inbox-mcp-result";
 
-export const INBOX_RENAME_DESCRIPTION = "Rename an existing thread or update its one-line subject. Previous thread names keep routing to the same thread.";
+export const INBOX_RENAME_DESCRIPTION = "Rename an existing thread or update its one-line subject. A thread that routes by name keeps answering to its previous names.";
 
 export interface InboxRenameMcpContext {
   store: InboxStore;
@@ -38,7 +38,7 @@ export function registerInboxRenameTool(server: McpServer, context: InboxRenameM
       inputSchema: z
         .object({
           thread_id: z.string().describe("Thread or message id."),
-          name: z.string().optional().describe("New thread name (1-120 characters, one line). Previous names keep routing here."),
+          name: z.string().optional().describe("New thread name (1-120 characters, one line)."),
           subject: z.string().optional().describe("New one-line subject / scope summary for the thread."),
           agent_session: z.string().optional().describe("Session id (filled by the connection)."),
           agent_host: z.string().optional().describe("Agent host (filled by the connection)."),
