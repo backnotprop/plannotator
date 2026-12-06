@@ -14,7 +14,7 @@ const VIA: Record<JumpCrumb['via'], string> = {
   file: 'Go to File',
 };
 
-const samePlace = (a: NavLocation, b: NavLocation) => a.path === b.path && (a.line ?? null) === (b.line ?? null);
+const samePlace = (a: NavLocation, b: NavLocation) => a.path === b.path && (a.line ?? null) === (b.line ?? null) && !!a.guide === !!b.guide;
 
 function backLabel(to: NavLocation | null | undefined, crumb: JumpCrumb | null | undefined): string {
   if (!to) return 'Go back';
