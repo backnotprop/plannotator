@@ -17,6 +17,37 @@ interface TableBlockProps {
   repoHost?: string;
 }
 
+// A row's cells, split on its unescaped pipes: a `|` ends a cell only after an
+// even run of backslashes, so `\\|` ends a cell with a backslash (as the
+// closing-delimiter strip in `parseTableContent` already reads it) while `\|` is
+// a literal pipe in the cell.
+const splitCells = (row: string): string[] => {
+  const cells: string[] = [];
+  let cell = '';
+  let backslashes = 0; // The run of backslashes at the end of `cell`.
+  for (const ch of row) {
+    if (ch === '\\') {
+      backslashes += 1;
+      cell += ch;
+      continue;
+    }
+    if (ch === '|') {
+      // An odd run escapes the pipe: it belongs to the cell, not the row.
+      if (backslashes % 2 === 1) cell = cell.slice(0, -1);
+      else {
+        cells.push(cell);
+        cell = '';
+        backslashes = 0;
+        continue;
+      }
+    }
+    backslashes = 0;
+    cell += ch;
+  }
+  cells.push(cell);
+  return cells.map((cell) => cell.trim());
+};
+
 // Parse pipe-delimited markdown table content into headers + rows.
 // Exported so TableToolbar can reuse it to build a CSV copy without
 // needing a second parser.
@@ -27,12 +58,12 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
   // Trim first: a table nested under a list item arrives indented, and the
   // outer pipes must be stripped from every row alike, header included.
   const parseRow = (line: string): string[] =>
-    line
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/(?<!\\)((?:\\\\)*)\|$/, '$1') // Strip only an unescaped closing pipe.
-      .split(/(?<!\\)\|/)
-      .map((cell) => cell.trim().replace(/\\\|/g, '|'));
+    splitCells(
+      line
+        .trim()
+        .replace(/^\|/, '')
+        .replace(/(?<!\\)((?:\\\\)*)\|$/, '$1'), // Strip only an unescaped closing pipe.
+    );
 
   const headers = parseRow(lines[0]);
   const rows: string[][] = [];

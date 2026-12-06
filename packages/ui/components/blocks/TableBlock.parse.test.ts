@@ -56,6 +56,21 @@ describe('parseTableContent', () => {
     expect(rows).toEqual([['alpha', String.raw`A\\`]]);
   });
 
+  test('a pipe after an even number of backslashes is still a delimiter in the middle of a row', () => {
+    const markdown = ['| left | right |', '| --- | --- |', String.raw`| A\\|x |`].join('\n');
+    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
+    expect(table).toBeDefined();
+    expect(parseTableContent(table!.content)).toEqual({ headers: ['left', 'right'], rows: [[String.raw`A\\`, 'x']] });
+    expect(buildCsv(table!.content)).toBe('left,right\nA\\\\,x');
+  });
+
+  test('an escaped pipe in the middle of a row stays a literal pipe in its cell', () => {
+    expect(parseTableContent(['| a | b |', '| --- | --- |', String.raw`| A\|x | y |`].join('\n'))).toEqual({
+      headers: ['a', 'b'],
+      rows: [['A|x', 'y']],
+    });
+  });
+
   test('an indented table keeps its header cells over their columns', () => {
     const { headers, rows } = parseTableContent(
       ['  | Name | Value |', '  | --- | --- |', '  | alpha | 1 |'].join('\n'),
