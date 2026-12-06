@@ -125,7 +125,7 @@ export function coordinatorWakeUrgent(state: string, run: Pick<InboxRun, "stoppe
  * again), `stopped_by_you` (the person's Stop, or their Cancel of its clone), `missing` (its CLI is gone), `running`
  * (starting or at work: nothing to do), `unknown` (no line: it rests, or the Inbox runs none there; never woken).
  */
-export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
+export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex" | "turn_error"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
   if (!run) return "unknown";
   switch (run.state) {
     case "stopped":
@@ -135,7 +135,8 @@ export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_pe
     case "clone_cancelled":
       return "stopped_by_you";
     case "failed":
-      return run.no_retry ? "cannot" : "wake";
+      // A failed turn's line without Try again still has a live session: the note reaches it as a new turn.
+      return run.no_retry && !run.turn_error ? "cannot" : "wake";
     case "clone_failed":
       return "wake";
     case "missing":

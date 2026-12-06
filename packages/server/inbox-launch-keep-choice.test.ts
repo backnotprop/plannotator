@@ -101,6 +101,7 @@ function setup() {
     const { record } = await scheduled.create({ name: `Nightly check ${choice.model ?? "default"}`, prompt: "Check the ledger exports.", schedule: null, folder: { project_id: project.id }, agent: FAKE, enabled: true, ...choice }, { kind: "person" });
     const { message } = await scheduled.runNow(record.id, { kind: "person" });
     expect(store.message(message.id)!.launch?.agent).toBe(FAKE);
+    return store.message(message.id)!.launch!;
   };
   return { dataDir, coordinatorStart, personSend, routineRun };
 }
@@ -121,8 +122,10 @@ describe("the person's remembered model and effort", () => {
     writeLastLaunchChoice(w.dataDir, FAKE, { model: "opus", effort: "high" });
     await w.routineRun({});
     expect(readLastLaunchChoice(w.dataDir, FAKE)).toEqual({ model: "opus", effort: "high" });
-    await w.routineRun({ model: "sonnet", effort: "low" });
+    const run = await w.routineRun({ model: "sonnet", effort: "low" });
     expect(readLastLaunchChoice(w.dataDir, FAKE)).toEqual({ model: "opus", effort: "high" });
+    // The run itself used the routine's own model, not the remembered one.
+    expect(run.model).toBe("sonnet");
   });
 
   test("the person's own Send saves the pick it carries", async () => {

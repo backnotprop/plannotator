@@ -89,7 +89,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     store,
     environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
-    deliver: (session, text) => launch.deliver("codex", session, text),
+    deliver: (session, text, item) => launch.deliver("codex", session, text, item),
     launched: (session) => launch.launched("codex", session),
     extraClis: [],
     log: () => {},
@@ -104,7 +104,9 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   };
   const stopRoute = (launchId: string) =>
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/stop`, "local");
-  return { store, project, folder, dataDir, codexHome, fake, launch, wake, clock, send, stopRoute };
+  const retryRoute = (launchId: string) =>
+    launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+  return { store, project, folder, dataDir, codexHome, fake, launch, wake, clock, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -319,6 +321,59 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
     expect(notes()).toHaveLength(1);
   });
+
+  test("Try again after a failed turn for the person's message: that message goes in once more as one turn, then the line clears", async () => {
+    const t = setup();
+    const root = await t.send("Plan the move.");
+    await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    // The person's reply, whose turn fails.
+    t.fake.set({ failTurn: "You've hit your usage limit." });
+    const reply = t.store.sendReply(root.id, { words: "Now the ledger.", idempotency_key: "reply-ledger" }).reply!;
+    const run = await until("the failed line", async () => (t.launch.sweep(true), ((await t.launch.runOf(root.id))?.turn_error ? await t.launch.runOf(root.id) : null)));
+    expect(run).toMatchObject({ state: "failed", turn_error: true });
+    expect(run!.no_retry).toBeUndefined();
+    await until("the reply marked delivered", () => t.store.message(reply.id)!.delivery);
+
+    t.fake.set({});
+    const pressed = (await (await t.retryRoute(root.launch!.id))!.json()) as { run: { state: string } | null };
+    expect(pressed.run?.state).not.toBe("failed");
+    const carrying = () => t.fake.turnTexts().filter((text) => text.includes("Now the ledger."));
+    await until("the reply went in again", () => carrying().length === 2);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    for (let i = 0; i < 3; i++) t.launch.sweep(true);
+    await Bun.sleep(300);
+    // Exactly one new turn, and it carried that reply: never the root the agent had already answered.
+    expect(t.fake.turnTexts()).toHaveLength(3);
+    expect(carrying()).toHaveLength(2);
+    expect(t.fake.turnTexts().filter((text) => text.includes("Plan the move."))).toHaveLength(1);
+  });
+
+  for (const what of ["a Ship note", "another thread's message"] as const) {
+    test(`a failed turn for ${what}: the line offers no Try again, and a press sends nothing again`, async () => {
+      const t = setup();
+      const root = await t.send("Plan the move.");
+      const session = await until("the thread", () => t.store.message(root.id)!.to?.session.startsWith("launch:") === false && t.store.message(root.id)!.to!.session);
+      await until("the first turn ended", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+      t.fake.set({ failTurn: "You've hit your usage limit." });
+      const to = t.store.message(root.id)!.to!;
+      const item =
+        what === "a Ship note"
+          ? t.store.tellShip(root.thread_id, { body: "The PR's checks failed.", to, ship_note: { ship: "shp_1", kind: "watch" } })!
+          : t.store.startPersonThread({ project_id: t.project.id, body: "Look at the other branch.", to, idempotency_key: "other-thread", thread_name: "Other" }).message;
+      await until("the item went in", () => t.store.message(item.id)!.delivery?.session === session);
+      const run = await until("the failed line", async () => (t.launch.sweep(true), ((await t.launch.runOf(root.id))?.turn_error ? await t.launch.runOf(root.id) : null)));
+      expect(run).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+
+      // An older window still showing Try again: nothing goes in again, and the line stays as it was.
+      t.fake.set({});
+      const pressed = (await (await t.retryRoute(root.launch!.id))!.json()) as { run: { state: string; no_retry?: boolean } | null };
+      expect(pressed.run).toMatchObject({ state: "failed", no_retry: true });
+      await Bun.sleep(300);
+      t.launch.sweep(true);
+      expect(t.fake.turnTexts()).toHaveLength(2);
+      expect(t.store.message(root.id)!.delivery?.session).toBe(session);
+    });
+  }
 
   test("an approval is the permission card, and Allow once answers accept", async () => {
     const t = setup();

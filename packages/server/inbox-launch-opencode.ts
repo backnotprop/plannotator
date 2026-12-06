@@ -12,7 +12,7 @@ import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCod
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure, type LaunchTurnError } from "./inbox-launch-host";
+import { launchNoteText, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure, type LaunchTurnError } from "./inbox-launch-host";
 import { createOpenCodePermissions, OPENCODE, OPENCODE_NAME, type OpenCodePermissionAsked } from "./inbox-launch-opencode-permission";
 import { readOpenCodeListsOnServer, type OpenCodeListAnswers } from "./inbox-opencode-list-server";
 import { sweepOpenCodeListLeftovers } from "./inbox-opencode-list-sweep";
@@ -361,6 +361,8 @@ interface OpenCodeServer {
   busySince: number | null;
   /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
   failed?: LaunchTurnError | null;
+  /** The session's count of items taken when its last turn ended (`launchTurnItem`): null before one did. */
+  takenBefore?: number | null;
   stderr: string;
   ended: Promise<number>;
   events: AbortController;
@@ -430,8 +432,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         const at = Date.now();
         const key = `${at}-${++notes}`;
         note(s.launchId, s.session, openCodeTurnErrorNote(text), `opencode-error-${s.launchId}-${key}`);
-        // The run line's "couldn't answer" (`turnError`), until the next turn starts.
-        s.failed = { key, text, at, noted: true };
+        // The run line's "couldn't answer" (`turnError`), until the next turn starts; Try again sends the item the
+        // plugin handed it for this turn (`delivered`), if it took one since the turn before.
+        s.failed = { key, text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(s.session), s.takenBefore ?? null) };
+        s.takenBefore = ctx.bridge.runStateOf(s.session)?.taken ?? null;
         threads?.onChange();
         return;
       }
@@ -439,6 +443,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       case "session.execution.interrupted":
         s.busySince = null;
         s.failed = null;
+        s.takenBefore = ctx.bridge.runStateOf(s.session)?.taken ?? null;
         threads?.onChange();
         return;
       case "permission.asked":

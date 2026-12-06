@@ -62,7 +62,7 @@ import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchNoteText, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 export const PI = "pi" as const;
 export const PI_NAME = "Pi";
@@ -420,6 +420,8 @@ interface PiProcess {
   turnError: { text: string; timer: ReturnType<typeof setTimeout> | null } | null;
   /** The last run's error once noted (its note is in the thread): null once a run starts. */
   failed?: LaunchTurnError | null;
+  /** The session's count of items taken when its last run ended (`launchTurnItem`): null before one did. */
+  takenBefore?: number | null;
   /** Notes said before the agent named its new session (an extension's dialog at its start): written once it has. */
   later?: (() => void)[];
 }
@@ -659,7 +661,11 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     if (event.type === "agent_end" && event.willRetry !== true) {
       const error = piTurnError(event.messages);
       holdError(p, error === undefined ? null : error);
-    } else if (event.type === "agent_settled") turnErrorNote(p);
+      if (error === undefined) p.takenBefore = takenNow(p);
+    } else if (event.type === "agent_settled") {
+      turnErrorNote(p);
+      p.takenBefore = takenNow(p);
+    }
     // A compaction may continue the run (an overflow): the held error waits for it.
     else if (event.type === "compaction_start" && p.turnError?.timer) {
       clearTimeout(p.turnError.timer);
@@ -688,9 +694,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const at = Date.now();
     const key = `${at}-${++errorNotes}`;
     note(p.launchId, p.session, piTurnErrorNote(held.text, NAME), `pi-error-${p.launchId}-${key}`, true);
-    // The run line's "couldn't answer" (`turnError`), until the next run starts.
-    p.failed = { key, text: held.text, at, noted: true };
+    // The run line's "couldn't answer" (`turnError`), until the next run starts; Try again sends the item the
+    // extension handed it for this run (`delivered`), if it took one since the run before.
+    p.failed = { key, text: held.text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(p.session), p.takenBefore ?? null) };
+    p.takenBefore = takenNow(p);
   };
+  /** How many items the session took so far (its connection's `delivered`), null while it is not connected. */
+  const takenNow = (p: PiProcess): number | null => ctx.bridge.runStateOf(p.session)?.taken ?? null;
 
   type SpawnResult = { ok: true; session: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; stray?: true };
 

@@ -119,7 +119,7 @@ export function createCoordinatorStop(deps: CoordinatorStopDeps) {
     if (run.state === "clone_failed" || run.state === "clone_cancelled") return tryAgain(c, threadId, words, "clone_again", `Cloning the repo of ${threadId} again; its agent starts once it is cloned.`);
     if (run.state === "missing") throw new InboxError("agent_unavailable", `The agent of ${threadId} is not installed on this computer any more. Tell the person.`);
     if (run.state === "failed" && run.untrusted) throw new InboxError("folder_untrusted", `The agent of ${threadId} does not trust its folder. Only the person can trust a folder: ask them to press Trust folder in that thread.`);
-    if (run.state === "failed" && run.turn_error) return tryAgain(c, threadId, words, "send_again", `The last turn of ${threadId} ended in an error: the message it was answering goes to the same session once more.`);
+    if (run.state === "failed" && run.turn_error && !run.no_retry) return tryAgain(c, threadId, words, "send_again", `The last turn of ${threadId} ended in an error: the message it was answering goes to the same session once more.`);
     if (run.state === "failed" && !run.no_retry) return tryAgain(c, threadId, words, "try_again", `Trying the start of ${threadId} again, as it was.`);
     throw new InboxError("cannot_restart", `The Inbox cannot start the agent of ${threadId} again from here (${run.state}). Tell the person.`);
   };

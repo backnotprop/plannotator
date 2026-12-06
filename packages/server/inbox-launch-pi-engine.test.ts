@@ -210,6 +210,8 @@ describe("Pi through the launch engine, against the fake pi", () => {
       return run?.state === "failed" && run;
     });
     expect(failed).toMatchObject({ state: "failed", turn_error: true });
+    // The run was for the person's own message (the extension took the root): Try again is offered.
+    expect(failed.no_retry).toBeUndefined();
     for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
     expect(notes()).toEqual(["Pi's turn ended with an error: 401 expired"]);
     expect(coordinatorWatchStateOf(root.thread_id, failed)).toBe("failed");
@@ -219,5 +221,24 @@ describe("Pi through the launch engine, against the fake pi", () => {
     await until("the reply delivered", () => t.fake.delivered().includes(reply.id) && t.store.message(reply.id)!.delivery);
     await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
     expect(notes()).toHaveLength(1);
+  }, 30_000);
+
+  test("a run that fails on a Ship note the extension handed it: the line offers no Try again", async () => {
+    const t = setup();
+    const target = t.launch.target({ launch: { agent: "pi", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "Tidy the readme.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    await until("the root delivered", () => t.fake.delivered().includes(root.id) && t.store.message(root.id)!.delivery);
+    await until("the first run ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    t.fake.configure({ turnError: "401 expired" });
+    const ship = t.store.tellShip(root.thread_id, { body: "The PR's checks failed.", to: t.store.message(root.id)!.to!, ship_note: { ship: "shp_1", kind: "watch" } })!;
+    await until("the Ship note delivered", () => t.fake.delivered().includes(ship.id) && t.store.message(ship.id)!.delivery);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
   }, 30_000);
 });
