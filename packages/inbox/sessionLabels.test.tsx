@@ -310,6 +310,18 @@ describe('drawn', () => {
     expect(top('ses-c')).toBe('Docs pass');
     expect(el.querySelector('[data-readdress-send]')!.textContent).toBe('Send to Claude Code · Review');
   });
+
+  test.skipIf(!hasDom)('an Oh My Pi session (host pi) is named Oh My Pi in the rows and on the button; a Pi session stays Pi', async () => {
+    const { SendToAnotherSession } = await import('./compose/SendToAnotherSession');
+    const row = (session: string, extra: object) => ({ session, host: 'pi', started_at: '2026-11-03T09:00:00.000Z', last_seen_at: '2026-11-03T09:10:00.000Z', busy: false, idle_since: null, wrote_thread: false, ...extra });
+    const sessions = [row('ses-omp', { runtime: 'oh-my-pi' }), row('ses-pi', {})];
+    const liveModel = { serverSession: 's', home: '/home/me', project: PROJECT, sessions } as LiveSessionsModel;
+    const el = await draw(<SendToAnotherSession messageId="msg_9" ended={{ host: 'claude-code', session: 'ses-login' }} project="ai-collab" live={liveModel} onReload={async () => {}} onMoved={async () => {}} />);
+    act(() => el.querySelector<HTMLButtonElement>('[data-readdress-open]')!.click());
+    expect(el.querySelector('[data-readdress-session="ses-omp"] .ib-t')!.textContent).toStartWith('Oh My Pi · started');
+    expect(el.querySelector('[data-readdress-session="ses-pi"] .ib-t')!.textContent).toStartWith('Pi · started');
+    expect(el.querySelector('[data-readdress-send]')!.textContent).toBe('Send to Oh My Pi');
+  });
 });
 
 describe('a session id that is a name Object has', () => {

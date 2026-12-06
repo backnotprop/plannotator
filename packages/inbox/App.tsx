@@ -2228,12 +2228,12 @@ function Inbox() {
       {
         icon: 'check',
         // A launch (New <agent> session) starts the agent; its thread's run line says the rest.
-        lead: sent.launched ? `Starting ${hostLabel(sent.host)}` : `Sent to ${hostLabel(sent.host)}`,
+        lead: sent.launched ? `Starting ${hostLabel(sent.host, sent.runtime)}` : `Sent to ${hostLabel(sent.host, sent.runtime)}`,
         // The thread's own line says Queued / Sending / Delivered. A long project name is cut on screen (Toast.tsx), never in speech.
         detail: `in ${sent.projectName}`,
         speech: sent.launched
-          ? `Starting ${hostLabel(sent.host)} in ${sent.projectName}. Your message is its first turn.`
-          : `Sent to ${hostLabel(sent.host)} in ${sent.projectName}. It takes it as its next turn.`,
+          ? `Starting ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. Your message is its first turn.`
+          : `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
         action: { label: 'Open', onPress: () => {
           dismissToast();
           go({ page: 'inbox', project: routeRef.current.page === 'inbox' ? routeRef.current.project : null, thread: sent.threadId });
@@ -5921,9 +5921,9 @@ function Inbox() {
             showToast(
               {
                 icon: 'check',
-                lead: `Sent to ${hostLabel(sent.host)}`,
+                lead: `Sent to ${hostLabel(sent.host, sent.runtime)}`,
                 detail: `in ${sent.projectName}`,
-                speech: `Sent to ${hostLabel(sent.host)} in ${sent.projectName}. It takes it as its next turn.`,
+                speech: `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
                 action: {
                   label: 'Open',
                   onPress: () => {
@@ -6038,7 +6038,7 @@ function Inbox() {
             const asked = machineAskCompose.current;
             if (asked && asked.request === compose && sent.machine === asked.machine) {
               machineAskCompose.current = null;
-              void inboxApi.machineUpdateAsked(asked.machine, sent.threadId, hostLabel(sent.host)).catch(() => {});
+              void inboxApi.machineUpdateAsked(asked.machine, sent.threadId, hostLabel(sent.host, sent.runtime)).catch(() => {});
             }
             // A New review opens beside the list, where it shows as Curating.
             if (compose.review) {
