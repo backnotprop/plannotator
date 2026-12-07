@@ -5,7 +5,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { actionGroup, answerGroups, commentGroups, sentCommentRecords, sentFeedbackGroups } from './thread/sentFeedbackRows';
-import type { SentAnswerGroup } from './sentReply';
+import { ownWordsShown, type SentAnswerGroup } from './sentReply';
+import { splitInboxReplyBody } from '@plannotator/core/inbox-questions';
+import { INBOX_ACTIONS_HEADING } from '@plannotator/core/inbox-actions';
+import { SKILLS_BLOCK } from '../../tests/helpers/inbox-skills-block';
 import type { ActionRow } from './components/ReplyAnswers';
 
 const AT = '2026-12-07T10:53:00.000Z';
@@ -98,15 +101,24 @@ describe('rows from fields', () => {
     expect(group!.rows[0]!.jump).toEqual({ kind: 'question', messageId: 'msg_a', key: 'q1' });
   });
 
-  test("an action item: its outcome and note in the checklist's words; it opens its row by key", () => {
+  test("an action item: its outcome and note in the reply box's words; one the agent saw done keeps the person's mark; it opens its row by key", () => {
     const actions: ActionRow[] = [
       { id: 'msg_a/act-1', messageId: 'msg_a', number: 1, prompt: 'Restart the worker', outcome: 'done', note: 'Restarted at 14:05.' },
       { id: 'msg_a/act-2', messageId: 'msg_a', number: 2, prompt: 'Rotate the key', outcome: 'cant', note: null },
+      { id: 'msg_a/act-3', messageId: 'msg_a', number: 3, prompt: 'Renew the cert', outcome: 'cant', note: 'No access to the DNS account.' },
+      { id: 'msg_a/act-4', messageId: 'msg_a', number: 4, prompt: 'Approve the deploy', outcome: 'cant', note: 'No access.', seen: true },
+      { id: 'msg_a/act-5', messageId: 'msg_a', number: 5, prompt: 'Touch the key', outcome: 'done', note: 'Touched it.', seen: true },
+      { id: 'msg_a/act-6', messageId: 'msg_a', number: 6, prompt: 'Merge the PR', outcome: 'done', note: null, seen: true },
     ];
     const [group] = actionGroup(actions);
     expect(group!.rows.map((r) => [r.anchor, r.words, r.muted])).toEqual([
-      ['A1 Restart the worker', 'Done · Restarted at 14:05.', false],
+      ['A1 Restart the worker', 'Done · Note: Restarted at 14:05.', false],
       ['A2 Rotate the key', "Can't do it", true],
+      ['A3 Renew the cert', "Can't do it: No access to the DNS account.", true],
+      // A Can't do it the agent then saw done: the person's reason, never as if they had sent Done with a note.
+      ['A4 Approve the deploy', 'Seen done · Your reason: No access.', true],
+      ['A5 Touch the key', 'Seen done · Note: Touched it.', false],
+      ['A6 Merge the PR', 'Seen done', false],
     ]);
     expect(group!.rows[0]!.jump).toEqual({ kind: 'action', messageId: 'msg_a', key: 'act-1' });
     expect(actionGroup([])).toEqual([]);
@@ -173,9 +185,65 @@ describe('rows from fields', () => {
     expect(row.anchor).toBe('line one line two');
   });
 
+  test("a comment's pictures and files ride its row (a comment that is only a picture is not a blank row)", () => {
+    const records = [
+      onFile('f1', 'att_png', { type: 'GLOBAL_COMMENT', text: '', images: [{ path: 'upl_1/halden-star.png', name: 'halden-star' }] }),
+      onText('c1', 'the tide table', 'See these.', { images: [{ path: 'upl_2/tides.png', name: 'tides' }, { path: 'upl_3/tides.csv', name: 'tides.csv', kind: 'file' }] }),
+      onText('c2', 'at startup', 'No pictures.'),
+    ];
+    const groups = commentGroups(records, [A, B], FILES);
+    const rows = groups.flatMap((g) => g.rows);
+    expect(rows.map((r) => [r.id, r.words, r.pictures ?? null])).toEqual([
+      ['c1', 'See these.', [{ path: 'upl_2/tides.png', file: false }, { path: 'upl_3/tides.csv', file: true }]],
+      ['c2', 'No pictures.', null],
+      ['f1', '', [{ path: 'upl_1/halden-star.png', file: false }]],
+    ]);
+  });
+
+  test('a selection or comment the files read cut for the row ends with an ellipsis; the jump still finds the selection by its start', () => {
+    const cut = { ...onText('c1', 'the tide table we load', 'Use the actual arrival'), shown_cut: { words: true as const, quote: true as const } };
+    const whole = { ...onText('c2', 'at startup', 'Reload it.'), shown_cut: { words: true as const } };
+    const [group] = commentGroups([cut, whole], [A], FILES);
+    const [first, second] = group!.rows;
+    expect([first!.anchor, first!.words, first!.whole]).toEqual(['the tide table we load…', 'Use the actual arrival…', 'Use the actual arrival…']);
+    expect(first!.jump).toEqual({ kind: 'quote', messageId: 'msg_a', words: 'the tide table we load' });
+    expect([second!.anchor, second!.words]).toEqual(['at startup', 'Reload it.…']);
+  });
+
   test('24 comments stay one group, every row kept (the list folds them, not the data)', () => {
     const many = Array.from({ length: 24 }, (_, i) => onText(`c${i}`, `w${i}`, `comment ${i}`));
     const [group] = commentGroups(many, [A], FILES);
     expect(group!.rows).toHaveLength(24);
+  });
+});
+
+describe('the own words stored at send are drawn only when nothing in the body is lost by it (ownWordsShown)', () => {
+  const WORDS = 'Bob Tully wants this before Thursday.';
+  const framed = `Answered 1 question.\n\n${WORDS}`;
+  const own = (extra: Partial<InboxMessageWire> = {}) => reply('msg_r', 0, { own_words: WORDS, ...extra });
+
+  test('the parts found: the own words', () => {
+    expect(ownWordsShown(own(), framed, splitInboxReplyBody(framed))).toBe(WORDS);
+  });
+
+  test('a body with no framing at all: the own words', () => {
+    expect(ownWordsShown(own(), `${WORDS}\n\n# Feedback on your messages\n\nmade up`, null)).toBe(WORDS);
+  });
+
+  test('framing whose parts were not found (an answers section naming no question here): the body as before', () => {
+    expect(ownWordsShown(own(), framed, null)).toBeNull();
+  });
+
+  test('a Re-ask, a skill emoji reply, or an action items section left in the text: the body as before', () => {
+    expect(ownWordsShown(own({ reask: ['q_1'] }), WORDS, null)).toBeNull();
+    expect(ownWordsShown(own({ skill_reaction: { skill: 'readback' } } as never), WORDS, null)).toBeNull();
+    expect(ownWordsShown(own(), `${WORDS}\n\n## ${INBOX_ACTIONS_HEADING}\n\n1 of 1 done.\n\n### A1. Restart the worker`, null)).toBeNull();
+  });
+
+  test('a skills block a record still holds in its words is cut (it is folded behind the skills line); none stored: null', () => {
+    const withBlock = reply('msg_r', 0, { own_words: `${WORDS}\n\n${SKILLS_BLOCK}` });
+    expect(SKILLS_BLOCK).toContain('Read the plan back to me line by line.');
+    expect(ownWordsShown(withBlock, WORDS, null)).toBe(WORDS);
+    expect(ownWordsShown(reply('msg_r', 0), WORDS, null)).toBeNull();
   });
 });

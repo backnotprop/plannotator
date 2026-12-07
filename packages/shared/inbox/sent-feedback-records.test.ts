@@ -9,6 +9,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "./store";
+import { SENT_COMMENT_SHOWN_CHARS, sentCommentShown } from "./sent-comment-rows";
+import { SKILL_TEXT, SKILLS_BLOCK } from "../../../tests/helpers/inbox-skills-block";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -86,4 +88,34 @@ test("the comments a Send carried on messages' text: sent ones only, this thread
   expect(store.earlierAnnotations(a.thread_id)).toEqual([]);
   // The count the window checks them against.
   expect(store.windowThread(a.thread_id)!.messages.find((m) => m.id === reply.id)!.sent_annotations).toBe(2);
+  // The files read's one pass gives the same three lists.
+  const lists = store.threadAnnotationLists(a.thread_id);
+  expect(lists.pending.map((r) => r.id)).toEqual(["ann-3"]);
+  expect(lists.onMessages).toEqual(sent);
+  expect(lists.earlier).toEqual([]);
+  expect(store.pendingAnnotations(a.thread_id)).toEqual(lists.pending);
+});
+
+test("words carrying a skills block (Picture it, Guided review, a branch review's ask) store their own words without it; the body keeps it", () => {
+  const { store, project, author } = world();
+  const asked = store.sendMessage({ project_id: project.id, author, subject: "Berth board", body: "The berth board is ready for a look." }).message;
+  const words = `Picture the berth board for Ada Novak.\n\n${SKILLS_BLOCK}`;
+  const { reply } = store.sendReply(asked.id, { idempotency_key: "r1", words, questions: [] });
+  expect(reply.body).toContain(SKILL_TEXT);
+  expect(reply.body.startsWith("Picture the berth board for Ada Novak.")).toBe(true);
+  const shown = store.windowThread(asked.thread_id)!.messages.find((m) => m.id === reply.id)!;
+  expect(shown.own_words).toBe("Picture the berth board for Ada Novak.");
+  expect(shown.body).toBe(reply.body);
+});
+
+test("a long sent comment is served cut to what a row shows, flagged; a short one is served as it is", () => {
+  const long = "Use the actual arrival when there is one. ".repeat(20);
+  const record = { id: "ann-1", project_id: "p", thread_id: "t", message_id: "m", attachment_id: "", path: "m", version: "current", message: { at: "x" }, annotation: { id: "ann-1", originalText: long, text: "Short." }, created_at: "x", updated_at: "x", removed_at: null, sent_reply_id: "r" } as never;
+  const shown = sentCommentShown(record);
+  expect((shown.annotation.originalText as string).length).toBeLessThanOrEqual(SENT_COMMENT_SHOWN_CHARS);
+  expect(long.startsWith(shown.annotation.originalText as string)).toBe(true);
+  expect(shown.annotation.text).toBe("Short.");
+  expect(shown.shown_cut).toEqual({ quote: true });
+  const short = { ...(record as object), annotation: { id: "ann-1", originalText: "the tide table", text: "Short." } } as never;
+  expect(sentCommentShown(short)).toBe(short);
 });

@@ -13,7 +13,9 @@ import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/
 import { commentGroups, type SentRowJump } from './thread/sentFeedbackRows';
 import type { SentComments } from './thread/useSentReplies';
 import type { ActionRow } from './components/ReplyAnswers';
+import type { SentAnswerGroup } from './sentReply';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SKILL_TEXT, SKILLS_BLOCK } from '../../tests/helpers/inbox-skills-block';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./parts/MessageBody/MessageBody') : { MessageBody: null }) as typeof import('./parts/MessageBody/MessageBody');
@@ -40,7 +42,7 @@ const onText = (i: number, text: string): InboxAnnotationRecord => ({
 });
 const comments = (n: number, text = (i: number) => `Comment ${i}`): SentComments => ({ groups: commentGroups(Array.from({ length: n }, (_, i) => onText(i, text(i))), [AGENT], []), agent: 'Claude Code' });
 
-async function draw(message: InboxMessageWire, props: { sentComments?: SentComments; sentActions?: ActionRow[]; onOpenSentRow?: (jump: SentRowJump) => void } = {}) {
+async function draw(message: InboxMessageWire, props: { sentComments?: SentComments; sentActions?: ActionRow[]; sentAnswers?: SentAnswerGroup[]; onOpenSentRow?: (jump: SentRowJump) => void } = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
@@ -58,11 +60,14 @@ test.skipIf(!hasDom)('a group of seven shows five and "Show 2 more comments"; si
   expect(el.querySelectorAll('[data-sent-row]').length).toBe(5);
   expect(text(el.querySelector('.ib-sf-title'))).toMatch(/^On Claude Code's message, \d/);
   expect(text(el.querySelector('.ib-sf-count'))).toBe('7 comments');
-  const more = el.querySelector('[data-sent-more]')!;
+  const more = el.querySelector<HTMLButtonElement>('[data-sent-more]')!;
   expect(text(more)).toBe('Show 2 more comments');
+  more.focus();
   await click(more);
   expect(el.querySelectorAll('[data-sent-row]').length).toBe(7);
   expect(el.querySelector('[data-sent-more]')).toBeNull();
+  // The line went away under focus: focus is on the first row it showed, not lost to the page.
+  expectFocusOn(el.querySelectorAll('[data-sent-row]')[5]!, 'the first row "Show 2 more" showed');
   // The feedback text is not drawn as well: its comments are the rows.
   expect(el.querySelector('[data-reply-feedback]')).toBeNull();
 
@@ -78,7 +83,8 @@ test.skipIf(!hasDom)('"What Claude Code got" shows the stored text word for word
   const el = await draw(reply(body), { sentComments: comments(2) });
   const link = el.querySelector<HTMLButtonElement>('[data-sent-as-sent]')!;
   expect(text(link)).toBe('What Claude Code got');
-  expect(link.getAttribute('aria-pressed')).toBe('false');
+  // Its label says which way it goes: no pressed state as well (a screen reader would hear the change twice).
+  expect(link.hasAttribute('aria-pressed')).toBe(false);
   link.focus();
   await click(link);
   const raw = el.querySelector('pre[data-sent-raw]')!;
@@ -88,7 +94,7 @@ test.skipIf(!hasDom)('"What Claude Code got" shows the stored text word for word
   const same = el.querySelector<HTMLButtonElement>('[data-sent-as-sent]')!;
   expect(same).toBe(link);
   expect(text(same)).toBe('Show as drawn');
-  expect(same.getAttribute('aria-pressed')).toBe('true');
+  expect(same.hasAttribute('aria-pressed')).toBe(false);
   expectFocusOn(same, 'the link after the swap');
   await click(same);
   expect(el.querySelector('pre[data-sent-raw]')).toBeNull();
@@ -144,13 +150,70 @@ test.skipIf(!hasDom)('comments without their records are drawn as today\'s text,
   expect(plain.querySelector('[data-sent-feedback], [data-sent-as-sent], [data-reply-feedback]')).toBeNull();
 });
 
+test.skipIf(!hasDom)("an ask whose words carried a skills block (Picture it, Guided review): the words, the folded skills line once, none of the skill's text", async () => {
+  const words = 'Picture the berth board for Ada Novak.';
+  const body = `${words}\n\n${SKILLS_BLOCK}`;
+  // A record this branch wrote before the store took the block off its own words, and one written after.
+  for (const own_words of [body, words]) {
+    const el = await draw(reply(body, { own_words }));
+    const shown = el.querySelector('.ib-body')!;
+    expect(text(shown)).toStartWith(words);
+    expect(shown.querySelectorAll('[data-skills-line]').length).toBe(1);
+    expect(shown.textContent).not.toContain(SKILL_TEXT);
+    act(() => root?.unmount());
+    host?.remove();
+  }
+});
+
+test.skipIf(!hasDom)('an answers section that names no question here, or a Re-ask: the whole body as before, never the own words alone', async () => {
+  const section = ['## Answers to your questions', '', '1 of 1 question answered.', '', '### Q1. Which window should the overlap check use?', 'Answer: Padded'].join('\n');
+  const body = `Answered 1 question.\n\nGo ahead.\n\n${section}`;
+  const unlisted = await draw(reply(body, { own_words: 'Go ahead.' }));
+  expect(text(unlisted.querySelector('.ib-body'))).toContain('Which window should the overlap check use?');
+  expect(text(unlisted.querySelector('.ib-body'))).toContain('Padded');
+  act(() => root?.unmount());
+  host?.remove();
+
+  const answers = [{ messageId: 'msg_a', name: "Claude Code's message", answers: [{ id: 'msg_a/q1', messageId: 'msg_a', key: 'q1', number: 1, prompt: 'Which window should the overlap check use?', answer: 'Padded', skipped: false }] }];
+  const reasked = await draw(reply(body, { own_words: 'Go ahead.', reask: ['q_1'] }), { sentAnswers: answers });
+  expect(text(reasked.querySelector('.ib-body'))).toContain('Which window should the overlap check use?');
+  expect(text(reasked.querySelector('.ib-body'))).toContain('Padded');
+});
+
+test.skipIf(!hasDom)('a comment that is only a picture shows the picture in its row', async () => {
+  const picture: InboxAnnotationRecord = { ...onText(0, ''), annotation: { id: 'c0', type: 'COMMENT', originalText: 'the tide table', text: '', images: [{ path: 'upl_1/halden-star.png', name: 'halden-star' }] } };
+  const el = await draw(reply(`Patch it.\n\n${FEEDBACK}`), { sentComments: { groups: commentGroups([picture], [AGENT], []), agent: 'Claude Code' } });
+  const row = el.querySelector('[data-sent-row]')!;
+  expect(row.querySelector('.ib-sf-words')).toBeNull();
+  // The comment cards' own thumbnail (ImageThumbnail), one per picture.
+  const pictures = row.querySelector('[data-sent-pictures]')!;
+  expect(pictures).not.toBeNull();
+  expect(pictures.children.length).toBe(1);
+});
+
+test.skipIf(!hasDom)("keyboard focus on a row opens the Tip of its cut words", async () => {
+  const whole = 'Use the actual arrival when there is one, never the scheduled one. '.repeat(8).trim();
+  const el = await draw(reply(`Patch it.\n\n${FEEDBACK}`), { sentComments: comments(1, () => whole) });
+  const row = el.querySelector<HTMLButtonElement>('[data-sent-row]')!;
+  const words = row.querySelector<HTMLElement>('.ib-sf-words')!;
+  Object.defineProperty(words, 'scrollWidth', { configurable: true, get: () => 900 });
+  Object.defineProperty(words, 'clientWidth', { configurable: true, get: () => 300 });
+  // happy-dom matches `:focus-visible` for every focus: a plain focus() is the keyboard's.
+  await act(async () => row.focus());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect([...document.body.querySelectorAll('.ib-sf-tip')].some((n) => !el.contains(n) && n.textContent === whole)).toBe(true);
+  await act(async () => row.blur());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect([...document.body.querySelectorAll('.ib-sf-tip')].some((n) => !el.contains(n) && n.textContent === whole)).toBe(false);
+});
+
 test.skipIf(!hasDom)('an action item and comments both drawn; a row opens what it was on', async () => {
   const opened: SentRowJump[] = [];
   const actions: ActionRow[] = [{ id: 'msg_a/act-1', messageId: 'msg_a', number: 1, prompt: 'Restart the berth-sync worker', outcome: 'done', note: 'Restarted at 14:05.' }];
   const el = await draw(reply(`Patch it.\n\n${FEEDBACK}`), { sentComments: comments(1), sentActions: actions, onOpenSentRow: (jump) => opened.push(jump) });
   expect([...el.querySelectorAll('.ib-sf-title')].map((n) => text(n).replace(/, .*$/, ''))).toEqual(['Action items', "On Claude Code's message"]);
   const rows = el.querySelectorAll<HTMLButtonElement>('[data-sent-row]');
-  expect(text(rows[0]!)).toBe('A1 Restart the berth-sync worker Done · Restarted at 14:05.');
+  expect(text(rows[0]!)).toBe('A1 Restart the berth-sync worker Done · Note: Restarted at 14:05.');
   await click(rows[0]!);
   await click(rows[1]!);
   expect(opened).toEqual([

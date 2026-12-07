@@ -44,3 +44,23 @@ test("the files read serves a reply's comments on message text; the thread read 
   expect(shown.body).toBe(reply.body);
   expect(store.agentThread(asked.thread_id)!.messages.find((m) => m.id === reply.id)).not.toHaveProperty("own_words");
 });
+
+test("the files read serves a long sent comment cut to what a row shows, flagged; the agent's body keeps it whole", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-sent-feedback-")));
+  roots.push(root);
+  const server = await startInboxServer({ dataDir: join(root, "data") });
+  servers.push(server);
+  const store = server.store;
+  const project = store.ensureProject({ name: "harbor", root });
+  const asked = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "s1", name: "Claude Code" }, subject: "Fix", body: "The scheduler loads the tide table we load at startup." }).message;
+  const long = "Use the actual arrival when there is one, never the scheduled one. ".repeat(12);
+  store.saveMessageAnnotation(asked.id, comment("ann-1", "the tide table", long));
+  store.sendReply(asked.id, { idempotency_key: "r1", words: "", feedback: `# Feedback on your messages\n\n${long}`, annotation_ids: ["ann-1"] });
+
+  const files = (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${asked.thread_id}/attachments`)).json()) as any;
+  const [served] = files.sent_message_annotations;
+  expect(served.shown_cut).toEqual({ words: true });
+  expect(served.annotation.text.length).toBeLessThanOrEqual(400);
+  expect(long.startsWith(served.annotation.text)).toBe(true);
+  expect(served.annotation.originalText).toBe("the tide table");
+});

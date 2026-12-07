@@ -14,10 +14,13 @@ import type { ActionRow } from '../components/ReplyAnswers';
 import { keepEqualByKey } from './keepEqual';
 import { sentActionsOf } from './sentActions';
 import { addressedHostName } from './lineNames';
-import { commentGroups, replyAgentName, sentCommentRecords, type SentGroup } from './sentFeedbackRows';
+import { commentGroups, replyAgentName, sentCommentRecords, type InboxSentCommentShown, type SentGroup } from './sentFeedbackRows';
 
-/** The thread's files read with the comments a Send carried on messages' text (additive; absent from an older Inbox or linked computer). */
-export type SentFilesModel = AttachmentsModel & { sent_message_annotations?: InboxAnnotationRecord[] };
+/**
+ * The thread's files read with the comments a Send carried on messages' text (additive; absent from an older Inbox or
+ * linked computer), each cut to what a row shows (`shown_cut`).
+ */
+export type SentFilesModel = AttachmentsModel & { sent_message_annotations?: InboxSentCommentShown[] };
 
 /** One reply's comments as rows (null: draw its feedback text, `sentCommentRecords`), and the agent it went to. */
 export interface SentComments {

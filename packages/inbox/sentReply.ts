@@ -14,6 +14,8 @@
  */
 import { isInboxActionReport, isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxQuestionPlace, inboxQuestionsInPlaceOrder, splitInboxReplyBody, type InboxReplyBodyParts } from '@plannotator/core/inbox-questions';
+import { withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
+import { withoutInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { cleanInline } from './folding';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { pickWords } from './components/ReplacedQuestion';
@@ -116,13 +118,22 @@ export function sentReplyParts(message: InboxMessageWire, body: string, answers:
   return parts;
 }
 
-/** The list's heading: what the person did, in their words ("You answered 2 questions, skipped 1."). */
-export function sentAnswersHeading(groups: readonly SentAnswerGroup[]): string {
-  const all = groups.flatMap((g) => g.answers);
-  const skipped = all.filter((a) => a.skipped).length;
-  const answered = all.length - skipped;
-  const n = (count: number) => `${count} question${count === 1 ? '' : 's'}`;
-  if (answered > 0 && skipped > 0) return `You answered ${n(answered)}, skipped ${skipped}`;
-  if (answered > 0) return `You answered ${n(answered)}`;
-  return `You skipped ${n(skipped)}`;
+/**
+ * The person's own words to draw in place of the words cut from the body (`own_words`, kept apart by the store at
+ * send), or null to draw the body as before. Only when nothing the body carries is lost by it: the reply's parts
+ * were found and its answers can be listed (`replyParts`), or the body has none of the store's framing at all (no
+ * first line, still-open line or answers section, no action items' section left in it). A reply whose answers
+ * section names no question this window has, a Re-ask, an Inbox note or an action report draws its body whole, as
+ * before. A skills block is never part of the words (records written before the store took it off still hold it):
+ * the body's block is folded behind the skills line.
+ *
+ * `sent`: the body as drawn before the cut (its skills block, PR details and quote lead off; the action items'
+ * section off when the reply's action items are drawn as rows).
+ */
+export function ownWordsShown(message: InboxMessageWire, sent: string, replyParts: InboxReplyBodyParts | null): string | null {
+  if (message.author.kind !== 'person' || typeof message.own_words !== 'string' || message.skill_reaction || message.nudge) return null;
+  if (isInboxNote(message) || isInboxActionReport(message) || (message.reask?.length ?? 0) > 0) return null;
+  if (withoutInboxActionsSection(sent) !== sent.trim()) return null;
+  if (replyParts === null && splitInboxReplyBody(sent).changed) return null;
+  return withoutInboxSkillsBlock(message.own_words).trim();
 }

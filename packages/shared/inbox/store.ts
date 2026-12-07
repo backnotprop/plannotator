@@ -41,6 +41,7 @@ import {
   type ParsedInboxQuestion,
 } from "@plannotator/core/inbox-questions";
 import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
+import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
 import { planInboxAnsweredInReply, type InboxAnsweredView } from "./answered-in-reply";
 import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeInboxAnsweredRequests } from "./answered-words";
@@ -6186,7 +6187,9 @@ export class InboxStore {
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
       ...(nudge ? { nudge } : {}),
       // Their own words apart from what the Send added, for the window to draw as they are (never what an agent reads).
-      own_words: words.trim(),
+      // A skills block a client put in the words (Picture it, Guided review, a branch review's ask) is the Send's too:
+      // the window folds it behind the skills line, so it is never kept here.
+      own_words: withoutInboxSkillsBlock(words).trim(),
     };
     // A hand-off still inside its Undo window in this thread goes first (approval "inbox-tag-handoff"):
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
@@ -6885,11 +6888,30 @@ export class InboxStore {
 
   /** The person's annotations in a thread still waiting for a Send (not removed, not sent). */
   pendingAnnotations(threadId: string): InboxAnnotationRecord[] {
-    const out: InboxAnnotationRecord[] = [];
+    return this.threadAnnotationLists(threadId).pending;
+  }
+
+  /**
+   * A thread's annotation lists from ONE pass over the records: the ones still waiting for a Send
+   * (`pendingAnnotations`), the sent ones on files (`earlierAnnotations`) and the sent ones on messages' text
+   * (`sentMessageAnnotations`). The thread's files read takes all three at once.
+   */
+  threadAnnotationLists(threadId: string): { pending: InboxAnnotationRecord[]; earlier: InboxAnnotationRecord[]; onMessages: InboxAnnotationRecord[] } {
+    const pending: InboxAnnotationRecord[] = [];
+    const earlier: InboxAnnotationRecord[] = [];
+    const onMessages: InboxAnnotationRecord[] = [];
     for (const record of this.annotations.values()) {
-      if (record.thread_id === threadId && record.removed_at === null && record.sent_reply_id === null) out.push(record);
+      if (record.thread_id !== threadId || record.removed_at !== null) continue;
+      if (record.sent_reply_id === null) {
+        pending.push(record);
+        continue;
+      }
+      // A guided review's comments are in neither sent list; a Send is always the person's.
+      if (record.guide || this.messages.get(record.sent_reply_id)?.author.kind !== "person") continue;
+      (record.message ? onMessages : earlier).push(record);
     }
-    return out.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    const byTime = (a: InboxAnnotationRecord, b: InboxAnnotationRecord) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+    return { pending: pending.sort(byTime), earlier: earlier.sort(byTime), onMessages: onMessages.sort(byTime) };
   }
 
   /**
@@ -6898,14 +6920,7 @@ export class InboxStore {
    * is never edited, so its `updated_at` is its reply's `created_at`. Comments on a guided review or a message's text are not on a file.
    */
   earlierAnnotations(threadId: string): InboxAnnotationRecord[] {
-    const out: InboxAnnotationRecord[] = [];
-    for (const record of this.annotations.values()) {
-      if (record.thread_id !== threadId || record.removed_at !== null || record.sent_reply_id === null) continue;
-      if (record.guide || record.message) continue;
-      if (this.messages.get(record.sent_reply_id)?.author.kind !== "person") continue;
-      out.push(record);
-    }
-    return out.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return this.threadAnnotationLists(threadId).earlier;
   }
 
   /**
@@ -6914,13 +6929,7 @@ export class InboxStore {
    * review's comments are in neither.
    */
   sentMessageAnnotations(threadId: string): InboxAnnotationRecord[] {
-    const out: InboxAnnotationRecord[] = [];
-    for (const record of this.annotations.values()) {
-      if (record.thread_id !== threadId || record.removed_at !== null || record.sent_reply_id === null || !record.message || record.guide) continue;
-      if (this.messages.get(record.sent_reply_id)?.author.kind !== "person") continue;
-      out.push(record);
-    }
-    return out.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return this.threadAnnotationLists(threadId).onMessages;
   }
 
   /**

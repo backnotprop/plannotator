@@ -15,7 +15,13 @@ import { whenTime } from '../format';
 import { messageAuthorName } from '../scriptAuthor';
 import { MESSAGE_DELETION } from '../attachments';
 import type { SentAnswerGroup } from '../sentReply';
-import type { ActionRow } from '../components/ReplyAnswers';
+import { actionRowWords, type ActionRow } from '../components/ReplyAnswers';
+
+/**
+ * A sent comment as the thread's files read serves it (packages/shared/inbox/sent-comment-rows.ts): a selection or
+ * comment longer than a row shows is cut, and `shown_cut` names which.
+ */
+export type InboxSentCommentShown = InboxAnnotationRecord & { shown_cut?: { words?: true; quote?: true } };
 
 /** Where a row goes when pressed: a question or action card, a message (with the quoted words, when found), a file. */
 export type SentRowJump =
@@ -39,6 +45,8 @@ export interface SentRow {
   whole: string;
   /** A skip or a Remove this: drawn quieter. */
   muted: boolean;
+  /** The pictures and files a comment carried, as small thumbnails (as the comment cards show them). */
+  pictures?: { path: string; file: boolean }[];
   jump: SentRowJump | null;
 }
 
@@ -81,12 +89,6 @@ export function answerGroups(groups: readonly SentAnswerGroup[]): SentGroup[] {
   }));
 }
 
-/** An action item's outcome in the words its checklist and the reply box use, the note after a dot. */
-function actionWords(a: ActionRow): string {
-  const word = a.seen ? 'Seen done' : a.outcome === 'cant' ? "Can't do it" : a.outcome === 'skip' ? 'Skipped' : 'Done';
-  return a.note ? `${word} · ${a.note}` : word;
-}
-
 export function actionGroup(actions: readonly ActionRow[]): SentGroup[] {
   if (actions.length === 0) return [];
   return [
@@ -95,7 +97,8 @@ export function actionGroup(actions: readonly ActionRow[]): SentGroup[] {
       title: 'Action items',
       noun: 'action item',
       rows: actions.map((a) => {
-        const whole = actionWords(a);
+        // In the words the reply box's action rows use ("Done · Note: …", "Can't do it: …", "Seen done · Your reason: …").
+        const whole = actionRowWords(a);
         return {
           id: a.id,
           icon: 'checkCircle' as const,
@@ -138,16 +141,23 @@ function baseName(path: string): string {
 }
 
 /** One comment's row. `file`: the file it is on, or null for a message's text (or a file gone from the thread). */
-function commentRow(record: InboxAnnotationRecord, file: Pick<InboxAttachment, 'id' | 'name' | 'kind'> | null): SentRow {
+function commentRow(record: InboxSentCommentShown, file: Pick<InboxAttachment, 'id' | 'name' | 'kind'> | null): SentRow {
   const a = record.annotation;
-  const text = typeof a.text === 'string' ? a.text.trim() : '';
-  const original = typeof a.originalText === 'string' ? a.originalText.trim() : '';
+  // Words the files read cut to what a row shows (`shown_cut`) end with an ellipsis, in the row and its Tip.
+  const ellipsis = (text: string, cut: boolean | undefined) => (cut && text ? `${text}…` : text);
+  const text = ellipsis(typeof a.text === 'string' ? a.text.trim() : '', record.shown_cut?.words);
+  const original = ellipsis(typeof a.originalText === 'string' ? a.originalText.trim() : '', record.shown_cut?.quote);
   const label = a.isQuickLabel === true && text ? quickLabel(text) : null;
   const deletion = a.type === 'DELETION';
   const whole = label ? '' : deletion ? MESSAGE_DELETION.heading : text;
-  const base = { id: record.id, label, words: oneLine(whole), whole, muted: deletion };
+  const pictures = (Array.isArray(a.images) ? (a.images as { path?: unknown; kind?: unknown }[]) : [])
+    .filter((image): image is { path: string; kind?: unknown } => typeof image?.path === 'string' && image.path !== '')
+    .map((image) => ({ path: image.path, file: image.kind === 'file' }));
+  const base = { id: record.id, label, words: oneLine(whole), whole, muted: deletion, ...(pictures.length > 0 ? { pictures } : {}) };
   if (record.message) {
-    return { ...base, icon: 'comment', anchor: oneLine(original), quoted: original !== '', jump: original ? { kind: 'quote', messageId: record.message_id, words: original } : { kind: 'message', messageId: record.message_id } };
+    // A cut selection is still found by its start in the message.
+    const found = typeof a.originalText === 'string' ? a.originalText.trim() : '';
+    return { ...base, icon: 'comment', anchor: oneLine(original), quoted: original !== '', jump: found ? { kind: 'quote', messageId: record.message_id, words: found } : { kind: 'message', messageId: record.message_id } };
   }
   const name = file?.name ?? baseName(record.path);
   const jump: SentRowJump = file ? { kind: 'file', attachmentId: file.id } : { kind: 'message', messageId: record.message_id };

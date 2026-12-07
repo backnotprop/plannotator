@@ -42,10 +42,8 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
 }
 
 type FileCarrier = InboxThread['messages'][number];
-// A reply that carried comments counts too: the files read serves its comment records (`earlier_annotations`,
-// `sent_message_annotations`), so a reply sent from elsewhere draws its comments as rows once it is here.
-const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0 || (m.sent_annotations ?? 0) > 0;
-const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null, m.sent_annotations ?? 0]);
+const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0;
+const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null]);
 
 export function sameThreadFiles(before: InboxThread, after: InboxThread): boolean {
   if (before === after) return true;

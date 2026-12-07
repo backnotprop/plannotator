@@ -17,6 +17,7 @@
 .ib-sf-words { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); unicode-bidi: plaintext; }
 .ib-sf-muted { color: var(--muted-foreground); font-style: italic; }
 .ib-sf-label { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 7px; border-radius: 999px; background: var(--muted); color: var(--foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; line-height: 1.5; white-space: nowrap; }
+.ib-sf-pics { flex: none; align-self: center; display: inline-flex; gap: 4px; }
 .ib-sf-tip { display: block; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 
 .ib-sf-more, .ib-sf-assent { display: inline-flex; align-items: center; gap: 5px; padding: 3px 0 !important; font-size: var(--ib-fs-12-5, 12.5px) !important; color: var(--muted-foreground) !important; white-space: nowrap; }

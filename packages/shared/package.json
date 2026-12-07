@@ -262,6 +262,7 @@
     "./inbox/questions-to-check": "./inbox/questions-to-check.ts",
     "./inbox/markups": "./inbox/markups.ts",
     "./inbox/uploads": "./inbox/uploads.ts",
+    "./inbox/sent-comment-rows": "./inbox/sent-comment-rows.ts",
     "./inbox/canvas/apply": "./inbox/canvas/apply.ts",
     "./inbox/canvas/changes": "./inbox/canvas/changes.ts",
     "./inbox/canvas/command": "./inbox/canvas/command.ts",

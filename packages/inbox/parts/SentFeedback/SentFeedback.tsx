@@ -5,10 +5,11 @@
  * message for the text stored for the agent, word for word; "Show as drawn" swaps back. The rows come from
  * thread/sentFeedbackRows.ts; MessageBody decides when they are drawn. Display only.
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { ImageThumbnail } from '@plannotator/ui/components/ImageThumbnail';
 import { plural } from '../../format';
 import { Icon } from '../../icons';
-import { Tip } from '../../components/Tip';
+import { isTextCut, Tip } from '../../components/Tip';
 import { usePhone } from '../../phone';
 import type { SentGroup, SentRow, SentRowJump } from '../../thread/sentFeedbackRows';
 import './sentFeedback.css';
@@ -20,15 +21,24 @@ export const FOLD_SHOWN = 5;
 function Row({ row, onOpen }: { row: SentRow; onOpen?: (jump: SentRowJump) => void }) {
   const anchor = row.quoted ? `“${row.anchor}”` : row.anchor;
   const open = row.jump && onOpen ? () => onOpen(row.jump!) : undefined;
+  // A keyboard's focus on the row opens the Tip of what is cut in it (its words, else what it was on), as a hover
+  // does: the words a row cuts are reachable without a pointer.
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const wordsRef = useRef<HTMLSpanElement>(null);
+  const [keyed, setKeyed] = useState<'words' | 'anchor' | null>(null);
+  const onFocus = (event: FocusEvent<HTMLButtonElement>) => {
+    if (!event.currentTarget.matches(':focus-visible')) return setKeyed(null);
+    setKeyed(isTextCut(wordsRef.current) ? 'words' : isTextCut(anchorRef.current) ? 'anchor' : null);
+  };
   return (
     <li>
-      <button type="button" className="ib-sf-row" data-sent-row={row.id} onClick={open}>
+      <button type="button" className="ib-sf-row" data-sent-row={row.id} onClick={open} onFocus={onFocus} onBlur={() => setKeyed(null)}>
         <span className="ib-sf-ic" aria-hidden="true">
           <Icon name={row.icon} size={13} />
         </span>
         {anchor && (
-          <Tip content={<span className="ib-sf-tip">{anchor}</span>} cut>
-            <span className="ib-sf-anchor" dir="auto">
+          <Tip content={<span className="ib-sf-tip">{anchor}</span>} cut open={keyed === 'anchor' ? true : undefined}>
+            <span className="ib-sf-anchor" dir="auto" ref={anchorRef}>
               {anchor}
             </span>
           </Tip>
@@ -40,11 +50,19 @@ function Row({ row, onOpen }: { row: SentRow; onOpen?: (jump: SentRowJump) => vo
           </span>
         )}{' '}
         {row.words && (
-          <Tip content={<span className="ib-sf-tip">{row.whole}</span>} cut>
-            <span className={row.muted ? 'ib-sf-words ib-sf-muted' : 'ib-sf-words'} dir="auto">
+          <Tip content={<span className="ib-sf-tip">{row.whole}</span>} cut open={keyed === 'words' ? true : undefined}>
+            <span className={row.muted ? 'ib-sf-words ib-sf-muted' : 'ib-sf-words'} dir="auto" ref={wordsRef}>
               {row.words}
             </span>
           </Tip>
+        )}
+        {/* The pictures and files the comment carried, as the comment cards show them (a comment may be only a picture). */}
+        {row.pictures && (
+          <span className="ib-sf-pics" data-sent-pictures="">
+            {row.pictures.map((picture) => (
+              <ImageThumbnail key={picture.path} path={picture.path} size="sm" showRemove={false} file={picture.file} />
+            ))}
+          </span>
         )}
       </button>
     </li>
@@ -56,19 +74,31 @@ function Group({ group, onOpen }: { group: SentGroup; onOpen?: (jump: SentRowJum
   const folds = !unfolded && group.rows.length > FOLD_OVER;
   const shown = folds ? group.rows.slice(0, FOLD_SHOWN) : group.rows;
   const rest = group.rows.length - shown.length;
+  // "Show N more" goes away as it opens the rest: focus moves to the first row it showed, never to the page.
+  const listRef = useRef<HTMLUListElement>(null);
+  const focusFirstShown = useRef(false);
+  useLayoutEffect(() => {
+    if (!unfolded || !focusFirstShown.current) return;
+    focusFirstShown.current = false;
+    listRef.current?.querySelectorAll<HTMLButtonElement>('[data-sent-row]')[FOLD_SHOWN]?.focus();
+  }, [unfolded]);
+  const unfold = () => {
+    focusFirstShown.current = true;
+    setUnfolded(true);
+  };
   return (
     <div className="ib-sf-group" role="group" aria-label={group.title} data-sent-group={group.id}>
       <p className="ib-sf-head">
         <span className="ib-sf-title">{group.title}</span>
         <span className="ib-sf-count">{plural(group.rows.length, group.noun)}</span>
       </p>
-      <ul className="ib-sf-list">
+      <ul className="ib-sf-list" ref={listRef}>
         {shown.map((row) => (
           <Row key={row.id} row={row} onOpen={onOpen} />
         ))}
       </ul>
       {rest > 0 && (
-        <button type="button" className="ib-sf-more" data-sent-more="" onClick={() => setUnfolded(true)}>
+        <button type="button" className="ib-sf-more" data-sent-more="" onClick={unfold}>
           <Icon name="chevD" size={13} />
           Show {plural(rest, `more ${group.noun}`, `more ${group.noun}s`)}
         </button>
@@ -128,7 +158,7 @@ export function AsSentLink({ agent, raw, onToggle }: { agent: string; raw: boole
     onToggle();
   };
   const link = (
-    <button type="button" ref={ref} className="ib-sf-assent" aria-pressed={raw} data-sent-as-sent={raw ? 'raw' : 'drawn'} onClick={toggle}>
+    <button type="button" ref={ref} className="ib-sf-assent" data-sent-as-sent={raw ? 'raw' : 'drawn'} onClick={toggle}>
       <Icon name={raw ? 'eye' : 'code'} size={13} />
       {raw ? 'Show as drawn' : `What ${agent} got`}
     </button>

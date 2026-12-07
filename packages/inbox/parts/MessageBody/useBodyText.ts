@@ -9,7 +9,7 @@ import { linkInboxThreadMentions } from '@plannotator/core/inbox-thread-mention'
 import { markThreadRefs } from '../../threadRefs/text';
 import { linkReplyFeedback } from '../../replyFileLinks';
 import { splitReplyFeedback, withoutElementDetails } from '../../replyFeedback';
-import { sentReplyParts } from '../../sentReply';
+import { ownWordsShown, sentReplyParts } from '../../sentReply';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { splitPullThreadDetails } from '../../pulls/threadDetails';
 import { linkHashtags, useLiveInitiatives } from '../../hashtags';
@@ -63,10 +63,11 @@ export function useBodyText({ message, sentActions, sentAnswers, replyFiles, pro
   const wordsText = replyParts ? replyParts.words : sent;
   const restText = replyParts ? replyParts.rest : '';
   const feedback = useMemo(() => (ownReply ? splitReplyFeedback(replyParts ? restText : wordsText) : null), [ownReply, replyParts, restText, wordsText]);
-  // The person's own words as the store kept them apart at send (`own_words`), when it did: drawn as they are,
-  // nothing cut. An older reply has none, and its words are cut from the body as above. A skill emoji's reply and
+  // The person's own words as the store kept them apart at send (`own_words`), when it did and nothing the body
+  // carries is lost by drawing them (`ownWordsShown`): drawn as they are, nothing cut. An older reply has none, and
+  // its words are cut from the body as above; so is a reply whose answers cannot be listed. A skill emoji's reply and
   // a Grid nudge draw their own words. The feedback and the rest are still read from the body.
-  const ownWords = ownReply && typeof message.own_words === 'string' && !message.skill_reaction && !message.nudge ? message.own_words : null;
+  const ownWords = useMemo(() => ownWordsShown(message, sent, replyParts), [message, sent, replyParts]);
   const ownLinked = useMemo(() => (ownWords === null ? null : linkInboxThreadMentions(ownWords)), [ownWords]);
   const linked = useMemo(() => linkFiles(ownLinked ?? (feedback && !replyParts ? feedback.words : wordsText)), [linkFiles, ownLinked, feedback, replyParts, wordsText]);
   // An agent's `:::note path#L…` blocks: the opening line becomes a plain `:::note` (the same lines, so every other
