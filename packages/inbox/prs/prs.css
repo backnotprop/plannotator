@@ -163,7 +163,7 @@
 .ib-prpop-title { margin: 6px 0 2px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; text-align: start; }
 .ib-prpop-meta { display: flex; flex-wrap: wrap; margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-prpop-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.ib-prpop-meta > span + span::before { content: '·'; padding: 0 5px; color: var(--ib-prt-quiet); }
+.ib-prpop-meta > span:not(:first-child)::before { content: '·'; padding: 0 5px; color: var(--ib-prt-quiet); }
 .ib-prpop-diff { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .ib-prpop-status { margin: 8px 0 0; }
 .ib-prpop-status[data-tone='you'] { color: var(--primary); }
