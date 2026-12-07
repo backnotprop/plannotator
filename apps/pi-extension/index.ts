@@ -32,7 +32,7 @@ import {
 	parseChecklist,
 	renderCompletedChecklist,
 } from "./generated/checklist.ts";
-import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
+import { loadConfig, resolveAgentTool, resolveAutoReload, resolvePlanFormat, resolveUseJina } from "./generated/config.ts";
 import { samePlanText } from "./generated/storage.ts";
 import { setupAutoReload } from "./auto-reload.ts";
 import { detectPiHost, setPiHost } from "./pi-host.ts";
@@ -75,6 +75,8 @@ import {
 import {
 	applyPhaseTools,
 	isPlanWritePathAllowed,
+	HTML_PLAN_INSTRUCTIONS,
+	planFilesLabel,
 	isPlannotatorSubmitDevicePath,
 	PLAN_MARK_DONE_TOOL,
 	PLAN_SUBMIT_TOOL,
@@ -1917,7 +1919,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		executionMode: "sequential",
 		description:
 			"Submit your Plannotator plan for user review. " +
-			"Call this only while Plannotator planning mode is active, after writing your plan as a markdown file anywhere inside the working directory. " +
+			"Call this only while Plannotator planning mode is active, after writing your plan as a markdown file (or an HTML page, when the planning instructions ask for one) anywhere inside the working directory. " +
 			"Pass the path to the plan file (e.g. PLAN.md or plans/auth.md). " +
 			"The user reviews the plan in a visual browser UI and can approve, deny with feedback, or annotate it. " +
 			"This tool returns as soon as the review is open; the decision arrives later as a new message, so end your turn and wait for it, and do not implement before approval. " +
@@ -1926,7 +1928,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		parameters: Type.Object({
 			filePath: Type.String({
 				description:
-					"Path to the markdown plan file, relative to the working directory. Must end in .md or .mdx and resolve inside cwd.",
+					"Path to the plan file, relative to the working directory. Must end in .md or .mdx (or .html/.htm when HTML plans are on) and resolve inside cwd.",
 			}),
 		}) as any,
 
@@ -1957,12 +1959,13 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				};
 			}
 
-			if (!isPlanWritePathAllowed(inputPath, ctx.cwd)) {
+			const allowHtmlPlan = resolvePlanFormat(loadConfig()) === "html";
+			if (!isPlanWritePathAllowed(inputPath, ctx.cwd, allowHtmlPlan)) {
 				return {
 					content: [
 						{
 							type: "text",
-							text: `Error: plan file must be a markdown file (.md or .mdx) inside the working directory. Rejected: ${inputPath}`,
+							text: `Error: plan file must be one of the ${planFilesLabel(allowHtmlPlan)} inside the working directory. Rejected: ${inputPath}`,
 						},
 					],
 					details: { approved: false },
@@ -2314,11 +2317,12 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 		const inputPath = event.input.path as string;
 		if (isPlannotatorSubmitDevicePath(inputPath)) return;
-		if (!isPlanWritePathAllowed(inputPath, ctx.cwd)) {
+		const allowHtmlPlan = resolvePlanFormat(loadConfig()) === "html";
+		if (!isPlanWritePathAllowed(inputPath, ctx.cwd, allowHtmlPlan)) {
 			const verb = event.toolName === "write" ? "writes" : "edits";
 			return {
 				block: true,
-				reason: `Plannotator: during planning, ${verb} are limited to markdown files (.md, .mdx) inside the working directory. Blocked: ${inputPath}`,
+				reason: `Plannotator: during planning, ${verb} are limited to ${planFilesLabel(allowHtmlPlan)} inside the working directory. Blocked: ${inputPath}`,
 			};
 		}
 	});
@@ -2443,6 +2447,7 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 				improvementHookContent: hook?.content ?? null,
 			});
 			if (improveContext) content += "\n\n---\n\n" + improveContext;
+			if (resolvePlanFormat(loadConfig()) === "html") content += "\n\n---\n\n" + HTML_PLAN_INSTRUCTIONS;
 		}
 		// Instructions render an entry-time todo snapshot when they reference
 		// ${todoList}; otherwise append the snapshot so the first executing

@@ -10,7 +10,32 @@ export function isPlannotatorSubmitDevicePath(input: unknown): boolean {
 }
 export const PLAN_MARK_DONE_TOOL = "plannotator_mark_done";
 
-const ALLOWED_PLAN_EXTENSIONS = new Set<string>([".md", ".mdx"]);
+const MARKDOWN_PLAN_EXTENSIONS = [".md", ".mdx"] as const;
+const HTML_PLAN_EXTENSIONS = [".html", ".htm"] as const;
+
+/** Plan file extensions the planning gate and submit tool take; HTML only when HTML plans are on. */
+export function planExtensions(allowHtml: boolean): readonly string[] {
+	return allowHtml ? [...MARKDOWN_PLAN_EXTENSIONS, ...HTML_PLAN_EXTENSIONS] : MARKDOWN_PLAN_EXTENSIONS;
+}
+
+/** The allowed plan files, worded for the agent: "markdown files (.md, .mdx)". */
+export function planFilesLabel(allowHtml: boolean): string {
+	return `${allowHtml ? "markdown or HTML" : "markdown"} files (${planExtensions(allowHtml).join(", ")})`;
+}
+
+/** A plan file the review renders as an HTML page rather than markdown. */
+export function isHtmlPlanPath(path: string): boolean {
+	return (HTML_PLAN_EXTENSIONS as readonly string[]).includes(extname(path).toLowerCase());
+}
+
+/** Added to the planning instructions when HTML plans are on (`displayOptions.planFormat: "html"`). */
+export const HTML_PLAN_INSTRUCTIONS = `[PLANNOTATOR - HTML PLANS ON]
+Write the plan as one self-contained HTML page instead of markdown: \`PLAN.html\` at the repo root, or \`plans/<short-name>.html\`. This replaces the markdown file named above; every other planning rule stays.
+
+- Keep it self-contained: CSS and any JavaScript inline, no external stylesheets, scripts, fonts or images.
+- Design it however best explains the plan (tables, diagrams, sections). The person reads and annotates the rendered page.
+- Write each implementation step as a checkbox list item, \`<li><input type="checkbox"> Step description</li>\`, so progress can be tracked after approval.
+- Submit it with ${PLAN_SUBMIT_TOOL} and the .html path. Markdown plans still work if you need one.`;
 
 export function stripPlanningOnlyTools(tools: readonly string[]): string[] {
 	return tools.filter(
@@ -46,12 +71,12 @@ export function releasePhaseTools(
 
 // Used by both the planning-phase write gate and plannotator_submit_plan.
 // Path must resolve inside cwd (no traversal, no absolute escape) and end
-// in a permitted markdown extension.
-export function isPlanWritePathAllowed(inputPath: string, cwd: string): boolean {
+// in a permitted plan extension (HTML only when HTML plans are on).
+export function isPlanWritePathAllowed(inputPath: string, cwd: string, allowHtml = false): boolean {
 	if (!inputPath) return false;
 	const targetAbs = resolve(cwd, inputPath);
 	const rel = relative(resolve(cwd), targetAbs);
 	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
 	const ext = extname(targetAbs).toLowerCase();
-	return ALLOWED_PLAN_EXTENSIONS.has(ext);
+	return planExtensions(allowHtml).includes(ext);
 }
