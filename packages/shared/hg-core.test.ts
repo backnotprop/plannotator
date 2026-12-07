@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
-import { hasHg, scratchHg } from "../../tests/helpers/hg-scratch-config";
+import { hasHg, isolateHgConfig, scratchHg } from "../../tests/helpers/hg-scratch-config";
 import { prepareLocalReviewDiff, runVcsDiff, gitRuntime } from "../server/vcs";
 import { prepareLocalReviewDiff as preparePiReview } from "../../apps/pi-extension/server/vcs";
 import { parseReviewArgs } from "./review-args";
@@ -68,6 +68,9 @@ for (const mode of ["hg-commit:heads(all())", "hg-commit:foo'bar", "hg-range:a..
 }
 
 describe.skipIf(!hasHg())("Mercurial provider", () => {
+  let restoreHgConfig: () => void;
+  beforeEach(() => { restoreHgConfig = isolateHgConfig(); });
+  afterEach(() => restoreHgConfig());
   test.skipIf(process.platform === "win32")("renders working changes in both runtime adapters, including modes and copy metadata", async () => {
     const { root, hg, put, commit, diff } = fixture();
     for (const name of ["modify", "remove", "missing", "copy source", "rename source", "mode"]) put(name, `before ${name}\n`);
