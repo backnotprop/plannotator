@@ -505,6 +505,10 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     mkdirSync(join(d, "bare", "objects"), { recursive: true });
     mkdirSync(join(d, "bare", "refs"), { recursive: true });
     writeFileSync(join(d, "bare", "HEAD"), "ref: refs/heads/main\n");
+    // A jj repository inside the folder; the reviewed folder's own `.jj` is not counted.
+    mkdirSync(join(d, ".jj"), { recursive: true });
+    mkdirSync(join(d, "jj-lib", ".jj"), { recursive: true });
+    mkdirSync(join(d, "jj-lib", "deeper"), { recursive: true });
     return d;
   })();
   let lines: string[] = [];
@@ -544,6 +548,12 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "vendor", "lib", "deeper") })).toBe(false);
     expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "bare") })).toBe(false);
     expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "vendor") })).toBe(true);
+  });
+
+  test("a run inside a folder that is a jj repository of its own is refused; the folder's own `.jj` is not", async () => {
+    expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "jj-lib") })).toBe(false);
+    expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "jj-lib", "deeper") })).toBe(false);
+    expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "src") })).toBe(true);
   });
 
   test("an argument list must agree with the command text", async () => {
@@ -607,6 +617,21 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     expect(lines[6]).toContain("Query");
     expect(lines.join("\n")).not.toContain("outside-gate");
     expect(lines.join("\n")).not.toContain("example.test");
+  });
+
+  test("a read or search that also carries a command or argument field is refused", async () => {
+    const ledger = join(dir, "src", "ledger.ts");
+    for (const [key, value] of [["command", "git status"], ["commandLine", "git status"], ["CommandLine", "git status"], ["cmd", "git status"], ["args", ["status"]], ["argv", ["git", "status"]], ["arguments", "status"]] as const) {
+      expect([key, await ask("read", { path: ledger, [key]: value })]).toEqual([key, false]);
+      expect([key, await ask("search", { SearchPath: dir, Query: "total", [key]: value })]).toEqual([key, false]);
+    }
+  });
+
+  test("thinking that carries a command or argument field is refused", async () => {
+    expect(await ask("think", { thought: "check the ledger" })).toBe(true);
+    for (const rawInput of [{ command: "git status" }, { CommandLine: "git status" }, { cmd: "git status" }, { args: ["status"] }, { argv: ["git", "status"] }, { arguments: "status" }]) {
+      expect([rawInput, await ask("think", rawInput)]).toEqual([rawInput, false]);
+    }
   });
 
   test("thinking needs no path; other kinds stay refused", async () => {

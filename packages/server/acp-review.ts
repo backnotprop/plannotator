@@ -100,6 +100,8 @@ export const ACP_IGNORED_REQUEST_FIELDS: readonly string[] = [
 ];
 
 const has = (list: readonly string[], key: string) => list.includes(key);
+/** Whether a request's input carries a command or argument field (the names acpRunRequestOf reads). */
+const carriesCommand = (input: Record<string, unknown> | null) => !!input && Object.keys(input).some((k) => has(COMMAND_FIELDS, k) || has(ARGS_FIELDS, k));
 const isWord = (v: unknown): v is string => typeof v === "string" && v !== "" && !/\s/.test(v);
 
 /** A run request as the review judges it: the one command, where it runs, and the fields it does not take. */
@@ -175,10 +177,10 @@ function keyNames(keys: readonly string[]): string {
   return names.join(", ") + (keys.length > 20 ? ", …" : "");
 }
 
-/** A folder between the review's folder (excluded) and `dir` (included) that is a git repository of its own. */
+/** A folder between the review's folder (excluded) and `dir` (included) that is a git or jj repository of its own. */
 function holdsOtherRepository(realRoot: string, dir: string): boolean {
   for (let at = dir; at !== realRoot && at.startsWith(realRoot + sep); at = dirname(at)) {
-    if (existsSync(join(at, ".git"))) return true;
+    if (existsSync(join(at, ".git")) || existsSync(join(at, ".jj"))) return true;
     if (existsSync(join(at, "HEAD")) && existsSync(join(at, "objects")) && existsSync(join(at, "refs"))) return true;
   }
   return false;
@@ -218,9 +220,11 @@ export interface AcpReviewGate {
 }
 
 /**
- * Whether the review lets this tool call run. Thinking: yes. A read or a
- * search: only when it names a local path (PATH_FIELDS) and every path it
- * names lies inside the reviewed folder, symlinks resolved. A shell command:
+ * Whether the review lets this tool call run. Thinking, a read and a search
+ * are refused when their input carries a command or argument field. Thinking:
+ * yes otherwise. A read or a search: only when it names a local path
+ * (PATH_FIELDS) and every path it names lies inside the reviewed folder,
+ * symlinks resolved. A shell command:
  * only one Claude's review allowlist admits (claudeJobAdmitsPlainCommand),
  * named in exactly one way (acpRunRequestOf), run in the folder or a folder
  * inside it that is not a git repository of its own, `wc` only on files
@@ -230,10 +234,10 @@ export interface AcpReviewGate {
  */
 export async function acpReviewAllows(call: ToolCallSeen, gate: AcpReviewGate): Promise<boolean> {
   const kind = typeof call.kind === "string" ? call.kind : "";
-  if (kind === "think") return true;
   const input = call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput) ? (call.rawInput as Record<string, unknown>) : null;
+  if (kind === "think") return !carriesCommand(input);
   if (PATH_KINDS.has(kind)) {
-    const { paths, refused } = input ? requestedPath(input) : { paths: [], refused: true };
+    const { paths, refused } = input && !carriesCommand(input) ? requestedPath(input) : { paths: [], refused: true };
     let inside = !refused && paths.length > 0;
     for (const p of inside ? paths : []) {
       if (p.startsWith("~") || (await realPathInside(gate.root, resolve(gate.root, p), true)) === null) inside = false;

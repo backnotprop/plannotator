@@ -214,10 +214,6 @@ function notOffered(method: string): never {
 }
 
 /**
- * `fs/read_text_file`: the file's text, from `line` (1-based) for `limit` lines when given. With `root`, only a file
- * inside that folder once every symlink is resolved (on both sides); anything else is refused and not read.
- */
-/**
  * `target`'s real path when it lies inside `root` once every symlink is resolved on both sides (`root` itself
  * only with `allowRoot`), else null: outside, missing or unreadable. The check `fs/read_text_file` makes, and the
  * one a review applies to the paths an agent's permission requests name (packages/server/acp-review.ts).
@@ -230,6 +226,10 @@ export async function realPathInside(root: string, target: string, allowRoot = f
   return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : real;
 }
 
+/**
+ * `fs/read_text_file`: the file's text, from `line` (1-based) for `limit` lines when given. With `root`, only a file
+ * inside that folder once every symlink is resolved (on both sides); anything else is refused and not read.
+ */
 export async function readTextFileForAgent(params: { path: string; line?: number | null; limit?: number | null }, root?: string): Promise<{ content: string }> {
   if (!isAbsolute(params.path)) throw RequestError.invalidParams(undefined, "path must be absolute");
   let file = params.path;
