@@ -56,7 +56,6 @@ import { foldSnippet, holdingsOf, isDelivered, isPersonLook, isPersonReply, kept
 import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
-import { HoldingChips, SnippetText } from '../parts/FoldLine';
 import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
@@ -69,7 +68,7 @@ import { isInboxCloudHost } from '@plannotator/core/inbox-cloud';
 import { PermissionCard } from './PermissionCard';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { threadLink } from '../rowMenu';
-import { ArmScope, createMessageArms } from '../messageArming';
+import { createMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
 import { reportUnsentReply } from '../unsent';
 import { useReloadFlush } from '../thread/reloadFlush';
@@ -103,8 +102,8 @@ import { authorWithLabel, labelOf, useSessionLabels } from '../sessionLabels';
 import { givenName, useAgentNames } from '../agents/agentNames';
 import { usePickSave } from '../data/actions/picks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
-import { MessageView } from '../parts/MessageView';
-import { drawMessageHead, HeadMark } from '../parts/MessageHead';
+import { FoldedLine, OpenMessage } from '../parts/MessageUnits';
+import { drawMessageHead } from '../parts/MessageHead';
 import { drawMessageBody } from '../parts/MessageBodyView';
 import type { MessageActs } from '../parts/messageActs';
 import { useSendReply } from '../data/actions/send';
@@ -132,7 +131,7 @@ import {
   useEndedSessions, type RouteState
 } from './ReplyRoute';
 import { ReaskNote } from './ReaskNote';
-import { CombineLeftNote, ShipNote, TidyNote } from './Tidy';
+import { ShipNote, TidyNote } from './Tidy';
 import { reaskedIn, reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
 import { ChangedNotice, StaleGuard, replacedBy, replacementOf, type JumpTarget } from './ReplacedQuestion';
 import { ReplyBox } from './reply/ReplyBox';
@@ -184,10 +183,9 @@ import { useReplyQuote } from '../useReplyQuote';
 import { useTileArrows } from '../useTileArrows';
 import type { ThreadPaneProps } from '../thread/paneProps';
 export type { ThreadPaneProps };
-import { DeliveredLine, EndedActions } from '../parts/EndedActions';
+import { EndedActions } from '../parts/EndedActions';
 import { ReactionTray } from './ReactionTray';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
-import { ReactFace } from '../thread/ReactStrip';
 import { footAck } from '../thread/footAck';
 import { useHoldPress } from '../holdPress';
 import { threadChipName } from '../threadChip';
@@ -227,7 +225,6 @@ import { focusReplyEnd as focusReplyEndOf } from '../thread/replyCaret';
 import { readFeedbackTexts } from '../data/queries/feedbackTexts';
 import { ReviewContextLine } from '../thread/ReviewContextLine';
 import { inboxThreadMentions, replyWordsWithMentions, useMentionBoxOpener } from '../threadMentions';
-import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
@@ -4886,33 +4883,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 tabIndex={-1}
                 ref={arms.ref(message.id)}
               >
-                <ArmScope arms={arms} id={message.id}>
-                <button type="button" className={`ib-fline${isNew ? ' ib-fl-unread' : ''}`} data-fold-head="" aria-expanded={false} aria-label={label} onClick={() => toggleMessage(message.id)}>
-                  <HeadMark message={message} />
-                  <Tip content={nameTip} cut={!authorLabel && !named}>
-                    {authorLabel ? (
-                      labelledAuthorName({ agent: name, label: authorLabel, hidden: true })
-                    ) : (
-                      <span className="ib-fl-nm" data-session-name={named ? '' : undefined}>
-                        {named ? <bdi>{name}</bdi> : name}
-                      </span>
-                    )}
-                  </Tip>
-                  {/* An answers snippet is shortened (each prompt cut at a word): its whole text always; words only while cut. */}
-                  <Tip content={snippetText(snippet)} cut={snippet.kind !== 'answers'}>
-                    <span className="ib-fl-sn" dir="auto" data-snippet={snippet.kind}>
-                      <SnippetText snippet={snippet} />
-                    </span>
-                  </Tip>
-                  <HoldingChips holdings={holdings} />
-                  <Tip content={fullWhen}>
-                    <span className="ib-fl-tm">
-                      {isNew && <span className="ib-newtag">New</span>}
-                      {time}
-                    </span>
-                  </Tip>
-                </button>
-                </ArmScope>
+                <FoldedLine data={{ arms, acts, message, label, isNew, name, named: !!named, nameTip, authorLabel, snippet, snippetWords: snippetText(snippet), holdings, time, fullWhen }} />
               </article>,
             );
             return before;
@@ -4942,9 +4913,13 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               tabIndex={-1}
               ref={arms.ref(message.id)}
             >
-              <ArmScope arms={arms} id={message.id}>
-              <MessageView
-                data={{
+              <OpenMessage data={{
+                arms, id: message.id, revealed, drawHead: drawMessageHead, drawBody: drawMessageBody, wrapBody: voice.others.wrap,
+                combineLeft: isAgent ? (message.combine_left ?? null) : null,
+                ack: isAgent && message.ack ? { ack: message.ack, agent: name, wakes: message.wakes === true, connection: message.id === ackWaiting?.id ? ackConnection : undefined } : null,
+                delivered: earlierDelivered(message),
+                react: !phone && reactApi.offered(message) ? { plain: reactApi.plain() } : null,
+                head: {
                   message,
                   phone,
                   one,
@@ -4968,42 +4943,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   live: liveMessage(message),
                   acts,
                   copy: newestCopyHost,
-                }}
-                draw={drawMessageHead}
-              />
-              <div className="ib-msg" data-revealed={revealed ? '' : undefined}>
-                {fileCount > 0 && (
-                  <div className="ib-hatts" id={bandId} role="region" aria-label="Attachments in this message" hidden={!filesOpen} onKeyDown={closeHeaderOnEscape(message.id)} data-header-band={message.id}>
-                    {filesOpen && (
-                      <>
-                        <AttachmentTiles
-                          attachments={messageFiles}
-                          annotationCounts={countsByPath}
-                          onOpen={openFromMessage}
-                          onOpenAs={phone || fileStacked ? undefined : openFromMessage}
-                          openId={file && !full && !phone && !fileStacked ? file.id : null}
-                          placement="header"
-                          openIn={openIn} pinOf={(a) => ({ threadId: thread.thread_id, key: openArtifactKey(artifactList, a.id) })}
-                        />
-                        <p className="ib-hatts-note">Also at the end of the message.</p>
-                      </>
-                    )}
-                  </div>
-                )}
-                {(message.reask?.length ?? 0) > 0 ? (
-                  <ReaskNote
-                    message={message}
-                    agent={message.to ? toName(message, message.to) : reaskNoteAgent(askedBy(message)?.author, asker)}
-                    picks={thread.messages.reduce((n, m) => n + (m.questions ?? []).filter((q) => q.sent_reply_id === message.id).length, 0)}
-                  />
-                ) : (
-                <>
-                {reviewView?.asked && message.id === thread.messages[0]?.id && <p className="ib-rvasked" data-review-asked="">{reviewView.asked}</p>}
-                {message.author.kind === 'person' && message.quote && (
-                  <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
-                )}
-                {voice.others.wrap(<MessageView
-                  data={{
+                },
+                body: (message.reask?.length ?? 0) > 0 ? null : {
                     message,
                     answers: answersOf(message),
                     footers: questions.map((q) => footerFor(message)(q.key)),
@@ -5030,11 +4971,41 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     farMachine: machine?.name ?? null,
                     fileRefs: !!onOpenNamedFile && fileRefsHere,
                     acts,
-                  }}
-                  draw={drawMessageBody}
-                />)}
-                </>
+                  },
+                slots: {
+                band: fileCount > 0 && (
+                  <div className="ib-hatts" id={bandId} role="region" aria-label="Attachments in this message" hidden={!filesOpen} onKeyDown={closeHeaderOnEscape(message.id)} data-header-band={message.id}>
+                    {filesOpen && (
+                      <>
+                        <AttachmentTiles
+                          attachments={messageFiles}
+                          annotationCounts={countsByPath}
+                          onOpen={openFromMessage}
+                          onOpenAs={phone || fileStacked ? undefined : openFromMessage}
+                          openId={file && !full && !phone && !fileStacked ? file.id : null}
+                          placement="header"
+                          openIn={openIn} pinOf={(a) => ({ threadId: thread.thread_id, key: openArtifactKey(artifactList, a.id) })}
+                        />
+                        <p className="ib-hatts-note">Also at the end of the message.</p>
+                      </>
+                    )}
+                  </div>
+                ),
+                pre: (message.reask?.length ?? 0) > 0 ? (
+                  <ReaskNote
+                    message={message}
+                    agent={message.to ? toName(message, message.to) : reaskNoteAgent(askedBy(message)?.author, asker)}
+                    picks={thread.messages.reduce((n, m) => n + (m.questions ?? []).filter((q) => q.sent_reply_id === message.id).length, 0)}
+                  />
+                ) : (reviewView?.asked && message.id === thread.messages[0]?.id) || (message.author.kind === 'person' && message.quote) ? (
+                <>
+                {reviewView?.asked && message.id === thread.messages[0]?.id && <p className="ib-rvasked" data-review-asked="">{reviewView.asked}</p>}
+                {message.author.kind === 'person' && message.quote && (
+                  <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
+                </>
+                ) : null,
+                files: (message.attachments?.length ?? 0) > 0 && (<>
                 {(message.attachments?.length ?? 0) > 0 && (
                   <InlineDiagrams files={attachments.filter((a) => a.message_id === message.id)} records={fileRecords}
                     readOnly={fileReadOnly(message)} onSaved={saveRecord} onRemoved={dropRecord} artifacts={artifactList} onOpenLatest={openFromMessage}
@@ -5053,16 +5024,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     newestId={newestFileId} newestKeycap={!file}
                   />
                 )}
-                {isAgent && <CombineLeftNote left={message.combine_left} />}
-                {message.guide &&
+                </>),
+                guide: !!message.guide &&
                   (codeReview && message.guide.review ? (
                     <ReviewCard guide={message.guide} outcome={reviewOutcomes.get(message.id) ?? null} verdict={!thread.pull_theirs && !message.guide.walkthrough} onInReviews={onInReviews} onOpen={() => onOpenGuide(message.id)} />
                   ) : (
                     <GuideCard guide={message.guide} onOpen={() => onOpenGuide(message.id)} />
-                  ))}
-                {isAgent && message.ack && (
-                  <AckPill ack={message.ack} agent={name} wakes={message.wakes === true} connection={message.id === ackWaiting?.id ? ackConnection : undefined} messageId={message.id} />
-                )}
+                  )),
+                last: (message === last || message === lastAgent) && (<>
                 {message === lastAgent && liveMessage(lastAgent) && waitingHoldsUp.length > 0 && (
                   <div className="ib-waitfoot">
                     <b>Waiting on this answer</b>
@@ -5125,8 +5094,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     restartName={restartName}
                   />
                 )}
-                <DeliveredLine text={earlierDelivered(message)} />
-                {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
+                </>),
+                delivery: message === last && (<>
+                {message === last && cloudLast &&<CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
@@ -5146,6 +5116,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     {restart && <RestartLine note={restart} name={restartName} />}
                   </div>
                 )}
+                </>),
+                after: (message === last || takeBack.state?.id === message.id) && (<>
                 <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
                 {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && savedFor && delivered && (
@@ -5177,9 +5149,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     onMoved={onChanged}
                   />
                 )}
-                {!phone && reactApi.offered(message) && <ReactFace messageId={message.id} plain={reactApi.plain()} />}
-              </div>
-              </ArmScope>
+                </>),
+                },
+              }} />
             </article>,
           );
           return before;
