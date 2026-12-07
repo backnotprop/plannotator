@@ -33,20 +33,20 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 
 interface World {
-  root: string;
-  dataDir: string;
   url: string;
   agent: SimAgent;
   polls: Poll[];
+  fake?: FakeClaude;
 }
-let world: World;
-let fake: FakeClaude | undefined;
+let world: World | undefined;
+const live = () => world!;
 
 /** One live session: the bridge's long-poll, as a current connection sends it, with its label. */
 class Poll {
   private stopped = false;
   private readonly loop: Promise<void>;
   constructor(
+    private readonly dataDir: string,
     readonly session: string,
     readonly host: string,
     private readonly projectPath: string,
@@ -57,7 +57,7 @@ class Poll {
   }
   private async run(): Promise<void> {
     while (!this.stopped) {
-      const { port, token } = JSON.parse(readFileSync(join(world.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+      const { port, token } = JSON.parse(readFileSync(join(this.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
       const response = await fetch(`http://127.0.0.1:${port}${INBOX_BRIDGE_POLL_PATH}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -75,25 +75,43 @@ class Poll {
 /** To's first, then the others in the order they are added. */
 const SESSIONS = ['ses-harbor-1', 'ses-harbor-2', 'ses-fern', 'ses-harbor-3', 'ses-harbor-4', 'ses-quill', 'ses-ledger-1', 'ses-ledger-2'];
 
-test.describe.configure({ mode: 'serial' });
+/** The live sessions: host, project, label, and how many minutes ago each started. */
+const LIVE: Record<string, { host: string; project: string; label: string; ago: number }> = {
+  'ses-harbor-1': { host: 'claude-code', project: 'harbor', label: 'Berth scheduler fix', ago: 80 },
+  'ses-harbor-2': { host: 'claude-code', project: 'harbor', label: 'Tide window tests', ago: 70 },
+  'ses-harbor-3': { host: 'claude-code', project: 'harbor', label: 'Docs sidebar', ago: 60 },
+  'ses-harbor-4': { host: 'claude-code', project: 'harbor', label: 'Harbor lights', ago: 55 },
+  'ses-fern': { host: 'codex', project: 'fern-api', label: 'Retry queue backoff', ago: 50 },
+  'ses-quill': { host: 'claude-code', project: 'quill-docs', label: 'Glossary links', ago: 40 },
+  'ses-ledger-1': { host: 'claude-code', project: 'ledger', label: 'Nightly sync retries', ago: 30 },
+  'ses-ledger-2': { host: 'codex', project: 'ledger', label: 'Invoice rounding', ago: 20 },
+};
 
-test.beforeAll(async () => {
+/**
+ * A world: the Inbox, a message from Claude Code in each of `messages`' projects, and `sessions` live.
+ * `starting`: a fake `claude` on the sandbox's launch PATH and Plannotator's plugin on in its agent home, launching
+ * on, so New message offers "New Claude Code session". To's list then comes in parts (Running, Start new) and shows
+ * four running sessions, the rest under "N more running" (packages/inbox/compose/toMachines.ts `RUNNING_SHOWN`): the
+ * four-and-eight tests pick from the plain list of every session, in a world without it.
+ */
+async function openWorld(options: { starting: boolean; messages: readonly string[]; sessions: readonly string[] }): Promise<World> {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-compose-to-several-e2e-');
   const dataDir = join(root, 'data');
-  // A fake `claude` on the sandbox's launch PATH and Plannotator's plugin on in its agent home: New message offers
-  // "New Claude Code session" (the last test: a new session in To with other agents).
   const bin = join(root, 'bin');
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(join(dataDir, 'agents-home', '.claude'), { recursive: true });
-  writeFileSync(join(dataDir, 'agents-home', '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
-  fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
+  let fake: FakeClaude | undefined;
+  if (options.starting) {
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(join(dataDir, 'agents-home', '.claude'), { recursive: true });
+    writeFileSync(join(dataDir, 'agents-home', '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+    // Kept: what inboxScratch wrote (the one-time tips already seen); launching on.
+    const config = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')) as Record<string, unknown>;
+    writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...config, inboxLaunch: { enabled: true } }));
+    fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
+  }
   const env = {
-    PATH: `${bin}:${process.env.PATH ?? ''}`,
-    SHELL: fake.shell,
-    PLANNOTATOR_TEST_SANDBOX: root,
-    PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
+    PATH: fake ? `${bin}:${process.env.PATH ?? ''}` : (process.env.PATH ?? ''),
+    ...(fake ? { SHELL: fake.shell, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin` } : {}),
     HOME: root,
     CLAUDE_CONFIG_DIR: join(root, '.claude'),
     CODEX_HOME: join(root, '.codex'),
@@ -111,35 +129,32 @@ test.beforeAll(async () => {
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-  world = { root, dataDir, url: started.stdout.trim(), agent, polls: [] };
+  const opened: World = { url: started.stdout.trim(), agent, polls: [], fake };
   const code = join(root, 'code');
-  const [harbor, fern, quill, ledger] = ['harbor', 'fern-api', 'quill-docs', 'ledger'].map((name) => scratchProject(code, name));
-  for (const project of [harbor!, fern!]) await agent.send({ project_path: project, subject: 'Run finished', body: 'The export streams rows now.' });
+  const projects = new Map(['harbor', 'fern-api', 'quill-docs', 'ledger'].map((name) => [name, scratchProject(code, name)]));
+  for (const name of options.messages) await agent.send({ project_path: projects.get(name)!, subject: 'Run finished', body: 'The export streams rows now.' });
   const now = Date.now();
-  world.polls.push(
-    new Poll('ses-harbor-1', 'claude-code', harbor!, 'Berth scheduler fix', now - 80 * 60_000),
-    new Poll('ses-harbor-2', 'claude-code', harbor!, 'Tide window tests', now - 70 * 60_000),
-    new Poll('ses-harbor-3', 'claude-code', harbor!, 'Docs sidebar', now - 60 * 60_000),
-    new Poll('ses-harbor-4', 'claude-code', harbor!, 'Harbor lights', now - 55 * 60_000),
-    new Poll('ses-fern', 'codex', fern!, 'Retry queue backoff', now - 50 * 60_000),
-    new Poll('ses-quill', 'claude-code', quill!, 'Glossary links', now - 40 * 60_000),
-    new Poll('ses-ledger-1', 'claude-code', ledger!, 'Nightly sync retries', now - 30 * 60_000),
-    new Poll('ses-ledger-2', 'codex', ledger!, 'Invoice rounding', now - 20 * 60_000),
-  );
-});
+  for (const session of options.sessions) {
+    const { host, project, label, ago } = LIVE[session]!;
+    opened.polls.push(new Poll(dataDir, session, host, projects.get(project)!, label, now - ago * 60_000));
+  }
+  return opened;
+}
 
-test.afterAll(async () => {
+/** Stops the world's sessions, its agent and any fake session started, then its Inbox and folders go. */
+async function closeWorld(): Promise<void> {
   try {
     if (!world) return;
     await Promise.all(world.polls.map((poll) => poll.stop()));
     await world.agent.close().catch(() => {});
-    fake?.stopAll();
+    world.fake?.stopAll();
   } finally {
+    world = undefined;
     await removeInboxScratch();
   }
-});
+}
 
-const labelOf = (session: string) => world.polls.find((poll) => poll.session === session)!.label;
+const labelOf = (session: string) => LIVE[session]!.label;
 
 interface RowRead {
   /** Pairs of the row's items whose painted boxes meet. */
@@ -280,14 +295,25 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
   await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
 }
 
-for (const [width, height] of [
-  [1440, 900],
-  [1024, 768],
-] as const) {
+// Every session live, two projects with a message, starting agents off: To's list is the plain list of every session.
+test.describe('four agents, then eight', () => {
+  test.describe.configure({ mode: 'serial' });
+  test.beforeAll(async () => {
+    world = await openWorld({ starting: false, messages: ['harbor', 'fern-api'], sessions: SESSIONS });
+  });
+  test.afterAll(closeWorld);
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 768],
+  ] as const)
+    fourThenEight(width, height);
+});
+
+function fourThenEight(width: number, height: number): void {
   test(`${width} × ${height}: four agents, then eight, in To: one line, their marks stacked, nothing drawn over anything`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await page.goto(world.url);
+    await page.goto(live().url);
     await page.locator('.ib-side [data-open-compose]').first().click();
     const dialog = page.locator('dialog[data-compose]');
     const to = dialog.locator('.ib-cp-tobtn').first();
@@ -346,39 +372,47 @@ for (const [width, height] of [
 }
 
 // A new session in To with another agent, Swarm on: the name field, the stack, the badge and "in harbor" fill the
-// dialog's width. To stays one line; the draft's saved line is what gives way (it used to wrap under To).
-test('1440 × 900: a new session and another agent in To, Swarm on: one line, the saved line gives way', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await page.goto(world.url);
-  await page.locator('.ib-side [data-open-compose]').first().click();
-  const dialog = page.locator('dialog[data-compose]');
-  const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
-  await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
-  await to.click();
-  const start = dialog.locator('[data-compose-start="claude-code"]').first();
-  await expect(start).toBeVisible({ timeout: 20_000 });
-  await start.click();
-  await expect(dialog.locator('.ib-cp-to [data-compose-to="start"]')).toBeVisible();
-  await dialog.locator('.ib-cp-to input').first().fill('Crane telemetry follow-up');
-  await dialog.locator('[data-compose-add-agent]').click();
-  await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
-  const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
-  await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
-  const field = dialog.getByRole('textbox', { name: 'Message' });
-  await field.fill('Split the berth scheduler work between you.');
-  await expect(dialog.locator('.ib-cp-dsaved')).toBeAttached({ timeout: 10_000 });
-  await field.blur();
-  const badge = dialog.locator('[data-swarm-badge]');
-  for (const pressed of [false, true]) {
-    if (pressed) {
-      await badge.click();
-      await expect(badge).toHaveAttribute('aria-pressed', 'true');
+// dialog's width. To stays one line; the draft's saved line is what gives way (it used to wrap under To). Its own
+// world: starting agents on, harbor the one project with a message, two sessions there.
+test.describe('a new session in To', () => {
+  test.beforeAll(async () => {
+    world = await openWorld({ starting: true, messages: ['harbor'], sessions: SESSIONS.slice(0, 2) });
+  });
+  test.afterAll(closeWorld);
+
+  test('1440 × 900: a new session and another agent in To, Swarm on: one line, the saved line gives way', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.goto(live().url);
+    await page.locator('.ib-side [data-open-compose]').first().click();
+    const dialog = page.locator('dialog[data-compose]');
+    const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
+    await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+    await to.click();
+    const start = dialog.locator('[data-compose-start="claude-code"]').first();
+    await expect(start).toBeVisible({ timeout: 20_000 });
+    await start.click();
+    await expect(dialog.locator('.ib-cp-to [data-compose-to="start"]')).toBeVisible();
+    await dialog.locator('.ib-cp-to input').first().fill('Crane telemetry follow-up');
+    await dialog.locator('[data-compose-add-agent]').click();
+    await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
+    const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
+    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
+    const field = dialog.getByRole('textbox', { name: 'Message' });
+    await field.fill('Split the berth scheduler work between you.');
+    await expect(dialog.locator('.ib-cp-dsaved')).toBeAttached({ timeout: 10_000 });
+    await field.blur();
+    const badge = dialog.locator('[data-swarm-badge]');
+    for (const pressed of [false, true]) {
+      if (pressed) {
+        await badge.click();
+        await expect(badge).toHaveAttribute('aria-pressed', 'true');
+      }
+      const read = await readRow(page);
+      expectOneLine(read, `a new session and another, badge ${pressed ? 'pressed' : 'at rest'}`, true);
+      expect(read.lines.map((line) => line.name.split(' ')[0])).toEqual(expect.arrayContaining(['ib-cp-toname', 'ib-swarm-end', 'ib-cp-startin']));
     }
-    const read = await readRow(page);
-    expectOneLine(read, `a new session and another, badge ${pressed ? 'pressed' : 'at rest'}`, true);
-    expect(read.lines.map((line) => line.name.split(' ')[0])).toEqual(expect.arrayContaining(['ib-cp-toname', 'ib-swarm-end', 'ib-cp-startin']));
-  }
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
 });
