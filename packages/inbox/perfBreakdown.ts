@@ -269,6 +269,8 @@ export function writeSlowMoment(what: string, span: MomentSpan, extra: Record<st
     });
     // This module's own main-thread time from the moment's start through this line, in µs (`breakdownSpent`).
     if (fields) debugNote('slow_ui', { ...fields, self_us: span.spent === undefined ? undefined : Math.round((spent - span.spent) * 1000) });
+    // The breakdown failed: the line still goes, in its plain form from before the breakdown.
+    else debugNote('slow_ui', { what, ms: Math.round(span.end - span.start), n: extra.n, ...timed(debugMemory) });
   }, 0);
 }
 

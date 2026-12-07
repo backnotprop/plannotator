@@ -15,6 +15,8 @@ import type { DebugRequestWatch } from './debugLog';
 
 const hasDom = typeof document !== 'undefined';
 let debugOn = false;
+/** When set, building a moment's breakdown throws (through the page shape's route read). */
+let breakBreakdown = false;
 const notes: { ev: string; fields: Record<string, unknown> }[] = [];
 const stops = new Set<() => void>();
 let watcher: ((path: string, inFlight: number) => DebugRequestWatch | null) | null = null;
@@ -51,7 +53,10 @@ if (hasDom) {
     debugLogOn: () => debugOn,
     debugNote: (ev: string, fields: Record<string, unknown> = {}) => void (debugOn && notes.push({ ev, fields })),
     debugMemory,
-    openRoute,
+    openRoute: (hash: string) => {
+      if (breakBreakdown) throw new Error('breakdown broke');
+      return openRoute(hash);
+    },
     watchDebugRequests: (next: typeof watcher) => {
       watcher = next;
       return () => void (watcher === next && (watcher = null));
@@ -168,6 +173,25 @@ test.skipIf(!hasDom)('a slow refresh after a record writes one line with its pha
   const kept = cleanWindowRecord({ ...line, ev: 'slow_ui', t: 1, page: 'p1-1', seq: 1 })!;
   for (const key of ['what', 'ms', 'land', 'render', 'paint', 'net', 'parse', 'nreads', 'reads', 'lf', 'fns', 'msgs', 'msgs_open', 'panes', 'pg', 'vis', 'recs2s', 'self_us']) expect(kept[key]).toBeDefined();
   expect(JSON.stringify(kept).length).toBeLessThan(1500);
+});
+
+test.skipIf(!hasDom)('a breakdown that throws still writes the plain slow_ui line', async () => {
+  debugOn = true;
+  marks.perfOn();
+  breakBreakdown = true;
+  try {
+    await refresh(130, [{ path: '/api/inbox/messages', bytes: 100, parse: 0 }]);
+  } finally {
+    breakBreakdown = false;
+  }
+  const slow = lines('slow_ui');
+  expect(slow.length).toBe(1);
+  const line = slow[0]!.fields;
+  expect(line.what).toBe('record-refresh');
+  expect(line.ms as number).toBeGreaterThanOrEqual(100);
+  expect('n' in line).toBe(true);
+  expect(typeof line.nodes).toBe('number');
+  expect(line.land).toBeUndefined();
 });
 
 test.skipIf(!hasDom)('a fast refresh writes no line', async () => {

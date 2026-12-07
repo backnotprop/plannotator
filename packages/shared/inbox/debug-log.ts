@@ -4,7 +4,8 @@
  *
  * This file is what both sides must agree on, and the one place that decides what may enter the log. The owner may
  * paste the file publicly, so every value is one of these: a number, a word from a fixed list here, an id in the exact
- * shape the Inbox makes (a ULID with its prefix), or a window id made of digits. A path segment that is none of those
+ * shape the Inbox makes (a ULID with its prefix), or a window id made of digits. One exception: `fns[].f` may hold a
+ * function name, one identifier of up to 48 characters, from the Inbox's own scripts. A path segment that is none of those
  * becomes `*`. Query strings and bodies never enter. A window's record is rebuilt field by field, so a value that
  * fails its check is dropped, whoever sent it.
  *
