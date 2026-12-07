@@ -5,7 +5,7 @@ import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
-import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { RowAgents, RowAgentTiles, rowScriptOf } from './RowAgents';
@@ -18,7 +18,7 @@ import { notePressPointer, pressRow } from '../starPress';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
 import { SidebarTrigger, useSidebar } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
-import { inboxRowArchived } from '@plannotator/core/inbox-types';
+import { useListFold } from '../coordinator/useListFold';
 import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, useScheduled } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
@@ -58,7 +58,7 @@ import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
@@ -713,8 +713,11 @@ export function InboxList(props: InboxListProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
-  const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
-  const pick = useListPicks({ sections: sections, isOpen: (id) => (asList && id !== 'snoozed') || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
+  const { sections: titled, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
+  // Then a coordinator's threads fold into its one row (coordinator/useListFold.tsx), grouped view and no typed words only.
+  const fold = useListFold(titled, { active: !asList && !asAgents && !titleQuery, remember: props.rememberLook !== false, selected: props.selectedThreadId });
+  const sections = fold.sections;
+  const pick = useListPicks({ sections: sections, isOpen: (id) => (asList && id !== 'snoozed') || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: fold.sectionOf, archived: archivedRows });
   const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: asList ? 'list' : asAgents ? 'agents' : 'groups', filter: titleQuery, picks: props.listFilter?.filter }); // A phone draws rows as they are scrolled to; a computer every row.
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
@@ -806,7 +809,7 @@ export function InboxList(props: InboxListProps) {
     return true;
   }, []);
   const resizable = props.narrow && !isMobile;
-  const visible = sections.filter((s) => s.threads.length > 0);
+  const visible = sections.filter((s) => s.threads.length > 0 || fold.hosts(s.id));
   /** Mark all as read (the ⋮'s, a band's menu): these drawn rows, each written as its thread is now (bulkWrites.ts `markAllRead`). */
   const markAllRead = props.bulk ? (rows: readonly InboxListRow[]) => (rows.length > 0 ? props.bulk!.markAllRead(rows) : undefined) : undefined;
   // List's rows (listView.ts): every group's but the Snoozed band's, newest first, each keeping its place until the
@@ -885,6 +888,7 @@ export function InboxList(props: InboxListProps) {
   const holdShow = useShowHold(bodyRef); // Show never moves the reader (holdView.ts).
   const showNew = () => {
     holdShow();
+    fold.show(); // A coordinator's folded row that holds a row Show brings unfolds with it.
     // The groups the rows land in open with the press (the owner, 2026-11-08), in the same render as the
     // rows: closed, they would come in out of sight and Show would seem to do nothing.
     const lands = props.notice?.lands;
@@ -893,14 +897,8 @@ export function InboxList(props: InboxListProps) {
   };
   // The row whose right-click menu is open: a muted background, as the project row's.
   const [menuRow, setMenuRow] = useState<string | null>(null);
-  const rowOf = (threadId: string) => {
-    for (const section of sections) {
-      const row = section.threads.find((r) => r.thread_id === threadId);
-      if (row) return row;
-    }
-    return props.archived?.rowOf(threadId) ?? null;
-  };
-  const sectionOf = (threadId: string) => sections.find((section) => section.threads.some((r) => r.thread_id === threadId))?.id ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
+  const rowOf = (threadId: string) => fold.rowOf(threadId) ?? props.archived?.rowOf(threadId) ?? null;
+  const sectionOf = (threadId: string) => fold.sectionOf(threadId) ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
   const onRowAction = props.onRowAction;
   // H on a row the keyboard is on (approval "inbox-keyboard-keys-2026-11-07", item 3): its menu opens at the Snooze
   // times, as Shift+F10 then Snooze would; nothing is snoozed until a time is picked. The open thread's own H is Thread.tsx's.
@@ -926,7 +924,7 @@ export function InboxList(props: InboxListProps) {
   // Shift+F10 opens a row's menu (the context-menu key too), named on each row for assistive technology.
   const rowKeys = onRowAction ? shortcutAria({ scope: inboxListShortcuts, action: 'rowMenu' }) : undefined;
   // A group band's menu (markAllRead.ts `bandMenuOf`). Not while picking: the band's box is the picks' then.
-  const bands = props.bulk && !pick.on ? bandMenuOf(sections, props.bulk, () => bandTip.menuOpened()) : undefined;
+  const bands = props.bulk && !pick.on ? bandMenuOf(fold.bands, props.bulk, () => bandTip.menuOpened()) : undefined;
   // The bands drawn that have a menu now, for the Group tip: none while picking, none while a thread covers the list.
   const menuBands =
     bands && props.covered !== true ? (asList || asAgents ? (listBand ? [listBand] : []) : visible).filter((section) => bands.actionsOf(section.id).length > 0).map((section) => section.id) : [];
@@ -1100,7 +1098,7 @@ export function InboxList(props: InboxListProps) {
             view={props.rememberLook !== false ? { value: view, onChange: setView } : undefined}
             starredAbove={props.rememberLook !== false && props.starred ? { on: starredAbove, onChange: setStarredAbove } : undefined}
             onSelect={pick.start}
-            markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
+            markAllRead={markAllRead ? { disabled: listMarkAllRows(fold.all).length === 0, onClick: () => void markAllRead(listMarkAllRows(fold.all)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
           />
@@ -1182,7 +1180,7 @@ export function InboxList(props: InboxListProps) {
             const fresh = !state.open && newSince(section.threads, state.since);
             return (
               <div key={section.id} className="ib-group" data-section-id={section.id} role="group" aria-label={section.label}>
-                {pick.groupBox(section, open)}
+                {pick.groupBox(fold.band(section), open)}
                 <GroupBand
                   open={open}
                   menu={menuRow === bandMenuId(section.id)}
@@ -1200,12 +1198,12 @@ export function InboxList(props: InboxListProps) {
                 >
                   {section.label}{' '}
                   <span className="ib-n" data-new={fresh ? '' : undefined}>
-                    {formatCount(liveCount(section.threads))}
+                    {formatCount(fold.count(section))}
                     {fresh && <span className="ib-sr">, new since closed</span>}
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}
                 </GroupBand>
-                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id))}
+                {open && fold.rows(section, mount, renderRow, { shape: props.phone ? 'phone' : twoLine ? 'narrow' : 'wide', relative: look.relativeTime, pinColumn, compact: look.compact })}
               </div>
             );
           })}

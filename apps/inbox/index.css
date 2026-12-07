@@ -106,6 +106,8 @@
 @import "../../packages/inbox/agents/rexMark.css";
 /* The list's Agents view: each agent with its threads under it (packages/inbox/agentsView/). */
 @import "../../packages/inbox/agentsView/agentsView.css";
+/* A coordinator's one folded row in the list (packages/inbox/coordinator/CoordinatorFoldRow.tsx). */
+@import "../../packages/inbox/coordinator/coordinatorFold.css";
 /* Thread tags: the sidebar's Tags, Add tag, a tag's list header (packages/inbox/threadTags.css). */
 @import "../../packages/inbox/threadTags.css";
 /* A row with no preview is two lines, the counts at the title's right end (packages/inbox/rowTwoLines.css). */

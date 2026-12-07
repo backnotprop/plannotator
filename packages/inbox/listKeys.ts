@@ -25,9 +25,10 @@ export function listMoveIndex(count: number, index: number, move: ListMove): num
 
 /**
  * The list's stops on screen, in order: rows (one element per row) and the groups' headers; in the Agents view
- * (agentsView/) each agent's row and its "N more" too, so ↓ ↑ reach a folded agent and open it with Enter.
+ * (agentsView/) each agent's row and its "N more" too, so ↓ ↑ reach a folded agent and open it with Enter; and a
+ * coordinator's one row (coordinator/CoordinatorFoldRow.tsx), which Enter or Space folds and unfolds.
  */
-export const LIST_STOPS = '[data-thread-id], button.ib-band, button[data-agent-head], button[data-agent-more]';
+export const LIST_STOPS = '[data-thread-id], button.ib-band, button[data-agent-head], button[data-agent-more], button[data-co-fold]';
 /** A row of the list (one element per row), without the groups' headers. */
 export const LIST_ROWS = '[data-thread-id]';
 
@@ -46,7 +47,8 @@ export function listKeyTarget(body: ParentNode, from: Element | null, key: 'down
   const to = keyStop(body, from, key);
   // A phone's list grows as it is scrolled (components/phoneRowMount.tsx). ↑ and K onto the last row drawn of a group
   // drawn only in part go to that group's last row, drawn first, as on a computer.
-  const id = (key === 'up' || key === 'k') && to?.matches(LIST_ROWS) ? to.getAttribute('data-thread-id') : null;
+  // ↑ onto a coordinator's folded row drawn last in its run (`data-run-id`) goes there too.
+  const id = (key === 'up' || key === 'k') && to ? (to.getAttribute('data-thread-id') ?? to.getAttribute('data-run-id')) : null;
   const end = id ? runEndPast(body, id) : null;
   if (!end) return to;
   drawListRows(body, [end]);

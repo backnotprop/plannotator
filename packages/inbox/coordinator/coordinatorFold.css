@@ -1,0 +1,20 @@
+/* A coordinator's one row in the Inbox list (coordinator/CoordinatorFoldRow.tsx, listFold.ts): drawn as a thread's row
+   of the same shape (.ib-row, .ib-nrow, .ib-mrow), so its hover, focus, fill and type are the list's own. Only its own
+   parts are here: the face where a row has its agents, the chevron after its name, and what is inside as icon and words. */
+.ib-cofold-face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; }
+.ib-cofold-face > .ib-mk { width: 20px; height: 20px; background: none; }
+.ib-cofold-face > .ib-mk > :is(svg, img) { width: 100%; height: 100%; object-fit: contain; }
+.ib-cofold-face > .ib-mk:not(.ib-face) > svg { width: 70%; height: 70%; }
+
+.ib-cofold-l2, .ib-mrow .ib-m2.ib-cofold-l2 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ib-cofold-l2 > .ib-cofold-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-cofold-chev { flex: none; color: var(--muted-foreground); }
+.ib-row.ib-cofold .ib-cofold-end { display: flex; align-items: center; justify-content: flex-end; }
+
+.ib-pv.ib-cofold-in { display: inline-flex; align-items: center; column-gap: 6px; }
+.ib-cofold-c { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--muted-foreground); }
+.ib-cofold-c > .ib-cofold-dot { margin-right: 2px; }
+.ib-cofold-c > svg.ib-ic { flex: none; }
+.ib-cofold-c[data-co-fold-count="needs"] { color: color-mix(in oklab, var(--warning, oklch(0.75 0.15 85)) 62%, var(--foreground)); }
+.ib-cofold-c[data-co-fold-count="needs"] > svg.ib-ic { color: var(--warning, oklch(0.75 0.15 85)); }
+.ib-cofold-c[data-co-fold-count="stuck"] > svg.ib-ic { color: var(--destructive); }

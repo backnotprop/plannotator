@@ -129,23 +129,37 @@ export function drawListRows(body: ParentNode | null | undefined, ids: Iterable<
  */
 export function listRowOrder(body: ParentNode | null | undefined): string[] {
   const tails = new Map<string, readonly string[]>();
-  for (const run of driverOf(body)?.runs.values() ?? []) if (run.n > 0 && run.n < run.ids.length) tails.set(run.ids[run.n - 1]!, run.ids.slice(run.n));
+  for (const run of driverOf(body)?.runs.values() ?? []) if (run.n > 0 && run.n < run.ids.length) tails.set(run.ids[run.n - 1]!, run.ids.slice(run.n).filter(isThreadId));
   const ids: string[] = [];
-  for (const el of body?.querySelectorAll<HTMLElement>('[data-thread-id]') ?? []) {
-    const id = el.getAttribute('data-thread-id');
+  // A coordinator's folded row over the open thread (`data-co-open`): that thread is where the row is.
+  let held: { id: string; at: number } | null = null;
+  for (const el of body?.querySelectorAll<HTMLElement>('[data-thread-id], .ib-group > [data-run-id]') ?? []) {
+    const id = el.getAttribute('data-thread-id') ?? el.getAttribute('data-run-id');
     if (!id) continue;
-    ids.push(id);
-    const tail = el.matches('.ib-group > [data-thread-id]') ? tails.get(id) : undefined;
+    if (isThreadId(id)) ids.push(id);
+    const open = el.getAttribute('data-co-open');
+    if (open && !held) held = { id: open, at: ids.length };
+    const tail = el.parentElement?.classList.contains('ib-group') ? tails.get(id) : undefined;
     if (!tail) continue;
     ids.push(...tail);
     tails.delete(id);
   }
+  if (held && !ids.includes(held.id)) ids.splice(held.at, 0, held.id);
   return ids;
 }
 
-/** When `id` is the last drawn row of a run with rows not drawn yet: that run's last row (↑ and K from below it go there). */
+/**
+ * A run's id that is not a thread's: a coordinator's folded row (coordinator/CoordinatorFoldRow.tsx, `co:<id>`), drawn
+ * in its group's run with `data-run-id`. It is never in the list's order of threads, and no key goes to it as a thread.
+ */
+const isThreadId = (id: string) => !id.startsWith('co:');
+
+/**
+ * When `id` is the last drawn row of a run with rows not drawn yet: that run's last thread (↑ and K from below it go
+ * there). `id` may be a run's row that is not a thread (a coordinator's folded row): never handed back.
+ */
 export function runEndPast(body: ParentNode | null | undefined, id: string): string | null {
-  for (const run of driverOf(body)?.runs.values() ?? []) if (run.n < run.ids.length && run.ids[run.n - 1] === id) return run.ids[run.ids.length - 1]!;
+  for (const run of driverOf(body)?.runs.values() ?? []) if (run.n < run.ids.length && run.ids[run.n - 1] === id) return run.ids.slice(run.n).filter(isThreadId).pop() ?? null;
   return null;
 }
 
@@ -222,11 +236,12 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     return Math.max(px, awayPx) > Math.max(AWAY * root.clientHeight, AWAY_MIN_PX);
   };
 
-  const lastRow = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(id)}"]`);
+  // A run's row straight in its group: a thread's, or another row drawn in the run (a coordinator's, `data-run-id`).
+  const lastRow = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`.ib-group > :is([data-thread-id="${CSS.escape(id)}"], [data-run-id="${CSS.escape(id)}"])`);
   /** A row in the middle of the view and its top, when a run about to grow ends above it (its new rows would push it down). */
   const holdRow = (root: HTMLElement, view: DOMRect, grow: readonly [RunNow, number][]) => {
     // The middle of the view: a group's band sticks at the top and does not move with the rows.
-    const el = document.elementFromPoint?.(view.left + view.width / 2, view.top + view.height / 2)?.closest<HTMLElement>('.ib-group > [data-thread-id]');
+    const el = document.elementFromPoint?.(view.left + view.width / 2, view.top + view.height / 2)?.closest<HTMLElement>('.ib-group > :is([data-thread-id], [data-run-id])');
     if (!el || !root.contains(el)) return null;
     const top = el.getBoundingClientRect().top;
     const above = grow.some(([run]) => {
