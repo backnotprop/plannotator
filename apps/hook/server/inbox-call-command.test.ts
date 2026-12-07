@@ -27,7 +27,7 @@ import { codexRolloutDayFolders } from "@plannotator/server/inbox-codex-wake";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { createFakeAgents, type FakeAgents } from "../../../tests/helpers/fake-agents";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { INBOX_CALL_ACTIONS, INBOX_CALL_USAGE } from "./cli";
@@ -59,14 +59,19 @@ afterEach(async () => {
   // Throws when a fake CLI outlived the test.
   for (const fake of fakes.splice(0)) fake.remove();
   await stopProvenInboxes(detached.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  for (const root of roots.splice(0)) {
+    // And any not yet tracked: one a call started after the test last read the registry.
+    await stopInboxesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis();
 
 function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-call-")));
   roots.push(root);
+  stopInboxesUnderWhenGone(root);
   const dataDir = join(root, "home", ".plannotator");
   const project = join(root, "code", "billing");
   mkdirSync(project, { recursive: true });
