@@ -563,6 +563,16 @@ function isPlainAllowlistedCommand(command: unknown, allow: RegExp[], deny: RegE
 }
 
 /**
+ * Whether Claude's review-job rules admit this one plain command
+ * (CLAUDE_JOB_ALLOWED_TOOLS, minus CLAUDE_JOB_DISALLOWED_TOOLS, no shell
+ * operators). Antigravity's review approves a shell command over ACP only on
+ * this (acp-review.ts), so the two share one allowlist.
+ */
+export function claudeJobAdmitsPlainCommand(command: unknown): boolean {
+  return isPlainAllowlistedCommand(command, ruleMatchers(CLAUDE_JOB_ALLOWED_TOOLS.join(",")), ruleMatchers(CLAUDE_JOB_DISALLOWED_TOOLS.join(",")));
+}
+
+/**
  * Decide from a Claude job's stream-json stdout whether its shell was blocked
  * outright, the #1627 shape. Rule: at least one refused Bash call was a PLAIN
  * command its own allowlist admits (see isPlainAllowlistedCommand; refused

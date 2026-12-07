@@ -41,6 +41,7 @@ import type { GuideLaunchReview } from "@plannotator/shared/guide-format";
 import { crossOriginRefusalBody } from "@plannotator/shared/request-origin";
 import { isSameOriginRequest } from "./request-origin-guard";
 import { writeInputAndClose, type ChildInput } from "./child-input";
+import { probeAcpReviewChoices, startAcpReview } from "./acp-review";
 import { checkServerSession, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 
 export type { AgentJobInfo, AgentJobEvent, AgentCapabilities } from "@plannotator/shared/agent-jobs";
@@ -276,10 +277,12 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
     : Promise.all(Object.values(MARKER_ENGINES).map(async (engine) => {
         const found = await markerBinary(engine).catch(() => null);
         if (!found) return;
-        for (const c of capabilities) if (c.id === engine.id || c.id === "guide") c.available = true;
+        // An ACP engine (Antigravity) runs reviews only, never a Guided Review.
+        for (const c of capabilities) if (c.id === engine.id || (c.id === "guide" && !engine.acp)) c.available = true;
       })).then(() => undefined);
 
   const markerModelsCache = new Map<string, MarkerModel[]>();
+  const acpEffortsCache = new Map<string, MarkerModel[]>();
   async function buildCapabilitiesResponse(): Promise<AgentCapabilities> {
     await capabilitiesReady;
     const providers = await Promise.all(capabilities.map(async (c) => {
@@ -288,10 +291,18 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
       let models = markerModelsCache.get(engine.id);
       if (!models) {
         const program = await markerBinary(engine);
-        models = program ? await discoverMarkerModels(engine, program.name) : [];
+        if (program && engine.acp) {
+          // Its models and efforts are what its own ACP session offers (acp-review.ts).
+          const choices = await probeAcpReviewChoices([program.name, "acp"], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
+          models = choices.models;
+          acpEffortsCache.set(engine.id, choices.efforts);
+        } else {
+          models = program ? await discoverMarkerModels(engine, program.name) : [];
+        }
         markerModelsCache.set(engine.id, models);
       }
-      return { ...c, models };
+      const efforts = acpEffortsCache.get(engine.id);
+      return { ...c, models, ...(efforts?.length ? { efforts } : {}) };
     }));
     return { mode, providers, available: providers.some((p) => p.available) };
   }
@@ -354,23 +365,21 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
       // through cmd.exe, as Ask AI starts it (#2372). A job whose arguments
       // cmd.exe would misread (`unsafeScript`) is refused, never started
       // with them. Elsewhere this is the command as built.
-      const launch = planAgentJobSpawn(command, {
-        which: whichOnPath,
-        stdinPrompt: spawnOptions?.stdinPrompt,
-        promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,
-      });
+      // An ACP engine (Antigravity) is not spawned as a one-shot CLI: its one
+      // prompt turn runs through acp-review.ts, which reads as a child process.
+      const acpEngine = !!jobMarkerEngine(provider, spawnOptions?.engine)?.acp;
+      const launch = acpEngine
+        ? { command, verbatim: false, stdinPrompt: undefined, unsafeScript: undefined }
+        : planAgentJobSpawn(command, {
+            which: whichOnPath,
+            stdinPrompt: spawnOptions?.stdinPrompt,
+            promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,
+          });
       if (launch.unsafeScript) throw new Error(launch.unsafeScript);
       const stdinPrompt = launch.stdinPrompt;
       const hasStdinPrompt = !!stdinPrompt;
 
-      proc = Bun.spawn(launch.command, {
-        cwd: spawnCwd,
-        windowsVerbatimArguments: launch.verbatim,
-        windowsHide: true,
-        stdin: hasStdinPrompt ? "pipe" : undefined,
-        stdout: captureStdout ? "pipe" : "ignore",
-        stderr: "pipe",
-        env: {
+      const jobEnv = {
           // The live env with Plannotator's own integration off (the Inbox MCP,
           // the agent tool, the plan and Stop hooks). No job uses it: each
           // returns its result on stdout or in its output file (ask-ai-env.ts).
@@ -390,8 +399,26 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
           // A GitHub PR the active gh account can't see runs as the signed-in
           // account chosen for its repo (#2157); a job for any other PR gets nothing.
           ...ghAccountEnvForPRUrl(spawnOptions?.prUrl),
-        },
-      });
+      };
+
+      proc = acpEngine
+        ? (startAcpReview({
+            command,
+            cwd: spawnCwd,
+            env: jobEnv,
+            prompt: spawnOptions?.stdinPrompt ?? "",
+            model: spawnOptions?.model,
+            effort: spawnOptions?.thinking,
+          }) as unknown as ReturnType<typeof Bun.spawn>)
+        : Bun.spawn(launch.command, {
+            cwd: spawnCwd,
+            windowsVerbatimArguments: launch.verbatim,
+            windowsHide: true,
+            stdin: hasStdinPrompt ? "pipe" : undefined,
+            stdout: captureStdout ? "pipe" : "ignore",
+            stderr: "pipe",
+            env: jobEnv,
+          });
 
       // Write prompt to stdin and close (for providers that read prompt from stdin)
       if (hasStdinPrompt && proc.stdin) {

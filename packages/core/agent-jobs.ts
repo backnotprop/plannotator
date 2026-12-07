@@ -144,6 +144,11 @@ export interface AgentCapability {
    * drives its model picker from this instead of a hardcoded list.
    */
   models?: { id: string; label: string }[];
+  /**
+   * Effort levels the provider itself reports (Antigravity: the effort select
+   * of an ACP session, beside `models`). Absent or empty: no effort choice.
+   */
+  efforts?: { id: string; label: string }[];
 }
 
 export interface AgentCapabilities {

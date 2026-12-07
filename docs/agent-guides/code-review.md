@@ -231,6 +231,16 @@ argv in `packages/server/marker-review.test.ts` (both simulate win32);
 through each server's real spawn path, on Windows only: the Windows workflow's
 `pi-extension-ai-runtime-windows` job.
 
+### Antigravity as a review agent (#4695)
+
+A marker engine (`ANTIGRAVITY_ENGINE` in `marker-review.ts`, `acp: true`), review only: it never turns on or appears in Guided Review (`REVIEW_ONLY_ENGINES` in `useLaunchConfig.ts`; the capability loop skips `guide` for an ACP engine in both `agent-jobs.ts`).
+
+- **Offered** when `agy` is on the server's PATH (`resolveMarkerBinary`, as the others); nothing is run to detect it.
+- **The run** (`packages/server/acp-review.ts`, vendored to Pi with `packages/acp-client/{client,which,spawn-plan}.ts`): one `agy acp` per job through Plannotator's ACP client (`AcpClient`, the one Guided Reviews in VS Code use). `initialize` (60 s limit), `session/new { cwd, mcpServers: [] }` (60 s), the picked model and effort through `session/set_config_option` when the session's `model` / effort select offers them (else a `[session]` log line and agy's default), one `session/prompt` with the same marker review prompt Cursor, OpenCode, Pi and Copilot get, then the process group is stopped. The turn is written as NDJSON (`AcpReviewEvent`: coalesced message `text`, `tool`, `permission`, `session`, `end`), so the shared reducer, parser, live log and finding transform take it unchanged. `AcpReviewProcess` reads as a child process to both runtimes' `spawnJob` (Bun's `exited`, Node's `close`). Stop: `session/cancel`, then SIGTERM/SIGKILL to the group. A refusal, token or turn limit is the job's provider error. Signed out (`-32000` naming auth or sign-in): "Antigravity isn't signed in. Run agy in Terminal, then try again."
+- **Permissions** (`acpReviewPermission`): `read`, `search` and `think` are allowed once (`allow_once` only, never an "always"); `execute` only for one plain command Claude's review job allowlist admits (`claudeJobAdmitsPlainCommand`: no shell operators, `CLAUDE_JOB_ALLOWED_TOOLS` minus `CLAUDE_JOB_DISALLOWED_TOOLS`); every other kind (edit, delete, move, fetch, switch_mode, other, none) is refused (`reject_once`, another reject kind, or an option named Deny/Reject; none: cancelled). The client advertises no file writing and no terminal, so those requests are refused too. A tool agy runs without asking is its own settings', not this.
+- **Models and efforts** come from agy itself: on the first `/api/agents/capabilities`, `probeAcpReviewChoices` starts `agy acp`, opens a session (nothing prompted), reads its `model` and effort selects (`readModelSelect`/`readEffortSelect`), closes and stops it (15 s limit; cached). The capability carries `models` and `efforts`; the picker shows Default first. Nothing reported: Default only, no effort choice.
+- **Not verified on a real install.** Tests: `packages/server/agent-jobs-antigravity.test.ts`, `apps/pi-extension/server/agent-jobs-antigravity.test.ts` (the fake agy in `tests/helpers/fake-agy-launch.ts`, extended for a review turn), `packages/ui/components/AgentsTab.antigravity.dom.test.tsx`.
+
 ### Review directory targets
 
 `plannotator review [DIRECTORY | PR_URL]` (and `/plannotator-review` on OpenCode

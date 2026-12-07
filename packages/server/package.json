@@ -63,7 +63,9 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.1",
+    "@agentclientprotocol/sdk": "1.9.0",
     "@pierre/diffs": "1.7.2",
+    "@plannotator/acp-client": "workspace:*",
     "@plannotator/ai": "workspace:*",
     "@plannotator/core": "workspace:*",
     "@plannotator/shared": "workspace:*",
