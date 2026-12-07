@@ -21,14 +21,16 @@ export const REVIEW_ENGINE_LABEL: Record<ReviewEngine, string> = GUIDE_ENGINE_LA
 
 export type AgentLaunchResult = AgentJobInfo | null | void;
 
-const RERUNNABLE = new Set(['claude', 'codex', 'cursor', 'opencode', 'pi', 'copilot', 'guide']);
+const RERUNNABLE = new Set(['claude', 'codex', 'cursor', 'opencode', 'pi', 'copilot', 'antigravity', 'guide']);
 
-export function jobModelName(job: AgentJobInfo, catalogs: Pick<ModelCatalogs, 'claude' | 'codex'>): string | null {
+export function jobModelName(job: AgentJobInfo, catalogs: Pick<ModelCatalogs, 'claude' | 'codex'>, capabilities?: AgentCapabilities | null): string | null {
   const engine = job.provider === 'guide' ? job.engine : job.provider;
   if (!job.model) return engine === 'claude' || engine === 'codex' ? null : 'Default';
   if (engine === 'claude') return modelLabel([...catalogs.claude.models, ...CLAUDE_FALLBACK_MODELS], job.model);
   if (engine === 'codex') return modelLabel([...catalogs.codex.models, ...CODEX_FALLBACK_MODELS], job.model);
   if (engine === 'cursor' && job.model.toLowerCase() === 'auto') return 'Auto';
+  // Antigravity's model ids are its session's own; its picker's name for one reads better.
+  if (engine === 'antigravity') return capabilities?.providers.find((p) => p.id === 'antigravity')?.models?.find((m) => m.id === job.model)?.label ?? job.model;
   return job.model;
 }
 
@@ -127,7 +129,7 @@ export const AgentsTab: React.FC<AgentsTabProps> = ({
                 <JobRow
                   key={job.id}
                   job={job}
-                  modelName={jobModelName(job, config.catalogs)}
+                  modelName={jobModelName(job, config.catalogs, config.capabilities)}
                   findings={findings}
                   onOpen={() => openJob(job, findings)}
                   onDetails={onOpenJobDetail ? () => onOpenJobDetail(job.id) : undefined}

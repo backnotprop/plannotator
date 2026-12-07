@@ -3,7 +3,7 @@ import { GUIDE_ENGINE_LABEL, GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS } from '@plannot
 import { cn } from '../../lib/utils';
 import { OptionPicker } from '../OptionPicker';
 import { ModelSourceHint } from '../ModelSourceHint';
-import { ClaudeIcon, CodexIcon, CopilotIcon, CursorIcon, OpenCodeIcon, PiIcon } from '../icons/AgentIcons';
+import { AntigravityIcon, ClaudeIcon, CodexIcon, CopilotIcon, CursorIcon, OpenCodeIcon, PiIcon } from '../icons/AgentIcons';
 import type { ReviewEngine } from '../../hooks/useAgentSettings';
 import type { LaunchConfig, LaunchSide } from '../../hooks/useLaunchConfig';
 
@@ -14,6 +14,7 @@ const ENGINE_ICON: Record<ReviewEngine, React.FC<{ className?: string }>> = {
   opencode: OpenCodeIcon,
   pi: PiIcon,
   copilot: CopilotIcon,
+  antigravity: AntigravityIcon,
 };
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

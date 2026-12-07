@@ -11,6 +11,7 @@ import {
 import type { AgentCapabilities } from '../types';
 import { useAgentSettings, type ReviewEngine } from './useAgentSettings';
 import { useModelCatalogs, type ModelCatalogs } from './useModelCatalogs';
+import { useEngineChoices } from './useEngineChoices';
 import type { AgentLaunchParams } from './useAgentJobs';
 
 export type LaunchKind = 'review' | 'guide';
@@ -21,15 +22,25 @@ export const PI_THINKING: LaunchChoice[] = PI_THINKING_LEVELS
   .filter((level) => level !== 'max')
   .map((level) => ({ value: level, label: PI_THINKING_SHORT_LABELS[level] ?? EFFORT_LABELS[level] ?? level }));
 
-export const ENGINE_ORDER: ReviewEngine[] = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'copilot'];
+export const ENGINE_ORDER: ReviewEngine[] = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'copilot', 'antigravity'];
 
-type MarkerEngine = 'cursor' | 'opencode' | 'pi' | 'copilot';
+/** Engines that run code reviews but never a Guided Review. */
+const REVIEW_ONLY_ENGINES: ReadonlySet<ReviewEngine> = new Set(['antigravity']);
+
+type MarkerEngine = 'cursor' | 'opencode' | 'pi' | 'copilot' | 'antigravity';
 const MARKER_FALLBACK: Record<MarkerEngine, LaunchChoice[]> = {
   cursor: [{ value: 'auto', label: 'Auto' }],
   opencode: [{ value: '', label: 'Default' }],
   pi: [{ value: '', label: 'Default' }],
   copilot: [{ value: '', label: 'Default' }],
+  antigravity: [{ value: '', label: 'Default' }],
 };
+
+/** Antigravity's efforts as its own session reports them, after its default; none reported: no effort choice. */
+export function antigravityEffortChoices(capabilities: AgentCapabilities | null): LaunchChoice[] {
+  const reported = (capabilities?.providers.find((p) => p.id === 'antigravity')?.efforts ?? []).map((e) => ({ value: e.id, label: e.label }));
+  return reported.length > 0 ? [{ value: '', label: 'Default' }, ...reported] : [];
+}
 
 export function markerModelChoices(capabilities: AgentCapabilities | null, engine: MarkerEngine): LaunchChoice[] {
   const discovered = (capabilities?.providers.find((p) => p.id === engine)?.models ?? []).map((m) => ({ value: m.id, label: m.label }));
@@ -72,6 +83,8 @@ export interface LaunchSide {
 export interface LaunchConfig {
   review: LaunchSide;
   guide: LaunchSide;
+  /** The capabilities with lists read on pick filled in (useEngineChoices). */
+  capabilities: AgentCapabilities | null;
   catalogs: ModelCatalogs;
   profiles: LaunchProfile[];
   profileId: string;
@@ -101,9 +114,13 @@ export function useLaunchConfig(
     [capabilities],
   );
   const engines = useMemo(() => ENGINE_ORDER.filter(providerOn), [providerOn]);
-  const pick = (saved: ReviewEngine) => (engines.includes(saved) ? saved : (engines[0] ?? saved));
-  const reviewEngine = pick(s.reviewEngine);
-  const guideEngine = pick(s.guideEngine);
+  const guideEngines = useMemo(() => engines.filter((e) => !REVIEW_ONLY_ENGINES.has(e)), [engines]);
+  const pick = (saved: ReviewEngine, from: ReviewEngine[]) => (from.includes(saved) ? saved : (from[0] ?? saved));
+  const reviewEngine = pick(s.reviewEngine, engines);
+  const guideEngine = pick(s.guideEngine, guideEngines);
+
+  // An engine whose lists come from its own session (Antigravity) is asked only once picked here.
+  const listed = useEngineChoices(capabilities, reviewEngine);
 
   const loadCatalog = catalogs.load;
   useEffect(() => loadCatalog(reviewEngine), [loadCatalog, reviewEngine]);
@@ -134,8 +151,9 @@ export function useLaunchConfig(
     const engine = guide ? guideEngine : reviewEngine;
     const engineName = GUIDE_ENGINE_LABEL[engine] ?? engine;
     const setEngine = guide ? s.setGuideEngine : s.setReviewEngine;
-    const available = engines.length > 0 && (!guide || (providerOn('guide') && guideLaunchable));
-    const base = { kind, available, engines, engine, setEngine };
+    const sideEngines = guide ? guideEngines : engines;
+    const available = sideEngines.length > 0 && (!guide || (providerOn('guide') && guideLaunchable));
+    const base = { kind, available, engines: sideEngines, engine, setEngine };
 
     if (engine === 'claude' || engine === 'codex') {
       const catalog = catalogs[engine];
@@ -180,7 +198,7 @@ export function useLaunchConfig(
     }
 
     const marker = engine as MarkerEngine;
-    const choices = markerModelChoices(capabilities, marker);
+    const choices = markerModelChoices(listed, marker);
     const savedKey = `${guide ? 'guide' : ''}${guide ? marker.charAt(0).toUpperCase() + marker.slice(1) : marker}` as keyof typeof s.savedModels;
     const saved = s.savedModels[savedKey];
     const model = markerModelInUse(saved, choices);
@@ -189,21 +207,27 @@ export function useLaunchConfig(
       opencode: guide ? s.setGuideOpencodeModel : s.setOpencodeModel,
       pi: guide ? s.setGuidePiModel : s.setPiModel,
       copilot: guide ? s.setGuideCopilotModel : s.setCopilotModel,
+      antigravity: s.setAntigravityModel,
     }[marker];
-    const thinking = guide ? s.guidePiThinking : s.piThinking;
-    const setThinking = guide ? s.setGuidePiThinking : s.setPiThinking;
-    const discovered = (capabilities?.providers.find((p) => p.id === marker)?.models ?? []).length > 0;
+    const agy = marker === 'antigravity';
+    const agyEfforts = agy ? antigravityEffortChoices(listed) : [];
+    const agyEffort = markerModelInUse(s.antigravityEffort, agyEfforts);
+    const thinking = agy ? agyEffort : guide ? s.guidePiThinking : s.piThinking;
+    const setThinking = agy ? s.setAntigravityEffort : guide ? s.setGuidePiThinking : s.setPiThinking;
+    const discovered = (listed?.providers.find((p) => p.id === marker)?.models ?? []).length > 0;
     const label = choices.find((c) => c.value === model)?.label ?? (model || 'Default');
     const sendModel = model && !(marker === 'cursor' && model.toLowerCase() === 'auto');
+    const efforts = marker === 'pi' ? PI_THINKING : agyEfforts;
+    const effortLabel = agy ? agyEfforts.find((e) => e.value === agyEffort && e.value)?.label : marker === 'pi' && thinking ? effortWord(thinking) : null;
     return {
       ...base,
       models: choices,
       model,
       setModel,
-      effortName: 'Thinking',
-      efforts: marker === 'pi' ? PI_THINKING : [],
-      effort: marker === 'pi' ? thinking : '',
-      setEffort: marker === 'pi' ? setThinking : () => {},
+      effortName: agy ? 'Effort' : 'Thinking',
+      efforts,
+      effort: efforts.length > 0 ? thinking : '',
+      setEffort: efforts.length > 0 ? setThinking : () => {},
       fast: null,
       notice: discovered
         ? modelFallbackNotice(saved, choices.map((c) => ({ id: c.value, label: c.label })), model, engineName)
@@ -211,13 +235,13 @@ export function useLaunchConfig(
       catalogEngine: null,
       experimental: true,
       ready: available && (guide || profileReady),
-      summary: launchSummary([engineName, label, marker === 'pi' && thinking ? effortWord(thinking) : null]),
+      summary: launchSummary([engineName, label, effortLabel]),
       buildParams: (extra) => ({
         provider: guide ? 'guide' : marker,
         label: guide ? 'Guided Review' : 'Code Review',
         ...(guide ? { engine: marker } : {}),
         ...(sendModel ? { model } : {}),
-        ...(marker === 'pi' ? { thinking } : {}),
+        ...(marker === 'pi' || (agy && agyEfforts.length > 0 && agyEffort) ? { thinking } : {}),
         ...(!guide && profileId !== BUILTIN_PROFILE ? { reviewProfileId: profileId } : {}),
         ...(guide && extra?.instructions?.trim() ? { instructions: extra.instructions.trim() } : {}),
       }),
@@ -227,6 +251,7 @@ export function useLaunchConfig(
   return {
     review: side('review'),
     guide: side('guide'),
+    capabilities: listed,
     catalogs,
     profiles,
     profileId,
