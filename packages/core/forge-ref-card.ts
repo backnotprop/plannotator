@@ -227,7 +227,7 @@ const SHORT_GITHUB_PULL = /^([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})#([1
 
 /**
  * A pull or merge request as an agent or the person names one for a thread
- * (the Inbox's PR coupling), or null: `owner/repo#123` (github.com),
+ * (the Inbox's PR coupling), or null: `owner/repo#123` (GitHub),
  * `group/sub/project!45`, or the PR's or MR's URL on any GitHub or GitLab
  * host or on bitbucket.org. Bitbucket has no short form of its own
  * (`workspace/repo#3` reads as GitHub). An issue link, a bare `#123` and
@@ -236,7 +236,9 @@ const SHORT_GITHUB_PULL = /^([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})#([1
  * `projectHost` is the host of the thread's project's git remote. A
  * `group/sub/project!45` is on that host unless it is GitHub's or Bitbucket's
  * (GitLab reads the short form on its own instance; `shortGitlabHost`), else
- * on gitlab.com. A URL keeps its own host.
+ * on gitlab.com. An `owner/repo#123` is on a GitHub project's own host, and
+ * is no ref at all in a project on a host that is no known forge
+ * (`shortGithubHost`). A URL keeps its own host.
  */
 export function parseForgePullRef(text: string, projectHost?: string | null): ForgeRef | null {
   const value = text.trim();
@@ -246,7 +248,8 @@ export function parseForgePullRef(text: string, projectHost?: string | null): Fo
   }
   const github = SHORT_GITHUB_PULL.exec(value);
   if (github && github[1] !== "." && github[1] !== ".." && github[2] !== "." && github[2] !== "..") {
-    return { platform: "github", host: "github.com", owner: github[1]!, repo: github[2]!, number: Number(github[3]), kind: "pull" };
+    const host = shortGithubHost(projectHost);
+    return host ? { platform: "github", host, owner: github[1]!, repo: github[2]!, number: Number(github[3]), kind: "pull" } : null;
   }
   const gitlab = readGitlabShortMr(value);
   if (gitlab) {
@@ -270,6 +273,22 @@ function shortGitlabHost(projectHost: string | null | undefined): string {
   if (platform === "gitlab") return host;
   const withPort = [...gitlabHostsSnapshot()].filter((known) => known.startsWith(`${host}:`));
   return withPort.length === 1 ? withPort[0]! : host;
+}
+
+/**
+ * Where a short `owner/repo#123` is (#4700), or null when it names nothing the Inbox can read. In a project on
+ * github.com or a GitHub Enterprise host (`github.*`) it is on that host. In a project on GitLab (where `#` is an issue,
+ * never a merge request) or Bitbucket, or with no usable remote host (none, a dotless SSH alias that may stand for
+ * github.com), it is on github.com, as before. In a project on any other host (a self-hosted Forgejo or Gitea) it is
+ * no ref: never github.com, which would ask a public site about the project's private path on every read.
+ */
+function shortGithubHost(projectHost: string | null | undefined): string | null {
+  const host = normalizeForgeHost(projectHost);
+  if (!host) return "github.com";
+  const platform = classifyForgeHost(host);
+  if (platform === "github") return host;
+  if (platform || [...gitlabHostsSnapshot()].some((known) => known.startsWith(`${host}:`))) return "github.com";
+  return null;
 }
 
 /** A pull or merge request's web address. */

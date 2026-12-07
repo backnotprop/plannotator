@@ -14,7 +14,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseInboxThreadPullRefs, type InboxAuthor, type InboxThreadPullsAnswer } from "@plannotator/core/inbox-types";
+import { inboxThreadPullRefError, parseInboxThreadPullRefs, type InboxAuthor, type InboxThreadPullsAnswer } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createThreadPullStates, createThreadPullsRoute, THREAD_PULLS_ADD_WAIT_MS, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
@@ -114,10 +114,10 @@ describe("the window's route", () => {
     expect(w.store.threadPulls(w.thread)).toHaveLength(2);
   });
 
-  test("the person's short group/project!n is on the thread's project's own GitLab host, and is looked up only for one", async () => {
+  test("the person's short group/project!n is on the thread's project's own GitLab host, and is looked up only for a short ref", async () => {
     const asked: string[] = [];
     const w = world({ projectHost: async (projectId) => (asked.push(projectId), "gitlab.acme.dev") });
-    await w.post(w.thread, { add: ["o/r#1", "https://gitlab.acme.dev/acme/api/-/merge_requests/2"] });
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1", "https://gitlab.acme.dev/acme/api/-/merge_requests/2"] });
     expect(asked).toEqual([]);
     const answer = (await (await w.post(w.thread, { add: ["acme/api!3"] }))!.json()) as InboxThreadPullsAnswer;
     expect(asked).toEqual([w.project.id]);
@@ -151,6 +151,36 @@ describe("the window's route", () => {
     w.agentAdd(w.thread, "acme/api!3");
     await w.post(w.thread, { remove: ["https://gitlab-master.example.com/acme/api/-/merge_requests/3"] });
     expect(w.store.threadPulls(w.thread).map((p) => p.pull)).toEqual(["gitlab.com/acme/api#3:pull"]);
+  });
+
+  test("a short owner/repo#n in a project on a self-hosted Forgejo is refused and never asked of github.com; its URL forms and a GitHub project's are not (#4700)", async () => {
+    const w = world({ projectHost: async () => "forgejo.example.com" });
+    let error: unknown = null;
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1", "alice/private-repo#123"] }).catch((e) => (error = e));
+    expect(error).toBeInstanceOf(InboxError);
+    expect([(error as InboxError).code, (error as InboxError).message]).toEqual(["validation_error", inboxThreadPullRefError("alice/private-repo#123")]);
+    expect(w.store.threadPulls(w.thread)).toEqual([]);
+    await settle();
+    expect(w.gh.calls).toEqual([]);
+    // A github.com URL in the same project is still github.com's.
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1"] });
+    expect(w.store.threadPulls(w.thread).map((p) => p.pull)).toEqual(["github.com/o/r#1"]);
+
+    const ghe = world({ projectHost: async () => "github.acme.dev" });
+    await ghe.post(ghe.thread, { add: ["o/r#5"] });
+    expect(ghe.store.threadPulls(ghe.thread).map((p) => [p.pull, p.url])).toEqual([["github.acme.dev/o/r#5", "https://github.acme.dev/o/r/pull/5"]]);
+    const github = world({ projectHost: async () => "github.com" });
+    await github.post(github.thread, { add: ["o/r#5"] });
+    expect(github.store.threadPulls(github.thread).map((p) => p.url)).toEqual(["https://github.com/o/r/pull/5"]);
+  });
+
+  test("a PR an older Inbox stored on github.com for a Forgejo project comes off by the short text it shows", async () => {
+    const w = world({ projectHost: async () => "forgejo.example.com" });
+    w.agentAdd(w.thread, "alice/private-repo#123");
+    const before = (await (await w.get(w.thread))!.json()) as InboxThreadPullsAnswer;
+    expect(before.pulls.map((p) => [p.pull, p.ref])).toEqual([["github.com/alice/private-repo#123", "alice/private-repo#123"]]);
+    await w.post(w.thread, { remove: [before.pulls[0]!.ref] });
+    expect(w.store.threadPulls(w.thread)).toEqual([]);
   });
 
   test("remove [\"all\"] takes every PR off, and the answer lists them as removed", async () => {

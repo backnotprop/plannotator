@@ -536,15 +536,25 @@ function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
 /** The host of a project's git remote (inbox-repos.ts), or null. */
 export type ProjectHostOf = (projectId: string) => Promise<string | null>;
 
+/** A short `owner/repo#123`: the one GitHub ref that is not a URL. */
+function shortGithubRef(value: unknown): boolean {
+  if (typeof value !== "string" || /^https:\/\//i.test(value.trim())) return false;
+  const parsed = parseInboxThreadPullRef(value);
+  return "key" in parsed && parsed.ref.platform === "github";
+}
+
 /**
  * `parseInboxThreadPullRefs` in a project: a short `group/project!45` is on
- * the project's own GitLab host (`parseForgePullRef`). The host is looked up
- * only when a ref landed on gitlab.com, so a list without one never waits on git.
+ * the project's own GitLab host, and a short `owner/repo#123` on its GitHub
+ * host, or refused on a host that is no known forge (`parseForgePullRef`,
+ * #4700). The host is looked up only for a short `owner/repo#123` or a ref
+ * that landed on gitlab.com, so a list of other URLs never waits on git.
  *
  * `onThread` (a removal): a short ref takes off the row written back as that
  * text. A row an older Inbox stored on gitlab.com for a self-managed project
- * shows as `group/project!45` (the project's own row shows as its URL), so
- * when it is on the thread the short ref is that row; else the project's.
+ * shows as `group/project!45` (the project's own row shows as its URL), and
+ * one stored on github.com for a project on another host as `owner/repo#123`,
+ * so when it is on the thread the short ref is that row; else the project's.
  */
 export async function parseProjectPullRefs(
   values: unknown,
@@ -554,17 +564,16 @@ export async function parseProjectPullRefs(
   onThread?: (key: string) => boolean,
 ): Promise<ReturnType<typeof parseInboxThreadPullRefs>> {
   const parsed = parseInboxThreadPullRefs(values, field);
-  if ("error" in parsed || !hostOf || !parsed.refs.some(({ ref }) => ref.platform === "gitlab" && ref.host === "gitlab.com")) return parsed;
+  if ("error" in parsed || !hostOf || !Array.isArray(values)) return parsed;
+  if (!values.some(shortGithubRef) && !parsed.refs.some(({ ref }) => ref.platform === "gitlab" && ref.host === "gitlab.com")) return parsed;
   const host = await hostOf(projectId).catch(() => null);
   if (!host) return parsed;
-  const here = parseInboxThreadPullRefs(values, field, host);
-  if (!onThread || "error" in here || !Array.isArray(values)) return here;
   const refs: InboxThreadPullRef[] = [];
-  for (const value of values) {
+  for (const [index, value] of values.entries()) {
     const there = parseInboxThreadPullRef(value);
     const mine = parseInboxThreadPullRef(value, host);
-    if (!("key" in mine)) continue;
-    const ref = "key" in there && there.key !== mine.key && onThread(there.key) ? there : mine;
+    const ref = onThread && "key" in there && ("error" in mine || there.key !== mine.key) && onThread(there.key) ? there : mine;
+    if ("error" in ref) return { error: ref.error, field: `${field}[${index}]` };
     if (!refs.some((known) => known.key === ref.key)) refs.push(ref);
   }
   return { refs };

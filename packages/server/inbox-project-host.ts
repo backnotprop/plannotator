@@ -56,7 +56,8 @@ export function shortRefHostWithoutRemote(known: Iterable<string>, remotes: Iter
  * The host a project's short `group/project!45` is read against (`ProjectHostOf`, inbox-thread-pulls.ts
  * `parseProjectPullRefs`): its remote's host, or `shortRefHostWithoutRemote`'s guess when it has no usable one. Waits
  * for the project's first remote read (at most INBOX_REPO_GIT_TIMEOUT_MS); the other projects' remotes are what the
- * cache holds (`peek`, no git).
+ * cache holds (`peek`, no git). A short `owner/repo#123` is read against it too (#4700): the guess is always a GitLab
+ * the Inbox has learned, and in a GitLab project that ref stays on github.com (`parseForgePullRef`).
  */
 export function createProjectRepoHost(options: {
   store: Pick<InboxStore, "project" | "listProjects">;

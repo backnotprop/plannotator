@@ -93,6 +93,38 @@ describe("refs", () => {
     }
   });
 
+  test("a short owner/repo#n is never github.com's in a project on a host that is no known forge; a GitHub Enterprise project's is on its host (#4700)", () => {
+    const keyOf = (text: string, host?: string | null) => {
+      const parsed = parseInboxThreadPullRef(text, host);
+      return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
+    };
+    const onGithub = ["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"];
+    // Self-hosted Forgejo or Gitea: refused like any ref the Inbox cannot read, so github.com is never asked about it.
+    for (const host of ["forgejo.example.com", "Forgejo.Example.com:2222", "git.acme.internal", "gitea.corp.example"]) {
+      expect(parseForgePullRef("alice/private-repo#123", host)).toBeNull();
+      expect(keyOf("alice/private-repo#123", host)).toEqual(inboxThreadPullRefError("alice/private-repo#123"));
+      // A full github.com URL is still github.com's.
+      expect(keyOf("https://github.com/alice/private-repo/pull/123", host)).toEqual(onGithub);
+    }
+    // GitHub Enterprise: the project's own host.
+    expect(keyOf("alice/private-repo#123", "github.acme.dev")).toEqual(["github.acme.dev/alice/private-repo#123", "https://github.acme.dev/alice/private-repo/pull/123"]);
+    expect(parseForgePullRef("alice/private-repo#123", "github.acme.dev")).toMatchObject({ platform: "github", host: "github.acme.dev" });
+    // github.com and its SSH aliases, GitLab (whose `#` is an issue), Bitbucket, no usable host: github.com, as before.
+    for (const host of [undefined, null, "", "work-gh", "github.com", "github.com-work", "ssh.github.com", "gitlab.com", "gitlab.acme.dev", "bitbucket.org"]) {
+      expect(keyOf("alice/private-repo#123", host)).toEqual(onGithub);
+    }
+    // The GitLab short form is unchanged in a Forgejo project.
+    expect(keyOf("acme/api!3", "forgejo.example.com")).toEqual(["forgejo.example.com/acme/api#3:pull", "https://forgejo.example.com/acme/api/-/merge_requests/3"]);
+    // An opaque host the Inbox knows as a GitLab (glab, `gitlabHosts`, with or without a port) is a GitLab.
+    const before = [...gitlabHostsSnapshot()];
+    try {
+      learnGitlabHosts(["code.acme.dev:8443"]);
+      expect(keyOf("alice/private-repo#123", "code.acme.dev")).toEqual(onGithub);
+    } finally {
+      learnGitlabHosts(before);
+    }
+  });
+
   test("a bare #123, an issue URL or a repo alone is refused with how to write a full ref", () => {
     for (const text of ["#123", "123", "billing-svc#412", "https://github.com/northwind/billing-svc/issues/9", "northwind/billing-svc"]) {
       const parsed = parseInboxThreadPullRef(text);
