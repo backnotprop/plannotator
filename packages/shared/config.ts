@@ -3715,6 +3715,23 @@ export function resolveForgejoToken(
 }
 
 /**
+ * The hosts (`host`, or `host:port`) of the https Forgejo / Gitea origins a token is configured for, the same
+ * sources `resolveForgejoToken` reads: the only Forgejo hosts the Inbox ever asks about a pull request (#4700). An
+ * http origin is left out: a pull request's link, and so its key, is always https.
+ */
+export function forgejoTokenHosts(config: PlannotatorConfig, env: Record<string, string | undefined> = process.env): Set<string> {
+  const hosts = new Set<string>();
+  const add = (origin: string | undefined) => {
+    const normalized = origin ? normalizeForgejoOrigin(origin) : null;
+    if (normalized?.startsWith("https://") && resolveForgejoToken(config, normalized, env)) hosts.add(normalized.slice("https://".length));
+  };
+  add(env.PLANNOTATOR_FORGEJO_URL?.trim());
+  const tokens = config.forgejoTokens;
+  if (tokens && typeof tokens === "object" && !Array.isArray(tokens)) for (const key of Object.keys(tokens)) add(key);
+  return hosts;
+}
+
+/**
  * Resolve the Bitbucket Cloud REST API base URL. PLANNOTATOR_BITBUCKET_API_URL
  * overrides the default for tests (a local fake API) and proxies. Credentials
  * are sent to this URL, so anything that is not `https:` — or `http:` on a

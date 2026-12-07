@@ -15,9 +15,11 @@
  *   review decision and the head commit's checks. `--hostname` is always
  *   named, and a host other than github.com is asked only when this
  *   computer's own gh is signed in to it (#2187's rule).
- * - GitLab and Bitbucket Cloud: the hover cards' lookup (`RefCards`), with its
- *   own cap, cache and rate-limit hold. Bitbucket reads through the review
- *   app's API token (`fetchBbPRCard`), since Bitbucket has no CLI.
+ * - GitLab, Bitbucket Cloud, Forgejo and Gitea: the hover cards' lookup
+ *   (`RefCards`), with its own cap, cache and rate-limit hold. Bitbucket reads
+ *   through the review app's API token (`fetchBbPRCard`), since Bitbucket has
+ *   no CLI; a Forgejo or Gitea through the review app's token for that host
+ *   (`fetchFjPRCard`), and only a host with one (#4700).
  * - Only PRs still in play (open, a draft, or not read yet) are read: merged
  *   and closed are final. Only on view: when the window lists threads (the
  *   threads not archived), when it reads one thread's PRs, and when an agent
@@ -379,7 +381,8 @@ export function createThreadPullStates(options: {
     const result = options.refCards ? await options.refCards.get(url, retry ? { retry } : undefined).catch(() => null) : null;
     const read = result?.ok ? cardDataThreadPullRead(result.data) : null;
     if (read || result?.ok) return land(key, read, undefined, { silent: "card_failed" });
-    // Bitbucket is read with an API token, not a CLI: no tool state to name.
+    // Bitbucket and Forgejo are read with an API token, not a CLI: no tool state to name. A Forgejo host with no token
+    // is never asked (`unsupported`): the PR keeps its last state, as on a host glab is not signed in to.
     if (ref.platform !== "gitlab") return land(key, null, undefined, { silent: "card_failed" });
     const unread = !result || (!result.ok && result.error === "unsupported");
     const hosts = unread ? await cliHosts("glab") : null;
@@ -461,7 +464,7 @@ export function createThreadPullStates(options: {
           continue;
         }
         const ref = parseForgeRefUrl(pull.url);
-        if (retry && ref && ref.platform !== "bitbucket") tools.forget(ref.platform === "github" ? "gh" : "glab", ref.host);
+        if (retry && ref && (ref.platform === "github" || ref.platform === "gitlab")) tools.forget(ref.platform === "github" ? "gh" : "glab", ref.host);
         const projectHost = options.projectHostOf?.(pull.project_id) ?? null;
         if (!ref || ref.kind !== "pull" || forgeRefKey(ref) !== pull.pull) {
           land(pull.pull, null, undefined, { silent: "key_mismatch" });

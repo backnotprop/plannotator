@@ -10,7 +10,7 @@
  * shape before it runs anything.
  */
 
-import { classifyForgeHost, FORGE_SPECS, gitlabHostsSnapshot, normalizeForgeHost, readGitlabShortMr, type ForgePlatform } from "./forge-refs";
+import { classifyForgeHost, FORGE_SPECS, forgejoHostsSnapshot, gitlabHostsSnapshot, normalizeForgeHost, readGitlabShortMr, type ForgePlatform } from "./forge-refs";
 import type { Problem } from "./problem";
 
 export type { ForgePlatform } from "./forge-refs";
@@ -88,7 +88,8 @@ export function webForgeHost(hostname: string): string | null {
   return h;
 }
 
-const PUBLIC_FORGE_HOSTS: Readonly<Record<ForgePlatform, string>> = { github: "github.com", gitlab: "gitlab.com", bitbucket: "bitbucket.org" };
+/** Each forge's public site; a Forgejo or Gitea has none (every one is self-hosted). */
+const PUBLIC_FORGE_HOSTS: Readonly<Partial<Record<ForgePlatform, string>>> = { github: "github.com", gitlab: "gitlab.com", bitbucket: "bitbucket.org" };
 const GITLAB_REF_PATHS = new Set(["merge_requests", "issues", "work_items"]);
 
 export function forgeOfUrl(url: URL): { host: string; platform: ForgePlatform } | null {
@@ -98,10 +99,14 @@ export function forgeOfUrl(url: URL): { host: string; platform: ForgePlatform } 
   const host = url.port ? `${name}:${url.port}` : name;
   const parts = url.pathname.split("/").filter(Boolean);
   const dash = parts.indexOf("-");
-  const platform = classifyForgeHost(host) ?? (dash >= 2 && GITLAB_REF_PATHS.has(parts[dash + 1] ?? "") ? "gitlab" : null);
+  // `/<owner>/<repo>/pulls/<n>` on a host no rule names is a Forgejo or Gitea pull request: GitHub writes `/pull/`
+  // (the review app's `parsePRUrl` reads it the same way). Its issue links need the host learned.
+  const platform =
+    classifyForgeHost(host) ?? (dash >= 2 && GITLAB_REF_PATHS.has(parts[dash + 1] ?? "") ? "gitlab" : parts.length >= 4 && parts[2] === "pulls" ? "forgejo" : null);
   return platform ? { host, platform } : null;
 }
 
+/** A host a card or state may be read from: the forge's public site, or one this computer is signed in to (a Forgejo: holds a token for). */
 export function forgeHostTrusted(ref: Pick<ForgeRef, "platform" | "host">, signedIn: ReadonlySet<string>): boolean {
   return ref.host === PUBLIC_FORGE_HOSTS[ref.platform] || signedIn.has(ref.host);
 }
@@ -114,6 +119,8 @@ function refKindOf(platform: ForgePlatform, part: string): ForgeRef["kind"] | nu
       return part === "issues" || part === "work_items" ? "issue" : part === "merge_requests" ? "pull" : null;
     case "bitbucket":
       return part === "issues" ? "issue" : part === "pull-requests" ? "pull" : null;
+    case "forgejo":
+      return part === "issues" ? "issue" : part === "pulls" ? "pull" : null;
   }
 }
 
@@ -236,10 +243,12 @@ const SHORT_GITHUB_PULL = /^([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})#([1
  * `projectHost` is the host of the thread's project's git remote. A
  * `group/sub/project!45` is on that host unless it is GitHub's or Bitbucket's
  * (GitLab reads the short form on its own instance; `shortGitlabHost`), else
- * on gitlab.com. An `owner/repo#123` is on a GitHub project's own host, and
- * is no ref at all in a project on a host that is no known forge, or when it
- * names the project's own path on GitLab or Bitbucket (`shortGithubHost`).
- * A URL keeps its own host.
+ * on gitlab.com. An `owner/repo#123` is on a GitHub project's own host, on a
+ * Forgejo or Gitea project's own host once the Inbox has learned it as one
+ * (`shortForgejoHost`), and is no ref at all in a project on a host that is no
+ * known forge, whose remote names its host by an SSH nickname (`alias`), or
+ * when it names the project's own path on GitLab or Bitbucket
+ * (`shortGithubHost`). A URL keeps its own host.
  */
 export function parseForgePullRef(text: string, projectHost?: ForgeProjectRemote | null): ForgeRef | null {
   const value = text.trim();
@@ -247,13 +256,17 @@ export function parseForgePullRef(text: string, projectHost?: ForgeProjectRemote
     const ref = parseForgeRefUrl(value);
     return ref && ref.kind === "pull" ? ref : null;
   }
-  const remote = projectHost && typeof projectHost === "object" ? projectHost : { host: projectHost as string | null | undefined, path: null };
+  const remote: Exclude<ForgeProjectRemote, string> = projectHost && typeof projectHost === "object" ? projectHost : { host: projectHost as string | null | undefined, path: null };
   const github = SHORT_GITHUB_PULL.exec(value);
   if (github && github[1] !== "." && github[1] !== ".." && github[2] !== "." && github[2] !== "..") {
-    const host = shortGithubHost(remote, github[1]!, github[2]!);
+    const own = remote.alias ? null : shortForgejoHost(remote.host);
+    if (own) return { platform: "forgejo", host: own, owner: github[1]!, repo: github[2]!, number: Number(github[3]), kind: "pull" };
+    const host = !remote.alias && shortGithubHost(remote, github[1]!, github[2]!);
     return host ? { platform: "github", host, owner: github[1]!, repo: github[2]!, number: Number(github[3]), kind: "pull" } : null;
   }
   const gitlab = readGitlabShortMr(value);
+  // Only GitLab writes `!45`: in a project on a Forgejo or Gitea it names nothing.
+  if (gitlab && !remote.alias && shortForgejoHost(remote.host)) return null;
   if (gitlab) {
     return { platform: "gitlab", host: shortGitlabHost(remote.host), owner: gitlab.namespace, repo: gitlab.project, number: gitlab.number, kind: "pull" };
   }
@@ -264,7 +277,18 @@ export function parseForgePullRef(text: string, projectHost?: ForgeProjectRemote
  * The thread's project's git remote a short ref is read against: its host, or its host and its path (`owner/repo`, a
  * GitLab project's full path) when the host is the remote's own (never a guess for a project with no usable host).
  */
-export type ForgeProjectRemote = string | { host: string | null | undefined; path: string | null | undefined };
+export type ForgeProjectRemote =
+  | string
+  | {
+      host: string | null | undefined;
+      path: string | null | undefined;
+      /**
+       * The remote names its host by a local SSH nickname (`git@work:team/app.git`), so which forge it is on is not
+       * known: a short `owner/repo#123` is refused (never github.com by guess). `host` is then only a GitLab guess for
+       * `!45` (packages/server/inbox-project-host.ts).
+       */
+      alias?: true;
+    };
 
 /**
  * Whether `owner/repo` is the project's own path while its remote is on a host that is not GitHub's (#4700): such a
@@ -311,6 +335,19 @@ function shortGithubHost(remote: { host: string | null | undefined; path: string
   if (platform === "github") return host;
   if (!platform && ![...gitlabHostsSnapshot()].some((known) => known.startsWith(`${host}:`))) return null;
   return ownPathOffGithub(owner, repo, remote) ? null : "github.com";
+}
+
+/**
+ * A project's own Forgejo or Gitea (#4700): its remote's host when the Inbox has learned it as one, with the port of
+ * the one learned origin on that name (`git.acme.dev:3000`; an SSH remote's port is never the web one), else null.
+ */
+function shortForgejoHost(projectHost: string | null | undefined): string | null {
+  const host = normalizeForgeHost(projectHost);
+  if (!host) return null;
+  const known = [...forgejoHostsSnapshot()];
+  if (known.includes(host)) return host;
+  const withPort = known.filter((one) => one.startsWith(`${host}:`));
+  return withPort.length === 1 ? withPort[0]! : null;
 }
 
 /** A pull or merge request's web address. */
