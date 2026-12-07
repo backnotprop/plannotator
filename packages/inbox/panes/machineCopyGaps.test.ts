@@ -416,24 +416,29 @@ test('a newer read that lands after the person left the thread marks its older h
 
 test('a held copy is not drawn while its machine is away or not heard yet, after a gap here, or past 5 minutes; it is while that machine is online', () => {
   rememberMachine(['thr_m'], STUDIO);
-  const drawn = (setup: (client: QueryClient) => void, at = Date.now()) => {
-    const w = window(listOf('thr_m'));
-    putThread(w.client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, readMark());
-    setup(w.client);
+  // A fixed clock: the copy is put at `putAt` and opened `age` ms later, so its age never depends on the real clock ticking.
+  const putAt = 1_800_000_000_000;
+  const drawn = (setup: (client: QueryClient) => void, age = 0) => {
     const now = Date.now;
-    Date.now = () => at;
+    Date.now = () => putAt;
     try {
+      const w = window(listOf('thr_m'));
+      putThread(w.client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, readMark());
+      setup(w.client);
+      Date.now = () => putAt + age;
       w.open('thr_m');
+      resetMachineStates();
+      return heldThread(w.client, 'thr_m') !== undefined;
     } finally {
       Date.now = now;
     }
-    resetMachineStates();
-    return heldThread(w.client, 'thr_m') !== undefined;
   };
   expect(drawn((c) => void hearMachines(c, machine('online')))).toBe(true);
   expect(drawn(() => {})).toBe(false);
   expect(drawn((c) => void hearMachines(c, machine('offline')))).toBe(false);
   expect(drawn((c) => void hearMachines(c, machine('connecting')))).toBe(false);
   expect(drawn((c) => (hearMachines(c, machine('online')), staleThreads(c)))).toBe(false);
-  expect(drawn((c) => void hearMachines(c, machine('online')), Date.now() + THREAD_KEEP_MS + 1)).toBe(false);
+  // The age rule (showableThread): a copy exactly THREAD_KEEP_MS old is still drawn; one strictly older is not.
+  expect(drawn((c) => void hearMachines(c, machine('online')), THREAD_KEEP_MS)).toBe(true);
+  expect(drawn((c) => void hearMachines(c, machine('online')), THREAD_KEEP_MS + 1)).toBe(false);
 });
