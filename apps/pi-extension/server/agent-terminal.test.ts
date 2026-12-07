@@ -79,9 +79,11 @@ describe("pi annotate agent terminal capability", () => {
 		}
 	});
 
-	test("disables the terminal on Bun without loading WebTUI", () => {
+	const node = Bun.which("node");
+
+	test.skipIf(!node)("disables the terminal on Bun without loading WebTUI", () => {
 		const result = Bun.spawnSync({
-			cmd: ["node", "--experimental-transform-types", "--input-type=module", "-e", `
+			cmd: [node!, "--experimental-transform-types", "--input-type=module", "-e", `
 				import assert from "node:assert/strict";
 				import { createServer } from "node:http";
 				import { registerHooks } from "node:module";
@@ -109,10 +111,10 @@ describe("pi annotate agent terminal capability", () => {
 		if (!result.success) throw new Error(result.stderr.toString());
 	});
 
-	test("Node mirrors the same-port WebSocket capability and rejects a busy port", async () => {
+	test.skipIf(!node)("Node mirrors the same-port WebSocket capability and rejects a busy port", async () => {
 		// Use Node's real native addon and HTTP upgrade handling.
 		const child = Bun.spawn({
-			cmd: ["node", "--experimental-transform-types", "--input-type=module", "-e", `
+			cmd: [node!, "--experimental-transform-types", "--input-type=module", "-e", `
 				import assert from "node:assert/strict";
 				import { startAnnotateServer } from "./serverAnnotate.ts";
 				const options = {
@@ -136,16 +138,17 @@ describe("pi annotate agent terminal capability", () => {
 			const reader = child.stdout.getReader();
 			const decoder = new TextDecoder();
 			let banner = "";
+			let url: string | undefined;
 			try {
-				while (!banner.includes("\n")) {
+				while (!url) {
 					const { done, value } = await reader.read();
 					if (done) throw new Error("Node annotation server exited before announcing its URL");
 					banner += decoder.decode(value, { stream: true });
+					url = /^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+)\r?\n/m.exec(banner)?.[1];
 				}
 			} finally {
 				reader.releaseLock();
 			}
-			const url = banner.split("\n")[0]!;
 			const plan = await fetch(`${url}/api/plan`).then((res) => res.json());
 			expect(plan.agentTerminal).toMatchObject({
 				enabled: true,

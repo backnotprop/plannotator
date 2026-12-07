@@ -4,9 +4,10 @@ import { closeServer, occupyConsecutivePorts } from "../../../tests/helpers/port
 import { startServerWithSelfPreemption } from "../plannotator-browser.ts";
 import { startAnnotateServer } from "./serverAnnotate.ts";
 
-// A local Pi with PLANNOTATOR_PORT set binds every review on one port. Bun
-// disables the embedded terminal, but still needs to report an occupied port
-// and allow the previous session to release it during self-preemption.
+// With PLANNOTATOR_PORT set, Pi binds every review on the same port.
+// Bun disables the embedded terminal but must still handle occupied ports
+// and self-preemption. Regression #1733: attaching the terminal WebSocket
+// server before listen re-emitted EADDRINUSE as an unhandled error.
 
 const envKeys = [
 	"PLANNOTATOR_PORT",
