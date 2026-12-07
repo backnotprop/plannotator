@@ -279,7 +279,7 @@ import { CommitsPanel } from './components/CommitsPanel';
 import { useCommitsView } from './hooks/useCommitsView';
 import { shouldRepairPanelPair } from './utils/panelPairRepair';
 import { resolvePanelView } from './utils/resolvePanelView';
-import { isCommitDiffType, resolveCommitExitDiff, type CommitViewRestoreTarget } from './utils/commitViewRestore';
+import { commitRangeFromMode, commitRangeLine, isCommitDiffType, resolveCommitExitDiff, type CommitViewRestoreTarget } from './utils/commitViewRestore';
 import { needsGuideHint, markGuideHintSeen } from './utils/guideIntro';
 import { shareFirstRunSeen } from '@plannotator/ui/utils/firstRunSeen';
 import { ExternalLineAnnotationComposer } from './components/ExternalLineAnnotationComposer';
@@ -2075,6 +2075,11 @@ const ReviewApp: React.FC = () => {
       if (commitIdx !== -1 && /^commit:[0-9a-f]{4,64}$/i.test(rest.slice(commitIdx + 1))) {
         return { activeWorktreePath: rest.slice(0, commitIdx), activeDiffBase: rest.slice(commitIdx + 1) };
       }
+      // `worktree:<path>:commits:<oldest>..<newest>`, split the same way.
+      const rangeIdx = rest.lastIndexOf(':commits:');
+      if (rangeIdx !== -1 && /^commits:[0-9a-f]{4,64}\.\.[0-9a-f]{4,64}$/i.test(rest.slice(rangeIdx + 1))) {
+        return { activeWorktreePath: rest.slice(0, rangeIdx), activeDiffBase: rest.slice(rangeIdx + 1) };
+      }
       const lastColon = rest.lastIndexOf(':');
       if (lastColon !== -1) {
         const sub = rest.slice(lastColon + 1);
@@ -3782,7 +3787,10 @@ const ReviewApp: React.FC = () => {
   // toggling back to Sections switches the diff back to since-base.
   const sectionsCapable = !prMetadata && reviewMode !== 'workspace'
     && !!gitContext?.diffOptions?.some(option => option.id === 'since-base');
+  // The commit anchor on screen: a sha, or `<oldest>..<newest>` for a range
+  // picked in the Commits panel (activeCommitRange splits it).
   const activeCommitSha = commitShaFromMode(activeDiffBase) ?? null;
+  const activeCommitRange = useMemo(() => commitRangeFromMode(activeDiffBase), [activeDiffBase]);
 
   // The view actually RENDERED for the current selection — a latent
   // 'sections'/'commits' selection the session can't offer resolves to the
@@ -4336,22 +4344,12 @@ const ReviewApp: React.FC = () => {
   }, [handlePanelViewSelect, setGroupByKind, effectivePanelView]);
 
 
-  // Open a commit's own diff (vs its first parent) in the center dock. The
-  // switch resets the dock to the all-files surface via the existing
-  // needsInitialDiffPanel flow; re-clicking the active commit just re-focuses
-  // that panel (e.g. after the user closed the tab).
-  const handleSelectCommit = useCallback((sha: string) => {
-    // Compose the worktree prefix ONCE and use it for both the re-click check
-    // and the switch itself (going through handleDiffSwitch would compose it
-    // a second time in a second place — fragile duplication for no benefit;
-    // its evolog base handling never applies to commit diffs).
-    // A jj session opens the jj family (the git provider owns `commit:`, and
-    // a pure jj repo has no git work tree to run it in); jj has no worktrees.
-    const fullDiffType = commitsVcs === 'jj'
-      ? `jj-commit:${sha}`
-      : activeWorktreePath
-        ? `worktree:${activeWorktreePath}:commit:${sha}`
-        : `commit:${sha}`;
+  // Open a commit-family diff (one commit or a picked range, already composed
+  // with its worktree prefix) in the center dock. The switch resets the dock
+  // to the all-files surface via the existing needsInitialDiffPanel flow;
+  // re-clicking the active selection just re-focuses that panel (e.g. after
+  // the user closed the tab).
+  const openCommitDiff = useCallback((fullDiffType: string) => {
     if (fullDiffType === diffType) {
       openAllFilesPanel();
       return;
@@ -4368,7 +4366,39 @@ const ReviewApp: React.FC = () => {
       preCommitDiffRef.current = { diffType, base: selectedBase };
     }
     void fetchDiffSwitch(fullDiffType);
-  }, [activeWorktreePath, commitsVcs, diffType, selectedBase, fetchDiffSwitch, openAllFilesPanel]);
+  }, [diffType, selectedBase, fetchDiffSwitch, openAllFilesPanel]);
+
+  // Open one commit's own diff (vs its first parent).
+  const handleSelectCommit = useCallback((sha: string) => {
+    // Compose the worktree prefix ONCE and use it for both the re-click check
+    // and the switch itself (going through handleDiffSwitch would compose it
+    // a second time in a second place — fragile duplication for no benefit;
+    // its evolog base handling never applies to commit diffs).
+    // A jj session opens the jj family (the git provider owns `commit:`, and
+    // a pure jj repo has no git work tree to run it in); jj has no worktrees.
+    const fullDiffType = commitsVcs === 'jj'
+      ? `jj-commit:${sha}`
+      : activeWorktreePath
+        ? `worktree:${activeWorktreePath}:commit:${sha}`
+        : `commit:${sha}`;
+    openCommitDiff(fullDiffType);
+  }, [activeWorktreePath, commitsVcs, openCommitDiff]);
+
+  // A run of commits shift-picked in the panel, as ONE diff from the oldest
+  // commit's first parent to the newest commit. The same entry path as a
+  // single commit, so the restore memo and re-click rules hold for both.
+  const handleSelectCommitRange = useCallback((oldest: string, newest: string) => {
+    if (oldest === newest) {
+      handleSelectCommit(newest);
+      return;
+    }
+    const fullDiffType = commitsVcs === 'jj'
+      ? `jj-commits:${oldest}..${newest}`
+      : activeWorktreePath
+        ? `worktree:${activeWorktreePath}:commits:${oldest}..${newest}`
+        : `commits:${oldest}..${newest}`;
+    openCommitDiff(fullDiffType);
+  }, [activeWorktreePath, commitsVcs, handleSelectCommit, openCommitDiff]);
 
   // The Commits-view session machine (log + poll + HEAD auto-select + center
   // veil) lives in the hook so its invariants stay in one file; App supplies
@@ -4384,6 +4414,11 @@ const ReviewApp: React.FC = () => {
     diffError,
     onOpenCommit: handleSelectCommit,
   });
+  // "3 commits · 1b6e4a0..7518285" above a picked range's diff.
+  const activeCommitRangeLine = useMemo(
+    () => commitRangeLine(commitsView.commits, activeCommitRange),
+    [commitsView.commits, activeCommitRange],
+  );
 
   // Reload un-trap: the server keeps ONE session-global diff, so a page
   // loaded while a commit:<sha> diff is active is served that commit — but
@@ -5013,6 +5048,8 @@ const ReviewApp: React.FC = () => {
     registerAllFilesCollapseToggle,
     onAllFilesCollapsedChange: setAllFilesAllCollapsed,
     commitInfo,
+    commitRangeKey: activeCommitRange ? activeCommitSha : null,
+    commitRangeLine: activeCommitRangeLine,
     isSemanticDiffActive,
     semanticDiffAvailable: semanticDiffUsable,
     onSemanticDiffLoadError: handleSemanticDiffLoadError,
@@ -5061,7 +5098,7 @@ const ReviewApp: React.FC = () => {
     aiHistoryForSelection, getAIHistoryForFile, agentJobs.jobs, prMetadata, prContext, prArtifacts, openPRArtifact, prArtifactFocus, handlePRArtifactFocusHandled,
     isPRContextLoading, prContextError, fetchPRContext, platformUser, openDiffFile,
     handleAllFilesVisibleFileChange, handleFileScrolledPast,
-    handleOpenGuide, isAllFilesActive, allFilesOrder, allFilesAllCollapsed, onToggleAllFilesCollapsed, registerAllFilesCollapseToggle, commitInfo, isSemanticDiffActive, semanticDiffUsable,
+    handleOpenGuide, isAllFilesActive, allFilesOrder, allFilesAllCollapsed, onToggleAllFilesCollapsed, registerAllFilesCollapseToggle, commitInfo, activeCommitRange, activeCommitSha, activeCommitRangeLine, isSemanticDiffActive, semanticDiffUsable,
     handleSemanticDiffLoadError, handleSemanticDiffLoadSuccess, handleAddAnnotationForFile,
     callFlowAvailable, callFlowAdvert, callFlowAnalysis, retryCallFlowAnalysis, isCallFlowNodeInPatch, isCallFlowActive, openCallFlowPanel, callFlowInstall,
     hostNotes, callTreeRequest, openCallTreeNode, returnFromCallTree, clearCallTreeRequest,
@@ -6572,8 +6609,10 @@ const ReviewApp: React.FC = () => {
                 isLoading={commitsView.isLoading}
                 isLoadingMore={commitsView.isLoadingMore}
                 error={commitsView.error}
-                activeCommitSha={activeCommitSha}
+                activeCommitSha={activeCommitRange ? null : activeCommitSha}
+                activeRange={activeCommitRange}
                 onSelectCommit={(sha) => completeNavigatorSelection(() => handleSelectCommit(sha))}
+                onSelectRange={(oldest, newest) => completeNavigatorSelection(() => handleSelectCommitRange(oldest, newest))}
                 onShowMore={commitsView.showMore}
                 onRetry={commitsView.refresh}
                 headLabel={commitsVcs === 'jj' ? '@' : 'HEAD'}
@@ -6780,7 +6819,7 @@ const ReviewApp: React.FC = () => {
                         <p className="text-xs text-muted-foreground mt-1">
                           {activeDiffBase === 'since-base' && `No changes since ${selectedBase || gitContext?.defaultBranch || 'main'}${activeWorktreePath ? ' in this worktree' : ''} — committed, uncommitted, or untracked.`}
                           {showsLocalVsRemoteEmptyState && `Your local branch matches its remote-tracking branch${activeWorktreePath ? ' in this worktree' : ''}.`}
-                          {commitShaFromMode(activeDiffBase) && 'This commit has no changes.'}
+                          {commitShaFromMode(activeDiffBase) && (activeCommitRange ? 'These commits have no changes together.' : 'This commit has no changes.')}
                           {activeDiffBase === 'uncommitted' && `No uncommitted changes${activeWorktreePath ? ' in this worktree' : ' to review'}.`}
                           {activeDiffBase === 'staged' && "No staged changes. Stage some files with git add."}
                           {activeDiffBase === 'unstaged' && "No unstaged changes. All changes are staged."}
