@@ -296,10 +296,10 @@ User feedback:
 ${feedback}`;
 }
 
-function shouldAnchorLastMessageFeedback(ctx: ExtensionContext, entryId: string, origin: PiSessionIdentity): boolean {
+async function shouldAnchorLastMessageFeedback(ctx: ExtensionContext, entryId: string, origin: PiSessionIdentity): Promise<boolean> {
 	if (isCurrentPiSessionDifferentFrom(origin)) return true;
 	try {
-		return hasSessionMovedPastEntry(ctx, entryId);
+		return await hasSessionMovedPastEntry(ctx, entryId);
 	} catch {
 		return true;
 	}
@@ -1557,12 +1557,12 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		const skip = skipToolCallId
 			? (entry: { message?: unknown }) => isAssistantEntryForToolCall(entry, skipToolCallId)
 			: undefined;
-		const snapshot = getLastAssistantMessageSnapshot(ctx, skip);
+		const snapshot = await getLastAssistantMessageSnapshot(ctx, skip);
 		if (!snapshot) {
 			return { ok: false, error: "No assistant message found in session." };
 		}
 
-		const recent = getRecentAssistantMessages(ctx, 25, skip);
+		const recent = await getRecentAssistantMessages(ctx, 25, skip);
 		const pickerMessages = recent.length > 1 ? recent : undefined;
 
 		ctx.ui.notify("Opening annotation UI for last message...", "info");
@@ -1613,9 +1613,9 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				// Picker may have changed which message the feedback targets; if so,
 				// look that one up in the current branch so the anchor quote matches.
 				const target = result.selectedMessageId && result.selectedMessageId !== snapshot.entryId
-					? findAssistantMessageByEntryId(ctx, result.selectedMessageId) ?? snapshot
+					? (await findAssistantMessageByEntryId(ctx, result.selectedMessageId)) ?? snapshot
 					: snapshot;
-				const feedback = result.feedbackScope !== "messages" && shouldAnchorLastMessageFeedback(ctx, target.entryId, origin)
+				const feedback = result.feedbackScope !== "messages" && (await shouldAnchorLastMessageFeedback(ctx, target.entryId, origin))
 						? anchorMessageFeedback(outcome.feedback, target.text)
 						: outcome.feedback;
 				const {
@@ -2559,8 +2559,12 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 		ctx: ExtensionContext,
 		options: { phaseWhenUnrecorded: Phase; warnOnPlanning: boolean; keepModelWhenPhaseUnchanged?: boolean },
 	): Promise<void> {
+		// Some Pi forks return the branch as a promise; awaiting an array is a
+		// no-op. Read it before capturing `phase` so nothing moves in between.
+		const entries = (await (ctx.sessionManager.getBranch() as unknown)) as ReturnType<
+			ExtensionContext["sessionManager"]["getBranch"]
+		>;
 		const phaseBefore = phase;
-		const entries = ctx.sessionManager.getBranch();
 		const stateEntry = entries
 			.filter(
 				(e: { type: string; customType?: string }) =>
