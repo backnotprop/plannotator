@@ -97,6 +97,17 @@ describe("a short owner/repo#123 reads the project's own remote host (#4700)", (
     const w = await world({ remotes: ["code.acme.dev"], glab: ["gitlab.com", "code.acme.dev"] });
     expect(await w.add("alice/app#7")).toEqual(["https://github.com/alice/app/pull/7"]);
   });
+
+  test("on a self-managed GitLab or Bitbucket the project's own acme/app#7 is refused and nothing is stored; another repository's is github.com's", async () => {
+    for (const host of ["gitlab.acme.dev", "bitbucket.org"]) {
+      const w = await world({ remotes: [host], glab: ["gitlab.com"] });
+      expect((await w.tryAdd("Acme/App#7")).isError).toBe(true);
+      expect(w.store.threadPulls(w.thread)).toEqual([]);
+      expect(await w.add("alice/app#7")).toEqual(["https://github.com/alice/app/pull/7"]);
+    }
+    const github = await world({ remotes: ["github.com"] });
+    expect(await github.add("acme/app#7")).toEqual(["https://github.com/acme/app/pull/7"]);
+  });
 });
 
 describe("a short group/project!45 in a project with no usable remote host (#4270)", () => {

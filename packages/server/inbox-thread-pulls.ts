@@ -56,8 +56,9 @@
  *   held forever (`createRefSlots`).
  */
 
-import { forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
+import { forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 import {
+  ownGithubRowOffGithub,
   inboxThreadPullGroups,
   inboxThreadPullText,
   inboxThreadPullWire,
@@ -214,6 +215,8 @@ export function createThreadPullStates(options: {
   onLiveChange?: (threadIds: readonly string[]) => void;
   /** A project's own origin host (cached; null when not known yet): a host a sign-in command may name. */
   projectHostOf?: (projectId: string) => string | null;
+  /** A project's own origin, host and path (cached; null when not known yet): which github.com rows are never read (`ownPathOffGithub`). */
+  projectRemoteOf?: (projectId: string) => ForgeProjectRemote | null;
   /** The Inbox's own log (inbox.log): one line when why a PR is not read appears, changes or clears (inbox-thread-pull-log.ts). */
   log?: (line: string) => void;
 }): ThreadPullStates {
@@ -447,6 +450,10 @@ export function createThreadPullStates(options: {
         // another thread and not read since is read as an unknown one would be.
         if (pull.state === "merged") continue;
         if (pull.state === "closed" && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
+        // A github.com row an older Inbox stored for the project's own path while the project is on another forge
+        // (#4700): never asked of github.com, which would get the private path on every read. It keeps its place and
+        // its last state ("unknown"); another project that holds the same PR still reads it.
+        if (ownGithubRowOffGithub(pull, options.projectRemoteOf)) continue;
         if (seen.has(pull.pull) || fresh(cache.get(pull.pull), refresh, retry)) continue;
         seen.add(pull.pull);
         if (fixture) {
@@ -533,8 +540,8 @@ function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
   ]).finally(() => clearTimeout(timer));
 }
 
-/** The host of a project's git remote (inbox-repos.ts), or null. */
-export type ProjectHostOf = (projectId: string) => Promise<string | null>;
+/** The host of a project's git remote (inbox-repos.ts), with its path when the host is the remote's own, or null. */
+export type ProjectHostOf = (projectId: string) => Promise<ForgeProjectRemote | null>;
 
 /** A short `owner/repo#123`: the one GitHub ref that is not a URL. */
 function shortGithubRef(value: unknown): boolean {
@@ -546,7 +553,8 @@ function shortGithubRef(value: unknown): boolean {
 /**
  * `parseInboxThreadPullRefs` in a project: a short `group/project!45` is on
  * the project's own GitLab host, and a short `owner/repo#123` on its GitHub
- * host, or refused on a host that is no known forge (`parseForgePullRef`,
+ * host, or refused on a host that is no known forge or when it names the
+ * project's own path on GitLab or Bitbucket (`parseForgePullRef`,
  * #4700). The host is looked up only for a short `owner/repo#123` or a ref
  * that landed on gitlab.com, so a list of other URLs never waits on git.
  *

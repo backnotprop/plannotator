@@ -17,6 +17,7 @@ import {
   inboxThreadPullsSummary,
   inboxThreadPullText,
   inboxThreadPullWire,
+  ownGithubRowOffGithub,
   parseInboxThreadPullRef,
   parseInboxThreadPullRefs,
   type InboxThreadPull,
@@ -123,6 +124,40 @@ describe("refs", () => {
     } finally {
       learnGitlabHosts(before);
     }
+  });
+
+  test("on GitLab or Bitbucket a short owner/repo#n naming the project's own path is refused; another repository's stays github.com's (#4700)", () => {
+    const keyOf = (text: string, host: string, path: string) => {
+      const parsed = parseInboxThreadPullRef(text, { host, path });
+      return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
+    };
+    const upstream = ["github.com/northwind/billing-svc#412", "https://github.com/northwind/billing-svc/pull/412"];
+    for (const host of ["gitlab.acme.dev", "gitlab.com", "bitbucket.org"]) {
+      // The project's own path, any case: its PR is not github.com's, and asking there would send its private name.
+      expect(keyOf("alice/private-repo#123", host, "alice/private-repo")).toEqual(inboxThreadPullRefError("alice/private-repo#123"));
+      expect(keyOf("Alice/Private-Repo#123", host, "alice/private-repo")).toEqual(inboxThreadPullRefError("Alice/Private-Repo#123"));
+      // An upstream GitHub PR another repository holds is cited by its short form, as before.
+      expect(keyOf("northwind/billing-svc#412", host, "alice/private-repo")).toEqual(upstream);
+      // Its URL is always what it says.
+      expect(keyOf("https://github.com/alice/private-repo/pull/123", host, "alice/private-repo")).toEqual(["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"]);
+    }
+    // A nested GitLab group: the whole path is compared, so a short ref naming its last two parts is another repository.
+    expect(keyOf("platform/api#7", "gitlab.acme.dev", "acme/platform/api")).toEqual(["github.com/platform/api#7", "https://github.com/platform/api/pull/7"]);
+    expect(keyOf("acme/platform#7", "gitlab.acme.dev", "acme/platform/api")).toEqual(["github.com/acme/platform#7", "https://github.com/acme/platform/pull/7"]);
+    // A GitHub project's own path is on its own host, github.com or GitHub Enterprise, as before.
+    expect(keyOf("alice/private-repo#123", "github.com", "alice/private-repo")).toEqual(["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"]);
+    expect(keyOf("alice/private-repo#123", "github.acme.dev", "alice/private-repo")).toEqual(["github.acme.dev/alice/private-repo#123", "https://github.acme.dev/alice/private-repo/pull/123"]);
+    // A stored github.com row: the project's own path on another forge is never read there; any other row is.
+    const row = (url: string) => ({ project_id: "p1", url });
+    for (const host of ["forgejo.example.com", "gitlab.acme.dev", "bitbucket.org"]) {
+      const remote = () => ({ host, path: "alice/private-repo" });
+      expect(ownGithubRowOffGithub(row("https://github.com/Alice/Private-Repo/pull/123"), remote)).toBe(true);
+      expect(ownGithubRowOffGithub(row("https://github.com/northwind/billing-svc/pull/412"), remote)).toBe(false);
+    }
+    expect(ownGithubRowOffGithub(row("https://github.com/platform/api/pull/7"), () => ({ host: "gitlab.acme.dev", path: "acme/platform/api" }))).toBe(false);
+    expect(ownGithubRowOffGithub(row("https://github.com/alice/private-repo/pull/123"), () => ({ host: "github.com", path: "alice/private-repo" }))).toBe(false);
+    expect(ownGithubRowOffGithub(row("https://github.com/alice/private-repo/pull/123"), () => null)).toBe(false);
+    expect(ownGithubRowOffGithub(row("https://github.com/alice/private-repo/pull/123"), undefined)).toBe(false);
   });
 
   test("a bare #123, an issue URL or a repo alone is refused with how to write a full ref", () => {

@@ -17,7 +17,8 @@ import { join } from "node:path";
 import { inboxThreadPullRefError, parseInboxThreadPullRefs, type InboxAuthor, type InboxThreadPullsAnswer } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createThreadPullStates, createThreadPullsRoute, THREAD_PULLS_ADD_WAIT_MS, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
+import type { ForgeProjectRemote } from "@plannotator/core/forge-ref-card";
+import { createThreadPullStates, createThreadPullsRoute, THREAD_PULLS_ADD_WAIT_MS, threadPullsChangedForWake, type ProjectHostOf, type ThreadPullFixture } from "./inbox-thread-pulls";
 import { createRefCards, type BitbucketRefReader } from "./ref-cards";
 
 /** Let the reads behind an answer land (the stand-in forges answer at once). */
@@ -57,8 +58,9 @@ function world(
     onLiveChange?: (threadIds: readonly string[]) => void;
     bitbucket?: BitbucketRefReader;
     cards?: boolean;
-    projectHost?: (projectId: string) => Promise<string | null>;
+    projectHost?: ProjectHostOf;
     projectHostOf?: (projectId: string) => string | null;
+    projectRemoteOf?: (projectId: string) => ForgeProjectRemote | null;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-pulls-route-"));
@@ -69,7 +71,7 @@ function world(
   const thread = store.sendMessage({ project_id: project.id, author: AGENT, body: "Opened the retry PR.", subject: "Invoice retries" }).message.id;
   const gh = options.gh ?? fakeGh({});
   const refCards = options.bitbucket || options.cards ? createRefCards({ run: gh.run as never, now: () => now, avatar: async () => null, bitbucket: options.bitbucket }) : undefined;
-  const states = createThreadPullStates({ store, run: gh.run as never, ...(refCards ? { refCards } : {}), now: () => now, fixture: options.fixture ?? null, onLiveChange: options.onLiveChange, projectHostOf: options.projectHostOf });
+  const states = createThreadPullStates({ store, run: gh.run as never, ...(refCards ? { refCards } : {}), now: () => now, fixture: options.fixture ?? null, onLiveChange: options.onLiveChange, projectHostOf: options.projectHostOf, projectRemoteOf: options.projectRemoteOf });
   const route = createThreadPullsRoute({
     store,
     states,
@@ -181,6 +183,29 @@ describe("the window's route", () => {
     expect(before.pulls.map((p) => [p.pull, p.ref])).toEqual([["github.com/alice/private-repo#123", "alice/private-repo#123"]]);
     await w.post(w.thread, { remove: [before.pulls[0]!.ref] });
     expect(w.store.threadPulls(w.thread)).toEqual([]);
+  });
+
+  test("a github.com row an older Inbox stored for the project's own path on another forge is never asked of github.com; a real github.com PR beside it is", async () => {
+    for (const host of ["forgejo.example.com", "gitlab.acme.dev", "bitbucket.org"]) {
+      const gh = fakeGh({ 412: { state: "OPEN" } });
+      const w = world({ gh, projectRemoteOf: () => ({ host, path: "alice/private-repo" }) });
+      w.agentAdd(w.thread, "alice/private-repo#123", "https://github.com/northwind/billing-svc/pull/412");
+      await w.get(w.thread);
+      await settle();
+      const asked = gh.calls.map((call) => call.join(" "));
+      expect(asked.filter((call) => /private-repo/i.test(call))).toEqual([]);
+      expect(asked.filter((call) => /billing-svc/.test(call))).toHaveLength(1);
+      // It keeps its place and shows what it showed when a read failed: unknown. Nothing is rewritten.
+      const after = (await (await w.get(w.thread))!.json()) as InboxThreadPullsAnswer;
+      expect(after.pulls.map((p) => [p.pull, p.state])).toEqual([["github.com/alice/private-repo#123", "unknown"], ["github.com/northwind/billing-svc#412", "open"]]);
+    }
+    // In a project on github.com the same row is its own PR, and is read.
+    const gh = fakeGh({ 123: { state: "OPEN" } });
+    const github = world({ gh, projectRemoteOf: () => ({ host: "github.com", path: "alice/private-repo" }) });
+    github.agentAdd(github.thread, "alice/private-repo#123");
+    await github.get(github.thread);
+    await settle();
+    expect(gh.calls.filter((call) => call.join(" ").includes("private-repo"))).toHaveLength(1);
   });
 
   test("remove [\"all\"] takes every PR off, and the answer lists them as removed", async () => {
