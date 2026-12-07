@@ -250,7 +250,12 @@ function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: 
 }
 
 describe("waiting for code review in the tool", () => {
-	function waitingReview(signal?: AbortSignal) {
+	const pendingReviews: Array<() => Promise<unknown>> = [];
+	afterEach(async () => {
+		await Promise.all(pendingReviews.splice(0).map(cleanup => cleanup()));
+	});
+
+	function waitingReview(controller = new AbortController()) {
 		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
 		const decision = Promise.withResolvers<CodeReviewDecision>();
 		const progress = Promise.withResolvers<ToolResult>();
@@ -259,7 +264,11 @@ describe("waiting for code review in the tool", () => {
 		const harness = createHarness({ deps: {
 			startCodeReview: async () => ({ url, waitForDecision: () => decision.promise, stop: () => { stops++; } }),
 		} });
-		const result = harness.tool().execute("wait-review", { action: "review" }, signal, progress.resolve, harness.ctx);
+		const result = harness.tool().execute("wait-review", { action: "review" }, controller.signal, progress.resolve, harness.ctx);
+		pendingReviews.push(() => {
+			controller.abort();
+			return result;
+		});
 		return { harness, url, progress: progress.promise, decision, result, get stops() { return stops; } };
 	}
 
@@ -289,7 +298,7 @@ describe("waiting for code review in the tool", () => {
 
 	test.each(["exit", "platform", "server error", "Esc"] as const)("fails closed on %s and holds only until human input", async (reason) => {
 		const controller = new AbortController();
-		const review = waitingReview(controller.signal);
+		const review = waitingReview(controller);
 		await review.progress;
 		if (reason === "exit") review.decision.resolve({ approved: false, exit: true });
 		if (reason === "platform") review.decision.resolve({ approved: false, platform: true, feedback: "Posted to GitHub." });
@@ -362,17 +371,25 @@ describe("waiting for code review in the tool", () => {
 		} });
 		const updates: unknown[] = [];
 		const pending = harness.tool().execute("first", { action: "review" }, controller.signal, (update: unknown) => updates.push(update), harness.ctx);
-		const startupSignal = await launching.promise;
-		controller.abort();
-		expect(startupSignal?.aborted).toBe(true);
-		expect((await pending).content[0]?.text).toContain("Nothing was approved");
-		expect(updates).toEqual([]);
-		await harness.emit("input", { source: "interactive" });
-		expect((await harness.call({ action: "review" })).content[0]?.text).toContain("— Approved.");
-		first.resolve();
-		await firstStopped.promise;
-		expect(harness.notices.some(({ message }) => message.includes(":5001"))).toBe(false);
-		expect((await harness.call({ action: "list" })).content[0]?.text).not.toContain(":5001");
+		try {
+			const startupSignal = await launching.promise;
+			controller.abort();
+			expect(startupSignal?.aborted).toBe(true);
+			expect((await pending).content[0]?.text).toContain("Nothing was approved");
+			expect(updates).toEqual([]);
+			await harness.emit("input", { source: "interactive" });
+			expect((await harness.call({ action: "review" })).content[0]?.text).toContain("— Approved.");
+			first.resolve();
+			await firstStopped.promise;
+			expect(updates).toEqual([]);
+			expect(harness.notices.some(({ message }) => message.includes(":5001"))).toBe(false);
+			expect((await harness.call({ action: "list" })).content[0]?.text).not.toContain(":5001");
+		} finally {
+			controller.abort();
+			first.resolve();
+			await pending;
+			if (attempts > 0) await firstStopped.promise;
+		}
 	});
 
 	test("replacing the session stops its wait and drops a late approval", async () => {
