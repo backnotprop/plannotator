@@ -1,4 +1,4 @@
-import { perfInteraction, perfKeystroke } from '../perfMarks';
+import { perfInteraction, perfKeystroke, perfSendClear, perfSendPress } from '../perfMarks';
 import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
@@ -85,7 +85,6 @@ import { GUIDE_REQUEST_WORDS, guideRequestTarget, guideTargetCanEnd } from '../g
 import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, DraftStamp, unsentWords } from './DraftLabel';
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
-import { debugNote } from '../debugLog';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { RestartLine } from './RestartNote';
 import { DeliveryLineText } from './DeliveryLineText';
@@ -542,12 +541,12 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const sendingAnywhere = useRef(false);
   const [restored, setRestored] = useState(0); // a Send given up that a gone page kept, taken back (`lateKeysOf`)
   const [wordsAway, setWordsAway] = useState<string | null>(null);
-  // The debug log's two moments of a Send (debugLog.ts): a press with no clear after it is a Send that never ended.
+  // The debug log's two moments of a Send (perfMarks.ts): a press with no clear after it is a Send that never ended.
   useEffect(() => {
     if (!sending) return;
     const id = threadRef.current.thread_id;
-    debugNote('send_press', { thread: id });
-    return () => debugNote('send_clear', { thread: id });
+    perfSendPress(id);
+    return () => perfSendClear(id);
   }, [sending]);
   const { error, setError } = replyComposer.handle.wired; // the line under the box: the controller's, cleared as files come in
   /** A failed Send's own words, behind Details on its line (decision D3), for as long as that line is the error shown. */

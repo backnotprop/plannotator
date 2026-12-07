@@ -13,7 +13,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { perfFirstList, perfListBack, perfStart, perfUntilNextFrame } from './perfMarks';
+import { perfFirstList, perfListBack, perfRecordHeard, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -1418,13 +1418,13 @@ function Inbox() {
      * once, the records still waiting their pause too (a run of saves that just ended: its reads were held already).
      */
     /** When the last record was heard (debug log on only, perfMarks.ts), for pn:record-refresh. */
-    let heard: ReturnType<typeof perfStart> = null;
+    let heard: ReturnType<typeof perfRecordHeard> = null;
     const readAfterRecord = (event: InboxEvent | null, how: { own?: string; now?: boolean; applied?: boolean; files?: boolean } = {}) => {
       // Every answer this window's saves brought back so far is covered by the read about to start (ownSaves.ts).
       if (how.now) ownSaves.readsStarted();
       if (how.own) noteOwnRecord(batch, how.own);
       else noteRecord(batch, event, how.applied, how.files);
-      heard = perfStart();
+      heard = perfRecordHeard();
       pause.ask(how.now === true);
     };
     /** One read for the records of a pause (data/apply/recordPause.ts); a look of this window joins it. */

@@ -4,7 +4,8 @@
  *
  * This file is what both sides must agree on, and the one place that decides what may enter the log. The owner may
  * paste the file publicly, so every value is one of these: a number, a word from a fixed list here, an id in the exact
- * shape the Inbox makes (a ULID with its prefix), or a window id made of digits. A path segment that is none of those
+ * shape the Inbox makes (a ULID with its prefix), or a window id made of digits. One exception: `fns[].f` may hold a
+ * function name, one identifier of up to 48 characters, from the Inbox's own scripts. A path segment that is none of those
  * becomes `*`. Query strings and bodies never enter. A window's record is rebuilt field by field, so a value that
  * fails its check is dropped, whoever sent it.
  *
@@ -60,6 +61,21 @@ export function debugRoute(path: string): string {
     .join("/");
 }
 
+/**
+ * A request's route as a slow moment's `reads` names it (packages/inbox/perfBreakdown.ts): the part after
+ * `/api/inbox/`, each id written as `id`, so the line says which kind of read it was and never which thread.
+ */
+export function debugRouteLabel(path: string): string {
+  return debugRoute(path)
+    .split("/")
+    .filter((segment, i) => segment !== "" && !(i <= 2 && (segment === "api" || segment === "inbox")))
+    .slice(0, 6)
+    .map((segment) => (ID_SEGMENT.test(segment) ? "id" : segment))
+    .join("/");
+}
+const isRouteLabel = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= 120 && value.split("/").every((segment) => segment === "id" || segment === "*" || ROUTE_WORDS.has(segment));
+
 /** A PR's key as the Inbox makes it (`host/owner/repo#12`, GitLab `!12`): anything else is written as `*`. */
 const PULL_KEY = /^[A-Za-z0-9.-]{1,253}(?::\d{1,5})?\/[A-Za-z0-9._/-]{1,300}[#!]\d{1,9}$/;
 const PULL_CLOSE_CODES = new Set(["reopen_not_closed_here", "pull_unknown", "pull_merged", "pull_closed", "pull_open", "pull_state_unknown", "pull_close_failed", "threw"]);
@@ -112,11 +128,72 @@ const WINDOW_EVENTS = new Set([
   "voice_open",
   "voice_miss",
   "slow_ui",
+  "stall",
   "mem",
   "renderer_gone",
 ]);
 /** The interactions the window times (packages/inbox/perfMarks.ts) that a `slow_ui` line may name. */
-const PERF_WHATS = new Set(["first-list", "thread-open", "list-back", "record-refresh", "theme", "theme-settled", "expand-all", "keystroke"]);
+const PERF_WHATS = new Set(["first-list", "thread-open", "list-back", "record-refresh", "theme", "theme-settled", "expand-all", "keystroke", "send"]);
+/** The window's pages (packages/inbox/app/route.ts), for a slow moment's `pg`. */
+const PAGES = new Set(["inbox", "settings", "whats-new", "drafts", "tour", "board", "reviews", "prs", "artifacts", "scheduled", "plans", "grid"]);
+/** What ran a long frame's script, as Chrome's long-animation-frame timing says (`invokerType`). */
+const INVOKER_KINDS = new Set(["classic-script", "module-script", "event-listener", "user-callback", "resolve-promise", "reject-promise"]);
+/** A function's name from the Inbox's own bundle: one identifier, nothing else. */
+const FUNCTION_NAME = /^[A-Za-z_$][\w$]{0,47}$/;
+/** The most entries a slow moment's `reads` or `fns` keeps: a line stays short. */
+export const INBOX_DEBUG_TOP = 5;
+/** The timing fields of a slow moment and a `stall` (packages/inbox/perfBreakdown.ts): whole ms or counts each. */
+const MOMENT_COUNTS = [
+  "land",
+  "apply",
+  "render",
+  "paint",
+  "click",
+  "wait",
+  "net",
+  "parse",
+  "nreads",
+  "lf",
+  "lf_max",
+  "lf_block",
+  "lf_script",
+  "lf_layout",
+  "lf_forced",
+  "block",
+  "msgs",
+  "msgs_open",
+  "panes",
+  "recs2s",
+  "inflight",
+  "self_us",
+  "clear",
+  "clear_frame",
+  "reply",
+  "idle",
+] as const;
+/** A slow moment's reads: which kind (`r`, a route label), how long, the first byte, its size, how many others were out, its JSON parse. */
+function cleanReads(value: unknown): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, INBOX_DEBUG_TOP).flatMap((raw) => {
+    if (!raw || typeof raw !== "object") return [];
+    const read = raw as Record<string, unknown>;
+    if (!isRouteLabel(read.r)) return [];
+    const fields = { r: read.r, ms: count(read.ms), ttfb: count(read.ttfb), b: count(read.b), par: count(read.par), parse: count(read.parse) };
+    return [Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))];
+  });
+}
+/** A long frame's scripts from the Inbox's own bundle: the function's name, what ran it, how long. */
+function cleanFunctions(value: unknown): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, INBOX_DEBUG_TOP).flatMap((raw) => {
+    if (!raw || typeof raw !== "object") return [];
+    const fn = raw as Record<string, unknown>;
+    const f = shaped(fn.f, FUNCTION_NAME);
+    if (f === undefined) return [];
+    const fields = { f, k: listed(fn.k, INVOKER_KINDS), ms: count(fn.ms), pos: count(fn.pos) };
+    return [Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))];
+  });
+}
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 /** A request's method as the log may hold it: a raw client can send any token, and one off the list is `other`. */
 export function debugMethod(method: string): string {
@@ -193,6 +270,12 @@ export function cleanWindowRecord(raw: unknown): Record<string, unknown> | null 
     file: shaped(record.file, FILE_ID),
     view: record.view === "full" || record.view === "side" ? record.view : undefined,
     discarded: typeof record.discarded === "boolean" ? record.discarded : undefined,
+    // A slow moment's breakdown and a `stall` (packages/inbox/perfBreakdown.ts): numbers, fixed words and our function names.
+    ...Object.fromEntries(MOMENT_COUNTS.map((key) => [key, count(record[key])])),
+    reads: cleanReads(record.reads),
+    fns: cleanFunctions(record.fns),
+    pg: listed(record.pg, PAGES),
+    vis: typeof record.vis === "boolean" ? record.vis : undefined,
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
