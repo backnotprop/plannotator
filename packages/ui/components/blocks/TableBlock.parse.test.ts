@@ -51,9 +51,22 @@ describe('parseTableContent', () => {
     expect(buildCsv(table!.content)).toBe('Name,Value\nalpha,1\nbeta,2');
   });
 
-  test('keeps all cells in pipe-delimited blocks without a table delimiter row', () => {
-    const { rows } = parseTableContent('| Name |\n| alpha | extra |');
-    expect(rows).toEqual([['alpha', 'extra']]);
+  test('fills missing body cells in a Markdown table and its CSV', () => {
+    const markdown = [
+      '| Name | Value |',
+      '| --- | --- |',
+      '| alpha |',
+      '| beta | 2 |',
+    ].join('\n');
+    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
+    expect(table).toBeDefined();
+    expect(parseTableContent(table!.content).rows).toEqual([['alpha', ''], ['beta', '2']]);
+    expect(buildCsv(table!.content)).toBe('Name,Value\nalpha,\nbeta,2');
+  });
+
+  test('keeps row widths in pipe-delimited blocks without a table delimiter row', () => {
+    const { rows } = parseTableContent('| Name | Value |\n| alpha |\n| beta | 2 | extra |');
+    expect(rows).toEqual([['alpha'], ['beta', '2', 'extra']]);
   });
 
   test('keeps a literal pipe at the end of a header or body row without a closing delimiter', () => {
