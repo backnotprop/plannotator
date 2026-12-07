@@ -189,6 +189,8 @@ export interface PlannotatorCodeReviewPayload {
 	 * Mutually exclusive with `prUrl`. Read by the host at request time,
 	 * resolved against payload.cwd (or the session cwd). */
 	patchFile?: string;
+	/** Saved guide id the review page opens on (`?guide=`), as the tool's `--guide` does. */
+	guide?: string;
 }
 
 export interface PlannotatorCodeReviewResult {
@@ -547,6 +549,7 @@ export function registerPlannotatorEventListeners(
 						useLocal: request.payload?.useLocal,
 						prUrl: request.payload?.prUrl,
 						patchFile: request.payload?.patchFile,
+						guide: request.payload?.guide,
 					});
 					const result = await awaitAnnounced(ctx, "code-review", request.requestId, session);
 					answer({ status: "handled", result });
