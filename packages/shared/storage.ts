@@ -39,7 +39,11 @@ function extractFirstHeading(markdown: string): string | null {
   if (match) return match[1].trim();
   // An HTML plan: its <title>, else its first <h1>, tags stripped.
   const html = markdown.match(/<title[^>]*>([\s\S]*?)<\/title>/i) ?? markdown.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-  const text = html?.[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  const text = html?.[1]
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   return text || null;
 }
 

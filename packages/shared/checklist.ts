@@ -57,7 +57,8 @@ export function parseHtmlChecklist(html: string): ChecklistItem[] {
   const items: ChecklistItem[] = [];
   for (const match of body.matchAll(htmlCheckboxPattern)) {
     const text = match[2]
-      .replace(/<[^>]*>/g, " ")
+      .replace(/<br\b[^>]*>/gi, " ")
+      .replace(/<[^>]*>/g, "")
       .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_m, name: string) => htmlEntities[name] ?? "")
       .replace(/\s+/g, " ")
       .trim();
