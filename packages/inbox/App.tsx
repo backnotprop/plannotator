@@ -4776,7 +4776,7 @@ function Inbox() {
               firstRun
               soundOn={sound.settings.enabled}
               movedFrom={null}
-              onTurnOn={() => void notifications.turnOn()}
+              onTurnOn={notifications.turnOn}
               onNotNow={() => setTourAskHidden(true)}
               // The last step: Settings → General, where notifications are, and the tour counts as finished.
               onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
@@ -4800,7 +4800,7 @@ function Inbox() {
                 firstRun
                 soundOn={sound.settings.enabled}
                 movedFrom={settings?.notifications.allowed_origin ?? null}
-                onTurnOn={() => void notifications.turnOn()}
+                onTurnOn={notifications.turnOn}
                 onNotNow={notifications.notNow}
                 onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
               />
@@ -4946,7 +4946,7 @@ function Inbox() {
         onToggleTailscale={(next, replaceExposed) => void toggleTailscale(next, replaceExposed)}
         tailscaleBusy={tailscaleBusy}
         permission={notifications.permission}
-        onToggleNotifications={(next) => void notifications.setEnabled(next)}
+        onToggleNotifications={notifications.setEnabled}
         notifyReach={notifications.reach}
         onTestNotification={notifications.sendTest}
         onDeleteThread={deleteThread}
@@ -5308,7 +5308,7 @@ function Inbox() {
                   kind={notifications.ask}
                   soundOn={sound.settings.enabled}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => void notifications.turnOn()}
+                  onTurnOn={notifications.turnOn}
                   onNotNow={notifications.notNow}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />
@@ -5857,7 +5857,7 @@ function Inbox() {
           line={notificationLine(settings.notifications.enabled, notifications.permission)}
           playing={sound.playing}
           onPlay={() => sound.preview()}
-          onTurnOnNotifications={() => void notifications.setEnabled(true)}
+          onTurnOnNotifications={() => notifications.setEnabled(true)}
           onKeep={() => setSoundDialog('shown')}
           onTurnOff={() => {
             setSoundDialog('shown');

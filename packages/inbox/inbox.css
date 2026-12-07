@@ -2109,7 +2109,7 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
   .ib-prow .ib-sound-when { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; align-self: stretch; }
   .ib-prow .ib-sound-when .ib-seg-o { justify-content: flex-start; height: auto; min-height: 28px; padding-block: 5px; white-space: normal; line-height: 1.35; }
 }
-.pn-inbox .ib-sw:disabled { opacity: 0.45; }
+.pn-inbox .ib-sw:disabled, .pn-inbox .ib-sw[aria-busy="true"] { opacity: 0.45; }
 /* Settings → Archived: the archived rows drawn as the section's card rows. */
 .ib-card .ib-arcrow { padding: 10px 16px; border-bottom: 1px solid var(--ib-hair); }
 .ib-card .ib-arcrow:last-child { border-bottom: 0; }
@@ -3555,6 +3555,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-nline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in oklch, var(--border) 60%, transparent); font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-nline:focus { outline: none; }
 .pn-inbox .ib-nline .ib-lnk { margin-top: 0; }
+.ib-nline-said { flex-basis: 100%; }
 .ib-vslider { width: 120px; accent-color: var(--primary); margin: 0; }
 .ib-vslider:disabled { opacity: 0.45; }
 .pn-inbox .ib-btn.ib-icon { width: 28px; padding: 0; justify-content: center; }

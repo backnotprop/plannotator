@@ -17,7 +17,8 @@ import { AppearanceSection } from './AppearanceSettings';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
-import type { TestResult } from '../notify';
+import type { TestResult, TurnOnResult } from '../notify';
+import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 import { blockedSteps, browserName, isMac, notifyStatusKind, notifyStatusText, reachText, testMissHint } from '../notifyStatus';
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
@@ -124,7 +125,8 @@ export interface SettingsPageProps {
   onToggleTailscale: (next: boolean, replaceExposed?: boolean) => void;
   tailscaleBusy: boolean;
   permission: NotificationPermission | 'unsupported';
-  onToggleNotifications: (next: boolean) => void;
+  /** notify.ts `setEnabled`: on settles with what the browser said, so the row never stands still. */
+  onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   /** Whether any open Inbox tab can show a notification (the server's live report). */
   notifyReach?: InboxNotifyReach | null;
   /** Raise a test notice now (notify.ts `sendTest`). */
@@ -248,7 +250,7 @@ function GeneralSection({
   updateRow?: ReactNode;
   settings: SettingsModel;
   permission: NotificationPermission | 'unsupported';
-  onToggleNotifications: (next: boolean) => void;
+  onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   notifyReach?: InboxNotifyReach | null;
   onTestNotification?: () => Promise<TestResult>;
   sound?: InboxSound;
@@ -258,6 +260,10 @@ function GeneralSection({
   const browser = browserName();
   const address = typeof window !== 'undefined' ? window.location.host : '';
   const [tested, setTested] = useState<TestResult | null>(null);
+  // Allow, or the switch turned on before the browser was asked: busy while it asks, then what came of it.
+  const [tried, ask] = useTurnOnAsk();
+  const turnOn = () => ask(() => onToggleNotifications(true));
+  const unanswered = permission === 'default' && (tried === 'no-answer' || tried === 'unavailable') ? tried : null;
   const reach = notifyReach ?? settings.notify_reach ?? null;
   const reachLine =
     permission === 'unsupported'
@@ -299,19 +305,40 @@ function GeneralSection({
               </span>
             </span>
             <span className="ib-ctl">
-              {status === 'not-allowed' && settings.notifications.enabled && (
-                <button type="button" className="ib-btn ib-pri ib-sm" data-notify-allow="" onClick={() => onToggleNotifications(true)}>
-                  Allow
+              {status === 'not-allowed' && settings.notifications.enabled && unanswered !== 'unavailable' && (
+                // aria-disabled, not disabled, while it asks: a disabled button drops keyboard focus to the page.
+                <button
+                  type="button"
+                  className="ib-btn ib-pri ib-sm"
+                  data-notify-allow=""
+                  aria-busy={tried === 'asking' || undefined}
+                  aria-disabled={tried === 'asking' || undefined}
+                  onClick={turnOn}
+                >
+                  {tried === 'asking' ? 'Turning on…' : 'Allow'}
                 </button>
               )}
               <Switch
                 on={notificationsOn}
                 labelledBy="ib-notify-label"
                 disabled={permission === 'unsupported' || permission === 'denied'}
-                onClick={() => onToggleNotifications(!notificationsOn)}
+                busy={tried === 'asking'}
+                onClick={() => (notificationsOn ? void onToggleNotifications(false) : turnOn())}
               />
             </span>
           </div>
+          {/* The live region is here before its words (a screen reader often skips one inserted with them). Not when
+              notifications are unsupported: nothing is asked then, and the row above stays the card's last. */}
+          {permission !== 'unsupported' && (
+            <div role="status" data-notify-said="">
+              {unanswered && (
+                <div className="ib-callout ib-in-card" data-notify-tried={unanswered}>
+                  <Icon name="info" />
+                  <span>{turnOnTriedText(unanswered, browser, address)}</span>
+                </div>
+              )}
+            </div>
+          )}
           {permission === 'denied' && (
             <div className="ib-callout ib-warn ib-in-card" data-notifications-blocked="">
               <Icon name="warn" />
