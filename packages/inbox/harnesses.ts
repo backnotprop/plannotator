@@ -104,9 +104,9 @@ export const CLINE_APPLIES = 'It applies to Cline sessions started from now on.'
 
 export const OPENCLAW_APPLIES = 'It applies from the next message in each OpenClaw chat.';
 
-/** POSIX single-quoting where a word needs it; plain words stay bare. */
+/** POSIX single-quoting where a word needs it; plain words stay bare. A `~` is quoted: bare, a shell expands it to a home folder. */
 export function shellWord(word: string): string {
-  return /^[A-Za-z0-9_\-./:=@%+,~]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+  return /^[A-Za-z0-9_\-./:=@%+,]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
 export function shellLine(words: readonly string[]): string {
