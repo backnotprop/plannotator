@@ -36,8 +36,11 @@ export function getPlanDir(customPath?: string | null): string {
  */
 function extractFirstHeading(markdown: string): string | null {
   const match = markdown.match(/^#\s+(.+)$/m);
-  if (!match) return null;
-  return match[1].trim();
+  if (match) return match[1].trim();
+  // An HTML plan: its <title>, else its first <h1>, tags stripped.
+  const html = markdown.match(/<title[^>]*>([\s\S]*?)<\/title>/i) ?? markdown.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const text = html?.[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  return text || null;
 }
 
 /**

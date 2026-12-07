@@ -44,6 +44,15 @@ function planPair() {
   return { v1, v2 };
 }
 
+function htmlPlanPair() {
+  const title = `HTML plan revision test ${Math.random().toString(36).slice(2, 10)}`;
+  const page = (body: string) => `<!doctype html><html><head><title>${title}</title></head><body><h1>${title}</h1>${body}</body></html>`;
+  return {
+    v1: page('<ul><li><input type="checkbox"> First step.</li></ul>'),
+    v2: page('<ul><li><input type="checkbox"> First step, revised.</li></ul>'),
+  };
+}
+
 const post = (url: string, body: Record<string, unknown>) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -116,6 +125,45 @@ describe("plan server revisions (Bun)", () => {
       server.updatePlan(v3);
       const fresh = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
       expect(fresh.planFilePath).toBe(own);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("an HTML plan is served as the page, with an HTML version diff after a revision", async () => {
+    const { v1, v2 } = htmlPlanPair();
+    const server = await startPlannotatorServer({ plan: v1, renderAs: "html", htmlContent: MINIMAL_HTML, origin: "pi", planRevisions: true });
+    try {
+      const before = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(before.renderAs).toBe("html");
+      expect(before.rawHtml).toBe(v1);
+      expect(before.diffHtml).toBeUndefined();
+
+      expect(server.updatePlan(v2)?.unchanged).toBe(false);
+      const after = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(after.rawHtml).toBe(v2);
+      expect(after.previousPlan).toBe(v1);
+      expect(after.diffHtml).toContain("<ins");
+      expect(after.diffHtml).toContain("revised");
+
+      // A markdown revision of the same review renders as markdown again.
+      expect(server.updatePlan("# Now markdown\n\n- [ ] Step\n", "markdown")?.unchanged).toBe(false);
+      const markdown = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(markdown.renderAs).toBeUndefined();
+      expect(markdown.rawHtml).toBeUndefined();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("a markdown plan sends no HTML fields", async () => {
+    const { v1 } = planPair();
+    const server = await startPlannotatorServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "pi" });
+    try {
+      const data = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(data.plan).toBe(v1);
+      expect(data.renderAs).toBeUndefined();
+      expect(data.rawHtml).toBeUndefined();
     } finally {
       await server.stop();
     }

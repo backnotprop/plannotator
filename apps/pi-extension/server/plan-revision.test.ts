@@ -56,6 +56,15 @@ function planPair() {
 	return { v1, v2 };
 }
 
+function htmlPlanPair() {
+	const title = `Pi HTML plan revision test ${Math.random().toString(36).slice(2, 10)}`;
+	const page = (body: string) => `<!doctype html><html><head><title>${title}</title></head><body><h1>${title}</h1>${body}</body></html>`;
+	return {
+		v1: page('<ul><li><input type="checkbox"> First step.</li></ul>'),
+		v2: page('<ul><li><input type="checkbox"> First step, revised.</li></ul>'),
+	};
+}
+
 async function getJson(url: string) {
 	const response = await fetch(url);
 	return (await response.json()) as Record<string, any>;
@@ -160,6 +169,44 @@ describe("pi plan server revisions", () => {
 			const response = await post(`${server.url}/api/deny`, { feedback: "Split it.", planSave: { enabled: false } });
 			expect(response.status).toBe(200);
 			expect(await server.waitForDecision()).toMatchObject({ approved: false, feedback: "Split it." });
+		} finally {
+			server.stop();
+		}
+	}));
+
+	test("an HTML plan is served as the page, with an HTML version diff after a revision", async () => sandboxed(async () => {
+		const { v1, v2 } = htmlPlanPair();
+		const server = await startPlanReviewServer({ plan: v1, renderAs: "html", htmlContent: MINIMAL_HTML, origin: "pi", planRevisions: true });
+		try {
+			const before = await getJson(`${server.url}/api/plan`);
+			expect(before.renderAs).toBe("html");
+			expect(before.rawHtml).toBe(v1);
+			expect(before.diffHtml).toBeUndefined();
+
+			expect(server.updatePlan(v2)?.unchanged).toBe(false);
+			const after = await getJson(`${server.url}/api/plan`);
+			expect(after.rawHtml).toBe(v2);
+			expect(after.previousPlan).toBe(v1);
+			expect(after.diffHtml).toContain("<ins");
+			expect(after.diffHtml).toContain("revised");
+
+			expect(server.updatePlan("# Now markdown\n\n- [ ] Step\n", "markdown")?.unchanged).toBe(false);
+			const markdown = await getJson(`${server.url}/api/plan`);
+			expect(markdown.renderAs).toBeUndefined();
+			expect(markdown.rawHtml).toBeUndefined();
+		} finally {
+			server.stop();
+		}
+	}));
+
+	test("a markdown plan sends no HTML fields", async () => sandboxed(async () => {
+		const { v1 } = planPair();
+		const server = await startPlanReviewServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "pi" });
+		try {
+			const data = await getJson(`${server.url}/api/plan`);
+			expect(data.plan).toBe(v1);
+			expect(data.renderAs).toBeUndefined();
+			expect(data.rawHtml).toBeUndefined();
 		} finally {
 			server.stop();
 		}

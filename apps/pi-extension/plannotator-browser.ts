@@ -411,7 +411,7 @@ export async function startPlanReviewBrowserSession(
 	ctx: ExtensionContext,
 	planContent: string,
 	signal?: AbortSignal,
-	options: { sessionBridge?: SessionBridge; planRevisions?: boolean; announcedInTurn?: boolean } = {},
+	options: { sessionBridge?: SessionBridge; planRevisions?: boolean; announcedInTurn?: boolean; renderAs?: "markdown" | "html" } = {},
 ): Promise<PlanReviewBrowserSession> {
 	if (!ctx.hasUI) {
 		throw new Error("Plannotator browser review is unavailable in this session.");
@@ -423,6 +423,7 @@ export async function startPlanReviewBrowserSession(
 
 	const server = await startServerWithSelfPreemption(() => startPlanReviewServer({
 		plan: planContent,
+		renderAs: options.renderAs,
 		htmlContent: planHtmlContent,
 		origin: "pi",
 		sharingEnabled: resolveSharingEnabled(loadConfig()),

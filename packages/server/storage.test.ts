@@ -33,6 +33,12 @@ describe("generateSlug", () => {
     expect(slug).toEndWith(date);
   });
 
+  test("an HTML plan takes its <title>, else its first <h1>", () => {
+    expect(generateSlug("<!doctype html><html><head><title>Auth  Rollout</title></head><body><h1>Other</h1></body></html>")).toMatch(/^auth-rollout-\d{4}-\d{2}-\d{2}$/);
+    expect(generateSlug('<main><h1 class="t">Cache <em>warmup</em></h1></main>')).toMatch(/^cache-warmup-\d{4}-\d{2}-\d{2}$/);
+    expect(generateSlug("<main><p>No heading</p></main>")).toMatch(/^plan-\d{4}-\d{2}-\d{2}$/);
+  });
+
   test("falls back to 'plan' when no heading", () => {
     const slug = generateSlug("No heading here");
     expect(slug).toMatch(/^plan-\d{4}-\d{2}-\d{2}$/);

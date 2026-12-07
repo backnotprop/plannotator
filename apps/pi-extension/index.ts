@@ -76,6 +76,7 @@ import {
 	applyPhaseTools,
 	isPlanWritePathAllowed,
 	HTML_PLAN_INSTRUCTIONS,
+	isHtmlPlanPath,
 	planFilesLabel,
 	isPlannotatorSubmitDevicePath,
 	PLAN_MARK_DONE_TOOL,
@@ -2026,6 +2027,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			}
 
 			lastSubmittedPath = inputPath;
+			const planRenderAs = isHtmlPlanPath(inputPath) ? "html" : "markdown";
 			checklistItems = parseChecklist(planContent);
 
 			// Non-interactive or no HTML: auto-approve
@@ -2067,7 +2069,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				let revision: ReturnType<PlanReviewBrowserSession["updatePlan"]> = null;
 				let updateFailed = false;
 				try {
-					revision = open.session.updatePlan(planContent);
+					revision = open.session.updatePlan(planContent, planRenderAs);
 				} catch (err) {
 					updateFailed = true;
 					console.error(`Plannotator: could not update the open plan review: ${err instanceof Error ? err.message : String(err)}`);
@@ -2122,6 +2124,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					sessionBridge: sessionBridgeFor(ctx, origin),
 					planRevisions: true,
 					announcedInTurn: true,
+					renderAs: planRenderAs,
 				});
 			} catch (err) {
 				const message = launchFailureText("Failed to start plan review UI", err);
@@ -2168,7 +2171,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			// text is a no-op that reports it (updatePlan's unchanged branch).
 			let planVersion: number | undefined;
 			try {
-				planVersion = session.updatePlan?.(planContent)?.version;
+				planVersion = session.updatePlan?.(planContent, planRenderAs)?.version;
 			} catch {
 				planVersion = undefined;
 			}
