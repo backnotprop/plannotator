@@ -1313,6 +1313,18 @@ describe("review-core", () => {
     expect(isBinaryPatchFile(patch, "old name.bin")).toBe(false);
   });
 
+  test("finds a binary file in an imported CRLF patch", () => {
+    const patch = [
+      "diff --git a/logo.bin b/logo.bin",
+      "index 1111111..2222222 100644",
+      "GIT binary patch",
+      "literal 12",
+      "",
+    ].join("\r\n");
+
+    expect(isBinaryPatchFile(patch, "logo.bin")).toBe(true);
+  });
+
   test("untracked diff collection caps concurrent git processes", async () => {
     const repoDir = initRepo();
     const baseRuntime = makeRuntime(repoDir);
