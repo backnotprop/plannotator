@@ -46,7 +46,11 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
     const line = lines[i].trim();
     if (i === 1 && /^[\|\-:\s]+$/.test(line)) continue; // separator row
     const cells = parseRow(line);
-    rows.push(hasTableDelimiter && cells.length > headers.length ? cells.slice(0, headers.length) : cells);
+    if (hasTableDelimiter) {
+      if (cells.length > headers.length) cells.length = headers.length;
+      while (cells.length < headers.length) cells.push('');
+    }
+    rows.push(cells);
   }
   return { headers, rows };
 };
