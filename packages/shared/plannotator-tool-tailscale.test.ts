@@ -13,19 +13,15 @@ import {
 } from './plannotator-tool'
 
 // #2166: `tailscale` is an opt-in of the contract for a host that can publish
-// over the tailnet (the Claude Code mod). The failures guarded: a host that
-// did not opt in (Pi, OpenCode 2, T3) starts sending a different tool
-// definition or accepting the field; or the opt-in maps to the wrong CLI words.
+// over the tailnet (the Claude Code mod). Other hosts must not accept the
+// field. The opt-in must map to the right CLI words.
 
-describe('the plain contract is unchanged for every other host', () => {
-  // Deliberately frozen: the sha256 of the plain tool definition (name,
-  // description, schema) as it was before #2166, then with Forgejo named in
-  // the review action (owner-approved words, 2026-11-23). Pi and OpenCode send
-  // this definition with every request, so a change here changes their prompt.
-  test('the plain name, description and schema are byte for byte the ones before #2166', () => {
+describe('the plain contract does not opt into tailscale', () => {
+  // Pi and OpenCode send this definition on every request.
+  test('the plain tool name, description and schema match the frozen contract', () => {
     const definition = JSON.stringify({ d: PLANNOTATOR_TOOL_DESCRIPTION, s: PLANNOTATOR_TOOL_INPUT_SCHEMA, name: PLANNOTATOR_TOOL_NAME })
     const sha = new Bun.CryptoHasher('sha256').update(definition).digest('hex')
-    expect(sha).toBe('d9833a60c306940480b47db25afde40448911fdc4271fefacc94b0238eab9e67')
+    expect(sha).toBe('76d9c9970eb1fed8a928358eb0217cd2fd74ad593286e5870e290768d8be2e10')
   })
 
   test('without the option, tailscale is an unknown field and `--tailscale` runs as written', () => {

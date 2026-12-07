@@ -674,6 +674,15 @@ describe("plannotator tool on Pi", () => {
 		expect((await harness.call({ action: "annotate", target: "spec.md" })).terminate).toBe(true);
 	});
 
+	test("review patch paths use the invoking cwd, and directories never start a review", async () => {
+		const harness = createHarness();
+		await expect(harness.call({ action: "review", options: { patchFile: "." } })).rejects.toThrow("existing regular file");
+		expect(harness.launches).toHaveLength(0);
+		harness.writeFile("review patch.diff", PATCH);
+		const result = await harness.call({ action: "review", options: { patchFile: "review patch.diff" } });
+		expect(result.content[0]?.text).toContain(`Target: ${join(harness.cwd, "review patch.diff")}`);
+	});
+
 	test("review maps the call to the slash command's arguments", async () => {
 		let received: Record<string, unknown> | undefined;
 		const harness = createHarness({
