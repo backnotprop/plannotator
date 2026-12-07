@@ -30,9 +30,10 @@ export function isHtmlPlanPath(path: string): boolean {
 
 /** Added to the planning instructions when HTML plans are on (`displayOptions.planFormat: "html"`). */
 export const HTML_PLAN_INSTRUCTIONS = `[PLANNOTATOR - HTML PLANS ON]
-Write the plan as one self-contained HTML page instead of markdown: \`PLAN.html\` at the repo root, or \`plans/<short-name>.html\`. This replaces the markdown file named above; every other planning rule stays.
+Write the plan as one self-contained HTML page instead of markdown: \`PLAN.html\` at the repo root, or \`plans/<short-name>.html\`. This replaces the markdown plan file named above, and planning may write .html/.htm plan files as well as .md/.mdx; every other planning rule stays.
 
 - Keep it self-contained: CSS and any JavaScript inline, no external stylesheets, scripts, fonts or images.
+- Set the page's own background and text colors: it is shown inside an app that may be in dark or light mode.
 - Design it however best explains the plan (tables, diagrams, sections). The person reads and annotates the rendered page.
 - Write each implementation step as a checkbox list item, \`<li><input type="checkbox"> Step description</li>\`, so progress can be tracked after approval.
 - Submit it with ${PLAN_SUBMIT_TOOL} and the .html path. Markdown plans still work if you need one.`;
