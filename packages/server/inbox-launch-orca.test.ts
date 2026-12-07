@@ -2,7 +2,8 @@
  * Start an agent in Orca: Settings → Agents' "Start new agents in" Orca, as T3 Code is. New message starts the
  * person's Claude Code or Codex as a new Orca chat in the project's folder, with a fixed first prompt and the person's
  * model and effort; a folder Orca has no project for is added first. When Orca isn't open or says no, the agent starts
- * in the background and the line says why. OpenCode and Pi keep starting as they did.
+ * in the background and the line says why. OpenCode, Pi and Oh My Pi start in Orca the Codex way while their Inbox
+ * tool is on, and in the background as before while it is off.
  *
  * The launch engine and the real Orca runner against the Orca stand-in (tests/helpers/fake-orca.ts: an `orca` that
  * answers `status`, `repo list`, `repo add` and `agent launch` as Orca 1.4.281's CLI does), in a scratch home and data
@@ -27,7 +28,7 @@ afterEach(async () => {
 });
 
 /** The engine with "Start new agents in" Orca, and the Orca stand-in on PATH (`orca: null`: no Orca on this computer). */
-function setup(orca: Partial<FakeOrcaState> | null = {}, startIn: "orca" | "inbox" = "orca", extra: { orcaStartTimeoutMs?: number } = {}) {
+function setup(orca: Partial<FakeOrcaState> | null = {}, startIn: "orca" | "inbox" = "orca", extra: { orcaStartTimeoutMs?: number; inboxTool?: Record<string, boolean>; omp?: true } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-orca-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const fake = orca ? makeFakeOrca(root, { running: true, repos: [], ...orca }) : null;
@@ -264,7 +265,8 @@ describe("Start new agents in Orca", () => {
     // Orca was never asked: the line says it isn't on this computer (`missing`), not that it didn't start a chat.
     expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ refused: true, missing: true });
     const settings = await t.settings();
-    expect(settings).toMatchObject({ orca_here: false, orca_agents: ["claude-code", "codex"] });
+    // Oh My Pi's Inbox tool is on by default; OpenCode's and Pi's are off, so they aren't Orca's.
+    expect(settings).toMatchObject({ orca_here: false, orca_agents: ["claude-code", "oh-my-pi", "codex"] });
     // Not known, so not said: "Orca isn't open on this computer now" needs `orca_open: false`.
     expect(settings).not.toHaveProperty("orca_open");
   });
@@ -325,7 +327,7 @@ describe("Start new agents in Orca", () => {
   });
 
   for (const agent of ["opencode", "pi"] as const) {
-    test(`the Inbox's own agents stay: ${agent} starts in the background as before, and Orca is never asked`, async () => {
+    test(`${agent} with its Inbox tool off (its default) starts in the background as before, and Orca is never asked`, async () => {
       const t = setup();
       const root = await t.send("Eight.", agent, "Eight");
       await until("the background start", () => t.background.length > 0);
@@ -341,7 +343,7 @@ describe("Start new agents in Orca", () => {
     await until("the background start", () => t.background.length > 0);
     expect(launches(t.orca!)).toHaveLength(0);
     expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
-    expect(await t.settings()).toMatchObject({ orca_here: true, orca_agents: ["claude-code", "codex"] });
+    expect(await t.settings()).toMatchObject({ orca_here: true, orca_agents: ["claude-code", "oh-my-pi", "codex"] });
     // Settings waits at most ORCA_SETTINGS_WAIT_MS for `orca status` (a loaded computer may take longer to answer): the
     // answer is there by a later read, and it says Orca is open.
     expect(await until("Orca's answer", async () => (await t.settings()).orca_open !== undefined && t.settings())).toMatchObject({ orca_here: true, orca_open: true });
@@ -446,6 +448,129 @@ describe("Codex in Orca", () => {
     // The mail is the same read line the launch asked Orca to put in.
     const asked = flag(launches(t.orca!)[0]!.argv, "--prompt")!;
     expect(asked).toContain(`read_thread (message_id ${root.id})`);
+    expect(t.orca!.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, from: "plannotator-inbox", body: asked })]);
+    expect(t.store.message(root.id)!.delivery).toBeUndefined();
+  });
+});
+
+/** An OpenCode session id and a Pi session id, as their Inbox tool calls name the session the chat's agent runs as. */
+const OPENCODE_SESSION = "ses_7c1d9e2f3a4b5c6d7e8f0a1b2c";
+const PI_SESSION = "3e4f5a6b-7c8d-4e9f-8a0b-1c2d3e4f5a6b";
+
+/** The chat's agent answers in the message's thread as its own session (its `plannotator_inbox send_message` with `reply_to`). */
+const ownWrites = (t: ReturnType<typeof setup>, root: { id: string }, host: string, session: string, name: string, body: string) =>
+  t.store.sendMessage({ project_id: t.project.id, reply_to: root.id, author: { kind: "agent", host, session, name }, body, wakes: true }).message;
+
+describe("OpenCode, Pi and Oh My Pi in Orca", () => {
+  const toolOn = { inboxTool: { opencode: true, pi: true } };
+
+  for (const [agent, orcaId] of [
+    ["opencode", "opencode"],
+    ["pi", "pi"],
+  ] as const) {
+    test(`${agent} with its Inbox tool on starts as an Orca chat (--agent ${orcaId}), and its first prompt names the message and plannotator_inbox, never the person's words`, async () => {
+      const t = setup({}, "orca", toolOn);
+      const root = await t.send("Fix the checkout total.", agent, "Checkout copy", { model: "sonnet", effort: "high" });
+      expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+      const [call] = launches(t.orca!);
+      expect(call!.argv).toEqual(expect.arrayContaining(["--agent", orcaId, "--surface", "chat", "--json"]));
+      expect(flag(call!.argv, "--worktree")).toBe(`path:${t.shop}`);
+      expect(flag(call!.argv, "--model")).toBe("sonnet");
+      expect(flag(call!.argv, "--effort")).toBe("high");
+      const prompt = flag(call!.argv, "--prompt")!;
+      // Its agent has Plannotator's one tool (`plannotator_inbox <action>`), not Codex's MCP tools on their own.
+      expect(prompt.split("\n")[0]).toContain(`(${root.id})`);
+      expect(prompt).toContain(`plannotator_inbox read_thread (message_id ${root.id})`);
+      expect(prompt).toContain(`plannotator_inbox send_message with reply_to ${root.id}`);
+      expect(prompt).toContain(INBOX_LAUNCHED_LINE);
+      for (const arg of call!.argv) for (const word of ["Fix the checkout total", "Checkout copy"]) expect(arg).not.toContain(word);
+      const settled = t.store.message(root.id)!;
+      expect(settled.to).toMatchObject({ host: "orca", session: FAKE_ORCA_SESSION });
+      expect(settled.delivery).toBeUndefined();
+      expect(t.background).toHaveLength(0);
+    });
+  }
+
+  test("OpenCode starts as Orca's `opencode2` when that alias is on the PATH, as the Inbox's own OpenCode host picks it", async () => {
+    const t = setup({}, "orca", toolOn);
+    // The stand-in's folder is first on PATH: an `opencode2` there is found as the person's would be.
+    writeFileSync(join(t.orca!.binDir, "opencode2"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const root = await t.send("Fix the checkout total.", "opencode", "Checkout copy");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(flag(launches(t.orca!)[0]!.argv, "--agent")).toBe("opencode2");
+  });
+
+  test("Try again asks Orca for the OpenCode it first asked for, even once `opencode2` is on the PATH (Orca's replay refuses a changed request)", async () => {
+    const t = setup({ loseReply: 1, loseAs: "unknown" }, "orca", toolOn);
+    const root = await t.send("Fix the checkout total.", "opencode", "Checkout copy");
+    await until("the failed start", () => t.store.message(root.id)!.launch!.error);
+    writeFileSync(join(t.orca!.binDir, "opencode2"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await t.route(t.store.message(root.id)!.launch!.id, "retry");
+    expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+    expect(launches(t.orca!).map((c) => flag(c.argv, "--agent"))).toEqual(["opencode", "opencode"]);
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("once the chat's Pi answers as its own session, the message and a reply written meanwhile are that session's, delivered", async () => {
+    const t = setup({}, "orca", toolOn);
+    const root = await t.send("Fix the checkout total.", "pi", "Checkout copy");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    const early = t.store.sendReply(root.id, { words: "Also the tax line.", questions: [], idempotency_key: "early" } as never).reply!;
+    // Another agent's words in the thread move nothing.
+    ownWrites(t, root, "opencode", OPENCODE_SESSION, "OpenCode", "I can look too.");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(t.store.message(root.id)!.to).toMatchObject({ host: "orca", session: FAKE_ORCA_SESSION });
+    ownWrites(t, root, "pi", PI_SESSION, "Pi", "On it: the total drops the cents.");
+    await until("the move", () => t.store.message(root.id)!.to?.host === "pi");
+    const moved = t.store.message(root.id)!;
+    expect(moved.to).toEqual({ host: "pi", session: PI_SESSION });
+    expect(moved.delivery).toMatchObject({ state: "delivered", host: "pi", session: PI_SESSION });
+    expect(t.store.message(early.id)!.to).toEqual({ host: "pi", session: PI_SESSION });
+    // Still Orca's chat: Orca's id is kept, Stop stays Orca's, and the line reads connected after the wait.
+    expect(moved.launch!.session_ref).toBe(FAKE_ORCA_SESSION);
+    expect(await t.route(moved.launch!.id, "stop")).toMatchObject({ ok: false, message: INBOX_RUN_IN_ORCA_STOP });
+    t.clock.now += ORCA_CONNECT_WAIT_MS + 1000;
+    expect(t.launch.runOfMessage(root.id)?.state).not.toBe("failed");
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("Oh My Pi starts in Orca by default (its Inbox tool is on there), and its chat, which writes as `pi`, is linked", async () => {
+    const t = setup({}, "orca", { omp: true });
+    expect((await t.settings()).orca_agents).toEqual(expect.arrayContaining(["oh-my-pi"]));
+    const root = await t.send("Fix the checkout total.", "oh-my-pi", "Checkout copy");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    const call = launches(t.orca!)[0]!;
+    expect(flag(call.argv, "--agent")).toBe("omp");
+    expect(flag(call.argv, "--prompt")).toContain(`plannotator_inbox read_thread (message_id ${root.id})`);
+    // The Pi extension writes in Oh My Pi as host `pi` (its host's `sessionHost`).
+    ownWrites(t, root, "pi", PI_SESSION, "Oh My Pi", "On it.");
+    await until("the move", () => t.store.message(root.id)!.to?.host === "pi");
+    expect(t.store.message(root.id)!.to).toEqual({ host: "pi", session: PI_SESSION });
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("Oh My Pi with Pi's Inbox tool turned off (the key it shares) starts in the background, and Orca is never asked", async () => {
+    const t = setup({}, "orca", { omp: true, inboxTool: { pi: false } });
+    const root = await t.send("Eight.", "oh-my-pi", "Eight");
+    await until("the background start", () => t.background.length > 0);
+    expect(t.background[0]!.agent).toBe("oh-my-pi");
+    expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
+    expect(launches(t.orca!)).toHaveLength(0);
+    expect((await t.settings()).orca_agents).not.toContain("oh-my-pi");
+  });
+
+  test("Settings lists OpenCode and Pi as Orca's only while their Inbox tool is on", async () => {
+    expect((await setup().settings()).orca_agents).toEqual(["claude-code", "oh-my-pi", "codex"]);
+    expect((await setup({}, "orca", toolOn).settings()).orca_agents).toEqual(["claude-code", "pi", "oh-my-pi", "codex", "opencode"]);
+  });
+
+  test("Orca didn't put the first prompt in: the chat's Pi gets its read line as the mail, still none of the message", async () => {
+    const t = setup({ promptOutcome: "not-delivered" }, "orca", toolOn);
+    const root = await t.send("Fix the checkout total.", "pi", "Checkout copy");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    await until("the mail", () => t.orca!.mail().length > 0);
+    const asked = flag(launches(t.orca!)[0]!.argv, "--prompt")!;
+    expect(asked).toContain(`plannotator_inbox read_thread (message_id ${root.id})`);
     expect(t.orca!.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, from: "plannotator-inbox", body: asked })]);
     expect(t.store.message(root.id)!.delivery).toBeUndefined();
   });

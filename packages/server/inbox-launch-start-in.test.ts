@@ -24,11 +24,11 @@ afterEach(async () => {
 });
 
 /** The engine with "Start new agents in" `startIn`, Orca and T3 Code on this computer, and Rex standing in. */
-function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false; rexKnown?: boolean | null | (() => boolean | null) } = {}) {
+function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false; rexKnown?: boolean | null | (() => boolean | null); inboxTool?: Record<string, boolean> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const orca = options.orca === false ? null : makeFakeOrca(root, { running: true, repos: [] });
-  const t = t3LaunchSetup(cleanup, { startIn, rex: true, rexCommands: true, ...(options.rexKnown !== undefined ? { rexKnown: options.rexKnown } : {}), ...(orca ? { pathFirst: orca.binDir } : {}) });
+  const t = t3LaunchSetup(cleanup, { startIn, rex: true, rexCommands: true, ...(options.rexKnown !== undefined ? { rexKnown: options.rexKnown } : {}), ...(options.inboxTool ? { inboxTool: options.inboxTool } : {}), ...(orca ? { pathFirst: orca.binDir } : {}) });
   /** What compose sends for a new session in the project, with this message's "Starts in" when there is one. */
   const prepare = (agent: InboxLaunchAgent, startIn: unknown, body: string) => {
     const target = t.launch.target({ launch: { agent, project_id: t.project.id, ...(startIn === undefined ? {} : { start_in: startIn }) } })!;
@@ -89,6 +89,7 @@ describe("New message's Starts in", () => {
     expect(rex.t3).toBeUndefined();
   });
 
+  // OpenCode and Pi with their Inbox tool off (their default): an Orca chat of theirs could never read the message.
   test("a choice that can't start the agent is refused in the not-ready words, with nothing written or started", async () => {
     const t = setup("inbox");
     await expect(t.prepare("opencode", "orca", "Six.")).rejects.toMatchObject({ code: "agent_unavailable", message: "OpenCode can't be started in Orca. Nothing was sent." });
@@ -96,6 +97,15 @@ describe("New message's Starts in", () => {
     await expect(t.prepare("pi", "orca", "Eight.")).rejects.toMatchObject({ code: "agent_unavailable" });
     expect(t.store.listRows()).toHaveLength(0);
     expect(t.orcaLaunches()).toHaveLength(0);
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("OpenCode and Pi chosen for Orca while their Inbox tool is on are fixed on the launch, and start there", async () => {
+    const t = setup("inbox", { inboxTool: { opencode: true, pi: true } });
+    expect((await t.prepare("opencode", "orca", "Six.")).launch.orca).toEqual({});
+    const chosen = await t.send("pi", "orca", "Tidy the harbor deploy notes.");
+    await until("the Orca chat", () => t.store.message(chosen.id)!.launch!.session_ref);
+    expect(t.orcaLaunches()).toHaveLength(1);
     expect(t.background).toHaveLength(0);
   });
 
@@ -112,7 +122,8 @@ describe("New message's Starts in", () => {
       const found = block.start_in?.places.find((p) => p.id === id);
       return found && { ...found, agents: [...found.agents].sort() };
     };
-    expect(place("orca")).toEqual({ id: "orca", agents: ["claude-code", "codex"], here: true });
+    // Oh My Pi's Inbox tool is on by default; OpenCode's and Pi's are off, so Orca doesn't take them.
+    expect(place("orca")).toEqual({ id: "orca", agents: ["claude-code", "codex", "oh-my-pi"], here: true });
     expect(place("t3")).toEqual({ id: "t3", agents: ["claude-code", "codex", "opencode", "pi"], here: true });
     // Rex's stand-in has no last read to give: Rex is not here, and Settings' own read (which would say yes) is not asked.
     expect(place("rex")).toEqual({ id: "rex", agents: ["claude-code", "opencode", "pi"], here: false });
@@ -120,6 +131,9 @@ describe("New message's Starts in", () => {
     const without = (await none.launch.composeBlock())!;
     expect(without.start_in?.default).toBe("inbox");
     expect(without.start_in?.places.find((p) => p.id === "orca")?.here).toBe(false);
+    // Turned on, they are Orca's too.
+    const on = setup("orca", { inboxTool: { opencode: true, pi: true } });
+    expect([...(await on.launch.composeBlock())!.start_in!.places.find((p) => p.id === "orca")!.agents].sort()).toEqual(["claude-code", "codex", "oh-my-pi", "opencode", "pi"]);
   });
 
   test("Rex is here for New message as its last read said, and opening New message starts no read of Rex", async () => {

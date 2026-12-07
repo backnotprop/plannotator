@@ -1,7 +1,7 @@
 /**
  * Start an agent in Orca (Settings → Agents' "Start new agents in" Orca, as T3 Code is; issues #3869 and #3635 asked
- * for it). The person picks Claude Code or Codex in New message as always; the Inbox starts it as a new Orca chat in
- * exactly the project's folder, with a fixed first prompt. The chat is Orca's from then on:
+ * for it). The person picks Claude Code, Codex, OpenCode, Pi or Oh My Pi in New message as always; the Inbox starts it
+ * as a new Orca chat in exactly the project's folder, with a fixed first prompt. The chat is Orca's from then on:
  * its prompts wait in Orca's window and it has no Stop from here. When Orca isn't open or says no, the agent's own host
  * starts it in the background instead and the run line says why. This is not a host To offers: the engine runs it for
  * a launch that asked for Orca (`InboxLaunchRecord.orca`).
@@ -13,7 +13,7 @@
  *   orca repo list --json                       { ok, result: { repos: [{ id, path }] } }
  *   orca repo add --path <folder> [--kind folder] --json      only for a folder Orca has no project for
  *   orca worktree list --repo id:<repo> --json  the project's workspaces, only when the person opens "Starts in"'s list
- *   orca agent launch --agent claude|codex --worktree path:<folder>|id:<picked workspace> --prompt <first prompt> [--model <m> [--effort <e>]]
+ *   orca agent launch --agent claude|codex|opencode2|opencode|pi|omp --worktree path:<folder>|id:<picked workspace> --prompt <first prompt> [--model <m> [--effort <e>]]
  *     --surface chat --retry-launch <id> --json { ok, result: { outcome: { kind: "structured", sessionId }, prompt:
  *                                                 { outcome }, warning? } }
  *   orca agent show orca_session_id:<chat> --json   { ok, result: { places: [{ state }] } }: whether its turn runs
@@ -31,7 +31,10 @@
  * has no mod in the chat to name it, so its line (`orcaReadPrompt`) names the message by its id, and the chat's Codex
  * reads it with its Inbox tools as its own Codex thread, as a Codex started in the background answers; once that
  * thread wrote in the message's thread, the engine moves the root to it (`orcaWrote` in inbox-launch.ts) and the
- * Codex wake takes the replies.
+ * Codex wake takes the replies. OpenCode 2, Pi and Oh My Pi go the Codex way with Plannotator's own Inbox tool
+ * (`plannotator_inbox`, the plugin's or the extension's), only while the person's switch has it on
+ * (`orcaChatToolOn`): Orca's CLI can't turn it on for a chat, as the background start does for its own process. Their
+ * plugin or extension in the chat then takes the replies, as for one the person started there.
  *
  * One chat per launch, however often it is started: the launch's own operation id (`--retry-launch`, minted before the
  * first call and kept in the launch's folder across restarts) makes Orca run it at most once and give its recorded
@@ -47,10 +50,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-launch-choice";
+import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_NAME, INBOX_ORCA_TOOL_AGENTS, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-launch-choice";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import { inboxHostName, type InboxLaunchInner, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
-import { INBOX_LAUNCHED_LINE, INBOX_ORCA_DOORBELL_BODY, INBOX_ORCA_DOORBELL_FROM, INBOX_ORCA_DOORBELL_SUBJECT } from "@plannotator/shared/inbox/connection";
+import { resolveInboxTool, resolvePiInboxTool, type PlannotatorConfig } from "@plannotator/shared/config";
+import { INBOX_LAUNCHED_LINE, INBOX_ORCA_DOORBELL_BODY, INBOX_ORCA_DOORBELL_FROM, INBOX_ORCA_DOORBELL_SUBJECT, INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { writeAgentFileAtomic } from "./agent-files";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { shellQuote } from "./inbox-launch-claude";
@@ -77,18 +81,44 @@ export const ORCA_LAUNCH_MISSING = "Orca's command is not on this computer";
 export const ORCA_FIRST_PROMPT = "The person's Plannotator Inbox message comes as your next turn. End this turn now.";
 
 /**
- * The first prompt of a chat whose agent has no mod to hand it the message (Codex): the message's id and how to read
- * it, never its words or title (a New message's id is its thread's too). A background start's launched line goes
- * with it, as in its first wake. The tools are named as Codex lists them (`codexWakeText`: `send_message`, not
- * `plannotator_inbox send_message`).
+ * The first prompt of a chat whose agent has no mod to hand it the message (Codex, OpenCode, Pi, Oh My Pi): the
+ * message's id and how to read it, never its words or title (a New message's id is its thread's too). A background
+ * start's launched line goes with it, as in its first wake. `tool`: how the agent lists the Inbox's tools. Codex's
+ * MCP server lists them on their own (`codexWakeText`: `send_message`); Plannotator's plugin and extension under one
+ * tool (`plannotator_inbox send_message`, as `inboxWakeText` names it).
  */
-export const orcaReadPrompt = (message: string): string =>
-  `Plannotator Inbox: a message (${message})\n${INBOX_LAUNCHED_LINE}\nIts words are in the Inbox, not here: read it with read_thread (message_id ${message}), do what it asks, and answer in it: send_message with reply_to ${message}.`;
+export const orcaReadPrompt = (message: string, tool: string = ""): string =>
+  `Plannotator Inbox: a message (${message})\n${INBOX_LAUNCHED_LINE}\nIts words are in the Inbox, not here: read it with ${tool}read_thread (message_id ${message}), do what it asks, and answer in it: ${tool}send_message with reply_to ${message}.`;
 
 /** The chat's first prompt for a launch of `agent`: Claude Code's fixed line, else the read line for `message`; null when there is no message id to name. */
 export function orcaFirstPromptOf(agent: string, message: string | undefined): string | null {
   if (agent === "claude-code") return ORCA_FIRST_PROMPT;
-  return inboxLaunchTokenOk(message) ? orcaReadPrompt(message) : null;
+  if (!inboxLaunchTokenOk(message)) return null;
+  return orcaReadPrompt(message, INBOX_ORCA_TOOL_AGENTS.includes(agent) ? `${INBOX_TOOL_NAME} ` : "");
+}
+
+/**
+ * Whether an Orca chat of `agent` will have the Inbox's tools to read its message and take the replies, as the
+ * person's own switch says (the same read as the plugin's or the extension's at its start: PLANNOTATOR_INBOX_TOOL,
+ * then config.json `inboxTool`, then the host's default; Oh My Pi reads Pi's key with its own default, on). Claude
+ * Code and Codex: their own checks decide, so true. Read when a Send asks for Orca: with it off the agent starts in
+ * the background, as before; it is never turned on for the person.
+ */
+export function orcaChatToolOn(agent: string, config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
+  if (agent === "opencode") return resolveInboxTool(config, env, "opencode");
+  if (agent === "pi" || agent === "oh-my-pi") return resolvePiInboxTool(config, env, agent);
+  return true;
+}
+
+/**
+ * The id `orca agent launch --agent` takes for a launch of `agent`; null for one Orca doesn't run for the Inbox.
+ * OpenCode: `opencode2` when that alias is on the PATH, else `opencode` (the Inbox's own OpenCode host takes OpenCode
+ * 2 by the same rule: `opencode2`, else an `opencode` that is OpenCode 2).
+ */
+export function orcaAgentIdOf(agent: string, which: (command: string) => string | null): string | null {
+  if (!Object.hasOwn(INBOX_ORCA_AGENTS, agent)) return null;
+  if (agent === "opencode" && !which("opencode2")) return "opencode";
+  return INBOX_ORCA_AGENTS[agent]!;
 }
 
 /** The run line's cause for a start that may have made the chat (its Try again asks Orca again: never a second chat). */
@@ -312,16 +342,18 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
 
   // Each launch's operation id, kept in its own folder from before its first `agent launch` (so a restarted Inbox asks
   // Orca with the same one), and whether Orca has answered it for good (`answered`: made the chat, or made nothing).
-  type Attempt = { retry: string; answered?: "made" | "away" };
+  // `agent`: the `--agent` its first call named (OpenCode's depends on the PATH), so every call of it asks the same.
+  type Attempt = { retry: string; answered?: "made" | "away"; agent?: string };
   const attemptFile = (id: string) => join(ctx.launchDir(id), "orca-start.json");
   const attempts = new Map<string, Attempt>();
   const readAttempt = (id: string): Attempt | null => {
     const kept = attempts.get(id);
     if (kept) return kept;
     try {
-      const said = JSON.parse(readFileSync(attemptFile(id), "utf8")) as { retry?: unknown; answered?: unknown };
+      const said = JSON.parse(readFileSync(attemptFile(id), "utf8")) as { retry?: unknown; answered?: unknown; agent?: unknown };
       if (typeof said.retry !== "string" || !ORCA_OPERATION_ID.test(said.retry)) return null;
-      const attempt: Attempt = { retry: said.retry, ...(said.answered === "made" || said.answered === "away" ? { answered: said.answered } : {}) };
+      const agent = typeof said.agent === "string" && (said.agent === "opencode" || Object.values(INBOX_ORCA_AGENTS).includes(said.agent)) ? said.agent : null;
+      const attempt: Attempt = { retry: said.retry, ...(said.answered === "made" || said.answered === "away" ? { answered: said.answered } : {}), ...(agent ? { agent } : {}) };
       attempts.set(id, attempt);
       return attempt;
     } catch {
@@ -427,8 +459,8 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     trusts: () => true,
 
     /**
-     * Start `launch.agent` as an Orca chat in exactly `launch.folder`; `message`: the launched message's id, which a
-     * Codex chat's first prompt names. `away`: nothing started there, so the engine
+     * Start `launch.agent` as an Orca chat in exactly `launch.folder`; `message`: the launched message's id, which the
+     * first prompt of a chat with no mod in it names (`orcaFirstPromptOf`). `away`: nothing started there, so the engine
      * starts it in the background (`absent`: Orca isn't open here; `missing`: its command is not here; `refused`:
      * Orca said no before making anything). A start that may have made the chat fails with no `away`, so no second agent runs on
      * the message; its Try again asks Orca again under the same id, which gives back the chat it made.
@@ -437,7 +469,7 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       const found = await command();
       // No `orca` here: Orca was never asked, and "isn't open" would not be true (the line says Orca isn't on this computer).
       if (!found) return away("missing", `${ORCA_LAUNCH_MISSING}.`);
-      const agent = INBOX_ORCA_AGENTS[launch.agent];
+      const agent = orcaAgentIdOf(launch.agent, (command) => found.e.which(command));
       const prompt = orcaFirstPromptOf(launch.agent, input.message);
       if (!agent || !prompt) return away("refused", `Orca doesn't run ${launch.agent} for the Inbox.`);
       if (!(await open(found))) return away("absent", "Orca isn't open on this computer.");
@@ -459,9 +491,9 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       }
 
       // The launch's id, written down before Orca is asked: every later call (Try again, a restarted Inbox) uses it.
-      const attempt = readAttempt(launch.id) ?? { retry: orcaOperationId() };
+      const attempt = readAttempt(launch.id) ?? { retry: orcaOperationId(), agent };
       if (!attempt.answered) writeAttempt(launch.id, attempt);
-      const args = orcaLaunchArgs(launch, agent, attempt.retry, orcaPath, prompt);
+      const args = orcaLaunchArgs(launch, attempt.agent ?? agent, attempt.retry, orcaPath, prompt);
       const result = await runOrca(found, args, { cwd: launch.folder, timeoutMs: startTimeoutMs, login: input.login });
       // Only the command (its prompt is the fixed one) and what Orca said: none of it is the person's.
       ctx.startLog(launch.id, `${shown(args)} (in ${launch.folder})\nexit ${result.timedOut ? "timed out" : result.exitCode}\n${said(result)}`);
@@ -483,9 +515,9 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       }
       // Orca kept the first prompt (`not-delivered`, agent-launch-intent.ts: "the caller still owns the text"): the chat
       // gets the Inbox's doorbell mail instead (INBOX_ORCA_DOORBELL_*, as the Orca wake sends it), on stdin, so its
-      // Claude starts a turn, reaches the Inbox, and the mod hands over the message. A Codex chat, with no mod to hand
-      // it over, gets its read line as the mail. `unconfirmed` is never sent again. The person's message is no part of
-      // either: it stays in the Inbox for the chat's session.
+      // Claude starts a turn, reaches the Inbox, and the mod hands over the message. A chat with no mod to hand it over
+      // (Codex, OpenCode, Pi, Oh My Pi) gets its read line as the mail. `unconfirmed` is never sent again. The person's
+      // message is no part of either: it stays in the Inbox for the chat's session.
       if (made.chat && answer.prompt === "not-delivered") {
         const body = prompt === ORCA_FIRST_PROMPT ? INBOX_ORCA_DOORBELL_BODY : prompt;
         const sent = await runOrca(found, ["orchestration", "send", "--from", INBOX_ORCA_DOORBELL_FROM, "--to", `orca_session_id:${made.session}`, "--type", "status", "--subject", INBOX_ORCA_DOORBELL_SUBJECT, "--body-file", "-", "--json"], { timeoutMs: ORCA_READ_TIMEOUT_MS, stdin: body }).catch(() => null);
@@ -497,7 +529,7 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
         // same chat and sends the mail then.
         if (orcaUnknownCommandAnswer(mailed)) return { ok: false as const, code: "failed" as const, text: INBOX_ORCA_TOO_OLD };
       } else if (answer.prompt === "unconfirmed") ctx.startLog(launch.id, "Orca didn't confirm the first prompt went in; it is not sent again.");
-      const inner: InboxLaunchInner | undefined = inboxLaunchTokenOk(launch.model) ? { provider: agent, model: launch.model, agent: inboxHostName(launch.agent) } : undefined;
+      const inner: InboxLaunchInner | undefined = inboxLaunchTokenOk(launch.model) ? { provider: attempt.agent ?? agent, model: launch.model, agent: inboxHostName(launch.agent) } : undefined;
       ctx.startLog(launch.id, `Orca ${made.chat ? "chat" : "terminal"} ${made.session}`);
       return { ok: true as const, session: made.session, ref: made.session, ...(inner ? { inner } : {}) };
     },
