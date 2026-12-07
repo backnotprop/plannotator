@@ -137,6 +137,8 @@ export interface DisplayOptions {
   taterMode?: boolean;
   /** HTML pages and live apps open in Annotate (true, the default) or in Interact. */
   htmlAnnotateOnStartup?: boolean;
+  /** What plan mode asks the agent to write: 'markdown' (the default) or 'html'. */
+  planFormat?: string;
   /** Markdown selection mode: 'drag' (shown as Select) or 'pinpoint'. */
   inputMethod?: string;
 }

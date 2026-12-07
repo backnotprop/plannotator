@@ -1069,6 +1069,26 @@ export const SETTINGS = {
   },
 
   /**
+   * What plan mode asks the agent to write: 'markdown' (the default) or
+   * 'html', a self-contained page the review renders like an annotated HTML
+   * file. Rendering follows the submitted file's extension, not this value.
+   */
+  planFormat: {
+    defaultValue: 'markdown' as 'markdown' | 'html',
+    fromCookie: () => {
+      const v = storage.getItem('plannotator-plan-format');
+      return v === 'html' || v === 'markdown' ? v : undefined;
+    },
+    toCookie: (value: 'markdown' | 'html') => storage.setItem('plannotator-plan-format', value),
+    serverKey: 'displayOptions',
+    fromServer: (sc: Record<string, unknown>) => {
+      const v = displayOption(sc, 'planFormat');
+      return v === 'html' || v === 'markdown' ? v : undefined;
+    },
+    toServer: (value: 'markdown' | 'html') => ({ displayOptions: { planFormat: value } }),
+  },
+
+  /**
    * Where the annotate-mode Agent TUI docks: 'left' (where it always docked),
    * 'right', or 'hidden' (no slot until the user opens it for the session).
    *
