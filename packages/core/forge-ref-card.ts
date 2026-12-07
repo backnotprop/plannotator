@@ -236,7 +236,9 @@ const SHORT_GITHUB_PULL = /^([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})#([1
  * `projectHost` is the host of the thread's project's git remote. A
  * `group/sub/project!45` is on that host unless it is GitHub's or Bitbucket's
  * (GitLab reads the short form on its own instance; `shortGitlabHost`), else
- * on gitlab.com. A URL keeps its own host.
+ * on gitlab.com. `owner/repo#123` is on that host when it is a GitHub
+ * (`shortGithubHost`), and is refused for a project on an unrecognized
+ * self-hosted forge. A URL keeps its own host.
  */
 export function parseForgePullRef(text: string, projectHost?: string | null): ForgeRef | null {
   const value = text.trim();
@@ -246,13 +248,35 @@ export function parseForgePullRef(text: string, projectHost?: string | null): Fo
   }
   const github = SHORT_GITHUB_PULL.exec(value);
   if (github && github[1] !== "." && github[1] !== ".." && github[2] !== "." && github[2] !== "..") {
-    return { platform: "github", host: "github.com", owner: github[1]!, repo: github[2]!, number: Number(github[3]), kind: "pull" };
+    const host = shortGithubHost(projectHost);
+    if (!host) return null;
+    return { platform: "github", host, owner: github[1]!, repo: github[2]!, number: Number(github[3]), kind: "pull" };
   }
   const gitlab = readGitlabShortMr(value);
   if (gitlab) {
     return { platform: "gitlab", host: shortGitlabHost(projectHost), owner: gitlab.namespace, repo: gitlab.project, number: gitlab.number, kind: "pull" };
   }
   return null;
+}
+
+/**
+ * Where a short `owner/repo#123` lands: the project's own host when that is a
+ * GitHub (github.com or a GitHub Enterprise host, which `gh` reaches with
+ * `--hostname`), github.com when the project names no usable host or sits on
+ * another recognized forge (GitLab and Bitbucket projects do reference GitHub
+ * pull requests). An unrecognized self-hosted host (Forgejo, Gitea, an opaque
+ * internal name) answers null: the short form names only GitHub, so reading it
+ * there would record the private path as github.com's and ask the public site
+ * for it on every read (#4700).
+ */
+function shortGithubHost(projectHost: string | null | undefined): string | null {
+  const host = normalizeForgeHost(projectHost);
+  if (!host) return "github.com";
+  const platform = classifyForgeHost(host);
+  if (platform) return platform === "github" ? host : "github.com";
+  // A self-managed GitLab is learned rather than named: its projects do reference GitHub pull requests too.
+  const learnedGitlab = [...gitlabHostsSnapshot()].some((known) => known === host || known.startsWith(`${host}:`));
+  return learnedGitlab ? "github.com" : null;
 }
 
 /**

@@ -16,6 +16,7 @@
  */
 
 import { forgePullRefText, forgePullUrl, forgeRefKey, forgeRefLabel, parseForgePullRef, type ForgeRef } from "./forge-ref-card";
+import { classifyForgeHost, normalizeForgeHost } from "./forge-refs";
 import { inboxPullStacks, type InboxPull } from "./inbox-pulls";
 import type { Problem } from "./problem";
 
@@ -132,11 +133,27 @@ export function inboxThreadPullRefError(text: string): string {
   return `'${shown}' is not a full PR ref. Write owner/repo#123, group/project!45 or the PR's URL; nothing was changed.`;
 }
 
+/**
+ * The refusal for `owner/repo#123` in a thread whose project is on an unrecognized self-hosted forge: the short form
+ * names only GitHub, so taking it as github.com would store a private path there and read it back from the public site
+ * (#4700).
+ */
+export function inboxThreadPullHostError(text: string, host: string): string {
+  const shown = text.length > 80 ? `${text.slice(0, 77)}...` : text;
+  return `'${shown}' names a GitHub PR, and this project's remote is on '${host}', not GitHub; nothing was changed.`;
+}
+
 /** One ref as an agent or the person writes it, or its refusal. `projectHost`: the thread's project's remote host (`parseForgePullRef`). */
 export function parseInboxThreadPullRef(value: unknown, projectHost?: string | null): InboxThreadPullRef | { error: string } {
   if (typeof value !== "string" || value.trim() === "") return { error: inboxThreadPullRefError(typeof value === "string" ? value : String(value)) };
   const ref = value.length > 600 ? null : parseForgePullRef(value, projectHost);
-  if (!ref) return { error: inboxThreadPullRefError(value.trim()) };
+  if (!ref) {
+    // Refused for the host alone: the text reads as a GitHub short ref where no project host was given.
+    const written = value.length <= 600 ? parseForgePullRef(value) : null;
+    const host = written?.platform === "github" && written.host === "github.com" ? normalizeForgeHost(projectHost) : null;
+    if (host && !classifyForgeHost(host)) return { error: inboxThreadPullHostError(value.trim(), host) };
+    return { error: inboxThreadPullRefError(value.trim()) };
+  }
   return { key: forgeRefKey(ref), url: forgePullUrl(ref), ref };
 }
 

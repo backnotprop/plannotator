@@ -13,6 +13,7 @@ import { gitlabHostsSnapshot, learnGitlabHosts } from "./forge-refs";
 import {
   inboxThreadPullGroups,
   inboxThreadPullHeadline,
+  inboxThreadPullHostError,
   inboxThreadPullRefError,
   inboxThreadPullsSummary,
   inboxThreadPullText,
@@ -35,6 +36,43 @@ describe("refs", () => {
     expect("key" in ghUrl && ghUrl.key).toBe("github.com/northwind/billing-svc#412");
     const glUrl = parseInboxThreadPullRef("https://gitlab.com/acme/platform/api/-/merge_requests/61");
     expect("key" in glUrl && glUrl.key).toBe("gitlab.com/acme/platform/api#61:pull");
+  });
+
+  test("owner/repo#n on a GitHub Enterprise project's host, and off github.com for a project on an unknown self-hosted forge", () => {
+    const keyOf = (text: string, host?: string | null) => {
+      const parsed = parseInboxThreadPullRef(text, host);
+      return "key" in parsed ? [parsed.key, parsed.url] : parsed.error;
+    };
+    // A GitHub Enterprise remote is where the short form lands, and `gh --hostname` reaches it.
+    for (const host of ["github.acme.dev", "GitHub.Acme.Dev:443"]) {
+      expect(keyOf("northwind/billing-svc#412", host)).toEqual([
+        "github.acme.dev/northwind/billing-svc#412",
+        "https://github.acme.dev/northwind/billing-svc/pull/412",
+      ]);
+    }
+    // An SSH alias of github.com is github.com.
+    expect(keyOf("northwind/billing-svc#412", "github.com-work")).toEqual([
+      "github.com/northwind/billing-svc#412",
+      "https://github.com/northwind/billing-svc/pull/412",
+    ]);
+    // A Forgejo or any other unrecognized host: never github.com, which would keep a private path on the public site.
+    for (const host of ["forgejo.example.com", "git.acme.internal", "forgejo.example.com:3000"]) {
+      const at = host.toLowerCase().replace(/:3000$/, "");
+      expect(keyOf("alice/private-repo#123", host)).toBe(inboxThreadPullHostError("alice/private-repo#123", at));
+      // The same ref with no project host, or with a dotless SSH alias, is still GitHub's.
+      expect(keyOf("alice/private-repo#123")).toEqual(["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"]);
+      expect(keyOf("alice/private-repo#123", "work-fj")).toEqual(["github.com/alice/private-repo#123", "https://github.com/alice/private-repo/pull/123"]);
+    }
+    // A GitLab project may still reference an upstream GitHub pull request.
+    expect(keyOf("northwind/billing-svc#412", "gitlab.acme.dev")).toEqual([
+      "github.com/northwind/billing-svc#412",
+      "https://github.com/northwind/billing-svc/pull/412",
+    ]);
+    // The gitlab.com fallback for a GitHub Enterprise project is the merge request's short form, not the pull's.
+    expect(keyOf("https://gitlab.com/acme/platform/api/-/merge_requests/61", "github.acme.dev")).toEqual([
+      "gitlab.com/acme/platform/api#61:pull",
+      "https://gitlab.com/acme/platform/api/-/merge_requests/61",
+    ]);
   });
 
   test("a short group/project!n is on the project's own GitLab host; a URL keeps its host, and owner/repo#n stays on github.com", () => {
