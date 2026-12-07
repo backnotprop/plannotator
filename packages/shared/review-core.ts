@@ -16,6 +16,7 @@ import {
   OVERSIZED_REVIEW_STUB_MARKER,
   oversizedReviewStubBytesLine,
   parseLfsPointerDiff,
+  isGitBinaryPatchHeader,
   isReviewImagePath,
   splitPatchFiles,
   type LfsPointer,
@@ -2897,7 +2898,7 @@ export function findPatchFileEntry(patch: string, filePath: string): PatchFileEn
     const hunkIndex = lines.findIndex((line) => line.startsWith("@@ "));
     const headerLines = hunkIndex === -1 ? lines : lines.slice(0, hunkIndex);
     const binaryLine = headerLines.find(
-      (line) => line === "GIT binary patch" || line.startsWith("Binary files "),
+      (line) => isGitBinaryPatchHeader(line) || line.startsWith("Binary files "),
     );
     const added =
       headerLines.some((line) => line.startsWith("new file mode ") || line === "--- /dev/null") ||

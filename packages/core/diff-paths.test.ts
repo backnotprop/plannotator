@@ -38,6 +38,15 @@ describe("isContentlessBinaryPatch", () => {
     ].join("\n"))).toBe(true);
   });
 
+  test("flags a literal binary patch saved with CRLF line endings", () => {
+    expect(isContentlessBinaryPatch([
+      "diff --git a/logo.png b/logo.png",
+      "GIT binary patch",
+      "literal 12",
+      "",
+    ].join("\r\n"))).toBe(true);
+  });
+
   test("does not flag a text patch", () => {
     expect(isContentlessBinaryPatch([
       "diff --git a/calc.ts b/calc.ts",
