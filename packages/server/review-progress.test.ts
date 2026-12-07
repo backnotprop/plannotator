@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -25,7 +25,7 @@ function git(...args: string[]) {
 beforeEach(() => {
   const env = { ...process.env };
   restoreEnv = () => {
-    for (const key of ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_REMOTE", "PLANNOTATOR_PORT", "PLANNOTATOR_REVIEW_PROGRESS"]) {
+    for (const key of ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_REMOTE", "PLANNOTATOR_PORT", "PLANNOTATOR_REVIEW_PROGRESS", "PLANNOTATOR_FEEDBACK_HISTORY"]) {
       if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
     }
   };
@@ -88,6 +88,7 @@ for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
     }
 
     test("approval rejects stale source bytes and an obsolete snapshot ID", async () => {
+      process.env.PLANNOTATOR_FEEDBACK_HISTORY = "1";
       const server = await open();
       const get = async () => (await fetch(`${server.url}/api/diff`)).json();
       const post = (route: string, body: object) => fetch(`${server.url}/api/${route}`, {
@@ -99,20 +100,40 @@ for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
         expect(response.status).toBe(200);
         return response.json();
       };
+      const codeAnnotations = [{ id: "draft-1", type: "comment", scope: "general", text: "Check the replacement text." }];
+      const getDraft = async () => {
+        const saved = await fetch(`${server.url}/api/draft`);
+        expect(saved.status).toBe(200);
+        return saved.json();
+      };
+      const saveDraft = async () => {
+        expect((await post("draft", { annotations: [], codeAnnotations, globalAttachments: [] })).status).toBe(200);
+        const draft = await getDraft();
+        expect(draft.codeAnnotations).toMatchObject(codeAnnotations);
+        return draft;
+      };
+      const expectDraftAndNoArchive = async (draft: unknown) => {
+        expect(await getDraft()).toEqual(draft);
+        expect(existsSync(join(root, "data", "feedback"))).toBe(false);
+      };
       const original = await get();
       expect((await get()).snapshotId).toBe(original.snapshotId);
+      const originalDraft = await saveDraft();
       writeFileSync(join(cwd, "a.txt"), "other\n");
       const changed = await approve(original.snapshotId);
       expect(changed.status).toBe(409);
       expect(await changed.json()).toMatchObject({ reason: "snapshot-stale" });
+      await expectDraftAndNoArchive(originalDraft);
 
       const first = await refresh();
       const second = await refresh();
       expect(second.rawPatch).toBe(first.rawPatch);
       expect(second.snapshotId).not.toBe(first.snapshotId);
+      const refreshedDraft = await saveDraft();
       const old = await approve(first.snapshotId);
       expect(old.status).toBe(409);
       expect(await old.json()).toMatchObject({ reason: "snapshot-stale" });
+      await expectDraftAndNoArchive(refreshedDraft);
 
       const responses = await Promise.all([approve(second.snapshotId), approve(second.snapshotId)]);
       expect(responses.map(res => res.status).sort()).toEqual([200, 409]);
@@ -122,6 +143,7 @@ for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
         kind: "vcs", diffType: "since-base", verified: "source",
         sha256: createHash("sha256").update(second.rawPatch).digest("hex"),
       } });
+      expect(existsSync(join(root, "data", "feedback"))).toBe(true);
     });
 
     test.each([false, true])("serializes approval during revival (stale: %s)", async stale => {
