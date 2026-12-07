@@ -378,6 +378,8 @@ export interface PlannotatorConfig {
    * on Pi, OpenCode 2 and DeepSeek Harness).
    */
   agentTool?: boolean;
+  /** Wait in the Pi/Oh My Pi code-review tool until the reviewer decides. Default: false. */
+  reviewWait?: boolean;
   /**
    * Plan review of Claude Code's ExitPlanMode (Claude Code only: Pi and
    * OpenCode have no such hook). `false` leaves plan approval to Claude
@@ -2605,6 +2607,14 @@ export function resolveAgentTool(
   host: AgentToolHost,
 ): boolean {
   return parseAgentToolEnv(env) ?? parseConfigBoolean(config.agentTool) ?? AGENT_TOOL_DEFAULTS[host];
+}
+
+/** Whether the Pi review tool waits in the current turn. */
+export function resolveReviewWait(config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
+  const value = env.PLANNOTATOR_REVIEW_WAIT?.trim().toLowerCase();
+  if (value === "1" || value === "true" || value === "on") return true;
+  if (value === "0" || value === "false" || value === "off" || value === "disabled") return false;
+  return parseConfigBoolean(config.reviewWait) ?? false;
 }
 
 /** The PLANNOTATOR_PLAN_REVIEW override, or undefined when it does not decide. */

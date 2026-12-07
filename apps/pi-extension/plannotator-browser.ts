@@ -156,6 +156,8 @@ type CodeReviewOptions = {
 	guide?: string;
 	/** The caller shows the URL in its own in-turn message (`sessionOpenedMessage`). */
 	announcedInTurn?: boolean;
+	/** Cancels startup before a browser is announced, or stops an open session. */
+	signal?: AbortSignal;
 };
 
 export type CodeReviewDecision = {
@@ -483,10 +485,17 @@ export async function startCodeReviewBrowserSession(
 	ctx: ExtensionContext,
 	options: CodeReviewOptions = {},
 ): Promise<BrowserDecisionSession<CodeReviewDecision>> {
+	let session: BrowserDecisionSession<CodeReviewDecision> | undefined;
 	try {
-		return await createCodeReviewBrowserSession(ctx, options);
+		session = await createCodeReviewBrowserSession(ctx, options);
+		return session;
 	} finally {
-		setCodeReviewProgress(ctx);
+		try {
+			setCodeReviewProgress(ctx);
+		} catch (error) {
+			session?.stop();
+			throw error;
+		}
 	}
 }
 
@@ -494,6 +503,7 @@ async function createCodeReviewBrowserSession(
 	ctx: ExtensionContext,
 	options: CodeReviewOptions,
 ): Promise<BrowserDecisionSession<CodeReviewDecision>> {
+	options.signal?.throwIfAborted();
 	if (!ctx.hasUI) {
 		throw new Error("Plannotator code review browser is unavailable in this session.");
 	}
@@ -838,6 +848,10 @@ async function createCodeReviewBrowserSession(
 		}
 	}
 
+	if (options.signal?.aborted) {
+		await worktreeCleanup?.();
+		options.signal.throwIfAborted();
+	}
 	const server = await startServerWithSelfPreemption(() => startReviewServer({
 		sessionBridge: options.sessionBridge,
 		// The decision goes to the session that opened the review, or to the
@@ -879,6 +893,10 @@ async function createCodeReviewBrowserSession(
 		onCleanup: worktreeCleanup,
 		guide: options.guide,
 	}));
+	if (options.signal?.aborted) {
+		server.stop();
+		options.signal.throwIfAborted();
+	}
 
 	// The browser and the agent get the reader's URL (`?guide=` when asked).
 	return startBrowserDecisionSession({ url: server.readerUrl, stop: server.stop, hostControl: server.hostControl }, ctx, server.waitForDecision, undefined, {
