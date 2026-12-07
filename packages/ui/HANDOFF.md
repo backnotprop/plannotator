@@ -3852,3 +3852,11 @@ Pinned by `components/diagram/diagramCamera.test.ts`, `components/diagram/Diagra
 ## `CodeAnnotation.guideProse`: comments on a Guided Review's prose (next ui release; additive, no core change)
 
 - **`CodeAnnotation.guideProse?: GuideProseAnchor`** (`types`): code review sets it on a global comment (`scope: 'general'`) made by selecting words in a Guided Review's overview or chapter text: `originalText`, optional `chapterIndex` (the chapter's 0-based place in reading order; absent for the overview) and `chapter` (its title, for headings), optional web-highlighter positions. Hosts that never set it see no change.
+
+## Ask AI: the session or a separate provider (next ui release; additive, no core change)
+
+Plannotator's servers now list the SDK providers after the `session-bridge` provider instead of hiding them (#4693); code review (not in this package) offers them as a per-review choice. A host whose backend lists no bridge sees no change.
+
+- **`AIResponse.providerId?` / `model?`** (`types`): `useAIChat` records the provider id (and model) each question was asked of; `aiChatPersistence` keeps them across a reload.
+- **`useAIProviderConfig({ pagePickKey })`**: optional `sessionStorage` key for a provider picked with `applyConfigChange(..., { persist: false })`, so a reload keeps it. A model pick on such a provider saves only that provider's preferred model, never the provider as the default. Absent: as before.
+- **`useAIProviderActivation`**: the returned function takes an optional `{ picked: true }`. When the `providers` option lists a bridge, a non-bridge id is activated only with it. Hosts whose list has no bridge see no change.

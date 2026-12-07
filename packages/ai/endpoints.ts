@@ -107,15 +107,6 @@ export interface AbortRequest {
 export interface AIEndpointDeps {
   /** Provider registry (one per server or shared). */
   registry: ProviderRegistry;
-  /**
-   * Providers registered ONLY so their model catalogs can be served to the
-   * agent-job launchers (Review Agents, Guided Review), used when a
-   * session bridge makes the bridge the sole Ask AI provider. They never take
-   * an Ask AI session and are never listed under `providers`: a
-   * `?activate=<id>` probe naming one runs its discovery and reports it under
-   * `catalogProviders`, which only the launchers' catalog loader reads.
-   */
-  catalogRegistry?: ProviderRegistry;
   /** Session manager instance (one per server). */
   sessionManager: SessionManager;
   /** Resolve the current working directory for new AI sessions. */
@@ -265,7 +256,6 @@ function clampPositiveNumber(value: unknown, max: number): number | undefined {
 export function createAIEndpoints(deps: AIEndpointDeps) {
   const {
     registry,
-    catalogRegistry,
     sessionManager,
     getCwd,
     beforeCapabilities,
@@ -300,8 +290,7 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
       // on load, and activating there would reintroduce the eager launch this
       // deferral exists to prevent.
       const activateId = new URL(req.url).searchParams.get("activate");
-      const catalogOnly = activateId && !registry.get(activateId) ? catalogRegistry?.get(activateId) : undefined;
-      if (activateId && (registry.get(activateId) || catalogOnly)) {
+      if (activateId && registry.get(activateId)) {
         await beforeProviderSession?.(activateId, "activate");
       }
       const defaultEntry = registry.getDefault();
@@ -320,7 +309,6 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
         available: !!defaultEntry,
         providers: providerDetails,
         defaultProvider: defaultEntry?.id ?? null,
-        ...(activateId && catalogOnly ? { catalogProviders: [describe(activateId, catalogOnly)] } : {}),
       });
     },
 

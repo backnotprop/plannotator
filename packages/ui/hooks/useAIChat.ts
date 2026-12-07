@@ -419,11 +419,15 @@ export function useAIChat({
     abortRef.current = controller;
     setError(null);
 
+    const answeredBy = askOptions?.providerId ?? providerId ?? undefined;
+    const answeredModel = askOptions?.providerId ? undefined : model ?? undefined;
     const response: AIResponse = {
       questionId,
       text: '',
       isStreaming: true,
       createdAt: Date.now(),
+      ...(answeredBy && { providerId: answeredBy }),
+      ...(answeredModel && { model: answeredModel }),
     };
 
     updateMessages(prev => [...prev, { question, response }]);
@@ -646,7 +650,7 @@ export function useAIChat({
         abortRef.current = null;
       }
     }
-  }, [buildPrompt, createSession, updateMessages, updatePermissions, postServerAbort]);
+  }, [buildPrompt, createSession, updateMessages, updatePermissions, postServerAbort, providerId, model]);
 
   /**
    * Re-ask an earlier question in place of its answer: the busy-session choice

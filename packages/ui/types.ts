@@ -593,6 +593,11 @@ export interface AIResponse {
    * where their prompt took the turn over.
    */
   notice?: string;
+  /** The Ask AI provider id the question went to, and the model asked for, so
+   *  a chat that mixes "Ask this session" and a separate provider can say who
+   *  answered each question. */
+  providerId?: string;
+  model?: string;
   createdAt: number;
 }
 

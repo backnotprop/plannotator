@@ -275,15 +275,17 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
   const sessionBridge = inProcessBridge ?? pullBridge?.bridge;
   const bridgeProvider = sessionBridge ? new SessionBridgeProvider(sessionBridge) : null;
 
-  // A host session is attached: Ask AI goes to that session and nowhere else.
-  // The bridge is the only Ask AI provider, so /api/ai/capabilities lists only
-  // it (as the default) and /api/ai/session refuses any other provider id,
-  // whatever the client saved. The SDK providers still register, in a
-  // catalog-only registry, so the agent-job launchers keep their discovered
-  // model lists (`?activate=<id>` reports them under `catalogProviders`).
-  const catalogRegistry = bridgeProvider ? new ProviderRegistry() : null;
+  // A host session is attached: the bridge registers first, so it is the
+  // default Ask AI provider (/api/ai/capabilities `defaultProvider`), and the
+  // SDK providers follow it, so a reviewer can pick a separate provider for a
+  // question instead (#4693). `sdkRegistry` holds the SDK providers alone for
+  // the tailnet peers below, who never get the bridge.
+  const sdkRegistry = bridgeProvider ? new ProviderRegistry() : null;
   if (bridgeProvider) registry.register(bridgeProvider, SESSION_BRIDGE_PROVIDER_NAME);
-  await registerSdkProviders(catalogRegistry ?? registry);
+  await registerSdkProviders(sdkRegistry ?? registry);
+  if (sdkRegistry) {
+    for (const id of sdkRegistry.list()) registry.register(sdkRegistry.get(id)!, id);
+  }
 
   // This machine only. A request that came through Tailscale never counts,
   // even in a session that was never published: a `--bg` serve mapping a
@@ -308,7 +310,6 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
 
   const endpoints = createAIEndpoints({
     registry,
-    ...(catalogRegistry ? { catalogRegistry } : {}),
     sessionManager,
     getCwd: options.getCwd,
     beforeProviderSession: discovery.beforeProviderSession,
@@ -319,11 +320,11 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
   // Everyone else on the tailnet: the SDK providers as the Ask AI providers
   // (what `--tailscale` served before it kept the bridge), with sessions of
   // their own so no id of the owner's reaches them, and no bridge at all.
-  const peerSessionManager = tailnet && catalogRegistry ? new SessionManager() : null;
+  const peerSessionManager = tailnet && sdkRegistry ? new SessionManager() : null;
   const peerEndpoints =
-    tailnet && catalogRegistry && peerSessionManager
+    tailnet && sdkRegistry && peerSessionManager
       ? createAIEndpoints({
-          registry: catalogRegistry,
+          registry: sdkRegistry,
           sessionManager: peerSessionManager,
           getCwd: options.getCwd,
           beforeProviderSession: discovery.beforeProviderSession,
@@ -349,8 +350,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
       bridgeProvider?.detach();
       sessionManager.disposeAll();
       peerSessionManager?.disposeAll();
+      // Also disposes every SDK provider `sdkRegistry` shares with it.
       registry.disposeAll();
-      catalogRegistry?.disposeAll();
       pullBridge?.dispose();
     },
   };

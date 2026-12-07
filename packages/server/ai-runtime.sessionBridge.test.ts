@@ -19,7 +19,7 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
     return fakeAgentClis(dir).codexMarker;
   }
 
-  test("registers ONLY the bridge, refuses other providers, and detaches it before teardown", async () => {
+  test("offers the bridge first and the SDK providers beside it, routes each session to its pick, and detaches the bridge before teardown", async () => {
     if (process.platform === "win32") return;
     const dir = mkdtempSync(join(tmpdir(), "plannotator-bridge-runtime-"));
     tempDirs.push(dir);
@@ -39,14 +39,17 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
       const caps = await (await runtime.endpoints["/api/ai/capabilities"](
         new Request("http://localhost/api/ai/capabilities"),
       )).json();
-      const otherProviderStatus = {};
-      for (const providerId of ["codex-sdk", "claude-agent-sdk"]) {
-        otherProviderStatus[providerId] = (await runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
-          method: "POST",
-          headers: { host: "localhost:4321" },
-          body: JSON.stringify({ providerId, context: { mode: "code-review", review: { patch: "" } } }),
-        }))).status;
-      }
+      const { existsSync } = await import("node:fs");
+      const codexRanOnProbe = existsSync(${JSON.stringify(marker)});
+      // A separate provider picked instead of the session: its session is made
+      // on that provider (no question is sent: that would run its CLI).
+      const fresh = await runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
+        method: "POST",
+        headers: { host: "localhost:4321" },
+        body: JSON.stringify({ providerId: "claude-agent-sdk", context: { mode: "code-review", review: { patch: "" } } }),
+      }));
+      const freshStatus = fresh.status;
+      const freshSession = typeof (await fresh.json()).sessionId === "string";
       const createWithHost = (host) => runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
         method: "POST",
         headers: { host },
@@ -56,10 +59,12 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
       for (const host of ["localhost:4321", "127.0.0.1:4321", "127.9.8.7:4321", "[::1]:4321", "evil.example:4321", "localhost:9999", "localhost", "127.0.0.1.evil.example:4321", "plannotator.localhost:4321"]) {
         hostStatus[host] = (await createWithHost(host)).status;
       }
+      // No provider named: the default, which is the bridge (the query below
+      // reaches the host).
       const created = await (await runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
         method: "POST",
         headers: { host: "localhost:4321" },
-        body: JSON.stringify({ providerId: "session-bridge", context: { mode: "code-review", review: { patch: "" } } }),
+        body: JSON.stringify({ context: { mode: "code-review", review: { patch: "" } } }),
       }))).json();
       const rebound = await runtime.endpoints["/api/ai/query"](new Request("http://localhost/api/ai/query", {
         method: "POST",
@@ -90,13 +95,12 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
       }
       named.dispose();
       const bridgeEntry = caps.providers.find((p) => p.id === "session-bridge");
-      const { existsSync } = await import("node:fs");
       console.log(JSON.stringify({
         providerIds: caps.providers.map((p) => p.id),
         defaultProvider: caps.defaultProvider,
-        otherProviderStatus,
-        codexRan: existsSync(${JSON.stringify(marker)}),
-        catalogProviders: caps.catalogProviders ?? null,
+        freshStatus,
+        freshSession,
+        codexRanOnProbe,
         label: bridgeEntry.label,
         status: bridgeEntry.sessionBridge.status,
         hostSignalAborted: asks[0].signal.aborted,
@@ -120,14 +124,14 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toEqual({
-      // With a host session attached, Ask AI talks to it and nothing else:
-      // no SDK provider is listed or reachable by id, and a plain probe
-      // activates nothing.
-      providerIds: ["session-bridge"],
+      // With a host session attached, Ask AI asks it by default, and the SDK
+      // providers are offered beside it (#4693): a session for one is made on
+      // that provider. A plain probe still activates nothing.
+      providerIds: ["session-bridge", "claude-agent-sdk", "codex-sdk"],
       defaultProvider: "session-bridge",
-      otherProviderStatus: { "codex-sdk": 503, "claude-agent-sdk": 503 },
-      codexRan: false,
-      catalogProviders: null,
+      freshStatus: 200,
+      freshSession: true,
+      codexRanOnProbe: false,
       label: "Ask this session · OpenCode",
       status: "ready",
       // Teardown (a decision or exit) must not stop a turn the session runs for us.
@@ -150,12 +154,11 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
     });
   }, 15_000);
 
-  // The agent-job launchers (Review Agents, Guided Review) read
-  // their Claude / Codex model lists from ?activate=<id>. A bridge makes Ask
-  // AI bridge-only, but those launchers must keep the discovered lists; the
-  // SDK providers are reported under `catalogProviders` and still refuse
-  // sessions.
-  test("with a bridge, ?activate= serves the launchers' discovered catalogs while Ask AI stays bridge-only", async () => {
+  // The agent-job launchers (Review Agents, Guided Review) and the Ask AI
+  // picker read their Claude / Codex model lists from ?activate=<id>. With a
+  // bridge, the SDK providers are listed beside it, so the discovered lists
+  // arrive under `providers` while the bridge stays the default.
+  test("with a bridge, ?activate= serves the discovered catalogs beside the bridge", async () => {
     if (process.platform === "win32") return;
     const dir = mkdtempSync(join(tmpdir(), "plannotator-bridge-catalog-"));
     tempDirs.push(dir);
@@ -169,27 +172,20 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
       const caps = async (query) => (await runtime.endpoints["/api/ai/capabilities"](
         new Request("http://localhost/api/ai/capabilities" + query),
       )).json();
-      const summary = (data) => ({
-        providerIds: data.providers.map((p) => p.id),
-        catalog: (data.catalogProviders ?? []).map((p) => ({
-          id: p.id,
+      const summary = (data, id) => {
+        const p = data.providers.find((entry) => entry.id === id);
+        return {
+          defaultProvider: data.defaultProvider,
+          catalogProviders: data.catalogProviders ?? null,
           modelIds: p.models.map((m) => m.id),
           modelsSource: p.modelsSource ?? null,
           toolVersion: p.toolVersion ?? null,
-        })),
-      });
-      const codex = summary(await caps("?activate=codex-sdk"));
-      const claude = summary(await caps("?activate=claude-agent-sdk"));
-      const sessionStatus = {};
-      for (const providerId of ["codex-sdk", "claude-agent-sdk"]) {
-        sessionStatus[providerId] = (await runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
-          method: "POST",
-          headers: { host: "localhost:4321" },
-          body: JSON.stringify({ providerId, model: "x", context: { mode: "code-review", review: { patch: "" } } }),
-        }))).status;
-      }
+        };
+      };
+      const codex = summary(await caps("?activate=codex-sdk"), "codex-sdk");
+      const claude = summary(await caps("?activate=claude-agent-sdk"), "claude-agent-sdk");
       runtime.dispose();
-      console.log(JSON.stringify({ codex, claude: { providerIds: claude.providerIds, ids: claude.catalog.map((p) => p.id), toolVersion: claude.catalog[0]?.toolVersion ?? null }, sessionStatus }));
+      console.log(JSON.stringify({ codex, claude: { defaultProvider: claude.defaultProvider, toolVersion: claude.toolVersion } }));
     `);
     const proc = Bun.spawn([process.execPath, runner], {
       cwd: import.meta.dir,
@@ -207,12 +203,14 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
       // Codex: the list the installed CLI reported (model/list), not the
       // static fallback, with the version the "From your installed" hint shows.
       codex: {
-        providerIds: ["session-bridge"],
-        catalog: [{ id: "codex-sdk", modelIds: [FAKE_CODEX_MODEL], modelsSource: "discovered", toolVersion: "0.999.0" }],
+        defaultProvider: "session-bridge",
+        catalogProviders: null,
+        modelIds: [FAKE_CODEX_MODEL],
+        modelsSource: "discovered",
+        toolVersion: "0.999.0",
       },
       // Claude: the request reaches the installed CLI (its version is read).
-      claude: { providerIds: ["session-bridge"], ids: ["claude-agent-sdk"], toolVersion: "2.1.999" },
-      sessionStatus: { "codex-sdk": 503, "claude-agent-sdk": 503 },
+      claude: { defaultProvider: "session-bridge", toolVersion: "2.1.999" },
     });
   }, 30_000);
 
@@ -308,7 +306,9 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
   test("takes a pull bridge from the host's environment, scrubs the token, and guards the endpoints", async () => {
     if (process.platform === "win32") return;
     expect(await runPullRunner({})).toEqual({
-      providerIds: ["session-bridge"],
+      // The bridge first (the default); the Claude SDK registers even with no
+      // `claude` on PATH, so it is offered beside it.
+      providerIds: ["session-bridge", "claude-agent-sdk"],
       bridge: { label: "Ask this session · OpenCode", status: "ready" },
       statusAfterPoll: "busy",
       statuses: { ok: 200, rebinding: 403, badToken: 401 },
@@ -368,7 +368,7 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
     const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     expect(exitCode, stderr).toBe(0);
     const result = JSON.parse(stdout.trim().split("\n").at(-1)!);
-    expect(result.tunnel).toEqual(["session-bridge"]);
+    expect(result.tunnel).toEqual(["session-bridge", "claude-agent-sdk"]);
     expect(result.lan).not.toContain("session-bridge");
     expect(result.lan).toContain("claude-agent-sdk");
     expect(result.pollTunnel).toBe(200);

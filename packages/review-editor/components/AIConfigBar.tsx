@@ -2,7 +2,7 @@ import type React from 'react';
 import { useState, useEffect } from 'react';
 import { OptionPicker } from '@plannotator/ui/components/OptionPicker';
 import { getProviderMeta } from '@plannotator/ui/components/ProviderIcons';
-import { findSessionBridge, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
+import { findSessionBridge, isSessionBridgeProvider, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
 import { ModelSourceHint, modelSourceToolForProvider } from '@plannotator/ui/components/ModelSourceHint';
 import { AskSessionSetupHint } from '@plannotator/ui/components/ai/AskSessionSetupHint';
 
@@ -30,10 +30,14 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   hasSession,
   setupHint,
 }) => {
-  // "Ask this session": the session that opened Plannotator is the only thing
-  // Ask AI talks to, so the bar shows just its label (one provider, no models).
+  // "Ask this session" leads the provider list and is the default; the server
+  // lists any separate provider it can run beside it (#4693), so the same
+  // picker offers them. With none (no provider installed), the bar shows just
+  // the session's label, as it always has.
   const sessionBridge = findSessionBridge(offeredProviders);
-  const providers = sessionBridge ? [sessionBridge] : offeredProviders;
+  const providers = sessionBridge
+    ? [sessionBridge, ...offeredProviders.filter((p) => !isSessionBridgeProvider(p))]
+    : offeredProviders;
   const [showSessionNote, setShowSessionNote] = useState(false);
 
   // Flash "New chat session" briefly when config changes while a session exists
@@ -55,7 +59,7 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
     );
   }
 
-  const currentProvider = sessionBridge ?? providers.find(p => p.id === selectedProviderId) ?? providers[0];
+  const currentProvider = providers.find(p => p.id === selectedProviderId) ?? providers[0];
   if (!currentProvider) return null;
   const effectiveProviderId = currentProvider.id;
 
@@ -102,7 +106,11 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
     <>
     <div className="relative border-t border-border/50 px-2 py-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-ai-config-bar="">
       {providers.length > 1 ? (
-        <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} title="AI provider" />
+        // min-w-0: in a narrow panel the label ("Ask this session · Claude
+        // Code") truncates instead of pushing the bar wider than the panel.
+        <div className="flex min-w-0 [&>[data-option-picker]]:flex [&>[data-option-picker]]:min-w-0 [&>[data-option-picker]>button]:min-w-0">
+          <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} title="AI provider" />
+        </div>
       ) : (
         <span className="flex items-center gap-1.5">
           <Icon className="w-3.5 h-3.5 flex-shrink-0" />
