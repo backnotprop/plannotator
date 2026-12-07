@@ -56,11 +56,12 @@ function Row({ row, onOpen }: { row: SentRow; onOpen?: (jump: SentRowJump) => vo
             </span>
           </Tip>
         )}
-        {/* The pictures and files the comment carried, as the comment cards show them (a comment may be only a picture). */}
+        {/* The pictures and files the comment carried, as the comment cards show them (a comment may be only a picture);
+            spans, as everything inside the row's button. */}
         {row.pictures && (
           <span className="ib-sf-pics" data-sent-pictures="">
             {row.pictures.map((picture) => (
-              <ImageThumbnail key={picture.path} path={picture.path} size="sm" showRemove={false} file={picture.file} />
+              <ImageThumbnail key={picture.path} path={picture.path} size="sm" showRemove={false} file={picture.file} inline />
             ))}
           </span>
         )}

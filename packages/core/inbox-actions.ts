@@ -535,7 +535,7 @@ const ACTION_SENTENCE_JOINED = actionSentencePattern("did", "couldn't do", "skip
 
 /**
  * A person's reply as the window draws it once the action items it carried
- * are listed apart (the thread's "You did 1 action item"): without the action
+ * are drawn apart (rows of the sent reply's quiet list): without the action
  * sentence (or its half of a joined first line) and without the "Action items
  * you asked for" section (its heading, "x of y done.", its items and its
  * still-open line).

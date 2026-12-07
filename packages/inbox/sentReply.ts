@@ -17,6 +17,7 @@ import { inboxQuestionPlace, inboxQuestionsInPlaceOrder, splitInboxReplyBody, ty
 import { withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { withoutInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { cleanInline } from './folding';
+import { hasUnsplitFeedback, splitReplyFeedback } from './replyFeedback';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { pickWords } from './components/ReplacedQuestion';
 
@@ -135,5 +136,11 @@ export function ownWordsShown(message: InboxMessageWire, sent: string, replyPart
   if (isInboxNote(message) || isInboxActionReport(message) || (message.reask?.length ?? 0) > 0) return null;
   if (withoutInboxActionsSection(sent) !== sent.trim()) return null;
   if (replyParts === null && splitInboxReplyBody(sent).changed) return null;
-  return withoutInboxSkillsBlock(message.own_words).trim();
+  // Feedback the split leaves in the words (a running app's comments, a pull request's): only the body draws it.
+  if (hasUnsplitFeedback(replyParts ? replyParts.rest : sent)) return null;
+  // Words that themselves read as the store's framing (a still-open line, an answers section, a feedback heading):
+  // the body is cut inside them, and the part after the cut would be drawn again after the own words.
+  const own = withoutInboxSkillsBlock(message.own_words).trim();
+  if (splitInboxReplyBody(own).changed || splitReplyFeedback(own) !== null || hasUnsplitFeedback(own) || withoutInboxActionsSection(own) !== own) return null;
+  return own;
 }

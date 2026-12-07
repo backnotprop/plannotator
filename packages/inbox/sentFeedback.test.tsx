@@ -189,6 +189,17 @@ test.skipIf(!hasDom)('a comment that is only a picture shows the picture in its 
   const pictures = row.querySelector('[data-sent-pictures]')!;
   expect(pictures).not.toBeNull();
   expect(pictures.children.length).toBe(1);
+  // Valid inside the row's button: phrasing content only, no div.
+  expect(row.tagName).toBe('BUTTON');
+  expect(row.querySelector('div')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a reply whose only comments are on a running app's pages: the person's words and the comments, never the own words alone", async () => {
+  const live = ['# Feedback on your running app', '', 'The following feedback is on the running app.', '', '## Prototype: berth board', '', '### 1. On the Save button', 'Make the Save button blue.'].join('\n');
+  const el = await draw(reply(`Patch it.\n\n${live}`, { own_words: 'Patch it.' }), { sentComments: { groups: null, agent: 'Claude Code' } });
+  const shown = text(el.querySelector('.ib-body'));
+  expect(shown).toStartWith('Patch it.');
+  expect(shown).toContain('Make the Save button blue.');
 });
 
 test.skipIf(!hasDom)("keyboard focus on a row opens the Tip of its cut words", async () => {

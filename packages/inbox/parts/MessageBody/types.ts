@@ -23,9 +23,10 @@ export interface MessageBodyProps {
   contextNotes?: { onOpen?: (note: InboxNoteBlock) => void };
   /**
    * The action items this person's message carried (approval
-   * "inbox-action-items-in-reply"): listed as "You did 1 action item", and the
-   * agent-facing action sentence and "Action items you asked for" section are
-   * left out of the text. Display only.
+   * "inbox-action-items-in-reply"): rows of the quiet list's "Action items"
+   * group ("Done · Note: …", `actionRowWords`), and the agent-facing action
+   * sentence and "Action items you asked for" section are left out of the
+   * text. Display only.
    */
   sentActions?: readonly ActionRow[];
   message: InboxMessageWire;

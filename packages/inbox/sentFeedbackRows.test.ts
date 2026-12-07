@@ -240,6 +240,28 @@ describe('the own words stored at send are drawn only when nothing in the body i
     expect(ownWordsShown(own(), `${WORDS}\n\n## ${INBOX_ACTIONS_HEADING}\n\n1 of 1 done.\n\n### A1. Restart the worker`, null)).toBeNull();
   });
 
+  test('feedback the split does not set apart (a running app, a pull request, local changes): the body as before', () => {
+    for (const heading of ['# Feedback on your running app', '# Feedback on pull request #12', '# Feedback on these changes']) {
+      const feedback = `${heading}\n\nThe following feedback is on the pages.\n\n### 1. Make the Save button blue`;
+      expect(ownWordsShown(own(), `${WORDS}\n\n${feedback}`, null)).toBeNull();
+      // Before a heading the split takes, too; after one, it is inside the split feedback and the own words stand.
+      expect(ownWordsShown(own(), `${WORDS}\n\n${feedback}\n\n# Feedback on your messages\n\nmade up`, null)).toBeNull();
+      expect(ownWordsShown(own(), `${WORDS}\n\n# Feedback on your messages\n\nmade up\n\n${feedback}`, null)).toBe(WORDS);
+      // A reply whose parts were found: read in what follows the answers.
+      const parts = { ...splitInboxReplyBody(framed), rest: feedback };
+      expect(ownWordsShown(own(), `${framed}\n\n${feedback}`, parts)).toBeNull();
+    }
+  });
+
+  test("words that themselves read as the store's framing (a still-open line, an answers section, a feedback heading): the body as before", () => {
+    const stillOpen = "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.";
+    const section = ['## Answers to your questions', '', '1 of 1 question answered.', '', '### Q1. Which window?', 'Answer: Padded'].join('\n');
+    for (const typed of [`${WORDS}\n\n${stillOpen}\n\nThen ship it.`, `${WORDS}\n\n${section}`, `${WORDS}\n\n# Feedback on your messages\n\nmine`, `${WORDS}\n\n# Feedback on your running app\n\nmine`]) {
+      const body = `Answered 1 question.\n\n${typed}`;
+      expect(ownWordsShown(reply('msg_r', 0, { own_words: typed }), body, splitInboxReplyBody(body))).toBeNull();
+    }
+  });
+
   test('a skills block a record still holds in its words is cut (it is folded behind the skills line); none stored: null', () => {
     const withBlock = reply('msg_r', 0, { own_words: `${WORDS}\n\n${SKILLS_BLOCK}` });
     expect(SKILLS_BLOCK).toContain('Read the plan back to me line by line.');
