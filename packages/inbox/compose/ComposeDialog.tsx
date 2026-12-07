@@ -33,10 +33,11 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { INBOX_DRAFT_BODY_MAX, INBOX_PULL_OWNER_KEYS_MAX, inboxId, type InboxDraft, type InboxDraftTo, type InboxReviewChanges, type InboxReviewLinkAnswer } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi, type DraftView, type StartThreadInput } from '../api';
 import { tildePath, whenTime } from '../format';
-import { HostMark, Icon } from '../icons';
+import { Icon } from '../icons';
 import type { ReuseSource } from '../reuse';
 import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles';
-import { SessionDetail, ToPicker } from './ToPicker';
+import { ToPicker } from './ToPicker';
+import { ToSessionWords } from './sessionNames';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
@@ -1229,7 +1230,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           <Icon name="info" size={15} />
           No agent is running
         </span>
-      ) : (
+      ) : swarm.deskTo(
         // A new session: its words are a field to name it in (StartName.tsx); this button is the arrow beside it.
         <StartNameField start={start} value={startName} onChange={setStartName} onDone={() => textRef.current?.focus()}>
           <button
@@ -1250,12 +1251,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             disabled={!loading && !anyLive && !canStart && !endedNote}
           >
             {start ? null : target ? (
-              <>
-                <HostMark host={target.host} agent={target.session} />
-                <b>{hostLabel(target.host, target.runtime)}</b>
-                {/* Another machine's agent names its machine, as a start there does ("· kiln-render · Atlas"). */}
-                <SessionDetail name={target.project.name} root={target.project.root} label={target.label} suffix={targetMachineName ?? undefined} />
-              </>
+              <ToSessionWords target={target} machine={targetMachineName ?? null} />
             ) : endedNote ? (
               <EndedTo ended={endedNote} />
             ) : (
@@ -1361,7 +1357,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const swarm = useSwarmPicks({
     on: swarmOn && !transport && !box,
     first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
-    starting: start ? { machineKey: start.machine ?? HERE, name: start.name } : null,
+    starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent } : null,
     machines: toMachines,
     threadMachine: start ? start.machine : targetOn,
     selfId: selfView?.id ?? null,
@@ -1371,7 +1367,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     after: afterPicker,
     words: body,
     setWords: setBody,
-    to: { selected: toSelected, start: pickStart, pick: pickSession, launch: toStart },
+    to: { selected: toSelected, start: pickStart, pick: pickSession, launch: toStart, ref: toRef },
   });
 
   const reviewRows = box && (

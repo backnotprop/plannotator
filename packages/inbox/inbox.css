@@ -5063,6 +5063,10 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* To is one line at every width: the mark, the agent's name and the chevron never shrink; the detail takes the rest. */
 .ib-cp-tobtn b, .ib-cp-tobtn s { flex: none; white-space: nowrap; }
 .ib-cp-tobtn b { font-weight: 650; }
+/* A session's name in To (name first, compose/sessionNames.tsx) can be long: the project gives way first, then the
+   name is cut with "…" (whole in its Tip), so To stays one line. */
+.ib-cp-tobtn > b[data-compose-to-name] { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.ib-cp-tobtn:has(> b[data-compose-to-name]) > .ib-cp-tod { flex-shrink: 1000; }
 .ib-cp-tobtn s { font-weight: 600; color: var(--muted-foreground); }
 .ib-cp-tod { color: var(--muted-foreground); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The session's detail (SessionDetail): "· main · workspaces/worktrees". The folder's own name stays whole while it
@@ -5094,6 +5098,11 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-oft { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-os { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
 .ib-cp-check { width: 16px; flex: none; color: var(--primary); display: inline-flex; }
+/* Name first (the owner's pick, 2026-12-07; compose/sessionNames.tsx): a named session's row is its name, then its
+   agent and project muted over the project and folder columns, then working or its time. A long name is cut. */
+.ib-cp-list[data-session-names] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
+.ib-cp-opt[data-compose-named] > .ib-cp-oa { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-cp-opt[data-compose-named] > .ib-cp-om { grid-column: span 2; color: var(--muted-foreground); }
 .ib-cp-none { grid-column: 1 / -1; padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cp-pickhead { display: none; }
 /* Launch (inboxLaunch.enabled): "Start a new session in <project>" under the live sessions, then one row per agent. */

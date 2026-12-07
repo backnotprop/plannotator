@@ -1,19 +1,17 @@
-import { cloneElement, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactElement, type ReactNode } from 'react';
-import { HostMark, Icon } from '../icons';
+import { cloneElement, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Icon } from '../icons';
 import { hostLabel, type ComposeStart, type ComposeTarget } from '../compose/model';
 import { toSessionWords, toStartWords } from '../compose/toName';
 import { AgentPill } from '../components/AgentPill';
 import { ToPicker } from '../compose/ToPicker';
 import { PhoneToSheet } from '../compose/PhoneToSheet';
+import { isCloudTarget, useSessionNames } from '../compose/sessionNames';
 import type { ToMachine } from '../compose/toMachines';
 import type { StartThreadInput } from '../api';
 import { SwarmBadge } from './SwarmBadge';
-import { SwarmToButton } from './SwarmToButton';
+import { SWARM_TO_MARKS_DESK, SwarmToButton } from './SwarmToButton';
 import { carriesSwarm, swarmWordsFor } from './swarmSkillWords';
 import { useSwarmTip } from './useSwarmTip';
-
-/** Where a computer's To list opens under a one-line To row (`.ib-cp-picker`'s `top` in inbox.css), in px. */
-const PICKER_TOP = 46;
 
 /** One more agent in New message's To: the session and the computer it is on (To's machine key). */
 export interface SwarmPick {
@@ -35,8 +33,10 @@ export function swarmPickTags(picks: readonly SwarmPick[], machines: readonly To
  * New message's other agents and the Swarm badge (docs/agent-guides/inbox-swarm.md, "Starting a swarm"), while Swarm
  * is on (swarmOn.ts; off, ComposeDialog draws none of this). After the first pick a `+` (Add an agent) opens the same
  * picker over every computer To reaches (an agent on a linked computer works in the thread too), each picked row
- * checked; a pick adds or removes an agent, and the chip of one opens the picker again. Send carries `tags`: one thread
- * with every agent in it, each handed it with its own delivery.
+ * checked; a pick adds or removes an agent. With a second agent in To a computer's To is one button on one line
+ * (`deskTo`, the owner 2026-12-07: "just stack the icons staggered like on top of each other slightly"): the agents'
+ * marks stacked, "N agents", a Tip naming them; it opens the same list, where taking out To's first makes the next one
+ * To. Send carries `tags`: one thread with every agent in it, each handed it with its own delivery.
  *
  * A phone (layout B, the owner's pick 2026-11-28) has none of that in its row: To's one button there says who gets
  * the words (`phoneTo`: the agent's name, or the marks and "N agents"), and it opens To's own list with every agent
@@ -55,8 +55,8 @@ export function useSwarmPicks(input: {
   on: boolean;
   /** The first pick in To, if it is a running session (and the linked computer's name it is on, if it is). */
   first: { session: string; machineKey: string; target: ComposeTarget; machineName: string | null } | null;
-  /** A new session To starts at Send, on that computer: its agent's name. */
-  starting: { machineKey: string; name: string } | null;
+  /** A new session To starts at Send, on that computer: its agent's name, and the agent (its mark). */
+  starting: { machineKey: string; name: string; host?: string } | null;
   machines: readonly ToMachine[];
   /** The computer the thread is made on (a linked computer's id; null: this one), and this computer's id. */
   threadMachine: string | null;
@@ -70,8 +70,9 @@ export function useSwarmPicks(input: {
   words: string;
   setWords: (change: (words: string) => string) => void;
   /** A phone's one list is To's own too: the row To names (or a start's key), To's own picks, and what To can start where. */
-  to: { selected: string | null; start: (start: ComposeStart) => void; pick: (target: ComposeTarget) => void; launch: ComponentProps<typeof PhoneToSheet>['start'] };
+  to: { selected: string | null; start: (start: ComposeStart) => void; pick: (target: ComposeTarget) => void; launch: ComponentProps<typeof PhoneToSheet>['start']; ref?: RefObject<HTMLButtonElement | null> };
 }) {
+  const nameOf = useSessionNames();
   const [picks, setPicks] = useState<SwarmPick[]>([]);
   const [open, setOpen] = useState(false);
   const firstSession = input.first?.session ?? null;
@@ -109,7 +110,9 @@ export function useSwarmPicks(input: {
     if (target.session !== firstSession) setPicks((was) => (was.some((p) => p.target.session === target.session) ? was.filter((p) => p.target.session !== target.session) : [...was, { target, machineKey }]));
   };
   const toggle = (target: ComposeTarget, machine: string | null) => {
-    flip(target, machine);
+    // Several in To (one button for them all): To's own first taken out, the next is To.
+    if (target.session === firstSession && picks[0]) input.to.pick(picks[0].target);
+    else flip(target, machine);
     setOpen(false);
     input.after();
   };
@@ -123,25 +126,10 @@ export function useSwarmPicks(input: {
     wasOpen.current = open;
   }, [open, highlight]);
   const tip = useSwarmTip(anchor && highlight > 0 && (!input.phone || open), on);
-  // A computer's To row wraps with several agents (swarm.css): Add an agent's list opens under its last line, not
-  // over the agents and the `+` that opened it. One line keeps the list where To's own opens.
-  const [pickTop, setPickTop] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const row = open && !input.phone ? input.host?.querySelector<HTMLElement>('.ib-cp-to') : null;
-    const grown = row ? row.offsetHeight - (parseFloat(getComputedStyle(row).minHeight) || row.offsetHeight) : 0;
-    setPickTop(grown > 1 ? PICKER_TOP + grown : null);
-  }, [open, input.phone, input.host, picks.length]);
   const asIs = (pill: ReactNode) => pill;
-  if (!anchor) return { row: null, phoneTo: asIs, picker: null, send: {}, picks, on: false };
+  if (!anchor) return { row: null, phoneTo: asIs, deskTo: asIs, picker: null, send: {}, picks, on: false };
 
-  const chips = picks.map((p) => (
-    <button key={p.target.session} type="button" className="ib-cp-tobtn ib-swarm-also" data-compose-also={p.target.session} aria-label={`${hostLabel(p.target.host, p.target.runtime)}, ${p.target.project.name}. Change the other agents`} onClick={() => setOpen(true)}>
-      <HostMark host={p.target.host} agent={p.target.session} />
-      <b>{hostLabel(p.target.host, p.target.runtime)}</b>
-      <span className="ib-cp-tod">· {p.target.label ?? p.target.project.name}</span>
-    </button>
-  ));
-  const add = (
+  const add = picks.length === 0 && (
     <button type="button" className="ib-swarm-add" data-compose-add-agent="" aria-label="Add an agent" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
       <Icon name="plus" size={16} />
     </button>
@@ -161,10 +149,9 @@ export function useSwarmPicks(input: {
     </span>
   );
 
-  /** A computer: after To's button, in To's row. */
+  /** A computer: after To's button, in To's row: Add an agent while To has one agent, then the badge. */
   const row: ReactNode = input.phone ? null : (
     <>
-      {chips}
       {add}
       {badge}
     </>
@@ -202,6 +189,48 @@ export function useSwarmPicks(input: {
     const marks = [{ host: props.host ?? '', agent: props.agent ?? null, key: 'to' }, ...picks.map((p) => ({ host: p.target.host, agent: p.target.session, key: p.target.session }))];
     return <SwarmToButton marks={marks} on={on} open={open} onClick={tap} buttonRef={props.buttonRef} attrs={props.attrs} ariaLabel={`To: ${names.slice(0, -1).join(', ')} and ${names.at(-1)}. Change`} />;
   };
+  /**
+   * A computer: To's own button (one agent), or with more than one the one button for them all, on one line however
+   * many: up to five marks stacked, "N agents", a Tip naming each (as the list does: its name, else its agent and
+   * project). It opens the list with each of them checked.
+   */
+  const deskTo = (button: ReactNode): ReactNode => {
+    if (input.phone || picks.length === 0) return button;
+    const said = (target: ComposeTarget, machineKey: string) => {
+      const name = nameOf(target);
+      const where = machineNameOf(machineKey);
+      const agent = hostLabel(target.host, target.runtime);
+      const words = !name ? toSessionWords(target, where) : isCloudTarget(target) ? `${name}, cloud agent` : `${name}, ${agent} in ${target.project.name}${where ? `, on ${where}` : ''}`;
+      return { name: name ?? `${agent} · ${target.project.name}`, words };
+    };
+    const first = input.first ? said(input.first.target, input.first.machineKey) : { name: `New ${input.starting?.name ?? ''} session`, words: toStartWords(input.starting?.name ?? '') };
+    const all = [first, ...picks.map((p) => said(p.target, p.machineKey))];
+    const marks = [
+      input.first ? { host: input.first.target.host, agent: input.first.target.session, key: 'to' } : { host: input.starting?.host ?? '', agent: null, key: 'to' },
+      ...picks.map((p) => ({ host: p.target.host, agent: p.target.session, key: p.target.session })),
+    ];
+    const tipNames = (
+      <span className="ib-swto-tip" data-swarm-to-tip="">
+        {all.map((s, i) => (
+          <bdi key={i}>{s.name}</bdi>
+        ))}
+      </span>
+    );
+    const words = all.map((s) => s.words);
+    return (
+      <SwarmToButton
+        marks={marks}
+        on={false}
+        open={open}
+        cap={SWARM_TO_MARKS_DESK}
+        tip={tipNames}
+        onClick={() => setOpen((was) => !was)}
+        buttonRef={input.to.ref}
+        attrs={{ 'data-compose-to': input.first?.session ?? 'start', 'data-compose-to-several': '' }}
+        ariaLabel={`To: ${words.slice(0, -1).join(', ')} and ${words.at(-1)}. Change`}
+      />
+    );
+  };
   const opensOn = input.first?.machineKey ?? input.starting?.machineKey ?? machines[0]?.key;
   const picker: ReactNode = input.phone ? (
     <PhoneToSheet
@@ -223,13 +252,9 @@ export function useSwarmPicks(input: {
       aside={badge}
     />
   ) : (
-    open && (
-      <div className="ib-swarm-pick" style={pickTop === null ? undefined : ({ '--ib-swarm-pick-top': `${pickTop}px` } as CSSProperties)}>
-        <ToPicker groups={[]} selected={firstSession} checked={checked} home={input.home} phone={false} onPick={toggle} onClose={() => setOpen(false)} machines={machines} opensOn={opensOn} />
-      </div>
-    )
+    open && <ToPicker groups={[]} selected={firstSession} checked={checked} home={input.home} phone={false} onPick={toggle} onClose={() => setOpen(false)} machines={machines} opensOn={opensOn} />
   );
   /** What Send adds to the new thread. */
   const send: Pick<StartThreadInput, 'tags'> = picks.length > 0 ? { tags: swarmPickTags(picks, input.machines, input.threadMachine, input.selfId) } : {};
-  return { row, phoneTo, picker, send, picks, on };
+  return { row, phoneTo, deskTo, picker, send, picks, on };
 }

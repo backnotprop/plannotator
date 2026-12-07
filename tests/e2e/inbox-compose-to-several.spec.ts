@@ -1,23 +1,24 @@
 /**
- * New message to several agents on a computer: no agent in To is drawn over another (the owner's report: with four
- * agents in To, three of them Claude Code sessions, the names were cut, "Claude Cod", "Grok Bo", and each next agent's
- * mark and name sat on the end of the one before; the last two "Claude Code" lay on top of each other).
+ * New message to several agents on a computer: To is one slim line however many agents it holds (the owner, on the
+ * first fix's wrapped row: "Looks really bad, just stack the icons staggered like on top of each other slightly").
+ * The owner's first report: with four agents in To the names were cut and each next agent was drawn over the one
+ * before. Now, with more than one agent, To is one button (packages/inbox/swarm/useSwarmPicks.tsx `deskTo`): the
+ * agents' marks stacked, each a little over the one before (five at most), "N agents", its Tip naming each; it opens
+ * the same list, each picked agent checked. Its rows lead with the session's name, then the agent and project muted
+ * (name first, the owner's pick, packages/inbox/compose/sessionNames.tsx).
  *
- * The cause was a one-line To row: every agent's button could shrink to nothing while its mark and name could not,
- * so they spilled out of it over the next button. The row now wraps when it holds more than one agent
- * (packages/inbox/swarm/swarm.css), as it does for a new session's name.
- *
- * Proved in Chromium against the compiled binary, Swarm on (`PLANNOTATOR_EXPERIMENTAL=swarm`), with four live
- * sessions (the bridge's real long-poll): three Claude Code sessions in one project, each with its own label, and a
- * Codex session in another. At 1440 × 900 and 1024 × 768, with the badge at rest and pressed, and the draft's saved
- * line showing: what each item of the To row paints (its own box, its marks and words; the badge's sparkles float
- * and are not counted) meets no other item's, every agent's name is whole, and the row stays inside the dialog.
+ * Proved in Chromium against the compiled binary, Swarm on (`PLANNOTATOR_EXPERIMENTAL=swarm`), with eight live
+ * sessions (the bridge's real long-poll), each with its own label: four Claude Code sessions in one project, a Codex
+ * session in another, and three more elsewhere. At 1440 × 900 and 1024 × 768 (the dialog is 680 px wide at both),
+ * with four agents and with eight, the badge at rest and pressed and the draft's saved line showing: what each item of
+ * the To row paints meets no other item's, the row is one line tall, and the Swarm badge and the saved line sit on
+ * that line.
  *
  * Nothing is mocked: `plannotator inbox --background` under a temp HOME and PLANNOTATOR_DATA_DIR. Build the binary
  * first (see inbox.spec.ts).
  */
 
-import { expect, test, type Page } from './inbox-test';
+import { expect, test, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -46,7 +47,7 @@ class Poll {
     readonly session: string,
     readonly host: string,
     private readonly projectPath: string,
-    private readonly label: string,
+    readonly label: string,
     private readonly startedAt: number,
   ) {
     this.loop = this.run();
@@ -68,8 +69,8 @@ class Poll {
   }
 }
 
-/** To's first, then the three others in the order they are added. */
-const SESSIONS = ['ses-harbor-1', 'ses-harbor-2', 'ses-fern', 'ses-harbor-3'];
+/** To's first, then the others in the order they are added. */
+const SESSIONS = ['ses-harbor-1', 'ses-harbor-2', 'ses-fern', 'ses-harbor-3', 'ses-harbor-4', 'ses-quill', 'ses-ledger-1', 'ses-ledger-2'];
 
 test.describe.configure({ mode: 'serial' });
 
@@ -97,15 +98,19 @@ test.beforeAll(async () => {
   expect(started.status, started.stderr).toBe(0);
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   world = { root, dataDir, url: started.stdout.trim(), agent, polls: [] };
-  const harbor = scratchProject(join(root, 'code'), 'harbor');
-  const fern = scratchProject(join(root, 'code'), 'fern-api');
-  for (const project of [harbor, fern]) await agent.send({ project_path: project, subject: 'Run finished', body: 'The export streams rows now.' });
+  const code = join(root, 'code');
+  const [harbor, fern, quill, ledger] = ['harbor', 'fern-api', 'quill-docs', 'ledger'].map((name) => scratchProject(code, name));
+  for (const project of [harbor!, fern!]) await agent.send({ project_path: project, subject: 'Run finished', body: 'The export streams rows now.' });
   const now = Date.now();
   world.polls.push(
-    new Poll('ses-harbor-1', 'claude-code', harbor, 'Berth scheduler fix', now - 50 * 60_000),
-    new Poll('ses-harbor-2', 'claude-code', harbor, 'Tide window tests', now - 40 * 60_000),
-    new Poll('ses-harbor-3', 'claude-code', harbor, 'Docs sidebar', now - 30 * 60_000),
-    new Poll('ses-fern', 'codex', fern, 'Retry queue backoff', now - 20 * 60_000),
+    new Poll('ses-harbor-1', 'claude-code', harbor!, 'Berth scheduler fix', now - 80 * 60_000),
+    new Poll('ses-harbor-2', 'claude-code', harbor!, 'Tide window tests', now - 70 * 60_000),
+    new Poll('ses-harbor-3', 'claude-code', harbor!, 'Docs sidebar', now - 60 * 60_000),
+    new Poll('ses-harbor-4', 'claude-code', harbor!, 'Harbor lights', now - 55 * 60_000),
+    new Poll('ses-fern', 'codex', fern!, 'Retry queue backoff', now - 50 * 60_000),
+    new Poll('ses-quill', 'claude-code', quill!, 'Glossary links', now - 40 * 60_000),
+    new Poll('ses-ledger-1', 'claude-code', ledger!, 'Nightly sync retries', now - 30 * 60_000),
+    new Poll('ses-ledger-2', 'codex', ledger!, 'Invoice rounding', now - 20 * 60_000),
   );
 });
 
@@ -119,15 +124,20 @@ test.afterAll(async () => {
   }
 });
 
+const labelOf = (session: string) => world.polls.find((poll) => poll.session === session)!.label;
+
 interface RowRead {
   /** Pairs of the row's items whose painted boxes meet. */
   overlaps: string[];
-  /** Agents whose name is cut or spills out of its button. */
-  cutNames: string[];
-  /** The row's left and right against the dialog's. */
-  row: { left: number; right: number };
-  dialog: { left: number; right: number };
-  agents: number;
+  /** The row's box, the dialog's, and each item's top and bottom. */
+  row: { left: number; right: number; top: number; bottom: number; height: number };
+  dialog: { left: number; right: number; width: number };
+  lines: { name: string; top: number; bottom: number; middle: number }[];
+  /** To's own buttons in the row (one, whatever the count), and the stacked button's marks and words. */
+  toButtons: number;
+  marks: number;
+  words: string;
+  chips: number;
 }
 
 /** What the To row paints, item by item. */
@@ -138,7 +148,7 @@ function readRow(page: Page): Promise<RowRead> {
       for (let up: Element | null = el; up && up !== top; up = up.parentElement) if (['absolute', 'fixed'].includes(getComputedStyle(up).position)) return true;
       return false;
     };
-    const items = [...row.children].filter((el) => !floats(el, row));
+    const items = [...row.children].filter((el) => !floats(el, row) && (el as HTMLElement).offsetWidth > 0);
     const painted = items.map((el) => {
       const own = el.getBoundingClientRect();
       if (getComputedStyle(el).overflow !== 'visible') return { el, box: { left: own.left, right: own.right, top: own.top, bottom: own.bottom } };
@@ -154,7 +164,7 @@ function readRow(page: Page): Promise<RowRead> {
       }
       return { el, box };
     });
-    const name = (el: Element) => (el.getAttribute('data-compose-also') ?? el.getAttribute('data-compose-to') ?? el.className) || el.tagName;
+    const name = (el: Element) => (el.getAttribute('data-compose-to') ?? el.className) || el.tagName;
     const overlaps: string[] = [];
     for (let i = 0; i < painted.length; i++) {
       for (let j = i + 1; j < painted.length; j++) {
@@ -163,25 +173,71 @@ function readRow(page: Page): Promise<RowRead> {
         if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) overlaps.push(`${name(painted[i]!.el)} / ${name(painted[j]!.el)}`);
       }
     }
-    const buttons = [...row.querySelectorAll('[data-compose-to], [data-compose-also]')];
-    const cutNames = buttons.flatMap((button) => {
-      const b = button.querySelector('b') as HTMLElement | null;
-      if (!b) return [name(button)];
-      const own = button.getBoundingClientRect();
-      const r = b.getBoundingClientRect();
-      return b.scrollWidth > b.clientWidth + 0.5 || r.right > own.right + 0.5 || r.left < own.left - 0.5 ? [name(button)] : [];
-    });
+    const stack = row.querySelector('[data-compose-to-several]');
     const rr = row.getBoundingClientRect();
     const dr = dialog.getBoundingClientRect();
-    return { overlaps, cutNames, row: { left: rr.left, right: rr.right }, dialog: { left: dr.left, right: dr.right }, agents: buttons.length };
+    return {
+      overlaps,
+      row: { left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom, height: rr.height },
+      dialog: { left: dr.left, right: dr.right, width: dr.width },
+      lines: painted.map(({ el, box }) => ({ name: name(el), top: box.top, bottom: box.bottom, middle: (box.top + box.bottom) / 2 })),
+      toButtons: row.querySelectorAll('[data-compose-to]').length,
+      marks: stack ? stack.querySelectorAll('.ib-atile').length : 0,
+      words: stack?.querySelector('[data-swarm-to-count]')?.textContent ?? '',
+      chips: row.querySelectorAll('[data-compose-also], [data-compose-add-agent]').length,
+    };
   });
+}
+
+/** One line: To is the row's only line (as tall as with one agent), and every item sits on it, centred alike. */
+function expectOneLine(read: RowRead, what: string): void {
+  expect(read.overlaps, what).toEqual([]);
+  expect(read.row.height, `${what}: one line tall`).toBeLessThanOrEqual(50);
+  const stack = read.lines.find((line) => line.name.startsWith('ses-'))!;
+  for (const line of read.lines) {
+    expect(line.top, `${what}: ${line.name} inside the row`).toBeGreaterThanOrEqual(read.row.top - 0.5);
+    expect(line.bottom, `${what}: ${line.name} inside the row`).toBeLessThanOrEqual(read.row.bottom + 0.5);
+  }
+  // The Swarm badge and the draft's saved line are on To's line.
+  for (const end of ['ib-swarm-end', 'ib-cp-dsaved']) {
+    const line = read.lines.find((l) => l.name.split(' ').includes(end));
+    expect(line, `${what}: ${end} in the row`).toBeTruthy();
+    expect(Math.abs(line!.middle - stack.middle), `${what}: ${end} on To's line`).toBeLessThanOrEqual(4);
+  }
+  expect(read.row.left).toBeGreaterThanOrEqual(read.dialog.left - 0.5);
+  expect(read.row.right).toBeLessThanOrEqual(read.dialog.right + 0.5);
+}
+
+/** Opens To's list from the stacked button: each row leads with its session's name, the picked ones checked. */
+async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonly string[]): Promise<void> {
+  await dialog.locator('[data-compose-to-several]').click();
+  await expect(dialog.locator('[data-compose-picker]')).toBeVisible();
+  const rows = await dialog.evaluate((el, sessions) => {
+    const row = el.querySelector('.ib-cp-to')!.getBoundingClientRect();
+    const list = el.querySelector('[data-compose-picker]')!.getBoundingClientRect();
+    return {
+      under: list.top >= row.bottom - 2,
+      rows: sessions.map((session) => {
+        const option = el.querySelector(`[role="option"][data-compose-session="${session}"]`)!;
+        return { session, lead: option.querySelector('.ib-cp-oa')?.textContent ?? '', after: option.querySelector('.ib-cp-om')?.textContent ?? '', checked: !!option.querySelector('.ib-cp-check svg') };
+      }),
+    };
+  }, SESSIONS);
+  expect(rows.under, "the list opens under To's line").toBe(true);
+  for (const row of rows.rows) {
+    expect(row.lead, `${row.session} leads with its name`).toBe(labelOf(row.session));
+    expect(row.after, `${row.session}: its agent and project after`).toMatch(/^(Claude Code|Codex) · (harbor|fern-api|quill-docs|ledger)$/);
+    expect(row.checked, `${row.session} checked`).toBe(picked.includes(row.session));
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
 }
 
 for (const [width, height] of [
   [1440, 900],
   [1024, 768],
 ] as const) {
-  test(`${width} × ${height}: four agents in To, three of them Claude Code, none drawn over another`, async ({ page }) => {
+  test(`${width} × ${height}: four agents, then eight, in To: one line, their marks stacked, nothing drawn over anything`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     await page.goto(world.url);
@@ -192,16 +248,23 @@ for (const [width, height] of [
     await to.click();
     await dialog.locator(`[data-compose-session="${SESSIONS[0]}"]`).click();
     await expect(to).toHaveAttribute('data-compose-to', SESSIONS[0]!);
-    for (const session of SESSIONS.slice(1)) {
-      await dialog.locator('[data-compose-add-agent]').click();
+    // One agent: To's own button, its name first, and Add an agent.
+    await expect(to.locator('b')).toHaveText(labelOf(SESSIONS[0]!));
+    await dialog.locator('[data-compose-add-agent]').click();
+    await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
+    const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
+    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
+    for (const session of SESSIONS.slice(2, 4)) {
+      await stack.click();
       await dialog.locator(`[data-compose-session="${session}"]`).click();
-      await expect(dialog.locator(`[data-compose-also="${session}"]`)).toBeVisible();
     }
+    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('4 agents');
     const field = dialog.getByRole('textbox', { name: 'Message' });
     await field.fill('Split the berth scheduler work between you.');
     // The quiet save's line is in the row too, at its end.
     await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible({ timeout: 10_000 });
     await field.blur();
+    expect((await readRow(page)).dialog.width).toBeLessThanOrEqual(680.5);
 
     const badge = dialog.locator('[data-swarm-badge]');
     for (const pressed of [false, true]) {
@@ -210,24 +273,26 @@ for (const [width, height] of [
         await expect(badge).toHaveAttribute('aria-pressed', 'true');
       }
       const read = await readRow(page);
-      expect(read.agents, 'To and its three others').toBe(4);
-      expect(read.overlaps, `badge ${pressed ? 'pressed' : 'at rest'}`).toEqual([]);
-      expect(read.cutNames, `badge ${pressed ? 'pressed' : 'at rest'}`).toEqual([]);
-      expect(read.row.left).toBeGreaterThanOrEqual(read.dialog.left - 0.5);
-      expect(read.row.right).toBeLessThanOrEqual(read.dialog.right + 0.5);
+      expectOneLine(read, `four, badge ${pressed ? 'pressed' : 'at rest'}`);
+      expect([read.toButtons, read.marks, read.words, read.chips]).toEqual([1, 4, '4 agents', 0]);
     }
-    // Add an agent's list opens under the row's last line: it covers neither the agents nor the `+` that opened it.
-    await dialog.locator('[data-compose-add-agent]').click();
-    await expect(dialog.locator('[data-compose-picker]')).toBeVisible();
-    const covered = await dialog.evaluate((el) => {
-      const list = el.querySelector('[data-compose-picker]')!.getBoundingClientRect();
-      return [...el.querySelectorAll('.ib-cp-to [data-compose-to], .ib-cp-to [data-compose-also], .ib-cp-to [data-compose-add-agent]')]
-        .filter((item) => item.getBoundingClientRect().bottom > list.top + 0.5)
-        .map((item) => item.getAttribute('data-compose-also') ?? item.getAttribute('data-compose-to') ?? 'Add an agent');
-    });
-    expect(covered).toEqual([]);
-    await page.keyboard.press('Escape');
-    await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
+    // Hovering the stack names every agent in a Tip.
+    await stack.hover();
+    const tip = page.locator('[data-pn-tooltip]');
+    for (const session of SESSIONS.slice(0, 4)) await expect(tip).toContainText(labelOf(session));
+    await page.mouse.move(0, 0);
+    await expectListNamesFirst(page, dialog, SESSIONS.slice(0, 4));
+
+    // Eight: still one line, five marks, the count says the rest.
+    for (const session of SESSIONS.slice(4)) {
+      await stack.click();
+      await dialog.locator(`[data-compose-session="${session}"]`).click();
+    }
+    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('8 agents');
+    const eight = await readRow(page);
+    expectOneLine(eight, 'eight');
+    expect([eight.toButtons, eight.marks, eight.words, eight.chips]).toEqual([1, 5, '8 agents', 0]);
+    await expectListNamesFirst(page, dialog, SESSIONS);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   });
