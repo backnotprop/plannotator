@@ -5616,7 +5616,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farConnection: (session) => farTags.connectionOf(session),
     store,
     serverSession,
-    resolveRoot: async (path) => (await projectRoots.resolveNamed(path)).root,
+    // The root, and the linked worktree a session works in (the To list tells two alike sessions apart by it).
+    resolveRoot: (path) => projectRoots.resolveNamed(path),
     outdatedOf: (host, plugin, folder) => {
       if (host === "claude-code") return claudeVerdicts.get({ loaded: plugin, folder });
       if (host === "pi") return piSessionOutdated(plugin, version, { pinned: piPinned() });

@@ -367,7 +367,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // To's machine switch (approval "inbox-launcher-machine-switch"): each linked machine's live sessions, from its last
   // read. Not for New review or a pull request's message: those go to an agent on this computer, in their projects.
   const otherMachines = !transport && !box && !onlyProjects;
-  const { linkedSessions, target, targetOn, targetMachineName, anyLive } = useLinkedTarget(otherMachines, there, projects, chosen);
+  const { linkedSessions, target, targetOn, targetMachineName, anyLive, targetApart } = useLinkedTarget(otherMachines, there, projects, chosen);
   const groups = useMemo(() => composeGroups(projects, current, lastSent), [projects, current, lastSent]);
   // Launch: a new session To names instead of a live one (the agent, and the project it starts in).
   // For a pull request (`pulls`): only its projects and no scratch folder, so the default start is where its agent works and nothing else is offered.
@@ -1222,7 +1222,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const noAgent = !!model && !anyLive && !canStart && !endedNote;
   const toValue = target ? target.session : start ? 'start' : endedNote ? 'ended' : 'choose';
   const targetName = target && !phone ? nameOf(target) : null; // Named first, shown and said alike (a phone as before).
-  const toName = composeToName({ target, name: targetName, machine: targetMachineName ?? null, start, ended: endedNote, loading });
+  const toName = composeToName({ target, name: targetName, apart: targetApart, machine: targetMachineName ?? null, start, ended: endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
   const toRowOf = () => phone || first.asking ? null : (
@@ -1254,7 +1254,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             disabled={!loading && !anyLive && !canStart && !endedNote}
           >
             {start ? null : target ? (
-              <ToSessionWords target={target} name={targetName} machine={targetMachineName ?? null} />
+              <ToSessionWords target={target} name={targetName} machine={targetMachineName ?? null} apart={targetApart} />
             ) : endedNote ? (
               <EndedTo ended={endedNote} />
             ) : (
