@@ -250,11 +250,12 @@ describe("createPiAIRuntime with a session bridge", () => {
 			const caps = async (runtime, query) => (await runtime.endpoints["/api/ai/capabilities"](
 				new Request("http://localhost/api/ai/capabilities" + query),
 			)).json();
-			const post = (runtime, path, body) => runtime.endpoints[path](new Request("http://localhost" + path, {
+			const post = (runtime, path, body, host = "localhost:4321") => runtime.endpoints[path](new Request("http://localhost" + path, {
 				method: "POST",
-				headers: { "Content-Type": "application/json", host: "localhost:4321" },
+				headers: { "Content-Type": "application/json", host },
 				body: JSON.stringify(body),
 			}));
+			const review = { mode: "code-review", review: { patch: "" } };
 			const withBridge = await createPiAIRuntime({ cwd: ${JSON.stringify(dir)}, sessionBridge: bridge, getServerPort: () => 4321 });
 			const without = await createPiAIRuntime({ cwd: ${JSON.stringify(dir)} });
 			if (!withBridge || !without) throw new Error("Pi AI runtime unavailable");
@@ -264,6 +265,20 @@ describe("createPiAIRuntime with a session bridge", () => {
 			const claudeSession = await post(withBridge, "/api/ai/session", { context: { mode: "code-review", review: { patch: "" } }, providerId: "claude-agent-sdk" });
 			// A question to the stand-in Qwen provider: answered by it, never by the session.
 			const session = await (await post(withBridge, "/api/ai/session", { context: { mode: "code-review", review: { patch: "" } }, providerId: "qwen-sdk" })).json();
+			// A separate provider runs with the owner's credentials: only a
+			// request the session itself would answer (a loopback Host with this
+			// port) may start or use one; anything else gets what a bridged
+			// server answered before they were offered there.
+			const reboundCreate = await post(withBridge, "/api/ai/session", { context: review, providerId: "claude-agent-sdk" }, "evil.example:4321");
+			const separateGuard = {
+				loopback: (await post(withBridge, "/api/ai/session", { context: review, providerId: "claude-agent-sdk" }, "127.0.0.1:4321")).status,
+				rebound: reboundCreate.status + " " + (await reboundCreate.json()).error,
+				otherPort: (await post(withBridge, "/api/ai/session", { context: review, providerId: "claude-agent-sdk" }, "localhost:9999")).status,
+				reboundQuery: (await post(withBridge, "/api/ai/query", { sessionId: session.sessionId, prompt: "ping" }, "evil.example:4321")).status,
+				// The bridge's own guard is unchanged.
+				bridgeLoopback: (await post(withBridge, "/api/ai/session", { context: review, providerId: "session-bridge" })).status,
+				bridgeRebound: (await post(withBridge, "/api/ai/session", { context: review, providerId: "session-bridge" }, "evil.example:4321")).status,
+			};
 			const stream = await (await post(withBridge, "/api/ai/query", { sessionId: session.sessionId, prompt: "ping" })).text();
 			const events = stream.split("\\n").filter((l) => l.startsWith("data: ") && l !== "data: [DONE]").map((l) => JSON.parse(l.slice(6)));
 			const plain = await caps(without, "");
@@ -276,6 +291,7 @@ describe("createPiAIRuntime with a session bridge", () => {
 				codex: { modelIds: codexEntry.models.map((m) => m.id), modelsSource: codexEntry.modelsSource, toolVersion: codexEntry.toolVersion },
 				claudeToolVersion: claude.providers.find((p) => p.id === "claude-agent-sdk")?.toolVersion ?? null,
 				claudeSessionStatus: claudeSession.status,
+				separateGuard,
 				qwenAnswer: events.filter((e) => e.type === "text_delta").map((e) => e.delta).join(""),
 				bridgeAsks: asks.length,
 				withoutBridgeHasCodex: plain.providers.some((p) => p.id === "codex-sdk"),
@@ -305,6 +321,14 @@ describe("createPiAIRuntime with a session bridge", () => {
 			codex: { modelIds: [FAKE_CODEX_MODEL], modelsSource: "discovered", toolVersion: "0.999.0" },
 			claudeToolVersion: "2.1.999",
 			claudeSessionStatus: 200,
+			separateGuard: {
+				loopback: 200,
+				rebound: '503 Provider "claude-agent-sdk" not found',
+				otherPort: 503,
+				reboundQuery: 404,
+				bridgeLoopback: 200,
+				bridgeRebound: 403,
+			},
 			qwenAnswer: "pong",
 			bridgeAsks: 0,
 			withoutBridgeHasCodex: true,

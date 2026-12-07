@@ -15,6 +15,12 @@ interface AIConfigBarProps {
   onModelChange: (model: string) => void;
   onReasoningEffortChange: (effort: string | null) => void;
   hasSession: boolean;
+  /**
+   * A question is in flight (streaming, creating its session, or waiting on a
+   * busy "Ask this session" choice): with "Ask this session" offered, the
+   * provider picker is disabled. Other hosts keep the picker as it was.
+   */
+  busy?: boolean;
   /** Optional muted line on how to get "Ask this session" (askSessionSetupHint). */
   setupHint?: string | null;
 }
@@ -28,6 +34,7 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   onModelChange,
   onReasoningEffortChange,
   hasSession,
+  busy = false,
   setupHint,
 }) => {
   // "Ask this session" leads the provider list and is the default; the server
@@ -78,6 +85,11 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   const activeEffort = selectedReasoningEffort ?? defaultEffort ?? '';
 
   const handleProviderSelect = (id: string) => {
+    // Picking what is already picked changes nothing: no new chat session,
+    // and nothing in flight is stopped. A pick while a question is answered
+    // never happens (the picker is disabled then); switching away from "Ask
+    // this session" must not cancel the turn the agent is running.
+    if (id === effectiveProviderId || (busy && sessionBridge)) return;
     if (hasSession) setShowSessionNote(true);
     onProviderChange(id);
   };
@@ -105,12 +117,17 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   return (
     <>
     <div className="relative border-t border-border/50 px-2 py-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-ai-config-bar="">
-      {providers.length > 1 ? (
+      {providers.length > 1 && sessionBridge ? (
         // min-w-0: in a narrow panel the label ("Ask this session · Claude
         // Code") truncates instead of pushing the bar wider than the panel.
-        <div className="flex min-w-0 [&>[data-option-picker]]:flex [&>[data-option-picker]]:min-w-0 [&>[data-option-picker]>button]:min-w-0">
-          <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} title="AI provider" />
+        // -my-0.5 takes back the trigger's own padding, so the untouched bar
+        // is as tall as the plain session label it replaces. No title: the
+        // label already says what it is.
+        <div className="-my-0.5 flex min-w-0 [&>[data-option-picker]]:flex [&>[data-option-picker]]:min-w-0 [&>[data-option-picker]>button]:min-w-0">
+          <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} disabled={busy} />
         </div>
+      ) : providers.length > 1 ? (
+        <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} title="AI provider" />
       ) : (
         <span className="flex items-center gap-1.5">
           <Icon className="w-3.5 h-3.5 flex-shrink-0" />

@@ -49,7 +49,39 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
         body: JSON.stringify({ providerId: "claude-agent-sdk", context: { mode: "code-review", review: { patch: "" } } }),
       }));
       const freshStatus = fresh.status;
-      const freshSession = typeof (await fresh.json()).sessionId === "string";
+      const freshId = (await fresh.json()).sessionId;
+      const freshSession = typeof freshId === "string";
+      // A separate provider runs with the owner's credentials: only a request
+      // the session itself would answer may start or use one. Anything else
+      // gets what a bridged server answered before they were offered there.
+      const separateWith = (headers) => runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ providerId: "claude-agent-sdk", context: { mode: "code-review", review: { patch: "" } } }),
+      }));
+      const separateStatus = {};
+      for (const [name, headers] of [
+        ["127.0.0.1", { host: "127.0.0.1:4321" }],
+        ["evil.example", { host: "evil.example:4321" }],
+        ["no port", { host: "localhost" }],
+        ["through tailscale", { host: "localhost:4321", "x-forwarded-for": "100.101.102.103" }],
+      ]) {
+        const res = await separateWith(headers);
+        separateStatus[name] = res.status === 503 ? "503 " + (await res.json()).error : res.status;
+      }
+      const separateQueryStatus = (await runtime.endpoints["/api/ai/query"](new Request("http://localhost/api/ai/query", {
+        method: "POST",
+        headers: { host: "evil.example:4321" },
+        body: JSON.stringify({ sessionId: freshId, prompt: "q" }),
+      }))).status;
+      const separateAbortStatus = (await runtime.endpoints["/api/ai/abort"](new Request("http://localhost/api/ai/abort", {
+        method: "POST",
+        headers: { host: "evil.example:4321" },
+        body: JSON.stringify({ sessionId: freshId }),
+      }))).status;
+      const listedFor = async (host) => (await (await runtime.endpoints["/api/ai/sessions"](new Request("http://localhost/api/ai/sessions", { headers: { host } }))).json())
+        .some((s) => s.sessionId === freshId);
+      const separateListed = { local: await listedFor("localhost:4321"), rebound: await listedFor("evil.example:4321") };
       const createWithHost = (host) => runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
         method: "POST",
         headers: { host },
@@ -100,6 +132,10 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
         defaultProvider: caps.defaultProvider,
         freshStatus,
         freshSession,
+        separateStatus,
+        separateQueryStatus,
+        separateAbortStatus,
+        separateListed,
         codexRanOnProbe,
         label: bridgeEntry.label,
         status: bridgeEntry.sessionBridge.status,
@@ -131,6 +167,15 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
       defaultProvider: "session-bridge",
       freshStatus: 200,
       freshSession: true,
+      separateStatus: {
+        "127.0.0.1": 200,
+        "evil.example": '503 Provider "claude-agent-sdk" not found',
+        "no port": '503 Provider "claude-agent-sdk" not found',
+        "through tailscale": '503 Provider "claude-agent-sdk" not found',
+      },
+      separateQueryStatus: 404,
+      separateAbortStatus: 404,
+      separateListed: { local: true, rebound: false },
       codexRanOnProbe: false,
       label: "Ask this session · OpenCode",
       status: "ready",
@@ -373,6 +418,65 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
     expect(result.lan).toContain("claude-agent-sdk");
     expect(result.pollTunnel).toBe(200);
     expect(result.pollLan).toBe(404);
+  }, 15_000);
+
+  // A tailnet-published session: a separate provider is reachable exactly
+  // where the session is (this machine's tabs, the owner's tab through serve),
+  // while tailnet peers keep their own SDK-only endpoints, as before.
+  test("tailnet: separate providers follow the session's own guard; peers keep theirs", async () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-tailnet-runtime-"));
+    tempDirs.push(dir);
+    fakeCodex(dir);
+    const runner = join(dir, "runner.ts");
+    const runtimeUrl = pathToFileURL(join(import.meta.dir, "ai-runtime.ts")).href;
+    writeFileSync(runner, `
+      import { createAIRuntime } from ${JSON.stringify(runtimeUrl)};
+      const bridge = { host: "opencode", modes: { turn: true, transient: false }, status: () => "ready", ask: () => {} };
+      // Stand-in gate: who sent the request is named by a test header.
+      const tailnet = {
+        audience: (req) => req.headers.get("x-test-audience") ?? "local",
+        askAllowed: (req, localAllowed) => {
+          const who = req.headers.get("x-test-audience") ?? "local";
+          return who === "owner" ? true : who === "local" ? localAllowed(req) : false;
+        },
+      };
+      const runtime = await createAIRuntime({ cwd: ${JSON.stringify(dir)}, sessionBridge: bridge, getServerPort: () => 4321, tailnet });
+      const create = async (providerId, headers) => (await runtime.endpoints["/api/ai/session"](new Request("http://localhost/api/ai/session", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ providerId, context: { mode: "code-review", review: { patch: "" } } }),
+      }))).status;
+      const result = {
+        local: await create("claude-agent-sdk", { host: "localhost:4321" }),
+        localRebound: await create("claude-agent-sdk", { host: "evil.example:4321" }),
+        owner: await create("claude-agent-sdk", { host: "studio.example.ts.net", "x-test-audience": "owner" }),
+        peer: await create("claude-agent-sdk", { host: "studio.example.ts.net", "x-test-audience": "peer" }),
+        peerBridge: await create("session-bridge", { host: "studio.example.ts.net", "x-test-audience": "peer" }),
+        ownerBridge: await create("session-bridge", { host: "studio.example.ts.net", "x-test-audience": "owner" }),
+        localReboundBridge: await create("session-bridge", { host: "evil.example:4321" }),
+      };
+      runtime.dispose();
+      console.log(JSON.stringify(result));
+    `);
+    const proc = Bun.spawn([process.execPath, runner], {
+      cwd: import.meta.dir,
+      env: { ...process.env, PATH: `${dir}:/usr/bin:/bin`, PLANNOTATOR_URL_HOST: "" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    expect(exitCode, stderr).toBe(0);
+    expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toEqual({
+      local: 200,
+      localRebound: 503,
+      owner: 200,
+      // A peer's own endpoints: the SDK providers, never the bridge.
+      peer: 200,
+      peerBridge: 503,
+      ownerBridge: 200,
+      localReboundBridge: 403,
+    });
   }, 15_000);
 
   // The CLI's --tailscale path: the session is reachable from the tailnet, so

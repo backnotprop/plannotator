@@ -103,6 +103,8 @@ export const AITab: React.FC<AITabProps> = ({
   // A separate provider picked instead of that session stops for real.
   const selectedProvider = aiProviders.find(p => p.id === aiConfig?.providerId);
   const stopListensOnly = listenOnly && (!selectedProvider || isSessionBridgeProvider(selectedProvider));
+  // A question being answered, or waiting on a busy "Ask this session" choice.
+  const questionInFlight = isStreaming || isCreatingSession || hasPendingBusyChoice(messages);
   const scrollRef = useRef<HTMLDivElement>(null);
   // File chat groups default to expanded; this tracks the ones the user has
   // explicitly collapsed (inverted set), so a freshly-shown file's chat is
@@ -230,6 +232,7 @@ export const AITab: React.FC<AITabProps> = ({
           selectedReasoningEffort={aiConfig?.reasoningEffort ?? null}
           onReasoningEffortChange={(effort) => onAIConfigChange?.({ reasoningEffort: effort })}
           hasSession={hasAISession}
+          busy={questionInFlight}
           setupHint={askSessionSetupHint}
         />
         {onAskGeneral && <GeneralInput value={generalInput} onChange={setGeneralInput} onSubmit={handleGeneralSubmit} disabled={isStreaming} isStreaming={isStreaming} onStop={onStop} observationOnly={stopListensOnly} />}
@@ -337,6 +340,7 @@ export const AITab: React.FC<AITabProps> = ({
         selectedReasoningEffort={aiConfig?.reasoningEffort ?? null}
         onReasoningEffortChange={(effort) => onAIConfigChange?.({ reasoningEffort: effort })}
         hasSession={hasAISession}
+        busy={questionInFlight}
         setupHint={askSessionSetupHint}
       />
 

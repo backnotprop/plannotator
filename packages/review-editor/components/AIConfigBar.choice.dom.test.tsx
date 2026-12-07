@@ -11,7 +11,10 @@
  * pickers wrong; the pick is saved as the default provider (so a review
  * without a session would start on it); it is lost on a capabilities refresh
  * or a reload of the same review, or survives into the next review; the
- * answers of a mixed chat cannot be told apart.
+ * answers of a mixed chat cannot be told apart; a pick while the session is
+ * answering (or of what is already picked) resets the chat and so cancels the
+ * agent's running turn; the saved provider paints before the session on load;
+ * a pick restored after a reload never loads its model list.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React, { act, useCallback } from 'react';
@@ -24,6 +27,7 @@ const hasDom = typeof document !== 'undefined';
 const tabModule = hasDom ? await import('./AITab') : null;
 const configModule = hasDom ? await import('@plannotator/ui/hooks/useAIProviderConfig') : null;
 const providerModule = hasDom ? await import('@plannotator/ui/utils/aiProvider') : null;
+const activationModule = hasDom ? await import('@plannotator/ui/hooks/useAIProviderActivation') : null;
 
 const BRIDGE: AIProviderOption = {
   id: 'session-bridge',
@@ -68,24 +72,36 @@ afterEach(() => {
 });
 
 /** AITab as App.tsx wires it: a provider pick holds for this review only while a bridge is offered. */
-function Review({ providers, pickKey, messages = [] }: { providers: AIProviderOption[]; pickKey: string | null; messages?: AIChatEntry[] }) {
+function Review({ providers, pickKey, messages = [], isStreaming = false, isCreatingSession = false, onConfigChange, onRender }: {
+  providers: AIProviderOption[];
+  pickKey: string | null;
+  messages?: AIChatEntry[];
+  isStreaming?: boolean;
+  isCreatingSession?: boolean;
+  /** Every change the bar asks for (App.tsx resets the AI session on each). */
+  onConfigChange?: (config: { providerId?: string | null }) => void;
+  /** The selection each render hands the panel. */
+  onRender?: (providerId: string | null) => void;
+}) {
   const { AITab } = tabModule!;
   const { aiConfig, applyConfigChange } = configModule!.useAIProviderConfig({
     providers,
     defaultProvider: providers[0]?.id ?? null,
-    available: true,
+    available: providers.length > 0,
     origin: 'claude-code',
     pagePickKey: pickKey,
   });
+  onRender?.(aiConfig.providerId);
   const hasBridge = providers.some(providerModule!.isSessionBridgeProvider);
   const onChange = useCallback((config: { providerId?: string | null; model?: string | null; reasoningEffort?: string | null }) => {
+    onConfigChange?.(config);
     applyConfigChange(config, hasBridge && config.providerId ? { persist: false } : undefined);
-  }, [applyConfigChange, hasBridge]);
+  }, [applyConfigChange, hasBridge, onConfigChange]);
   return (
     <AITab
       messages={messages}
-      isCreatingSession={false}
-      isStreaming={false}
+      isCreatingSession={isCreatingSession}
+      isStreaming={isStreaming}
       onScrollToLines={() => {}}
       onAskGeneral={() => {}}
       aiProviders={providers}
@@ -195,6 +211,104 @@ describe.if(hasDom)('code review Ask AI: the session or a separate provider', ()
 
     render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="review-2:provider" />);
     expect(triggers()).toEqual(['Ask this session · Claude Code']);
+  });
+
+  test('picking what is already picked changes nothing, so a running answer is never reset', () => {
+    const changes: Array<{ providerId?: string | null }> = [];
+    render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" onConfigChange={(c) => changes.push(c)} />);
+    choose('Ask this session · Claude Code');
+    expect(changes).toEqual([]);
+    choose('Codex');
+    choose('Codex');
+    expect(changes).toEqual([{ providerId: 'codex-sdk' }]);
+  });
+
+  test('while a question is in flight the provider picker is disabled and opens nothing', () => {
+    const streaming: AIChatEntry = {
+      question: { id: 'q1', prompt: 'why?', createdAt: 1 },
+      response: { questionId: 'q1', text: 'because', isStreaming: true, createdAt: 1, providerId: 'session-bridge' },
+    };
+    const busyChoice: AIChatEntry = {
+      question: { id: 'q2', prompt: 'and?', createdAt: 1 },
+      response: { questionId: 'q2', text: '', isStreaming: false, createdAt: 1, providerId: 'session-bridge', error: 'busy', errorCode: providerModule!.SESSION_ASK_ERROR_CODES.agentBusy },
+    };
+    const changes: Array<{ providerId?: string | null }> = [];
+    const onConfigChange = (c: { providerId?: string | null }) => void changes.push(c);
+    const providerTrigger = () => bar().querySelector<HTMLButtonElement>('[data-option-picker] > button')!;
+    const states: Array<Partial<React.ComponentProps<typeof Review>>> = [
+      { messages: [streaming], isStreaming: true },
+      { messages: [streaming], isCreatingSession: true },
+      { messages: [busyChoice] },
+    ];
+    for (const state of states) {
+      render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" onConfigChange={onConfigChange} {...state} />);
+      expect(providerTrigger().disabled).toBe(true);
+      act(() => providerTrigger().click());
+      expect(bar().querySelectorAll('button[aria-pressed]')).toHaveLength(0);
+      expect(providerTrigger().getAttribute('aria-expanded')).toBe('false');
+    }
+    expect(changes).toEqual([]);
+
+    // Answered: the picker works again.
+    render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" onConfigChange={onConfigChange} messages={[{ ...streaming, response: { ...streaming.response, isStreaming: false } }]} />);
+    expect(providerTrigger().disabled).toBe(false);
+    choose('Claude');
+    expect(changes).toEqual([{ providerId: 'claude-agent-sdk' }]);
+  });
+
+  test('the untouched picker carries no tooltip', () => {
+    render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" />);
+    expect(bar().querySelector('[title]')).toBeNull();
+  });
+
+  test('on load the bar shows the session from its first paint, whatever provider was saved', () => {
+    providerModule!.saveAIProviderSelection({ providerId: 'claude-agent-sdk', model: 'sonnet', origin: null });
+    const seen: Array<string | null> = [];
+    // Before capabilities: no providers yet.
+    render(<Review providers={[]} pickKey="k1" onRender={(id) => seen.push(id)} />);
+    seen.length = 0;
+    render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" onRender={(id) => seen.push(id)} />);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen)).toEqual(new Set(['session-bridge']));
+    expect(triggers()).toEqual(['Ask this session · Claude Code']);
+  });
+
+  test('after a reload, the provider picked for this review loads its model list', () => {
+    const realFetch = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return Response.json({ available: true, providers: [BRIDGE, CLAUDE, CODEX], defaultProvider: 'session-bridge' });
+    }) as typeof fetch;
+    try {
+      // App.tsx's wiring: opening the Ask AI panel activates the selection,
+      // as picked when it is the person's pick for this review.
+      function Panel({ pickKey }: { pickKey: string }) {
+        const providers = [BRIDGE, CLAUDE, CODEX];
+        const { aiConfig, providerPicked } = configModule!.useAIProviderConfig({
+          providers, defaultProvider: 'session-bridge', available: true, origin: 'claude-code', pagePickKey: pickKey,
+        });
+        const activate = activationModule!.useAIProviderActivation({ providers, onCapabilities: () => {} });
+        React.useEffect(() => {
+          activate(aiConfig.providerId, providerPicked ? { picked: true } : undefined);
+        }, [aiConfig.providerId, providerPicked, activate]);
+        return null;
+      }
+      window.sessionStorage.setItem('review-1:provider', 'codex-sdk');
+      render(<Panel pickKey="review-1:provider" />);
+      expect(urls).toContain('/api/ai/capabilities?activate=codex-sdk');
+
+      // Without a pick for this review: the session, and no provider started.
+      urls.length = 0;
+      act(() => root!.unmount());
+      root = null;
+      host!.remove();
+      host = null;
+      render(<Panel pickKey="review-2:provider" />);
+      expect(urls.filter((u) => u.includes('codex-sdk') || u.includes('claude-agent-sdk'))).toEqual([]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 
   test('a mixed chat says who answered each question; an unmixed one does not', () => {

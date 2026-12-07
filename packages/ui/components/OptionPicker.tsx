@@ -47,6 +47,8 @@ export interface OptionPickerProps {
   footerAction?: { label: string; onClick: () => void };
   keysStayInList?: boolean;
   plainGroupLabels?: boolean;
+  /** The trigger reads and looks disabled and does not open. */
+  disabled?: boolean;
 }
 
 const TRIGGER: Record<OptionPickerTrigger, string> = {
@@ -68,6 +70,7 @@ export function OptionPicker({
   footerAction,
   keysStayInList = false,
   plainGroupLabels = false,
+  disabled = false,
 }: OptionPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -104,16 +107,17 @@ export function OptionPicker({
       <button
         type="button"
         title={title}
-        aria-expanded={open}
+        aria-expanded={open && !disabled}
+        disabled={disabled}
         onClick={() => (open ? close() : setOpen(true))}
-        className={TRIGGER[trigger]}
+        className={cn(TRIGGER[trigger], 'disabled:cursor-not-allowed disabled:opacity-50', trigger === 'text' && 'disabled:hover:bg-transparent')}
       >
         {icon ?? current?.icon}
         {label && <span className="text-muted-foreground">{label}:</span>}
         <span className={cn('truncate', trigger === 'field' ? 'min-w-0 flex-1 text-foreground' : trigger === 'pill' ? 'max-w-[260px] text-foreground' : '')}>{shown}</span>
         <ChevronDown className={cn('shrink-0 text-muted-foreground/60 transition-transform', open && 'rotate-180')} size={11} />
       </button>
-      {open && (
+      {open && !disabled && (
         <>
           <div className="fixed inset-0 z-10" onClick={close} />
           <div

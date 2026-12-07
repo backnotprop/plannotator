@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Origin } from '@plannotator/core/agents';
 import {
+  findSessionBridge,
   getAIProviderSettings,
   resolveAIProviderSelection,
   resolveAIModelForProvider,
@@ -90,6 +91,9 @@ export function useAIProviderConfig({
   const loadedPickKeyRef = useRef<string | null>(null);
   const pagePickKeyRef = useRef(pagePickKey);
   pagePickKeyRef.current = pagePickKey;
+  // Whether the resolver below has run on a provider list yet. Until it has,
+  // the selection is still the saved one from the cookie.
+  const [resolved, setResolved] = useState(false);
 
   // Auto-resolve provider/model once capabilities are known.
   useEffect(() => {
@@ -120,6 +124,7 @@ export function useAIProviderConfig({
         reasoningEffort: selection.model ? (prev.reasoningEffortByModel[selection.model] ?? null) : null,
       };
     });
+    setResolved(true);
   }, [available, providers, defaultProvider, origin, pagePickKey]);
 
   // Update the selection (provider/model/effort). Does NOT reset the session —
@@ -179,5 +184,20 @@ export function useAIProviderConfig({
     [providers, origin],
   );
 
-  return { aiConfig, applyConfigChange };
+  // With "Ask this session" offered, the session is what shows (and what a
+  // question would go to) until the resolver has run: the saved provider must
+  // not paint for a frame before the selection settles on the session.
+  const sessionBridge = findSessionBridge(providers);
+  const shownConfig = useMemo(
+    () => !resolved && sessionBridge && aiConfig.providerId !== sessionBridge.id
+      ? { ...aiConfig, providerId: sessionBridge.id, model: null, reasoningEffort: null }
+      : aiConfig,
+    [resolved, sessionBridge, aiConfig],
+  );
+
+  // The selection is the person's own pick for this page (made here, or
+  // restored after a reload of the same review), not the resolver's default.
+  const providerPicked = !!shownConfig.providerId && shownConfig.providerId === sessionPickRef.current;
+
+  return { aiConfig: shownConfig, applyConfigChange, providerPicked };
 }

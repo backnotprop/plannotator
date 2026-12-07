@@ -204,6 +204,8 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 			})
 			: undefined;
 
+		const askSessionAllowed = (req: Request) =>
+			isLoopbackHostHeader(req.headers.get("host"), options.getServerPort?.(), localHostname);
 		return {
 			...(peerEndpoints ? { peerEndpoints } : {}),
 			endpoints: ai.createAIEndpoints({
@@ -211,8 +213,12 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 				sessionManager,
 				getCwd: options.getCwd,
 				beforeProviderSession: discovery.beforeProviderSession,
-				authorizeSessionBridgeRequest: (req: Request) =>
-					isLoopbackHostHeader(req.headers.get("host"), options.getServerPort?.(), localHostname),
+				authorizeSessionBridgeRequest: askSessionAllowed,
+				// Beside the bridge, the separate providers (the owner's
+				// credentials) are reachable only where the session itself is;
+				// everyone else gets what a bridged server gave before they were
+				// offered there: not found.
+				...(bridgeProvider ? { authorizeSeparateProviderRequest: askSessionAllowed } : {}),
 				...(pullBridge ? { pullBridge } : {}),
 			}),
 			dispose: () => {

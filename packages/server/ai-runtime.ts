@@ -308,12 +308,17 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
       }
     : null;
 
+  const askSessionAllowed = tailnet ? (req: Request) => tailnet.askAllowed(req, localBridgeRequest) : localBridgeRequest;
   const endpoints = createAIEndpoints({
     registry,
     sessionManager,
     getCwd: options.getCwd,
     beforeProviderSession: discovery.beforeProviderSession,
-    authorizeSessionBridgeRequest: tailnet ? (req) => tailnet.askAllowed(req, localBridgeRequest) : localBridgeRequest,
+    authorizeSessionBridgeRequest: askSessionAllowed,
+    // Beside the bridge, the separate providers (the owner's credentials) are
+    // reachable only where the session itself is; everyone else gets what a
+    // bridged server gave before they were offered there: not found.
+    ...(bridgeProvider ? { authorizeSeparateProviderRequest: askSessionAllowed } : {}),
     ...(servedPullBridge ? { pullBridge: servedPullBridge } : {}),
   });
 

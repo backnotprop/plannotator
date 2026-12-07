@@ -702,13 +702,21 @@ export function useAIChat({
     });
   }, [updatePermissions]);
 
+  // A provider or model switch. A question still in flight is closed as
+  // superseded, never stopped: with "Ask this session" that lets the agent
+  // finish the turn it is running (a separate provider's turn ends as on
+  // Stop). The answer's own request is cancelled only after the server has
+  // the supersede, since a dropped stream alone would end the agent's turn.
   const resetSession = useCallback(() => {
     sessionEpochRef.current += 1;
     createRequestRef.current += 1;
-    if (abortRef.current) {
-      abortRef.current.abort();
+    const inFlight = abortRef.current;
+    if (inFlight) {
       abortRef.current = null;
-      pendingAbortRef.current = postServerAbort();
+      supersededRef.current.add(inFlight);
+      const pending = postServerAbort('supersede');
+      pendingAbortRef.current = pending;
+      void pending.finally(() => inFlight.abort());
     }
     setSessionId(null);
     updateMessages(prev => prev.map(m => m.response.isStreaming || m.response.status
