@@ -5200,7 +5200,13 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-filterable]) { width: min(480px, calc(100% - 28px)); }
 /* OpenCode's Agent column (build, plan) beside the model and the variant: the same room as a filterable list. */
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-compose-choice-menu="primary_agent"]) { width: min(480px, calc(100% - 28px)); }
-.ib-cp-to[data-start] { flex-wrap: wrap; row-gap: 0; }
+/* A new session's To is one line too (no second row under it): "in <project>" keeps its words, the name (down to its
+   5ch, never under its neighbour) and the agents' stack give way, and the draft's saved line shows whole or not at all: where it does not fit it wraps inside its own
+   one-line box (after the empty ::before) and is clipped, never cut to "Dra…" nor sent to a line of its own. */
+.ib-cp-to[data-start] > .ib-cp-startin { flex: none; }
+.ib-cp-to[data-start] > .ib-cp-toname { min-width: min-content; }
+.ib-cp-to[data-start] > .ib-cp-dsaved { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 1 1 0; min-width: 0; height: var(--ib-cp-tdlh, 20px); align-self: center; overflow: hidden; margin-left: 0; line-height: var(--ib-cp-tdlh, 20px); }
+.ib-cp-to[data-start] > .ib-cp-dsaved::before { content: ""; flex: 1 0 0; height: var(--ib-cp-tdlh, 20px); }
 /* Trust and start (approval "inbox-launch-trust-compose"). The question circle, quiet as any icon button unless the folder has hooks or similar;
    its details, the Inbox's popover at the button (`.ib-state.ib-nmpop`, a sheet on a phone), over the dialog: nothing under it moves. */
 .ib-cp-foot { position: relative; }

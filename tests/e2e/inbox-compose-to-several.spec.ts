@@ -12,7 +12,8 @@
  * session in another, and three more elsewhere. At 1440 × 900 and 1024 × 768 (the dialog is 680 px wide at both),
  * with four agents and with eight, the badge at rest and pressed and the draft's saved line showing: what each item of
  * the To row paints meets no other item's, the row is one line tall, and the Swarm badge and the saved line sit on
- * that line.
+ * that line. With a new session in To and another agent, To is one line too: the saved line gives way, shown whole or
+ * not at all.
  *
  * Nothing is mocked: `plannotator inbox --background` under a temp HOME and PLANNOTATOR_DATA_DIR. Build the binary
  * first (see inbox.spec.ts).
@@ -20,11 +21,12 @@
 
 import { expect, test, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { INBOX_BRIDGE_POLL_PATH, INBOX_TAGS_POLL_FIELD } from '../../packages/shared/inbox/connection';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -38,6 +40,7 @@ interface World {
   polls: Poll[];
 }
 let world: World;
+let fake: FakeClaude | undefined;
 
 /** One live session: the bridge's long-poll, as a current connection sends it, with its label. */
 class Poll {
@@ -78,8 +81,19 @@ test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-compose-to-several-e2e-');
   const dataDir = join(root, 'data');
+  // A fake `claude` on the sandbox's launch PATH and Plannotator's plugin on in its agent home: New message offers
+  // "New Claude Code session" (the last test: a new session in To with other agents).
+  const bin = join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(dataDir, 'agents-home', '.claude'), { recursive: true });
+  writeFileSync(join(dataDir, 'agents-home', '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   const env = {
-    PATH: process.env.PATH ?? '',
+    PATH: `${bin}:${process.env.PATH ?? ''}`,
+    SHELL: fake.shell,
+    PLANNOTATOR_TEST_SANDBOX: root,
+    PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
     HOME: root,
     CLAUDE_CONFIG_DIR: join(root, '.claude'),
     CODEX_HOME: join(root, '.codex'),
@@ -119,6 +133,7 @@ test.afterAll(async () => {
     if (!world) return;
     await Promise.all(world.polls.map((poll) => poll.stop()));
     await world.agent.close().catch(() => {});
+    fake?.stopAll();
   } finally {
     await removeInboxScratch();
   }
@@ -133,6 +148,10 @@ interface RowRead {
   row: { left: number; right: number; top: number; bottom: number; height: number };
   dialog: { left: number; right: number; width: number };
   lines: { name: string; top: number; bottom: number; middle: number }[];
+  /** The stacked button's box: To's line. */
+  stack: { top: number; bottom: number; middle: number };
+  /** The draft's saved line: its words all shown in its box, all clipped away (no room), or cut (neither). */
+  saved: 'whole' | 'hidden' | 'cut' | 'none';
   /** To's own buttons in the row (one, whatever the count), and the stacked button's marks and words. */
   toButtons: number;
   marks: number;
@@ -148,13 +167,18 @@ function readRow(page: Page): Promise<RowRead> {
       for (let up: Element | null = el; up && up !== top; up = up.parentElement) if (['absolute', 'fixed'].includes(getComputedStyle(up).position)) return true;
       return false;
     };
+    // Inside a box that clips (overflow hidden), nothing paints past that box: its own box stands for it.
+    const clipped = (el: Element, top: Element) => {
+      for (let up = el.parentElement; up && up !== top; up = up.parentElement) if (getComputedStyle(up).overflow !== 'visible') return true;
+      return false;
+    };
     const items = [...row.children].filter((el) => !floats(el, row) && (el as HTMLElement).offsetWidth > 0);
     const painted = items.map((el) => {
       const own = el.getBoundingClientRect();
       if (getComputedStyle(el).overflow !== 'visible') return { el, box: { left: own.left, right: own.right, top: own.top, bottom: own.bottom } };
       const box = { left: own.left, right: own.right, top: own.top, bottom: own.bottom };
       for (const d of el.querySelectorAll('*')) {
-        if (floats(d, el)) continue;
+        if (floats(d, el) || clipped(d, el)) continue;
         const r = d.getBoundingClientRect();
         if (!r.width || !r.height) continue;
         box.left = Math.min(box.left, r.left);
@@ -174,12 +198,26 @@ function readRow(page: Page): Promise<RowRead> {
       }
     }
     const stack = row.querySelector('[data-compose-to-several]');
+    const sr = stack!.getBoundingClientRect();
     const rr = row.getBoundingClientRect();
     const dr = dialog.getBoundingClientRect();
+    let saved: RowRead['saved'] = 'none';
+    const savedEl = row.querySelector('.ib-cp-dsaved');
+    if (savedEl) {
+      const box = savedEl.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(savedEl);
+      const words = range.getBoundingClientRect();
+      const inside = words.left >= box.left - 0.5 && words.right <= box.right + 0.5 && words.top >= box.top - 0.5 && words.bottom <= box.bottom + 0.5;
+      const away = getComputedStyle(savedEl).overflow !== 'visible' && (box.width < 0.5 || words.top >= box.bottom - 0.5 || words.right <= box.left + 0.5 || words.left >= box.right - 0.5);
+      saved = inside ? 'whole' : away ? 'hidden' : 'cut';
+    }
     return {
       overlaps,
       row: { left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom, height: rr.height },
       dialog: { left: dr.left, right: dr.right, width: dr.width },
+      stack: { top: sr.top, bottom: sr.bottom, middle: (sr.top + sr.bottom) / 2 },
+      saved,
       lines: painted.map(({ el, box }) => ({ name: name(el), top: box.top, bottom: box.bottom, middle: (box.top + box.bottom) / 2 })),
       toButtons: row.querySelectorAll('[data-compose-to]').length,
       marks: stack ? stack.querySelectorAll('.ib-atile').length : 0,
@@ -190,20 +228,25 @@ function readRow(page: Page): Promise<RowRead> {
   });
 }
 
-/** One line: To is the row's only line (as tall as with one agent), and every item sits on it, centred alike. */
-function expectOneLine(read: RowRead, what: string): void {
+/**
+ * One line: To is the row's only line (as tall as with one agent), and every item sits on it, centred alike. The row's
+ * items are compared with each other (the stack, the Swarm badge, "in <project>", the saved line); the marks inside the
+ * stack are one item, each meant to sit a little over the one before. Where the saved line has no room it gives way
+ * (`savedMayHide`): its words shown whole or not at all, never cut nor on a line of their own.
+ */
+function expectOneLine(read: RowRead, what: string, savedMayHide = false): void {
   expect(read.overlaps, what).toEqual([]);
   expect(read.row.height, `${what}: one line tall`).toBeLessThanOrEqual(50);
-  const stack = read.lines.find((line) => line.name.startsWith('ses-'))!;
   for (const line of read.lines) {
     expect(line.top, `${what}: ${line.name} inside the row`).toBeGreaterThanOrEqual(read.row.top - 0.5);
     expect(line.bottom, `${what}: ${line.name} inside the row`).toBeLessThanOrEqual(read.row.bottom + 0.5);
   }
-  // The Swarm badge and the draft's saved line are on To's line.
-  for (const end of ['ib-swarm-end', 'ib-cp-dsaved']) {
+  expect(savedMayHide ? ['whole', 'hidden'] : ['whole'], `${what}: the saved line ${read.saved}`).toContain(read.saved);
+  // The Swarm badge and the draft's saved line (where shown) are on To's line.
+  for (const end of ['ib-swarm-end', ...(read.saved === 'whole' ? ['ib-cp-dsaved'] : [])]) {
     const line = read.lines.find((l) => l.name.split(' ').includes(end));
     expect(line, `${what}: ${end} in the row`).toBeTruthy();
-    expect(Math.abs(line!.middle - stack.middle), `${what}: ${end} on To's line`).toBeLessThanOrEqual(4);
+    expect(Math.abs(line!.middle - read.stack.middle), `${what}: ${end} on To's line`).toBeLessThanOrEqual(4);
   }
   expect(read.row.left).toBeGreaterThanOrEqual(read.dialog.left - 0.5);
   expect(read.row.right).toBeLessThanOrEqual(read.dialog.right + 0.5);
@@ -214,10 +257,13 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
   await dialog.locator('[data-compose-to-several]').click();
   await expect(dialog.locator('[data-compose-picker]')).toBeVisible();
   const rows = await dialog.evaluate((el, sessions) => {
-    const row = el.querySelector('.ib-cp-to')!.getBoundingClientRect();
+    // Under what To's line paints (the list has always opened over the row's bottom padding and hairline: 46 px down
+    // the dialog, a row 49 px tall with To's 34 px buttons).
+    const row = el.querySelector('.ib-cp-to')!;
+    const line = Math.max(...[...row.children].filter((item) => !['absolute', 'fixed'].includes(getComputedStyle(item).position) && (item as HTMLElement).offsetWidth > 0).map((item) => item.getBoundingClientRect().bottom));
     const list = el.querySelector('[data-compose-picker]')!.getBoundingClientRect();
     return {
-      under: list.top >= row.bottom - 2,
+      under: list.top >= line - 0.5,
       rows: sessions.map((session) => {
         const option = el.querySelector(`[role="option"][data-compose-session="${session}"]`)!;
         return { session, lead: option.querySelector('.ib-cp-oa')?.textContent ?? '', after: option.querySelector('.ib-cp-om')?.textContent ?? '', checked: !!option.querySelector('.ib-cp-check svg') };
@@ -298,3 +344,41 @@ for (const [width, height] of [
     await expect(dialog).toBeHidden();
   });
 }
+
+// A new session in To with another agent, Swarm on: the name field, the stack, the badge and "in harbor" fill the
+// dialog's width. To stays one line; the draft's saved line is what gives way (it used to wrap under To).
+test('1440 × 900: a new session and another agent in To, Swarm on: one line, the saved line gives way', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto(world.url);
+  await page.locator('.ib-side [data-open-compose]').first().click();
+  const dialog = page.locator('dialog[data-compose]');
+  const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
+  await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+  await to.click();
+  const start = dialog.locator('[data-compose-start="claude-code"]').first();
+  await expect(start).toBeVisible({ timeout: 20_000 });
+  await start.click();
+  await expect(dialog.locator('.ib-cp-to [data-compose-to="start"]')).toBeVisible();
+  await dialog.locator('.ib-cp-to input').first().fill('Crane telemetry follow-up');
+  await dialog.locator('[data-compose-add-agent]').click();
+  await dialog.locator(`[data-compose-session="${SESSIONS[1]}"]`).click();
+  const stack = dialog.locator('.ib-cp-to [data-compose-to-several]');
+  await expect(stack.locator('[data-swarm-to-count]')).toHaveText('2 agents');
+  const field = dialog.getByRole('textbox', { name: 'Message' });
+  await field.fill('Split the berth scheduler work between you.');
+  await expect(dialog.locator('.ib-cp-dsaved')).toBeAttached({ timeout: 10_000 });
+  await field.blur();
+  const badge = dialog.locator('[data-swarm-badge]');
+  for (const pressed of [false, true]) {
+    if (pressed) {
+      await badge.click();
+      await expect(badge).toHaveAttribute('aria-pressed', 'true');
+    }
+    const read = await readRow(page);
+    expectOneLine(read, `a new session and another, badge ${pressed ? 'pressed' : 'at rest'}`, true);
+    expect(read.lines.map((line) => line.name.split(' ')[0])).toEqual(expect.arrayContaining(['ib-cp-toname', 'ib-swarm-end', 'ib-cp-startin']));
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
