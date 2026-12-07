@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { AskKind, TabSlept, TurnOnResult } from '../notify';
 import { addressOf, browserName } from '../notifyStatus';
 import { Icon } from '../icons';
+import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 
 /**
  * One line above the list: the icon, the words, the actions. The line is a
@@ -70,15 +71,8 @@ export function NotificationAsk({
 }) {
   const browser = browserName();
   // Allowed: the line goes. Blocked: it turns into the blocked line (notify.ts). Otherwise it says so here.
-  const [tried, setTried] = useState<'asking' | 'no-answer' | 'unavailable' | null>(null);
-  const turnOn = () => {
-    if (tried === 'asking') return;
-    setTried('asking');
-    void Promise.resolve(onTurnOn()).then(
-      (answer) => setTried(answer === 'default' ? 'no-answer' : answer === 'unavailable' ? 'unavailable' : null),
-      () => setTried('unavailable'),
-    );
-  };
+  const [tried, ask] = useTurnOnAsk();
+  const turnOn = () => ask(onTurnOn);
   if (kind === 'blocked') {
     return (
       <AskShell
@@ -135,9 +129,7 @@ export function NotificationAsk({
         <>
           <b>{kind === 'moved' ? 'Notifications are off at this address.' : firstRun ? 'Get a desktop notice when the first question arrives.' : 'Get a desktop notice when an agent needs you.'}</b>{' '}
           <span className="ib-mut" role="status">
-            {tried === 'unavailable'
-              ? 'This browser cannot show notifications.'
-              : `No answer from ${browser}. Allow notifications from the icon left of ${window.location.host} in the address bar.`}
+            {turnOnTriedText(tried, browser, window.location.host)}
           </span>
         </>
       ) : kind === 'ask' && firstRun ? (

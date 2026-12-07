@@ -13,17 +13,24 @@
  * - the ask throws: it says this browser cannot show notifications.
  * While it waits, the button says "Turning on…" and is busy.
  *
+ * The same holds for the other places that ask the browser (notify.ts
+ * `setEnabled`): Settings → General's Allow and its switch, and the sound
+ * dialog's Allow / Turn on. Blocked there is the place's own blocked text.
+ *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { NotificationSettings } from './api';
+import type { NotificationSettings, SettingsModel } from './api';
 import { TURN_ON_WAIT_MS } from './notify';
 
 const hasDom = typeof document !== 'undefined';
 const { useInboxNotifications } = (hasDom ? await import('./notify') : {}) as typeof import('./notify');
 const { NotificationAsk } = (hasDom ? await import('./components/NotificationAsk') : {}) as typeof import('./components/NotificationAsk');
+const { SettingsPage } = (hasDom ? await import('./components/Settings') : {}) as typeof import('./components/Settings');
+const { SoundIntroDialog, notificationLine } = (hasDom ? await import('./components/SoundIntro') : {}) as typeof import('./components/SoundIntro');
+const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
 /** How the fake browser answers a request: a value now, a value later, never, or a throw. */
 type Answer = { now: NotificationPermission } | { later: NotificationPermission } | 'never' | 'throws';
@@ -105,13 +112,13 @@ function FirstRunLine() {
   return <NotificationAsk kind={notifications.firstRunAsk} firstRun soundOn onTurnOn={notifications.turnOn} onNotNow={notifications.notNow} onSettings={() => {}} />;
 }
 
-function mount(): HTMLElement {
+function mount(node: React.ReactNode = <FirstRunLine />): HTMLElement {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<FirstRunLine />);
+    root.render(node);
   });
   return host;
 }
@@ -245,5 +252,220 @@ describe.if(hasDom)('Turn on always ends in a state the line says', () => {
     delete (globalThis as unknown as { Notification?: unknown }).Notification;
     const el = mount();
     expect(el.querySelector('[data-no-line]')).not.toBeNull();
+  });
+});
+
+/** A request the browser keeps waiting (the quiet bell in the address bar); `answer` settles it by hand later. */
+async function neverAnswered(run: (answer: (value: NotificationPermission) => Promise<void>) => Promise<void>) {
+  const original = FakeNotification.requestPermission;
+  const pending: ((value: NotificationPermission) => void)[] = [];
+  FakeNotification.requestPermission = (() => {
+    asked++;
+    return new Promise<NotificationPermission>((resolve) => pending.push(resolve));
+  }) as typeof FakeNotification.requestPermission;
+  try {
+    await run(async (value) => {
+      FakeNotification.permission = value;
+      await act(async () => {
+        pending[0]!(value);
+      });
+    });
+  } finally {
+    FakeNotification.requestPermission = original;
+  }
+}
+
+/** Settings → General as App draws it: the real hook, the real page, Allow and the switch on `setEnabled`. */
+function RealSettings({ enabled }: { enabled: boolean }) {
+  const [notify, setNotify] = useState<NotificationSettings>({ enabled, dismissed: false, allowed_origin: null });
+  const notifications = useInboxNotifications({ settings: notify, onSettings: setNotify, openThread: () => {}, openList: () => {} });
+  const model = {
+    serverSession: 's',
+    version: '0.29.0',
+    port: 1,
+    url: 'http://localhost:1/',
+    mcp_url: 'http://127.0.0.1:1/mcp',
+    mcp_command: ['plannotator', 'inbox', 'mcp'],
+    home: '/home/u',
+    data_dir: '/home/u/.plannotator',
+    inbox_tool: { hosts: { 'claude-code': true, pi: false, opencode: false }, env: null },
+    notifications: notify,
+    phones: false,
+    store_dir: '/home/u/.plannotator/inbox',
+  } as unknown as SettingsModel;
+  return (
+    <SidebarProvider>
+      <SettingsPage
+        settings={model}
+        context={null}
+        error={null}
+        onToggleTool={() => {}}
+        onToggleTailscale={() => {}}
+        tailscaleBusy={false}
+        permission={notifications.permission}
+        onToggleNotifications={notifications.setEnabled}
+        onDeleteThread={async () => {}}
+        onDeleteProject={async () => {}}
+      />
+    </SidebarProvider>
+  );
+}
+
+const statusOf = (el: HTMLElement) => el.querySelector('[data-notify-status]')?.getAttribute('data-notify-status');
+const allowButton = (el: HTMLElement) => (el.querySelector('[data-notify-allow]') as HTMLButtonElement | null) ?? undefined;
+const notifySwitch = (el: HTMLElement) => el.querySelector('[role="switch"][aria-labelledby="ib-notify-label"]') as HTMLButtonElement;
+const settingsTried = (el: HTMLElement) => el.querySelector('[data-notify-tried]')?.getAttribute('data-notify-tried') ?? null;
+
+describe.if(hasDom)('Settings → General: Allow and the switch always end in a state the row says', () => {
+  test('the person allows: on for this address, nothing else said', async () => {
+    answer = { later: 'granted' };
+    const el = mount(<RealSettings enabled />);
+    expect(statusOf(el)).toBe('not-allowed');
+    await click(allowButton(el));
+    await until(() => statusOf(el) === 'on', 'the status to read on');
+    expect(settingsTried(el)).toBeNull();
+    expect(posted).toContainEqual({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+  });
+
+  test('the person blocks in the prompt: the blocked callout with the browser steps, no Allow', async () => {
+    answer = { later: 'denied' };
+    const el = mount(<RealSettings enabled />);
+    await click(allowButton(el));
+    await until(() => el.querySelector('[data-notifications-blocked]') !== null, 'the blocked callout');
+    expect(allowButton(el)).toBeUndefined();
+    expect(settingsTried(el)).toBeNull();
+  });
+
+  test('the prompt is closed with no answer: it says so and where to allow; the status stays; Allow asks again', async () => {
+    answer = { later: 'default' };
+    const el = mount(<RealSettings enabled />);
+    await click(allowButton(el));
+    await until(() => settingsTried(el) === 'no-answer', 'the no-answer words', 2000);
+    expect(el.querySelector('[data-notify-tried]')!.textContent).toContain(`Allow notifications from the icon left of ${window.location.host} in the address bar.`);
+    expect(statusOf(el)).toBe('not-allowed');
+    expect(allowButton(el)!.textContent).toBe('Allow');
+    answer = { later: 'granted' };
+    await click(allowButton(el));
+    expect(asked).toBe(2);
+    await until(() => statusOf(el) === 'on' && settingsTried(el) === null, 'on, and the words gone, on the second try');
+  });
+
+  test('no answer ever: Allow reads Turning on… and the switch is busy, then the words; a later answer still counts', async () => {
+    await neverAnswered(async (answerLater) => {
+      const el = mount(<RealSettings enabled />);
+      await click(allowButton(el));
+      expect(allowButton(el)!.textContent).toBe('Turning on…');
+      expect(allowButton(el)!.getAttribute('aria-busy')).toBe('true');
+      expect(notifySwitch(el).getAttribute('aria-busy')).toBe('true');
+      // A press of the switch while it waits asks nothing more.
+      await click(notifySwitch(el));
+      expect(asked).toBe(1);
+      await until(() => settingsTried(el) === 'no-answer', 'the no-answer words after the wait');
+      expect(notifySwitch(el).getAttribute('aria-busy')).toBeNull();
+      await answerLater('granted');
+      await until(() => statusOf(el) === 'on' && settingsTried(el) === null, 'on after the late answer', 2000);
+    });
+  }, TURN_ON_WAIT_MS + 8000);
+
+  test('the ask throws: says this browser cannot show notifications, no Allow to press again', async () => {
+    answer = 'throws';
+    const el = mount(<RealSettings enabled />);
+    await click(allowButton(el));
+    await until(() => settingsTried(el) === 'unavailable', 'the cannot words', 2000);
+    expect(el.querySelector('[data-notify-tried]')!.textContent).toContain('This browser cannot show notifications.');
+    expect(allowButton(el)).toBeUndefined();
+  });
+
+  test('the switch, off and never asked, answered "default" at once: the no-answer words, not a switch that sits off', async () => {
+    answer = { now: 'default' };
+    const el = mount(<RealSettings enabled={false} />);
+    expect(allowButton(el)).toBeUndefined();
+    await click(notifySwitch(el));
+    await until(() => settingsTried(el) === 'no-answer', 'the no-answer words', 2000);
+    expect(notifySwitch(el).getAttribute('aria-checked')).toBe('false');
+  });
+});
+
+/** The sound dialog as App draws it: the real hook, the line from the real permission, Allow / Turn on on `setEnabled`. */
+function RealSoundDialog({ enabled }: { enabled: boolean }) {
+  const [notify, setNotify] = useState<NotificationSettings>({ enabled, dismissed: false, allowed_origin: null });
+  const notifications = useInboxNotifications({ settings: notify, onSettings: setNotify, openThread: () => {}, openList: () => {} });
+  return (
+    <SoundIntroDialog
+      line={notificationLine(notify.enabled, notifications.permission)}
+      playing={false}
+      onPlay={() => {}}
+      onTurnOnNotifications={() => notifications.setEnabled(true)}
+      onKeep={() => {}}
+      onTurnOff={() => {}}
+    />
+  );
+}
+
+const nline = () => document.querySelector('[data-sound-nline]') as HTMLElement | null;
+const soundTried = () => nline()?.getAttribute('data-sound-tried') ?? null;
+const nlineButton = () => (nline()?.querySelector('button') as HTMLButtonElement | null) ?? undefined;
+
+describe.if(hasDom)('the sound dialog: Allow / Turn on always end in a state the line says', () => {
+  test('Allow, the person allows: the line goes', async () => {
+    answer = { later: 'granted' };
+    mount(<RealSoundDialog enabled />);
+    expect(nline()!.getAttribute('data-sound-nline')).toBe('not-allowed');
+    await click(nlineButton());
+    await until(() => nline() === null, 'the line to go');
+  });
+
+  test('Allow, the person blocks: the blocked line', async () => {
+    answer = { later: 'denied' };
+    mount(<RealSoundDialog enabled />);
+    await click(nlineButton());
+    await until(() => nline()?.getAttribute('data-sound-nline') === 'blocked', 'the blocked line');
+  });
+
+  test('Allow, the prompt closed with no answer: it says so and where to allow; Allow asks again', async () => {
+    answer = { later: 'default' };
+    mount(<RealSoundDialog enabled />);
+    await click(nlineButton());
+    await until(() => soundTried() === 'no-answer', 'the no-answer words', 2000);
+    expect(nline()!.textContent).toContain(`Allow notifications from the icon left of ${window.location.host} in the address bar.`);
+    expect(nline()!.getAttribute('data-sound-nline')).toBe('not-allowed');
+    expect(nlineButton()!.textContent).toBe('Allow');
+    answer = { later: 'granted' };
+    await click(nlineButton());
+    expect(asked).toBe(2);
+    await until(() => nline() === null, 'the line to go on the second try');
+  });
+
+  test('Allow, no answer ever: Turning on… while it waits, then the words; a later answer still counts', async () => {
+    await neverAnswered(async (answerLater) => {
+      mount(<RealSoundDialog enabled />);
+      await click(nlineButton());
+      expect(nlineButton()!.textContent).toBe('Turning on…');
+      expect(nlineButton()!.getAttribute('aria-busy')).toBe('true');
+      await click(nlineButton());
+      expect(asked).toBe(1);
+      await until(() => soundTried() === 'no-answer', 'the no-answer words after the wait');
+      expect(nlineButton()!.textContent).toBe('Allow');
+      await answerLater('granted');
+      await until(() => nline() === null, 'the line to go on the late answer', 2000);
+    });
+  }, TURN_ON_WAIT_MS + 8000);
+
+  test('Allow, the ask throws: says this browser cannot show notifications, no link to press again', async () => {
+    answer = 'throws';
+    mount(<RealSoundDialog enabled />);
+    await click(nlineButton());
+    await until(() => soundTried() === 'unavailable', 'the cannot words', 2000);
+    expect(nline()!.textContent).toContain('This browser cannot show notifications.');
+    expect(nlineButton()).toBeUndefined();
+  });
+
+  test('Turn on (notifications off, never asked), answered "default" at once: the no-answer words', async () => {
+    answer = { now: 'default' };
+    mount(<RealSoundDialog enabled={false} />);
+    expect(nline()!.getAttribute('data-sound-nline')).toBe('off');
+    await click(nlineButton());
+    await until(() => soundTried() === 'no-answer', 'the no-answer words', 2000);
+    expect(nline()!.getAttribute('data-sound-nline')).toBe('off');
   });
 });

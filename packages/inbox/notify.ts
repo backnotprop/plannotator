@@ -348,7 +348,35 @@ export interface InboxNotifications {
   /** Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. */
   turnOn: () => Promise<TurnOnResult>;
   notNow: () => void;
-  setEnabled: (next: boolean) => Promise<void>;
+  /** On asks the browser the way `turnOn` does and settles with what came of it; off settles with nothing. */
+  setEnabled: (next: boolean) => Promise<TurnOnResult | void>;
+}
+
+/**
+ * Ask the browser for notifications. Settles with its answer once `onAnswer` has run, `unavailable` when the
+ * ask throws or fails, or `default` after `TURN_ON_WAIT_MS` with none: a quiet prompt (Edge's default, Chrome's
+ * quiet chip) waits in the address bar with no answer, maybe forever. A later answer still runs `onAnswer`.
+ */
+function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>): Promise<TurnOnResult> {
+  let asked: Promise<NotificationPermission>;
+  try {
+    // An old Safari answers through a callback and returns nothing: the permission after it is the answer.
+    asked = Promise.resolve(Notification.requestPermission()).then((answer) => answer ?? Notification.permission);
+  } catch {
+    return Promise.resolve('unavailable');
+  }
+  const answered = asked.then(
+    async (answer): Promise<TurnOnResult> => {
+      await onAnswer(answer);
+      return answer;
+    },
+    (): TurnOnResult => 'unavailable',
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<TurnOnResult>((settle) => {
+    timer = setTimeout(() => settle('default'), TURN_ON_WAIT_MS);
+  });
+  return Promise.race([answered, waited]).finally(() => clearTimeout(timer));
 }
 
 export function useInboxNotifications(options: {
@@ -701,34 +729,16 @@ export function useInboxNotifications(options: {
 
   const turnOn = useCallback(async (): Promise<TurnOnResult> => {
     if (!supported()) return 'unavailable';
-    let asked: Promise<NotificationPermission>;
-    try {
-      // An old Safari answers through a callback and returns nothing: the permission after it is the answer.
-      asked = Promise.resolve(Notification.requestPermission()).then((answer) => answer ?? Notification.permission);
-    } catch {
-      return 'unavailable';
-    }
-    const answered = asked.then(
-      async (answer): Promise<TurnOnResult> => {
-        setPermission(answer);
-        // Allow: on, here. Block in the browser's prompt is an answer too (no line
-        // nags about it on a later load). Closing the prompt answers nothing: the line stays.
-        if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
-        else if (answer === 'denied') {
-          setBlockedNow(true);
-          await save({ dismissed: true });
-        }
-        return answer;
-      },
-      (): TurnOnResult => 'unavailable',
-    );
-    // A quiet prompt (Edge's default, Chrome's quiet chip) waits in the address bar with no answer,
-    // maybe forever: after a while the line says so. A later answer still counts.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<TurnOnResult>((settle) => {
-      timer = setTimeout(() => settle('default'), TURN_ON_WAIT_MS);
+    return askBrowser(async (answer) => {
+      setPermission(answer);
+      // Allow: on, here. Block in the browser's prompt is an answer too (no line
+      // nags about it on a later load). Closing the prompt answers nothing: the line stays.
+      if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      else if (answer === 'denied') {
+        setBlockedNow(true);
+        await save({ dismissed: true });
+      }
     });
-    return Promise.race([answered, waited]).finally(() => clearTimeout(timer));
   }, [save]);
 
   const notNow = useCallback(() => {
@@ -774,14 +784,18 @@ export function useInboxNotifications(options: {
   const dismissSlept = useCallback(() => setSlept(null), []);
 
   const setEnabled = useCallback(
-    async (next: boolean) => {
+    async (next: boolean): Promise<TurnOnResult | void> => {
       if (!next) return save({ enabled: false });
-      if (!supported()) return;
-      let answer = Notification.permission;
-      if (answer === 'default') answer = await Notification.requestPermission();
-      setPermission(answer);
-      // Turning them on here is an answer too: an earlier "Not now" no longer stands.
-      if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      if (!supported()) return 'unavailable';
+      const onAnswer = async (answer: NotificationPermission) => {
+        setPermission(answer);
+        // Turning them on here is an answer too: an earlier "Not now" no longer stands.
+        if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      };
+      const known = Notification.permission;
+      if (known !== 'default') return onAnswer(known).then(() => known);
+      // Not asked yet: the same ask as Turn on, so a prompt closed or never shown is said, not silent.
+      return askBrowser(onAnswer);
     },
     [save],
   );

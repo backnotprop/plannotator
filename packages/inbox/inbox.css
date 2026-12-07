@@ -2109,7 +2109,7 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
   .ib-prow .ib-sound-when { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; align-self: stretch; }
   .ib-prow .ib-sound-when .ib-seg-o { justify-content: flex-start; height: auto; min-height: 28px; padding-block: 5px; white-space: normal; line-height: 1.35; }
 }
-.pn-inbox .ib-sw:disabled { opacity: 0.45; }
+.pn-inbox .ib-sw:disabled, .pn-inbox .ib-sw[aria-busy="true"] { opacity: 0.45; }
 /* Settings → Archived: the archived rows drawn as the section's card rows. */
 .ib-card .ib-arcrow { padding: 10px 16px; border-bottom: 1px solid var(--ib-hair); }
 .ib-card .ib-arcrow:last-child { border-bottom: 0; }
