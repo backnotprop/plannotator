@@ -36,7 +36,24 @@ export function useTurnOnAsk(): [TurnOnTried, (ask: () => Promise<TurnOnResult |
   return [tried, run];
 }
 
-/** What a Turn on that ended without an answer says. */
+/**
+ * What a Turn on that ended without an answer says. No answer yet is still waiting on the browser (its question may
+ * sit in the address bar, and a later answer counts): the button asks again. Safari has no icon to point at, so it
+ * names Safari's settings (the browser test is `blockedSteps`', notifyStatus.ts).
+ */
 export function turnOnTriedText(tried: 'no-answer' | 'unavailable', browser: string, host: string): string {
-  return tried === 'unavailable' ? 'This browser cannot show notifications.' : `No answer from ${browser}. Allow notifications from the icon left of ${host} in the address bar.`;
+  if (tried === 'unavailable') return 'This browser cannot show notifications.';
+  return browser === 'Safari'
+    ? "Waiting for Safari. If you don't see its question, allow notifications for this site in Safari's settings."
+    : `Waiting for ${browser}. If you don't see its question, allow notifications from the icon left of ${host} in the address bar.`;
+}
+
+/**
+ * The tour's "notify me again" Turn on (thread/ThreadSlot.tsx): an Allow or a Block ends the tour's ask, whether it
+ * comes in time or after the wait; no answer leaves the ask, which says so.
+ */
+export function turnOnForTour(turnOn: (onAnswer: (answer: NotificationPermission) => void) => Promise<TurnOnResult>, endAsk: () => void): Promise<TurnOnResult> {
+  return turnOn((answer) => {
+    if (answer === 'granted' || answer === 'denied') endAsk();
+  });
 }

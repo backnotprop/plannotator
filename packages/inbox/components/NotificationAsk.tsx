@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useRef } from 'react';
 import type { AskKind, TabSlept, TurnOnResult } from '../notify';
 import { addressOf, browserName } from '../notifyStatus';
 import { Icon } from '../icons';
@@ -72,7 +72,21 @@ export function NotificationAsk({
   const browser = browserName();
   // Allowed: the line goes. Blocked: it turns into the blocked line (notify.ts). Otherwise it says so here.
   const [tried, ask] = useTurnOnAsk();
-  const turnOn = () => ask(onTurnOn);
+  // Pressed while focused (a keyboard, or a click that focuses): if the ask ends `unavailable` the button goes, so
+  // focus moves to Not now instead of dropping to the page.
+  const pressedFocused = useRef(false);
+  const notNowRef = useRef<HTMLButtonElement>(null);
+  const turnOn = (event: MouseEvent<HTMLButtonElement>) => {
+    pressedFocused.current = document.activeElement === event.currentTarget;
+    ask(onTurnOn);
+  };
+  useEffect(() => {
+    if (tried !== 'unavailable' || !pressedFocused.current) return;
+    pressedFocused.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) notNowRef.current?.focus();
+  }, [tried]);
+  const triedText = tried === 'no-answer' || tried === 'unavailable' ? turnOnTriedText(tried, browser, window.location.host) : null;
   if (kind === 'blocked') {
     return (
       <AskShell
@@ -119,18 +133,15 @@ export function NotificationAsk({
               {tried === 'asking' ? 'Turning on…' : kind === 'moved' ? 'Allow' : 'Turn on'}
             </button>
           )}
-          <button type="button" className="ib-btn ib-ghost ib-sm" onClick={onNotNow}>
+          <button ref={notNowRef} type="button" className="ib-btn ib-ghost ib-sm" onClick={onNotNow}>
             Not now
           </button>
         </>
       }
     >
-      {tried === 'no-answer' || tried === 'unavailable' ? (
+      {triedText ? (
         <>
           <b>{kind === 'moved' ? 'Notifications are off at this address.' : firstRun ? 'Get a desktop notice when the first question arrives.' : 'Get a desktop notice when an agent needs you.'}</b>{' '}
-          <span className="ib-mut" role="status">
-            {turnOnTriedText(tried, browser, window.location.host)}
-          </span>
         </>
       ) : kind === 'ask' && firstRun ? (
         <>
@@ -154,6 +165,11 @@ export function NotificationAsk({
           </span>
         </>
       )}
+      {/* Always here, empty until there is something to say: a screen reader announces a live region that already
+          exists, and often skips one inserted together with its words. */}
+      <span className="ib-mut" role="status">
+        {triedText}
+      </span>
     </AskShell>
   );
 }

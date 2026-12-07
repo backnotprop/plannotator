@@ -327,10 +327,16 @@ function GeneralSection({
               />
             </span>
           </div>
-          {unanswered && (
-            <div className="ib-callout ib-in-card" data-notify-tried={unanswered} role="status">
-              <Icon name="info" />
-              <span>{turnOnTriedText(unanswered, browser, address)}</span>
+          {/* The live region is here before its words (a screen reader often skips one inserted with them). Not when
+              notifications are unsupported: nothing is asked then, and the row above stays the card's last. */}
+          {permission !== 'unsupported' && (
+            <div role="status" data-notify-said="">
+              {unanswered && (
+                <div className="ib-callout ib-in-card" data-notify-tried={unanswered}>
+                  <Icon name="info" />
+                  <span>{turnOnTriedText(unanswered, browser, address)}</span>
+                </div>
+              )}
             </div>
           )}
           {permission === 'denied' && (

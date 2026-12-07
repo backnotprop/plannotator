@@ -316,6 +316,8 @@ export type TurnOnResult = NotificationPermission | 'unavailable';
 
 /** How long a Turn on waits for the browser before the line says it gave no answer. */
 export const TURN_ON_WAIT_MS = 5000;
+/** The wait a Turn on uses: `TURN_ON_WAIT_MS` in the product; tests lower `ms` so they need not wait the real 5 s. */
+export const turnOnWait = { ms: TURN_ON_WAIT_MS };
 
 export interface InboxNotifications {
   /** The browser's answer for this origin, kept live (site settings, focus). */
@@ -345,8 +347,11 @@ export interface InboxNotifications {
   observe: (event: InboxEvent | null) => void;
   /** After a list read: raise what the lines brought (and remember the threads it shows). */
   flush: (list: ListModel) => void;
-  /** Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. */
-  turnOn: () => Promise<TurnOnResult>;
+  /**
+   * Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. `onAnswer` runs on the
+   * browser's answer whenever it comes, in time or after the wait.
+   */
+  turnOn: (onAnswer?: (answer: NotificationPermission) => void) => Promise<TurnOnResult>;
   notNow: () => void;
   /** On asks the browser the way `turnOn` does and settles with what came of it; off settles with nothing. */
   setEnabled: (next: boolean) => Promise<TurnOnResult | void>;
@@ -358,13 +363,13 @@ export interface InboxNotifications {
  * quiet chip) waits in the address bar with no answer, maybe forever. A later answer still runs `onAnswer`.
  */
 function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>): Promise<TurnOnResult> {
-  let asked: Promise<NotificationPermission>;
-  try {
-    // An old Safari answers through a callback and returns nothing: the permission after it is the answer.
-    asked = Promise.resolve(Notification.requestPermission()).then((answer) => answer ?? Notification.permission);
-  } catch {
-    return Promise.resolve('unavailable');
-  }
+  // The answer comes through the promise, or through the callback: an old Safari takes only the callback and returns
+  // nothing, so nothing is known until it calls back (still within the wait below). The first answer counts; a
+  // request that throws rejects, which is `unavailable`.
+  const asked = new Promise<NotificationPermission>((resolve, reject) => {
+    const returned: Promise<NotificationPermission> | undefined = Notification.requestPermission(resolve);
+    if (returned) Promise.resolve(returned).then(resolve, reject);
+  });
   const answered = asked.then(
     async (answer): Promise<TurnOnResult> => {
       await onAnswer(answer);
@@ -374,7 +379,7 @@ function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>)
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const waited = new Promise<TurnOnResult>((settle) => {
-    timer = setTimeout(() => settle('default'), TURN_ON_WAIT_MS);
+    timer = setTimeout(() => settle('default'), turnOnWait.ms);
   });
   return Promise.race([answered, waited]).finally(() => clearTimeout(timer));
 }
@@ -727,7 +732,7 @@ export function useInboxNotifications(options: {
   /** Blocked by this page's Turn on: the line says so until Hide, though the block is saved as an answer. */
   const [blockedNow, setBlockedNow] = useState(false);
 
-  const turnOn = useCallback(async (): Promise<TurnOnResult> => {
+  const turnOn = useCallback(async (onAnswer?: (answer: NotificationPermission) => void): Promise<TurnOnResult> => {
     if (!supported()) return 'unavailable';
     return askBrowser(async (answer) => {
       setPermission(answer);
@@ -738,6 +743,7 @@ export function useInboxNotifications(options: {
         setBlockedNow(true);
         await save({ dismissed: true });
       }
+      onAnswer?.(answer);
     });
   }, [save]);
 
