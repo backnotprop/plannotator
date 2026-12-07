@@ -5098,6 +5098,12 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
    column alone it was a column of its own, and the grid shared the free room equally between it and the names'
    column, cutting both while the folder column, empty in a named row, kept its minimum as a gap. */
 .ib-cp-opt[data-compose-named] > .ib-cp-om { grid-column: 3 / 5; color: var(--muted-foreground); }
+/* Two rows that would read alike (compose/sessionApart.ts): the folder or worktree that tells them apart stays whole
+   while it fits, and "Claude Code · harbor" before it shrinks first; past that the worktree takes its own "…" (never
+   a hard cut), as the folder path does (.ib-cp-ofh / .ib-cp-oft). `pre` keeps the space before its "·". */
+.ib-cp-oma { display: flex; }
+.ib-cp-omh { flex: 0 1000000 auto; min-width: 1ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-cp-omt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .ib-cp-opt[data-compose-named] > .ib-cp-os { grid-column: 5; }
 .ib-cp-none { grid-column: 1 / -1; padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cp-pickhead { display: none; }

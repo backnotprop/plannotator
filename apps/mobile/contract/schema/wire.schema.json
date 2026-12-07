@@ -2779,6 +2779,9 @@
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
+        "worktree": {
+          "type": "string"
+        },
         "inbox_off": {
           "type": "boolean",
           "const": true

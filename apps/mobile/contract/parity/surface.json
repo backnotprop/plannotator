@@ -1169,6 +1169,7 @@
       "InboxComposeSession.runtime",
       "InboxComposeSession.session",
       "InboxComposeSession.started_at",
+      "InboxComposeSession.worktree",
       "InboxDelivery.at",
       "InboxDelivery.host",
       "InboxDelivery.into_turn",

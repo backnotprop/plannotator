@@ -26093,6 +26093,20 @@
       }
     },
     {
+      "id": "undecided-field-inboxcomposesession-worktree",
+      "title": "field:InboxComposeSession.worktree",
+      "surface": [
+        "field:InboxComposeSession.worktree"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-07",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxmessagewire-own-words",
       "title": "field:InboxMessageWire.own_words",
       "surface": [

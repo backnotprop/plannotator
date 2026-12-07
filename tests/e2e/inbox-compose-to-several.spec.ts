@@ -37,6 +37,9 @@ interface World {
   agent: SimAgent;
   polls: Poll[];
   fake?: FakeClaude;
+  /** The data dir and the folder holding the scratch projects (harbor, fern-api, quill-docs, ledger). */
+  dataDir: string;
+  code: string;
 }
 let world: World | undefined;
 const live = () => world!;
@@ -129,8 +132,8 @@ async function openWorld(options: { starting: boolean; messages: readonly string
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-  const opened: World = { url: started.stdout.trim(), agent, polls: [], fake };
   const code = join(root, 'code');
+  const opened: World = { url: started.stdout.trim(), agent, polls: [], fake, dataDir, code };
   const projects = new Map(['harbor', 'fern-api', 'quill-docs', 'ledger'].map((name) => [name, scratchProject(code, name)]));
   for (const name of options.messages) await agent.send({ project_path: projects.get(name)!, subject: 'Run finished', body: 'The export streams rows now.' });
   const now = Date.now();
@@ -428,5 +431,79 @@ test.describe('a new session in To', () => {
     }
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+  });
+});
+
+// Three sessions with one name, one agent and one project, each in its own linked git worktree of harbor: the Inbox
+// files all three under harbor, so only the worktree's folder name tells them apart (packages/inbox/compose/
+// sessionApart.ts). Its own world: starting agents off (the plain list), no session but these three.
+const TWIN_NAME = 'Crane telemetry backfill review';
+const LONG_TREE = 'crane-telemetry-backfill-for-berths';
+const TWIN_TREES: Record<string, string> = { 'ses-twin-a': 'fix-a', 'ses-twin-b': 'fix-b', 'ses-twin-long': LONG_TREE };
+
+test.describe('twins in two worktrees', () => {
+  test.beforeAll(async () => {
+    world = await openWorld({ starting: false, messages: ['harbor'], sessions: [] });
+    const harbor = join(world.code, 'harbor');
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Charlie Dunn', GIT_AUTHOR_EMAIL: 'charlie@example.com', GIT_COMMITTER_NAME: 'Charlie Dunn', GIT_COMMITTER_EMAIL: 'charlie@example.com' };
+    const git = (...args: string[]) => {
+      const run = spawnSync('git', args, { cwd: harbor, env, encoding: 'utf8' });
+      expect(run.status, run.stderr).toBe(0);
+    };
+    git('commit', '--allow-empty', '-qm', 'init');
+    const now = Date.now();
+    for (const [i, [session, tree]] of Object.entries(TWIN_TREES).entries()) {
+      git('worktree', 'add', '-q', join(world.code, 'harbor-trees', tree), '-b', tree);
+      world.polls.push(new Poll(world.dataDir, session, 'claude-code', join(world.code, 'harbor-trees', tree), TWIN_NAME, now - (80 - i * 10) * 60_000));
+    }
+  });
+  test.afterAll(closeWorld);
+
+  test("1024 × 768: twins in To's list each end with their worktree's name, whole when it fits, else cut with its own …, nothing over the time or the check", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.goto(live().url);
+    await page.locator('.ib-side [data-open-compose]').first().click();
+    const dialog = page.locator('dialog[data-compose]');
+    const to = dialog.locator('.ib-cp-tobtn').first();
+    await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+    await to.click();
+    for (const session of Object.keys(TWIN_TREES)) await expect(dialog.locator(`[role="option"][data-compose-session="${session}"] [data-compose-apart]`)).toBeVisible({ timeout: 20_000 });
+    const rows = await dialog.evaluate(
+      (el, sessions) =>
+        sessions.map((session) => {
+          const option = el.querySelector(`[role="option"][data-compose-session="${session}"]`)!;
+          const part = (selector: string) => option.querySelector<HTMLElement>(selector)!;
+          const [muted, tail, time, check] = ['.ib-cp-om', '.ib-cp-omt', '.ib-cp-os', '.ib-cp-check'].map(part) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+          const box = (e: HTMLElement) => e.getBoundingClientRect();
+          return {
+            session,
+            muted: muted.textContent ?? '',
+            tail: tail.textContent ?? '',
+            // Whole: nothing of the worktree's name is hidden past its own box.
+            whole: tail.scrollWidth <= tail.clientWidth,
+            ellipsis: getComputedStyle(tail).textOverflow === 'ellipsis' && getComputedStyle(tail).overflow === 'hidden',
+            // Its own box inside the muted part's: its "…" is painted, never clipped by the box around it.
+            inside: box(tail).left >= box(muted).left - 0.5 && box(tail).right <= box(muted).right + 0.5,
+            clearOfTime: box(muted).right <= box(time).left + 0.5,
+            clearOfCheck: box(time).right <= box(check).left + 0.5,
+          };
+        }),
+      Object.keys(TWIN_TREES),
+    );
+    expect(new Set(rows.map((row) => row.muted)).size, 'the twins read apart').toBe(rows.length);
+    for (const row of rows) {
+      const tree = TWIN_TREES[row.session]!;
+      expect(row.muted, `${row.session}: its agent and project, then its worktree`).toBe(`Claude Code · harbor · ${tree}`);
+      expect(row.tail, `${row.session}: the worktree's name in its own part`).toBe(` · ${tree}`);
+      expect(row.inside, `${row.session}: the worktree's name inside the muted part`).toBe(true);
+      expect(row.clearOfTime, `${row.session}: nothing drawn over the time`).toBe(true);
+      expect(row.clearOfCheck, `${row.session}: nothing drawn over the check`).toBe(true);
+      // A short one fits whole ("Claude Code · harbor" has room); the long one is cut with its own "…" (it was clipped hard).
+      if (tree === LONG_TREE) expect([row.whole, row.ellipsis], `${row.session}: cut with "…"`).toEqual([false, true]);
+      else expect(row.whole, `${row.session}: its worktree's name whole`).toBe(true);
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
   });
 });
