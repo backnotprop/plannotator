@@ -189,11 +189,66 @@ describe("Claude job allowlist vs the commands the prompts instruct", () => {
       return [
         ...diffTypes.flatMap((t) => promptCommands(getLocalDiffInstruction(t, "main")?.inspect ?? "")),
         text.match(/git diff origin\/\S+/)![0],
-        "gh pr view https://github.com/o/r/pull/7", "gh pr diff 7",
+        "gh pr view", "gh pr view 7", "gh pr diff", "gh pr diff 7",
         "gh issue view 123", "glab mr view 7", "glab mr diff 7", "glab issue view 12",
-        "git diff HEAD~1", "git log -n 5 --format=%h:%s", "git show HEAD:src/ledger.ts", "wc -l src/ledger.ts",
+        "git diff HEAD~1", "git log -n 5 --oneline", "git show HEAD:src/ledger.ts", "wc -l src/ledger.ts",
       ];
     };
+
+    test("the first-parent diff a commit review is told to run is admitted with its sha's `^`", () => {
+      const sha = "8ce0d729aa11bb22cc33dd44ee55ff6677889900";
+      expect(instructed()).toContain(`git diff ${sha}^ ${sha}`);
+      expect(claudeJobAdmitsPlainCommand(`git diff ${sha}^ ${sha}`)).toBe(true);
+    });
+
+    // Each form reads outside the reviewed folder's repository, reaches another host or runs another program.
+    const refusedForms: Array<[string, string]> = [
+      ["gh -R", "gh pr view 7 -R octo/ledger"],
+      ["gh --repo", "gh pr diff 7 --repo octo/ledger"],
+      ["gh URL", "gh pr view https://github.com/o/r/pull/7"],
+      ["gh ://", "gh issue view ssh://example.test/1"],
+      ["gh host/owner/repo", "gh pr view ghe.example.test/octo/ledger"],
+      ["gh -w", "gh pr view 7 -w"],
+      ["gh --web", "gh issue view 12 --web"],
+      ["gh --hostname", "gh pr view 7 --hostname ghe.example.test"],
+      ["gh other option", "gh pr view 7 --comments"],
+      ["glab -R", "glab mr view 7 -R octo/ledger"],
+      ["glab --repo", "glab mr diff 7 --repo octo/ledger"],
+      ["glab URL", "glab mr view https://gitlab.example.test/o/r/-/merge_requests/7"],
+      ["glab --web", "glab issue view 12 --web"],
+      ["home path", "wc -l ~/notes.txt"],
+      ["home path in git", "git log -- ~/ledger"],
+      ["absolute path", "git log -- /tmp/harbor"],
+      ["absolute path as a value", "git diff --relative=/tmp/harbor"],
+      ["`..` path", "git diff -- ../harbor/ledger.ts"],
+      ["`..` in a rev:path", "git show HEAD:../harbor/ledger.ts"],
+      ["`..` glued to a short option", "git diff -O../harbor/order"],
+      ["/dev", "wc -c /dev/zero"],
+      ["git --no-index", "git diff --no-index src/a.ts src/b.ts"],
+      ["git --no-index abbreviated", "git diff --no-ind src/a.ts src/b.ts"],
+      ["git --contents", "git blame --contents notes.txt src/a.ts"],
+      ["git --show-signature", "git log --show-signature"],
+      ["git --ext-diff", "git diff --ext-diff"],
+      ["git --textconv", "git show --textconv HEAD:src/a.ts"],
+      ["git --output", "git log --output=notes.txt"],
+      ["git -o", "git diff -o notes.txt"],
+      ["jj -R", "jj log -R harbor"],
+      ["jj --repository", "jj diff --repository harbor"],
+      ["jj --config-file", "jj log --config-file harbor.toml"],
+      ["wc option that reads a list of files", "wc --files0-from=list.txt"],
+      ["wc reading stdin", "wc -l -"],
+      ["^ anywhere else", "git diff HEAD^"],
+      ["% anywhere", "git log -n 5 --format=%h:%s"],
+    ];
+    test.each(refusedForms)("refused: %s", (_name, cmd) => {
+      expect(claudeJobAdmitsPlainCommand(cmd)).toBe(false);
+    });
+
+    test("allowed shapes beside those refusals stay allowed", () => {
+      for (const cmd of ["git ls-files -o --exclude-standard", "jj log -r @-", "wc -lw src/ledger.ts", "git diff HEAD~1..HEAD", "git diff origin/main...HEAD", "git diff --no-ext-diff HEAD"]) {
+        expect([cmd, claudeJobAdmitsPlainCommand(cmd)]).toEqual([cmd, true]);
+      }
+    });
 
     test("every command the rules admit for a Claude job is still admitted, except jj revsets that need shell quoting", () => {
       const cmds = instructed();

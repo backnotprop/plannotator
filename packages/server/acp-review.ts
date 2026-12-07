@@ -16,9 +16,11 @@
  * streams): `AcpReviewProcess`.
  *
  * Permissions (`acpReviewPermission`), the nearest ACP equivalent of the other
- * review agents' read-only modes: reads, searches and thinking are allowed
- * once; a shell command only when it is one plain command Claude's review job
- * allowlist admits (claudeJobAdmitsPlainCommand); every other request (edits,
+ * review agents' read-only modes: thinking is allowed once; a read or search
+ * once when every path it names lies inside the reviewed folder; a shell
+ * command only when it is one plain command Claude's review job allowlist
+ * admits (claudeJobAdmitsPlainCommand), run in the folder or a plain folder
+ * inside it, with no field the review does not read (acpReviewAllows); every other request (edits,
  * deletes, moves, fetches, mode switches, anything unknown) is refused. The
  * client offers no file writing and no terminal (CLIENT_CAPABILITIES), so an
  * agent asking the client for either is refused too, and the files it serves
@@ -31,9 +33,12 @@
  */
 
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, type AcpClientInfo } from "@plannotator/acp-client/client";
+import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, realPathInside, type AcpClientInfo } from "@plannotator/acp-client/client";
 import { claudeJobAdmitsPlainCommand } from "./claude-review";
 import type { AcpReviewEvent } from "./marker-review";
 
@@ -66,7 +71,8 @@ interface ToolCallSeen {
   rawInput?: unknown;
 }
 
-const ALLOWED_KINDS: ReadonlySet<string> = new Set(["read", "search", "think"]);
+/** Kinds allowed only for a path inside the review's folder. */
+const PATH_KINDS: ReadonlySet<string> = new Set(["read", "search"]);
 
 /**
  * Session modes that ask before changing anything, the ids this codebase
@@ -77,39 +83,186 @@ const ALLOWED_KINDS: ReadonlySet<string> = new Set(["read", "search", "think"]);
 export const READ_ONLY_MODE_IDS: readonly string[] = ["read-only", "plan"];
 
 const COMMAND_FIELDS = ["command", "commandLine", "CommandLine", "cmd"] as const;
+const ARGS_FIELDS = ["args", "argv", "arguments"] as const;
+/** Where a command runs. `path` is one only in a run request. */
+const CWD_FIELDS = ["cwd", "Cwd", "workingDirectory", "WorkingDirectory", "working_directory", "workdir", "dir", "directory", "path"] as const;
+/** The path a read or search names. */
+const PATH_FIELDS = ["path", "file", "filePath", "file_path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath", "SearchDirectory", "uri"] as const;
 
 /**
- * The shell command an `execute` tool call names, from its raw input. Null
- * (so refused) when it names none, or more than one different command across
- * its command fields: the request is judged on exactly the command that runs.
- * An argument list counts only when no argument holds whitespace (joined, it
- * reads as the same words).
+ * Fields of a run request that cannot change what runs or where: words for
+ * the person, how long to wait, the agent's own opinion of the command. Any
+ * other field the review does not read refuses the request.
  */
-export function acpCommandOf(rawInput: unknown): string | null {
-  if (typeof rawInput === "string") return rawInput;
-  if (!rawInput || typeof rawInput !== "object") return null;
-  const input = rawInput as Record<string, unknown>;
-  const found = new Set<string>();
-  for (const key of COMMAND_FIELDS) {
-    const value = input[key];
-    if (value === undefined || value === null || value === "") continue;
-    if (typeof value === "string" && value.trim()) found.add(value.trim());
-    else if (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v !== "" && !/\s/.test(v))) found.add(value.join(" "));
-    else return null;
-  }
-  return found.size === 1 ? [...found][0]! : null;
+export const ACP_IGNORED_REQUEST_FIELDS: readonly string[] = [
+  "description", "Description", "explanation", "Explanation", "reason", "title", "Title",
+  "timeout", "timeoutMs", "timeout_ms", "Timeout", "Blocking", "WaitMsBeforeAsync", "SafeToAutoRun",
+];
+
+const has = (list: readonly string[], key: string) => list.includes(key);
+const isWord = (v: unknown): v is string => typeof v === "string" && v !== "" && !/\s/.test(v);
+
+/** A run request as the review judges it: the one command, where it runs, and the fields it does not take. */
+interface RunRequest {
+  command: string | null;
+  cwd?: string;
+  unknownKeys: string[];
 }
 
 /**
- * Whether the review lets this tool call run: reads, searches and thinking;
- * a shell command only when Claude's review allowlist admits it. Everything
- * else is refused.
+ * Read an `execute` tool call's raw input. The command is null (so refused)
+ * when it names none, more than one different command across its command
+ * fields, an argument list that does not agree with the command, working
+ * directories that differ, or a field of a type it cannot take. A command or
+ * argument list counts only when no word holds whitespace (joined, it reads as
+ * the same words). Arguments agree when they are the command's own words, or
+ * the words after a command that names only the program.
  */
-export function acpReviewAllows(call: ToolCallSeen): boolean {
-  const kind = typeof call.kind === "string" ? call.kind : "";
-  if (ALLOWED_KINDS.has(kind)) return true;
-  if (kind === "execute") return claudeJobAdmitsPlainCommand(acpCommandOf(call.rawInput));
+export function acpRunRequestOf(rawInput: unknown): RunRequest {
+  if (typeof rawInput === "string") return { command: rawInput.trim() || null, unknownKeys: [] };
+  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return { command: null, unknownKeys: [] };
+  const input = rawInput as Record<string, unknown>;
+  const refuse = (unknownKeys: string[] = []): RunRequest => ({ command: null, unknownKeys });
+  const unknownKeys = Object.keys(input).filter((k) => !has(COMMAND_FIELDS, k) && !has(ARGS_FIELDS, k) && !has(CWD_FIELDS, k) && !has(ACP_IGNORED_REQUEST_FIELDS, k));
+  if (unknownKeys.length) return refuse(unknownKeys);
+  const commands = new Set<string>();
+  for (const key of COMMAND_FIELDS) {
+    const value = input[key];
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "string" && value.trim()) commands.add(value.trim());
+    else if (Array.isArray(value) && value.length > 0 && value.every(isWord)) commands.add(value.join(" "));
+    else return refuse();
+  }
+  const argLists = new Set<string>();
+  for (const key of ARGS_FIELDS) {
+    const value = input[key];
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value) && value.every(isWord)) argLists.add(value.join(" "));
+    else if (typeof value === "string") argLists.add(value.trim().split(/ +/).filter(Boolean).join(" "));
+    else return refuse();
+  }
+  const cwds = new Set<string>();
+  for (const key of CWD_FIELDS) {
+    const value = input[key];
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "string") cwds.add(value);
+    else return refuse();
+  }
+  if (commands.size > 1 || argLists.size > 1 || cwds.size > 1) return refuse();
+  const [text] = [...commands];
+  const [args] = [...argLists];
+  let command: string | null;
+  if (args === undefined) command = text ?? null;
+  else if (text === undefined) command = args || null;
+  else {
+    const words = text.split(/ +/);
+    if (args === "" || args === words.join(" ")) command = text;
+    else if (words.length === 1) command = `${text} ${args}`;
+    else command = null;
+  }
+  const [cwd] = [...cwds];
+  return { command, ...(cwd !== undefined ? { cwd } : {}), unknownKeys: [] };
+}
+
+/** The shell command an `execute` tool call names (acpRunRequestOf), or null. */
+export function acpCommandOf(rawInput: unknown): string | null {
+  return acpRunRequestOf(rawInput).command;
+}
+
+/** Key names for the job's log: never values, and nothing that could read as more than a name. */
+function keyNames(keys: readonly string[]): string {
+  const names = keys.slice(0, 20).map((k) => k.replace(/[^\w.-]/g, "?").slice(0, 40));
+  return names.join(", ") + (keys.length > 20 ? ", …" : "");
+}
+
+/** A folder between the review's folder (excluded) and `dir` (included) that is a git repository of its own. */
+function holdsOtherRepository(realRoot: string, dir: string): boolean {
+  for (let at = dir; at !== realRoot && at.startsWith(realRoot + sep); at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return true;
+    if (existsSync(join(at, "HEAD")) && existsSync(join(at, "objects")) && existsSync(join(at, "refs"))) return true;
+  }
   return false;
+}
+
+/** The path a read or search request names, as a local path; null when it names none or something that is not a local file. */
+function requestedPath(input: Record<string, unknown>): { paths: string[]; refused: boolean } {
+  const paths: string[] = [];
+  for (const key of PATH_FIELDS) {
+    const value = input[key];
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value !== "string") return { paths, refused: true };
+    if (/^file:\/\//i.test(value)) {
+      try {
+        paths.push(fileURLToPath(value));
+      } catch {
+        return { paths, refused: true };
+      }
+    } else if (value.includes("://")) return { paths, refused: true };
+    else paths.push(value);
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (has(PATH_FIELDS, key)) continue;
+    // A path under a name the review does not read, a web address, or anything nested is not judged: refused.
+    if (/path|file|dir|folder|uri|url|root|cwd|location|target/i.test(key)) return { paths, refused: true };
+    const values = Array.isArray(value) ? value : [value];
+    if (values.some((v) => (v !== null && typeof v === "object") || (typeof v === "string" && v.includes("://")))) return { paths, refused: true };
+  }
+  return { paths, refused: false };
+}
+
+export interface AcpReviewGate {
+  /** The reviewed folder: everything a request names must lie inside it. */
+  root: string;
+  /** One line on the job's log (key names only, never values). */
+  log?: (line: string) => void;
+}
+
+/**
+ * Whether the review lets this tool call run. Thinking: yes. A read or a
+ * search: only when it names a local path (PATH_FIELDS) and every path it
+ * names lies inside the reviewed folder, symlinks resolved. A shell command:
+ * only one Claude's review allowlist admits (claudeJobAdmitsPlainCommand),
+ * named in exactly one way (acpRunRequestOf), run in the folder or a folder
+ * inside it that is not a git repository of its own, `wc` only on files
+ * inside the folder. Everything else is refused. A request refused for fields
+ * the review does not read, and a declined read or search, writes one line
+ * naming its fields to the job's log.
+ */
+export async function acpReviewAllows(call: ToolCallSeen, gate: AcpReviewGate): Promise<boolean> {
+  const kind = typeof call.kind === "string" ? call.kind : "";
+  if (kind === "think") return true;
+  const input = call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput) ? (call.rawInput as Record<string, unknown>) : null;
+  if (PATH_KINDS.has(kind)) {
+    const { paths, refused } = input ? requestedPath(input) : { paths: [], refused: true };
+    let inside = !refused && paths.length > 0;
+    for (const p of inside ? paths : []) {
+      if (p.startsWith("~") || (await realPathInside(gate.root, resolve(gate.root, p), true)) === null) inside = false;
+    }
+    if (!inside) gate.log?.(`Declined a ${kind} that names no path inside the review's folder (fields: ${input ? keyNames(Object.keys(input)) || "none" : "none"})`);
+    return inside;
+  }
+  if (kind !== "execute") return false;
+  const run = acpRunRequestOf(call.rawInput);
+  if (run.unknownKeys.length) {
+    gate.log?.(`Refused a command request with fields the review does not read: ${keyNames(run.unknownKeys)}`);
+    return false;
+  }
+  if (!claudeJobAdmitsPlainCommand(run.command)) return false;
+  let where = gate.root;
+  if (run.cwd !== undefined) {
+    if (run.cwd.startsWith("~")) return false;
+    const realRoot = await realPathInside(gate.root, gate.root, true);
+    const real = await realPathInside(gate.root, resolve(gate.root, run.cwd), true);
+    if (realRoot === null || real === null || holdsOtherRepository(realRoot, real)) return false;
+    where = real;
+  }
+  const words = run.command!.split(/ +/);
+  if (words[0] === "wc") {
+    for (const w of words.slice(1)) {
+      if (!w.startsWith("-") && (await realPathInside(gate.root, resolve(where, w))) === null) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -122,14 +275,14 @@ export function acpReviewAllows(call: ToolCallSeen): boolean {
  * other way to decline. `seen` is what earlier `tool_call` updates said about
  * the same call (a request may carry only its id).
  */
-export function acpReviewPermission(request: RequestPermissionRequest, seen?: ToolCallSeen): { response: RequestPermissionResponse; allowed: boolean; call: ToolCallSeen } {
+export async function acpReviewPermission(request: RequestPermissionRequest, seen: ToolCallSeen | undefined, gate: AcpReviewGate): Promise<{ response: RequestPermissionResponse; allowed: boolean; call: ToolCallSeen }> {
   const call: ToolCallSeen = {
     kind: request.toolCall.kind ?? seen?.kind ?? null,
     title: request.toolCall.title ?? seen?.title ?? null,
     rawInput: request.toolCall.rawInput ?? seen?.rawInput,
   };
   const options = request.options;
-  const allowOnce = acpReviewAllows(call) ? options.find((o) => o.kind === "allow_once") : undefined;
+  const allowOnce = (await acpReviewAllows(call, gate)) ? options.find((o) => o.kind === "allow_once") : undefined;
   const option = allowOnce
     ?? options.find((o) => o.kind === "reject_once")
     ?? options.find((o) => typeof o.kind === "string" && o.kind.startsWith("reject_"))
@@ -247,7 +400,10 @@ export class AcpReviewProcess extends EventEmitter {
   }
 
   private async requestPermission(request: RequestPermissionRequest): Promise<RequestPermissionResponse> {
-    const decision = acpReviewPermission(request, this.toolCalls.get(request.toolCall.toolCallId));
+    const decision = await acpReviewPermission(request, this.toolCalls.get(request.toolCall.toolCallId), {
+      root: this.options.cwd,
+      log: (note) => this.emitEvent({ type: "session", note }),
+    });
     this.emitEvent({
       type: "permission",
       title: decision.call.title ?? acpCommandOf(decision.call.rawInput) ?? "",

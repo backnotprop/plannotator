@@ -590,8 +590,9 @@ const SINGLE_QUOTED_WORD = /'([\w./@~^:+=-]*)'/g;
  * refused outright, and single quotes only around a plain word (no space,
  * glob or operator inside) are taken, with the quotes removed before the
  * rules match. So the text the allow and deny rules match is the words the
- * program gets. Claude's own review job does not use this: Claude Code
- * enforces the same rules there.
+ * program gets. On top of the rules, the command must stay in the reviewed
+ * folder's repository (plainCommandStaysInFolder). Claude's own review job
+ * does not use this: Claude Code enforces its rules there.
  */
 export function claudeJobAdmitsPlainCommand(command: unknown): boolean {
   if (typeof command !== "string") return false;
@@ -600,7 +601,68 @@ export function claudeJobAdmitsPlainCommand(command: unknown): boolean {
   // Git's `@{upstream}` / `@{1}` (a prompt instructs the first): braces with one word and no comma or `..`
   // inside are not expanded by a shell; every other brace stays refused.
   const text = unquoted.replace(/@\{[\w-]+\}/g, "@_");
-  return isPlainAllowlistedCommand(text, ruleMatchers(CLAUDE_JOB_ALLOWED_TOOLS.join(",")), ruleMatchers(CLAUDE_JOB_DISALLOWED_TOOLS.join(",")));
+  if (!isPlainAllowlistedCommand(text, ruleMatchers(CLAUDE_JOB_ALLOWED_TOOLS.join(",")), ruleMatchers(CLAUDE_JOB_DISALLOWED_TOOLS.join(",")))) return false;
+  return plainCommandStaysInFolder(text.split(" ").filter(Boolean));
+}
+
+/**
+ * The PR and issue reads a review may run through gh / glab: the subcommands the
+ * rules allow, with a plain number or nothing after them. No repository, host,
+ * URL, browser or other option: the review reads the PR of the folder it is in.
+ */
+const FORGE_READ = /^(gh (pr (view|diff)|issue view)|glab (mr (view|diff)|issue view))( [1-9]\d{0,9})?$/;
+/** git options that read outside the repository, run another program, or write a file. */
+const GIT_REFUSED_OPTIONS = ["--no-index", "--contents", "--show-signature", "--ext-diff", "--textconv", "--output"];
+/** jj options that point it at another repository or another config. */
+const JJ_REFUSED_OPTIONS = ["--repository", "--config-file"];
+/** The counts `wc` may print. */
+const WC_OPTIONS = /^(-[lwcmL]+|--(lines|words|bytes|chars|max-line-length))$/;
+/** A first-parent diff's left side (`git diff <sha>^ <sha>`, review-prompt.ts): the one place `^` is taken. */
+const SHA_PARENT = /^[0-9a-f]{7,64}\^$/;
+
+/** A long option that is, or abbreviates, or extends one of `refused` (git and jj take unambiguous abbreviations). */
+function longOptionRefused(word: string, refused: readonly string[]): boolean {
+  if (!word.startsWith("--")) return false;
+  const name = word.split("=")[0]!;
+  return refused.some((r) => name.startsWith(r) || (name.length >= 3 && r.startsWith(name)));
+}
+
+/** Whether a word can name a file outside the folder: a home or absolute path, or a `..` step, as the word or as its value. */
+function namesPathOutside(word: string): boolean {
+  const parts = [word];
+  const eq = word.indexOf("=");
+  if (eq >= 0) parts.push(word.slice(eq + 1));
+  const colon = word.indexOf(":");
+  if (colon >= 0) parts.push(word.slice(colon + 1));
+  // A value glued to a short option (`-O../order`).
+  if (/^-[A-Za-z]./.test(word)) parts.push(word.slice(2));
+  return parts.some((p) => p.startsWith("/") || p.startsWith("~") || p.split("/").includes(".."));
+}
+
+/**
+ * Antigravity's review on top of the rules: a command reads this folder's
+ * repository and nothing else. Refused: `%` and `^` (except a sha's `^`), any
+ * home or absolute path or `..` step; gh / glab other than FORGE_READ; git's
+ * GIT_REFUSED_OPTIONS and an output `-o`; jj's `-R` and JJ_REFUSED_OPTIONS;
+ * `wc` with anything but its count options and relative paths.
+ */
+function plainCommandStaysInFolder(words: string[]): boolean {
+  const program = words[0];
+  if (program === "gh" || program === "glab") return FORGE_READ.test(words.join(" "));
+  for (const word of words) {
+    if (word.includes("%")) return false;
+    if (word.includes("^") && !SHA_PARENT.test(word)) return false;
+    if (namesPathOutside(word)) return false;
+  }
+  const args = words.slice(1);
+  if (program === "git") {
+    // `git ls-files -o` lists untracked files (`--others`); elsewhere `-o` names an output.
+    const listsFiles = words[1] === "ls-files";
+    return !args.some((w) => longOptionRefused(w, GIT_REFUSED_OPTIONS) || (!listsFiles && /^-o/.test(w)));
+  }
+  if (program === "jj") return !args.some((w) => /^-[A-Za-z]*R/.test(w) || longOptionRefused(w, JJ_REFUSED_OPTIONS));
+  if (program === "wc") return args.every((w) => WC_OPTIONS.test(w) || !w.startsWith("-"));
+  return true;
 }
 
 /**

@@ -217,16 +217,26 @@ function notOffered(method: string): never {
  * `fs/read_text_file`: the file's text, from `line` (1-based) for `limit` lines when given. With `root`, only a file
  * inside that folder once every symlink is resolved (on both sides); anything else is refused and not read.
  */
+/**
+ * `target`'s real path when it lies inside `root` once every symlink is resolved on both sides (`root` itself
+ * only with `allowRoot`), else null: outside, missing or unreadable. The check `fs/read_text_file` makes, and the
+ * one a review applies to the paths an agent's permission requests name (packages/server/acp-review.ts).
+ */
+export async function realPathInside(root: string, target: string, allowRoot = false): Promise<string | null> {
+  const [realRoot, real] = await Promise.all([realpath(root).catch(() => null), realpath(target).catch(() => null)]);
+  if (realRoot === null || real === null) return null;
+  const rel = relative(realRoot, real);
+  if (rel === "") return allowRoot ? real : null;
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : real;
+}
+
 export async function readTextFileForAgent(params: { path: string; line?: number | null; limit?: number | null }, root?: string): Promise<{ content: string }> {
   if (!isAbsolute(params.path)) throw RequestError.invalidParams(undefined, "path must be absolute");
   let file = params.path;
   if (root !== undefined) {
-    const [realRoot, realFile] = await Promise.all([realpath(root), realpath(params.path).catch(() => null)]);
-    const rel = realFile === null ? null : relative(realRoot, realFile);
-    if (rel === null || rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-      throw RequestError.invalidParams(undefined, `${params.path} is outside the folder this client reads from`);
-    }
-    file = realFile!;
+    const real = await realPathInside(root, params.path);
+    if (real === null) throw RequestError.invalidParams(undefined, `${params.path} is outside the folder this client reads from`);
+    file = real;
   }
   const info = await stat(file);
   if (!info.isFile()) throw RequestError.invalidParams(undefined, `${params.path} is not a file`);

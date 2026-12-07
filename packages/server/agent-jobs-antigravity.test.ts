@@ -4,7 +4,7 @@
  * on a PATH of a scratch folder plus /usr/bin:/bin. The real agy is never run.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
@@ -264,6 +264,8 @@ describe.if(posix)("Antigravity review agent", () => {
 
   test("a write and an unlisted shell command are refused; a read and an allowlisted git command are allowed", async () => {
     const nonce = makeMarkerNonce();
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "ledger.ts"), "export const total = 1;\n");
     useFake({
       reply: replyFor(nonce),
       askTools: [
@@ -341,39 +343,40 @@ describe.if(posix)("acp-review run", () => {
     expect(reduceMarkerStream(ok, engine).providerError).toBeNull();
   });
 
-  test("a request with no allow_once option is never allowed by another allow kind: it is declined with its reject option", () => {
-    const { response, allowed } = acpReviewPermission({
+  test("a request with no allow_once option is never allowed by another allow kind: it is declined with its reject option", async () => {
+    writeFileSync(join(root, "ledger-readme.md"), "ledger\n");
+    const { response, allowed } = await acpReviewPermission({
       sessionId: "s",
-      toolCall: { toolCallId: "t", kind: "read", title: "Read a file" },
+      toolCall: { toolCallId: "t", kind: "read", title: "Read a file", rawInput: { path: join(root, "ledger-readme.md") } },
       options: [{ optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "no", name: "Deny", kind: "reject_once" }],
-    });
+    }, undefined, { root });
     expect(allowed).toBe(false);
     expect(response).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
   });
 
-  test("a refused request that offers no reject option is answered cancelled (ACP's only other outcome)", () => {
-    const { response, allowed } = acpReviewPermission({
+  test("a refused request that offers no reject option is answered cancelled (ACP's only other outcome)", async () => {
+    const { response, allowed } = await acpReviewPermission({
       sessionId: "s",
       toolCall: { toolCallId: "t", kind: "edit", title: "Edit src/ledger.ts" },
       options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }],
-    });
+    }, undefined, { root });
     expect(allowed).toBe(false);
     expect(response).toEqual({ outcome: { outcome: "cancelled" } });
   });
 
-  test("a command request is judged on the one command it names: two different command fields are refused", () => {
-    const ask = (rawInput: Record<string, unknown>) => acpReviewPermission({
+  test("a command request is judged on the one command it names: two different command fields are refused", async () => {
+    const ask = async (rawInput: Record<string, unknown>) => (await acpReviewPermission({
       sessionId: "s",
       toolCall: { toolCallId: "t", kind: "execute", title: "Run", rawInput },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }],
-    }).allowed;
-    expect(ask({ command: "git diff HEAD~1" })).toBe(true);
-    expect(ask({ command: "git diff HEAD~1", CommandLine: "git diff HEAD~1" })).toBe(true);
-    expect(ask({ command: "git diff HEAD~1", cmd: "rm -rf src" })).toBe(false);
-    expect(ask({ commandLine: "git status", CommandLine: "git diff --output=notes.txt" })).toBe(false);
-    expect(ask({ command: ["git", "diff", "HEAD~1"] })).toBe(true);
-    expect(ask({ command: ["git", "diff", "HEAD --output=notes.txt"] })).toBe(false);
-    expect(ask({ command: "git diff", cmd: 7 })).toBe(false);
+    }, undefined, { root })).allowed;
+    expect(await ask({ command: "git diff HEAD~1" })).toBe(true);
+    expect(await ask({ command: "git diff HEAD~1", CommandLine: "git diff HEAD~1" })).toBe(true);
+    expect(await ask({ command: "git diff HEAD~1", cmd: "rm -rf src" })).toBe(false);
+    expect(await ask({ commandLine: "git status", CommandLine: "git diff --output=notes.txt" })).toBe(false);
+    expect(await ask({ command: ["git", "diff", "HEAD~1"] })).toBe(true);
+    expect(await ask({ command: ["git", "diff", "HEAD --output=notes.txt"] })).toBe(false);
+    expect(await ask({ command: "git diff", cmd: 7 })).toBe(false);
     expect(acpCommandOf({ command: "git diff", cmd: "rm -rf src" })).toBeNull();
   });
 
@@ -440,5 +443,187 @@ describe.if(posix)("acp-review: what a review may read and which mode it runs in
     const none = await run(dir);
     expect(fake.rpc("session/set_mode")).toEqual([]);
     expect(none).toContain("offers no read-only mode");
+  });
+});
+
+describe.if(posix)("acp-review: the whole request is judged, inside the reviewed folder", () => {
+  const dir = (() => {
+    const d = realpathSync(mkdtempSync(join(root, "gate-")));
+    mkdirSync(join(d, "src", "inner"), { recursive: true });
+    writeFileSync(join(d, "src", "ledger.ts"), "export const total = 1;\n");
+    writeFileSync(join(root, "outside-gate.txt"), "not for the review\n");
+    symlinkSync(root, join(d, "src", "out-link"));
+    symlinkSync(join(root, "outside-gate.txt"), join(d, "src", "file-link"));
+    // A repository of its own inside the folder: an embedded `.git`, and a bare one.
+    mkdirSync(join(d, "vendor", "lib", ".git"), { recursive: true });
+    mkdirSync(join(d, "vendor", "lib", "deeper"), { recursive: true });
+    mkdirSync(join(d, "bare", "objects"), { recursive: true });
+    mkdirSync(join(d, "bare", "refs"), { recursive: true });
+    writeFileSync(join(d, "bare", "HEAD"), "ref: refs/heads/main\n");
+    return d;
+  })();
+  let lines: string[] = [];
+  const gate = () => ({ root: dir, log: (line: string) => lines.push(line) });
+  const ask = async (kind: string, rawInput?: unknown) => {
+    const { allowed } = await acpReviewPermission({
+      sessionId: "s",
+      toolCall: { toolCallId: "t", kind: kind as "read", title: "Tool", ...(rawInput !== undefined ? { rawInput } : {}) },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }],
+    }, undefined, gate());
+    return allowed;
+  };
+  beforeEach(() => {
+    lines = [];
+  });
+
+  test("a run in the folder or a plain folder inside it is allowed, under each working-directory name", async () => {
+    expect(await ask("execute", { CommandLine: "git status", Cwd: dir })).toBe(true);
+    expect(await ask("execute", { CommandLine: "git status", Cwd: join(dir, "src", "inner") })).toBe(true);
+    expect(await ask("execute", { command: "git status", cwd: "src" })).toBe(true);
+    for (const key of ["cwd", "Cwd", "workingDirectory", "working_directory", "workdir", "dir", "directory", "path"]) {
+      expect([key, await ask("execute", { command: "git status", [key]: join(dir, "src") })]).toEqual([key, true]);
+      expect([key, await ask("execute", { command: "git status", [key]: root })]).toEqual([key, false]);
+    }
+  });
+
+  test("a run anywhere else is refused: outside, `..`, a symlink out, home, missing, or two different folders", async () => {
+    for (const cwd of [root, "/private/tmp", "..", "src/../..", join(dir, "src", "out-link"), "~", "~/src", join(dir, "missing")]) {
+      expect([cwd, await ask("execute", { command: "git status", cwd })]).toEqual([cwd, false]);
+    }
+    expect(await ask("execute", { command: "git status", cwd: dir, Cwd: root })).toBe(false);
+    expect(await ask("execute", { command: "git status", cwd: 7 })).toBe(false);
+  });
+
+  test("a run inside a folder that is a git repository of its own is refused", async () => {
+    expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "vendor", "lib") })).toBe(false);
+    expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "vendor", "lib", "deeper") })).toBe(false);
+    expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "bare") })).toBe(false);
+    expect(await ask("execute", { command: "git log -n 3", cwd: join(dir, "vendor") })).toBe(true);
+  });
+
+  test("an argument list must agree with the command text", async () => {
+    expect(await ask("execute", { command: "git", args: ["diff", "HEAD~1"] })).toBe(true);
+    expect(await ask("execute", { command: "git diff HEAD~1", args: ["git", "diff", "HEAD~1"] })).toBe(true);
+    expect(await ask("execute", { argv: ["git", "status"] })).toBe(true);
+    expect(await ask("execute", { command: "git diff HEAD~1", args: ["log"] })).toBe(false);
+    expect(await ask("execute", { command: "git status", argv: ["diff", "--output=notes.txt"] })).toBe(false);
+    expect(await ask("execute", { command: "git", args: ["diff", "--output=notes.txt"] })).toBe(false);
+    expect(await ask("execute", { command: "git", arguments: { a: "diff" } })).toBe(false);
+    expect(await ask("execute", { command: "git", args: ["diff"], argv: ["log"] })).toBe(false);
+  });
+
+  test("a field the review does not read refuses the request, with one log line naming the fields only", async () => {
+    expect(await ask("execute", { command: "git status", env: { GIT_DIR: "VALUE-CANARY" } })).toBe(false);
+    expect(await ask("execute", { command: "git status", shell: "VALUE-CANARY", stdin: "VALUE-CANARY" })).toBe(false);
+    expect(lines.length).toBe(2);
+    expect(lines[0]).toContain("env");
+    expect(lines[1]).toContain("shell, stdin");
+    expect(lines.join("\n")).not.toContain("VALUE-CANARY");
+    // Fields that cannot change what runs are passed over.
+    lines = [];
+    expect(await ask("execute", { CommandLine: "git status", Cwd: dir, SafeToAutoRun: true, WaitMsBeforeAsync: 500, Blocking: true, description: "Check status", timeout: 30 })).toBe(true);
+    expect(lines).toEqual([]);
+  });
+
+  test("wc counts only files inside the folder, symlinks resolved", async () => {
+    expect(await ask("execute", { command: "wc -l src/ledger.ts" })).toBe(true);
+    expect(await ask("execute", { command: "wc -l ledger.ts", cwd: "src" })).toBe(true);
+    expect(await ask("execute", { command: "wc -l src/file-link" })).toBe(false);
+    expect(await ask("execute", { command: "wc -l src/out-link/outside-gate.txt" })).toBe(false);
+  });
+
+  test("a read or search naming a path inside the folder is allowed", async () => {
+    expect(await ask("read", { path: join(dir, "src", "ledger.ts") })).toBe(true);
+    expect(await ask("read", { file_path: "src/ledger.ts" })).toBe(true);
+    expect(await ask("read", { AbsolutePath: join(dir, "src", "ledger.ts"), StartLine: 1, EndLine: 20 })).toBe(true);
+    expect(await ask("read", { uri: `file://${join(dir, "src", "ledger.ts")}` })).toBe(true);
+    expect(await ask("search", { SearchPath: dir, Query: "total", Includes: ["*.ts"] })).toBe(true);
+    expect(await ask("search", { DirectoryPath: join(dir, "src") })).toBe(true);
+    expect(lines).toEqual([]);
+  });
+
+  test("a read or search is declined for `..`, an outside path, a symlink out, home, no path, or a web query; each logs its field names once", async () => {
+    const declined: unknown[] = [
+      { path: `${dir}/src/../../outside-gate.txt` },
+      { path: join(root, "outside-gate.txt") },
+      { TargetFile: "/etc/hosts" },
+      { path: join(dir, "src", "file-link") },
+      { SearchDirectory: join(dir, "src", "out-link") },
+      { filePath: "~/notes.txt" },
+      { Query: "total" },
+      { query: "ledger rounding bug", url: "https://example.test/search" },
+      { uri: "https://example.test/ledger.ts" },
+      { path: join(dir, "src", "ledger.ts"), OtherPath: "/etc/hosts" },
+      { path: join(dir, "src", "ledger.ts"), options: { root: "/" } },
+    ];
+    for (const rawInput of declined) expect([rawInput, await ask("read", rawInput)]).toEqual([rawInput, false]);
+    expect(await ask("search")).toBe(false);
+    expect(lines.length).toBe(declined.length + 1);
+    expect(lines[6]).toContain("Query");
+    expect(lines.join("\n")).not.toContain("outside-gate");
+    expect(lines.join("\n")).not.toContain("example.test");
+  });
+
+  test("thinking needs no path; other kinds stay refused", async () => {
+    expect(await ask("think")).toBe(true);
+    for (const kind of ["edit", "delete", "move", "fetch", "switch_mode", "other"]) expect([kind, await ask(kind, { path: join(dir, "src", "ledger.ts") })]).toEqual([kind, false]);
+  });
+});
+
+describe.if(posix)("acp-review: the review job's environment", () => {
+  const saved: Record<string, string | undefined> = {};
+  const set = (name: string, value: string | undefined) => {
+    if (!(name in saved)) saved[name] = process.env[name];
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) set(name, value);
+    for (const name of Object.keys(saved)) delete saved[name];
+  });
+
+  test("agy gets the same forge tokens as the other engines' jobs and none of Plannotator's scrubbed secrets", async () => {
+    set("GH_ENTERPRISE_TOKEN", "ghe-canary-token");
+    set("GITLAB_TOKEN", "gitlab-canary-token");
+    // What the CLI deletes from its env at startup (apps/hook/server/scrubbed-env-cli.test.ts): gone by the time a job starts.
+    set("PLANNOTATOR_SESSION_BRIDGE_TOKEN", "bridge-canary-token");
+    set("PLANNOTATOR_HOST_REVIEW_ID", "pn-canary");
+    set("PLANNOTATOR_SESSION_BRIDGE_TOKEN", undefined);
+    set("PLANNOTATOR_HOST_REVIEW_ID", undefined);
+
+    const nonce = makeMarkerNonce();
+    useFake({ reply: replyFor(nonce), recordEnv: true });
+    // Another engine's job through the same handler: a `claude` that writes the env it got.
+    const claudeEnv = join(fake.bin, "claude-env.txt");
+    writeFileSync(join(fake.bin, "claude"), `#!/bin/sh\n/usr/bin/env > "${claudeEnv}"\n`);
+    chmodSync(join(fake.bin, "claude"), 0o755);
+    const h = createAgentJobHandler({
+      mode: "review",
+      getServerUrl: () => "http://localhost:1234",
+      getCwd: () => root,
+      async buildCommand(provider) {
+        if (provider === "claude") return { command: ["claude"], prompt: "review", cwd: root, captureStdout: true };
+        const prompt = `Review the change in harbor.\n${buildMarkerOutputContract(nonce)}`;
+        const { command, stdinPrompt } = buildMarkerCommand(engine, prompt, undefined, root, {});
+        return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd: root, captureStdout: true };
+      },
+    });
+    expect((await terminal(h as ReturnType<typeof handler>, (await launch(h as ReturnType<typeof handler>)).id)).status).toBe("done");
+    const res = await req(h as ReturnType<typeof handler>, "/api/agents/jobs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "claude" }) });
+    expect(res!.status).toBe(201);
+    await until(() => existsSync(claudeEnv) && readFileSync(claudeEnv, "utf8").includes("PATH="));
+
+    const agy = fake.starts().at(-1)!.env;
+    const other = Object.fromEntries(readFileSync(claudeEnv, "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    for (const name of ["GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GH_TOKEN", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_AGENT_TOOL", "PLANNOTATOR_ASK_AI_CHILD"]) {
+      expect([name, agy[name]]).toEqual([name, other[name]]);
+    }
+    expect(agy.GH_ENTERPRISE_TOKEN).toBe("ghe-canary-token");
+    expect(agy.GITLAB_TOKEN).toBe("gitlab-canary-token");
+    expect(agy.PLANNOTATOR_INBOX_TOOL).toBe("0");
+    expect(agy.PLANNOTATOR_ASK_AI_CHILD).toBe("1");
+    const text = JSON.stringify(agy);
+    for (const secret of ["bridge-canary-token", "pn-canary"]) expect(text).not.toContain(secret);
+    expect(Object.keys(agy).filter((k) => /^PLANNOTATOR_(SESSION_BRIDGE|HOST_REVIEW|HOST_RESULT|HOST_MESSAGES)/.test(k))).toEqual([]);
   });
 });

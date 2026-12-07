@@ -64,6 +64,8 @@ export interface FakeAgyLaunchState {
   closeHangs?: boolean;
   /** Before the reply, ask the client for these files (`fs/read_text_file`), one at a time, each logged with its answer. */
   readFiles?: string[];
+  /** The `start` event records agy's whole environment, not only the names above. */
+  recordEnv?: boolean;
 }
 
 export type FakeAgyLaunchCall =
@@ -86,6 +88,7 @@ log({ event: "exec", argv: args });
 if (args[0] !== "acp" || state().noAcp) { process.stderr.write("agy: unknown command \"" + (args[0] || "") + "\"\n"); process.exit(2); }
 const env = {};
 for (const name of ["HOME", "LOGIN_ONLY", "PLANNOTATOR_PORT", "PLANNOTATOR_DATA_DIR"]) if (process.env[name] !== undefined) env[name] = process.env[name];
+if (state().recordEnv) Object.assign(env, process.env);
 let started = false;
 const logStart = () => { if (!started) { started = true; log({ event: "start", cwd: process.cwd(), argv: args, env }); } };
 let stopped = false;
