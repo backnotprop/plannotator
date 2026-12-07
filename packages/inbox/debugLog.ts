@@ -146,25 +146,30 @@ export function createDebugRecorder(env: DebugRecorderEnv) {
       const started = now();
       const base = { id, method: (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase(), route: debugRoute(path) };
       const elapsed = () => ({ ...base, ms: now() - started });
+      // perfBreakdown.ts's view of it (debug on and listening only): how many others were out when it started.
+      const watch = watchRequest(path, open.size);
       const failed = (cause: unknown) => {
+        watch?.end(undefined);
         open.delete(id);
         const error = cause instanceof Error ? cause.name : 'Error';
         note(error === 'AbortError' ? 'req_abort' : 'req_fail', { ...elapsed(), error });
       };
       const answered = (response: Response) => {
         note('req_head', { ...elapsed(), status: response.status });
+        watch?.head();
         // A body that stalls is a stall too: the end is when the whole answer is in. Debug mode pays for the copy.
         void response
           .clone()
           .arrayBuffer()
-          .then(() => {
+          .then((body) => {
+            watch?.end(body.byteLength);
             open.delete(id);
             note('req_end', { ...elapsed(), status: response.status });
           }, failed);
       };
       note('req_start', base);
       open.add(id);
-      return { sent: { ...init, headers }, answered, failed, id };
+      return { sent: { ...init, headers }, answered, failed, id, watch };
     } catch {
       return null;
     }
@@ -178,6 +183,7 @@ export function createDebugRecorder(env: DebugRecorderEnv) {
       (response) => {
         try {
           request.answered(response);
+          if (request.watch) timeParse(response, request.watch);
         } catch {
           // The caller's answer stands; the log has what it has.
           open.delete(request.id);
@@ -196,6 +202,58 @@ export function createDebugRecorder(env: DebugRecorderEnv) {
   };
 
   return { note, save, flush, flushWhenIdle, stop, tracked, openRequests: () => open.size, page };
+}
+
+/** A recorded request as perfBreakdown.ts follows it: its answer began, its whole body is in (bytes; undefined: failed), its JSON parsed. */
+export interface DebugRequestWatch {
+  head(): void;
+  end(bytes: number | undefined): void;
+  parsed(ms: number): void;
+}
+type RequestWatcher = (path: string, inFlight: number) => DebugRequestWatch | null;
+let requestWatcher: RequestWatcher | null = null;
+/** perfBreakdown.ts hears each recorded request while it listens (debug on). Returns the removal. */
+export function watchDebugRequests(watcher: RequestWatcher): () => void {
+  requestWatcher = watcher;
+  return () => {
+    if (requestWatcher === watcher) requestWatcher = null;
+  };
+}
+function watchRequest(path: string, inFlight: number): DebugRequestWatch | null {
+  try {
+    return requestWatcher?.(path, inFlight) ?? null;
+  } catch {
+    return null;
+  }
+}
+const timedAnswers = new WeakMap<Response, DebugRequestWatch>();
+/** A read whose body was taken whole into a new answer (apiBody.ts `wholeBody`): the new answer's parse is timed instead. */
+export function carryDebugTiming(from: Response, to: Response): void {
+  const watch = timedAnswers.get(from);
+  if (watch) timeParse(to, watch);
+}
+
+/**
+ * The parse of an answer timed, on a request perfBreakdown.ts follows: every read through api.ts takes the body with
+ * `text()` and parses it in the same step (apiError.ts `readJson`). The caller's `await` is registered on the body's
+ * promise before this one's microtask registers its own, so the second reaction runs right after the caller's step:
+ * the time between them is its `JSON.parse`. The caller gets the same text, or the same error, from the same read.
+ */
+function timeParse(response: Response, watch: DebugRequestWatch): void {
+  timedAnswers.set(response, watch);
+  const text = response.text.bind(response);
+  Object.defineProperty(response, 'text', {
+    configurable: true,
+    value: () => {
+      let handed = 0;
+      const read = text().then((body) => {
+        handed = performance.now();
+        return body;
+      });
+      queueMicrotask(() => void read.then(() => watch.parsed(performance.now() - handed), () => {}));
+      return read;
+    },
+  });
 }
 
 /** The path of a same-origin `/api/inbox/` url, else null. */

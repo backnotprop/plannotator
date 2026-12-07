@@ -397,6 +397,7 @@ packages/inbox/threadLinksDrawn.test.tsx
 packages/inbox/writerRefRepo.test.tsx
 packages/inbox/sentQuestionLocked.test.tsx
 packages/inbox/perfMarks.test.ts
+packages/inbox/perfBreakdown.test.ts
 packages/inbox/themeToggle.test.tsx
 packages/inbox/sidebarUpdateDot.test.tsx
 packages/inbox/sidebarSections.test.tsx
