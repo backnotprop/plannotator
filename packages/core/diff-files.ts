@@ -244,8 +244,12 @@ function readHunk(header: RegExpExecArray, rows: readonly string[], from: number
   const hunk: DiffHunk = { oldStart: oldLine, oldEnd: oldLine + oldLeft, newStart: newLine, newEnd: newLine + newLeft, lines: [] };
   let i = from;
   for (; oldLeft > 0 || newLeft > 0; i += 1) {
-    const row = rows[i];
-    if (row === undefined) return null;
+    const raw = rows[i];
+    if (raw === undefined) return null;
+    // A patch saved with CRLF carries the CR on every row. It is a line
+    // ending, not content: `\r` is the blank context row Git writes without
+    // a prefix, and other rows must not keep it in their text either.
+    const row = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     const text = row.slice(1);
     if (row.startsWith("\\")) continue;
     // Git's diff.suppressBlankEmpty omits the space on an empty context

@@ -320,6 +320,18 @@ describe("diffHunkLines", () => {
     expect(diffHunkLines("@@ -1,2 +1,2 @@\n same\n")).toBeNull();
   });
 
+  it("reads a CRLF hunk whose context has a blank line", () => {
+    // A patch saved on Windows ends every row with CRLF, so its blank context
+    // row arrives as "\r" rather than "". Git can omit the prefix on that row.
+    const patch = ["@@ -1,3 +1,3 @@", " same", "", "-old", "+new", ""].join("\r\n");
+    expect(diffHunkLines(patch)?.[0].lines).toEqual([
+      { kind: "context", oldLine: 1, newLine: 1, text: "same" },
+      { kind: "context", oldLine: 2, newLine: 2, text: "" },
+      { kind: "del", oldLine: 3, text: "old" },
+      { kind: "add", newLine: 3, text: "new" },
+    ]);
+  });
+
   // Real `git diff` (git 2.50): a SQL comment line removed and a line added
   // that look like file headers, and a last line that gains its newline.
   const sql = [
