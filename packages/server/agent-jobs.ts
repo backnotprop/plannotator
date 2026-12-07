@@ -317,7 +317,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions): AgentJob
     if (!engine?.acp || !cap?.available) return { status: 404, body: { error: `No model list to read for ${engineId || "that engine"}` } };
     const program = await markerBinary(engine);
     if (!program) return { status: 404, body: { error: `${engine.name} is not installed` } };
-    const choices = await acpChoices.load(engine.id, [program.name, "acp"], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
+    const choices = await acpChoices.load(engine.id, [program.name, ...engine.acp.args], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
     return choices
       ? { status: 200, body: choices }
       : { status: 502, body: { error: `${engine.name} did not list its models` } };

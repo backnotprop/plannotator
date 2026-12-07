@@ -298,7 +298,7 @@ export async function acpReviewPermission(request: RequestPermissionRequest, see
 // ---------------------------------------------------------------------------
 
 export interface AcpReviewOptions {
-  /** The program (`agy`, by name or path) and its arguments (`["acp"]`). */
+  /** The program (`agy`, by name or path) and its arguments (marker-review.ts ANTIGRAVITY_REVIEW_ARGS). */
   command: string[];
   cwd: string;
   /** The job's whole environment (its PATH included, used as it is). */
@@ -345,6 +345,9 @@ export class AcpReviewProcess extends EventEmitter {
   private killed = false;
   private readonly controller = new AbortController();
   private readonly toolCalls = new Map<string, ToolCallSeen>();
+  /** Tool call ids this gate allowed through a permission request. */
+  private readonly allowedCalls = new Set<string>();
+  private toldRanUnasked = false;
   private textCarry = "";
 
   constructor(private readonly options: AcpReviewOptions) {
@@ -396,6 +399,12 @@ export class AcpReviewProcess extends EventEmitter {
         ...(next.kind ? { kind: next.kind } : {}),
         ...(typeof update.status === "string" ? { status: update.status } : {}),
       });
+      // A command that finished without a request this gate allowed was run
+      // on Antigravity's own say-so: tell the log once per job.
+      if (update.status === "completed" && next.kind === "execute" && id && !this.allowedCalls.has(id) && !this.toldRanUnasked) {
+        this.toldRanUnasked = true;
+        this.emitEvent({ type: "session", note: "Antigravity ran a command without asking; its own settings allowed it." });
+      }
     }
   }
 
@@ -404,6 +413,7 @@ export class AcpReviewProcess extends EventEmitter {
       root: this.options.cwd,
       log: (note) => this.emitEvent({ type: "session", note }),
     });
+    if (decision.allowed && request.toolCall.toolCallId) this.allowedCalls.add(request.toolCall.toolCallId);
     this.emitEvent({
       type: "permission",
       title: decision.call.title ?? acpCommandOf(decision.call.rawInput) ?? "",

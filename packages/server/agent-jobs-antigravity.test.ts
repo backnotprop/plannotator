@@ -183,6 +183,8 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(agy.efforts!.map((e) => e.id)).toEqual(["low", "high"]);
     expect((await choices(h)).status).toBe(200);
     expect(fake.execs().length).toBe(1);
+    // The read starts it as the review does: in its sandbox mode.
+    expect(fake.execs()[0]!.argv).toEqual(["acp", "--sandbox"]);
   });
 
   test("a failed read is not kept: the next pick tries again", async () => {
@@ -257,6 +259,9 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(fake.rpc("session/new").at(-1)!.params.mcpServers).toEqual([]);
     expect(events.text()).toContain('"type":"job:log"');
     expect(events.text()).toContain("I read the diff.");
+    // Started in its sandbox mode, never with its skip-permissions flag; the job shows what ran.
+    expect(fake.execs().map((e) => e.argv)).toEqual([["acp", "--sandbox"]]);
+    expect(done.command).toEqual(["agy", "acp", "--sandbox"]);
     // The process is gone once the turn ended.
     const pid = fake.starts().at(-1)!.pid;
     await until(() => !fake.alive(pid), 6000);
@@ -283,6 +288,46 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(done.status).toBe("done");
     const answers = fake.answers().filter((a) => a.method === "session/request_permission").map((a) => (a.result as { outcome: { optionId?: string } }).outcome.optionId);
     expect(answers).toEqual(["deny", "deny", "deny", "allow", "deny", "allow"]);
+  });
+
+  const RAN_UNASKED = "[session] Antigravity ran a command without asking; its own settings allowed it.";
+  const logOf = (stream: string) => stream.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as { type: string; delta?: string }).filter((e) => e.type === "job:log").map((e) => e.delta ?? "").join("");
+
+  test("a command it ran without asking is said once on the log; one this gate allowed is not", async () => {
+    const nonce = makeMarkerNonce();
+    useFake({
+      reply: replyFor(nonce),
+      askTools: [{ kind: "execute", title: "Run git diff", rawInput: { command: "git diff HEAD~1" } }],
+      unaskedTools: [
+        { kind: "read", title: "Read src/ledger.ts" },
+        { kind: "execute", title: "Run git status" },
+        { kind: "execute", title: "Run ls -la" },
+      ],
+    });
+    const h = handler(nonce, new Map());
+    const events = await listen(h);
+    const done = await terminal(h, (await launch(h)).id);
+    await new Promise((r) => setTimeout(r, 100));
+    events.stop();
+    expect(done.status).toBe("done");
+    const log = logOf(events.text());
+    expect(log.split(RAN_UNASKED).length - 1).toBe(1);
+    // Said after the unasked command, not after the allowed one.
+    expect(log.indexOf(RAN_UNASKED)).toBeGreaterThan(log.indexOf("Run git status"));
+  });
+
+  test("only commands this gate allowed: nothing is said", async () => {
+    const nonce = makeMarkerNonce();
+    useFake({ reply: replyFor(nonce), askTools: [{ kind: "execute", title: "Run git diff", rawInput: { command: "git diff HEAD~1" } }] });
+    const h = handler(nonce, new Map());
+    const events = await listen(h);
+    const done = await terminal(h, (await launch(h)).id);
+    await new Promise((r) => setTimeout(r, 100));
+    events.stop();
+    expect(done.status).toBe("done");
+    const log = logOf(events.text());
+    expect(log).toContain("Run git diff");
+    expect(log).not.toContain(RAN_UNASKED);
   });
 
   test("a failed turn fails the job with agy's words", async () => {

@@ -268,9 +268,10 @@ export interface MarkerEngine {
    * spawn the argv as a one-shot CLI but runs one ACP prompt turn through
    * acp-review.ts, which writes the turn as this engine's NDJSON events
    * (`acpReviewEvent`). Its models come from the session's config options,
-   * not `modelsArgv`. Review only: Guided Review never offers it.
+   * not `modelsArgv`. Review only: Guided Review never offers it. `args` is
+   * what follows the program for both the review and its model-list read.
    */
-  acp?: true;
+  acp?: { args: readonly string[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -1128,13 +1129,21 @@ function antigravityFormatLogEvent(event: MarkerStreamEvent): string | null {
 }
 
 /**
- * `agy acp`: the command names the program and its ACP subcommand; the prompt
- * is never an argument. It always moves to `stdinPrompt`, which the job hands
- * to acp-review.ts as the turn's text (nothing is written to agy's stdin but
- * ACP). Model and effort are chosen over ACP after `session/new`.
+ * What a review (and its model-list read) runs after `agy`: the ACP server in
+ * Antigravity's sandbox mode, whose terminal restrictions apply to commands
+ * Antigravity runs without asking. The Inbox launch is not a review and does
+ * not use it. Never `--dangerously-skip-permissions`.
+ */
+export const ANTIGRAVITY_REVIEW_ARGS: readonly string[] = ["acp", "--sandbox"];
+
+/**
+ * `agy acp --sandbox`: the command names the program and its ACP arguments; the
+ * prompt is never an argument. It always moves to `stdinPrompt`, which the job
+ * hands to acp-review.ts as the turn's text (nothing is written to agy's stdin
+ * but ACP). Model and effort are chosen over ACP after `session/new`.
  */
 function antigravityBuildArgv(prompt: string): string[] {
-  return ["agy", "acp", prompt];
+  return ["agy", ...ANTIGRAVITY_REVIEW_ARGS, prompt];
 }
 
 const ANTIGRAVITY_ENGINE: MarkerEngine = {
@@ -1143,13 +1152,13 @@ const ANTIGRAVITY_ENGINE: MarkerEngine = {
   binary: "agy",
   author: "Antigravity",
   buildArgv: antigravityBuildArgv,
-  promptViaStdin: (argv) => ({ command: argv.slice(0, 2), stdin: argv[2] ?? "" }),
+  promptViaStdin: (argv) => ({ command: argv.slice(0, -1), stdin: argv.at(-1) ?? "" }),
   extractText: antigravityExtractText,
   extractError: antigravityExtractError,
   modelsArgv: [],
   parseModels: () => [],
   formatLogEvent: antigravityFormatLogEvent,
-  acp: true,
+  acp: { args: ANTIGRAVITY_REVIEW_ARGS },
 };
 
 export const MARKER_ENGINES: Record<MarkerEngineId, MarkerEngine> = {

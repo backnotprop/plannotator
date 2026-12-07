@@ -144,6 +144,8 @@ describe.if(posix)("pi: Antigravity review agent", () => {
 			const body = (await (await fetch(`${base}/api/agents/capabilities`)).json()) as { providers: { id: string; models?: unknown[] }[] };
 			expect(body.providers.find((p) => p.id === "antigravity")!.models!.length).toBe(2);
 			expect(fake.execs().length).toBe(2);
+			// The model-list read starts it as the review does: in its sandbox mode.
+			expect(fake.execs().map((e) => e.argv)).toEqual([["acp", "--sandbox"], ["acp", "--sandbox"]]);
 		} finally {
 			await close(server);
 		}
@@ -192,6 +194,9 @@ describe.if(posix)("pi: Antigravity review agent", () => {
 			expect(fake.rpc("session/set_config_option").map((c) => c.params.value)).toEqual(["gemini-pro-test"]);
 			const answers = fake.answers().filter((a) => a.method === "session/request_permission").map((a) => (a.result as { outcome: { optionId?: string } }).outcome.optionId);
 			expect(answers).toEqual(["deny"]);
+			// Started in its sandbox mode, never with its skip-permissions flag; the job shows what ran.
+			expect(fake.execs().map((e) => e.argv)).toEqual([["acp", "--sandbox"]]);
+			expect(done.command).toEqual(["agy", "acp", "--sandbox"]);
 		} finally {
 			await close(server);
 		}
