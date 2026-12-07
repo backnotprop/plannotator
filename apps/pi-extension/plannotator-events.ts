@@ -584,12 +584,12 @@ export function registerPlannotatorEventListeners(
 				case "annotate-last": {
 					const payload = request.payload;
 					const usePayloadText = !!payload?.markdown?.trim();
-					const lastText = usePayloadText ? payload!.markdown! : getLastAssistantMessageText(ctx);
+					const lastText = usePayloadText ? payload!.markdown! : await getLastAssistantMessageText(ctx);
 					if (!lastText) {
 						answer({ status: "unavailable", error: "No assistant message found in session." });
 						return;
 					}
-					const recent = usePayloadText ? [] : getRecentAssistantMessages(ctx, 25);
+					const recent = usePayloadText ? [] : await getRecentAssistantMessages(ctx, 25);
 					const pickerMessages = recent.length > 1 ? recent : undefined;
 					const session = await startLastMessageAnnotationSession(ctx, lastText, payload?.gate, pickerMessages);
 					const result = await awaitAnnounced(ctx, "annotate-last", request.requestId, session);
