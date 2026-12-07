@@ -220,7 +220,7 @@ export interface MarkerBuildOptions {
 
 /** Stable ids of the marker engines — the single union every cast/lookup
  *  should use, so adding an engine is one edit here plus a descriptor below. */
-export type MarkerEngineId = "cursor" | "opencode" | "pi" | "copilot";
+export type MarkerEngineId = "cursor" | "opencode" | "pi" | "copilot" | "antigravity";
 
 export interface MarkerEngine {
   /** Stable engine id — also the provider id used by the server. */
@@ -263,6 +263,15 @@ export interface MarkerEngine {
    * argument: a Windows `.cmd` shim, which runs through cmd.exe (#2372).
    */
   promptOnStdin?: (argv: string[]) => { command: string[]; stdin: string } | null;
+  /**
+   * The engine speaks the Agent Client Protocol (`agy acp`): the job does not
+   * spawn the argv as a one-shot CLI but runs one ACP prompt turn through
+   * acp-review.ts, which writes the turn as this engine's NDJSON events
+   * (`acpReviewEvent`). Its models come from the session's config options,
+   * not `modelsArgv`. Review only: Guided Review never offers it. `args` is
+   * what follows the program for both the review and its model-list read.
+   */
+  acp?: { args: readonly string[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,11 +1069,104 @@ const COPILOT_ENGINE: MarkerEngine = {
   promptViaStdin: (argv, platform) => copilotPromptOnStdin(argv, platform, false),
 };
 
+// ---------------------------------------------------------------------------
+// Antigravity engine — `agy acp`, driven over ACP by acp-review.ts, which turns
+// the prompt turn into the NDJSON events below (one JSON object per line), so
+// the shared reducer, parser and log formatter take it like any other engine.
+// ---------------------------------------------------------------------------
+
+/** One line of an ACP review run's stdout (written by acp-review.ts). */
+export type AcpReviewEvent =
+  /** The agent's message text, coalesced from `agent_message_chunk`s. */
+  | { type: "text"; text: string }
+  /** A tool call the agent made or updated (`tool_call` / `tool_call_update`). */
+  | { type: "tool"; title: string; kind?: string; status?: string }
+  /** A permission request and what the review answered. */
+  | { type: "permission"; title: string; kind?: string; answer: "allowed" | "refused" }
+  /** The model and effort the session runs with, or a requested one it does not offer. */
+  | { type: "session"; model?: string; effort?: string; note?: string }
+  /** The turn ended (`session/prompt`'s stopReason). */
+  | { type: "end"; stopReason: string };
+
+/** A turn that ended without a full answer, in words; null for a normal end. */
+export function acpStopReasonError(stopReason: string): string | null {
+  if (stopReason === "end_turn") return null;
+  if (stopReason === "refusal") return "Antigravity refused to answer.";
+  if (stopReason === "max_tokens") return "Antigravity reached its token limit before it finished.";
+  if (stopReason === "max_turn_requests") return "Antigravity reached its turn limit before it finished.";
+  if (stopReason === "cancelled") return "Antigravity's turn was cancelled.";
+  return `Antigravity stopped (${stopReason}).`;
+}
+
+function antigravityExtractText(event: MarkerStreamEvent): string | null {
+  return event.type === "text" && typeof event.text === "string" ? event.text : null;
+}
+
+function antigravityExtractError(event: MarkerStreamEvent): string | null | undefined {
+  if (event.type !== "end" || typeof event.stopReason !== "string") return undefined;
+  return acpStopReasonError(event.stopReason);
+}
+
+function antigravityFormatLogEvent(event: MarkerStreamEvent): string | null {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  switch (event.type) {
+    case "text":
+      return str(event.text).trim() || null;
+    case "tool":
+      return `[${str(event.kind) || "tool"}] ${str(event.title)}${event.status ? ` (${str(event.status)})` : ""}`.trimEnd();
+    case "permission":
+      return `[${str(event.answer)}] ${str(event.title) || str(event.kind)}`.trimEnd();
+    case "session": {
+      if (event.note) return `[session] ${str(event.note)}`;
+      const bits = [event.model && `model=${str(event.model)}`, event.effort && `effort=${str(event.effort)}`].filter(Boolean);
+      return bits.length ? `[session] ${bits.join(" ")}` : null;
+    }
+    case "end":
+      return `[end] ${str(event.stopReason)}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * What a review (and its model-list read) runs after `agy`: the ACP server in
+ * Antigravity's sandbox mode, whose terminal restrictions apply to commands
+ * Antigravity runs without asking. The Inbox launch is not a review and does
+ * not use it. Never `--dangerously-skip-permissions`.
+ */
+export const ANTIGRAVITY_REVIEW_ARGS: readonly string[] = ["acp", "--sandbox"];
+
+/**
+ * `agy acp --sandbox`: the command names the program and its ACP arguments; the
+ * prompt is never an argument. It always moves to `stdinPrompt`, which the job
+ * hands to acp-review.ts as the turn's text (nothing is written to agy's stdin
+ * but ACP). Model and effort are chosen over ACP after `session/new`.
+ */
+function antigravityBuildArgv(prompt: string): string[] {
+  return ["agy", ...ANTIGRAVITY_REVIEW_ARGS, prompt];
+}
+
+const ANTIGRAVITY_ENGINE: MarkerEngine = {
+  id: "antigravity",
+  name: "Antigravity",
+  binary: "agy",
+  author: "Antigravity",
+  buildArgv: antigravityBuildArgv,
+  promptViaStdin: (argv) => ({ command: argv.slice(0, -1), stdin: argv.at(-1) ?? "" }),
+  extractText: antigravityExtractText,
+  extractError: antigravityExtractError,
+  modelsArgv: [],
+  parseModels: () => [],
+  formatLogEvent: antigravityFormatLogEvent,
+  acp: { args: ANTIGRAVITY_REVIEW_ARGS },
+};
+
 export const MARKER_ENGINES: Record<MarkerEngineId, MarkerEngine> = {
   cursor: CURSOR_ENGINE,
   opencode: OPENCODE_ENGINE,
   pi: PI_ENGINE,
   copilot: COPILOT_ENGINE,
+  antigravity: ANTIGRAVITY_ENGINE,
 };
 
 // ---------------------------------------------------------------------------
