@@ -26105,6 +26105,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-field-inboxmessagewire-own-words",
+      "title": "field:InboxMessageWire.own_words",
+      "surface": [
+        "field:InboxMessageWire.own_words"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-07",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

@@ -75,9 +75,10 @@ rm -rf generated/call-flow-runtime/packs
 cp -R ../../packages/shared/call-flow-runtime/packs generated/call-flow-runtime/packs
 
 # Vendor review agent modules from packages/server/ — rewrite imports for generated/ layout
-for f in agent-review-message codex-review claude-review review-findings marker-review path-utils review-skill-loader skill-dirs plugin-skill-reads plugin-skills plugin-skills-codex plugin-skills-extensions plugin-skills-opencode agent-files; do
+for f in agent-review-message codex-review claude-review review-findings marker-review acp-review path-utils review-skill-loader skill-dirs plugin-skill-reads plugin-skills plugin-skills-codex plugin-skills-extensions plugin-skills-opencode agent-files; do
   src="../../packages/server/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/server/%s.ts\n' "$f" | cat - "$src" \
+    | sed 's|from "@plannotator/acp-client/client"|from "./acp-client/client.ts"|' \
     | sed 's|from "./vcs"|from "./review-core.ts"|' \
     | sed 's|from "./pr"|from "./pr-provider.ts"|' \
     | sed 's|from "./path-utils"|from "./path-utils.ts"|' \
@@ -95,6 +96,13 @@ for f in agent-review-message codex-review claude-review review-findings marker-
     | sed 's|from "@plannotator/shared/review-prompt"|from "./review-prompt.ts"|' \
     | sed 's|from "@plannotator/ai/providers/ask-ai-env"|from "./ai/providers/ask-ai-env.ts"|' \
     > "generated/$f.ts"
+done
+
+# Plannotator's ACP client (packages/acp-client), which acp-review.ts drives
+# Antigravity's review with (`agy acp`). Its relative imports stay in the folder.
+mkdir -p generated/acp-client
+for f in client which spawn-plan; do
+  printf '// @generated — DO NOT EDIT. Source: packages/acp-client/%s.ts\n' "$f" | cat - "../../packages/acp-client/$f.ts" > "generated/acp-client/$f.ts"
 done
 
 # guide-review lives in packages/server/guide/ — parent-relative and

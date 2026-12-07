@@ -1,0 +1,33 @@
+/* The person's sent reply as the quiet list (SentFeedback.tsx): slim headings, one row per answer, action item or comment. */
+.ib-sf { margin: 6px 0 4px; max-width: 720px; font-size: var(--ib-fs-14, 14px); }
+.ib-sf button, .ib-sf-foot button { font: inherit; border: 0; background: none; color: inherit; padding: 0; text-align: start; cursor: pointer; }
+.ib-sf .ib-ic, .ib-sf-foot .ib-ic { flex: none; }
+
+.ib-sf-group + .ib-sf-group { margin-top: 8px; }
+.ib-sf-head { display: flex; align-items: baseline; gap: 6px; margin: 0; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
+.ib-sf-title { min-width: 0; overflow-wrap: anywhere; }
+.ib-sf-count { flex: none; font-weight: 400; }
+.ib-sf-count::before { content: "\00b7\00a0"; }
+
+.ib-sf-list { list-style: none; margin: 2px 0 0; padding: 0; }
+.ib-sf-row { display: flex; align-items: baseline; gap: 8px; width: calc(100% + 8px); margin-inline: -4px; min-height: 30px; padding: 4px !important; border-radius: var(--ib-lr-xs, 6px); }
+.ib-sf-row:hover, .ib-sf-row:focus-visible { background: var(--muted) !important; outline: none; }
+.ib-sf-ic { flex: none; align-self: center; display: inline-flex; color: var(--muted-foreground); }
+.ib-sf-anchor { flex: 0 1 auto; max-width: 46%; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); unicode-bidi: plaintext; }
+.ib-sf-words { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); unicode-bidi: plaintext; }
+.ib-sf-muted { color: var(--muted-foreground); font-style: italic; }
+.ib-sf-label { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 7px; border-radius: 999px; background: var(--muted); color: var(--foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; line-height: 1.5; white-space: nowrap; }
+.ib-sf-pics { flex: none; align-self: center; display: inline-flex; gap: 4px; }
+.ib-sf-tip { display: block; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+
+.ib-sf-more, .ib-sf-assent { display: inline-flex; align-items: center; gap: 5px; padding: 3px 0 !important; font-size: var(--ib-fs-12-5, 12.5px) !important; color: var(--muted-foreground) !important; white-space: nowrap; }
+.ib-sf-more { margin-top: 2px; }
+.ib-sf-more:hover, .ib-sf-assent:hover, .ib-sf-more:focus-visible, .ib-sf-assent:focus-visible { color: var(--foreground) !important; }
+.ib-sf-foot { margin-top: 2px; }
+.ib-sf-raw { margin: 4px 0 2px; padding: 0; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); background: none; border: 0; }
+
+/* A phone (the window's phone mode, `usePhone`): the row wraps to two lines, what it was on, then the words under it (up to two lines). */
+.ib-sf-phone .ib-sf-row { flex-wrap: wrap; row-gap: 0; padding-block: 6px !important; }
+.ib-sf-phone .ib-sf-anchor { flex: 1 1 0; max-width: none; }
+.ib-sf-phone .ib-sf-words { flex: 0 0 100%; padding-inline-start: 21px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ib-sf-phone .ib-sf-row .ib-sf-label { order: 3; margin-inline-start: 21px; }

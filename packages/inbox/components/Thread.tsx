@@ -153,7 +153,7 @@ import { draftAnswerWords, type ActionRow, type DraftAnswer } from './ReplyAnswe
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
-import { fileGroupName, sentAnswersOf, type SentAnswerGroup } from '../sentReply';
+import { fileGroupName } from '../sentReply';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
   activeHandoff,
@@ -206,10 +206,9 @@ import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { StepsButton } from '../steps/StepsButton';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
 import { useThreadSteps } from '../steps/useThreadSteps';
-import { keepEqualByKey } from '../thread/keepEqual';
+import { useSentReplies } from '../thread/useSentReplies';
 import { useKeptScroll } from '../thread/keptScroll';
 import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePane';
-import { sentActionsOf } from '../thread/sentActions';
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendTargetAnswerIds, sendTargetsOf, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, messageAuthorName, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
@@ -2664,27 +2663,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     return review ? { onOpen: (note) => onOpenGuide(review, { path: note.file, line: note.lineStart, ...(note.side === 'old' ? { side: 'old' as const } : {}) }) } : {};
   };
 
-  // The action items each of the person's messages carried (its reply, or the report the timed path sent):
-  // listed under its words as "You did 1 action item" (approval "inbox-action-items-in-reply").
-  // Each reply's rows stay the same array while they are equal: a message arriving redraws no reply's body.
-  const heldSentActions = useRef<ReadonlyMap<string, ActionRow[]> | null>(null);
-  const sentActionsByReply = useMemo(() => (heldSentActions.current = keepEqualByKey(heldSentActions.current, sentActionsOf(thread.messages))), [thread.messages]);
-
-  // The person's own sent replies are drawn in their words, with the answers they carried as a
-  // short list read from the questions (sentReply.ts): never the agent-facing answers section.
-  // Its times read "8:22 PM" today and "Nov 1, 8:22 PM" after midnight: a new day builds it again.
-  const day = new Date().toDateString();
-  const heldSentAnswers = useRef<ReadonlyMap<string, SentAnswerGroup[]> | null>(null);
-  const sentAnswersByReply = useMemo(() => {
-    const out = new Map<string, SentAnswerGroup[]>();
-    for (const m of thread.messages) {
-      if (m.author.kind !== 'person') continue;
-      const groups = sentAnswersOf(m, thread.messages, (asked) => `${messageAuthorName(asked)}'s message, ${whenTime(asked.created_at)}`);
-      if (groups.length > 0) out.set(m.id, groups);
-    }
-    return (heldSentAnswers.current = keepEqualByKey(heldSentAnswers.current, out));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `day` is the key, not an input.
-  }, [thread.messages, day]);
+  // What each of the person's replies carried, from the records: its action items ("inbox-action-items-in-reply"),
+  // answers and comments, drawn under its words as the quiet list (thread/useSentReplies.ts, parts/SentFeedback).
+  const { sentActionsByReply, sentAnswersByReply, sentCommentsByReply } = useSentReplies(thread.messages, files);
 
   const openBox = () => {
     setNewMessage(null);
@@ -4395,7 +4376,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** The newest of what a message's handlers call: a message that did not draw again still reaches these (parts/MessageView.tsx). */
   const quoteAtPress = (messageId: string) => void (quoteWordsAtPress.current = { id: messageId, words: selectedWordsIn(bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(messageId)}"] .ib-msg`) ?? null) });
   const tryPrototype = (messageId: string, key: string) => setProto({ messageId, key });
-  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick, markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef };
+  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick, markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote };
   const acts = useRef(newest);
   acts.current = newest;
   // A diagram's part quoted into the reply box (ask/diagramPartActions.tsx): ↩ with those words, where ↩ shows (MessageHead).
@@ -5014,6 +4995,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     live: liveMessage(message),
                     sentAnswers: message.author.kind === 'person' ? (sentAnswersByReply.get(message.id) ?? NO_SENT_ANSWERS) : undefined,
                     sentActions: message.author.kind === 'person' ? sentActionsByReply.get(message.id) : undefined,
+                    sentComments: message.author.kind === 'person' ? sentCommentsByReply.get(message.id) : undefined,
                     files: message.author.kind === 'person' ? allFiles : null,
                     personMessageIds: message.author.kind === 'person' ? personMessageIds : null,
                     root: thread.project.root, threadAttachments: threadLinkAttachments(thread.messages),

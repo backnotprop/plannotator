@@ -50,6 +50,7 @@ import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "
 import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
+import { sentCommentShown } from "@plannotator/shared/inbox/sent-comment-rows";
 import { readImageDimensions, sniffImageContentType } from "@plannotator/shared/review-image";
 import { sniffInboxVideo } from "@plannotator/shared/inbox/video";
 import { inboxAudioServedType } from "@plannotator/shared/inbox/audio";
@@ -335,15 +336,20 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const threadId = threadAttachments[1]!;
       if (!store.thread(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       context.scheduleImageCapture?.(threadId);
+      // One pass over the annotation records for all three lists.
+      const comments = store.threadAnnotationLists(threadId);
       return json({
         serverSession,
         // A changed large file is judged by its stat here and hashed when it is opened.
         attachments: await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
         inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
-        annotations: store.pendingAnnotations(threadId),
+        annotations: comments.pending,
         // The comments a Send already carried, for the file view's earlier comments (additive: a reader that does not know it draws nothing extra).
-        earlier_annotations: store.earlierAnnotations(threadId),
+        earlier_annotations: comments.earlier,
+        // The comments a Send carried on messages' text: with those, what a sent reply's comments are drawn from (additive).
+        // Only a row draws them, so a long one is cut to what a row shows (`shown_cut`, sent-comment-rows.ts).
+        sent_message_annotations: comments.onMessages.map(sentCommentShown),
       });
     }
 

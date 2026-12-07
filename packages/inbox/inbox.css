@@ -1663,15 +1663,6 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-ranswer-a::before { content: "\2192\00a0"; color: var(--muted-foreground); font-weight: 400; }
 /* Answers to several messages: a quiet line naming the message above its rows (each message numbers its own Q1). */
 .ib-ranswers-g { padding: 4px 4px 0; font-size: var(--ib-fs-11, 11px); font-weight: 500; color: var(--muted-foreground); }
-/* The person's own sent reply (sentReply.ts): the answers it carried, under their words, in the message's type. */
-.ib-ranswers.ib-sentanswers { margin: 6px 0 4px; padding: 0; border-top: 0; max-width: 720px; }
-.ib-sentanswers .ib-ranswers-h { padding: 0 0 2px; font-size: var(--ib-fs-12-5, 12.5px); }
-.ib-sentanswers .ib-ranswers-l { max-height: none; overflow: visible; }
-.ib-sentanswers .ib-ranswer { margin-inline: -4px; width: calc(100% + 8px); font-size: var(--ib-fs-14, 14px); min-height: 30px; }
-.ib-sentanswers div.ib-ranswer { cursor: default; }
-.ib-sentanswers div.ib-ranswer:hover { background: none; }
-.ib-sentanswers .ib-ranswers-g { padding: 6px 0 0; font-size: var(--ib-fs-12, 12px); }
-.ib-ranswer-a.ib-ranswer-skip { font-weight: 400; font-style: italic; color: var(--muted-foreground); }
 .ib-rfoot { display: flex; gap: 6px; padding: 6px 8px 8px; }
 /* The chips wrap as a row inside the box (a 440 px thread beside a file, a stacked pane, a phone); a chip never shrinks or breaks its own label. */
 .ib-rfoot { flex-wrap: wrap; }
@@ -4081,11 +4072,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-ranswer { min-height: 44px; align-items: center; }
   /* About two and a half rows, then it scrolls: with the keyboard up the box must not eat the thread. */
   .ib-ranswers-l { max-height: 110px; overscroll-behavior: contain; }
-  .ib-sentanswers .ib-ranswers-l { max-height: none; }
-  /* A phone's row is narrow: the answer goes on its own line under the prompt, so neither is cut to a word. */
-  .ib-sentanswers .ib-ranswer { flex-wrap: wrap; row-gap: 0; align-items: baseline; padding-block: 6px; }
-  .ib-sentanswers .ib-ranswer-p { flex: 1 1 0; }
-  .ib-sentanswers .ib-ranswer-a { flex: 0 0 100%; max-width: 100%; padding-inline-start: 2.1em; }
   .ib-route { padding: 10px 6px 8px; }
   .ib-opt { min-height: 44px; }
   /* menus are sheets from the bottom edge: New message's sessions, the annotations list. Fixed boxes keep the

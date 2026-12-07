@@ -1470,6 +1470,7 @@
       "InboxMessageWire.named_by",
       "InboxMessageWire.not_marked",
       "InboxMessageWire.nudge",
+      "InboxMessageWire.own_words",
       "InboxMessageWire.person_read_at",
       "InboxMessageWire.person_read_seq",
       "InboxMessageWire.person_seen_before_read",
