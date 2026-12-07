@@ -327,6 +327,41 @@ test.skipIf(!hasDom)('"Start new agents in" Orca, with no Orca on this computer:
   expect(here.querySelector('[data-launch-orca-away]')!.textContent).toBe(INBOX_ORCA_NOT_HERE_SETTINGS);
 });
 
+// OpenCode, Pi and Oh My Pi start in Orca only while their Inbox tool is on (`orca_agents`, inbox-launch.ts `orcaRuns`):
+// flipping the switch reads the launch rows again, so the sentence follows without reopening Settings.
+test.skipIf(!hasDom)('"Start new agents in" Orca: turning on Pi\'s Inbox tool reads the launch rows again, and Pi joins the agents Orca takes', async () => {
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  let piOn = false;
+  let reads = 0;
+  const read = (): InboxLaunchSettings => ({ enabled: true, full_permissions: false, rex_agents: [], orca_here: true, orca_open: true, start_in: 'orca', orca_agents: piOn ? ['claude-code', 'pi', 'codex'] : ['claude-code', 'codex'] });
+  globalThis.fetch = (async (_input: RequestInfo | URL, _init?: RequestInit) => {
+    reads++;
+    return new Response(JSON.stringify({ launch: read() }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  const withPi = (on: boolean) => model({ agents: model().agents.map((row) => (row.id === 'pi' ? { ...row, tool: { on, locked: false } } : row)) });
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const show = (m: InboxAgentsModel) => root!.render(<AgentsSettings model={m} onModel={() => {}} context={null} launch={read()} />);
+  act(() => {
+    root = createRoot(host!);
+    show(withPi(false));
+  });
+  await settle();
+  const sentence = () => host!.querySelector('[data-launch-start-in-orca]')!.textContent;
+  expect(sentence()).toContain('Claude Code and Codex can start in Orca');
+  const before = reads;
+  piOn = true;
+  act(() => show(withPi(true)));
+  await settle();
+  expect(reads).toBe(before + 1);
+  expect(sentence()).toContain('Claude Code, Pi and Codex can start in Orca');
+  // A change elsewhere in the model reads nothing again.
+  act(() => show({ ...withPi(true), notes_offered: false }));
+  await settle();
+  expect(reads).toBe(before + 1);
+});
+
 test.skipIf(!hasDom)('"Start new agents in", Rex chosen and not here: the reason the read gives (a shared server is running, so never "isn\'t running"), kept across a save', async () => {
   const base: InboxLaunchSettings = { enabled: true, full_permissions: false, rex_agents: ['claude-code', 'pi'], start_in: 'rex', rex_here: false, rex_headless: true };
   const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
