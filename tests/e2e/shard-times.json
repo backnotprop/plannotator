@@ -69,6 +69,7 @@
   "inbox-compose-reload-keeps.spec.ts": 9,
   "inbox-compose-skill-picker.spec.ts": 24,
   "inbox-compose-thread-phone.spec.ts": 16,
+  "inbox-compose-to-several.spec.ts": 8,
   "inbox-compose-to-row.spec.ts": 7,
   "inbox-compose.spec.ts": 93,
   "inbox-contents.spec.ts": 41,

@@ -8,6 +8,13 @@
 .pn-inbox .ib-swarm-add:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-swarm-end { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }
 .ib-cp-to:has(.ib-swarm-end) .ib-cp-dsaved { margin-left: 10px; }
+/* Several agents in To: the row wraps, as it does for a new session's name (.ib-cp-to[data-start]), so each agent
+   keeps its whole name and none is drawn over the next (one line had them shrink to nothing and their names spill
+   onto each other). The lines after the first start under the first agent, not under "To". A chip alone wider than
+   the row cuts its detail with "…" and never paints past its own box. */
+.ib-cp-to:has(.ib-swarm-also) { flex-wrap: wrap; row-gap: 0; padding-left: 72px; }
+.ib-cp-to:has(.ib-swarm-also) > .ib-cp-tol { margin-left: -56px; }
+.ib-cp-to .ib-swarm-also { overflow: hidden; }
 /* A phone (layout B, the owner's pick 2026-11-28): To's one button in the foot's row says who gets the words
    (SwarmToButton.tsx, its look on: swarmBadge.css), and To's list holds the badge at its head. The button is as wide
    as it says: marks (list tiles, 20 px, 5 px under each other), the number, " agents", the chevron. Where the row has
