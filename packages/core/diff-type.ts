@@ -27,11 +27,32 @@ export type DiffType =
   | `jj-commit:${string}`
   | `commits:${string}`
   | `jj-commits:${string}`
+  | "hg-uncommitted"
+  | "hg-uncommitted-p2"
+  | `hg-commit:${string}`
+  | `hg-commit-p2:${string}`
+  | `hg-range:${string}`
   | `worktree:${string}`
   | `gitbutler:${string}`
   | "static-patch"
   | "p4-default"
   | `p4-changelist:${string}`;
+
+/** CLI names may be literal symbols; only resolved node IDs enter review sessions. */
+export function parseHgDiffType(value: string) {
+  if (value === "hg-uncommitted" || value === "hg-uncommitted-p2") {
+    return { kind: "working", parent: value === "hg-uncommitted-p2" ? 1 : 0 } as const;
+  }
+  const isSymbol = (s: string) => s === "." || (/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(s) && !s.includes(".."));
+  const [kind, revisions] = value.split(":");
+  if (!revisions || value !== `${kind}:${revisions}`) return null;
+  if ((kind === "hg-commit" || kind === "hg-commit-p2") && isSymbol(revisions)) {
+    return { kind: "commit", parent: kind === "hg-commit-p2" ? 1 : 0, end: revisions } as const;
+  }
+  const [base, end, extra] = revisions.split("..");
+  return kind === "hg-range" && base && end && extra === undefined && isSymbol(base) && isSymbol(end)
+    ? { kind: "range", base, end } as const : null;
+}
 
 export function parseRemoteBookmark(target: string): { name: string; remote: string } | null {
   const at = target.lastIndexOf("@");

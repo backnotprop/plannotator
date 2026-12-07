@@ -3,6 +3,7 @@ import type { DiffType } from "./review-core";
 import { readdirSync, statSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { isAbsoluteUserPath, resolveUserPath, stripWrappingQuotes } from "./resolve-file";
+import { parseHgDiffType } from "@plannotator/core/diff-type";
 
 /**
  * The flat git diff ids `review --diff-type` accepts — exactly GIT_DIFF_TYPES
@@ -162,9 +163,9 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
           errors.push("--diff-type may only be specified once");
           break;
         }
-        if (!(REVIEW_OPEN_DIFF_TYPES as readonly string[]).includes(value)) {
+        if (!(REVIEW_OPEN_DIFF_TYPES as readonly string[]).includes(value) && !parseHgDiffType(value)) {
           errors.push(
-            `Unknown diff type: ${value}. Expected one of: ${REVIEW_OPEN_DIFF_TYPES.join(", ")}`,
+            `Unknown diff type: ${value}. Expected one of: ${REVIEW_OPEN_DIFF_TYPES.join(", ")}; or hg-uncommitted, hg-uncommitted-p2, hg-commit:<rev>, hg-commit-p2:<rev>, hg-range:<base>..<end>`,
           );
           break;
         }

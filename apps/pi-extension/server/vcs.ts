@@ -17,6 +17,7 @@ import {
 	runGitDiff as runGitDiffCore,
 } from "../generated/review-core.ts";
 import { readFileCapped } from "../generated/repo-file.ts";
+import { hgRuntime } from "../generated/hg-node.ts";
 import {
 	JJ_COLOR_FREE_ARGS,
 	type ReviewJjRuntime,
@@ -28,6 +29,7 @@ import {
 	type VcsSelection,
 	createGitButlerProvider,
 	createGitProvider,
+	createHgProvider,
 	createJjProvider,
 	createVcsApi,
 	resolveAvailableDiffType,
@@ -321,6 +323,7 @@ const api = createVcsApi([
 	createJjProvider(jjRuntime, reviewRuntime),
 	createGitButlerProvider(gitButlerRuntime),
 	createGitProvider(reviewRuntime),
+	createHgProvider(hgRuntime, reviewRuntime),
 ]);
 
 export const {
