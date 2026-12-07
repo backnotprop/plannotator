@@ -7,6 +7,7 @@
  * which a gated launch delivers as an "Approved" turn.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -100,16 +101,17 @@ describe("review --gate", () => {
       const { stderr } = await run.finish();
       throw new Error(`${(error as Error).message}: ${stderr}`);
     }
+    const { snapshotId } = await (await fetch(`${base}/api/diff`)).json();
     const response = await fetch(`${base}/api/feedback`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ approved: true, feedback: "", annotations: [] }),
+      body: JSON.stringify({ approved: true, snapshotId, feedback: "", annotations: [] }),
     });
     expect(response.status).toBe(200);
     const { code, stdout, record } = await run.finish();
     expect(code).toBe(0);
     // The CLI prints the approval as it always has.
-    expect(stdout.trim()).not.toBe("");
+    expect(stdout.trim()).toEndWith(`Reviewed snapshot: patch ${createHash("sha256").update(PATCH).digest("hex")} (verified: bytes)`);
     expect(record).toMatchObject({ v: 1, surface: "review", decision: "approved", noop: true, message: stdout.trim() });
 
     // The mod only logs it for an ungated launch, and delivers it for a gated one.

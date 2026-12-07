@@ -3941,7 +3941,7 @@ const ReviewApp: React.FC = () => {
     repoFilesSupported?: boolean;
     draftState?: CodeDraftTargetState;
   }) {
-    const isPRSwitch = !!data.prMetadata;
+    const isPRSwitch = !!data.prMetadata && data.prMetadata.url !== prMetadata?.url;
     primeImageSizes(data.snapshotId, data.imageSizes, data.imageSizesPartial);
     setSnapshotId(data.snapshotId);
     // In-place PR / scope switch (#1590): the draft target moved. Adopt the
@@ -3982,7 +3982,7 @@ const ReviewApp: React.FC = () => {
       prPatchUpgradeAvailable: data.prPatchUpgradeAvailable === true,
     });
     if (data.repoInfo) setRepoInfo(data.repoInfo);
-    if (data.prMetadata) {
+    if (isPRSwitch) {
       setViewedFiles(data.viewedFiles ? new Set(data.viewedFiles) : new Set());
     }
     setDiffError(data.error || null);
@@ -4539,6 +4539,7 @@ const ReviewApp: React.FC = () => {
     onAgentCwd: setAgentCwd,
     onBaseBehindRemote: setBaseBehindRemote,
   });
+  const rejectApproval = diffFreshness.rejectApproval;
 
   // "Baseline is behind GitHub · Fetch" — fetch the remote default branch,
   // then recompute the current diff in place (preserving the active file).
@@ -4577,9 +4578,7 @@ const ReviewApp: React.FC = () => {
       // fingerprint, and ANY scope via a snapshot mismatch (another tab
       // switched scope or PR). Re-selecting the CURRENT scope re-fetches the
       // server's snapshot for this tab (the endpoint has no same-scope
-      // early-return). Known residual: after a cross-tab PR SWITCH this
-      // updates the patch but not prMetadata (the scope endpoint doesn't
-      // carry it) — accepted for the rare two-tab case.
+      // early-return). PR metadata travels with the patch and snapshot ID.
       //
       // Incomplete layer patch: the server's layer branch runs the local
       // recompute, which can park for MINUTES behind checkout warmup — use
@@ -5271,15 +5270,20 @@ const ReviewApp: React.FC = () => {
         method: 'POST',
         signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(withServerSession(buildReviewApprovalBody({
+        body: JSON.stringify(withServerSession({ ...buildReviewApprovalBody({
           draftGeneration: getDraftGeneration(),
           note: options?.note,
           withAnnotations: options?.withAnnotations === true,
           feedbackMarkdown,
           annotations: allAnnotations,
-        }))),
+        }), snapshotId })),
       }).catch(throwUnreachable);
       if (await noteServerSessionMismatch(res)) {
+        setIsApproving(false);
+        return;
+      }
+      if (res.status === 409 && (await res.clone().json().catch(() => null))?.reason === 'snapshot-stale') {
+        rejectApproval(snapshotId);
         setIsApproving(false);
         return;
       }
@@ -5304,7 +5308,7 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, allAnnotations, flushReviewProgress]);
+  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, allAnnotations, flushReviewProgress, snapshotId, rejectApproval]);
   // The failure toast's Retry and Copy feedback read the page when clicked:
   // Retry runs the latest handler, Copy copies what that handler would send.
   const latestDecision = {
