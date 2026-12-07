@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseChecklist, renderCompletedChecklist } from "./checklist";
+import { parseChecklist, parseHtmlChecklist, renderCompletedChecklist } from "./checklist";
 
 describe("renderCompletedChecklist", () => {
   test("marks completed items without changing other Markdown", () => {
@@ -74,5 +74,30 @@ describe("renderCompletedChecklist", () => {
     items[0]!.completed = false;
 
     expect(renderCompletedChecklist(content, items)).toBe(content);
+  });
+});
+
+describe("parseHtmlChecklist", () => {
+  test("reads checkbox list items in order, with checked as done", () => {
+    const html = `<!doctype html><html><head><style>li::before{content:"<input type=checkbox> no"}</style></head><body>
+      <h1>Plan</h1>
+      <ul>
+        <li><input type="checkbox"> Add the <code>planFormat</code> key</li>
+        <li><input type="checkbox" checked> Ship &amp; verify</li>
+      </ul>
+      <ol><li><label><input type='checkbox'> Inside a label</label></li></ol>
+      <script>const s = '<input type="checkbox"> not a step';</script>
+      <p><input type="text"> not a checkbox</p>
+    </body></html>`;
+    expect(parseHtmlChecklist(html)).toEqual([
+      { step: 1, text: "Add the planFormat key", completed: false },
+      { step: 2, text: "Ship & verify", completed: true },
+      { step: 3, text: "Inside a label", completed: false },
+    ]);
+  });
+
+  test("a nested list splits parent and child steps; empty checkboxes are skipped", () => {
+    const html = `<ul><li><input type="checkbox"> Parent<ul><li><input type="checkbox"> Child</li></ul></li><li><input type="checkbox"> </li></ul>`;
+    expect(parseHtmlChecklist(html).map((item) => item.text)).toEqual(["Parent", "Child"]);
   });
 });

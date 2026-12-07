@@ -40,6 +40,34 @@ export function parseChecklist(content: string): ChecklistItem[] {
   return items;
 }
 
+// One checkbox <input> and its text, up to the next checkbox, list item or list.
+const htmlCheckboxPattern =
+  /<input\b([^>]*\btype\s*=\s*["']?checkbox\b[^>]*)>([\s\S]*?)(?=<input\b[^>]*\btype\s*=\s*["']?checkbox\b|<\/li>|<li\b|<\/?ul\b|<\/?ol\b|$)/gi;
+const htmlEntities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
+
+/**
+ * Parse the steps of an HTML plan: every `<input type="checkbox">` with the
+ * text after it (`<li><input type="checkbox"> Step</li>`), in document order,
+ * `checked` marking a done step. Script and style bodies are ignored. Same
+ * item shape and numbering as parseChecklist, so execution tracks an HTML
+ * plan exactly like a markdown one.
+ */
+export function parseHtmlChecklist(html: string): ChecklistItem[] {
+  const body = html.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
+  const items: ChecklistItem[] = [];
+  for (const match of body.matchAll(htmlCheckboxPattern)) {
+    const text = match[2]
+      .replace(/<[^>]*>/g, " ")
+      .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_m, name: string) => htmlEntities[name] ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text.length > 0) {
+      items.push({ step: items.length + 1, text, completed: /\bchecked\b/i.test(match[1]) });
+    }
+  }
+  return items;
+}
+
 /**
  * Render completed checklist items into Markdown without changing other text.
  *

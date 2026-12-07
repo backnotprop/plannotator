@@ -30,6 +30,7 @@ import {
 	type ChecklistItem,
 	markCompletedSteps,
 	parseChecklist,
+	parseHtmlChecklist,
 	renderCompletedChecklist,
 } from "./generated/checklist.ts";
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolvePlanFormat, resolveUseJina } from "./generated/config.ts";
@@ -428,6 +429,11 @@ function planSubmittedForReviewText(filePath: string, version: number | undefine
 }
 
 /** Same steps in the same order (checkmarks aside): the file still holds the approved checklist. */
+/** A plan's steps: checkbox items of an HTML plan (`.html`/`.htm`), else markdown `- [ ]` lines. */
+function planChecklist(content: string, planPath: string | null | undefined): ReturnType<typeof parseChecklist> {
+	return planPath && isHtmlPlanPath(planPath) ? parseHtmlChecklist(content) : parseChecklist(content);
+}
+
 function sameChecklistSteps(a: ReturnType<typeof parseChecklist>, b: ReturnType<typeof parseChecklist>): boolean {
 	return a.length === b.length && a.every((item, index) => item.text === b[index]!.text);
 }
@@ -681,6 +687,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	}
 
 	function persistCompletedChecklist(fullPath: string): void {
+		// An HTML plan is the agent's page: progress stays in the session, never written into it.
+		if (isHtmlPlanPath(fullPath)) return;
 		try {
 			const content = readFileSync(fullPath, "utf-8");
 			// Executing an approved snapshot: write progress into the file only
@@ -2028,7 +2036,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 			lastSubmittedPath = inputPath;
 			const planRenderAs = isHtmlPlanPath(inputPath) ? "html" : "markdown";
-			checklistItems = parseChecklist(planContent);
+			checklistItems = planChecklist(planContent, inputPath);
 
 			// Non-interactive or no HTML: auto-approve
 			if (!ctx.hasUI || !planBrowserHtmlAvailable()) {
@@ -2266,7 +2274,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 			lastSubmittedPath = inputPath;
 			approvedPlanContent = planContent;
-			checklistItems = parseChecklist(planContent);
+			checklistItems = planChecklist(planContent, lastSubmittedPath);
 			// Edits made to the file after the reviewer's version was submitted
 			// were never reviewed; the message says so and execution ignores them.
 			// Line endings alone are no edit: a push that only changed them keeps
@@ -2372,7 +2380,14 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			const fullPath = resolve(ctx.cwd, lastSubmittedPath);
 			try {
 				const planContent = readFileSync(fullPath, "utf-8");
-				checklistItems = parseChecklist(planContent);
+				const fresh = planChecklist(planContent, lastSubmittedPath);
+				// An HTML plan's file never records progress: carry it over while the steps are unchanged.
+				if (isHtmlPlanPath(lastSubmittedPath) && sameChecklistSteps(fresh, checklistItems)) {
+					fresh.forEach((item, index) => {
+						if (checklistItems[index]!.completed) item.completed = true;
+					});
+				}
+				checklistItems = fresh;
 			} catch {
 				// File deleted during execution — degrade gracefully
 			}
@@ -2620,10 +2635,10 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 			const snapshot = typeof executeEntry?.data?.approvedPlan === "string" ? executeEntry.data.approvedPlan : null;
 			approvedPlanContent = snapshot;
 			if (snapshot !== null && lastSubmittedPath) {
-				checklistItems = parseChecklist(snapshot);
+				checklistItems = planChecklist(snapshot, lastSubmittedPath);
 				const fullPath = resolve(ctx.cwd, lastSubmittedPath);
 				try {
-					const fileItems = parseChecklist(readFileSync(fullPath, "utf-8"));
+					const fileItems = planChecklist(readFileSync(fullPath, "utf-8"), lastSubmittedPath);
 					if (sameChecklistSteps(fileItems, checklistItems)) {
 						fileItems.forEach((item, index) => {
 							if (item.completed) checklistItems[index]!.completed = true;
@@ -2655,7 +2670,7 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 				const fullPath = resolve(ctx.cwd, lastSubmittedPath);
 				if (existsSync(fullPath)) {
 					const content = readFileSync(fullPath, "utf-8");
-					checklistItems = parseChecklist(content);
+					checklistItems = planChecklist(content, lastSubmittedPath);
 
 					// Find last execution marker and scan messages after it for [DONE:n]
 					let executeIndex = -1;
