@@ -8,6 +8,16 @@
 .pn-inbox .ib-swarm-add:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-swarm-end { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }
 .ib-cp-to:has(.ib-swarm-end) .ib-cp-dsaved { margin-left: 10px; }
+/* Several agents in a computer's To (the owner, 2026-12-07: "just stack the icons staggered like on top of each other
+   slightly"): To's one button, on To's one line however many agents: their marks stacked, "N agents", the chevron, as
+   tall as To's own button. It gives way (its word, then its marks are cut) before the badge or the saved line would. */
+.ib-cp-to:has(> .ib-swto) { align-items: center; }
+.pn-inbox .ib-cp-to > .ib-apill.ib-swto { flex: 0 1 auto; align-self: center; min-width: 0; height: 34px; margin: 0; padding: 0 9px 0 7px; }
+.ib-cp-to > .ib-swto .ib-swto-n { white-space: nowrap; text-overflow: ellipsis; }
+/* A new session's name field beside the stack gives way first (cut with "…" down to its 5ch, whole while typed in),
+   then the stack (its word, then its marks). */
+.ib-cp-to[data-start]:has(> .ib-swto) > .ib-cp-toname { flex-shrink: 1000; }
+.ib-swto-tip { display: flex; flex-direction: column; gap: 2px; }
 /* A phone (layout B, the owner's pick 2026-11-28): To's one button in the foot's row says who gets the words
    (SwarmToButton.tsx, its look on: swarmBadge.css), and To's list holds the badge at its head. The button is as wide
    as it says: marks (list tiles, 20 px, 5 px under each other), the number, " agents", the chevron. Where the row has

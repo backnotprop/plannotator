@@ -5063,6 +5063,10 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* To is one line at every width: the mark, the agent's name and the chevron never shrink; the detail takes the rest. */
 .ib-cp-tobtn b, .ib-cp-tobtn s { flex: none; white-space: nowrap; }
 .ib-cp-tobtn b { font-weight: 650; }
+/* A session's name in To (name first, compose/sessionNames.tsx) can be long: the project gives way first, then the
+   name is cut with "…" (whole in its Tip), so To stays one line. */
+.ib-cp-tobtn > b[data-compose-to-name] { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.ib-cp-tobtn:has(> b[data-compose-to-name]) > .ib-cp-tod { flex-shrink: 1000; }
 .ib-cp-tobtn s { font-weight: 600; color: var(--muted-foreground); }
 .ib-cp-tod { color: var(--muted-foreground); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The session's detail (SessionDetail): "· main · workspaces/worktrees". The folder's own name stays whole while it
@@ -5094,6 +5098,18 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-oft { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-os { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
 .ib-cp-check { width: 16px; flex: none; color: var(--primary); display: inline-flex; }
+/* Name first (the owner's pick, 2026-12-07; compose/sessionNames.tsx): a named session's row is its name, then its
+   agent and project muted over the project and folder columns, then working or its time. A long name is cut. Both
+   attributes in the second rule: a list with a session label too must not take the labels' grid (later in this
+   file, the same weight), whose name column is as wide as the longest name. On a computer a label makes its row a named
+   one, so the third column holds only "Claude Code · harbor" and plain rows' projects, never a label. */
+.ib-cp-list[data-session-names] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
+.ib-cp-list[data-session-names][data-session-labels] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
+.ib-cp-opt[data-compose-named] > .ib-cp-oa { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The project's column, sized to its words (the folder's column after it, flexible, is a plain row's; spanning into it
+   left the words only the room a long name did not take). */
+.ib-cp-opt[data-compose-named] > .ib-cp-om { color: var(--muted-foreground); }
+.ib-cp-opt[data-compose-named] > .ib-cp-os { grid-column: 5; }
 .ib-cp-none { grid-column: 1 / -1; padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cp-pickhead { display: none; }
 /* Launch (inboxLaunch.enabled): "Start a new session in <project>" under the live sessions, then one row per agent. */
@@ -5184,7 +5200,13 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-filterable]) { width: min(480px, calc(100% - 28px)); }
 /* OpenCode's Agent column (build, plan) beside the model and the variant: the same room as a filterable list. */
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-compose-choice-menu="primary_agent"]) { width: min(480px, calc(100% - 28px)); }
-.ib-cp-to[data-start] { flex-wrap: wrap; row-gap: 0; }
+/* A new session's To is one line too (no second row under it): "in <project>" keeps its words, the name (down to its
+   5ch, never under its neighbour) and the agents' stack give way, and the draft's saved line shows whole or not at all: where it does not fit it wraps inside its own
+   one-line box (after the empty ::before) and is clipped, never cut to "Dra…" nor sent to a line of its own. */
+.ib-cp-to[data-start] > .ib-cp-startin { flex: none; }
+.ib-cp-to[data-start] > .ib-cp-toname { min-width: min-content; }
+.ib-cp-to[data-start] > .ib-cp-dsaved { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 1 1 0; min-width: 0; height: var(--ib-cp-tdlh, 20px); align-self: center; overflow: hidden; margin-left: 0; line-height: var(--ib-cp-tdlh, 20px); }
+.ib-cp-to[data-start] > .ib-cp-dsaved::before { content: ""; flex: 1 0 0; height: var(--ib-cp-tdlh, 20px); }
 /* Trust and start (approval "inbox-launch-trust-compose"). The question circle, quiet as any icon button unless the folder has hooks or similar;
    its details, the Inbox's popover at the button (`.ib-state.ib-nmpop`, a sheet on a phone), over the dialog: nothing under it moves. */
 .ib-cp-foot { position: relative; }
