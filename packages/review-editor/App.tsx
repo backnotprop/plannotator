@@ -279,7 +279,7 @@ import { CommitsPanel } from './components/CommitsPanel';
 import { useCommitsView } from './hooks/useCommitsView';
 import { shouldRepairPanelPair } from './utils/panelPairRepair';
 import { resolvePanelView } from './utils/resolvePanelView';
-import { commitRangeFromMode, isCommitDiffType, resolveCommitExitDiff, type CommitViewRestoreTarget } from './utils/commitViewRestore';
+import { commitRangeFromMode, commitRangeLine, isCommitDiffType, resolveCommitExitDiff, type CommitViewRestoreTarget } from './utils/commitViewRestore';
 import { needsGuideHint, markGuideHintSeen } from './utils/guideIntro';
 import { shareFirstRunSeen } from '@plannotator/ui/utils/firstRunSeen';
 import { ExternalLineAnnotationComposer } from './components/ExternalLineAnnotationComposer';
@@ -4414,6 +4414,11 @@ const ReviewApp: React.FC = () => {
     diffError,
     onOpenCommit: handleSelectCommit,
   });
+  // "3 commits · 1b6e4a0..7518285" above a picked range's diff.
+  const activeCommitRangeLine = useMemo(
+    () => commitRangeLine(commitsView.commits, activeCommitRange),
+    [commitsView.commits, activeCommitRange],
+  );
 
   // Reload un-trap: the server keeps ONE session-global diff, so a page
   // loaded while a commit:<sha> diff is active is served that commit — but
@@ -5044,6 +5049,7 @@ const ReviewApp: React.FC = () => {
     onAllFilesCollapsedChange: setAllFilesAllCollapsed,
     commitInfo,
     commitRangeKey: activeCommitRange ? activeCommitSha : null,
+    commitRangeLine: activeCommitRangeLine,
     isSemanticDiffActive,
     semanticDiffAvailable: semanticDiffUsable,
     onSemanticDiffLoadError: handleSemanticDiffLoadError,
@@ -5092,7 +5098,7 @@ const ReviewApp: React.FC = () => {
     aiHistoryForSelection, getAIHistoryForFile, agentJobs.jobs, prMetadata, prContext, prArtifacts, openPRArtifact, prArtifactFocus, handlePRArtifactFocusHandled,
     isPRContextLoading, prContextError, fetchPRContext, platformUser, openDiffFile,
     handleAllFilesVisibleFileChange, handleFileScrolledPast,
-    handleOpenGuide, isAllFilesActive, allFilesOrder, allFilesAllCollapsed, onToggleAllFilesCollapsed, registerAllFilesCollapseToggle, commitInfo, activeCommitRange, activeCommitSha, isSemanticDiffActive, semanticDiffUsable,
+    handleOpenGuide, isAllFilesActive, allFilesOrder, allFilesAllCollapsed, onToggleAllFilesCollapsed, registerAllFilesCollapseToggle, commitInfo, activeCommitRange, activeCommitSha, activeCommitRangeLine, isSemanticDiffActive, semanticDiffUsable,
     handleSemanticDiffLoadError, handleSemanticDiffLoadSuccess, handleAddAnnotationForFile,
     callFlowAvailable, callFlowAdvert, callFlowAnalysis, retryCallFlowAnalysis, isCallFlowNodeInPatch, isCallFlowActive, openCallFlowPanel, callFlowInstall,
     hostNotes, callTreeRequest, openCallTreeNode, returnFromCallTree, clearCallTreeRequest,

@@ -34,6 +34,22 @@ export function commitRangeFromMode(mode: string | undefined): { oldest: string;
 }
 
 /**
+ * The line heading a picked range's diff, "3 commits · 1b6e4a0..7518285":
+ * the count and both ends' short ids as the Commits panel shows them (git's
+ * short sha, jj's short change id). Null when either end is not on the rail.
+ */
+export function commitRangeLine(
+  commits: ReadonlyArray<{ sha: string; shortSha: string }>,
+  range: { oldest: string; newest: string } | null,
+): string | null {
+  if (!range) return null;
+  const top = commits.findIndex((c) => c.sha === range.newest);
+  const bottom = commits.findIndex((c) => c.sha === range.oldest);
+  if (top === -1 || bottom === -1 || bottom < top) return null;
+  return `${bottom - top + 1} commits · ${commits[bottom].shortSha}..${commits[top].shortSha}`;
+}
+
+/**
  * Resolve the diff to switch to when the panel view leaves Commits while a
  * commit diff is active. The memo — captured when the session first entered
  * the commit family — wins verbatim (full diff type + base, so the restore

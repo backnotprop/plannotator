@@ -127,6 +127,21 @@ describe("commits:<oldest>..<newest>", () => {
     expect(backwards.error).toBeTruthy();
   });
 
+  test("a commit reached only through a merge's second parent is not an end of a run", async () => {
+    const h = initHarbor();
+    const runtime = runtimeFor(h.repo);
+    // `side` IS an ancestor of `merge` and `four`, but the panel never lists it.
+    for (const newest of [h.merge, h.four]) {
+      const result = await runGitDiff(runtime, `commits:${h.side}..${newest}`, "main");
+      expect(result.patch).toBe("");
+      expect(result.error).toBeTruthy();
+    }
+    // The same ends picked by their short shas still resolve along the line.
+    const shortEnds = await runGitDiff(runtime, `commits:${short(h.repo, h.two)}..${short(h.repo, h.four)}`, "main");
+    expect(shortEnds.error).toBeUndefined();
+    expect(shortEnds.label).toBe(`4 commits: ${short(h.repo, h.two)}..${short(h.repo, h.four)}`);
+  });
+
   test("file contents read the oldest commit's parent and the newest commit", async () => {
     const h = initHarbor();
     const contents = await getGitFileContentsForDiff(runtimeFor(h.repo), `commits:${h.two}..${h.four}`, "main", "tide.ts");

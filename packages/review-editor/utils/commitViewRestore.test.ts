@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { commitRangeFromMode, isCommitDiffType, resolveCommitExitDiff } from './commitViewRestore';
+import { commitRangeFromMode, commitRangeLine, isCommitDiffType, resolveCommitExitDiff } from './commitViewRestore';
 
 // isCommitDiffType must agree with App.tsx's worktree parse and the server's
 // parseCommitDiffType about what the commit family IS — a divergence would
@@ -52,6 +52,28 @@ describe('commitRangeFromMode', () => {
     expect(commitRangeFromMode('jj-commits:abcd123..ef45678')).toEqual({ oldest: 'abcd123', newest: 'ef45678' });
     expect(commitRangeFromMode('commit:abcd123')).toBeNull();
     expect(commitRangeFromMode(undefined)).toBeNull();
+  });
+});
+
+describe('commitRangeLine', () => {
+  // The rail, newest first, as the Commits panel lists it.
+  const rail = [
+    { sha: 'd3e7cbc0', shortSha: 'd3e7cbc' },
+    { sha: '75182850', shortSha: '7518285' },
+    { sha: '400a2b10', shortSha: '400a2b1' },
+    { sha: '1b6e4a00', shortSha: '1b6e4a0' },
+    { sha: '0df756f0', shortSha: '0df756f' },
+  ];
+
+  test('counts every row from the oldest end to the newest, both included', () => {
+    expect(commitRangeLine(rail, { oldest: '1b6e4a00', newest: '75182850' })).toBe('3 commits · 1b6e4a0..7518285');
+    expect(commitRangeLine(rail, { oldest: '0df756f0', newest: 'd3e7cbc0' })).toBe('5 commits · 0df756f..d3e7cbc');
+  });
+
+  test('draws no line for no range, an end off the rail, or reversed ends', () => {
+    expect(commitRangeLine(rail, null)).toBeNull();
+    expect(commitRangeLine(rail, { oldest: 'ffff0000', newest: '75182850' })).toBeNull();
+    expect(commitRangeLine(rail, { oldest: '75182850', newest: '1b6e4a00' })).toBeNull();
   });
 });
 

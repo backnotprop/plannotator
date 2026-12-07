@@ -331,6 +331,8 @@ export interface ReviewState {
   /** A run of commits picked in the Commits panel (`<oldest>..<newest>`):
    * no description card, but its files open folded like one commit's. */
   commitRangeKey?: string | null;
+  /** The line heading that range's diff ("3 commits · 1b6e4a0..7518285"). */
+  commitRangeLine?: string | null;
   semanticDiffAvailable: boolean;
   isSemanticDiffActive: boolean;
   onSemanticDiffLoadError: () => boolean;

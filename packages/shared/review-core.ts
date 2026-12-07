@@ -1796,35 +1796,41 @@ export function isSameCwdCommitSwitch(
  * Resolve a `commits:<oldest>..<newest>` range for its diff: the base it
  * diffs from (the oldest commit's first parent, or the empty tree when the
  * oldest is a root commit) and its label ("3 commits: abc1234..def5678").
- * Throws when the oldest commit is not an ancestor of the newest one: two
- * unrelated commits are not a run of history.
+ * Throws when the oldest commit is not on the newest one's first-parent line
+ * (the straight run the Commits panel lists): two unrelated commits, or a
+ * commit reached only through a merge's second parent, are not a picked run.
  */
 export async function resolveGitCommitRange(
   runtime: ReviewGitRuntime,
   range: CommitRange,
   cwd?: string,
 ): Promise<{ baseRef: string; label: string; count: number }> {
-  const ancestor = await runtime.runGit(
-    ["merge-base", "--is-ancestor", "--end-of-options", range.oldest, range.newest],
+  const refuse = () =>
+    new Error(`${range.oldest.slice(0, 7)} is not an earlier commit of ${range.newest.slice(0, 7)}`);
+  // Steps down the newest commit's first-parent line until the oldest one's
+  // history; the oldest is on that line exactly when `newest~steps` IS it.
+  const [stepsResult, oldestResult] = await Promise.all([
+    runtime.runGit(["rev-list", "--first-parent", "--count", range.newest, `^${range.oldest}`, "--"], { cwd }),
+    runtime.runGit(["rev-parse", "--verify", "--quiet", `${range.oldest}^{commit}`], { cwd }),
+  ]);
+  const steps = stepsResult.exitCode === 0 ? Number.parseInt(stepsResult.stdout.trim(), 10) : Number.NaN;
+  if (!Number.isInteger(steps) || oldestResult.exitCode !== 0) throw refuse();
+  const lineResult = await runtime.runGit(
+    ["rev-parse", "--verify", "--quiet", `${range.newest}~${steps}^{commit}`],
     { cwd },
   );
-  if (ancestor.exitCode !== 0) {
-    throw new Error(`${range.oldest.slice(0, 7)} is not an earlier commit of ${range.newest.slice(0, 7)}`);
-  }
+  if (lineResult.exitCode !== 0 || lineResult.stdout.trim() !== oldestResult.stdout.trim()) throw refuse();
   const hasParent =
     (await runtime.runGit(["rev-parse", "--verify", "--quiet", `${range.oldest}^`], { cwd })).exitCode === 0;
   const baseRef = hasParent ? `${range.oldest}^` : await getEmptyTreeSha(runtime, cwd);
-  const countArgs = hasParent
-    ? ["rev-list", "--first-parent", "--count", range.newest, `^${range.oldest}^`]
-    : ["rev-list", "--first-parent", "--count", range.newest];
-  const [shortResult, countResult] = await Promise.all([
-    runtime.runGit(["rev-parse", "--short", "--end-of-options", range.oldest, range.newest], { cwd }),
-    runtime.runGit(countArgs, { cwd }),
-  ]);
+  const shortResult = await runtime.runGit(
+    ["rev-parse", "--short", "--end-of-options", range.oldest, range.newest],
+    { cwd },
+  );
   const shorts = shortResult.exitCode === 0 ? shortResult.stdout.trim().split("\n") : [];
   const shortOldest = shorts[0]?.trim() || range.oldest.slice(0, 7);
   const shortNewest = shorts[1]?.trim() || range.newest.slice(0, 7);
-  const count = countResult.exitCode === 0 ? Number.parseInt(countResult.stdout.trim(), 10) || 0 : 0;
+  const count = steps + 1;
   const label = count === 1 || shortOldest === shortNewest
     ? `1 commit: ${shortNewest}`
     : `${count > 0 ? count : "Several"} commits: ${shortOldest}..${shortNewest}`;

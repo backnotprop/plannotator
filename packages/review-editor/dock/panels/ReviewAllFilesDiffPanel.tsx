@@ -193,9 +193,19 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   // A changed SVG: Image / Source through the same seam (image-diff/SvgViews.tsx).
   const markdownPreview = useSvgViews(baseMarkdownPreview, { files: state.files, enabled: imagesAvailable, snapshotId, compact });
 
+  // A picked range of commits has no description card: one line names it.
+  const commitRangeLine = state.commitRangeLine ?? null;
   const leadingContent = useMemo(
-    () => (commitInfo ? <CommitDescriptionHeader key={commitInfo.sha} info={commitInfo} /> : undefined),
-    [commitInfo],
+    () => (commitInfo
+      ? <CommitDescriptionHeader key={commitInfo.sha} info={commitInfo} />
+      : commitRangeLine
+        ? (
+          <div className="border-b border-border/50 bg-card/30 px-4 py-2 text-xs text-muted-foreground tabular-nums" data-commit-range-line="">
+            {commitRangeLine}
+          </div>
+        )
+        : undefined),
+    [commitInfo, commitRangeLine],
   );
 
   const hasImages = useMemo(

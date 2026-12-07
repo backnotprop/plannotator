@@ -30,6 +30,7 @@ const switchTo = (page: Page) =>
 
 test('shift-click reviews the commits between two picks as one diff, and a plain click goes back to one', async () => {
   const shas: Record<string, string> = {};
+  const shorts: Record<string, string> = {};
   const session = await reviewOf('review-commit-range', { 'src/dock.ts': 'export const berths = 1;\n' }, { 'src/dock.ts': 'export const berths = 2;\n' }, {
     before: ({ cwd }) => {
       const commit = (subject: string, files: Record<string, string>) => {
@@ -37,6 +38,7 @@ test('shift-click reviews the commits between two picks as one diff, and a plain
         git(cwd, 'add', '-A');
         git(cwd, 'commit', '-q', '-m', subject);
         shas[subject] = git(cwd, 'rev-parse', 'HEAD');
+        shorts[subject] = git(cwd, 'rev-parse', '--short', 'HEAD');
       };
       commit('Raise berth count', {});
       commit('Add tide table', { 'src/tide.ts': "export const tide = 'high';\n" });
@@ -63,6 +65,10 @@ test('shift-click reviews the commits between two picks as one diff, and a plain
     expect(combined.rawPatch).toContain('+export const berths = 4;');
     await expect(page.locator('[data-review-sidebar] button[aria-current="true"]')).toHaveCount(3);
     await expect(row(page, 'Raise berth count')).not.toHaveAttribute('aria-current', 'true');
+    // One line names the range above its diff: the count and both ends' short shas.
+    await expect(page.locator('[data-commit-range-line]')).toHaveText(
+      `3 commits · ${shorts['Add tide table']}..${shorts['Tidy the berth table']}`,
+    );
 
     const back = switchTo(page);
     await row(page, 'Add crane schedule').click();

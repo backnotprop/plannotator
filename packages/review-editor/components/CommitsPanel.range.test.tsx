@@ -101,6 +101,19 @@ describe.skipIf(!hasDom)('picking a run of commits', () => {
     expect(el.querySelector('[data-commit-count]')?.textContent).toBe('3 of 5 commits');
   });
 
+  test('every row inside a range is current, not only its ends', async () => {
+    const picks: string[] = [];
+    const el = await mount(picks);
+    const single = rows(el)[0].getAttribute('aria-current');
+    await click(rows(el)[4], true);
+    expect(selectedRows(el)).toEqual([0, 1, 2, 3, 4]);
+    // The middle rows carry the very state a single picked row does.
+    for (const row of rows(el).slice(1, 4)) {
+      expect(row.getAttribute('aria-current')).toBe(single);
+      expect(row.className).toContain('bg-[var(--sidebar-fill-strong)]');
+    }
+  });
+
   test('picked bottom-up, the ends come out the same way round', async () => {
     const picks: string[] = [];
     const el = await mount(picks);
