@@ -1,0 +1,89 @@
+/**
+ * What the window draws a sent reply from (the quiet list, packages/inbox/thread/sentFeedbackRows.ts): the person's own
+ * words stored apart at send (`own_words`) and the comments a Send carried on messages' text (`sentMessageAnnotations`).
+ * What regresses: the words missing or holding what the Send added, the field reaching an agent, the stored body
+ * changing, or the records listing drafts, file comments or another thread's.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { InboxStore } from "./store";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function world() {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-sent-feedback-"));
+  roots.push(dir);
+  const store = InboxStore.open(dir);
+  const project = store.ensureProject({ name: "harbor", root: dir });
+  const author = { kind: "agent" as const, host: "claude-code", session: "s1", name: "Claude Code" };
+  return { dir, store, project, author };
+}
+
+const comment = (id: string, originalText: string, text: string) => ({ id, type: "COMMENT", blockId: "block-0", startOffset: 0, endOffset: originalText.length, originalText, text, createdA: 1 });
+
+test("a reply keeps the person's own words apart, for the window only; the body the agent reads is unchanged", () => {
+  const { dir, store, project, author } = world();
+  const asked = store.sendMessage({ project_id: project.id, author, subject: "Berth scheduler fix", body: "Two choices.\n\n:::question\nWhich window?\n\n- [ ] Scheduled\n- [ ] Padded\n:::" }).message;
+  const q = store.questionsOf(asked.id)[0]!;
+  const { reply } = store.sendReply(asked.id, {
+    idempotency_key: "r1",
+    words: "  Bob Tully wants this before Thursday.  ",
+    questions: [{ key: q.key, revision: 0, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Padded"], note: "Pilots board early." } }] as never,
+    feedback: "# Feedback on your messages\n\nmade up",
+  });
+  // The body still carries everything the Send composed for the agent.
+  expect(reply.body).toContain("Bob Tully wants this before Thursday.");
+  expect(reply.body).toContain("# Feedback on your messages");
+  expect(reply.body).not.toBe("Bob Tully wants this before Thursday.");
+
+  const shown = store.windowThread(asked.thread_id)!.messages.find((m) => m.id === reply.id)!;
+  expect(shown.own_words).toBe("Bob Tully wants this before Thursday.");
+  expect(shown.body).toBe(reply.body);
+  // Never in what an agent reads, nor in the plain thread read the tools return.
+  expect(store.agentThread(asked.thread_id)!.messages.find((m) => m.id === reply.id)).not.toHaveProperty("own_words");
+  expect(store.thread(asked.thread_id)!.messages.find((m) => m.id === reply.id)).not.toHaveProperty("own_words");
+  expect(store.messageWire(reply.id)).not.toHaveProperty("own_words");
+
+  // Stored: it comes back after a restart.
+  const again = InboxStore.open(dir);
+  expect(again.windowThread(asked.thread_id)!.messages.find((m) => m.id === reply.id)!.own_words).toBe("Bob Tully wants this before Thursday.");
+});
+
+test("a reply of answers alone stores empty words; an agent's message and a message the store did not compose have none", () => {
+  const { store, project, author } = world();
+  const asked = store.sendMessage({ project_id: project.id, author, subject: "S", body: ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::" }).message;
+  const q = store.questionsOf(asked.id)[0]!;
+  const { reply } = store.sendReply(asked.id, { idempotency_key: "r1", questions: [{ key: q.key, revision: 0, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Yes"] } }] as never });
+  const thread = store.windowThread(asked.thread_id)!;
+  expect(thread.messages.find((m) => m.id === reply.id)!.own_words).toBe("");
+  expect(thread.messages.find((m) => m.id === asked.id)).not.toHaveProperty("own_words");
+  // A person's message the store did not compose (a thread they started) keeps the body as typed, no field.
+  const started = store.startPersonThread({ project_id: asked.project_id, body: "Look at the tide table.", to: { host: "claude-code", session: "s1" }, idempotency_key: "t1" }).message;
+  expect(store.windowThread(started.thread_id)!.messages[0]).not.toHaveProperty("own_words");
+});
+
+test("the comments a Send carried on messages' text: sent ones only, this thread's, not on files", () => {
+  const { store, project, author } = world();
+  const a = store.sendMessage({ project_id: project.id, author, subject: "Fix", body: "The scheduler loads the tide table we load at startup." }).message;
+  const other = store.sendMessage({ project_id: project.id, author, subject: "Other", body: "Another thread's words." }).message;
+  store.saveMessageAnnotation(a.id, comment("ann-1", "the tide table", "Which version?"));
+  store.saveMessageAnnotation(a.id, comment("ann-2", "at startup", "Reload it."));
+  store.saveMessageAnnotation(other.id, comment("ann-x", "Another", "Not this thread."));
+  expect(store.sentMessageAnnotations(a.thread_id)).toEqual([]);
+
+  const { reply } = store.sendReply(a.id, { idempotency_key: "r1", words: "", feedback: "# Feedback on your messages\n\nmade up", annotation_ids: ["ann-1", "ann-2"] });
+  // A draft made after the Send is not a sent comment.
+  store.saveMessageAnnotation(a.id, comment("ann-3", "loads", "Draft."));
+
+  const sent = store.sentMessageAnnotations(a.thread_id);
+  expect(sent.map((r) => r.id)).toEqual(["ann-1", "ann-2"]);
+  expect(sent.every((r) => r.sent_reply_id === reply.id && r.message !== undefined)).toBe(true);
+  expect(store.earlierAnnotations(a.thread_id)).toEqual([]);
+  // The count the window checks them against.
+  expect(store.windowThread(a.thread_id)!.messages.find((m) => m.id === reply.id)!.sent_annotations).toBe(2);
+});

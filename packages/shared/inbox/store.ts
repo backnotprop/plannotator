@@ -2224,7 +2224,8 @@ export class InboxStore {
   private wire(message: InboxStoredMessage): InboxMessageWire {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
-    const { supersede_skipped: _skipped, ...wired } = message;
+    // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
+    const { supersede_skipped: _skipped, own_words: _ownWords, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -2557,6 +2558,8 @@ export class InboxStore {
           ...message,
           ...(seq === undefined ? {} : { seq }),
           ...(message.author.kind === "person" ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
+          // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
+          ...(message.author.kind === "person" && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
           // When the 👍 reached the agent: its note delivered as a turn, or an agent read it.
           ...(message.ack ? { ack: { ...message.ack, delivered_at: this.ackDeliveredAt(message.ack), ...this.ackNoteWire(message.ack) } } : {}),
         };
@@ -6182,6 +6185,8 @@ export class InboxStore {
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
       ...(nudge ? { nudge } : {}),
+      // Their own words apart from what the Send added, for the window to draw as they are (never what an agent reads).
+      own_words: words.trim(),
     };
     // A hand-off still inside its Undo window in this thread goes first (approval "inbox-tag-handoff"):
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
@@ -6897,6 +6902,21 @@ export class InboxStore {
     for (const record of this.annotations.values()) {
       if (record.thread_id !== threadId || record.removed_at !== null || record.sent_reply_id === null) continue;
       if (record.guide || record.message) continue;
+      if (this.messages.get(record.sent_reply_id)?.author.kind !== "person") continue;
+      out.push(record);
+    }
+    return out.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  }
+
+  /**
+   * The person's comments on the text of messages in a thread that a Send already carried: with `earlierAnnotations`,
+   * what the window draws a sent reply's comments from (packages/inbox/thread/sentFeedbackRows.ts). A guided
+   * review's comments are in neither.
+   */
+  sentMessageAnnotations(threadId: string): InboxAnnotationRecord[] {
+    const out: InboxAnnotationRecord[] = [];
+    for (const record of this.annotations.values()) {
+      if (record.thread_id !== threadId || record.removed_at !== null || record.sent_reply_id === null || !record.message || record.guide) continue;
       if (this.messages.get(record.sent_reply_id)?.author.kind !== "person") continue;
       out.push(record);
     }

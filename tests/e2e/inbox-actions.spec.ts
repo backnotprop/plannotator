@@ -343,9 +343,10 @@ test('Send carries the Done and its note with the answer: one first line, the se
   await expect(card).toHaveAttribute('data-action-state', 'done', { timeout: 20_000 });
   await card.locator('[data-action-task]').click();
   await expect(card.locator('[data-action-settled]')).toContainText('Sent to Claude Code with your reply.');
-  const sent = pane.locator('[data-reply-actions="sent"]');
-  await expect(sent).toContainText('You did 1 action item');
-  await expect(sent).toContainText('Done · Note: Signed in with the YubiKey');
+  // The sent reply's quiet list (parts/SentFeedback): the action item's row, its outcome and note.
+  const sent = pane.locator('[data-sent-group="actions"]');
+  await expect(sent).toContainText('1 action item');
+  await expect(sent.locator('[data-sent-row]')).toContainText('Done · Signed in with the YubiKey');
   // The person's message shows their words and answers, not the agent-facing section.
   const mine = pane.locator('[data-message-id]').last();
   await expect(mine).not.toContainText('Action items you asked for');

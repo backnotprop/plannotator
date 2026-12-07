@@ -31,6 +31,9 @@ export interface SentAnswer {
   /** The answer's words: the pick, Other, the text, a note; "Skipped" for a skip. */
   answer: string;
   skipped: boolean;
+  /** The pick alone (the card's "Your pick" words) and the note alone, for the sent reply's quiet list (SentFeedback). */
+  pick?: string;
+  note?: string | null;
 }
 
 /** An answer's words as its row shows them: the card's "Your pick" words, then a note (ReplyAnswers' rule). */
@@ -89,6 +92,8 @@ export function sentAnswersOf(reply: InboxMessageWire, messages: readonly InboxM
         prompt: cleanInline(q.prompt).replace(/\s+/g, ' ').trim(),
         answer: answerWords(q.answer!),
         skipped: q.answer!.skipped === true,
+        pick: pickWords(q.answer!),
+        note: q.answer!.note?.trim() || null,
       });
     }
   }

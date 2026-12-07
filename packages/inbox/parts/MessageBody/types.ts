@@ -7,6 +7,8 @@ import type { InboxAttachment, InboxAttachmentState, InboxInlineImage } from '@p
 import type { JumpTarget } from '../../components/ReplacedQuestion';
 import type { ActionRow } from '../../components/ReplyAnswers';
 import type { SentAnswerGroup } from '../../sentReply';
+import type { SentComments } from '../../thread/useSentReplies';
+import type { SentRowJump } from '../../thread/sentFeedbackRows';
 import type { FileRef } from '../../fileRefs';
 
 export interface MessageBodyProps {
@@ -128,6 +130,14 @@ export interface MessageBodyProps {
   sentAnswers?: readonly SentAnswerGroup[];
   /** A row of `sentAnswers` was pressed: show its question. */
   onJumpQuestion?: (target: JumpTarget) => void;
+  /**
+   * The person's own sent reply: the comments it carried as rows, from their records (null: drawn as its feedback
+   * text, `sentCommentRecords`), and the agent "What <agent> got" names (thread/useSentReplies.ts). Absent: the
+   * reply's feedback is drawn as text, and its answers and action items as rows still.
+   */
+  sentComments?: SentComments;
+  /** A sent comment's row was pressed: show what it was on (the quoted words, the file). */
+  onOpenSentRow?: (jump: SentRowJump) => void;
   /**
    * Where the body's images load from, in place of the message's own image
    * route (`inboxMessageImageBase`): the onboarding tour's assets

@@ -344,6 +344,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         annotations: store.pendingAnnotations(threadId),
         // The comments a Send already carried, for the file view's earlier comments (additive: a reader that does not know it draws nothing extra).
         earlier_annotations: store.earlierAnnotations(threadId),
+        // The comments a Send carried on messages' text: with those, what a sent reply's comments are drawn from (additive).
+        sent_message_annotations: store.sentMessageAnnotations(threadId),
       });
     }
 

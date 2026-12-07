@@ -15,6 +15,20 @@ import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
 import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
+import type { SentComments } from '../thread/useSentReplies';
+import type { SentRowJump } from '../thread/sentFeedbackRows';
+
+/**
+ * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
+ * when they are not found as shown), or the file beside the thread; a file the thread no longer has opens nothing.
+ */
+function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
+  if (jump.kind === 'quote') acts.current.jumpToQuote({ of: jump.messageId, words: jump.words });
+  else if (jump.kind === 'file') {
+    const file = files?.find((f) => f.id === jump.attachmentId);
+    if (file) acts.current.openFromMessage(file);
+  } else acts.current.jumpTo(jump);
+}
 
 export type MessageBodyData = {
   message: InboxMessageWire;
@@ -27,6 +41,8 @@ export type MessageBodyData = {
   live: boolean;
   sentAnswers: readonly SentAnswerGroup[] | undefined;
   sentActions: readonly ActionRow[] | undefined;
+  /** The comments the person's reply carried, as rows, and the agent it went to (thread/useSentReplies.ts). */
+  sentComments?: SentComments;
   files: readonly InboxAttachmentState[] | null;
   personMessageIds: ReadonlySet<string> | null;
   root: string;
@@ -72,6 +88,8 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         sentActions={d.sentActions}
         replyFiles={d.files && d.personMessageIds ? { files: d.files, personMessageIds: d.personMessageIds, onOpen: (file, version) => acts.current.openFromReply(file, version) } : undefined}
         onJumpQuestion={(target) => acts.current.jumpTo(target)}
+        sentComments={d.sentComments}
+        onOpenSentRow={(jump) => openSentRow(jump, d.files, acts)}
         projectRoot={d.root}
         threadAttachments={d.threadAttachments}
         openInFiles={d.codeReview}
