@@ -1647,11 +1647,15 @@ const ReviewApp: React.FC = () => {
   const [aiAvailable, setAiAvailable] = useState(false);
   const [aiProviders, setAiProviders] = useState<Array<{ id: string; name: string; capabilities: Record<string, boolean>; models?: Array<{ id: string; label: string; default?: boolean }> }>>([]);
   const [aiDefaultProvider, setAiDefaultProvider] = useState<string | null>(null);
-  const { aiConfig, applyConfigChange } = useAIProviderConfig({
+  const aiChatKey = isLoading ? null : aiChatStorageKey(currentServerSession(), 'review');
+  const { aiConfig, applyConfigChange, providerPicked: aiProviderPicked } = useAIProviderConfig({
     providers: aiProviders,
     defaultProvider: aiDefaultProvider,
     available: aiAvailable,
     origin,
+    // "Ask this session" or a separate provider is picked per review (#4693):
+    // kept across a reload of this review, never saved as the default.
+    pagePickKey: aiChatKey ? `${aiChatKey}:provider` : null,
   });
   // Explicit provider activation: runs deferred (Codex) model discovery on a
   // user gesture and merges the refreshed metadata, so the model picker and
@@ -1679,7 +1683,7 @@ const ReviewApp: React.FC = () => {
   }, [guideOpen, guideHintActive]);
   const agentTool = useAgentToolSetting();
   const aiChat = useAIChat({
-    storageKey: isLoading ? null : aiChatStorageKey(currentServerSession(), 'review'),
+    storageKey: aiChatKey,
     patch: diffData?.rawPatch ?? '',
     diffType,
     base: committedBase,
@@ -1830,23 +1834,24 @@ const ReviewApp: React.FC = () => {
     return () => { cancelled = true; };
   }, [aiUIEnabled]);
 
+  const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
   // Provider/model/effort selection logic lives in the shared hook above; the
   // app only composes the session reset (the hook can't own it — see the cycle
   // note in useAIProviderConfig).
   const handleAIConfigChange = useCallback((config: { providerId?: string | null; model?: string | null; reasoningEffort?: string | null }) => {
     // Switching the picker to a provider is an explicit gesture — activate it
     // so its deferred model discovery (Codex) refreshes the advertised list.
-    if (config.providerId) activateAIProvider(config.providerId);
-    applyConfigChange(config);
+    if (config.providerId) activateAIProvider(config.providerId, { picked: true });
+    // With "Ask this session" offered, choosing between it and a separate
+    // provider holds for this review only: the next review starts on the
+    // session again, and the saved default provider is left alone.
+    applyConfigChange(config, hasSessionBridge && config.providerId ? { persist: false } : undefined);
     resetAISession();
-  }, [activateAIProvider, applyConfigChange, resetAISession]);
+  }, [activateAIProvider, applyConfigChange, resetAISession, hasSessionBridge]);
 
-  // "Ask this session": the busy choice re-asks with a busy policy. There is
-  // no fallback to another provider: a server with a bridge offers nothing
-  // else. Only wired when the server offers a bridge, so other hosts render as
-  // before.
+  // "Ask this session": the busy choice re-asks with a busy policy. Only
+  // wired when the server offers a bridge, so other hosts render as before.
   const retryAI = aiChat.retry;
-  const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
   const handleSessionAskAction = useCallback((questionId: string, action: SessionAskAction) => {
     void retryAI(questionId, { busyPolicy: action });
   }, [retryAI]);
@@ -1856,8 +1861,10 @@ const ReviewApp: React.FC = () => {
   const aiSurfaceOpen = reviewSidebar.isOpen && reviewSidebar.activeTab === 'ai';
   useEffect(() => {
     if (!aiAvailable || !aiSurfaceOpen) return;
-    activateAIProvider(aiConfig.providerId);
-  }, [aiAvailable, aiSurfaceOpen, aiConfig.providerId, activateAIProvider]);
+    // A provider the person picked for this review, restored after a reload,
+    // is their pick, so its model list loads as it did when they picked it.
+    activateAIProvider(aiConfig.providerId, aiProviderPicked ? { picked: true } : undefined);
+  }, [aiAvailable, aiSurfaceOpen, aiConfig.providerId, aiProviderPicked, activateAIProvider]);
 
   // File-aware Ask AI: the all-files surface resolves the owning file itself
   // (its toolbar selection lives in a file the single-file panel may never

@@ -5932,8 +5932,9 @@ const App: React.FC = () => {
   }, [activateAIProvider, applyConfigChange, resetAISession]);
 
   // "Ask this session": the busy choice re-asks the same question with a busy
-  // policy. There is no fallback to another provider: a server with a bridge
-  // offers nothing else. Undefined unless the server offers a bridge, so hosts
+  // policy. There is no fallback to another provider: with a bridge, this
+  // panel offers only the session (only code review's Ask AI offers a separate
+  // provider beside it). Undefined unless the server offers a bridge, so hosts
   // without one render exactly what they did before.
   const retryAI = aiChat.retry;
   const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
