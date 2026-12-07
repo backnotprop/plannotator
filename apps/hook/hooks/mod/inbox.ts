@@ -2303,6 +2303,10 @@ export class InboxLink {
       // What the Inbox stopped handing out is done with here: handed out again (the reply moved back), it is new.
       const handedOut = new Set(commands.map((command) => command.id))
       for (const id of this.settled) if (!handedOut.has(id)) this.settled.delete(id)
+      // Still handed out with its claim gone: the Inbox sent it again (Try again) or moved it back, and that can come
+      // while a poll is held, so no answer without it cleared it first. It is new here. (This process wins its own
+      // claim again, so a claim that still stands keeps it settled.)
+      for (const id of [...this.settled]) if (!(await this.host.exists(this.claimDir(id)))) this.settled.delete(id)
       for (const command of commands) {
         if (this.settled.has(command.id) || this.elsewhere.has(command.id)) continue
         const known = this.pending.get(command.id)
@@ -2529,9 +2533,6 @@ export class InboxLink {
     if (!response) return
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.unacked.delete(id)
-    // Recorded: the Inbox hands it out again only once it sends it again (Try again removes its claim), and that may
-    // come while the next poll is held, so no answer without it ever clears it. Its claim keeps it from going in twice.
-    if (response.status === 200) this.settled.delete(id)
   }
 
   /**

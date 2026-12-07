@@ -50,9 +50,12 @@ function world() {
     host,
     link,
     held: () => held.length,
-    /** Try again: the message's claim goes, it waits for the session again, and a held poll answers at once. */
-    sendAgain() {
-      for (const path of [...host.files.keys()]) if (path.includes(`/claims/${MESSAGE.id}`)) host.files.delete(path)
+    /**
+     * The message waits for the session again and a held poll answers at once. Try again removes its claim
+     * (`keepClaim` false); `keepClaim` is a hand-out with the claim still standing (a tag of it another session took).
+     */
+    handOutAgain(keepClaim = false) {
+      if (!keepClaim) for (const path of [...host.files.keys()]) if (path.includes(`/claims/${MESSAGE.id}`)) host.files.delete(path)
       waiting = true
       const now = held
       held = []
@@ -64,14 +67,27 @@ function world() {
 const delivered = (host: ReturnType<typeof fakeHost>) => host.submits.filter((text) => text.includes(MESSAGE.body))
 
 test('Try again while the poll is held puts the same message in again', async () => {
-  const { host, link, held, sendAgain } = world()
+  const { host, link, held, handOutAgain } = world()
   link.start()
   await ticks(host, 6)
   expect(delivered(host)).toHaveLength(1)
   // Delivered and recorded: the next poll waits (the turn fails meanwhile), and the person presses Try again.
   expect(held()).toBeGreaterThan(0)
-  sendAgain()
+  handOutAgain()
   await ticks(host, 6)
   expect(delivered(host)).toHaveLength(2)
+  link.dispose()
+})
+
+test('a message handed out again while its claim stands is not put in twice', async () => {
+  const { host, link, held, handOutAgain } = world()
+  link.start()
+  await ticks(host, 6)
+  expect(delivered(host)).toHaveLength(1)
+  expect(held()).toBeGreaterThan(0)
+  // This process wins its own claim again, so only the standing claim may keep it settled.
+  handOutAgain(true)
+  await ticks(host, 8)
+  expect(delivered(host)).toHaveLength(1)
   link.dispose()
 })
