@@ -15,7 +15,7 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpa
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stubHookDistHtml } from "./hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopProvenInboxes } from "./inbox-process";
+import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "./inbox-process";
 import { NO_BROWSER } from "./no-browser";
 import { assertSandboxedDataDir, refuseRealDataDir } from "./real-data-dir";
 
@@ -66,6 +66,8 @@ function remember(w: InboxWorld): void {
 export function createInboxWorld(prefix: string, name: string, proofSubdir: string, options: { phones?: boolean } = {}): InboxWorld {
   assertSandboxedDataDir("createInboxWorld");
   const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  // Its Inboxes run detached, in their own session: if the runner is killed before the world is destroyed, they are stopped then.
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   const dataDir = join(home, ".plannotator");
   const project = join(root, "refund-service");
@@ -155,6 +157,8 @@ export async function destroyInboxWorld(w: InboxWorld): Promise<void> {
   remember(w);
   const targets = [...(seen.get(w)?.values() ?? [])].map((entry) => ({ entry, root: w.root }));
   await stopProvenInboxes(targets, { signal: "SIGKILL" });
+  // And any no registry read named: one an agent's tool call was still starting, or a restart's.
+  await stopInboxesUnder(w.root);
   rmSync(w.root, { recursive: true, force: true });
 }
 

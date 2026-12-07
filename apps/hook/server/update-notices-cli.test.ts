@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -53,6 +53,7 @@ test("a new release shows in the Inbox within seconds of a start, through a stal
   cleanups.push(() => removeStubbedHtml(stubs));
   const root = mkdtempSync(join(tmpdir(), "plannotator-update-notices-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  stopInboxesUnderWhenGone(root);
   const dataDir = join(root, "data");
   const home = join(root, "home");
   mkdirSync(dataDir, { recursive: true });
@@ -96,6 +97,8 @@ test("a new release shows in the Inbox within seconds of a start, through a stal
   let inbox: InboxEntry | null = null;
   cleanups.push(async () => {
     if (inbox) await stopProvenInboxes([{ entry: inbox, root }]);
+    // One that never wrote a registry (it runs in `root`), so this never waits on it.
+    await stopInboxesUnder(root);
     await proc.exited;
   });
 
