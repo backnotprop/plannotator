@@ -147,18 +147,24 @@ test('a phone tab from an older release: the notice, and Reload saves the reply 
 
   await pane(page).locator('.ib-pfoot [data-reply-button]').first().tap();
   await pane(page).locator('textarea').fill(WORDS);
-  // Inside the reply box's 500 ms pause: no save has gone yet. Reload must save the words before the page goes.
+  // Reload must save the words before the page goes. Pressed inside the reply box's 500 ms pause, or (a slow runner)
+  // just after it, with the pause's own save on its way: either way every save is answered before the reload's request.
   const order: string[] = [];
+  const isDraftSave = (request: { method(): string; url(): string }) => request.method() === 'POST' && new URL(request.url()).pathname === `/api/inbox/threads/${thread}/draft`;
   page.on('requestfinished', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname === `/api/inbox/threads/${thread}/draft`) order.push('draft saved');
+    if (isDraftSave(request)) order.push('draft saved');
   });
   page.on('request', (request) => {
+    if (isDraftSave(request)) order.push('draft sent');
     if (request.resourceType() === 'document') order.push('reload');
   });
   const reloaded = page.waitForEvent('load');
   await inThread.locator('.ib-stale-go').tap();
   await reloaded;
-  expect(order.slice(0, 2)).toEqual(['draft saved', 'reload']);
+  expect(order).toContain('reload');
+  const beforeReload = order.slice(0, order.indexOf('reload'));
+  expect(beforeReload).toContain('draft saved');
+  expect(beforeReload.filter((step) => step === 'draft saved').length, `every save sent was answered before the reload (${order.join(', ')})`).toBe(beforeReload.filter((step) => step === 'draft sent').length);
 
   // The Inbox's own page: the thread with the words back in its box, and no notice.
   await expect(pane(page).locator('textarea')).toHaveValue(WORDS);

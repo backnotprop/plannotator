@@ -395,11 +395,17 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
         nameTrack: parseFloat(getComputedStyle(list).gridTemplateColumns.split(' ')[1]!),
         cap,
         checksIn: rows.every((row) => row.querySelector('.ib-cp-check')!.getBoundingClientRect().right <= row.getBoundingClientRect().right + 0.5),
+        // The time is never what gives way to a long name.
+        timesCut: rows.filter((row) => {
+          const time = row.querySelector<HTMLElement>('.ib-cp-os');
+          return !!time && time.scrollWidth > time.clientWidth;
+        }).length,
       };
     });
     expect(grid.both).toBe(true);
     expect(grid.nameTrack).toBeLessThanOrEqual(grid.cap + 0.5);
     expect(grid.checksIn).toBe(true);
+    expect(grid.timesCut).toBe(0);
     expect(by('ses-plain-1').named).toBe(false);
     expect(by('ses-plain-1').nameText).toBe('Claude Code');
     expect(by('ses-plain-1').labelText).toBe('ai-collab');

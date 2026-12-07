@@ -1044,9 +1044,16 @@ test.skipIf(!hasDom)('Filter by typing closed after a reload with words in it dr
   draw({ phone: true, sections: DEEP, search: true });
   scrollTo(0);
   await settle();
-  // One larger step, not many small ones: the close draws each run, then one commit draws them to the place.
-  const draws = await drawsDuring(() => act(() => host!.querySelector<HTMLElement>('[data-title-filter-close]')!.click()));
-  expect(draws.get('Run') ?? 0).toBeLessThanOrEqual(4);
+  // One larger step, not many small ones: the close draws each run, then one commit draws them to the place. Counted in
+  // the click alone: its act is not awaited, as awaiting it yields a task, in which the driver's next step (a frame
+  // later, its size from the time rows took to render) could land and be counted too.
+  const draws = await drawsDuring(() => {
+    act(() => host!.querySelector<HTMLElement>('[data-title-filter-close]')!.click());
+  });
+  // The list's own scroll reached its place in that click: the rows up to it were drawn first, not in later steps.
+  expect(list().scrollTop).toBe(330 * ROW);
+  // Waiting's run and New's drawn by the close, then New's once more by the one commit that reaches the place.
+  expect(draws.get('Run') ?? 0).toBeLessThanOrEqual(3);
   scrollTo(scrolledTo!);
   await settle();
   expect(list().scrollTop).toBe(330 * ROW);

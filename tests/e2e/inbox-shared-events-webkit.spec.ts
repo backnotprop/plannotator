@@ -211,9 +211,16 @@ test('WebKit: a long script in an attached page stalls the leader (no freeze); t
   const frontRecords = (await logOf(front)).filter((e) => e.type === 'record' && e.at >= at - 1000 && e.at <= senderStoppedAt).map((e) => e.at);
   const frontLongestGapMs = Math.max(frontRecords[0]! - at, ...frontRecords.slice(1).map((t, i) => t - frontRecords[i]!), senderStoppedAt - frontRecords.at(-1)!);
   const script = (await waitFor(longestSilence, (s) => s !== null && s.ms >= 8000)).value!;
-  // The old leader learned it lost the lock only when the script let go (about eight seconds in): it was stopped all along.
   const stolenAtMs = (await logOf(leader!)).find((e) => e.type === 'stolen' && e.at >= at)!.at - at;
-  expect(stolenAtMs).toBeGreaterThan(7000);
+  // Where the script surely held the old leader's thread: the silence holds the script's eight seconds, and before them
+  // at most the rest of the silence (a busy runner loading the thread and the page). From the click the script can start
+  // seconds late, so the click is no clock for it (CI: 'stolen' 5.4 s after the click, a takeover before the script).
+  const heldFrom = script.startedAt + script.ms - 8000;
+  const heldTo = script.startedAt + 8000;
+  // A takeover while the script surely held the old leader (a second's margin for the follower's own clock read): the old
+  // leader learned it lost the lock only when the script let go, as it was stopped all along. A takeover before that (see
+  // below) is learned whenever the old leader's thread next runs, which may be before the script.
+  if (at + takeover.value.ms! >= heldFrom + 1000) expect(at + stolenAtMs).toBeGreaterThanOrEqual(heldTo);
   // Counted from the script's start, the last beat before it. The next check comes within 3 s and gets no answer in 2 s,
   // so takeover lands two to five seconds in, plus any delay on the machine.
   // The bound is the script's eight: inside it the old leader cannot have let go, so this is a takeover, not the script ending.
