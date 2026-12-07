@@ -4599,21 +4599,36 @@ const App: React.FC = () => {
   // place: annotations re-anchor by text like an Edit Mode change, and the
   // version diff now compares against the revision's previous version.
   const applyPlanRevision = useCallback((snapshot: PlanRevisionSnapshot) => {
-    const normalized = snapshot.plan.replace(/\r\n?/g, '\n');
-    originalMarkdownRef.current = normalized;
-    setPreviousPlan(snapshot.previousPlan);
-    setVersionInfo(snapshot.versionInfo);
     setPlanPath(snapshot.planPath ?? undefined);
     setPlanOwnFilePath(snapshot.planFilePath ?? undefined);
     setAppliedPlanRevision(snapshot.planRevision);
-    setIsPlanDiffActive(false);
-    const remapped = applyEditedDocument(normalized);
-    repaintHighlights(remapped);
+    if (snapshot.rawHtml) {
+      // An HTML plan: the page itself, re-anchored like an in-app Refresh.
+      setRenderAs('html');
+      setMarkdown('');
+      applyRefreshedHtml({
+        rawHtml: snapshot.rawHtml,
+        diffHtml: snapshot.diffHtml ?? undefined,
+        previousPlan: snapshot.previousPlan,
+        versionInfo: snapshot.versionInfo ?? undefined,
+      });
+    } else {
+      const normalized = snapshot.plan.replace(/\r\n?/g, '\n');
+      originalMarkdownRef.current = normalized;
+      setRenderAs('markdown');
+      setRawHtml('');
+      setHtmlDiffHtml(null);
+      setPreviousPlan(snapshot.previousPlan);
+      setVersionInfo(snapshot.versionInfo);
+      setIsPlanDiffActive(false);
+      const remapped = applyEditedDocument(normalized);
+      repaintHighlights(remapped);
+    }
     const version = snapshot.versionInfo?.version;
     toast(version ? `Plan updated to version ${version}` : 'Plan updated', {
       description: 'The agent sent a revised plan. Your comments were kept.',
     });
-  }, [applyEditedDocument, repaintHighlights]);
+  }, [applyEditedDocument, applyRefreshedHtml, repaintHighlights]);
   const planRevisions = usePlanRevisions({
     initialRevision: initialPlanRevision,
     active: !submitted && !archive.archiveMode,

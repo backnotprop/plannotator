@@ -29,6 +29,10 @@ export interface PlanRevisionSnapshot {
   planPath?: string | null;
   /** The plan's own file (absolute), when the server trusts it (its text is the plan). */
   planFilePath?: string | null;
+  /** An HTML plan: the page to render (the server sends `renderAs: 'html'`), else null. */
+  rawHtml?: string | null;
+  /** An HTML plan's version diff: the page with inline ins/del highlights. */
+  diffHtml?: string | null;
 }
 
 export type PlanRevisionBlocker = 'edits' | 'linked-document' | 'composer' | null;
@@ -160,6 +164,8 @@ export function usePlanRevisions(options: UsePlanRevisionsOptions): UsePlanRevis
         planRevision: data.planRevision,
         planPath: typeof data.planPath === 'string' ? data.planPath : null,
         planFilePath: typeof data.planFilePath === 'string' ? data.planFilePath : null,
+        rawHtml: (data as { renderAs?: unknown }).renderAs === 'html' && typeof data.rawHtml === 'string' ? data.rawHtml : null,
+        diffHtml: typeof data.diffHtml === 'string' ? data.diffHtml : null,
       });
     } catch {
       // The next poll retries.
