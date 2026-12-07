@@ -118,7 +118,9 @@ async function runTurn(turn) {
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
     update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId === "allow" ? "completed" : "failed" });
   }
-  const reply = s.reply ?? "On it.";
+  // {{NONCE}} in the reply is the review prompt's own marker nonce, so a reply can carry a real review's findings.
+  const nonce = (/<plannotator-review-json:(pn[0-9a-f]{12})>/.exec(turn.text) || [])[1] || "";
+  const reply = (s.reply ?? "On it.").split("{{NONCE}}").join(nonce);
   const size = s.chunk || 40;
   for (let at = 0; at < reply.length; at += size) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply.slice(at, at + size) } });
   if (turn.text.includes("APPROVE")) {
