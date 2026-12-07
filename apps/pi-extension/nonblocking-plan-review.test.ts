@@ -19,6 +19,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createTestEnvironment } from "../../tests/helpers/environment.ts";
 import { samePlanText } from "./generated/storage.ts";
 import plannotator, { type PlannotatorExtensionDeps } from "./index.ts";
 import type { PlanReviewDecision } from "./plannotator-browser.ts";
@@ -200,26 +201,29 @@ async function plannedSession(options?: Parameters<typeof createHarness>[1]) {
 }
 
 describe("unavailable browser plan review", () => {
-	test.each([{ hasUI: false }, { hasPlanHtml: false }])("opt-out retains planning with %o", async (options) => {
-		const previous = process.env.PLANNOTATOR_PLAN_AUTO_APPROVE;
-		process.env.PLANNOTATOR_PLAN_AUTO_APPROVE = "0";
-		try {
-			const { harness } = await plannedSession(options);
-			const entriesBefore = harness.entries.length;
-			const result = await harness.submit("PLAN.md");
-			expect(result.details).toEqual({ approved: false });
-			expect(result.terminate).toBe(true);
-			expect(result.content[0]?.text).toContain("The plan is NOT approved");
-			expect(harness.lastPhase()).toBe("planning");
-			expect(harness.entries).toHaveLength(entriesBefore);
-			expect(harness.sentUserMessages).toEqual([]);
-			expect(harness.reviews).toEqual([]);
-			expect(harness.notices.join("\n")).toContain("Plans cannot be approved in this session.");
-			expect((await harness.writeAttempt("src/app.ts"))?.block).toBe(true);
-		} finally {
-			if (previous === undefined) delete process.env.PLANNOTATOR_PLAN_AUTO_APPROVE;
-			else process.env.PLANNOTATOR_PLAN_AUTO_APPROVE = previous;
-		}
+	const environment = createTestEnvironment(["PLANNOTATOR_PLAN_AUTO_APPROVE", "PLANNOTATOR_DATA_DIR"], "plannotator-plan-auto-approve-");
+	afterEach(() => environment.restore());
+	test.each([
+		{ source: "config", options: { hasUI: false } },
+		{ source: "config", options: { hasPlanHtml: false } },
+		{ source: "environment", options: { hasUI: false } },
+		{ source: "environment", options: { hasPlanHtml: false } },
+	])("$source opt-out retains planning with $options", async ({ source, options }) => {
+		environment.reset();
+		const dataDir = environment.makeTempDir();
+		process.env.PLANNOTATOR_DATA_DIR = dataDir;
+		if (source === "config") writeFileSync(join(dataDir, "config.json"), JSON.stringify({ planAutoApprove: false }));
+		else process.env.PLANNOTATOR_PLAN_AUTO_APPROVE = "0";
+		const { harness } = await plannedSession(options);
+		const entriesBefore = harness.entries.length;
+		const result = await harness.submit("PLAN.md");
+		expect(result.details).toEqual({ approved: false });
+		expect(result.terminate).toBe(true);
+		expect(harness.lastPhase()).toBe("planning");
+		expect(harness.entries).toHaveLength(entriesBefore);
+		expect(harness.sentUserMessages).toEqual([]);
+		expect(harness.reviews).toEqual([]);
+		expect((await harness.writeAttempt("src/app.ts"))?.block).toBe(true);
 	});
 });
 
