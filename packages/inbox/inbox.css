@@ -5106,9 +5106,12 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-list[data-session-names] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
 .ib-cp-list[data-session-names][data-session-labels] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
 .ib-cp-opt[data-compose-named] > .ib-cp-oa { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* The project's column, sized to its words (the folder's column after it, flexible, is a plain row's; spanning into it
-   left the words only the room a long name did not take). */
-.ib-cp-opt[data-compose-named] > .ib-cp-om { color: var(--muted-foreground); }
+/* "Claude Code · harbor" spans the project and folder columns, so it has all the room between the name and the time
+   and is cut only when that room is too small. It must span: an item that crosses the flexible folder column does not
+   size any column, so the name's column is its longest name (to 28ch) and the time's its words. In the project's
+   column alone it was a column of its own, and the grid shared the free room equally between it and the names'
+   column, cutting both while the folder column, empty in a named row, kept its minimum as a gap. */
+.ib-cp-opt[data-compose-named] > .ib-cp-om { grid-column: 3 / 5; color: var(--muted-foreground); }
 .ib-cp-opt[data-compose-named] > .ib-cp-os { grid-column: 5; }
 .ib-cp-none { grid-column: 1 / -1; padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cp-pickhead { display: none; }

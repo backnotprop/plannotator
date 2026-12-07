@@ -138,6 +138,27 @@ test.skipIf(!hasDom)("a list with a session label and a long name keeps the name
   expect(getComputedStyle(list).gridTemplateColumns).toStartWith('auto fit-content(28ch) minmax(0, max-content) ');
 });
 
+test.skipIf(!hasDom)("a named row's agent and project span the project and folder columns, its time in the column after them", () => {
+  // In the project's column alone the grid shared the free room equally between it and the names' column: both were
+  // cut ("Claude Code · ha…", "Nightly sync retri…") while the empty folder column kept its minimum as a gap.
+  // A DOM without layout checks the placement; tests/e2e/inbox-compose-to-several.spec.ts checks the widths.
+  const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
+  sheet = document.createElement('style');
+  sheet.textContent = css
+    .split('\n')
+    .filter((line) => /^\.ib-cp-(list(\[data-session-(names|labels)\])+|opt\[data-compose-named\] > \.ib-cp-(om|os)) \{/.test(line))
+    .join('\n');
+  document.head.appendChild(sheet);
+  const projects: InboxComposeProject[] = [{ project: PROJECT, sessions: [live('ses_a', 'claude-code', 'Nightly sync retries'), live('ses_plain', 'codex')] }];
+  render(<ToPicker groups={composeGroups(projects, null)} selected={null} home="/home/charlie" phone={false} onPick={() => {}} onClose={() => {}} />);
+  const row = (session: string) => host!.querySelector<HTMLElement>(`[role="option"][data-compose-session="${session}"]`)!;
+  const place = (el: Element | null) => getComputedStyle(el!).gridColumn.replace(/\s+/g, ' ');
+  expect(place(row('ses_a').querySelector('.ib-cp-om'))).toBe('3 / 5');
+  expect(place(row('ses_a').querySelector('.ib-cp-os'))).toBe('5');
+  // A row with no name keeps its project and its folder in their own columns.
+  expect(place(row('ses_plain').querySelector('.ib-cp-op'))).toBe('');
+});
+
 test.skipIf(!hasDom)('two named rows that would read the same say the end of their folders; a row that reads apart is as it was; the time reads alike in named and plain rows', async () => {
   const { folderTails } = await import('./ToPicker');
   const projects: InboxComposeProject[] = [

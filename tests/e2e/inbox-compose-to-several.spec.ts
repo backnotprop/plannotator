@@ -281,7 +281,17 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
       under: list.top >= line - 0.5,
       rows: sessions.map((session) => {
         const option = el.querySelector(`[role="option"][data-compose-session="${session}"]`)!;
-        return { session, lead: option.querySelector('.ib-cp-oa')?.textContent ?? '', after: option.querySelector('.ib-cp-om')?.textContent ?? '', checked: !!option.querySelector('.ib-cp-check svg') };
+        // Whole: nothing of it is hidden past its box (a cut one's scrollWidth is wider than its clientWidth).
+        const whole = (part: HTMLElement | null) => !!part && part.scrollWidth <= part.clientWidth;
+        return {
+          session,
+          lead: option.querySelector('.ib-cp-oa')?.textContent ?? '',
+          after: option.querySelector('.ib-cp-om')?.textContent ?? '',
+          checked: !!option.querySelector('.ib-cp-check svg'),
+          cut: (['.ib-cp-oa', '.ib-cp-om', '.ib-cp-os'] as const).filter((part) => !whole(option.querySelector<HTMLElement>(part))),
+          // The room between the agent-and-project box and the time: the column gap, never an empty column.
+          gap: option.querySelector('.ib-cp-os')!.getBoundingClientRect().left - option.querySelector('.ib-cp-om')!.getBoundingClientRect().right,
+        };
       }),
     };
   }, SESSIONS);
@@ -290,6 +300,10 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
     expect(row.lead, `${row.session} leads with its name`).toBe(labelOf(row.session));
     expect(row.after, `${row.session}: its agent and project after`).toMatch(/^(Claude Code|Codex) · (harbor|fern-api|quill-docs|ledger)$/);
     expect(row.checked, `${row.session} checked`).toBe(picked.includes(row.session));
+    // Short names, so nothing is cut: the name's column is its longest name, and "Claude Code · harbor" has the room up
+    // to the time (it once had only a column of its own, cut to "Claude Code · ha…" beside an empty one).
+    expect(row.cut, `${row.session}: its name, agent and project, and time are whole`).toEqual([]);
+    expect(row.gap, `${row.session}: its agent and project reach the time's column`).toBeLessThanOrEqual(10.5);
   }
   await page.keyboard.press('Escape');
   await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
