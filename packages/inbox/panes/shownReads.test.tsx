@@ -146,6 +146,40 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     expect(w.asked).toEqual(['thr_far']);
   });
 
+  test("a linked machine's record that names a thread reads only that thread on screen; one that names none reads them all", async () => {
+    rememberMachine(['thr_far', 'thr_far2'], MACHINE);
+    const w = await mountTwo('thr_far', 'thr_far2', listOf('thr_far', 'thr_far2'));
+    jest.useFakeTimers();
+    w.shown().machineFrame(MACHINE, { seq: 4, kind: 'steps', id: 'stp_1', thread_id: 'thr_far2' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual(['thr_far2']);
+    w.asked.length = 0;
+    // A thread of that machine no pane shows: nothing is read.
+    w.shown().machineFrame(MACHINE, { seq: 5, kind: 'steps', id: 'stp_2', thread_id: 'thr_elsewhere' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual([]);
+    // A project record names no thread, nor does a kind this build does not know: every thread of that machine on screen.
+    for (const record of [{ seq: 6, kind: 'project', id: 'prj_1', project: {} }, { seq: 7, kind: 'from_a_newer_build', id: 'x_1', thread_id: 'thr_far' }]) {
+      w.shown().machineFrame(MACHINE, record as never);
+      await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+      expect(w.asked.sort()).toEqual(['thr_far', 'thr_far2']);
+      w.asked.length = 0;
+    }
+  });
+
+  test("main's open thread of a linked machine is not read for a record of that machine's other thread", async () => {
+    rememberMachine(['thr_far', 'thr_far2'], MACHINE);
+    const address = { thread: 'thr_far' as string | null };
+    const w = await mountOne(address, listOf('thr_far', 'thr_far2'));
+    jest.useFakeTimers();
+    w.shown().machineFrame(MACHINE, { seq: 4, kind: 'swarm', id: 'swm_1', thread_id: 'thr_far2' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual([]);
+    w.shown().machineFrame(MACHINE, { seq: 5, kind: 'swarm', id: 'swm_2', thread_id: 'thr_far' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual(['thr_far']);
+  });
+
   test('the live sessions moving read the launched thread on screen, not the other', async () => {
     const launched = threadOf('thr_b', { launch: { id: 'lch_1' } as never });
     const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'), { thr_b: launched });

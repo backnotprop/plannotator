@@ -24,13 +24,14 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
-import { pruneThreads, readThread, staleThreads } from './data/queries/thread';
+import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { putList, readListTaking, useListModel } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
-import { applyStreamRecord } from './data/apply/stream';
+import { applyStreamRecord, staleMachineRecord } from './data/apply/stream';
+import { hearMachines } from './data/machineStates';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
@@ -1729,17 +1730,16 @@ function Inbox() {
           if (!live) staleThreads(queryClient);
           setStreamDead(!live);
         },
-        // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync after a
-        // reconnect never does), and the open thread follows when it is that machine's. Its row moves once this Inbox
-        // has read that machine's list again, which the `machines` frame says.
+        // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync never does); the held copies and threads on screen it concerns follow.
         onMachine: (frame) => {
           if (frame.live && frame.record) observeEvent(frame.record);
-          shownReads.machineFrame(frame.machine);
+          staleMachineRecord(queryClient, frame.machine, frame.seq, frame.record);
+          shownReads.machineFrame(frame.machine, frame.record);
         },
         onMachines: (next) => {
           machineViewsGate.frame(next);
-          // A machine's state or its list moved: read the merged list. Only while a machine is (or just was) linked,
-          // so an Inbox that never links reads nothing more than before.
+          for (const machine of hearMachines(queryClient, next)) paneReads.machineBack(machine);
+          // A machine's state or its list moved: read the merged list, only while a machine is (or just was) linked (an Inbox that never links reads no more).
           const linked = next.some((m) => !m.self);
           if (linked) {
             // The held writes, whole: a snapshot follows every reconnect, and an `outbox` frame may have been missed. One
@@ -1766,8 +1766,8 @@ function Inbox() {
         },
         onOutbox: (entry) => {
           setOutbox((current) => new Map(current).set(entry.key, entry));
-          // Delivered: the reply is in that machine's thread now; the open thread shows it there.
-          if (entry.state === 'delivered') void shownReads.onMachines(new Set([entry.machine]));
+          // Delivered: the reply is in that machine's thread now (its held copies go stale); the open thread shows it there.
+          if (entry.state === 'delivered') void (staleMachineThreads(queryClient, entry.machine), shownReads.onMachines(new Set([entry.machine])));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.
           const lead = `Not sent to ${entry.machine_name}: it is no longer linked.`;
           if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && toastNow.current?.lead !== lead) {

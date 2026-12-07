@@ -7,7 +7,7 @@
  * Browser-safe and dependency-free.
  */
 
-import { parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines, patchHeaderLines, splitPatchFiles } from "./diff-paths";
+import { hasPatchLine, parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines, patchHeaderLines, splitPatchFiles } from "./diff-paths";
 
 /**
  * Change type derived from the diff's metadata lines. 'modified' is the
@@ -29,7 +29,7 @@ export interface DiffFile {
 /** ANSI CSI sequences (SGR color/bold `\x1b[1;31m`, the bare reset `\x1b[m`, …). */
 const ANSI_CSI = /\x1b\[[0-9;:?]*[A-Za-z]/g;
 /** A file header line that a terminal color code was wrapped around. */
-const COLORED_DIFF_HEADER = /^(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --git /m;
+const COLORED_DIFF_HEADER = /(?:^|\n)(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --git /;
 
 /**
  * True when the patch's own headers carry ANSI color codes, the shape a VCS
@@ -39,7 +39,7 @@ const COLORED_DIFF_HEADER = /^(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --git /m;
  * content sit after a `+`/`-`/space prefix, never at the start of a header.
  */
 export function isColorizedPatch(rawPatch: string): boolean {
-  return rawPatch.includes("\x1b[") && !/^diff --git /m.test(rawPatch) && COLORED_DIFF_HEADER.test(rawPatch);
+  return rawPatch.includes("\x1b[") && !hasPatchLine(rawPatch, "diff --git ") && COLORED_DIFF_HEADER.test(rawPatch);
 }
 
 /**
