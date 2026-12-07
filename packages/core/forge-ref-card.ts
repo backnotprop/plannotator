@@ -255,7 +255,8 @@ export function parseForgePullRef(text: string, projectHost?: ForgeProjectRemote
   }
   const gitlab = readGitlabShortMr(value);
   if (gitlab) {
-    return { platform: "gitlab", host: shortGitlabHost(remote.host), owner: gitlab.namespace, repo: gitlab.project, number: gitlab.number, kind: "pull" };
+    const gitlabTarget = "gitlabHost" in remote && remote.gitlabHost !== undefined ? remote.gitlabHost : remote.host;
+    return { platform: "gitlab", host: shortGitlabHost(gitlabTarget), owner: gitlab.namespace, repo: gitlab.project, number: gitlab.number, kind: "pull" };
   }
   return null;
 }
@@ -263,8 +264,15 @@ export function parseForgePullRef(text: string, projectHost?: ForgeProjectRemote
 /**
  * The thread's project's git remote a short ref is read against: its host, or its host and its path (`owner/repo`, a
  * GitLab project's full path) when the host is the remote's own (never a guess for a project with no usable host).
+ * `gitlabHost` is set when `host` is a dotless SSH alias and a GitLab guess was resolved for short `!45` refs.
  */
-export type ForgeProjectRemote = string | { host: string | null | undefined; path: string | null | undefined };
+export type ForgeProjectRemote =
+  | string
+  | {
+      host: string | null | undefined;
+      path: string | null | undefined;
+      gitlabHost?: string | null | undefined;
+    };
 
 /**
  * Whether `owner/repo` is the project's own path while its remote is on a host that is not GitHub's (#4700): such a
@@ -274,8 +282,10 @@ export type ForgeProjectRemote = string | { host: string | null | undefined; pat
  */
 export function ownPathOffGithub(owner: string, repo: string, projectRemote: ForgeProjectRemote | null | undefined): boolean {
   if (!projectRemote || typeof projectRemote === "string" || !projectRemote.path) return false;
-  const host = normalizeForgeHost(projectRemote.host);
-  if (!host || classifyForgeHost(host) === "github") return false;
+  const raw = projectRemote.host?.trim();
+  if (!raw) return false;
+  const host = normalizeForgeHost(raw);
+  if (host && classifyForgeHost(host) === "github") return false;
   return `${owner}/${repo}`.toLowerCase() === projectRemote.path.replace(/\/+$/, "").toLowerCase();
 }
 
@@ -299,14 +309,16 @@ function shortGitlabHost(projectHost: string | null | undefined): string {
 /**
  * Where a short `owner/repo#123` is (#4700), or null when it names nothing the Inbox can read. In a project on
  * github.com or a GitHub Enterprise host (`github.*`) it is on that host. In a project on GitLab (where `#` is an issue,
- * never a merge request) or Bitbucket, or with no usable remote host (none, a dotless SSH alias that may stand for
- * github.com), it is on github.com, as before (a GitLab project may cite an upstream GitHub PR), except the project's
- * own path (`ownPathOffGithub`), which is no ref. In a project on any other host (a self-hosted Forgejo or Gitea) it
- * is no ref: never github.com, which would ask a public site about the project's private path on every read.
+ * never a merge request) or Bitbucket, or with no remote host at all, it is on github.com, as before (a GitLab project
+ * may cite an upstream GitHub PR), except the project's own path (`ownPathOffGithub`), which is no ref. In a project on
+ * any other host (a self-hosted Forgejo or Gitea, or a dotless SSH alias such as `forgejo-host` whose real host is
+ * unknown) it is no ref: never github.com, which would ask a public site about the project's private path on every read.
  */
 function shortGithubHost(remote: { host: string | null | undefined; path: string | null | undefined }, owner: string, repo: string): string | null {
-  const host = normalizeForgeHost(remote.host);
-  if (!host) return "github.com";
+  const raw = remote.host?.trim();
+  if (!raw) return "github.com";
+  const host = normalizeForgeHost(raw);
+  if (!host) return null;
   const platform = classifyForgeHost(host);
   if (platform === "github") return host;
   if (!platform && ![...gitlabHostsSnapshot()].some((known) => known.startsWith(`${host}:`))) return null;

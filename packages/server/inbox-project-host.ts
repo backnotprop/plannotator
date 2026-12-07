@@ -76,6 +76,7 @@ export function createProjectRepoHost(options: {
     // guess never does.
     if (normalizeForgeHost(repo?.host)) return { host: repo!.host!, path: repo!.display };
     await learn();
-    return shortRefHostWithoutRemote(gitlabHostsSnapshot(), store.listProjects().map((one) => repos.peek(one.root)?.host));
+    const gitlabHost = shortRefHostWithoutRemote(gitlabHostsSnapshot(), store.listProjects().map((one) => repos.peek(one.root)?.host));
+    return repo?.host?.trim() ? { host: repo.host, path: repo.display, gitlabHost } : gitlabHost;
   };
 }
