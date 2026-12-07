@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
 import { hostLabel, type ComposeStart, type ComposeTarget } from '../compose/model';
 import { toSessionWords, toStartWords } from '../compose/toName';
@@ -11,6 +11,9 @@ import { SwarmBadge } from './SwarmBadge';
 import { SwarmToButton } from './SwarmToButton';
 import { carriesSwarm, swarmWordsFor } from './swarmSkillWords';
 import { useSwarmTip } from './useSwarmTip';
+
+/** Where a computer's To list opens under a one-line To row (`.ib-cp-picker`'s `top` in inbox.css), in px. */
+const PICKER_TOP = 46;
 
 /** One more agent in New message's To: the session and the computer it is on (To's machine key). */
 export interface SwarmPick {
@@ -120,6 +123,14 @@ export function useSwarmPicks(input: {
     wasOpen.current = open;
   }, [open, highlight]);
   const tip = useSwarmTip(anchor && highlight > 0 && (!input.phone || open), on);
+  // A computer's To row wraps with several agents (swarm.css): Add an agent's list opens under its last line, not
+  // over the agents and the `+` that opened it. One line keeps the list where To's own opens.
+  const [pickTop, setPickTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const row = open && !input.phone ? input.host?.querySelector<HTMLElement>('.ib-cp-to') : null;
+    const grown = row ? row.offsetHeight - (parseFloat(getComputedStyle(row).minHeight) || row.offsetHeight) : 0;
+    setPickTop(grown > 1 ? PICKER_TOP + grown : null);
+  }, [open, input.phone, input.host, picks.length]);
   const asIs = (pill: ReactNode) => pill;
   if (!anchor) return { row: null, phoneTo: asIs, picker: null, send: {}, picks, on: false };
 
@@ -212,7 +223,11 @@ export function useSwarmPicks(input: {
       aside={badge}
     />
   ) : (
-    open && <ToPicker groups={[]} selected={firstSession} checked={checked} home={input.home} phone={false} onPick={toggle} onClose={() => setOpen(false)} machines={machines} opensOn={opensOn} />
+    open && (
+      <div className="ib-swarm-pick" style={pickTop === null ? undefined : ({ '--ib-swarm-pick-top': `${pickTop}px` } as CSSProperties)}>
+        <ToPicker groups={[]} selected={firstSession} checked={checked} home={input.home} phone={false} onPick={toggle} onClose={() => setOpen(false)} machines={machines} opensOn={opensOn} />
+      </div>
+    )
   );
   /** What Send adds to the new thread. */
   const send: Pick<StartThreadInput, 'tags'> = picks.length > 0 ? { tags: swarmPickTags(picks, input.machines, input.threadMachine, input.selfId) } : {};

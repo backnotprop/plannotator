@@ -15,6 +15,9 @@
 .ib-cp-to:has(.ib-swarm-also) { flex-wrap: wrap; row-gap: 0; padding-left: 72px; }
 .ib-cp-to:has(.ib-swarm-also) > .ib-cp-tol { margin-left: -56px; }
 .ib-cp-to .ib-swarm-also { overflow: hidden; }
+/* Add an agent's list under the To row's last line (useSwarmPicks.tsx measures how much the row grew). */
+.ib-swarm-pick { display: contents; }
+.ib-swarm-pick > .ib-cp-picker { top: var(--ib-swarm-pick-top, 46px); }
 /* A phone (layout B, the owner's pick 2026-11-28): To's one button in the foot's row says who gets the words
    (SwarmToButton.tsx, its look on: swarmBadge.css), and To's list holds the badge at its head. The button is as wide
    as it says: marks (list tiles, 20 px, 5 px under each other), the number, " agents", the chevron. Where the row has

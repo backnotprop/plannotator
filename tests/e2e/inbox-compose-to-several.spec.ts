@@ -216,6 +216,18 @@ for (const [width, height] of [
       expect(read.row.left).toBeGreaterThanOrEqual(read.dialog.left - 0.5);
       expect(read.row.right).toBeLessThanOrEqual(read.dialog.right + 0.5);
     }
+    // Add an agent's list opens under the row's last line: it covers neither the agents nor the `+` that opened it.
+    await dialog.locator('[data-compose-add-agent]').click();
+    await expect(dialog.locator('[data-compose-picker]')).toBeVisible();
+    const covered = await dialog.evaluate((el) => {
+      const list = el.querySelector('[data-compose-picker]')!.getBoundingClientRect();
+      return [...el.querySelectorAll('.ib-cp-to [data-compose-to], .ib-cp-to [data-compose-also], .ib-cp-to [data-compose-add-agent]')]
+        .filter((item) => item.getBoundingClientRect().bottom > list.top + 0.5)
+        .map((item) => item.getAttribute('data-compose-also') ?? item.getAttribute('data-compose-to') ?? 'Add an agent');
+    });
+    expect(covered).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   });
