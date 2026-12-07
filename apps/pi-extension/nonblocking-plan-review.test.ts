@@ -46,13 +46,14 @@ interface FakeReview {
 	claimed: boolean;
 }
 
-function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: boolean } = {}) {
+function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: boolean; hasUI?: boolean; hasPlanHtml?: boolean } = {}) {
 	const tools = new Map<string, { execute: (...args: unknown[]) => Promise<any> }>();
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
 	const entries: Array<{ type: string; data: any }> = [];
 	const sentUserMessages: Array<{ text: string; options: unknown }> = [];
 	const reviews: FakeReview[] = [];
+	const notices: string[] = [];
 	const state = { activeTools: ["read", "bash", "edit", "write"] };
 
 	const pi = {
@@ -80,7 +81,7 @@ function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: 
 
 	const ctx = {
 		cwd,
-		hasUI: true,
+		hasUI: options.hasUI ?? true,
 		mode: "tui",
 		isProjectTrusted: () => true,
 		isIdle: () => options.idle ?? true,
@@ -96,7 +97,7 @@ function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: 
 			getSessionName: () => undefined,
 		},
 		ui: {
-			notify: () => undefined,
+			notify: (message: string) => { notices.push(message); },
 			setStatus: () => undefined,
 			setWidget: () => undefined,
 			theme: { fg: (_color: string, text: string) => text, strikethrough: (text: string) => text },
@@ -155,9 +156,10 @@ function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: 
 		reviews,
 		entries,
 		sentUserMessages,
+		notices,
 		lastPhase,
 		async start() {
-			plannotator(pi as never, { startPlanReview, hasPlanBrowserHtml: () => true });
+			plannotator(pi as never, { startPlanReview, hasPlanBrowserHtml: () => options.hasPlanHtml ?? true });
 			for (const handler of handlers.get("session_start") ?? []) await handler({ reason: "startup" }, ctx);
 		},
 		submit(filePath: string) {
@@ -196,6 +198,30 @@ async function plannedSession(options?: Parameters<typeof createHarness>[1]) {
 	await harness.start();
 	return { cwd, harness };
 }
+
+describe("unavailable browser plan review", () => {
+	test.each([{ hasUI: false }, { hasPlanHtml: false }])("opt-out retains planning with %o", async (options) => {
+		const previous = process.env.PLANNOTATOR_PLAN_AUTO_APPROVE;
+		process.env.PLANNOTATOR_PLAN_AUTO_APPROVE = "0";
+		try {
+			const { harness } = await plannedSession(options);
+			const entriesBefore = harness.entries.length;
+			const result = await harness.submit("PLAN.md");
+			expect(result.details).toEqual({ approved: false });
+			expect(result.terminate).toBe(true);
+			expect(result.content[0]?.text).toContain("The plan is NOT approved");
+			expect(harness.lastPhase()).toBe("planning");
+			expect(harness.entries).toHaveLength(entriesBefore);
+			expect(harness.sentUserMessages).toEqual([]);
+			expect(harness.reviews).toEqual([]);
+			expect(harness.notices.join("\n")).toContain("Plans cannot be approved in this session.");
+			expect((await harness.writeAttempt("src/app.ts"))?.block).toBe(true);
+		} finally {
+			if (previous === undefined) delete process.env.PLANNOTATOR_PLAN_AUTO_APPROVE;
+			else process.env.PLANNOTATOR_PLAN_AUTO_APPROVE = previous;
+		}
+	});
+});
 
 describe("non-blocking plan review", () => {
 	test("submit returns while the review is open and planning restrictions stay on", async () => {
