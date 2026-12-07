@@ -30,6 +30,7 @@ export function SwarmToButton({
   keepFocus,
   cap = SWARM_TO_MARKS,
   tip,
+  popup = 'dialog',
 }: {
   /** Every agent the words go to, To's first. */
   marks: readonly { host: string; agent: string | null; key: string }[];
@@ -46,6 +47,8 @@ export function SwarmToButton({
   cap?: number;
   /** A Tip on hover (a computer's To: every agent's name). */
   tip?: ReactNode;
+  /** What it opens: a phone's sheet (a dialog), or a computer's To list (a listbox, as To's own button says). */
+  popup?: 'dialog' | 'listbox';
 }) {
   const shown = marks.slice(0, cap);
   const button = (
@@ -58,7 +61,7 @@ export function SwarmToButton({
       data-marks={shown.length}
       data-swarm={on ? 'on' : 'off'}
       data-open={open ? '' : undefined}
-      aria-haspopup="dialog"
+      aria-haspopup={popup}
       aria-expanded={open}
       aria-label={ariaLabel}
       onMouseDown={keepFocus ? (event) => event.preventDefault() : undefined}

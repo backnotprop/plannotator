@@ -37,7 +37,8 @@ import { Icon } from '../icons';
 import type { ReuseSource } from '../reuse';
 import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles';
 import { ToPicker } from './ToPicker';
-import { ToSessionWords } from './sessionNames';
+import { useSessionNames } from './sessionNames';
+import { ToSessionWords } from './ToSessionWords';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
@@ -1217,9 +1218,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
     />
   );
 
+  const nameOf = useSessionNames();
   const noAgent = !!model && !anyLive && !canStart && !endedNote;
   const toValue = target ? target.session : start ? 'start' : endedNote ? 'ended' : 'choose';
-  const toName = composeToName({ target, machine: targetMachineName ?? null, start, ended: endedNote, loading });
+  const targetName = target && !phone ? nameOf(target) : null; // Named first, shown and said alike (a phone as before).
+  const toName = composeToName({ target, name: targetName, machine: targetMachineName ?? null, start, ended: endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
   const toRowOf = () => phone || first.asking ? null : (
@@ -1251,7 +1254,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             disabled={!loading && !anyLive && !canStart && !endedNote}
           >
             {start ? null : target ? (
-              <ToSessionWords target={target} machine={targetMachineName ?? null} />
+              <ToSessionWords target={target} name={targetName} machine={targetMachineName ?? null} />
             ) : endedNote ? (
               <EndedTo ended={endedNote} />
             ) : (
@@ -1355,6 +1358,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const toOpensOn = targetOn ?? start?.machine ?? HERE;
   const swarmOn = useSwarmSwitch();
   const swarm = useSwarmPicks({
+    nameOf,
     on: swarmOn && !transport && !box,
     first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
     starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent } : null,

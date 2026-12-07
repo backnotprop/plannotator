@@ -1,21 +1,19 @@
 /**
  * A running session named first, as the sidebar names it (the owner's pick, 2026-12-07: "A · Name first"). New
  * message's To list leads each row with the session's name, then its agent and project muted ("Claude Code ·
- * harbor"), then working or when it started; To names a picked session the same way. The name is the sidebar's
- * (`agentRowName`'s order: its own name, given in the Inbox or in its host, else the title its host generated, else
- * the name of the thread it got first): the sessions read already carries the host's name and title (`label`,
- * inbox-sessions.ts `allLive`), and the sidebar's agents add a name given in the Inbox and the first thread's name. A
- * session with no name of any kind is drawn as before: its agent first.
+ * harbor"), then working or when it started; To names a picked session the same way (ToSessionWords.tsx). The name is
+ * the sidebar's (`agentRowName`'s order: its own name, given in the Inbox or in its host, else the title its host
+ * generated, else the name of the thread it got first): the sessions read already carries the host's name and title
+ * (`label`, inbox-sessions.ts `allLive`), and the sidebar's agents add a name given in the Inbox and the first
+ * thread's name. A session with no name of any kind is drawn as before: its agent first.
  */
 import { useCallback, useMemo } from 'react';
 import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
 import type { InboxAgent, InboxAgentsGroup } from '@plannotator/core/inbox-types';
-import { HostMark } from '../icons';
 import { agentOwnName } from '../agents/model';
-import { agentIsNamed, useInboxAgents } from '../agentsList';
+import { agentIsNamed, useInboxAgentsWho } from '../agentsList';
+import { usePictureWorld } from '../pictureWorld';
 import { hostLabel, type ComposeTarget } from './model';
-import { SessionDetail } from './ToPicker';
-import { Tip } from '../components/Tip';
 
 type Named = Pick<ComposeTarget, 'session' | 'host' | 'label' | 'runtime'>;
 
@@ -42,9 +40,15 @@ export function composeSessionName(target: Named, agents: readonly InboxAgentsGr
 export const sessionNameAfter = (target: Named & Pick<ComposeTarget, 'project'>): string =>
   isCloudTarget(target) ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} · ${target.project.name}`;
 
-/** Names sessions as the sidebar does, drawn again when the sidebar's agents change. */
+/**
+ * Names sessions as the sidebar does. Drawn again only when who the agents are changes (their names, first threads,
+ * ended or not: `useInboxAgentsWho`), never for a poll, so New message is not drawn again on every agents read.
+ */
 export function useSessionNames(): (target: Named) => string | null {
-  const agents = useInboxAgents();
+  // In a picture (pictureWorld.ts): its own agents, the person's never read.
+  const world = usePictureWorld();
+  const who = useInboxAgentsWho(!world);
+  const agents = world ? world.agents : who;
   const cache = useMemo(() => new Map<string, string | null>(), [agents]);
   return useCallback(
     (target: Named) => {
@@ -53,36 +57,5 @@ export function useSessionNames(): (target: Named) => string | null {
       return cache.get(key) ?? null;
     },
     [cache, agents],
-  );
-}
-
-/**
- * To's button's words for one running session (a computer), as the owner's pick drew it: "[mark] <name> · harbor"
- * (its mark says the agent), the project cut as To's always is (`SessionDetail`); a cloud agent "[mark] Grok Bot ·
- * cloud agent"; with no name, as before: "[mark] Claude Code · <project>".
- */
-export function ToSessionWords({ target, machine }: { target: ComposeTarget; machine: string | null }) {
-  const name = useSessionNames()(target);
-  const agent = hostLabel(target.host, target.runtime);
-  const cloud = isCloudTarget(target);
-  return (
-    <>
-      <HostMark host={target.host} agent={target.session} />
-      {name ? (
-        <Tip content={name} cut>
-          <b data-compose-to-name="" dir="auto">
-            {name}
-          </b>
-        </Tip>
-      ) : (
-        <b>{agent}</b>
-      )}
-      {/* Another machine's agent names its machine, as a start there does ("· kiln-render · Atlas"). */}
-      {name && cloud ? (
-        <span className="ib-cp-tod">· cloud agent</span>
-      ) : (
-        <SessionDetail name={target.project.name} root={target.project.root} label={name ? undefined : target.label} suffix={machine ?? undefined} />
-      )}
-    </>
   );
 }

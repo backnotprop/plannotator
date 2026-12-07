@@ -184,7 +184,8 @@ function readRow(page: Page): Promise<RowRead> {
       toButtons: row.querySelectorAll('[data-compose-to]').length,
       marks: stack ? stack.querySelectorAll('.ib-atile').length : 0,
       words: stack?.querySelector('[data-swarm-to-count]')?.textContent ?? '',
-      chips: row.querySelectorAll('[data-compose-also], [data-compose-add-agent]').length,
+      // A `+`, or an agent's mark anywhere in the row but the stack (a chip per agent).
+      chips: row.querySelectorAll('[data-compose-add-agent]').length + [...row.querySelectorAll('.ib-mk')].filter((mark) => !stack?.contains(mark)).length,
     };
   });
 }

@@ -8,6 +8,8 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxComposeProject } from '@plannotator/core/inbox-types';
@@ -15,12 +17,13 @@ import { composeGroups, type ComposeTarget } from './model';
 
 const hasDom = typeof document !== 'undefined';
 const { ToPicker } = (hasDom ? await import('./ToPicker') : {}) as typeof import('./ToPicker');
-const { ToSessionWords, composeSessionName } = (hasDom ? await import('./sessionNames') : {}) as typeof import('./sessionNames');
+const { composeSessionName } = (hasDom ? await import('./sessionNames') : {}) as typeof import('./sessionNames');
+const { ToSessionWords } = (hasDom ? await import('./ToSessionWords') : {}) as typeof import('./ToSessionWords');
 const { setInboxAgents, withGivenNames } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 
 const PROJECT = { id: 'prj_h', name: 'harbor', root: '/home/charlie/projects/harbor' };
 const CLOUD = 'cloud.0123456789ab';
-const live = (session: string, host: string, label?: string) => ({ session, host, started_at: '2026-12-07T09:40:00.000Z', last_seen_at: '2026-12-07T10:00:00.000Z', busy: false, idle_since: null, last_thread: null, ...(label ? { label } : {}) });
+const live = (session: string, host: string, label?: string, root?: string) => ({ session, host, started_at: '2026-12-07T09:40:00.000Z', last_seen_at: '2026-12-07T10:00:00.000Z', busy: false, idle_since: null, last_thread: null, ...(label ? { label } : {}), ...(root ? { root } : {}) });
 const agent = (session: string, over: Partial<InboxAgent> = {}): InboxAgent => ({
   id: session,
   session,
@@ -38,12 +41,15 @@ const target = (session: string, host = 'claude-code', label?: string): ComposeT
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
+let sheet: HTMLStyleElement | null = null;
 
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
   host?.remove();
   host = null;
+  sheet?.remove();
+  sheet = null;
   setInboxAgents?.(null);
 });
 
@@ -93,10 +99,10 @@ test.skipIf(!hasDom)("To's button names a picked session first, then its project
   render(
     <>
       <span data-to="named">
-        <ToSessionWords target={target('ses_a', 'claude-code', 'Berth scheduler fix')} machine={null} />
+        <ToSessionWords target={target('ses_a', 'claude-code', 'Berth scheduler fix')} name="Berth scheduler fix" machine={null} />
       </span>
       <span data-to="plain">
-        <ToSessionWords target={target('ses_plain')} machine={null} />
+        <ToSessionWords target={target('ses_plain')} name={null} machine={null} />
       </span>
     </>,
   );
@@ -105,4 +111,58 @@ test.skipIf(!hasDom)("To's button names a picked session first, then its project
   expect(to('named').querySelector('[data-compose-detail]')?.textContent).toBe('· harbor');
   expect(to('plain').querySelector('b')?.textContent).toBe('Claude Code');
   expect(to('plain').querySelector('[data-compose-detail]')?.textContent).toBe('· harbor');
+});
+
+test.skipIf(!hasDom)("To says what it shows: a named session's spoken name leads with its name, a cloud agent's says what it is, one with none as before", async () => {
+  const { composeToName } = await import('./toName');
+  const said = (to: ComposeTarget, name: string | null, machine: string | null = null) => composeToName({ target: to, name, machine, start: null, ended: null, loading: false });
+  expect(said(target('ses_a', 'claude-code', 'Berth scheduler fix'), 'Berth scheduler fix', 'Atlas')).toBe('To: Berth scheduler fix, Claude Code in harbor, on Atlas. Change');
+  expect(said(target(CLOUD, 'cloud-grok', 'Grok Bot'), 'Grok Bot')).toBe('To: Grok Bot, cloud agent. Change');
+  expect(said(target('ses_plain'), null)).toBe('To: Claude Code in harbor. Change');
+});
+
+test.skipIf(!hasDom)("a list with a session label and a long name keeps the names' grid: the name column capped at 28ch", () => {
+  // The list's own one-line grid rules from inbox.css: the labels' rule comes later with the same weight, and once won.
+  const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
+  sheet = document.createElement('style');
+  sheet.textContent = css
+    .split('\n')
+    .filter((line) => /^\.ib-cp-list(\[data-session-(names|labels)\])+( \{|,$)/.test(line))
+    .join('\n');
+  document.head.appendChild(sheet);
+  const long = 'Rework billing export so very large CSV files stream to disk in chunks ok';
+  const projects: InboxComposeProject[] = [{ project: PROJECT, sessions: [live('ses_long', 'claude-code', long), live('ses_plain', 'codex')] }];
+  render(<ToPicker groups={composeGroups(projects, null)} selected={null} home="/home/charlie" phone={false} onPick={() => {}} onClose={() => {}} />);
+  const list = host!.querySelector<HTMLElement>('[role="listbox"]')!;
+  expect([list.hasAttribute('data-session-names'), list.hasAttribute('data-session-labels')]).toEqual([true, true]);
+  expect(getComputedStyle(list).gridTemplateColumns).toStartWith('auto fit-content(28ch) minmax(0, max-content) ');
+});
+
+test.skipIf(!hasDom)('two named rows that would read the same say the end of their folders; a row that reads apart is as it was; the time reads alike in named and plain rows', async () => {
+  const { folderTails } = await import('./ToPicker');
+  const projects: InboxComposeProject[] = [
+    {
+      project: PROJECT,
+      sessions: [
+        live('ses_fix_a', 'claude-code', 'Berth scheduler fix', '/home/charlie/trees/fix-a/harbor'),
+        live('ses_fix_b', 'claude-code', 'Berth scheduler fix', '/home/charlie/trees/fix-b/harbor'),
+        live('ses_docs', 'claude-code', 'Docs sidebar'),
+        live('ses_plain', 'codex'),
+      ],
+    },
+  ];
+  render(<ToPicker groups={composeGroups(projects, null)} selected={null} home="/home/charlie" phone={false} onPick={() => {}} onClose={() => {}} />);
+  const row = (session: string) => host!.querySelector<HTMLElement>(`[role="option"][data-compose-session="${session}"]`)!;
+  const after = (session: string) => row(session).querySelector('[data-compose-named-after]')?.textContent;
+  expect(after('ses_fix_a')).toBe('Claude Code · harbor · fix-a/harbor');
+  expect(after('ses_fix_b')).toBe('Claude Code · harbor · fix-b/harbor');
+  expect(after('ses_docs')).toBe('Claude Code · harbor');
+  expect(row('ses_docs').querySelector('[data-compose-apart]')).toBeNull();
+  // "· 9:40 AM" in both kinds of row, never "9:40 AM" in one and "· 9:40 AM" in the other.
+  const time = (session: string) => row(session).querySelector('.ib-cp-os')?.textContent ?? '';
+  expect(time('ses_docs')).toMatch(/^· \d/);
+  expect(time('ses_docs')).toBe(time('ses_plain'));
+  // As few folder names as tell them apart.
+  expect([...folderTails(['/w/harbor', '/w/harbor-docs']).values()]).toEqual(['harbor', 'harbor-docs']);
+  expect([...folderTails(['/a/one/harbor', '/a/two/harbor']).values()]).toEqual(['one/harbor', 'two/harbor']);
 });

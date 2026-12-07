@@ -85,6 +85,21 @@ export function ToPicker({
     }
     return new Set([...roots].filter(([, all]) => all.size > 1).map(([name]) => name));
   }, [items]);
+  // Two named rows that would read the same (one name, one agent, one project; two worktrees of it): each says the end
+  // of its folder in its muted part, as many folder names as tell them apart. Rows that read apart stay as they are.
+  const apart = useMemo(() => {
+    const same = new Map<string, Set<string>>();
+    for (const item of items) {
+      if (phone || item.type !== 'session' || isCloudTarget(item.row.target)) continue;
+      const name = nameOf(item.row.target);
+      if (!name) continue;
+      const key = `${name}\u0000${sessionNameAfter(item.row.target)}`;
+      same.set(key, (same.get(key) ?? new Set()).add(item.row.target.project.root));
+    }
+    const out = new Map<string, string>();
+    for (const [key, roots] of same) if (roots.size > 1) for (const [root, tail] of folderTails([...roots])) out.set(`${key}\u0000${root}`, tail);
+    return out;
+  }, [items, nameOf, phone]);
   const options = useMemo(() => items.filter(pickable), [items]);
   // Parts and states at the row's end only where something can start or there is a switch: the Board's New card keeps its plain rows.
   const parts = inParts(all);
@@ -294,6 +309,7 @@ export function ToPicker({
           // A computer's row leads with the session's name, as the sidebar names it (sessionNames.tsx); none: as before.
           const name = phone ? null : nameOf(target);
           const cloud = isCloudTarget(target);
+          const tail = name ? apart.get(`${name}\u0000${sessionNameAfter(target)}\u0000${target.project.root}`) : undefined;
           return (
             <div
               key={item.key}
@@ -325,12 +341,13 @@ export function ToPicker({
                   <Tip content={cloud ? null : <ProjectTipText name={target.project.name} root={folder} />}>
                     <span className="ib-cp-op ib-cp-om" dir="auto" data-compose-named-after="">
                       {sessionNameAfter(target)}
+                      {tail && <bdi data-compose-apart="">{` · ${tail}`}</bdi>}
                     </span>
                   </Tip>
                   {/* Where it lives (a Rex pane) where Rex says, else working, else when it started; a cloud agent: none. */}
                   <Tip content={target.place ? `${target.place.line} · started ${whenTime(target.started_at)}` : null}>
                     <span className="ib-cp-os" data-compose-started={target.place || cloud ? undefined : whenTime(target.started_at)} data-compose-place={target.place ? '' : undefined}>
-                      {target.place ? <bdi>{target.place.line}</bdi> : cloud ? null : target.busy && !parts ? 'working' : whenTime(target.started_at)}
+                      {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : cloud ? null : `· ${target.busy && !parts ? 'working' : whenTime(target.started_at)}`}
                     </span>
                   </Tip>
                 </>
@@ -410,6 +427,17 @@ function detailCut(trigger: Element): boolean {
 }
 
 const lastFolderName = (root: string) => root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? root;
+
+/** Each folder's last names, as few as tell them all apart ("trees/fix-a", "trees/fix-b"; "harbor", "harbor-docs"). */
+export function folderTails(roots: readonly string[]): Map<string, string> {
+  const parts = roots.map((root) => root.split(/[\\/]/).filter(Boolean));
+  const most = Math.max(...parts.map((p) => p.length));
+  for (let n = 1; n <= most; n++) {
+    const tails = parts.map((p) => p.slice(-n).join('/'));
+    if (new Set(tails).size === roots.length || n === most) return new Map(roots.map((root, i) => [root, tails[i]!]));
+  }
+  return new Map();
+}
 
 /** The path cut before its last `names` folder names (the tail that stays whole), or as `splitPath` cuts it. */
 export function splitFolderTail(path: string, names: number): { head: string; tail: string } {

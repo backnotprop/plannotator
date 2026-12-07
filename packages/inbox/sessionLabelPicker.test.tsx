@@ -142,7 +142,7 @@ test.skipIf(!hasDom)('To with no label splits the project as it always did', () 
   expect(detail.querySelector('.ib-cp-tdp bdi')!.textContent).toBe('workspaces/worktrees');
 });
 
-test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line says the pick's label too", () => {
+test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line names the pick first, as its list does", () => {
   const folder = { ...PROJECT, key: 'ai-collab-1a2b3c', created_at: '2026-11-01T10:00:00.000Z', threads: 0, unread: 0 };
   render(<NewCardDialog projects={[folder]} defaultProject={PROJECT.id} sessions={{ serverSession: 'srv', home: '/home/me', projects }} home="/home/me" phone={false} initialMode="send" onClose={() => {}} onCreate={async () => null} />);
   const to = () => document.querySelector<HTMLElement>('[data-compose-to]')!;
@@ -152,8 +152,9 @@ test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line sa
   };
 
   pick('ses_named');
-  expect(to().getAttribute('aria-label')).toBe('To: Claude Code, Fix login redirect, in ai-collab. Change');
-  expect(document.querySelector('[data-compose-detail]')!.textContent).toBe('· Fix login redirect · ai-collab');
+  expect(to().getAttribute('aria-label')).toBe('To: Fix login redirect, Claude Code in ai-collab. Change');
+  expect(to().querySelector('[data-compose-to-name]')?.textContent).toBe('Fix login redirect');
+  expect(document.querySelector('[data-compose-detail]')!.textContent).toBe('· ai-collab');
 
   pick('ses_plain');
   expect(to().getAttribute('aria-label')).toBe('To: Claude Code in ai-collab. Change');

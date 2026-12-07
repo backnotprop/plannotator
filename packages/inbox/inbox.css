@@ -5099,10 +5099,17 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-os { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
 .ib-cp-check { width: 16px; flex: none; color: var(--primary); display: inline-flex; }
 /* Name first (the owner's pick, 2026-12-07; compose/sessionNames.tsx): a named session's row is its name, then its
-   agent and project muted over the project and folder columns, then working or its time. A long name is cut. */
+   agent and project muted over the project and folder columns, then working or its time. A long name is cut. Both
+   attributes in the second rule: a list with a session label too must not take the labels' grid (later in this
+   file, the same weight), whose name column is as wide as the longest name. On a computer a label makes its row a named
+   one, so the third column holds only "Claude Code · harbor" and plain rows' projects, never a label. */
 .ib-cp-list[data-session-names] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
+.ib-cp-list[data-session-names][data-session-labels] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
 .ib-cp-opt[data-compose-named] > .ib-cp-oa { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-cp-opt[data-compose-named] > .ib-cp-om { grid-column: span 2; color: var(--muted-foreground); }
+/* The project's column, sized to its words (the folder's column after it, flexible, is a plain row's; spanning into it
+   left the words only the room a long name did not take). */
+.ib-cp-opt[data-compose-named] > .ib-cp-om { color: var(--muted-foreground); }
+.ib-cp-opt[data-compose-named] > .ib-cp-os { grid-column: 5; }
 .ib-cp-none { grid-column: 1 / -1; padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cp-pickhead { display: none; }
 /* Launch (inboxLaunch.enabled): "Start a new session in <project>" under the live sessions, then one row per agent. */
