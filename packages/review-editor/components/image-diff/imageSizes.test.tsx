@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { imageSizesPending, loadImageSizes, primeImageSizes, resetImageSizesForTests, useImageSizes, useRevivedImageSides } from './imageSizes';
+import { imageSizesPending, loadImageSizes, peekImageSizes, primeImageSizes, resetImageSizesForTests, useImageSizes, useRevivedImageSides } from './imageSizes';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -67,6 +67,48 @@ describe.if(hasDom)('image sizes reach the cards when the sizes route answers af
 });
 
 describe('sizes still to come: the cards they have not sized keep their loading stand-in until the route answers', () => {
+  test.each(['snap-new', 'snap-old'])('a slow sizes request cannot replace a newer diff answer for %s', async (currentSnapshot: string) => {
+    const originalFetch = globalThis.fetch;
+    let answer: (response: Response) => void = () => {};
+    globalThis.fetch = (() => new Promise<Response>((resolve) => { answer = resolve; })) as unknown as typeof fetch;
+    const path = 'harbor/site.png';
+    try {
+      const loading = loadImageSizes('snap-old');
+      primeImageSizes(currentSnapshot, { [path]: { new: { bytes: 20, width: 320, height: 200 } } });
+      answer(Response.json({ sizes: { [path]: { new: { bytes: 20, unavailable: true } } } }));
+      await loading;
+      expect(peekImageSizes(currentSnapshot)?.[path]?.new).toEqual({ bytes: 20, width: 320, height: 200 });
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetImageSizesForTests();
+    }
+  });
+
+  test('a partial refresh replaces an older in-flight request even before any sizes have loaded', async () => {
+    const originalFetch = globalThis.fetch;
+    const answers: ((response: Response) => void)[] = [];
+    globalThis.fetch = (() => new Promise<Response>((resolve) => { answers.push(resolve); })) as unknown as typeof fetch;
+    const path = 'harbor/site.png';
+    try {
+      const loading = loadImageSizes('snap-old');
+      primeImageSizes('snap-old', undefined, true);
+      const refreshed = loadImageSizes('snap-old');
+      expect(answers).toHaveLength(2);
+      answers[0](Response.json({ sizes: { [path]: { new: { bytes: 20, unavailable: true } } } }));
+      await loading;
+      expect(imageSizesPending('snap-old')).toBe(true);
+      expect(peekImageSizes('snap-old')).toBeUndefined();
+      expect(loadImageSizes('snap-old')).toBe(refreshed);
+      const current = { bytes: 20, width: 320, height: 200 };
+      answers[1](Response.json({ sizes: { [path]: { new: current } } }));
+      await refreshed;
+      expect(peekImageSizes('snap-old')?.[path]?.new).toEqual(current);
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetImageSizesForTests();
+    }
+  });
+
   test('pending before any answer and after a partial one from the diff; settled once the route answers, or when the diff brought them all', async () => {
     const originalFetch = globalThis.fetch;
     let answer: (body: unknown) => void = () => {};
