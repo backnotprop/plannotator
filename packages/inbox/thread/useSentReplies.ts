@@ -57,7 +57,8 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
   const heldComments = useRef<ReadonlyMap<string, SentComments> | null>(null);
   const sentCommentsByReply = useMemo(() => {
     const records = sentRecordsOf(files);
-    const fileList = files ? [...files.attachments, ...(files.inline_images ?? [])] : [];
+    // A files read may lack a list (a partial answer): read as none, as the rest of the thread does.
+    const fileList = [...(files?.attachments ?? []), ...(files?.inline_images ?? [])];
     const out = new Map<string, SentComments>();
     for (const m of messages) {
       if (m.author.kind !== 'person') continue;

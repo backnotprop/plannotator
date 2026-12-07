@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { actionGroup, answerGroups, commentGroups, sentCommentRecords, sentFeedbackGroups } from './thread/sentFeedbackRows';
+import { actionGroup, answerGroups, commentGroups, sentCommentRecords, sentFeedbackGroups, sentRowFileVersion } from './thread/sentFeedbackRows';
 import { ownWordsShown, type SentAnswerGroup } from './sentReply';
 import { splitInboxReplyBody } from '@plannotator/core/inbox-questions';
 import { INBOX_ACTIONS_HEADING } from '@plannotator/core/inbox-actions';
@@ -159,6 +159,16 @@ describe('rows from fields', () => {
       ['doc', 'A vessel over 300 m', true],
     ]);
     expect(groups[0]!.rows[0]!.jump).toEqual({ kind: 'file', attachmentId: 'att_png' });
+  });
+
+  test('a file row opens the version its comments were on, and the version sent once the file cannot be opened now', () => {
+    const records = [onFile('f1', 'att_png', { type: 'GLOBAL_COMMENT', text: 'Now.' }), { ...onFile('f2', 'att_md', { type: 'GLOBAL_COMMENT', text: 'As sent.' }), version: 'sent' }];
+    const [now, asSent] = commentGroups(records, [A, B], FILES).map((g) => g.rows[0]!.jump as { kind: 'file'; sent?: true });
+    expect(now!.sent).toBeUndefined();
+    expect(asSent!.sent).toBe(true);
+    expect(sentRowFileVersion(now!, { unavailable: null })).toBe('current');
+    expect(sentRowFileVersion(now!, { unavailable: { reason: 'missing' } })).toBe('sent');
+    expect(sentRowFileVersion(asSent!, { unavailable: null })).toBe('sent');
   });
 
   test('a mix: comments on agents\' messages first, then on your own, then on files; a gone file named as stored', () => {

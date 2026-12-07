@@ -23,12 +23,15 @@ import { actionRowWords, type ActionRow } from '../components/ReplyAnswers';
  */
 export type InboxSentCommentShown = InboxAnnotationRecord & { shown_cut?: { words?: true; quote?: true } };
 
-/** Where a row goes when pressed: a question or action card, a message (with the quoted words, when found), a file. */
+/**
+ * Where a row goes when pressed: a question or action card, a message (with the quoted words, when found), a file
+ * (`sent`: the comment was on the version that was sent, as the export's heading says).
+ */
 export type SentRowJump =
   | { kind: 'question' | 'action'; messageId: string; key: string }
   | { kind: 'message'; messageId: string }
   | { kind: 'quote'; messageId: string; words: string }
-  | { kind: 'file'; attachmentId: string };
+  | { kind: 'file'; attachmentId: string; sent?: true };
 
 export interface SentRow {
   id: string;
@@ -58,6 +61,14 @@ export interface SentGroup {
   title: string;
   noun: SentNoun;
   rows: SentRow[];
+}
+
+/**
+ * The version a file row opens: the one its comments were on, and the one sent when the file's current bytes cannot
+ * be opened now (moved, deleted), as the reply's file heading did (replyFileLinks.ts `replyFeedbackFile`).
+ */
+export function sentRowFileVersion(jump: { sent?: true }, file: { unavailable: unknown }): 'current' | 'sent' {
+  return jump.sent || file.unavailable !== null ? 'sent' : 'current';
 }
 
 /** Words on one line: every run of white space one space. Markdown stays as typed (plain text). */
@@ -160,7 +171,7 @@ function commentRow(record: InboxSentCommentShown, file: Pick<InboxAttachment, '
     return { ...base, icon: 'comment', anchor: oneLine(original), quoted: original !== '', jump: found ? { kind: 'quote', messageId: record.message_id, words: found } : { kind: 'message', messageId: record.message_id } };
   }
   const name = file?.name ?? baseName(record.path);
-  const jump: SentRowJump = file ? { kind: 'file', attachmentId: file.id } : { kind: 'message', messageId: record.message_id };
+  const jump: SentRowJump = file ? { kind: 'file', attachmentId: file.id, ...(record.version !== 'current' ? { sent: true as const } : {}) } : { kind: 'message', messageId: record.message_id };
   if (file?.kind === 'image') return { ...base, icon: 'photo', anchor: name, quoted: false, jump };
   if (file?.kind === 'video') {
     const time = readInboxVideoTime(a);

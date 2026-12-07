@@ -16,17 +16,18 @@ import { farChangeMessage } from '../scheduled/farLinks';
 import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 import type { SentComments } from '../thread/useSentReplies';
-import type { SentRowJump } from '../thread/sentFeedbackRows';
+import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
  * when they are not found as shown), or the file beside the thread; a file the thread no longer has opens nothing.
+ * A file opens at the version `sentRowFileVersion` names.
  */
 function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
   if (jump.kind === 'quote') acts.current.jumpToQuote({ of: jump.messageId, words: jump.words });
   else if (jump.kind === 'file') {
     const file = files?.find((f) => f.id === jump.attachmentId);
-    if (file) acts.current.openFromMessage(file);
+    if (file) acts.current.openFromReply(file, sentRowFileVersion(jump, file));
   } else acts.current.jumpTo(jump);
 }
 
