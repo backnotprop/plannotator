@@ -3,8 +3,8 @@
  * skill, `readback`, whose SKILL.md is pasted whole. Made-up content, for tests of where the block goes and where it
  * must not show.
  */
-import { composeInboxSkillsBlock } from '../../packages/core/inbox-skills-compose';
-import { INBOX_REPLY_SKILL_AUDIENCE } from '../../packages/core/skill-reference-block';
+import { composeInboxSkillsBlock } from '@plannotator/core/inbox-skills-compose';
+import { INBOX_REPLY_SKILL_AUDIENCE } from '@plannotator/core/skill-reference-block';
 
 type Entry = Parameters<typeof composeInboxSkillsBlock>[0][number];
 type Content = Parameters<typeof composeInboxSkillsBlock>[1] extends ReadonlyMap<string, infer C> ? C : never;

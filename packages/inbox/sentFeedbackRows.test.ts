@@ -8,7 +8,7 @@ import { actionGroup, answerGroups, commentGroups, sentCommentRecords, sentFeedb
 import { ownWordsShown, type SentAnswerGroup } from './sentReply';
 import { splitInboxReplyBody } from '@plannotator/core/inbox-questions';
 import { INBOX_ACTIONS_HEADING } from '@plannotator/core/inbox-actions';
-import { SKILLS_BLOCK } from '../../tests/helpers/inbox-skills-block';
+import { SKILLS_BLOCK } from './testing/skillsBlock';
 import type { ActionRow } from './components/ReplyAnswers';
 
 const AT = '2026-12-07T10:53:00.000Z';

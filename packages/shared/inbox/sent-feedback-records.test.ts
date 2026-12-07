@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "./store";
 import { SENT_COMMENT_SHOWN_CHARS, sentCommentShown } from "./sent-comment-rows";
-import { SKILL_TEXT, SKILLS_BLOCK } from "../../../tests/helpers/inbox-skills-block";
+import { SKILL_TEXT, SKILLS_BLOCK } from "../../inbox/testing/skillsBlock";
 
 const roots: string[] = [];
 afterEach(() => {

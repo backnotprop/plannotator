@@ -15,7 +15,7 @@ import type { SentComments } from './thread/useSentReplies';
 import type { ActionRow } from './components/ReplyAnswers';
 import type { SentAnswerGroup } from './sentReply';
 import { expectFocusOn } from '../../tests/helpers/focus';
-import { SKILL_TEXT, SKILLS_BLOCK } from '../../tests/helpers/inbox-skills-block';
+import { SKILL_TEXT, SKILLS_BLOCK } from './testing/skillsBlock';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./parts/MessageBody/MessageBody') : { MessageBody: null }) as typeof import('./parts/MessageBody/MessageBody');
