@@ -54,6 +54,8 @@ export const SESSION_ASK_ERROR_CODES = {
   gone: 'session_gone',
   /** The person typed into the session while it answered: a note under the partial answer, not an error. */
   takenOver: 'session_taken_over',
+  /** The panel's own: a busy answer settled by picking another provider (never asked). */
+  notSent: 'not_sent',
 } as const;
 
 export function isSessionBridgeProvider(provider: Pick<AIProviderOption, 'name' | 'sessionBridge'> | null | undefined): boolean {

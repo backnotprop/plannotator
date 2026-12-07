@@ -79,6 +79,12 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
         headers: { host: "evil.example:4321" },
         body: JSON.stringify({ sessionId: freshId }),
       }))).status;
+      const permissionWith = async (host) => (await runtime.endpoints["/api/ai/permission"](new Request("http://localhost/api/ai/permission", {
+        method: "POST",
+        headers: { host },
+        body: JSON.stringify({ sessionId: freshId, requestId: "perm-1", allow: true }),
+      }))).status;
+      const separatePermissionStatus = { local: await permissionWith("localhost:4321"), rebound: await permissionWith("evil.example:4321") };
       const listedFor = async (host) => (await (await runtime.endpoints["/api/ai/sessions"](new Request("http://localhost/api/ai/sessions", { headers: { host } }))).json())
         .some((s) => s.sessionId === freshId);
       const separateListed = { local: await listedFor("localhost:4321"), rebound: await listedFor("evil.example:4321") };
@@ -135,6 +141,7 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
         separateStatus,
         separateQueryStatus,
         separateAbortStatus,
+        separatePermissionStatus,
         separateListed,
         codexRanOnProbe,
         label: bridgeEntry.label,
@@ -175,6 +182,9 @@ describe("createAIRuntime (Bun) with a session bridge", () => {
       },
       separateQueryStatus: 404,
       separateAbortStatus: 404,
+      // A permission answer for a separate provider's session: only from
+      // where the session itself is; elsewhere the session does not exist.
+      separatePermissionStatus: { local: 200, rebound: 404 },
       separateListed: { local: true, rebound: false },
       codexRanOnProbe: false,
       label: "Ask this session · OpenCode",

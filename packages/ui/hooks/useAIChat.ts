@@ -92,6 +92,19 @@ export function hasPendingBusyChoice(messages: AIChatEntry[]): boolean {
   return messages.some(m => m.response.errorCode === SESSION_ASK_ERROR_CODES.agentBusy);
 }
 
+/** What a busy "Ask this session" answer says once another provider is picked. */
+export const NOT_SENT_TO_SESSION = 'Not sent to the session';
+
+/**
+ * A provider or model switch settles every busy "Ask this session" answer
+ * still offering its choice: the question was never asked, and its choice
+ * would now re-ask whatever is picked. It ends quietly, with no actions.
+ */
+function settleBusyChoice(entry: AIChatEntry): AIChatEntry {
+  if (entry.response.errorCode !== SESSION_ASK_ERROR_CODES.agentBusy) return entry;
+  return { ...entry, response: { ...entry.response, error: NOT_SENT_TO_SESSION, errorCode: SESSION_ASK_ERROR_CODES.notSent } };
+}
+
 /** Overrides for re-asking a question that ended in a busy/gone/blocked answer. */
 export interface AIRetryOptions {
   busyPolicy?: 'wait' | 'interrupt';
@@ -707,6 +720,8 @@ export function useAIChat({
   // finish the turn it is running (a separate provider's turn ends as on
   // Stop). The answer's own request is cancelled only after the server has
   // the supersede, since a dropped stream alone would end the agent's turn.
+  // A busy answer still offering its choice is settled as not sent: nothing
+  // is running for it, so nothing reaches the host.
   const resetSession = useCallback(() => {
     sessionEpochRef.current += 1;
     createRequestRef.current += 1;
@@ -718,10 +733,13 @@ export function useAIChat({
       pendingAbortRef.current = pending;
       void pending.finally(() => inFlight.abort());
     }
+    for (const m of threadRef.current.messages) {
+      if (m.response.errorCode === SESSION_ASK_ERROR_CODES.agentBusy) paramsByQuestionRef.current.delete(m.question.id);
+    }
     setSessionId(null);
     updateMessages(prev => prev.map(m => m.response.isStreaming || m.response.status
       ? { ...m, response: { ...m.response, isStreaming: false, status: undefined } }
-      : m));
+      : settleBusyChoice(m)));
     setIsCreatingSession(false);
     setIsStreaming(false);
   }, [postServerAbort, setSessionId, updateMessages]);

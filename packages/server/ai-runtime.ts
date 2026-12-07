@@ -47,8 +47,8 @@ interface CreateAIRuntimeOptions {
   /**
    * "Ask this session": a host that can answer Ask AI from the agent session
    * that opened Plannotator passes its bridge here. With a bridge it is the
-   * ONLY Ask AI provider: SDK providers serve model catalogs to the agent-job
-   * launchers but are never offered or reachable for Ask AI.
+   * default Ask AI provider; the SDK providers are listed after it as a
+   * separate choice, reachable only where the bridge itself is.
    */
   sessionBridge?: SessionBridge;
   /**
@@ -71,7 +71,7 @@ interface CreateAIRuntimeOptions {
    * the config the host put in the environment (`PLANNOTATOR_SESSION_BRIDGE_*`),
    * taken once per process and removed from `process.env`. Ignored when an
    * in-process `sessionBridge` is given, and off in remote mode. Like the
-   * in-process bridge, it is then the only Ask AI provider.
+   * in-process bridge, it is then the default Ask AI provider.
    */
   pullSessionBridge?: PullSessionBridgeConfig | null;
   /**

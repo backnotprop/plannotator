@@ -256,6 +256,9 @@ describe("createPiAIRuntime with a session bridge", () => {
 				body: JSON.stringify(body),
 			}));
 			const review = { mode: "code-review", review: { patch: "" } };
+			const listed = async (runtime, host) => (await (await runtime.endpoints["/api/ai/sessions"](
+				new Request("http://localhost/api/ai/sessions", { headers: { host } }),
+			)).json()).map((s) => s.sessionId);
 			const withBridge = await createPiAIRuntime({ cwd: ${JSON.stringify(dir)}, sessionBridge: bridge, getServerPort: () => 4321 });
 			const without = await createPiAIRuntime({ cwd: ${JSON.stringify(dir)} });
 			if (!withBridge || !without) throw new Error("Pi AI runtime unavailable");
@@ -275,6 +278,13 @@ describe("createPiAIRuntime with a session bridge", () => {
 				rebound: reboundCreate.status + " " + (await reboundCreate.json()).error,
 				otherPort: (await post(withBridge, "/api/ai/session", { context: review, providerId: "claude-agent-sdk" }, "localhost:9999")).status,
 				reboundQuery: (await post(withBridge, "/api/ai/query", { sessionId: session.sessionId, prompt: "ping" }, "evil.example:4321")).status,
+				reboundAbort: (await post(withBridge, "/api/ai/abort", { sessionId: session.sessionId }, "evil.example:4321")).status,
+				reboundPermission: (await post(withBridge, "/api/ai/permission", { sessionId: session.sessionId, requestId: "perm-1", allow: true }, "evil.example:4321")).status,
+				loopbackPermission: (await post(withBridge, "/api/ai/permission", { sessionId: session.sessionId, requestId: "perm-1", allow: true })).status,
+				listed: {
+					loopback: (await listed(withBridge, "localhost:4321")).includes(session.sessionId),
+					rebound: (await listed(withBridge, "evil.example:4321")).includes(session.sessionId),
+				},
 				// The bridge's own guard is unchanged.
 				bridgeLoopback: (await post(withBridge, "/api/ai/session", { context: review, providerId: "session-bridge" })).status,
 				bridgeRebound: (await post(withBridge, "/api/ai/session", { context: review, providerId: "session-bridge" }, "evil.example:4321")).status,
@@ -326,6 +336,13 @@ describe("createPiAIRuntime with a session bridge", () => {
 				rebound: '503 Provider "claude-agent-sdk" not found',
 				otherPort: 503,
 				reboundQuery: 404,
+				// Abort, a permission answer and the sessions list follow the
+				// same guard: elsewhere the separate session does not exist (and
+				// the refused abort leaves it answering below).
+				reboundAbort: 404,
+				reboundPermission: 404,
+				loopbackPermission: 200,
+				listed: { loopback: true, rebound: false },
 				bridgeLoopback: 200,
 				bridgeRebound: 403,
 			},

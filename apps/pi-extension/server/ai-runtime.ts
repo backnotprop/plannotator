@@ -28,9 +28,9 @@ export interface CreatePiAIRuntimeOptions {
 	getCwd?: () => string;
 	/**
 	 * "Ask this session": the in-process bridge to the Pi session that opened
-	 * this server. With a bridge it is the ONLY Ask AI provider: SDK providers
-	 * serve model catalogs to the agent-job launchers but are never offered or
-	 * reachable for Ask AI.
+	 * this server. With a bridge it is the default Ask AI provider; the SDK
+	 * providers are listed after it as a separate choice, reachable only where
+	 * the bridge itself is.
 	 */
 	sessionBridge?: SessionBridge;
 	/**

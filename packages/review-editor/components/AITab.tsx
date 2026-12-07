@@ -103,8 +103,10 @@ export const AITab: React.FC<AITabProps> = ({
   // A separate provider picked instead of that session stops for real.
   const selectedProvider = aiProviders.find(p => p.id === aiConfig?.providerId);
   const stopListensOnly = listenOnly && (!selectedProvider || isSessionBridgeProvider(selectedProvider));
-  // A question being answered, or waiting on a busy "Ask this session" choice.
-  const questionInFlight = isStreaming || isCreatingSession || hasPendingBusyChoice(messages);
+  // A question being answered. A busy "Ask this session" answer waiting on
+  // its choice does not count: picking another provider instead settles it
+  // as not sent, without touching the agent's own turn.
+  const questionInFlight = isStreaming || isCreatingSession;
   const scrollRef = useRef<HTMLDivElement>(null);
   // File chat groups default to expanded; this tracks the ones the user has
   // explicitly collapsed (inverted set), so a freshly-shown file's chat is

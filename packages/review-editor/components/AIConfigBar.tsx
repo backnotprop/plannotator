@@ -16,9 +16,10 @@ interface AIConfigBarProps {
   onReasoningEffortChange: (effort: string | null) => void;
   hasSession: boolean;
   /**
-   * A question is in flight (streaming, creating its session, or waiting on a
-   * busy "Ask this session" choice): with "Ask this session" offered, the
-   * provider picker is disabled. Other hosts keep the picker as it was.
+   * A question is being answered (streaming, or creating its session): with
+   * "Ask this session" offered, the provider picker is disabled. A busy answer
+   * waiting on its choice leaves it enabled. Other hosts keep the picker as it
+   * was.
    */
   busy?: boolean;
   /** Optional muted line on how to get "Ask this session" (askSessionSetupHint). */
@@ -121,9 +122,9 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
         // min-w-0: in a narrow panel the label ("Ask this session · Claude
         // Code") truncates instead of pushing the bar wider than the panel.
         // -my-0.5 takes back the trigger's own padding, so the untouched bar
-        // is as tall as the plain session label it replaces. No title: the
-        // label already says what it is.
-        <div className="-my-0.5 flex min-w-0 [&>[data-option-picker]]:flex [&>[data-option-picker]]:min-w-0 [&>[data-option-picker]>button]:min-w-0">
+        // is as tall as the plain session label it replaces, and gap-1.5 keeps
+        // its icon-to-label gap. No title: the label already says what it is.
+        <div className="-my-0.5 flex min-w-0 [&>[data-option-picker]]:flex [&>[data-option-picker]]:min-w-0 [&>[data-option-picker]>button]:min-w-0 [&>[data-option-picker]>button]:gap-1.5">
           <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} disabled={busy} />
         </div>
       ) : providers.length > 1 ? (

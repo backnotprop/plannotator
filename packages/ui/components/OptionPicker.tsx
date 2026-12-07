@@ -87,6 +87,13 @@ export function OptionPicker({
     setOpen(false);
     setQuery('');
   };
+  // Disabled while open: the menu closes for good, so it does not pop back
+  // when the picker is enabled again.
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
+    if (disabled && open) close();
+  }
   const select = (v: string) => {
     onChange(v);
     close();

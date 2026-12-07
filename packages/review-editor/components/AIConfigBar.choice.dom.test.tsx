@@ -14,7 +14,10 @@
  * answers of a mixed chat cannot be told apart; a pick while the session is
  * answering (or of what is already picked) resets the chat and so cancels the
  * agent's running turn; the saved provider paints before the session on load;
- * a pick restored after a reload never loads its model list.
+ * a pick restored after a reload never loads its model list; a busy session's
+ * waiting question locks the picker (or, once another provider is picked,
+ * still offers to re-ask, or stops the agent's turn); a menu open when the
+ * picker is disabled pops back when it is enabled again.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React, { act, useCallback } from 'react';
@@ -28,6 +31,7 @@ const tabModule = hasDom ? await import('./AITab') : null;
 const configModule = hasDom ? await import('@plannotator/ui/hooks/useAIProviderConfig') : null;
 const providerModule = hasDom ? await import('@plannotator/ui/utils/aiProvider') : null;
 const activationModule = hasDom ? await import('@plannotator/ui/hooks/useAIProviderActivation') : null;
+const chatModule = hasDom ? await import('@plannotator/ui/hooks/useAIChat') : null;
 
 const BRIDGE: AIProviderOption = {
   id: 'session-bridge',
@@ -63,6 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  chatModule?.resetAITransport();
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -223,7 +228,7 @@ describe.if(hasDom)('code review Ask AI: the session or a separate provider', ()
     expect(changes).toEqual([{ providerId: 'codex-sdk' }]);
   });
 
-  test('while a question is in flight the provider picker is disabled and opens nothing', () => {
+  test('while a question is being answered the provider picker is disabled and opens nothing', () => {
     const streaming: AIChatEntry = {
       question: { id: 'q1', prompt: 'why?', createdAt: 1 },
       response: { questionId: 'q1', text: 'because', isStreaming: true, createdAt: 1, providerId: 'session-bridge' },
@@ -235,10 +240,11 @@ describe.if(hasDom)('code review Ask AI: the session or a separate provider', ()
     const changes: Array<{ providerId?: string | null }> = [];
     const onConfigChange = (c: { providerId?: string | null }) => void changes.push(c);
     const providerTrigger = () => bar().querySelector<HTMLButtonElement>('[data-option-picker] > button')!;
+    // A busy answer waiting on its choice beside a running one: still disabled.
     const states: Array<Partial<React.ComponentProps<typeof Review>>> = [
       { messages: [streaming], isStreaming: true },
       { messages: [streaming], isCreatingSession: true },
-      { messages: [busyChoice] },
+      { messages: [busyChoice, streaming], isStreaming: true },
     ];
     for (const state of states) {
       render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" onConfigChange={onConfigChange} {...state} />);
@@ -323,5 +329,148 @@ describe.if(hasDom)('code review Ask AI: the session or a separate provider', ()
 
     render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" messages={[entry('q1', 'session-bridge'), entry('q2', 'codex-sdk', 'gpt-b')]} />);
     expect(answeredBy()).toEqual(['Ask this session · Claude Code', 'Codex · GPT B']);
+  });
+
+  test('a menu open when the picker is disabled stays closed when it is enabled again', () => {
+    const streaming: AIChatEntry = {
+      question: { id: 'q1', prompt: 'why?', createdAt: 1 },
+      response: { questionId: 'q1', text: 'because', isStreaming: true, createdAt: 1, providerId: 'session-bridge' },
+    };
+    const answered: AIChatEntry = { ...streaming, response: { ...streaming.response, isStreaming: false } };
+    const providerTrigger = () => bar().querySelector<HTMLButtonElement>('[data-option-picker] > button')!;
+    // The same bar throughout: a chat with an answer, then a new question
+    // streaming, then answered.
+    render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" messages={[answered]} />);
+    const sameTrigger = providerTrigger();
+    expect(openProviderPicker()).toHaveLength(3);
+    render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" messages={[answered, { ...streaming, question: { ...streaming.question, id: 'q2' } }]} isStreaming />);
+    expect(bar().querySelectorAll('button[aria-pressed]')).toHaveLength(0);
+    render(<Review providers={[BRIDGE, CLAUDE, CODEX]} pickKey="k1" messages={[answered, { ...answered, question: { ...answered.question, id: 'q2' } }]} />);
+    expect(providerTrigger()).toBe(sameTrigger);
+    expect(providerTrigger().disabled).toBe(false);
+    expect(bar().querySelectorAll('button[aria-pressed]')).toHaveLength(0);
+    expect(providerTrigger().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  describe('a busy session: pick another provider instead', () => {
+    type Chat = ReturnType<NonNullable<typeof chatModule>['useAIChat']>;
+    const CONTEXT = { mode: 'annotate', annotate: { content: '# Doc', filePath: '/repo/doc.md' } } as const;
+
+    /** App.tsx's wiring of the real chat hook: a config change resets the AI session. */
+    function LiveReview({ storageKey, chatRef }: { storageKey: string; chatRef: { current: Chat | null } }) {
+      const { AITab } = tabModule!;
+      const providers = [BRIDGE, CLAUDE, CODEX];
+      const { aiConfig, applyConfigChange } = configModule!.useAIProviderConfig({
+        providers, defaultProvider: 'session-bridge', available: true, origin: 'claude-code', pagePickKey: `${storageKey}:provider`,
+      });
+      const chat = chatModule!.useAIChat({ context: CONTEXT, providerId: aiConfig.providerId, model: aiConfig.model, reasoningEffort: aiConfig.reasoningEffort, storageKey });
+      chatRef.current = chat;
+      const { resetSession, retry } = chat;
+      const onChange = useCallback((config: { providerId?: string | null; model?: string | null; reasoningEffort?: string | null }) => {
+        applyConfigChange(config, config.providerId ? { persist: false } : undefined);
+        resetSession();
+      }, [applyConfigChange, resetSession]);
+      return (
+        <AITab
+          messages={chat.messages}
+          isCreatingSession={chat.isCreatingSession}
+          isStreaming={chat.isStreaming}
+          onScrollToLines={() => {}}
+          onAskGeneral={() => {}}
+          aiProviders={providers}
+          aiConfig={aiConfig}
+          onAIConfigChange={onChange}
+          onSessionAskAction={(id, action) => void retry(id, { busyPolicy: action })}
+          onNewChat={() => {}}
+        />
+      );
+    }
+
+    /** A stand-in server: the session answers busy; a separate provider answers. */
+    function standInServer() {
+      const sessions: Array<Record<string, unknown>> = [];
+      const queries: Array<Record<string, unknown>> = [];
+      const aborts: unknown[] = [];
+      const sse = (...messages: unknown[]) => new Response(
+        messages.map((m) => `data: ${JSON.stringify(m)}\n\n`).join('') + 'data: [DONE]\n\n',
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      );
+      chatModule!.setAITransport({
+        session: async (body) => {
+          const b = body as Record<string, unknown>;
+          sessions.push(b);
+          return Response.json({ sessionId: `s-${String(b.providerId)}` });
+        },
+        query: async (body) => {
+          const b = body as Record<string, unknown>;
+          queries.push(b);
+          return b.sessionId === 's-session-bridge'
+            ? sse({ type: 'error', code: 'agent_busy', error: 'The session is busy with another turn.' })
+            : sse({ type: 'text_delta', delta: 'from Claude' });
+        },
+        abort: async (body) => void aborts.push(body),
+        permission: () => {},
+      });
+      return { sessions, queries, aborts };
+    }
+
+    const providerTrigger = () => bar().querySelector<HTMLButtonElement>('[data-option-picker] > button')!;
+    const busyActions = () => host!.querySelectorAll('[data-session-ask-actions]');
+    const newChat = () => host!.querySelector<HTMLButtonElement>('[data-ai-new-chat]')!;
+
+    async function mountLive(storageKey: string): Promise<{ current: Chat | null }> {
+      const chatRef: { current: Chat | null } = { current: null };
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      await act(async () => root!.render(<LiveReview storageKey={storageKey} chatRef={chatRef} />));
+      return chatRef;
+    }
+
+    async function pickClaudeAndAsk(server: ReturnType<typeof standInServer>, chat: { current: Chat | null }) {
+      // Waiting on its choice only: the picker is enabled.
+      expect(busyActions()).toHaveLength(1);
+      expect(providerTrigger().disabled).toBe(false);
+      choose('Claude');
+      await act(async () => {});
+
+      // Settled quietly: no Wait / Interrupt, nothing sent to the host.
+      expect(busyActions()).toHaveLength(0);
+      expect(host!.textContent).toContain('Not sent to the session');
+      expect(host!.textContent).not.toContain('Ask when it finishes');
+      expect(server.aborts).toEqual([]);
+      expect(newChat().getAttribute('aria-disabled')).toBeNull();
+
+      // The next question goes to the picked provider.
+      await act(async () => { await chat.current!.ask({ prompt: 'and now?' }); });
+      expect(server.sessions.at(-1)?.providerId).toBe('claude-agent-sdk');
+      expect(server.queries.at(-1)).toMatchObject({ sessionId: 's-claude-agent-sdk', prompt: 'and now?' });
+      expect(host!.textContent).toContain('from Claude');
+      expect(server.aborts).toEqual([]);
+    }
+
+    test('the picker stays enabled; picking settles the busy answer and never reaches the agent', async () => {
+      const server = standInServer();
+      const chat = await mountLive('review-busy');
+      await act(async () => { await chat.current!.ask({ prompt: 'why?' }); });
+      expect(server.sessions.map((s) => s.providerId)).toEqual(['session-bridge']);
+      await pickClaudeAndAsk(server, chat);
+    });
+
+    test('after a reload with a saved busy answer, the same holds', async () => {
+      let server = standInServer();
+      let chat = await mountLive('review-busy-reload');
+      await act(async () => { await chat.current!.ask({ prompt: 'why?' }); });
+      act(() => root!.unmount());
+      root = null;
+      host!.remove();
+      host = null;
+
+      server = standInServer();
+      chat = await mountLive('review-busy-reload');
+      expect(providerTrigger().textContent).toBe('Ask this session · Claude Code');
+      await pickClaudeAndAsk(server, chat);
+      expect(server.queries.map((q) => q.sessionId)).toEqual(['s-claude-agent-sdk']);
+    });
   });
 });
