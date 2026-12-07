@@ -55,7 +55,6 @@ export function SoundIntroDialog({ line, playing, onPlay, onTurnOnNotifications,
   const unanswered = tried === 'no-answer' || tried === 'unavailable' ? tried : null;
   const turnOnLink = (label: string) => (
     <>
-      {unanswered && <span role="status">{turnOnTriedText(unanswered, browserName(), window.location.host)}</span>}
       {unanswered !== 'unavailable' && (
         // aria-disabled, not disabled, while it asks: a disabled button drops keyboard focus to the page.
         <button
@@ -67,6 +66,12 @@ export function SoundIntroDialog({ line, playing, onPlay, onTurnOnNotifications,
         >
           {tried === 'asking' ? 'Turning on…' : label}
         </button>
+      )}
+      {/* Under the line, which stays as it was: what came of the ask. */}
+      {unanswered && (
+        <span className="ib-nline-said" role="status">
+          {turnOnTriedText(unanswered, browserName(), window.location.host)}
+        </span>
       )}
     </>
   );
