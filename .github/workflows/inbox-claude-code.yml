@@ -24,6 +24,7 @@ on:
       - 'apps/hook/server/inbox*'
       - 'tests/helpers/inbox-world.ts'
       - 'tests/helpers/inbox-process.ts'
+      - 'tests/helpers/inbox-sweep.ts'
       - 'tests/helpers/real-data-dir.ts'
       - 'tests/helpers/hook-dist-stub.ts'
       - 'tests/setup/sandbox-data-dir.ts'

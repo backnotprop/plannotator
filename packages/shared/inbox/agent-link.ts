@@ -974,6 +974,9 @@ export class InboxWake {
     if (!response) return;
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.unacked.delete(id);
+    // Recorded: the Inbox hands it out again only once it sends it again (Try again removes its claim), and that may
+    // come while the next poll is held, so no answer without it ever clears it. Its claim keeps it from going in twice.
+    if (response.status === 200) this.settled.delete(id);
   }
 }
 

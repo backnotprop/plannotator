@@ -17,7 +17,7 @@ import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_MESSAGE_I
 import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
 import { stubbedAgentClis } from '../../../../tests/helpers/agent-cli-guard'
-import { inboxEntryOf, isAlive, mustSignalInbox, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
+import { inboxEntryOf, isAlive, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
 import { INBOX_DISCOVER_TIMEOUT_MS, STORE_INBOX_TOOLS } from './inbox'
 
 const entry = resolve(import.meta.dir, '../../server/index.ts')
@@ -35,14 +35,26 @@ afterAll(() => {
   removeStubbedHtml(stubs)
 })
 afterEach(async () => {
-  for (const session of sessions.splice(0)) session.quit()
-  for (const root of roots.splice(0)) {
-    // Only an Inbox proven to be the one this world started (tests/helpers/inbox-process.ts).
-    const entry = inboxEntryOf(join(root, 'home', '.plannotator'))
-    if (entry) await stopProvenInboxes([{ entry, root }], { signal: 'SIGKILL' })
-    rmSync(root, { recursive: true, force: true })
+  try {
+    for (const session of sessions.splice(0)) {
+      try {
+        session.quit()
+      } catch {
+        // The world's Inbox is stopped below either way.
+      }
+    }
+  } finally {
+    for (const root of roots.splice(0)) {
+      // Only an Inbox proven to be the one this world started (tests/helpers/inbox-process.ts).
+      const entry = inboxEntryOf(join(root, 'home', '.plannotator'))
+      if (entry) await stopProvenInboxes([{ entry, root }], { signal: 'SIGKILL' })
+      // And any the registry does not name now: one the mod's tool call was still starting
+      // (`plannotator inbox --background` from `$.process.run`, which quit() does not end), or one it replaced.
+      await stopInboxesUnder(root)
+      rmSync(root, { recursive: true, force: true })
+    }
   }
-})
+}, 30_000)
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis()
 
@@ -66,6 +78,8 @@ interface World {
 function world(name: string): World {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-inbox-mod-')))
   roots.push(root)
+  // Its Inboxes run detached, in their own session: if this runner is killed before afterEach, they are stopped then.
+  stopInboxesUnderWhenGone(root)
   const home = join(root, 'home')
   const dataDir = join(home, '.plannotator')
   const project = join(root, 'refund-service')
