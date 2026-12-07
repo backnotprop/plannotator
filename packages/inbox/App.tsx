@@ -4776,7 +4776,7 @@ function Inbox() {
               firstRun
               soundOn={sound.settings.enabled}
               movedFrom={null}
-              onTurnOn={() => void notifications.turnOn()}
+              onTurnOn={notifications.turnOn}
               onNotNow={() => setTourAskHidden(true)}
               // The last step: Settings → General, where notifications are, and the tour counts as finished.
               onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
@@ -4800,7 +4800,7 @@ function Inbox() {
                 firstRun
                 soundOn={sound.settings.enabled}
                 movedFrom={settings?.notifications.allowed_origin ?? null}
-                onTurnOn={() => void notifications.turnOn()}
+                onTurnOn={notifications.turnOn}
                 onNotNow={notifications.notNow}
                 onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
               />
@@ -5308,7 +5308,7 @@ function Inbox() {
                   kind={notifications.ask}
                   soundOn={sound.settings.enabled}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => void notifications.turnOn()}
+                  onTurnOn={notifications.turnOn}
                   onNotNow={notifications.notNow}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />

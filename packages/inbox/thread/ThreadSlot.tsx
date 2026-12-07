@@ -128,10 +128,10 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
                   kind={host.notifications.ask!}
                   soundOn={host.soundOn}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => {
-                    host.saveTour({ notify_again: false });
-                    void host.notifications.turnOn();
-                  }}
+                  onTurnOn={() => host.notifications.turnOn().then((answer) => {
+                    if (answer === 'granted' || answer === 'denied') host.saveTour({ notify_again: false }); // No answer: it stays, and says so.
+                    return answer;
+                  })}
                   onNotNow={() => host.saveTour({ notify_again: false })}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />

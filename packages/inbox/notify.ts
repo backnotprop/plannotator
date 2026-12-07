@@ -311,6 +311,12 @@ export const TEST_NOTIFICATION_TAG = 'plannotator-inbox-test';
 
 export type TestResult = 'sent' | 'not-allowed' | 'failed';
 
+/** What a Turn on came to: the browser's answer, or `unavailable` (no Notification, or the ask threw). */
+export type TurnOnResult = NotificationPermission | 'unavailable';
+
+/** How long a Turn on waits for the browser before the line says it gave no answer. */
+export const TURN_ON_WAIT_MS = 5000;
+
 export interface InboxNotifications {
   /** The browser's answer for this origin, kept live (site settings, focus). */
   permission: NotificationPermission | 'unsupported';
@@ -339,7 +345,8 @@ export interface InboxNotifications {
   observe: (event: InboxEvent | null) => void;
   /** After a list read: raise what the lines brought (and remember the threads it shows). */
   flush: (list: ListModel) => void;
-  turnOn: () => Promise<void>;
+  /** Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. */
+  turnOn: () => Promise<TurnOnResult>;
   notNow: () => void;
   setEnabled: (next: boolean) => Promise<void>;
 }
@@ -689,17 +696,43 @@ export function useInboxNotifications(options: {
     [raise],
   );
 
-  const turnOn = useCallback(async () => {
-    if (!supported()) return;
-    const answer = await Notification.requestPermission();
-    setPermission(answer);
-    // Allow: on, here. Block in the browser's prompt is an answer too (no line
-    // nags about it after). Closing the prompt answers nothing: the line stays.
-    if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
-    else if (answer === 'denied') await save({ dismissed: true });
+  /** Blocked by this page's Turn on: the line says so until Hide, though the block is saved as an answer. */
+  const [blockedNow, setBlockedNow] = useState(false);
+
+  const turnOn = useCallback(async (): Promise<TurnOnResult> => {
+    if (!supported()) return 'unavailable';
+    let asked: Promise<NotificationPermission>;
+    try {
+      // An old Safari answers through a callback and returns nothing: the permission after it is the answer.
+      asked = Promise.resolve(Notification.requestPermission()).then((answer) => answer ?? Notification.permission);
+    } catch {
+      return 'unavailable';
+    }
+    const answered = asked.then(
+      async (answer): Promise<TurnOnResult> => {
+        setPermission(answer);
+        // Allow: on, here. Block in the browser's prompt is an answer too (no line
+        // nags about it on a later load). Closing the prompt answers nothing: the line stays.
+        if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+        else if (answer === 'denied') {
+          setBlockedNow(true);
+          await save({ dismissed: true });
+        }
+        return answer;
+      },
+      (): TurnOnResult => 'unavailable',
+    );
+    // A quiet prompt (Edge's default, Chrome's quiet chip) waits in the address bar with no answer,
+    // maybe forever: after a while the line says so. A later answer still counts.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<TurnOnResult>((settle) => {
+      timer = setTimeout(() => settle('default'), TURN_ON_WAIT_MS);
+    });
+    return Promise.race([answered, waited]).finally(() => clearTimeout(timer));
   }, [save]);
 
   const notNow = useCallback(() => {
+    setBlockedNow(false);
     void save({ dismissed: true });
   }, [save]);
 
@@ -753,8 +786,10 @@ export function useInboxNotifications(options: {
     [save],
   );
 
-  const ask = options.settings && permission !== 'unsupported' ? askKind(options.settings, permission, window.location.origin, hasThreads) : null;
-  const firstRunAsk = options.settings && permission !== 'unsupported' ? askKind(options.settings, permission, window.location.origin, true) : null;
+  // A block this page's Turn on got stays said on this page (the blocked line, with How to allow), not a line that vanishes.
+  const lineSettings = options.settings && blockedNow ? { ...options.settings, dismissed: false } : options.settings;
+  const ask = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, hasThreads) : null;
+  const firstRunAsk = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, true) : null;
 
   return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, turnOn, notNow, setEnabled };
 }
