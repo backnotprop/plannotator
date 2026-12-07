@@ -5294,6 +5294,9 @@
         "sketch": {
           "$ref": "#/$defs/InboxReplySketch"
         },
+        "own_words": {
+          "type": "string"
+        },
         "sent_from": {
           "anyOf": [
             {
