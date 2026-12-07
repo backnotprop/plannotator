@@ -4055,13 +4055,14 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
   public var label: String?
   public var runtime: InboxComposeSessionRuntime?
   public var place: InboxAgentPlace?
+  public var worktree: String?
   public var inboxOff: Bool?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["session", "host", "started_at", "last_seen_at", "busy", "idle_since", "last_thread", "root", "label", "runtime", "place", "inbox_off"]
+  static let knownKeys: Set<String> = ["session", "host", "started_at", "last_seen_at", "busy", "idle_since", "last_thread", "root", "label", "runtime", "place", "worktree", "inbox_off"]
 
-  public init(session: String, host: String, startedAt: String, lastSeenAt: String, busy: Bool? = nil, idleSince: String? = nil, lastThread: InboxComposeSessionLastThread? = nil, root: String? = nil, label: String? = nil, runtime: InboxComposeSessionRuntime? = nil, place: InboxAgentPlace? = nil, inboxOff: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(session: String, host: String, startedAt: String, lastSeenAt: String, busy: Bool? = nil, idleSince: String? = nil, lastThread: InboxComposeSessionLastThread? = nil, root: String? = nil, label: String? = nil, runtime: InboxComposeSessionRuntime? = nil, place: InboxAgentPlace? = nil, worktree: String? = nil, inboxOff: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.session = session
     self.host = host
     self.startedAt = startedAt
@@ -4073,6 +4074,7 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
     self.label = label
     self.runtime = runtime
     self.place = place
+    self.worktree = worktree
     self.inboxOff = inboxOff
     self.unknownFields = unknownFields
   }
@@ -4090,6 +4092,7 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
     self.label = try c.decodeIfPresent(String.self, forKey: WireKey("label"))
     self.runtime = try c.decodeIfPresent(InboxComposeSessionRuntime.self, forKey: WireKey("runtime"))
     self.place = try c.decodeIfPresent(InboxAgentPlace.self, forKey: WireKey("place"))
+    self.worktree = try c.decodeIfPresent(String.self, forKey: WireKey("worktree"))
     self.inboxOff = try c.decodeIfPresent(Bool.self, forKey: WireKey("inbox_off"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
@@ -4107,6 +4110,7 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.label, forKey: WireKey("label"))
     try c.encodeIfPresent(self.runtime, forKey: WireKey("runtime"))
     try c.encodeIfPresent(self.place, forKey: WireKey("place"))
+    try c.encodeIfPresent(self.worktree, forKey: WireKey("worktree"))
     try c.encodeIfPresent(self.inboxOff, forKey: WireKey("inbox_off"))
     try WireKey.write(unknownFields, to: &c)
   }

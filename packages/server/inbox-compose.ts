@@ -168,6 +168,7 @@ export function createInboxCompose(options: {
         ...(root !== group.project.root ? { root } : {}),
         ...(entry.label ? { label: entry.label } : {}),
         ...(entry.runtime ? { runtime: entry.runtime } : {}),
+        ...(entry.worktree ? { worktree: entry.worktree } : {}),
         ...(entry.inboxOff ? { inbox_off: true as const } : {}),
         activity: Math.max(entry.startedAt, last ? Date.parse(last.at) : 0),
       });

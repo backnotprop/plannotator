@@ -5109,6 +5109,11 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The project's column, sized to its words (the folder's column after it, flexible, is a plain row's; spanning into it
    left the words only the room a long name did not take). */
 .ib-cp-opt[data-compose-named] > .ib-cp-om { color: var(--muted-foreground); }
+/* Two rows that would read alike (compose/sessionApart.ts): the folder or worktree that tells them apart stays whole,
+   and "Claude Code · harbor" before it is cut first. */
+.ib-cp-oma { display: flex; }
+.ib-cp-omh { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-cp-omt { flex: none; white-space: pre; }
 .ib-cp-opt[data-compose-named] > .ib-cp-os { grid-column: 5; }
 .ib-cp-none { grid-column: 1 / -1; padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cp-pickhead { display: none; }
