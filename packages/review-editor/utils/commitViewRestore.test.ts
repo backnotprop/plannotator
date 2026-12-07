@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isCommitDiffType, resolveCommitExitDiff } from './commitViewRestore';
+import { commitRangeFromMode, isCommitDiffType, resolveCommitExitDiff } from './commitViewRestore';
 
 // isCommitDiffType must agree with App.tsx's worktree parse and the server's
 // parseCommitDiffType about what the commit family IS — a divergence would
@@ -32,6 +32,26 @@ describe('isCommitDiffType', () => {
     ]) {
       expect(isCommitDiffType(t)).toBe(false);
     }
+  });
+
+  // A range picked in the panel is part of the family: entering one captures
+  // the restore memo, and leaving Commits from one restores it.
+  test('matches a picked range of commits, plain, worktree-composed and jj', () => {
+    expect(isCommitDiffType('commits:abcd123..ef45678')).toBe(true);
+    expect(isCommitDiffType('worktree:C:/work/tree:commits:abcd123..ef45678')).toBe(true);
+    expect(isCommitDiffType(`jj-commits:${'a'.repeat(40)}..${'b'.repeat(40)}`)).toBe(true);
+    for (const t of ['commits:abcd123', 'commits:abcd123..', 'commits:HEAD~2..HEAD', 'jj-commits:main..dev']) {
+      expect(isCommitDiffType(t)).toBe(false);
+    }
+  });
+});
+
+describe('commitRangeFromMode', () => {
+  test('splits a range into its ends and ignores single commits', () => {
+    expect(commitRangeFromMode('commits:abcd123..ef45678')).toEqual({ oldest: 'abcd123', newest: 'ef45678' });
+    expect(commitRangeFromMode('jj-commits:abcd123..ef45678')).toEqual({ oldest: 'abcd123', newest: 'ef45678' });
+    expect(commitRangeFromMode('commit:abcd123')).toBeNull();
+    expect(commitRangeFromMode(undefined)).toBeNull();
   });
 });
 

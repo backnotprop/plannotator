@@ -79,7 +79,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   // INSIDE the scroller (leadingContent), so it scrolls away with the diff.
   const commitInfo = state.commitInfo;
   // Folded per commit, unless Expand all was pressed on a commit: then the next commit opens expanded too.
-  const commitFolding = useCommitFolding(commitInfo?.sha ?? null);
+  const commitFolding = useCommitFolding(commitInfo?.sha ?? state.commitRangeKey ?? null);
   // Before/After previews for changed images (#1598), only when the server
   // advertised it. Stable per snapshot so header slots do not churn.
   const snapshotId = state.snapshotId;
