@@ -180,8 +180,10 @@ test.skipIf(!hasDom)("picking Atlas's running agent: To reads as for any agent, 
   click(inDialog('[data-compose-session="ses_certs"]'));
   const to = inDialog('button[data-compose-to]')!;
   expect(to.getAttribute('data-compose-to')).toBe('ses_certs');
-  expect(to.textContent).toBe('Claude Code· Staging certs · kiln-render · Atlas');
-  expect(to.getAttribute('aria-label')).toBe('To: Claude Code, Staging certs, in kiln-render, on Atlas. Change');
+  // Name first (the owner, 2026-12-07): the session's name, its project, its computer; its mark says the agent.
+  expect(to.textContent).toBe('Staging certs· kiln-render · Atlas');
+  // Said as it is shown: the name first.
+  expect(to.getAttribute('aria-label')).toBe('To: Staging certs, Claude Code in kiln-render, on Atlas. Change');
   write('Rotate the staging certs.');
   click(inDialog('[data-compose-send]'));
   await until(() => sent.length === 1, 'the send');

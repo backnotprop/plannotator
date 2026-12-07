@@ -7,11 +7,11 @@
  * real long-poll with a `label`. No real agent runs.
  *
  * At 1440 px (and in the Board's New card at 390 px, which keeps this picker):
- *  - every row keeps its mark right against the agent's name, the name on one
- *    line and whole, and the labels in one column (Pi's short name keeps the
- *    column's gap, as the owner saw it);
- *  - a label is one line: it is cut with "…" and keeps the folder's room;
- *  - a row with no label keeps its words;
+ *  - name first (the owner's pick, 2026-12-07): a labelled row leads with its
+ *    label, its agent and project muted after it in one column; every row keeps
+ *    its mark right against its name, on one line (an agent's name whole, a long
+ *    label cut with "…", whole in its tooltip);
+ *  - a row with no label keeps its words and its folder;
  *  - To is one line, label then project, and a label never wraps it.
  * At 390 and 320 px New message's To is a pill in the foot's row and its list a
  * bottom sheet (approval "inbox-phone-composer-picker"):
@@ -158,6 +158,11 @@ interface RowFacts {
   markGap: number;
   nameOneLine: boolean;
   nameWhole: boolean;
+  /** A computer's row led by the session's name (name first, the owner 2026-12-07): its name is the label. */
+  named: boolean;
+  nameText: string;
+  nameWhiteSpace: string;
+  nameOverflow: string;
   labelLeft: number;
   labelText: string;
   labelCut: boolean;
@@ -184,6 +189,10 @@ function rowFacts(dialog: Locator): Promise<RowFacts[]> {
         markGap: name.getBoundingClientRect().left - mark.right,
         nameOneLine: name.getBoundingClientRect().height < parseFloat(getComputedStyle(name).fontSize) * 2,
         nameWhole: name.scrollWidth <= name.clientWidth,
+        named: row.hasAttribute('data-compose-named'),
+        nameText: name.textContent ?? '',
+        nameWhiteSpace: getComputedStyle(name).whiteSpace,
+        nameOverflow: getComputedStyle(name).textOverflow,
         labelLeft: label.getBoundingClientRect().left,
         labelText: label.textContent ?? '',
         labelCut: inner.scrollWidth > inner.clientWidth,
@@ -204,7 +213,9 @@ function expectCleanRows(rows: RowFacts[], width: number): void {
     expect(row.markGap, `${row.session}: the mark sits against the name`).toBeLessThanOrEqual(10.5);
     expect(row.markGap, `${row.session}: the mark and the name do not touch`).toBeGreaterThanOrEqual(4);
     expect(row.nameOneLine, `${row.session}: the name is on one line`).toBe(true);
-    expect(row.nameWhole, `${row.session}: the name is whole`).toBe(true);
+    // An agent's name is whole; a session's name that leads its row is cut with "…" when it is long, never wrapped.
+    if (row.named) expect([row.nameWhiteSpace, row.nameOverflow], row.session).toEqual(['nowrap', 'ellipsis']);
+    else expect(row.nameWhole, `${row.session}: the name is whole`).toBe(true);
     expect(row.rowRight, row.session).toBeLessThanOrEqual(width);
   }
   for (const row of rows.filter((candidate) => SESSIONS.find((session) => session.session === candidate.session)?.label)) {
@@ -357,24 +368,56 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
     expectCleanRows(rows, 1440);
     const by = (session: string) => rows.find((row) => row.session === session)!;
 
-    // One column: Pi's short name keeps the gap, so its label starts where every other does.
+    // One column: what follows the name (a named row's agent and project, a plain row's project) starts at one x.
     expect(new Set(rows.map((row) => Math.round(row.labelLeft))).size).toBe(1);
     for (const row of rows) expect(row.height).toBeLessThan(40);
 
-    // The long label is cut and keeps the folder's room; the unlabelled rows keep their words.
-    expect(by('ses-long').labelCut).toBe(true);
-    expect(by('ses-long').folderWidth).toBeGreaterThan(70);
+    // Name first (the owner, 2026-12-07): a labelled row leads with its label, its agent and project muted after; the
+    // long label is cut. The unlabelled rows keep their words and their folder.
+    expect(by('ses-login').named).toBe(true);
+    expect(by('ses-login').nameText).toBe('Fix login redirect');
+    expect(by('ses-login').labelText).toBe('Claude Code · ai-collab');
+    expect(by('ses-cjk').nameText).toBe(CJK);
+    expect(by('ses-cjk').labelText).toBe('Pi · ai-collab');
+    expect(by('ses-long').nameText).toBe(LONG);
+    expect(by('ses-long').nameWhole).toBe(false);
+    // A long name in a list with labels is cut at the names' column (28ch), never as wide as itself, and every row keeps
+    // its check inside it: the labels' grid (later in inbox.css, the same weight) once won and took the name's width.
+    const grid = await dialog.locator('[role="listbox"]').evaluate((list) => {
+      const probe = list.ownerDocument.createElement('span');
+      probe.style.cssText = 'position: absolute; width: 28ch; visibility: hidden';
+      list.append(probe);
+      const cap = probe.getBoundingClientRect().width;
+      probe.remove();
+      const rows = [...list.querySelectorAll('[role="option"]')];
+      return {
+        both: list.hasAttribute('data-session-names') && list.hasAttribute('data-session-labels'),
+        nameTrack: parseFloat(getComputedStyle(list).gridTemplateColumns.split(' ')[1]!),
+        cap,
+        checksIn: rows.every((row) => row.querySelector('.ib-cp-check')!.getBoundingClientRect().right <= row.getBoundingClientRect().right + 0.5),
+        // The time is never what gives way to a long name.
+        timesCut: rows.filter((row) => {
+          const time = row.querySelector<HTMLElement>('.ib-cp-os');
+          return !!time && time.scrollWidth > time.clientWidth;
+        }).length,
+      };
+    });
+    expect(grid.both).toBe(true);
+    expect(grid.nameTrack).toBeLessThanOrEqual(grid.cap + 0.5);
+    expect(grid.checksIn).toBe(true);
+    expect(grid.timesCut).toBe(0);
+    expect(by('ses-plain-1').named).toBe(false);
+    expect(by('ses-plain-1').nameText).toBe('Claude Code');
     expect(by('ses-plain-1').labelText).toBe('ai-collab');
     expect(by('ses-plain-2').labelText).toBe('ai-collab');
-    expect(by('ses-login').labelText).toBe('Fix login redirect');
-    expect(by('ses-cjk').labelText).toBe(CJK);
+    expect(by('ses-plain-1').folderWidth).toBeGreaterThan(70);
 
-    // The cut label's whole text is a tooltip; one that fits has none.
-    await dialog.locator('[data-compose-session="ses-long"] .ib-cp-op').hover();
+    // The cut name's whole text is a tooltip; one that fits has none.
+    await dialog.locator('[data-compose-session="ses-long"] .ib-cp-oa').hover();
     await expect(page.locator('[data-pn-tooltip]')).toHaveText(LONG);
     await page.mouse.move(0, 0);
     await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);
-    await dialog.locator('[data-compose-session="ses-login"] .ib-cp-op').hover();
+    await dialog.locator('[data-compose-session="ses-login"] .ib-cp-oa').hover();
     await page.waitForTimeout(700);
     await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);
     await page.mouse.move(0, 0);
@@ -390,12 +433,13 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
     await filter.fill('');
     await expect(options(dialog)).toHaveCount(SESSIONS.length);
 
-    // To: agent, label, project, on one line; the approved picture has the picker open over it.
+    // To: the label first, then the project (its mark says the agent), on one line.
     await pick(dialog, 'ses-login');
     const line = await toLine(dialog);
-    expect(line.agent).toBe('Claude Code');
-    expect(line.detail).toBe('· Fix login redirect · ai-collab');
-    expect(line.name).toContain('Fix login redirect');
+    expect(line.agent).toBe('Fix login redirect');
+    expect(line.detail).toBe('· ai-collab');
+    // What To says is what it shows: the name first.
+    expect(line.name).toBe('To: Fix login redirect, Claude Code in ai-collab. Change');
     expectOneLineTo(line);
     await dialog.locator('.ib-cp-tobtn').click();
     await expect(options(dialog)).toHaveCount(SESSIONS.length);
@@ -493,21 +537,24 @@ test('a label that changes or clears reaches an open picker and To; 60 CJK chara
     await dialog.locator('.ib-cp-tobtn').click();
 
     login.label = LONG_CJK;
-    const row = dialog.locator('[data-compose-session="ses-login"] .ib-cp-op');
+    // Name first: the label leads the row, cut on one line; what follows it stays in its column.
+    const row = dialog.locator('[data-compose-session="ses-login"] .ib-cp-oa');
     await expect(row).toHaveText(LONG_CJK, { timeout: 12_000 });
     const rows = await rowFacts(dialog);
+    expectCleanRows(rows, 1440);
     expect(new Set(rows.map((entry) => Math.round(entry.labelLeft))).size).toBe(1);
-    expect(rows.find((entry) => entry.session === 'ses-login')!.labelCut).toBe(true);
-    expect(rows.find((entry) => entry.session === 'ses-login')!.folderWidth).toBeGreaterThan(70);
+    expect(rows.find((entry) => entry.session === 'ses-login')!.nameWhole).toBe(false);
     await shot(page, 'to-long-cjk');
     await page.keyboard.press('Escape');
     expectOneLineTo(await toLine(dialog));
 
-    // Cleared: the same session, under the same id, and To falls back to the project.
+    // Cleared: the same session, under the same id, and To falls back to the agent and the project.
     login.label = '';
     await expect(dialog.locator('.ib-cp-tod')).toHaveText('· ai-collab', { timeout: 12_000 });
+    await expect(dialog.locator('.ib-cp-tobtn b')).toHaveText('Claude Code');
     await dialog.locator('.ib-cp-tobtn').click();
-    await expect(row).toHaveText('ai-collab');
+    await expect(row).toHaveText('Claude Code');
+    await expect(dialog.locator('[data-compose-session="ses-login"] .ib-cp-op')).toHaveText('ai-collab');
 
     // No label anywhere: the columns are the ones the approved "before" picture has.
     for (const poll of world.polls.values()) poll.label = '';
@@ -544,10 +591,17 @@ test("the Board's New card shares the picker: its rows show labels, a pick works
       await dialog.locator('[data-compose-session="ses-long"]').click();
       await expect(dialog.locator('[data-compose-picker]')).toHaveCount(0);
       await expect(to).toHaveAttribute('data-compose-to', 'ses-long');
-      await expect(to).toContainText('Claude Code');
       await expect(to).toContainText('ai-collab');
-      await expect(to).toHaveAttribute('aria-label', `To: Claude Code, ${LONG}, in ai-collab. Change`);
-      await expect(to.locator('[data-compose-detail]')).toContainText(LONG);
+      if (phone) {
+        await expect(to).toContainText('Claude Code');
+        await expect(to).toHaveAttribute('aria-label', `To: Claude Code, ${LONG}, in ai-collab. Change`);
+        await expect(to.locator('[data-compose-detail]')).toContainText(LONG);
+      } else {
+        // A computer's New card names it first, as its own list does and as New message's To does.
+        await expect(to.locator('[data-compose-to-name]')).toHaveText(LONG);
+        await expect(to.locator('[data-compose-detail]')).toHaveText('· ai-collab');
+        await expect(to).toHaveAttribute('aria-label', `To: ${LONG}, Claude Code in ai-collab. Change`);
+      }
       await shot(page, `board-new-card-to-${width}`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect(errors).toEqual([]);

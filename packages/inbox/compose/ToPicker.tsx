@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { HostMark, Icon } from '../icons';
 import { isTextCut, ProjectTipText, Tip } from '../components/Tip';
-import { tildePath } from '../format';
+import { tildePath, whenTime } from '../format';
 import { splitPath } from '../agents';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
@@ -9,6 +9,7 @@ import { busyWord, hostLabel, splitProjectName, type ComposeGroup, type ComposeS
 import { MachineSwitch } from './MachineSwitch';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { isCloudTarget, sessionNameAfter, useSessionNames } from './sessionNames';
 
 /**
  * The To picker (compose; approval "inbox-compose-to-picker"): a filter field
@@ -62,6 +63,7 @@ export function ToPicker({
   checked?: ReadonlySet<string>;
 }) {
   const [query, setQuery] = useState('');
+  const nameOf = useSessionNames();
   const all = useMemo<readonly ToMachine[]>(
     () => machines ?? [{ key: HERE, machine: null, name: '', self: true, asleep: false, since: null, home, groups, launch: start ? { agents: start.launch.agents, projects: start.launch.projects } : null, notice: null }],
     [machines, groups, start, home],
@@ -83,6 +85,21 @@ export function ToPicker({
     }
     return new Set([...roots].filter(([, all]) => all.size > 1).map(([name]) => name));
   }, [items]);
+  // Two named rows that would read the same (one name, one agent, one project; two worktrees of it): each says the end
+  // of its folder in its muted part, as many folder names as tell them apart. Rows that read apart stay as they are.
+  const apart = useMemo(() => {
+    const same = new Map<string, Set<string>>();
+    for (const item of items) {
+      if (phone || item.type !== 'session' || isCloudTarget(item.row.target)) continue;
+      const name = nameOf(item.row.target);
+      if (!name) continue;
+      const key = `${name}\u0000${sessionNameAfter(item.row.target)}`;
+      same.set(key, (same.get(key) ?? new Set()).add(item.row.target.project.root));
+    }
+    const out = new Map<string, string>();
+    for (const [key, roots] of same) if (roots.size > 1) for (const [root, tail] of folderTails([...roots])) out.set(`${key}\u0000${root}`, tail);
+    return out;
+  }, [items, nameOf, phone]);
   const options = useMemo(() => items.filter(pickable), [items]);
   // Parts and states at the row's end only where something can start or there is a switch: the Board's New card keeps its plain rows.
   const parts = inParts(all);
@@ -206,6 +223,7 @@ export function ToPicker({
         id={`ib-cp-list-${uid}`}
         aria-label="Live agent sessions"
         data-session-labels={items.some((item) => item.type === 'session' && item.row.target.label) ? '' : undefined}
+        data-session-names={!phone && items.some((item) => item.type === 'session' && nameOf(item.row.target)) ? '' : undefined}
       >
         {items.length === 0 && <div className="ib-cp-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
         {items.map((item) => {
@@ -288,37 +306,74 @@ export function ToPicker({
           const chosenRow = toItemOn(item, selected, typing) || !!checked?.has(item.key);
           // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
           const asleep = item.machine.asleep;
+          // A computer's row leads with the session's name, as the sidebar names it (sessionNames.tsx); none: as before.
+          const name = phone ? null : nameOf(target);
+          const cloud = isCloudTarget(target);
+          const tail = name ? apart.get(`${name}\u0000${sessionNameAfter(target)}\u0000${target.project.root}`) : undefined;
           return (
             <div
               key={item.key}
               {...(asleep ? { role: 'option' as const, 'aria-selected': false, 'aria-disabled': 'true' as const } : props)}
-              aria-label={`${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${target.place ? `, ${target.place.line}` : started ? `, started ${started}` : ''}`}
+              aria-label={
+                name
+                  ? `${name}, ${cloud ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}`}${target.place ? `, ${target.place.line}` : cloud ? '' : target.busy && !parts ? ', working' : `, started ${whenTime(target.started_at)}`}`
+                  : `${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${target.place ? `, ${target.place.line}` : started ? `, started ${started}` : ''}`
+              }
               className={`ib-cp-opt${on ? ' ib-hl' : ''}`}
               data-compose-session={target.session}
               data-compose-project={target.project.name}
               data-compose-session-machine={item.machine.key}
+              data-compose-named={name ? '' : undefined}
             >
               <HostMark host={target.host} agent={target.session} />
-              <b className="ib-cp-oa">{hostLabel(target.host, target.runtime)}</b>
-              {target.label ? (
-                <Tip content={target.label} cut>
-                  <span className="ib-cp-op" dir="auto" data-session-label="">
-                    <bdi className="ib-cp-ol">{target.label}</bdi>
-                    {phone && <span className="ib-cp-olp">{` · ${target.project.name}`}</span>}
-                  </span>
+              {name ? (
+                <Tip content={name} cut>
+                  <b className="ib-cp-oa" dir="auto">
+                    {name}
+                  </b>
                 </Tip>
               ) : (
-                <span className="ib-cp-op" dir="auto">
-                  {target.project.name}
-                </span>
+                <b className="ib-cp-oa">{hostLabel(target.host, target.runtime)}</b>
               )}
-              <FolderPath path={folder} names={twins.has(lastFolderName(target.project.root)) ? 2 : 1} />
-              {/* Where it lives (a Rex pane, as Rex names it now) tells two sessions of a project apart better than a time. */}
-              <Tip content={target.place ? (started ? `${target.place.line} · started ${started}` : target.place.line) : started ? `Started ${started}` : null}>
-                <span className="ib-cp-os" data-compose-started={target.place ? undefined : (started ?? undefined)} data-compose-place={target.place ? '' : undefined}>
-                  {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : started ? `· ${started}` : null}
-                </span>
-              </Tip>
+              {name ? (
+                <>
+                  {/* Its agent and project, muted, over the project and folder columns; the folder in its Tip. */}
+                  <Tip content={cloud ? null : <ProjectTipText name={target.project.name} root={folder} />}>
+                    <span className="ib-cp-op ib-cp-om" dir="auto" data-compose-named-after="">
+                      {sessionNameAfter(target)}
+                      {tail && <bdi data-compose-apart="">{` · ${tail}`}</bdi>}
+                    </span>
+                  </Tip>
+                  {/* Where it lives (a Rex pane) where Rex says, else working, else when it started; a cloud agent: none. */}
+                  <Tip content={target.place ? `${target.place.line} · started ${whenTime(target.started_at)}` : null}>
+                    <span className="ib-cp-os" data-compose-started={target.place || cloud ? undefined : whenTime(target.started_at)} data-compose-place={target.place ? '' : undefined}>
+                      {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : cloud ? null : `· ${target.busy && !parts ? 'working' : whenTime(target.started_at)}`}
+                    </span>
+                  </Tip>
+                </>
+              ) : (
+                <>
+                  {target.label ? (
+                    <Tip content={target.label} cut>
+                      <span className="ib-cp-op" dir="auto" data-session-label="">
+                        <bdi className="ib-cp-ol">{target.label}</bdi>
+                        {phone && <span className="ib-cp-olp">{` · ${target.project.name}`}</span>}
+                      </span>
+                    </Tip>
+                  ) : (
+                    <span className="ib-cp-op" dir="auto">
+                      {target.project.name}
+                    </span>
+                  )}
+                  <FolderPath path={folder} names={twins.has(lastFolderName(target.project.root)) ? 2 : 1} />
+                  {/* Where it lives (a Rex pane, as Rex names it now) tells two sessions of a project apart better than a time. */}
+                  <Tip content={target.place ? (started ? `${target.place.line} · started ${started}` : target.place.line) : started ? `Started ${started}` : null}>
+                    <span className="ib-cp-os" data-compose-started={target.place ? undefined : (started ?? undefined)} data-compose-place={target.place ? '' : undefined}>
+                      {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : started ? `· ${started}` : null}
+                    </span>
+                  </Tip>
+                </>
+              )}
               <span className="ib-cp-check" aria-hidden="true" data-compose-state={(parts || target.inbox_off) && !chosenRow ? '' : undefined}>
                 {chosenRow ? <Icon name="check" size={15} /> : parts ? (asleep ? 'asleep' : busyWord(target)) : target.inbox_off ? INBOX_OFF_LABEL : null}
               </span>
@@ -372,6 +427,17 @@ function detailCut(trigger: Element): boolean {
 }
 
 const lastFolderName = (root: string) => root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? root;
+
+/** Each folder's last names, as few as tell them all apart ("trees/fix-a", "trees/fix-b"; "harbor", "harbor-docs"). */
+export function folderTails(roots: readonly string[]): Map<string, string> {
+  const parts = roots.map((root) => root.split(/[\\/]/).filter(Boolean));
+  const most = Math.max(...parts.map((p) => p.length));
+  for (let n = 1; n <= most; n++) {
+    const tails = parts.map((p) => p.slice(-n).join('/'));
+    if (new Set(tails).size === roots.length || n === most) return new Map(roots.map((root, i) => [root, tails[i]!]));
+  }
+  return new Map();
+}
 
 /** The path cut before its last `names` folder names (the tail that stays whole), or as `splitPath` cuts it. */
 export function splitFolderTail(path: string, names: number): { head: string; tail: string } {

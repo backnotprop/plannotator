@@ -46,6 +46,28 @@ describe("colorized patches", () => {
 });
 
 describe("countPatchChanges", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    it(`counts a removed \`- \` line but not the format-patch signature (${eol === "\n" ? "LF" : "CRLF"})`, () => {
+      const patch = [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1,3 +1,3 @@",
+        "",
+        "-- ",
+        "-before",
+        "+after",
+        "+done",
+        "-- ",
+        "2.47.3",
+        "",
+      ].join(eol);
+
+      expect(countPatchChanges(patch)).toEqual({ additions: 2, deletions: 2 });
+      expect(parseDiffToFiles(patch)[0]).toMatchObject({ additions: 2, deletions: 2 });
+    });
+  }
+
   it("counts a merge conflict's combined diff by its first column", () => {
     // Real `git diff` (git 2.50) of an unmerged file: `diff --cc`, a `@@@` hunk, two marker columns.
     const combined = [
@@ -296,6 +318,18 @@ describe("diffHunkLines", () => {
     ]);
     // The split sentinel after a newline cannot complete an unfinished hunk.
     expect(diffHunkLines("@@ -1,2 +1,2 @@\n same\n")).toBeNull();
+  });
+
+  it("reads a CRLF hunk whose blank context row has no prefix, keeping each row's CR", () => {
+    const patch = ["@@ -1,3 +1,3 @@", " same", "", "-old", "+new", ""].join("\r\n");
+    expect(diffHunkLines(patch)?.[0].lines).toEqual([
+      { kind: "context", oldLine: 1, newLine: 1, text: "same\r" },
+      { kind: "context", oldLine: 2, newLine: 2, text: "\r" },
+      { kind: "del", oldLine: 3, text: "old\r" },
+      { kind: "add", newLine: 3, text: "new\r" },
+    ]);
+    // A lone CR as the last row is not a row in the patch either.
+    expect(diffHunkLines("@@ -1,2 +1,2 @@\r\n same\r\n\r")).toBeNull();
   });
 
   // Real `git diff` (git 2.50): a SQL comment line removed and a line added
