@@ -46,6 +46,28 @@ describe("colorized patches", () => {
 });
 
 describe("countPatchChanges", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    it(`counts a removed \`- \` line but not the format-patch signature (${eol === "\n" ? "LF" : "CRLF"})`, () => {
+      const patch = [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1,3 +1,3 @@",
+        "",
+        "-- ",
+        "-before",
+        "+after",
+        "+done",
+        "-- ",
+        "2.47.3",
+        "",
+      ].join(eol);
+
+      expect(countPatchChanges(patch)).toEqual({ additions: 2, deletions: 2 });
+      expect(parseDiffToFiles(patch)[0]).toMatchObject({ additions: 2, deletions: 2 });
+    });
+  }
+
   it("counts a merge conflict's combined diff by its first column", () => {
     // Real `git diff` (git 2.50) of an unmerged file: `diff --cc`, a `@@@` hunk, two marker columns.
     const combined = [
