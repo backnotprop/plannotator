@@ -35,6 +35,8 @@ export interface MessageActs {
   takeBackOf: (message: InboxMessageWire) => (() => void) | null;
   /** A file an agent's message names opens beside the thread, read only (approval "inbox-file-refs-open-viewer"). */
   openFileRef: (messageId: string, ref: FileRef) => void;
+  /** Go to a message and flash the words quoted from it, where they are found (a sent comment's row, parts/SentFeedback). */
+  jumpToQuote: (quote: { of: string; words?: string }) => void;
 }
 
 export type MessageActsRef = { readonly current: MessageActs };

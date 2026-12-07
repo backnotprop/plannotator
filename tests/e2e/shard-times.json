@@ -260,6 +260,7 @@
   "inbox-seen-on-sight.spec.ts": 32,
   "inbox-send-always-ends-webkit.spec.ts": 45,
   "inbox-send-now.spec.ts": 23,
+  "inbox-sent-feedback.spec.ts": 6,
   "inbox-sent-row-lit.spec.ts": 6,
   "inbox-session-label-surfaces.spec.ts": 61,
   "inbox-session-label.spec.ts": 24,

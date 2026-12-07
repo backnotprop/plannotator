@@ -18,8 +18,8 @@
  *    Stopped on you, a reload keeps it, and nothing reaches the agent until
  *    Send; then read_thread returns ONE reply whose first line joins the
  *    answers' ("Answered 1 question, did 1 action item."), with "Action items
- *    you asked for" and the note, and the sent message reads "You did 1
- *    action item";
+ *    you asked for" and the note, and the sent message lists the item as a
+ *    row ("Done · Note: …");
  *  - the tick takes a Done back out of the draft;
  *  - Can't do it asks for the reason, which goes with the Send word for word;
  *  - the agent marks its own action item done (`done`): the card reads "Claude
@@ -316,7 +316,7 @@ test('Done goes into the reply draft: struck, its note, "in your draft", no toas
   expect(await personMessages(threads.npm)).toBe(0);
 });
 
-test('Send carries the Done and its note with the answer: one first line, the section last; the sent message reads "You did 1 action item"', async () => {
+test('Send carries the Done and its note with the answer: one first line, the section last; the sent message lists the item as an "Action items" row', async () => {
   const { page, threads, claude } = world;
   const pane = page.locator('section.ib-pane');
   await pane.locator('[data-question-option]').filter({ hasText: 'next first' }).first().click();
@@ -343,9 +343,10 @@ test('Send carries the Done and its note with the answer: one first line, the se
   await expect(card).toHaveAttribute('data-action-state', 'done', { timeout: 20_000 });
   await card.locator('[data-action-task]').click();
   await expect(card.locator('[data-action-settled]')).toContainText('Sent to Claude Code with your reply.');
-  const sent = pane.locator('[data-reply-actions="sent"]');
-  await expect(sent).toContainText('You did 1 action item');
-  await expect(sent).toContainText('Done · Note: Signed in with the YubiKey');
+  // The sent reply's quiet list (parts/SentFeedback): the action item's row, its outcome and note.
+  const sent = pane.locator('[data-sent-group="actions"]');
+  await expect(sent).toContainText('1 action item');
+  await expect(sent.locator('[data-sent-row]')).toContainText('Done · Note: Signed in with the YubiKey; the token is good for 30 days.');
   // The person's message shows their words and answers, not the agent-facing section.
   const mine = pane.locator('[data-message-id]').last();
   await expect(mine).not.toContainText('Action items you asked for');
