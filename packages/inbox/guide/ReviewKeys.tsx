@@ -16,6 +16,7 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { getSingularPatch } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import {
   matchesShortcutBindingGroup,
   reviewAllFilesDiffShortcuts,
@@ -221,7 +222,7 @@ export function changesByPath(diff: string): (path: string) => DiffChange[] {
     const patch = patches.get(path);
     let changes: DiffChange[] = [];
     try {
-      changes = patch === undefined ? [] : listDiffChanges(getSingularPatch(patch).hunks);
+      changes = patch === undefined ? [] : listDiffChanges(getSingularPatch(withBlankContextPrefixes(patch)).hunks);
     } catch {
       changes = [];
     }
