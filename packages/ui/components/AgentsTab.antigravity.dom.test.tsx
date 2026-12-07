@@ -13,6 +13,15 @@ const hasDom = typeof document !== 'undefined';
 const tabModule = hasDom ? await import('./AgentsTab') : null;
 const storage = hasDom ? await import('../utils/storage') : null;
 const catalogModule = hasDom ? await import('../hooks/useModelCatalogs') : null;
+const choicesModule = hasDom ? await import('../hooks/useEngineChoices') : null;
+
+/** The engine-choices requests the tab made, and how the next one answers (a pending promise holds it open). */
+let choiceRequests: string[] = [];
+let answerChoices: () => Promise<Response> = async () => Response.json(REPORTED_LISTS());
+const REPORTED_LISTS = () => ({
+  models: [{ id: 'gemini-flash-test', label: 'Flash (test)' }, { id: 'gemini-pro-test', label: 'Pro (test)' }],
+  efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }],
+});
 
 const withAgy = (agy: Partial<AgentCapabilities['providers'][number]>) =>
   ({
@@ -44,8 +53,15 @@ beforeEach(() => {
     removeItem: (k) => void memory.delete(k),
   });
   catalogModule!.__resetModelCatalogsForTests();
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  choicesModule!.__resetEngineChoicesForTests();
+  choiceRequests = [];
+  answerChoices = async () => Response.json(REPORTED_LISTS());
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.startsWith('/api/agents/engine-choices')) {
+      choiceRequests.push(`${init?.method ?? 'GET'} ${url}`);
+      return answerChoices();
+    }
     if (url.startsWith('/api/ai/capabilities')) {
       return Response.json({ providers: [{ id: 'claude-agent-sdk', modelsSource: 'discovered', models: [{ id: 'sonnet', label: 'Sonnet 5.5 (latest)', default: true }] }] });
     }
@@ -117,12 +133,71 @@ describe.if(hasDom)('Antigravity in the Agents tab', () => {
 
   test('no efforts reported: no effort choice, and Start sends no effort', async () => {
     const launched: unknown[] = [];
+    // Its session offers no selects: the server's answer for the pick is two empty lists.
+    answerChoices = async () => Response.json({ models: [], efforts: [] });
     await render({ capabilities: withAgy({ models: [] }), onLaunch: (p) => { launched.push(p); return null; } });
     await openDetails('review');
     await act(async () => q('[data-launch-details="review"] [role="radio"][aria-label="Antigravity"]')!.click());
     expect(q('[data-launch-details="review"] [role="radiogroup"][aria-label="Effort"]')).toBeNull();
     await act(async () => q('[data-launch-start="review"]')!.click());
     expect(launched).toEqual([{ provider: 'antigravity', label: 'Code Review' }]);
+  });
+
+  // The server lists Antigravity from PATH alone (no models): its lists are read
+  // by starting agy, so only when a person picks it here, never on load.
+  const pickAgy = () => act(async () => q('[data-launch-details="review"] [role="radio"][aria-label="Antigravity"]')!.click());
+  const pickClaude = () => act(async () => q('[data-launch-details="review"] [role="radio"][aria-label="Claude"]')!.click());
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const modelOptions = async () => {
+    const row = [...host.querySelectorAll<HTMLElement>('[data-launch-details="review"] span')].find((s) => s.textContent === 'Model')!.parentElement!;
+    const field = row.querySelector<HTMLElement>('button[aria-expanded]')!;
+    await act(async () => field.click());
+    const names = [...row.querySelectorAll<HTMLElement>('button[aria-pressed]')].map((b) => b.textContent);
+    await act(async () => field.click());
+    return names;
+  };
+
+  test('not picked: its lists are never asked for', async () => {
+    await render({ capabilities: withAgy({}) });
+    await openDetails('review');
+    await openDetails('guide');
+    await settle();
+    expect(engineNames('review')).toEqual(['Claude', 'Codex', 'Antigravity']);
+    expect(choiceRequests).toEqual([]);
+  });
+
+  test('picked: one request; Default until the lists arrive, then its models and efforts', async () => {
+    let release!: () => void;
+    answerChoices = () => new Promise<Response>((resolve) => { release = () => resolve(Response.json(REPORTED_LISTS())); });
+    await render({ capabilities: withAgy({}) });
+    await openDetails('review');
+    await pickAgy();
+    expect(choiceRequests).toEqual(['POST /api/agents/engine-choices?engine=antigravity']);
+    expect(await modelOptions()).toEqual(['Default']);
+    expect(q('[data-launch-details="review"] [role="radiogroup"][aria-label="Effort"]')).toBeNull();
+    await act(async () => release());
+    await settle();
+    expect(await modelOptions()).toEqual(['Default', 'Flash (test)', 'Pro (test)']);
+    const efforts = [...host.querySelectorAll<HTMLElement>('[data-launch-details="review"] [role="radiogroup"][aria-label="Effort"] [role="radio"]')].map((b) => b.textContent);
+    expect(efforts).toEqual(['Default', 'Low', 'High']);
+    await pickClaude();
+    await pickAgy();
+    expect(choiceRequests.length).toBe(1);
+  });
+
+  test('a failed read leaves Default and is asked again on the next pick', async () => {
+    answerChoices = async () => Response.json({ error: 'Antigravity did not list its models' }, { status: 502 });
+    await render({ capabilities: withAgy({}) });
+    await openDetails('review');
+    await pickAgy();
+    await settle();
+    expect(await modelOptions()).toEqual(['Default']);
+    answerChoices = async () => Response.json(REPORTED_LISTS());
+    await pickClaude();
+    await pickAgy();
+    await settle();
+    expect(choiceRequests.length).toBe(2);
+    expect(await modelOptions()).toEqual(['Default', 'Flash (test)', 'Pro (test)']);
   });
 
   test('its run reads Antigravity, the model by its picker name, the effort, and runs again the same', async () => {

@@ -45,7 +45,7 @@ import { json, parseBody } from "./helpers.ts";
 import { crossOriginRefusalBody } from "../generated/request-origin.ts";
 import { checkServerSession, serverSessionMismatchBody } from "../generated/server-session.ts";
 import { isSameOriginRequest } from "./request-origin-guard.ts";
-import { probeAcpReviewChoices, startAcpReview } from "../generated/acp-review.ts";
+import { createAcpChoicesLoader, startAcpReview } from "../generated/acp-review.ts";
 
 // ---------------------------------------------------------------------------
 // Route prefixes
@@ -55,6 +55,9 @@ const BASE = "/api/agents";
 const JOBS = `${BASE}/jobs`;
 const JOBS_STREAM = `${JOBS}/stream`;
 const CAPABILITIES = `${BASE}/capabilities`;
+// POST ?engine=<id>: an ACP engine's model and effort lists, read from its own
+// session when a person picks it (starts the agent, so never on a GET).
+const ENGINE_CHOICES = `${BASE}/engine-choices`;
 
 // Providers whose command is owned by the server. Client-supplied argv is never
 // spawned for these — buildCommand must produce the command or the launch fails.
@@ -66,6 +69,7 @@ const SERVER_BUILT_PROVIDERS: ReadonlySet<string> = new Set([
 	"opencode",
 	"pi",
 	"copilot",
+	"antigravity",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -260,29 +264,41 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			})).then(() => undefined);
 
 	const markerModelsCache = new Map<string, MarkerModel[]>();
-	const acpEffortsCache = new Map<string, MarkerModel[]>();
+	const acpChoices = createAcpChoicesLoader();
 	async function buildCapabilitiesResponse(): Promise<AgentCapabilities> {
 		await capabilitiesReady;
 		const providers = await Promise.all(capabilities.map(async (c) => {
 			const engine = MARKER_ENGINES[c.id as MarkerEngineId];
 			if (!engine || !c.available) return c;
+			if (engine.acp) {
+				// Available from PATH alone: its lists come from its own session, read
+				// only when a person picks it (ENGINE_CHOICES); until then, unknown.
+				const known = acpChoices.known(engine.id);
+				return known ? { ...c, models: known.models, ...(known.efforts.length ? { efforts: known.efforts } : {}) } : c;
+			}
 			let models = markerModelsCache.get(engine.id);
 			if (!models) {
 				const program = await markerBinary(engine);
-				if (program && engine.acp) {
-					// Its models and efforts are what its own ACP session offers (acp-review.ts).
-					const choices = await probeAcpReviewChoices([program.name, "acp"], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
-					models = choices.models;
-					acpEffortsCache.set(engine.id, choices.efforts);
-				} else {
-					models = program ? await discoverMarkerModels(engine, program.name) : [];
-				}
+				models = program ? await discoverMarkerModels(engine, program.name) : [];
 				markerModelsCache.set(engine.id, models);
 			}
-			const efforts = acpEffortsCache.get(engine.id);
-			return { ...c, models, ...(efforts?.length ? { efforts } : {}) };
+			return { ...c, models };
 		}));
 		return { mode, providers, available: providers.some((p) => p.available) };
+	}
+
+	/** An ACP engine's model and effort lists, read from its own session (acp-review.ts). Mirrors packages/server/agent-jobs.ts. */
+	async function loadEngineChoices(engineId: string): Promise<{ status: number; body: unknown }> {
+		await capabilitiesReady;
+		const engine = MARKER_ENGINES[engineId as MarkerEngineId];
+		const cap = capabilities.find((c) => c.id === engineId);
+		if (!engine?.acp || !cap?.available) return { status: 404, body: { error: `No model list to read for ${engineId || "that engine"}` } };
+		const program = await markerBinary(engine);
+		if (!program) return { status: 404, body: { error: `${engine.name} is not installed` } };
+		const choices = await acpChoices.load(engine.id, [program.name, "acp"], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
+		return choices
+			? { status: 200, body: choices }
+			: { status: 502, body: { error: `${engine.name} did not list its models` } };
 	}
 
 	// --- SSE broadcasting ---
@@ -654,6 +670,17 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			// --- GET /api/agents/capabilities ---
 			if (url.pathname === CAPABILITIES && req.method === "GET") {
 				json(res, await buildCapabilitiesResponse());
+				return true;
+			}
+
+			// --- POST /api/agents/engine-choices?engine=<id> ---
+			if (url.pathname === ENGINE_CHOICES && req.method === "POST") {
+				if (!isSameOriginRequest(req)) {
+					json(res, crossOriginRefusalBody(), 403);
+					return true;
+				}
+				const { status, body } = await loadEngineChoices(url.searchParams.get("engine") ?? "");
+				json(res, body, status);
 				return true;
 			}
 

@@ -313,8 +313,12 @@ export const CLAUDE_JOB_ALLOWED_TOOLS: readonly string[] = [
  * Limitation, stated plainly: Claude Code matches rule TEXT, so these rules
  * cover the spellings a model normally writes, not every spelling a program
  * accepts (quoted option names, unusual abbreviations, a program reached by
- * absolute path). They narrow the model's reach; they are not a containment
- * boundary. Claude Code's sandbox is that boundary where it is enabled.
+ * absolute path). In a Claude job they narrow the model's reach; they are not
+ * a containment boundary there. Claude Code's sandbox is that boundary where
+ * it is enabled. Antigravity's review applies the same rules through
+ * claudeJobAdmitsPlainCommand, which refuses every command whose text could
+ * spell an option some other way (quotes, globs, escapes, variables), so for
+ * that review they are the gate on which commands it may run.
  */
 export const CLAUDE_JOB_DISALLOWED_TOOLS: readonly string[] = [
   "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch",
@@ -563,13 +567,40 @@ function isPlainAllowlistedCommand(command: unknown, allow: RegExp[], deny: RegE
 }
 
 /**
+ * Shell syntax that would make a command's text differ from the words its
+ * program receives, beyond the operators isPlainAllowlistedCommand refuses:
+ * quotes (a quoted option name or value slips past a deny rule's literal
+ * text), glob characters (a pattern expands to file names, which the folder
+ * under review chooses), and any whitespace or control character other than a
+ * plain space (a tab splits words where a deny rule expects a space). A
+ * review command needs none of them, except a single-quoted plain word (the
+ * jj prompts write `--from 'main'`): SINGLE_QUOTED_WORD removes those quotes
+ * first, so the rules match the word as the program gets it.
+ */
+const NOT_PLAIN_TEXT = /['"*?[\]]|[^\S ]|[\x00-\x1f\x7f]/;
+const SINGLE_QUOTED_WORD = /'([\w./@~^:+=-]*)'/g;
+
+/**
  * Whether Claude's review-job rules admit this one plain command
- * (CLAUDE_JOB_ALLOWED_TOOLS, minus CLAUDE_JOB_DISALLOWED_TOOLS, no shell
- * operators). Antigravity's review approves a shell command over ACP only on
- * this (acp-review.ts), so the two share one allowlist.
+ * (CLAUDE_JOB_ALLOWED_TOOLS, minus CLAUDE_JOB_DISALLOWED_TOOLS). Antigravity's
+ * review approves a shell command over ACP only on this (acp-review.ts), so
+ * it is that review's gate on what runs, and Plannotator enforces it itself:
+ * a command with shell operators, substitutions, redirects, variables, double
+ * quotes, glob characters or whitespace other than single-line spaces is
+ * refused outright, and single quotes only around a plain word (no space,
+ * glob or operator inside) are taken, with the quotes removed before the
+ * rules match. So the text the allow and deny rules match is the words the
+ * program gets. Claude's own review job does not use this: Claude Code
+ * enforces the same rules there.
  */
 export function claudeJobAdmitsPlainCommand(command: unknown): boolean {
-  return isPlainAllowlistedCommand(command, ruleMatchers(CLAUDE_JOB_ALLOWED_TOOLS.join(",")), ruleMatchers(CLAUDE_JOB_DISALLOWED_TOOLS.join(",")));
+  if (typeof command !== "string") return false;
+  const unquoted = command.trim().replace(SINGLE_QUOTED_WORD, "$1");
+  if (NOT_PLAIN_TEXT.test(unquoted)) return false;
+  // Git's `@{upstream}` / `@{1}` (a prompt instructs the first): braces with one word and no comma or `..`
+  // inside are not expanded by a shell; every other brace stays refused.
+  const text = unquoted.replace(/@\{[\w-]+\}/g, "@_");
+  return isPlainAllowlistedCommand(text, ruleMatchers(CLAUDE_JOB_ALLOWED_TOOLS.join(",")), ruleMatchers(CLAUDE_JOB_DISALLOWED_TOOLS.join(",")));
 }
 
 /**

@@ -105,7 +105,7 @@ afterEach(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe.if(posix)("pi: Antigravity review agent", () => {
-	test("not offered without agy; offered with it, with its session's models, never turning on Guided Review", async () => {
+	test("not offered without agy; offered with it from PATH alone (agy not started), never turning on Guided Review", async () => {
 		const first = await serve(makeMarkerNonce(), new Map());
 		try {
 			const body = (await (await fetch(`${first.base}/api/agents/capabilities`)).json()) as { providers: { id: string; available: boolean }[] };
@@ -119,10 +119,54 @@ describe.if(posix)("pi: Antigravity review agent", () => {
 			const body = (await (await fetch(`${second.base}/api/agents/capabilities`)).json()) as { providers: { id: string; available: boolean; models?: unknown }[] };
 			const agy = body.providers.find((p) => p.id === "antigravity")!;
 			expect(agy.available).toBe(true);
-			expect(agy.models).toEqual([{ id: "gemini-flash-test", label: "Flash (test)" }, { id: "gemini-pro-test", label: "Pro (test)" }]);
+			expect(agy.models).toBeUndefined();
 			expect(body.providers.find((p) => p.id === "guide")!.available).toBe(false);
+			await new Promise((r) => setTimeout(r, 200));
+			expect(fake.execs()).toEqual([]);
 		} finally {
 			await close(second.server);
+		}
+	});
+
+	test("picking it reads its session's models (a failed read is tried again); never for another site's page", async () => {
+		useFake({ failNew: { code: -32603, message: "busy" } });
+		const { server, base } = await serve(makeMarkerNonce(), new Map());
+		try {
+			const url = `${base}/api/agents/engine-choices?engine=antigravity`;
+			const cross = await fetch(url, { method: "POST", headers: { origin: "http://harbor.example", "sec-fetch-site": "cross-site" } });
+			expect(cross.status).toBe(403);
+			expect(fake.execs()).toEqual([]);
+			expect((await fetch(url, { method: "POST" })).status).toBe(502);
+			fake.set({ title: null, configOptions: [MODELS] });
+			const res = await fetch(url, { method: "POST" });
+			expect(res.status).toBe(200);
+			expect(((await res.json()) as { models: unknown[] }).models).toEqual([{ id: "gemini-flash-test", label: "Flash (test)" }, { id: "gemini-pro-test", label: "Pro (test)" }]);
+			const body = (await (await fetch(`${base}/api/agents/capabilities`)).json()) as { providers: { id: string; models?: unknown[] }[] };
+			expect(body.providers.find((p) => p.id === "antigravity")!.models!.length).toBe(2);
+			expect(fake.execs().length).toBe(2);
+		} finally {
+			await close(server);
+		}
+	});
+
+	test("a command sent by the browser is never run for it", async () => {
+		useFake({});
+		const handler = createAgentJobHandler({ mode: "review", getServerUrl: () => "http://localhost:1234", getCwd: () => root, buildCommand: async () => null });
+		const server = createServer(async (req, res) => {
+			if (!(await handler.handle(req, res, requestUrl(req)))) {
+				res.writeHead(404);
+				res.end();
+			}
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as { port: number };
+		try {
+			const res = await launch(`http://127.0.0.1:${address.port}`, { command: ["agy", "acp"] });
+			expect(res.status).toBeGreaterThanOrEqual(400);
+			await new Promise((r) => setTimeout(r, 200));
+			expect(fake.execs()).toEqual([]);
+		} finally {
+			await close(server);
 		}
 	});
 

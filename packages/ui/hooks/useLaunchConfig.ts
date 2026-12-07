@@ -11,6 +11,7 @@ import {
 import type { AgentCapabilities } from '../types';
 import { useAgentSettings, type ReviewEngine } from './useAgentSettings';
 import { useModelCatalogs, type ModelCatalogs } from './useModelCatalogs';
+import { useEngineChoices } from './useEngineChoices';
 import type { AgentLaunchParams } from './useAgentJobs';
 
 export type LaunchKind = 'review' | 'guide';
@@ -82,6 +83,8 @@ export interface LaunchSide {
 export interface LaunchConfig {
   review: LaunchSide;
   guide: LaunchSide;
+  /** The capabilities with lists read on pick filled in (useEngineChoices). */
+  capabilities: AgentCapabilities | null;
   catalogs: ModelCatalogs;
   profiles: LaunchProfile[];
   profileId: string;
@@ -115,6 +118,9 @@ export function useLaunchConfig(
   const pick = (saved: ReviewEngine, from: ReviewEngine[]) => (from.includes(saved) ? saved : (from[0] ?? saved));
   const reviewEngine = pick(s.reviewEngine, engines);
   const guideEngine = pick(s.guideEngine, guideEngines);
+
+  // An engine whose lists come from its own session (Antigravity) is asked only once picked here.
+  const listed = useEngineChoices(capabilities, reviewEngine);
 
   const loadCatalog = catalogs.load;
   useEffect(() => loadCatalog(reviewEngine), [loadCatalog, reviewEngine]);
@@ -192,7 +198,7 @@ export function useLaunchConfig(
     }
 
     const marker = engine as MarkerEngine;
-    const choices = markerModelChoices(capabilities, marker);
+    const choices = markerModelChoices(listed, marker);
     const savedKey = `${guide ? 'guide' : ''}${guide ? marker.charAt(0).toUpperCase() + marker.slice(1) : marker}` as keyof typeof s.savedModels;
     const saved = s.savedModels[savedKey];
     const model = markerModelInUse(saved, choices);
@@ -204,11 +210,11 @@ export function useLaunchConfig(
       antigravity: s.setAntigravityModel,
     }[marker];
     const agy = marker === 'antigravity';
-    const agyEfforts = agy ? antigravityEffortChoices(capabilities) : [];
+    const agyEfforts = agy ? antigravityEffortChoices(listed) : [];
     const agyEffort = markerModelInUse(s.antigravityEffort, agyEfforts);
     const thinking = agy ? agyEffort : guide ? s.guidePiThinking : s.piThinking;
     const setThinking = agy ? s.setAntigravityEffort : guide ? s.setGuidePiThinking : s.setPiThinking;
-    const discovered = (capabilities?.providers.find((p) => p.id === marker)?.models ?? []).length > 0;
+    const discovered = (listed?.providers.find((p) => p.id === marker)?.models ?? []).length > 0;
     const label = choices.find((c) => c.value === model)?.label ?? (model || 'Default');
     const sendModel = model && !(marker === 'cursor' && model.toLowerCase() === 'auto');
     const efforts = marker === 'pi' ? PI_THINKING : agyEfforts;
@@ -245,6 +251,7 @@ export function useLaunchConfig(
   return {
     review: side('review'),
     guide: side('guide'),
+    capabilities: listed,
     catalogs,
     profiles,
     profileId,

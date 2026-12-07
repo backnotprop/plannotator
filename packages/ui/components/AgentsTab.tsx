@@ -129,7 +129,7 @@ export const AgentsTab: React.FC<AgentsTabProps> = ({
                 <JobRow
                   key={job.id}
                   job={job}
-                  modelName={jobModelName(job, config.catalogs, capabilities)}
+                  modelName={jobModelName(job, config.catalogs, config.capabilities)}
                   findings={findings}
                   onOpen={() => openJob(job, findings)}
                   onDetails={onOpenJobDetail ? () => onOpenJobDetail(job.id) : undefined}

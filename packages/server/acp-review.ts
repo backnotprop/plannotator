@@ -21,16 +21,19 @@
  * allowlist admits (claudeJobAdmitsPlainCommand); every other request (edits,
  * deletes, moves, fetches, mode switches, anything unknown) is refused. The
  * client offers no file writing and no terminal (CLIENT_CAPABILITIES), so an
- * agent asking the client for either is refused too. A tool the agent runs
- * WITHOUT asking is outside this: what agy runs unasked is its own settings'.
+ * agent asking the client for either is refused too, and the files it serves
+ * (`fs/read_text_file`) are the review folder's only (`readRoot`). A session
+ * that offers a mode that asks first (READ_ONLY_MODE_IDS) is put in it. A tool
+ * the agent runs WITHOUT asking is outside this: what agy runs unasked is its
+ * own settings'.
  *
  * Node APIs only: vendored into the Pi build (vendor.sh).
  */
 
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModelSelect, type AcpClientInfo } from "@plannotator/acp-client/client";
+import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
+import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, type AcpClientInfo } from "@plannotator/acp-client/client";
 import { claudeJobAdmitsPlainCommand } from "./claude-review";
 import type { AcpReviewEvent } from "./marker-review";
 
@@ -40,6 +43,8 @@ const CLIENT_INFO: AcpClientInfo = { name: "plannotator-review", title: "Plannot
 export const ACP_REVIEW_INITIALIZE_MS = 60_000;
 /** How long `session/new` (and the model/effort choice) gets. */
 export const ACP_REVIEW_SESSION_MS = 60_000;
+/** How long Stop waits for the cancel to be written before it stops the process group anyway. */
+export const ACP_REVIEW_CANCEL_GRACE_MS = 1_000;
 
 /** The run line's error when agy has no sign-in (the review job's words). */
 export const ACP_REVIEW_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
@@ -63,17 +68,36 @@ interface ToolCallSeen {
 
 const ALLOWED_KINDS: ReadonlySet<string> = new Set(["read", "search", "think"]);
 
-/** The shell command an `execute` tool call names, from its raw input. */
+/**
+ * Session modes that ask before changing anything, the ids this codebase
+ * already knows (packages/acp-client/agents.ts): codex-acp's `read-only` and
+ * claude-agent-acp's `plan`. Antigravity's own mode ids are not documented; a
+ * review selects one of these only when its session offers it.
+ */
+export const READ_ONLY_MODE_IDS: readonly string[] = ["read-only", "plan"];
+
+const COMMAND_FIELDS = ["command", "commandLine", "CommandLine", "cmd"] as const;
+
+/**
+ * The shell command an `execute` tool call names, from its raw input. Null
+ * (so refused) when it names none, or more than one different command across
+ * its command fields: the request is judged on exactly the command that runs.
+ * An argument list counts only when no argument holds whitespace (joined, it
+ * reads as the same words).
+ */
 export function acpCommandOf(rawInput: unknown): string | null {
   if (typeof rawInput === "string") return rawInput;
   if (!rawInput || typeof rawInput !== "object") return null;
   const input = rawInput as Record<string, unknown>;
-  for (const key of ["command", "commandLine", "CommandLine", "cmd"]) {
+  const found = new Set<string>();
+  for (const key of COMMAND_FIELDS) {
     const value = input[key];
-    if (typeof value === "string" && value.trim()) return value;
-    if (Array.isArray(value) && value.every((v) => typeof v === "string")) return value.join(" ");
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "string" && value.trim()) found.add(value.trim());
+    else if (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v !== "" && !/\s/.test(v))) found.add(value.join(" "));
+    else return null;
   }
-  return null;
+  return found.size === 1 ? [...found][0]! : null;
 }
 
 /**
@@ -90,10 +114,13 @@ export function acpReviewAllows(call: ToolCallSeen): boolean {
 
 /**
  * The answer to a permission request. Allow picks only an option of ACP's
- * `allow_once` kind (never "always"); refuse picks `reject_once`, else another
- * reject kind, else an option named Deny or Reject; with none that fits, the
- * request is answered cancelled. `seen` is what earlier `tool_call` updates
- * said about the same call (a request may carry only its id).
+ * `allow_once` kind (never "always"); a request this review refuses, or one it
+ * would allow that offers no `allow_once`, picks `reject_once`, else another
+ * reject kind, else an option named Deny or Reject. With none of those the
+ * request is answered `cancelled`: ACP's RequestPermissionOutcome has only
+ * `selected` (one of the offered options) and `cancelled`, so there is no
+ * other way to decline. `seen` is what earlier `tool_call` updates said about
+ * the same call (a request may carry only its id).
  */
 export function acpReviewPermission(request: RequestPermissionRequest, seen?: ToolCallSeen): { response: RequestPermissionResponse; allowed: boolean; call: ToolCallSeen } {
   const call: ToolCallSeen = {
@@ -101,17 +128,16 @@ export function acpReviewPermission(request: RequestPermissionRequest, seen?: To
     title: request.toolCall.title ?? seen?.title ?? null,
     rawInput: request.toolCall.rawInput ?? seen?.rawInput,
   };
-  const allowed = acpReviewAllows(call);
   const options = request.options;
-  const option = allowed
-    ? options.find((o) => o.kind === "allow_once")
-    : (options.find((o) => o.kind === "reject_once")
-      ?? options.find((o) => typeof o.kind === "string" && o.kind.startsWith("reject_"))
-      ?? options.find((o) => !o.kind && /^(deny|reject)\b/i.test(String(o.name ?? o.optionId))));
+  const allowOnce = acpReviewAllows(call) ? options.find((o) => o.kind === "allow_once") : undefined;
+  const option = allowOnce
+    ?? options.find((o) => o.kind === "reject_once")
+    ?? options.find((o) => typeof o.kind === "string" && o.kind.startsWith("reject_"))
+    ?? options.find((o) => !o.kind && /^(deny|reject)\b/i.test(String(o.name ?? o.optionId)));
   const response: RequestPermissionResponse = option
     ? { outcome: { outcome: "selected", optionId: option.optionId } }
     : { outcome: { outcome: "cancelled" } };
-  return { response, allowed: allowed && !!option, call };
+  return { response, allowed: !!allowOnce, call };
 }
 
 // ---------------------------------------------------------------------------
@@ -231,6 +257,40 @@ export class AcpReviewProcess extends EventEmitter {
     return decision.response;
   }
 
+  /**
+   * Put the session in a mode that asks before it changes anything, when it
+   * offers one (READ_ONLY_MODE_IDS, as a `session/set_mode` mode or a `mode`
+   * config option); a session already in one is left as it is. None offered,
+   * or the switch failed: one line on the job's log, and the review goes on in
+   * the agent's own mode. Returns the config options after any change.
+   */
+  private async enterReadOnlyMode(client: AcpClient, sessionId: string, modes: SessionModeState | null | undefined, configOptions: readonly SessionConfigOption[] | null | undefined): Promise<readonly SessionConfigOption[] | null | undefined> {
+    const select = readModeSelect(configOptions);
+    const current = select?.current ?? modes?.currentModeId;
+    if (current && READ_ONLY_MODE_IDS.includes(current)) {
+      this.emitEvent({ type: "session", note: `Antigravity is in its ${current} mode` });
+      return configOptions;
+    }
+    const viaConfig = select ? READ_ONLY_MODE_IDS.find((id) => select.options.some((o) => o.value === id)) : undefined;
+    const viaModes = !viaConfig && modes ? READ_ONLY_MODE_IDS.find((id) => modes.availableModes.some((m) => m.id === id)) : undefined;
+    try {
+      if (select && viaConfig) {
+        const after = await client.setConfigOption(sessionId, select.configId, viaConfig);
+        this.emitEvent({ type: "session", note: `Antigravity is in its ${viaConfig} mode` });
+        return after;
+      }
+      if (viaModes) {
+        await client.setMode(sessionId, viaModes);
+        this.emitEvent({ type: "session", note: `Antigravity is in its ${viaModes} mode` });
+        return configOptions;
+      }
+      this.emitEvent({ type: "session", note: "Antigravity offers no read-only mode; it runs in its own mode and asks before it writes" });
+    } catch (err) {
+      this.emitEvent({ type: "session", note: `Antigravity stayed in its own mode: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    return configOptions;
+  }
+
   /** Choose the requested model and effort when the session offers them; say so when it does not. */
   private async applyChoices(client: AcpClient, sessionId: string, configOptions: readonly SessionConfigOption[] | null | undefined): Promise<void> {
     let options = configOptions ?? [];
@@ -269,7 +329,8 @@ export class AcpReviewProcess extends EventEmitter {
           onStderr: (text) => this.stderr.write(text),
         },
         CLIENT_INFO,
-        { env, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal },
+        // Files it asks this client for are served from the review's folder only.
+        { env, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal, readRoot: cwd },
       );
       this.client = client;
       this.pid = client.pid;
@@ -278,7 +339,9 @@ export class AcpReviewProcess extends EventEmitter {
       const session = await withTimeout(client.newSession(cwd, []), sessionMs, `Antigravity did not start a session within ${Math.round(sessionMs / 1000)} s.`);
       this.sessionId = session.sessionId;
       if (this.killed) throw new Error("stopped");
-      await withTimeout(this.applyChoices(client, session.sessionId, session.configOptions), sessionMs, `Antigravity did not take the model choice within ${Math.round(sessionMs / 1000)} s.`);
+      const configOptions = await withTimeout(this.enterReadOnlyMode(client, session.sessionId, session.modes, session.configOptions), sessionMs, `Antigravity did not take the mode choice within ${Math.round(sessionMs / 1000)} s.`);
+      if (this.killed) throw new Error("stopped");
+      await withTimeout(this.applyChoices(client, session.sessionId, configOptions), sessionMs, `Antigravity did not take the model choice within ${Math.round(sessionMs / 1000)} s.`);
       const result = await client.prompt(session.sessionId, prompt);
       this.emitEvent({ type: "end", stopReason: String(result.stopReason) });
       exitCode = this.killed || result.stopReason === "cancelled" ? 1 : 0;
@@ -310,14 +373,23 @@ export class AcpReviewProcess extends EventEmitter {
     this.resolveExit(code);
   }
 
-  /** Stop: cancel the turn (open approvals answer cancelled), then stop the process group. */
+  /**
+   * Stop: cancel the turn (open approvals answer cancelled), then stop the
+   * process group, once the cancel is written or after ACP_REVIEW_CANCEL_GRACE_MS
+   * at the latest (a write to an agent that stopped reading never finishes).
+   */
   kill(): boolean {
     if (this.exitCode !== null) return false;
     this.killed = true;
     this.controller.abort();
     const client = this.client;
-    if (client && this.sessionId) void client.cancel(this.sessionId).finally(() => client.dispose());
-    else client?.dispose();
+    if (client && this.sessionId) {
+      const stop = setTimeout(() => client.dispose(), ACP_REVIEW_CANCEL_GRACE_MS);
+      void client.cancel(this.sessionId).finally(() => {
+        clearTimeout(stop);
+        client.dispose();
+      });
+    } else client?.dispose();
     return true;
   }
 }
@@ -342,11 +414,12 @@ export interface AcpReviewChoices {
  * The models and efforts the agent offers, read the way Guided Reviews in VS
  * Code reads them (controller.ts probeAgentOptions): start it, open a session
  * (`session/new`, nothing prompted), read its `model` and effort selects, stop
- * it. Empty lists when it fails or takes longer than `timeoutMs`: the picker
- * then offers only "Default".
+ * it (dispose stops the process group; no `session/close`, which could wait
+ * past the time limit). Null when it fails or takes longer than `timeoutMs`;
+ * empty lists when its session offers no select (the picker offers only
+ * "Default" either way).
  */
-export async function probeAcpReviewChoices(command: string[], cwd: string, env: Record<string, string | undefined>, timeoutMs = 15_000): Promise<AcpReviewChoices> {
-  const none: AcpReviewChoices = { models: [], efforts: [] };
+export async function probeAcpReviewChoices(command: string[], cwd: string, env: Record<string, string | undefined>, timeoutMs = 15_000): Promise<AcpReviewChoices | null> {
   const controller = new AbortController();
   let client: AcpClient | null = null;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -355,22 +428,53 @@ export async function probeAcpReviewChoices(command: string[], cwd: string, env:
       { command: command[0]!, args: command.slice(1), cwd },
       { onUpdate: () => {}, requestPermission: async () => ({ outcome: { outcome: "cancelled" } }) },
       CLIENT_INFO,
-      { env, augmentPath: false, signal: controller.signal },
+      { env, augmentPath: false, signal: controller.signal, readRoot: cwd },
     );
     client = await started;
-    const aborted = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true }));
+    const aborted = new Promise<never>((_, reject) => {
+      if (controller.signal.aborted) reject(new Error("timeout"));
+      controller.signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
+    });
     const session = await Promise.race([client.newSession(cwd, []), aborted]);
     const model = readModelSelect(session.configOptions);
     const effort = readEffortSelect(session.configOptions);
-    await client.closeSession(session.sessionId);
     return {
       models: (model?.options ?? []).map((o) => ({ id: o.value, label: o.name })),
       efforts: (effort?.options ?? []).map((o) => ({ id: o.value, label: o.name })),
     };
   } catch {
-    return none;
+    return null;
   } finally {
     clearTimeout(timer);
     client?.dispose();
   }
+}
+
+/**
+ * The model and effort lists of each ACP review engine, read only when a
+ * person picks that engine (POST /api/agents/engine-choices), never for a
+ * page load or the capabilities response. One probe at a time per engine; a
+ * successful one is kept for the server's life, a failed one is forgotten so
+ * the next pick tries again.
+ */
+export function createAcpChoicesLoader(probe: typeof probeAcpReviewChoices = probeAcpReviewChoices) {
+  const known = new Map<string, AcpReviewChoices>();
+  const running = new Map<string, Promise<AcpReviewChoices | null>>();
+  return {
+    /** The lists a finished probe read, else undefined (not read yet, or the last try failed). */
+    known: (engineId: string): AcpReviewChoices | undefined => known.get(engineId),
+    load(engineId: string, command: string[], cwd: string, env: Record<string, string | undefined>): Promise<AcpReviewChoices | null> {
+      const done = known.get(engineId);
+      if (done) return Promise.resolve(done);
+      let run = running.get(engineId);
+      if (!run) {
+        run = probe(command, cwd, env).then((choices) => {
+          if (choices) known.set(engineId, choices);
+          return choices;
+        }).finally(() => running.delete(engineId));
+        running.set(engineId, run);
+      }
+      return run;
+    },
+  };
 }

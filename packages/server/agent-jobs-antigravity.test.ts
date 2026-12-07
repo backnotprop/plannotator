@@ -4,11 +4,11 @@
  * on a PATH of a scratch folder plus /usr/bin:/bin. The real agy is never run.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
-import { ACP_REVIEW_SIGNED_OUT, acpReviewPermission, startAcpReview } from "./acp-review";
+import { ACP_REVIEW_CANCEL_GRACE_MS, ACP_REVIEW_SIGNED_OUT, acpCommandOf, acpReviewPermission, startAcpReview } from "./acp-review";
 import { createAgentJobHandler, type AgentJobInfo } from "./agent-jobs";
 import {
   buildMarkerCommand,
@@ -89,6 +89,9 @@ async function capabilities(h: ReturnType<typeof handler>) {
   return body.providers;
 }
 
+/** The Agents tab's request when a person picks the engine. */
+const choices = async (h: ReturnType<typeof createAgentJobHandler>, id = "antigravity") => (await req(h as ReturnType<typeof handler>, `/api/agents/engine-choices?engine=${id}`, { method: "POST" }))!;
+
 async function launch(h: ReturnType<typeof handler>, extra: Record<string, unknown> = {}): Promise<AgentJobInfo> {
   const res = await req(h, "/api/agents/jobs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "antigravity", ...extra }) });
   expect(res!.status).toBe(201);
@@ -149,26 +152,85 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(res!.status).toBe(400);
   });
 
-  test("offered with agy on PATH: its models and efforts are its session's own, and it never turns on Guided Review", async () => {
+  test("offered with agy on PATH from PATH alone: the capabilities never start agy, and it never turns on Guided Review", async () => {
     useFake({ configOptions: [MODELS, EFFORTS] });
     const h = handler(makeMarkerNonce(), new Map());
     const providers = await capabilities(h);
     const agy = providers.find((p) => p.id === "antigravity")!;
     expect(agy.available).toBe(true);
-    expect(agy.models).toEqual([{ id: "gemini-flash-test", label: "Flash (test)" }, { id: "gemini-pro-test", label: "Pro (test)" }]);
-    expect(agy.efforts).toEqual([{ id: "low", label: "Low" }, { id: "high", label: "High" }]);
+    expect(agy.models).toBeUndefined();
+    expect(agy.efforts).toBeUndefined();
     expect(providers.find((p) => p.id === "guide")!.available).toBe(false);
+    await capabilities(h);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(fake.execs()).toEqual([]);
+  });
+
+  test("picking it reads its session's models and efforts once; the capabilities then carry them", async () => {
+    useFake({ configOptions: [MODELS, EFFORTS] });
+    const h = handler(makeMarkerNonce(), new Map());
+    const res = await choices(h);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      models: [{ id: "gemini-flash-test", label: "Flash (test)" }, { id: "gemini-pro-test", label: "Pro (test)" }],
+      efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }],
+    });
     // The probe opened a session and prompted nothing.
     expect(fake.rpc("session/new").length).toBe(1);
     expect(fake.rpc("session/prompt").length).toBe(0);
+    const agy = (await capabilities(h)).find((p) => p.id === "antigravity")!;
+    expect(agy.models!.map((m) => m.id)).toEqual(["gemini-flash-test", "gemini-pro-test"]);
+    expect(agy.efforts!.map((e) => e.id)).toEqual(["low", "high"]);
+    expect((await choices(h)).status).toBe(200);
+    expect(fake.execs().length).toBe(1);
   });
 
-  test("no model select in its session: no models, no efforts (the picker offers Default)", async () => {
+  test("a failed read is not kept: the next pick tries again", async () => {
+    useFake({ failNew: { code: -32603, message: "busy" } });
+    const h = handler(makeMarkerNonce(), new Map());
+    expect((await choices(h)).status).toBe(502);
+    expect((await capabilities(h)).find((p) => p.id === "antigravity")!.models).toBeUndefined();
+    fake.set({ title: null, configOptions: [MODELS] });
+    const res = await choices(h);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { models: unknown[] }).models.length).toBe(2);
+    expect(fake.execs().length).toBe(2);
+  });
+
+  test("no model select in its session: empty lists (the picker offers Default)", async () => {
     useFake({});
-    const agy = (await capabilities(handler(makeMarkerNonce(), new Map()))).find((p) => p.id === "antigravity")!;
-    expect(agy.available).toBe(true);
-    expect(agy.models).toEqual([]);
-    expect(agy.efforts).toBeUndefined();
+    const res = await choices(handler(makeMarkerNonce(), new Map()));
+    expect(await res.json()).toEqual({ models: [], efforts: [] });
+  });
+
+  test("the read does not wait on session/close, which an agent may never answer", async () => {
+    useFake({ configOptions: [MODELS], closeHangs: true });
+    const started = Date.now();
+    const res = await choices(handler(makeMarkerNonce(), new Map()));
+    expect(res.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(fake.rpc("session/close")).toEqual([]);
+    const pid = fake.starts().at(-1)!.pid;
+    await until(() => !fake.alive(pid), 6000);
+  });
+
+  test("only for an ACP engine, and never for another site's page", async () => {
+    useFake({ configOptions: [MODELS] });
+    const h = handler(makeMarkerNonce(), new Map());
+    expect((await choices(h, "cursor")).status).toBe(404);
+    const cross = await req(h, "/api/agents/engine-choices?engine=antigravity", { method: "POST", headers: { origin: "http://harbor.example", "sec-fetch-site": "cross-site" } });
+    expect(cross!.status).toBe(403);
+    expect((await req(h, "/api/agents/engine-choices?engine=antigravity"))).toBeNull();
+    expect(fake.execs()).toEqual([]);
+  });
+
+  test("a command sent by the browser is never run for it", async () => {
+    useFake({});
+    const h = createAgentJobHandler({ mode: "review", getServerUrl: () => "http://localhost:1234", getCwd: () => root, buildCommand: async () => null });
+    const res = await req(h, "/api/agents/jobs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "antigravity", command: ["agy", "acp"] }) });
+    expect(res!.status).toBeGreaterThanOrEqual(400);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(fake.execs()).toEqual([]);
   });
 
   test("a review: one prompt turn with the job's prompt, the chosen model and effort, progress on the live log, findings parsed", async () => {
@@ -279,13 +341,104 @@ describe.if(posix)("acp-review run", () => {
     expect(reduceMarkerStream(ok, engine).providerError).toBeNull();
   });
 
-  test("a request with no allow_once option is never allowed by another allow kind", () => {
+  test("a request with no allow_once option is never allowed by another allow kind: it is declined with its reject option", () => {
     const { response, allowed } = acpReviewPermission({
       sessionId: "s",
       toolCall: { toolCallId: "t", kind: "read", title: "Read a file" },
       options: [{ optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "no", name: "Deny", kind: "reject_once" }],
     });
     expect(allowed).toBe(false);
+    expect(response).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+  });
+
+  test("a refused request that offers no reject option is answered cancelled (ACP's only other outcome)", () => {
+    const { response, allowed } = acpReviewPermission({
+      sessionId: "s",
+      toolCall: { toolCallId: "t", kind: "edit", title: "Edit src/ledger.ts" },
+      options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }],
+    });
+    expect(allowed).toBe(false);
     expect(response).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  test("a command request is judged on the one command it names: two different command fields are refused", () => {
+    const ask = (rawInput: Record<string, unknown>) => acpReviewPermission({
+      sessionId: "s",
+      toolCall: { toolCallId: "t", kind: "execute", title: "Run", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }],
+    }).allowed;
+    expect(ask({ command: "git diff HEAD~1" })).toBe(true);
+    expect(ask({ command: "git diff HEAD~1", CommandLine: "git diff HEAD~1" })).toBe(true);
+    expect(ask({ command: "git diff HEAD~1", cmd: "rm -rf src" })).toBe(false);
+    expect(ask({ commandLine: "git status", CommandLine: "git diff --output=notes.txt" })).toBe(false);
+    expect(ask({ command: ["git", "diff", "HEAD~1"] })).toBe(true);
+    expect(ask({ command: ["git", "diff", "HEAD --output=notes.txt"] })).toBe(false);
+    expect(ask({ command: "git diff", cmd: 7 })).toBe(false);
+    expect(acpCommandOf({ command: "git diff", cmd: "rm -rf src" })).toBeNull();
+  });
+
+  test("Stop ends agy even when the cancel never gets written", async () => {
+    useFake({ turnMs: 600_000 });
+    const proc = startAcpReview({ command: ["agy", "acp"], cwd: root, env: { ...process.env }, prompt: "review" });
+    await until(() => fake.rpc("session/prompt").length > 0);
+    const client = (proc as unknown as { client: { cancel: () => Promise<void> } }).client;
+    client.cancel = () => new Promise<void>(() => {});
+    const pid = fake.starts().at(-1)!.pid;
+    expect(proc.kill()).toBe(true);
+    await until(() => !fake.alive(pid), ACP_REVIEW_CANCEL_GRACE_MS + 6000);
+    expect(await proc.exited).toBe(1);
+    expect(fake.rpc("session/cancel")).toEqual([]);
+  });
+});
+
+describe.if(posix)("acp-review: what a review may read and which mode it runs in", () => {
+  const nonce = makeMarkerNonce();
+  const folder = () => {
+    const dir = realpathSync(mkdtempSync(join(root, "ledger-")));
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src", "ledger.ts"), "export const total = 1;\n");
+    writeFileSync(join(root, "outside-notes.txt"), "not for the review\n");
+    symlinkSync(join(root, "outside-notes.txt"), join(dir, "src", "notes-link.txt"));
+    return dir;
+  };
+  const run = async (dir: string) => {
+    const proc = startAcpReview({ command: ["agy", "acp"], cwd: dir, env: { ...process.env }, prompt: `review\n${buildMarkerOutputContract(nonce)}` });
+    let stdout = "";
+    proc.stdout.on("data", (c: Buffer) => (stdout += c.toString()));
+    expect(await proc.exited).toBe(0);
+    return stdout;
+  };
+  const reads = () => fake.answers().filter((a) => a.method === "fs/read_text_file").map((a) => a.result as { content?: string; error?: { message: string } });
+
+  test("a file inside the review's folder is served; `..`, another absolute path and a symlink out are refused", async () => {
+    const dir = folder();
+    useFake({ readFiles: [join(dir, "src", "ledger.ts"), `${dir}/src/../../outside-notes.txt`,join(root, "outside-notes.txt"), join(dir, "src", "notes-link.txt"), "/etc/hosts", join(dir, "src")] });
+    await run(dir);
+    const answers = reads();
+    expect(answers.length).toBe(6);
+    expect(answers[0]).toEqual({ content: "export const total = 1;\n" });
+    for (const a of answers.slice(1, 5)) {
+      expect(a.content).toBeUndefined();
+      expect(a.error!.message).toBeDefined();
+    }
+    expect(JSON.stringify(answers)).not.toContain("not for the review");
+    expect(answers[5].content).toBeUndefined();
+  });
+
+  test("a session that offers a read-only mode is put in it; one that offers none says so on the log", async () => {
+    const dir = folder();
+    useFake({ modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }] } });
+    const withMode = await run(dir);
+    expect(fake.rpc("session/set_mode").map((c) => c.params.modeId)).toEqual(["plan"]);
+    expect(withMode).toContain("is in its plan mode");
+
+    useFake({ configOptions: [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "agent", options: [{ value: "agent", name: "Agent" }, { value: "read-only", name: "Read only" }] }] });
+    await run(dir);
+    expect(fake.rpc("session/set_config_option").map((c) => [c.params.configId, c.params.value])).toEqual([["mode", "read-only"]]);
+
+    useFake({ modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "yolo", name: "Yolo" }] } });
+    const none = await run(dir);
+    expect(fake.rpc("session/set_mode")).toEqual([]);
+    expect(none).toContain("offers no read-only mode");
   });
 });

@@ -58,9 +58,17 @@ export interface FakeAgyLaunchState {
   failPrompt?: { code: number; message: string };
   /** `initialize` is never answered. */
   hangInitialize?: boolean;
+  /** `session/new`'s `modes` (ACP session modes); `session/set_mode` changes the current one. */
+  modes?: { currentModeId: string; availableModes: { id: string; name: string }[] };
+  /** `initialize` advertises `session/close`, which is then never answered. */
+  closeHangs?: boolean;
+  /** Before the reply, ask the client for these files (`fs/read_text_file`), one at a time, each logged with its answer. */
+  readFiles?: string[];
 }
 
 export type FakeAgyLaunchCall =
+  /** Every run of the program, before it reads anything (a probe or a launch that never got to `initialize` included). */
+  | { event: "exec"; pid: number; argv: string[] }
   | { event: "mcp"; pid: number; source: "own" | "passed"; name: string; command: string; args: string[]; env: Record<string, string> }
   | { event: "start"; pid: number; cwd: string; argv: string[]; env: Record<string, string> }
   | { event: "call"; pid: number; method: string; params: Record<string, any> }
@@ -74,6 +82,7 @@ const dir = __dirname;
 const log = (line) => fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stringify({ pid: process.pid, ...line }) + "\n");
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
 const args = process.argv.slice(2);
+log({ event: "exec", argv: args });
 if (args[0] !== "acp" || state().noAcp) { process.stderr.write("agy: unknown command \"" + (args[0] || "") + "\"\n"); process.exit(2); }
 const env = {};
 for (const name of ["HOME", "LOGIN_ONLY", "PLANNOTATOR_PORT", "PLANNOTATOR_DATA_DIR"]) if (process.env[name] !== undefined) env[name] = process.env[name];
@@ -88,6 +97,7 @@ const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16
 let session = null;
 let active = null;
 let configNow = null;
+let modeNow = null;
 const asked = new Map();
 let nextAsk = 0;
 const ask = (method, params) => new Promise((resolve) => { const id = nextAsk++; asked.set(id, { method, resolve }); send({ id, method, params }); });
@@ -110,6 +120,10 @@ async function runTurn(turn) {
   const s = state();
   if (s.title !== null) update({ sessionUpdate: "session_info_update", title: s.title || "Tidy the release notes" });
   if (s.failPrompt) { active = null; return send({ id: turn.rpcId, error: s.failPrompt }); }
+  for (const file of s.readFiles || []) {
+    await ask("fs/read_text_file", { sessionId: session, path: file });
+    if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
+  }
   for (const t of s.askTools || []) {
     const toolCallId = "call-" + hex(8);
     update({ sessionUpdate: "tool_call", toolCallId, title: t.title, kind: t.kind, status: "pending", rawInput: t.rawInput });
@@ -168,8 +182,15 @@ function handle(msg) {
       if (now.hangInitialize) return;
       const info = { name: "Antigravity ACP Server" };
       if (now.version !== null) info.version = now.version || "1.6.0";
-      return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [], agentInfo: info });
+      const caps = now.closeHangs ? { loadSession: true, sessionCapabilities: { close: {} } } : { loadSession: true };
+      return reply({ protocolVersion: 1, agentCapabilities: caps, authMethods: [], agentInfo: info });
     }
+    case "session/close":
+      if (now.closeHangs) return;
+      return reply({});
+    case "session/set_mode":
+      modeNow = p.modeId;
+      return reply({});
     case "session/new":
       if (now.signedOut) return fail("Authentication required", -32000);
       if (now.refuseMcp) return fail("Invalid params: mcpServers", -32602);
@@ -177,7 +198,8 @@ function handle(msg) {
       session = hex(8) + "-" + hex(4) + "-" + hex(4) + "-" + hex(4) + "-" + hex(12);
       runMcp(now, p.mcpServers);
       configNow = now.configOptions || null;
-      return reply(configNow ? { sessionId: session, configOptions: configNow } : { sessionId: session });
+      modeNow = now.modes ? now.modes.currentModeId : null;
+      return reply({ sessionId: session, ...(configNow ? { configOptions: configNow } : {}), ...(now.modes ? { modes: now.modes } : {}) });
     case "session/set_config_option": {
       configNow = (configNow || []).map((o) => (o.id === p.configId ? { ...o, currentValue: p.value } : o));
       return reply({ configOptions: configNow });
@@ -224,6 +246,8 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
     calls,
     rpc,
     starts: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "start" }> => call.event === "start"),
+    /** Every time the program ran at all. */
+    execs: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "exec" }> => call.event === "exec"),
     answers: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "answer" }> => call.event === "answer"),
     /** The MCP servers each process ran, with the env each got. */
     mcp: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "mcp" }> => call.event === "mcp"),

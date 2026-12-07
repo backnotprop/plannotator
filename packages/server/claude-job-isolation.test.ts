@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allowedToolsOf, buildClaudeCommand, claudeRulesAdmit, detectClaudeShellBlocked, disallowedToolsOf } from "./claude-review";
+import { allowedToolsOf, buildClaudeCommand, claudeJobAdmitsPlainCommand, claudeRulesAdmit, detectClaudeShellBlocked, disallowedToolsOf } from "./claude-review";
 import { buildAgentReviewUserMessage, getLocalDiffInstruction } from "./agent-review-message";
 import type { DiffType } from "./vcs";
 import type { PRMetadata } from "./pr";
@@ -177,6 +177,81 @@ describe("Claude job allowlist vs the commands the prompts instruct", () => {
     // Deny rules win over an allowed prefix.
     expect(admitted("git diff --output=review.patch")).toBe(false);
     expect(admitted("git diff HEAD --output review.patch")).toBe(false);
+  });
+
+  // Antigravity's review approves a shell command only on claudeJobAdmitsPlainCommand
+  // (acp-review.ts), and the agent may run it through a shell: the rules must see the words
+  // the program gets, so quoting, globbing and odd whitespace are refused outright.
+  describe("claudeJobAdmitsPlainCommand (the gate for Antigravity's review)", () => {
+    const instructed = (): string[] => {
+      const pr = { url: "https://github.com/o/r/pull/7", baseBranch: "main" } as PRMetadata;
+      const text = buildAgentReviewUserMessage("", "branch" as DiffType, { hasLocalAccess: true }, pr);
+      return [
+        ...diffTypes.flatMap((t) => promptCommands(getLocalDiffInstruction(t, "main")?.inspect ?? "")),
+        text.match(/git diff origin\/\S+/)![0],
+        "gh pr view https://github.com/o/r/pull/7", "gh pr diff 7",
+        "gh issue view 123", "glab mr view 7", "glab mr diff 7", "glab issue view 12",
+        "git diff HEAD~1", "git log -n 5 --format=%h:%s", "git show HEAD:src/ledger.ts", "wc -l src/ledger.ts",
+      ];
+    };
+
+    test("every command the rules admit for a Claude job is still admitted, except jj revsets that need shell quoting", () => {
+      const cmds = instructed();
+      expect(cmds.length).toBeGreaterThan(10);
+      const refused: string[] = [];
+      for (const cmd of cmds) {
+        expect([cmd, admitted(cmd)]).toEqual([cmd, true]);
+        if (!claudeJobAdmitsPlainCommand(cmd)) refused.push(cmd);
+      }
+      // A revset in quotes with parentheses and `&` was never a plain command; the agent is told no and runs another.
+      expect(cmds).toContain("jj diff --git --from 'main' --to @");
+      for (const cmd of refused) expect([cmd, /^jj \S+ .*'[^']*\(/.test(cmd)]).toEqual([cmd, true]);
+    });
+
+    test("a quoted option that writes a file is refused", () => {
+      for (const cmd of [
+        'git diff "--output=/tmp/harbor/notes.txt"',
+        "git diff '--output=/tmp/harbor/notes.txt'",
+        'git diff --"output"=notes.txt',
+        "git log -p --'out'put=notes.txt",
+        'jj diff "--tool=vim"',
+      ]) expect([cmd, claudeJobAdmitsPlainCommand(cmd)]).toEqual([cmd, false]);
+    });
+
+    test("a double-quoted path, or a single-quoted one with a space or glob, is refused, even for a read", () => {
+      for (const cmd of ['git show "HEAD:src/ledger.ts"', "wc -l 'src/ledger notes.ts'", 'git log -- "src/ledger.ts"', "git ls-files 'src/*.ts'", "git show 'HEAD:src/ledger.ts"]) {
+        expect([cmd, claudeJobAdmitsPlainCommand(cmd)]).toEqual([cmd, false]);
+      }
+    });
+
+    test("a single-quoted plain word is read as the word itself: allowed reads pass, a quoted deny pattern does not", () => {
+      expect(claudeJobAdmitsPlainCommand("jj diff --git --from 'main' --to @")).toBe(true);
+      expect(claudeJobAdmitsPlainCommand("git show 'HEAD:src/ledger.ts'")).toBe(true);
+      expect(claudeJobAdmitsPlainCommand("git diff 'HEAD'~1 --output=notes.txt")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("git diff --o'utput=notes.txt'")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("'git' -c core.pager=less log")).toBe(false);
+    });
+
+    test("globs, tabs and escapes that could reach an option another way are refused", () => {
+      for (const cmd of [
+        "git diff -[-]output=notes.txt",
+        "git diff --o?tput=notes.txt",
+        "git ls-files *.ts",
+        "git diff\t--output=notes.txt",
+        "git diff \\--output=notes.txt",
+        "git diff $OUT",
+        "git diff --o{utput=notes.txt,}",
+        "git diff @{-1,--output=notes.txt}",
+      ])expect([JSON.stringify(cmd), claudeJobAdmitsPlainCommand(cmd)]).toEqual([JSON.stringify(cmd), false]);
+    });
+
+    test("the deny rules still hold for unquoted text, and non-strings are refused", () => {
+      expect(claudeJobAdmitsPlainCommand("git diff --output=notes.txt")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("git diff  --output=notes.txt")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand("git -c core.pager=less log")).toBe(false);
+      expect(claudeJobAdmitsPlainCommand(null)).toBe(false);
+      expect(claudeJobAdmitsPlainCommand(["git", "diff"])).toBe(false);
+    });
   });
 
   test("a refused command that a deny rule covers never reads as a blocked shell", () => {
