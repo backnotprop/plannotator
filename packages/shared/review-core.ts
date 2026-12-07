@@ -27,13 +27,17 @@ import {
   BARE_HEX_SHA_RE,
   JJ_TRUNK_REVSET,
   commitFamilyId,
+  commitRangeFamily,
   jjCommitRevset,
   jjCompareTargetRevset,
   jjLineBaseRevset,
   parseCommitDiffType,
+  parseCommitRangeDiffType,
   parseJjCommitDiffType,
+  parseJjCommitRangeDiffType,
   parseRemoteBookmark,
   parseWorktreeDiffType,
+  type CommitRange,
   type DiffType,
 } from "@plannotator/core/diff-type";
 
@@ -43,15 +47,18 @@ export {
   BARE_HEX_SHA_RE,
   JJ_TRUNK_REVSET,
   commitFamilyId,
+  commitRangeFamily,
   jjCommitRevset,
   jjCompareTargetRevset,
   jjLineBaseRevset,
   parseCommitDiffType,
+  parseCommitRangeDiffType,
   parseJjCommitDiffType,
+  parseJjCommitRangeDiffType,
   parseRemoteBookmark,
   parseWorktreeDiffType,
 };
-export type { DiffType };
+export type { CommitRange, DiffType };
 
 /** Maximum regular-file payload accepted for Git diff expansion. */
 export const MAX_REVIEW_FILE_CONTENT_BYTES = 5 * 1024 * 1024;
@@ -1781,8 +1788,53 @@ export function isSameCwdCommitSwitch(
   nextDiffType: string,
 ): boolean {
   const next = parseWorktreeDiffType(nextDiffType);
-  if (!commitFamilyId(nextDiffType)) return false;
+  if (!commitFamilyId(nextDiffType) && !commitRangeFamily(nextDiffType)) return false;
   return (next?.path ?? null) === (parseWorktreeDiffType(previousDiffType)?.path ?? null);
+}
+
+/**
+ * Resolve a `commits:<oldest>..<newest>` range for its diff: the base it
+ * diffs from (the oldest commit's first parent, or the empty tree when the
+ * oldest is a root commit) and its label ("3 commits: abc1234..def5678").
+ * Throws when the oldest commit is not on the newest one's first-parent line
+ * (the straight run the Commits panel lists): two unrelated commits, or a
+ * commit reached only through a merge's second parent, are not a picked run.
+ */
+export async function resolveGitCommitRange(
+  runtime: ReviewGitRuntime,
+  range: CommitRange,
+  cwd?: string,
+): Promise<{ baseRef: string; label: string; count: number }> {
+  const refuse = () =>
+    new Error(`${range.oldest.slice(0, 7)} is not an earlier commit of ${range.newest.slice(0, 7)}`);
+  // Steps down the newest commit's first-parent line until the oldest one's
+  // history; the oldest is on that line exactly when `newest~steps` IS it.
+  const [stepsResult, oldestResult] = await Promise.all([
+    runtime.runGit(["rev-list", "--first-parent", "--count", range.newest, `^${range.oldest}`, "--"], { cwd }),
+    runtime.runGit(["rev-parse", "--verify", "--quiet", `${range.oldest}^{commit}`], { cwd }),
+  ]);
+  const steps = stepsResult.exitCode === 0 ? Number.parseInt(stepsResult.stdout.trim(), 10) : Number.NaN;
+  if (!Number.isInteger(steps) || oldestResult.exitCode !== 0) throw refuse();
+  const lineResult = await runtime.runGit(
+    ["rev-parse", "--verify", "--quiet", `${range.newest}~${steps}^{commit}`],
+    { cwd },
+  );
+  if (lineResult.exitCode !== 0 || lineResult.stdout.trim() !== oldestResult.stdout.trim()) throw refuse();
+  const hasParent =
+    (await runtime.runGit(["rev-parse", "--verify", "--quiet", `${range.oldest}^`], { cwd })).exitCode === 0;
+  const baseRef = hasParent ? `${range.oldest}^` : await getEmptyTreeSha(runtime, cwd);
+  const shortResult = await runtime.runGit(
+    ["rev-parse", "--short", "--end-of-options", range.oldest, range.newest],
+    { cwd },
+  );
+  const shorts = shortResult.exitCode === 0 ? shortResult.stdout.trim().split("\n") : [];
+  const shortOldest = shorts[0]?.trim() || range.oldest.slice(0, 7);
+  const shortNewest = shorts[1]?.trim() || range.newest.slice(0, 7);
+  const count = steps + 1;
+  const label = count === 1 || shortOldest === shortNewest
+    ? `1 commit: ${shortNewest}`
+    : `${count > 0 ? count : "Several"} commits: ${shortOldest}..${shortNewest}`;
+  return { baseRef, label, count };
 }
 
 export async function runGitDiff(
@@ -1843,6 +1895,21 @@ export async function runGitDiff(
       label = subject ? `Commit ${shortSha} — ${subject}` : `Commit ${shortSha}`;
     } else if (effectiveDiffType.startsWith("commit:")) {
       return { patch: "", label: `Error: ${diffType}`, error: "Invalid commit ref" };
+    } else if (effectiveDiffType.startsWith("commits:")) {
+      const range = parseCommitRangeDiffType(effectiveDiffType);
+      if (!range) return { patch: "", label: `Error: ${diffType}`, error: "Invalid commit range" };
+      const resolved = await resolveGitCommitRange(runtime, range, cwd);
+      const rangeDiffArgs = [
+        "diff",
+        "--no-ext-diff",
+        ...wFlag,
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--end-of-options",
+        `${resolved.baseRef}..${range.newest}`,
+      ];
+      patch = await runBoundedTrackedDiff(runtime, rangeDiffArgs, cwd, fileIdentities);
+      label = resolved.label;
     } else switch (effectiveDiffType) {
       case "local-vs-remote": {
         const upstreamBranch = await getCurrentUpstreamBranch(runtime, cwd);
@@ -2204,6 +2271,15 @@ export async function getGitDiffFingerprint(
           .exitCode === 0;
       return `git:commit:${commitRef.sha}:${resolves ? "present" : "gone"}`;
     }
+    // commits:<oldest>..<newest> — the same rule over both immutable ends.
+    if (effectiveDiffType.startsWith("commits:")) {
+      const range = parseCommitRangeDiffType(effectiveDiffType);
+      if (!range) return null;
+      const resolves = async (sha: string) =>
+        (await runReadOnlyGit(["rev-parse", "--verify", "--quiet", `${sha}^{commit}`])).exitCode === 0;
+      const [oldest, newest] = await Promise.all([resolves(range.oldest), resolves(range.newest)]);
+      return `git:commits:${range.oldest}..${range.newest}:${oldest && newest ? "present" : "gone"}`;
+    }
 
     const head = await runReadOnlyGit(["rev-parse", "HEAD"]);
     const headSha = head.exitCode === 0 ? head.stdout.trim() : "no-head";
@@ -2314,6 +2390,12 @@ export async function resolveDiffSideSources(
   const commitRef = parseCommitDiffType(effectiveDiffType);
   if (commitRef) {
     return { cwd, old: object(`${commitRef.sha}^`, oldFilePath), new: object(commitRef.sha, filePath) };
+  }
+  // commits:<oldest>..<newest> — old side the oldest commit's first parent
+  // (null on a root commit, as above), new side the newest commit.
+  const range = parseCommitRangeDiffType(effectiveDiffType);
+  if (range) {
+    return { cwd, old: object(`${range.oldest}^`, oldFilePath), new: object(range.newest, filePath) };
   }
 
   switch (effectiveDiffType) {

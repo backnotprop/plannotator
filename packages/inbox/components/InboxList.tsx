@@ -507,7 +507,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
               Preview off too (`twoLines`): line 3's marks and counts at line 2's right end, and no line 3, so the
               line draws them and never folds. */}
           {twoLines ? (
-            <div className="ib-l2 ib-l2-lead">
+            <div className="ib-l2 ib-l2-lead ib-l2-end">
               {lead}
               {lineEnd}
             </div>
@@ -528,9 +528,9 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
             {!timeBelow && time}
           </div>
           {/* Line 2: the title, never cut: a long one wraps (in its pill, one line cut with "…"). With no preview
-              (`twoLines`) one line cut with "…", the row's end at its right (rowTwoLines.css). */}
+              (`twoLines`) one line cut with "…", the row's end at its right (rowTwoLines.css, `.ib-l2-end`). */}
           {!compact && (
-            <div className="ib-l2">
+            <div className={twoLines ? 'ib-l2 ib-l2-end' : 'ib-l2'}>
               <RowTitle row={row} className="ib-title" pill={pill} tip={pill || twoLines} />
               {twoLines && lineEnd}
             </div>

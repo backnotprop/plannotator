@@ -2050,7 +2050,7 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .pn-inbox .ib-pal input:focus-visible { outline: none; }
 .ib-pal-sw { display: inline-flex; flex: none; }
 .ib-pal-sw > span { width: 12px; height: 12px; border-radius: 999px; border: 1px solid color-mix(in oklch, var(--foreground) 18%, transparent); }
-.ib-pal-sw > span + span { margin-left: -3px; }
+.ib-pal-sw > span:not(:first-child) { margin-left: -3px; }
 .ib-pal-n { flex: 1; min-width: 0; line-height: 1.25; overflow-wrap: break-word; }
 .ib-pal-ck { position: absolute; top: 4px; right: 4px; color: var(--primary); }
 @media (forced-colors: active) {
@@ -4285,7 +4285,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* Colors on a phone: two tiles a row, 44 px each, and the whole list in the page (no box of its own to scroll). */
   .ib-pals { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; overflow: visible; padding: 4px 12px 12px; }
   .ib-pal { min-height: 44px; gap: 7px; padding-left: 8px; font-size: var(--ib-fs-14, 14px); }
-  .ib-pal-sw > span + span { margin-left: -5px; }
+  .ib-pal-sw > span:not(:first-child) { margin-left: -5px; }
   /* a phone on its side is about 400 px tall: the projects scroll, the rest keeps its height */
   .ib-sb-sheet-in > .ib-side { overflow-y: auto; }
   .ib-sb-sheet-in .ib-brand, .ib-sb-sheet-in .ib-side-foot { flex: none; }
@@ -5435,7 +5435,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-draft-sn { font-size: var(--ib-fs-13-5, 13.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The right side: the saved time on line 1's 17 px line, the session's state level with the title under it. */
 .ib-draft-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; }
-.ib-draft-meta > * + * { line-height: calc(var(--ib-fs-14-5, 14.5px) * 1.3); }
+.ib-draft-meta > :where(:not(:first-child)) { line-height: calc(var(--ib-fs-14-5, 14.5px) * 1.3); }
 .ib-draft-when { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .ib-draft-files { display: inline-flex; align-items: center; gap: 3px; }
 /* An ended session: the list's "Session ended" (`.ib-gone`, a ring before the words). Quiet words, no pill. */
@@ -5579,7 +5579,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-draft-s { font-size: var(--ib-fs-15, 15px); }
   .ib-draft-sn { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
   .ib-draft-meta { grid-column: 2; flex-direction: row; align-items: center; gap: 8px; margin-top: 6px; }
-  .ib-draft-meta > * + * { line-height: inherit; }
+  .ib-draft-meta > :where(:not(:first-child)) { line-height: inherit; }
   .pn-inbox .ib-draft-del { width: 44px; height: 44px; margin-right: 0; }
 }
 
@@ -10408,7 +10408,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .gv-tools [data-guide-global-comment-add] { height: 30px; }
 .gv-overview { margin-top: 14px; }
 .gv-prose { max-width: 72ch; font-size: var(--ib-fs-14, 14px); line-height: 1.6; color: var(--foreground); }
-.gv-prose > * + * { margin-top: 8px; }
+.gv-prose > :where(:not(:first-child)) { margin-top: 8px; }
 .gv-chapters { display: flex; flex-direction: column; gap: 20px; margin-top: 28px; }
 /* The overview's diagram under its words, as wide as the title's column at most (the owner on #2887): the title's own
    measure, 60ch at the title's size and weight (a ch is the title's own); the block inside keeps its own type. A phone is narrower than that: full width. */
@@ -10895,7 +10895,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-prr-desc-body .-mx-2 { margin-right: 0; padding-right: 0; }
 .ib-prr-desc-body .ib-body { font-size: var(--ib-fs-13, 13px); line-height: 1.55; overflow-wrap: anywhere; }
 .ib-prr-desc-body article > :empty { display: none; }
-.ib-prr-desc-body article > :not(:empty):not(:not(:empty) ~ *) { margin-top: 0; }
+.ib-prr-desc-body article > :nth-child(1 of :not(:empty)) { margin-top: 0; }
 .ib-prr-desc-body article > :last-child { margin-bottom: 0; }
 .ib-prr-desc-body h1 { font-size: var(--ib-fs-15, 15px); line-height: 1.35; margin: 12px 0 6px; letter-spacing: normal; }
 .ib-prr-desc-body h2 { font-size: var(--ib-fs-14, 14px); line-height: 1.35; margin: 12px 0 4px; }
@@ -11628,7 +11628,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
    says `window_controls: 2`). Unset, every value below is 0 and the drag rules do not apply: nothing moves. */
 /* The column against the window's left edge clears the width: the first one, while the sidebar is not docked open. */
 .ib-main { --ib-controls-left: var(--pn-window-controls-width, 0px); }
-.ib-sb[data-state="expanded"] ~ .ib-main, .ib-main > * + * { --ib-controls-left: 0px; }
+.ib-sb[data-state="expanded"] ~ .ib-main, .ib-main > :where(:not(:first-child)) { --ib-controls-left: 0px; }
 /* A column hidden under a stacked window or full screen hands the edge to the next one. */
 .pn-inbox[data-stack~="thread"][data-view="thread"] .ib-listcol + *, .pn-inbox[data-thread-full] .ib-listcol + * { --ib-controls-left: inherit; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {

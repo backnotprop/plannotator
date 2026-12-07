@@ -1794,7 +1794,7 @@ As shipped in 0.50.0 the bridge sat beside the SDK providers: an explicit saved 
 - **`components/ai/SessionAskNotice`:** `SessionAskActions` keeps the busy actions ("Ask when it finishes" / "Interrupt and ask now", rendered only with `onAction`); for a gone or blocked session it renders a plain note (`[data-session-ask-unreachable]`, with or without `onAction`) instead of a fallback button.
 - **Pickers:** with a bridge in the list, `AIProviderBar` renders only the bridge label (`[data-ai-provider-session-bridge]`, no `<select>`), and `AISettingsTab` shows the bridge read-only and writes nothing.
 - **`hooks/useAIProviderActivation`:** additive. New optional `providers?: ReadonlyArray<{ id }>` option, the Ask AI providers the server currently lists: an id not in it is never activated (at page load a saved id such as `codex-sdk` can sit in the selection for one render before the resolver moves it to the bridge, and activating it would start model discovery Ask AI does not offer). Omitted keeps the old behavior.
-- **`hooks/useModelCatalogs`:** additive. The launchers' catalog loader also reads `catalogProviders` from `/api/ai/capabilities?activate=<id>`, which a bridged Plannotator server uses to report the Claude / Codex catalogs without listing those providers for Ask AI. A backend that never sends the field behaves as before.
+- **`hooks/useModelCatalogs`:** additive. The launchers' catalog loader also reads `catalogProviders` from `/api/ai/capabilities?activate=<id>`. Plannotator's own servers no longer send it (a bridged server now lists the Claude / Codex providers under `providers` beside the bridge, #4693); the read stays for a backend that still sends it. A backend that never sends the field behaves as before.
 
 **Removed (BREAKING for consumers of 0.50.0):**
 
@@ -3852,3 +3852,13 @@ Pinned by `components/diagram/diagramCamera.test.ts`, `components/diagram/Diagra
 ## `CodeAnnotation.guideProse`: comments on a Guided Review's prose (next ui release; additive, no core change)
 
 - **`CodeAnnotation.guideProse?: GuideProseAnchor`** (`types`): code review sets it on a global comment (`scope: 'general'`) made by selecting words in a Guided Review's overview or chapter text: `originalText`, optional `chapterIndex` (the chapter's 0-based place in reading order; absent for the overview) and `chapter` (its title, for headings), optional web-highlighter positions. Hosts that never set it see no change.
+
+## Ask AI: the session or a separate provider (next ui release; additive, no core change)
+
+Plannotator's servers now list the SDK providers after the `session-bridge` provider instead of hiding them (#4693); code review (not in this package) offers them as a per-review choice. A host whose backend lists no bridge sees no change.
+
+- **`AIResponse.providerId?` / `model?`** (`types`): `useAIChat` records the provider id (and model) each question was asked of; `aiChatPersistence` keeps them across a reload.
+- **`useAIProviderConfig({ pagePickKey })`**: optional `sessionStorage` key for a provider picked with `applyConfigChange(..., { persist: false })`, so a reload keeps it. A model pick on such a provider saves only that provider's preferred model, never the provider as the default. Absent: as before.
+- **`useAIProviderActivation`**: the returned function takes an optional `{ picked: true }`. When the `providers` option lists a bridge, a non-bridge id is activated only with it. Hosts whose list has no bridge see no change.
+- **`useAIChat().resetSession()`** (a provider or model switch) also settles every busy "Ask this session" answer still offering its choice: its `error` becomes `NOT_SENT_TO_SESSION` ("Not sent to the session", exported) and its `errorCode` `SESSION_ASK_ERROR_CODES.notSent` (`'not_sent'`, new, panel-only), so `SessionAskActions` shows no Wait / Interrupt for it and `sessionAskErrorTone` reads it muted. Nothing is sent to the server for it. `hasPendingBusyChoice` is then false.
+- **`OptionPicker`**: new optional `disabled`; a menu open when it becomes disabled closes and stays closed.

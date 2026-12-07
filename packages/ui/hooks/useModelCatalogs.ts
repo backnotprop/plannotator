@@ -14,10 +14,10 @@ export { effortSelectOptions, modelSelectOptions } from '@plannotator/core/model
  * Claude / Codex model catalogs for the agent launchers (review,
  * Guided Review) — the SAME lists Ask AI shows. Each is the Ask AI provider's
  * discovered list, fetched through `/api/ai/capabilities?activate=<id>` (which
- * runs the provider's server-cached discovery). When a session bridge makes
- * Ask AI bridge-only, the server reports these under `catalogProviders`
- * instead of `providers`, so the launchers keep them while Ask AI cannot
- * offer them. Nothing is fetched until a
+ * runs the provider's server-cached discovery). A backend whose Ask AI is
+ * bridge-only may report these under `catalogProviders` instead of
+ * `providers` (Plannotator's own servers did before #4693), so the launchers
+ * look in both. Nothing is fetched until a
  * surface asks for one engine with `useModelCatalogs(...).load(engine)`, and
  * only when that engine is installed, so opening a launcher spawns only the
  * selected CLI. While a fetch is in flight the static fallback is shown with
@@ -70,9 +70,8 @@ function loadCatalogEntry(engine: CatalogEngine): Promise<LoadedCatalog> {
     load = fetch(`/api/ai/capabilities?activate=${encodeURIComponent(id)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data): LoadedCatalog => {
-        // A server whose Ask AI is a session bridge lists the SDK providers
-        // only under `catalogProviders` (never under `providers`, which Ask AI
-        // reads), so the launchers look in both.
+        // A backend whose Ask AI is bridge-only may list the SDK providers
+        // only under `catalogProviders`, so the launchers look in both.
         const matches = (p: { id?: string; name?: string }) => p.id === id || p.name === id;
         const provider = data?.providers?.find(matches) ?? data?.catalogProviders?.find(matches);
         const models = provider?.models;

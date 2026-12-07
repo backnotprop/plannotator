@@ -59,6 +59,7 @@ packages/ui/components/chat/chatSanitizer.dom.test.ts
 packages/ui/components/chat/chatRichMarkdown.dom.test.tsx
 packages/ui/components/chat/chatKeepBlankLines.dom.test.tsx
 packages/review-editor/hooks/useAIChat.newChat.test.tsx
+packages/review-editor/components/AIConfigBar.choice.dom.test.tsx
 packages/ui/hooks/useAgentSettings.dom.test.tsx
 packages/ui/utils/codeHighlight.test.ts
 packages/ui/utils/codeHighlight.deferral.test.ts
@@ -524,6 +525,7 @@ packages/review-editor/App.semanticSwitch.test.tsx
 packages/review-editor/App.fileContentOnce.test.tsx
 packages/review-editor/components/ReviewPanelToggle.test.tsx
 packages/review-editor/App.commitsJj.test.tsx
+packages/review-editor/components/CommitsPanel.range.test.tsx
 packages/review-editor/App.emptyDiffSwitch.test.tsx
 packages/review-editor/App.sessionTitle.test.tsx
 packages/review-editor/App.diffLoadFailure.test.tsx
