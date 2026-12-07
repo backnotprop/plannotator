@@ -174,6 +174,17 @@ level is not tracked. Whether a planning pick beats `phases.executing.model`
 at approval is the constant `USER_PICK_BEATS_EXECUTING_CONFIG_AT_APPROVAL`
 (owner decision pending). Tests: `apps/pi-extension/phase-tools-runtime.test.ts`.
 
+### Pi: HTML plans
+
+Settings → General → **Write plans as HTML** (Pi plan reviews only; `displayOptions.planFormat: "html"`, see environment.md) makes Pi's plan mode ask the agent for a self-contained HTML page (`PLAN.html` or `plans/<name>.html`) instead of markdown. The agent designs the page; no style guide is imposed. Plannotator only renders it:
+
+- **Prompt and gate.** With the setting on, the planning framing gets `HTML_PLAN_INSTRUCTIONS` (`apps/pi-extension/tool-scope.ts`) after the planning instructions, and the planning write gate and `plannotator_submit_plan` also take `.html`/`.htm` (`isPlanWritePathAllowed(path, cwd, allowHtml)`; the refusal names the allowed files from the same table, `planFilesLabel`). Both read the config live, but the framing is delivered once per plan-mode entry, so turning it on mid-planning applies to the gate at once and to the prompt from the next entry. Off, `.html` is refused as before.
+- **Rendering follows the file, not the setting.** A submitted `.html`/`.htm` plan (`isHtmlPlanPath`) opens with `renderAs: "html"`; a `.md` plan renders as markdown with the setting on or off. Both plan servers take a `renderAs` option and `updatePlan(plan, renderAs)`, and `/api/plan` spreads `planRenderFields` (`packages/shared/html-diff.ts`): `renderAs`, `rawHtml` and, against the previous version, `diffHtml` from `htmlDiff`, the same fields annotate sends for an HTML file. The editor's existing HTML branch renders it, with annotation, Ask AI and the version diff; a pushed revision is applied in place (`usePlanRevisions` carries `rawHtml`/`diffHtml`, `applyPlanRevision` re-anchors like an in-app Refresh). History stores the raw page; an HTML plan's slug is its `<title>`, else its first `<h1>` (`generateSlug`).
+- **Execution.** Steps are the page's `<input type="checkbox">` items in order (`parseHtmlChecklist`, `packages/shared/checklist.ts`; `checked` is done). Progress is kept in the session (mark-done results, `[DONE:n]`) and never written into the agent's page (`persistCompletedChecklist` skips HTML plans).
+- **Not yet.** Other hosts (Claude Code's `ExitPlanMode` sends the plan as text); HTML plans with local assets (the prompt asks for one self-contained file).
+
+Guarded by `apps/pi-extension/tool-scope.test.ts`, `phase-prompts.test.ts` and `nonblocking-plan-review.test.ts` ("HTML plans"), both servers' `plan-revision.test.ts`, `packages/server/storage.test.ts`, `packages/shared/checklist.test.ts`, `packages/shared/config.test.ts`, `packages/editor/App.planRevision.test.tsx` and `packages/ui/components/Settings.planFormat.test.tsx`.
+
 ### Pi: the `plannotator` tool
 
 The extension registers the shared tool contract
