@@ -246,11 +246,13 @@ function readHunk(header: RegExpExecArray, rows: readonly string[], from: number
   for (; oldLeft > 0 || newLeft > 0; i += 1) {
     const row = rows[i];
     if (row === undefined) return null;
-    const text = row.slice(1);
     if (row.startsWith("\\")) continue;
     // Git's diff.suppressBlankEmpty omits the space on an empty context
-    // row. The final split sentinel is not a row in the patch.
-    const contextRow = row.startsWith(" ") || (row === "" && i < rows.length - 1);
+    // row; in a patch saved with CRLF that row is "\r" and keeps its CR as
+    // text, like its sibling rows. The final split row is not a row in the patch.
+    const bare = (row === "" || row === "\r") && i < rows.length - 1;
+    const text = bare ? row : row.slice(1);
+    const contextRow = row.startsWith(" ") || bare;
     if (contextRow && oldLeft > 0 && newLeft > 0) {
       hunk.lines.push({ kind: "context", oldLine: oldLine++, newLine: newLine++, text });
       oldLeft -= 1;
