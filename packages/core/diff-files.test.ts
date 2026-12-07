@@ -24,6 +24,13 @@ describe("colorized patches", () => {
     expect(files[0].patch).not.toContain(ESC);
   });
 
+  it("parses a colored patch even when a changed line contains a diff header after a Unicode line separator", () => {
+    const patch = colorized.replace(`${ESC}[32mb${ESC}[m`, `${ESC}[32mb\u2028diff --git a/example.txt b/example.txt${ESC}[m`);
+    const files = parseDiffToFiles(patch);
+    expect(files.map((file) => [file.path, file.additions, file.deletions])).toEqual([["a.txt", 1, 0]]);
+    expect(files[0].patch).toContain("+b\u2028diff --git a/example.txt b/example.txt");
+  });
+
   it("leaves a plain patch whose content contains escape bytes untouched", () => {
     const plain = [
       "diff --git a/colors.sh b/colors.sh",
