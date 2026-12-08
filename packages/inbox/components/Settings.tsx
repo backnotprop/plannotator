@@ -115,8 +115,6 @@ export interface SettingsPageProps {
   onToggleSteps?: (next: boolean) => void;
   /** Settings → Capabilities → Routines (after Checklist). Absent (or an Inbox without it, Windows among them): no row. */
   onToggleScheduled?: (next: boolean) => void;
-  /** Settings → Capabilities → Bro mode (approval "bro-mode"). Absent (or an Inbox without it): no row. */
-  onToggleBro?: (next: boolean) => void;
   /** Settings → Capabilities → Experimental → "Float reply drafts" (approval "inbox-reply-floaters", off by default). Absent (or an Inbox without it): no row. */
   onToggleFloatDrafts?: (next: boolean) => void;
   /** Settings → General → When an agent sends you something → the Mark read warning (the owner's ask, 2026-11-10). Absent (or an Inbox without it): no row. */
@@ -427,7 +425,7 @@ export const SYSTEM_SETTINGS_ROW_VISIBLE: boolean = INBOX_SYSTEM_SWITCH_SHOWN;
  * Routines, Code review. Then the
  * Experimental group ("Experimental just needs to be within Capabilities,
  * under the main list"): Grid (off unless turned on, locked while
- * PLANNOTATOR_EXPERIMENTAL decides), Swarm (the same), Bro mode, Float reply drafts.
+ * PLANNOTATOR_EXPERIMENTAL decides), Swarm (the same), Float reply drafts.
  */
 function CapabilitiesSection({
   board,
@@ -445,8 +443,6 @@ function CapabilitiesSection({
   systemProjects,
   chapterDiagrams,
   onToggleChapterDiagrams,
-  bro,
-  onToggleBro,
   floatDrafts,
   onToggleFloatDrafts,
   experimental,
@@ -475,9 +471,6 @@ function CapabilitiesSection({
   /** Chapter diagrams: null unless Code review is on (the server sends it only then). */
   chapterDiagrams: { on: boolean } | null;
   onToggleChapterDiagrams?: (next: boolean) => void;
-  /** Bro mode (approval "bro-mode"), null on an Inbox without it. */
-  bro: { on: boolean } | null;
-  onToggleBro?: (next: boolean) => void;
   /** Floating reply drafts (approval "inbox-reply-floaters", off by default), null on an Inbox without the switch. */
   floatDrafts: { on: boolean } | null;
   onToggleFloatDrafts?: (next: boolean) => void;
@@ -500,8 +493,6 @@ function CapabilitiesSection({
   const systemRow = system && onToggleSystem && codeReview?.on === true && (SYSTEM_SETTINGS_ROW_VISIBLE || system.on || systemRowSeen);
   // Chapter diagrams sits under Code review, as System does, and shows only while Code review is on.
   const chapterDiagramsRow = chapterDiagrams && onToggleChapterDiagrams && codeReview?.on === true;
-  // Bro mode sits in the Experimental group (the owner, 2026-11-08), so the group shows for it alone too.
-  const broRow = bro && onToggleBro;
   // Floating reply drafts (the owner, 2026-11-08): off by default, so its switch sits with the features still being tried.
   const floatRow = floatDrafts && onToggleFloatDrafts;
   const decisionRow = decisionMode && onToggleDecisionMode;
@@ -624,7 +615,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(gridRow || ((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || broRow || floatRow) && (
+      {(gridRow || ((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -648,21 +639,6 @@ function CapabilitiesSection({
             <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
-            {broRow && (
-              <div className="ib-prow" data-settings-bro="">
-                <span className="ib-txt">
-                  <span className="ib-l" id="ib-bro-label">
-                    Bro mode
-                  </span>
-                  <span className="ib-desc">
-                    Agents write to your Inbox in plain words. Applies to new agent sessions. In open Claude Code sessions, run <code>/reload-plugins plannotator</code>.
-                  </span>
-                </span>
-                <span className="ib-ctl">
-                  <Switch on={bro.on} labelledBy="ib-bro-label" onClick={() => onToggleBro(!bro.on)} />
-                </span>
-              </div>
-            )}
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -974,7 +950,7 @@ export function SettingsPage(props: SettingsPageProps) {
   if (props.landOnExperimental && !landAsked.current) landing.current = true;
   landAsked.current = props.landOnExperimental === true;
   if (section !== 'capabilities') landing.current = false;
-  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.grid || settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.grid || settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;
@@ -993,7 +969,6 @@ export function SettingsPage(props: SettingsPageProps) {
   const codeReview = settings?.code_review && props.onToggleCodeReview ? settings.code_review : null;
   const system = settings?.system && props.onToggleSystem ? settings.system : null;
   const chapterDiagrams = settings?.chapter_diagrams && props.onToggleChapterDiagrams ? settings.chapter_diagrams : null;
-  const bro = settings?.bro && props.onToggleBro ? settings.bro : null;
   const floatDrafts = settings?.float_drafts && props.onToggleFloatDrafts ? settings.float_drafts : null;
   // Machines shows while this Inbox can link one (its merged view names this machine); an older Inbox has no such page.
   const machines = props.machines ?? [];
@@ -1002,7 +977,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const [look] = useListLook();
   const reviewsShown = useReviewsShown(settings);
   const sections = SETTINGS_SECTIONS.filter(
-    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || bro !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
+    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
   );
   /** The phone's list of sections, in its groups: settings, then your data and Plannotator. */
   const dataSection = (id: SettingsSection) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about';
@@ -1210,7 +1185,7 @@ export function SettingsPage(props: SettingsPageProps) {
         break;
       case 'capabilities':
         body =
-          (board && props.onToggleBoard) || steps || decisionMode || scheduled || codeReview || bro || experimental ? (
+          (board && props.onToggleBoard) || steps || decisionMode || scheduled || codeReview || experimental ? (
             <>
             <CapabilitiesSection
               board={board}
@@ -1228,8 +1203,6 @@ export function SettingsPage(props: SettingsPageProps) {
               systemProjects={props.systemProjects}
               chapterDiagrams={chapterDiagrams}
               onToggleChapterDiagrams={props.onToggleChapterDiagrams}
-              bro={bro}
-              onToggleBro={props.onToggleBro}
               floatDrafts={floatDrafts}
               onToggleFloatDrafts={props.onToggleFloatDrafts}
               experimental={experimental}

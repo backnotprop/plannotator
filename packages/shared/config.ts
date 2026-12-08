@@ -630,12 +630,18 @@ export interface PlannotatorConfig {
    */
   inboxSteps?: boolean;
   /**
-   * Bro mode (approval "bro-mode", 2026-11-05): something the person turns on, off by default. On: send_message's
-   * `body` field carries the owner's line, so agents write to the Inbox in plain words. Off or unset: agent text as
-   * before. Unset is also "not decided", the only state the one-time offer opens in. Written by Settings →
-   * Capabilities and the offer (`POST /api/inbox/settings` `{ bro: { on } }`), read on every request.
+   * Bro mode's old switch (approval "bro-mode", 2026-11-05), read only to migrate to `inboxWritingStyle` (the owner,
+   * 2026-12-08): `false` (the person turned it off) keeps the writing style off while `inboxWritingStyle` is unset.
+   * Nothing writes it any more.
    */
   inboxBro?: boolean;
+  /**
+   * How agents write to you (Settings → Prompts; packages/shared/inbox/writing-style.ts): the person's text, carried in
+   * send_message's `body` field right after "The message, markdown.". An empty string is off. Unset: the default
+   * sentence (on for everyone), unless `inboxBro` is false. Written by `POST /api/inbox/settings`
+   * `{ prompts: { writing_style } }`, read on every request.
+   */
+  inboxWritingStyle?: string;
   /**
    * Agent status (owner, 2026-11-18; off by default): the status mark on every agent's icon in the Inbox (working,
    * waiting on you in the Inbox or in the agent; no idle mark). Off or unset: only agents in a Rex pane

@@ -398,7 +398,7 @@ export interface SettingsModel {
   show_archived?: { on: boolean; rev: number };
   /** The Checklist shown in the window (config.json `inboxSteps`, approval "inbox-thread-steps"): on unless the person turned it off; agents keep steps either way. Absent from an older Inbox (no steps then). */
   steps?: { on: boolean };
-  /** Bro mode (config.json `inboxBro`, approval "bro-mode"): off unless the person turned it on. Absent from an older Inbox (no row then). */
+  /** Bro mode's old switch: sent only by an older Inbox; nothing shows it now (the writing style, Settings → Prompts, replaced it). */
   bro?: { on: boolean };
   /** Floating reply drafts (config.json `inboxFloatDrafts`, approval "inbox-reply-floaters"): off unless the person turned it on. Absent from an older Inbox (off then). */
   float_drafts?: { on: boolean };

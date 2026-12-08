@@ -242,6 +242,8 @@ export interface InboxToolInfo {
   name: string
   description: string
   inputSchema: Record<string, unknown>
+  /** Only the writing style's key (INBOX_WRITING_STYLE_META_KEY), when the Inbox names one. */
+  _meta?: Record<string, unknown>
 }
 
 /** The tools in a `tools/list` result that the agent tool can carry, in INBOX_TOOL_ACTIONS order. */
@@ -251,10 +253,16 @@ export function parseInboxToolList(result: unknown): InboxToolInfo[] {
   const byName = new Map<string, InboxToolInfo>()
   for (const item of listed) {
     if (!item || typeof item !== 'object') continue
-    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown }
+    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown; _meta?: unknown }
     if (typeof tool.name !== 'string' || !(INBOX_TOOL_ACTIONS as readonly string[]).includes(tool.name)) continue
     const schema = tool.inputSchema && typeof tool.inputSchema === 'object' ? (tool.inputSchema as Record<string, unknown>) : { type: 'object' }
-    byName.set(tool.name, { name: tool.name, description: typeof tool.description === 'string' ? tool.description : '', inputSchema: schema })
+    const style = tool._meta && typeof tool._meta === 'object' ? (tool._meta as Record<string, unknown>)[INBOX_WRITING_STYLE_META_KEY] : undefined
+    byName.set(tool.name, {
+      name: tool.name,
+      description: typeof tool.description === 'string' ? tool.description : '',
+      inputSchema: schema,
+      ...(typeof style === 'string' ? { _meta: { [INBOX_WRITING_STYLE_META_KEY]: style } } : {}),
+    })
   }
   return INBOX_TOOL_ACTIONS.flatMap((name) => {
     const tool = byName.get(name)
@@ -694,29 +702,52 @@ export const INBOX_ATTACHMENTS_PICTURES_LINE =
   'Screenshots and pictures go in the body instead (`![alt](path)`); attach what the person should open or click through.'
 
 /**
- * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them). While the
- * person has Bro mode on (config.json `inboxBro`) it goes in send_message's `body` field and nowhere else; off, the
- * field is what it was before.
+ * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
+ * default writing style (packages/shared/inbox/writing-style.ts): on for everyone until the person changes or clears
+ * it. An older module or plugin finds it by this exact sentence, so rewording it makes theirs drop it.
  */
 export const INBOX_BRO_LINE =
   "Don't use jargon and speak coherently. State things more simply and concisely, like one human talking to another. Don't drop important details, especially if the user asks for them."
 
-/** A `body` description with the line, right after its first words. */
-export function inboxBodyWithBro(description: string): string {
-  return description.replace('The message, markdown.', `The message, markdown. ${INBOX_BRO_LINE}`)
+/**
+ * The key of send_message's `_meta` in `tools/list` that holds the writing style its `body` carries, exactly: how a
+ * reader finds any text the person wrote, not only the default sentence. Agents never read `_meta`.
+ */
+export const INBOX_WRITING_STYLE_META_KEY = 'ai.plannotator/writing-style'
+
+const BODY_START = 'The message, markdown.'
+
+/** A `body` description with the writing style right after its first words; an empty style leaves it as it is. */
+export function inboxBodyWithStyle(description: string, style: string): string {
+  // A function, so a `$&` or `$1` in the person's text stays as written.
+  return style ? description.replace(BODY_START, () => `${BODY_START} ${style}`) : description
 }
 
 /**
- * A remembered tool list as it reads with Bro mode off: only a running Inbox can say the switch is on, and a list kept
- * from one that had it on must not outlive the person turning it off.
+ * The writing style a listed tool's `body` carries: the text its `_meta` names, else the default sentence (an older
+ * Inbox's Bro mode, or a list that lost its `_meta`), else '' (off).
  */
-export function inboxToolsWithoutBro(tools: InboxToolInfo[]): InboxToolInfo[] {
+export function inboxServedWritingStyle(tool: InboxToolInfo): string {
+  const body = propertiesOf(tool).body?.description
+  if (typeof body !== 'string') return ''
+  const named = tool._meta?.[INBOX_WRITING_STYLE_META_KEY]
+  if (typeof named === 'string' && named !== '' && body.includes(`${BODY_START} ${named}`)) return named
+  return body.includes(`${BODY_START} ${INBOX_BRO_LINE}`) ? INBOX_BRO_LINE : ''
+}
+
+/**
+ * A remembered tool list as it reads with the writing style off: only a running Inbox can say what it is, and a list
+ * kept from one that had it must not outlive the person changing or clearing it.
+ */
+export function inboxToolsWithoutStyle(tools: InboxToolInfo[]): InboxToolInfo[] {
   return tools.map((tool) => {
-    const properties = tool.inputSchema.properties as Record<string, { description?: unknown }> | undefined
-    const body = properties?.body
-    if (typeof body?.description !== 'string' || !body.description.includes(INBOX_BRO_LINE)) return tool
-    const description = body.description.replace(` ${INBOX_BRO_LINE}`, '')
-    return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, body: { ...body, description } } } }
+    const style = inboxServedWritingStyle(tool)
+    const { _meta: _dropped, ...plain } = tool
+    if (!style) return plain
+    const properties = plain.inputSchema.properties as Record<string, { description?: unknown }>
+    const body = properties.body!
+    const description = (body.description as string).replace(`${BODY_START} ${style}`, BODY_START)
+    return { ...plain, inputSchema: { ...plain.inputSchema, properties: { ...properties, body: { ...body, description } } } }
   })
 }
 
@@ -970,8 +1001,8 @@ export function inboxAgentTool(
     // The agent tool's own short words where the Inbox's are long; the rest is the Inbox's.
     const own = INBOX_AGENT_FIELD_DESCRIPTIONS[tool.name]?.[name]
     const served = typeof schema.description === 'string' ? schema.description : ''
-    // The running Inbox says Bro mode is on by carrying the line in the field these words stand in for.
-    return (own === undefined ? served : served.includes(INBOX_BRO_LINE) ? inboxBodyWithBro(own) : own).trim()
+    // The running Inbox says what the writing style is by carrying it in the field these words stand in for.
+    return (own === undefined ? served : inboxBodyWithStyle(own, name === 'body' ? inboxServedWritingStyle(tool) : '')).trim()
   }
   for (const tool of tools) {
     for (const [name, schema] of Object.entries(propertiesOf(tool))) {

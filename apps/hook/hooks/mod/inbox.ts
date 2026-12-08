@@ -81,7 +81,7 @@ import {
   inboxResultWithNote,
   inboxToolCallParams,
   inboxToolResultText,
-  inboxToolsWithoutBro,
+  inboxToolsWithoutStyle,
   INBOX_HELD_POLL_FIELD,
   INBOX_OFF_POLL_FIELD,
   INBOX_OFF_TOOL_TEXT,
@@ -1457,7 +1457,7 @@ export async function discoverInboxTools(host: Host, dataDir: string): Promise<I
       return tools
     }
   }
-  const remembered = inboxToolsWithoutBro(parseInboxToolList(await host.storeGet(STORE_INBOX_TOOLS).catch(() => null)))
+  const remembered = inboxToolsWithoutStyle(parseInboxToolList(await host.storeGet(STORE_INBOX_TOOLS).catch(() => null)))
   return remembered.length > 0 ? remembered : INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool }))
 }
 

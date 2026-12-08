@@ -28,6 +28,7 @@ import {
   INBOX_WAKE_CLOSING_LINE,
   inboxAgentTool,
   inboxSessionThreadsText,
+  inboxToolsWithoutStyle,
   inboxWakeText,
   parseInboxBridgeCommands,
   parseInboxToolList,
@@ -135,7 +136,8 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       const w = await world(config);
       // The switch decides only the window: on for one who never touched it, off for one who turned it off.
       expect((await w.windowSteps()).on).toBe(config !== HIDDEN);
-      const served = await w.tools();
+      // The writing style (on by default) taken out: the bundled list is its off words.
+      const served = inboxToolsWithoutStyle(await w.tools());
       expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
       expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
       expect(hostTexts(served)).toEqual(hostTexts(INBOX_DEFAULT_TOOLS));

@@ -55,7 +55,7 @@ import {
   inboxResultWithNote,
   inboxToolCallParams,
   inboxToolResultText,
-  inboxToolsWithoutBro,
+  inboxToolsWithoutStyle,
   inboxWakeText,
   mcpAnswerOfResponse,
   parseInboxBridgeCommands,
@@ -205,7 +205,7 @@ export async function discoverInboxTools(
   } catch {
     remembered = null;
   }
-  const tools = inboxToolsWithoutBro(parseInboxToolList(remembered));
+  const tools = inboxToolsWithoutStyle(parseInboxToolList(remembered));
   return tools.length > 0 ? tools : null;
 }
 
