@@ -100,7 +100,8 @@ export function vibePermissionEvent(session: string, cwd: string | null, call: V
   const base = { session_id: session, cwd, permission_mode: null };
   if (tool === "bash") {
     // One command line when the input is one command (Vibe's own `{ command, timeout }` is); else every key, with no
-    // session choice (its pattern would not name it all).
+    // session choice (its pattern would not name it all). No input at all is no command to show: declined, as on main.
+    if (call.rawInput == null || (isRecord(call.rawInput) && Object.keys(call.rawInput).length === 0)) return null;
     const one = acpOneCommand(input, cwd);
     if (!one) return { ...base, tool_name: acpCardName(call.kind, tool), tool_input: acpShownInput(call.rawInput), permission_suggestions: [] };
     const pattern = granted.length === 1 && granted[0]!.scope === "command_pattern" ? str(granted[0]!.session_pattern) : null;

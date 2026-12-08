@@ -118,6 +118,13 @@ describe("an execute request shows what runs", () => {
       const elsewhere = vibe({ command: "make", cwd: "/a", env: { X: "1" } });
       expect(elsewhere).toMatchObject({ tool_name: "execute: bash", tool_input: { command: "make", cwd: "/a", env: { X: "1" } }, cwd: LAUNCH });
     });
+
+    test("no input at all, or an empty one, is no command to show: declined, as on main", () => {
+      expect(vibePermissionEvent("v-1", LAUNCH, { toolCallId: "c", kind: "execute", _meta: { tool_name: "bash" } }, session)).toBeNull();
+      expect(vibe({})).toBeNull();
+      // Other keys but no usable command: still every key on the card.
+      expect(vibe({ timeout: 30 })).toMatchObject({ tool_name: "execute: bash", tool_input: { timeout: 30 } });
+    });
   });
 });
 
