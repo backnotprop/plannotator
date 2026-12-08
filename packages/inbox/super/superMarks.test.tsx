@@ -1,0 +1,46 @@
+/**
+ * A super thread's mark is its source's own logo (packages/ui/components/icons/SourceMarks.tsx, through `SuperMark`).
+ * What this catches: two sources drawing the same mark (a copy-paste of one logo), a known source falling back to the
+ * neutral mark, an unknown source drawing some brand's logo, a per-thread icon that is a generic glyph (the old
+ * "pullRequest" pick) drawing that glyph instead of the source's logo, and a message by a source's host losing the
+ * logo the rows draw.
+ */
+import { describe, expect, test } from 'bun:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { HostMark, hostHasMark } from '@plannotator/ui/components/inbox-thread/icons';
+import { SUPER_ICONS, SuperMark } from './rowLook';
+
+const SOURCES = ['github', 'gitlab', 'sentry', 'linear', 'slack', 'gmail', 'jira'] as const;
+const mark = (source: string | null, icon?: string) => renderToStaticMarkup(<SuperMark source={source} icon={icon} size={16} />);
+const neutral = mark('pagerduty');
+
+describe('source marks', () => {
+  test('each known source draws its own mark, none the same as another or the neutral one', () => {
+    const drawn = SOURCES.map((s) => mark(s));
+    expect(new Set(drawn).size).toBe(SOURCES.length);
+    for (const m of drawn) expect(m).not.toBe(neutral);
+  });
+
+  test('an unknown or missing source draws the neutral mark', () => {
+    expect(mark('pagerduty')).toBe(mark(null));
+    expect(mark('webhook')).toBe(neutral);
+  });
+
+  test('a per-thread icon picks another source’s logo, never a generic glyph', () => {
+    expect(mark('github', 'sentry')).toBe(mark('sentry'));
+    expect(mark('github', 'pullRequest')).toBe(mark('github'));
+    expect(mark('github', 'bell')).toBe(mark('github'));
+    expect([...SUPER_ICONS].sort()).toEqual([...SOURCES].sort());
+  });
+
+  test('a message by a source’s host draws that source’s logo, not the neutral agent glyph', () => {
+    const unknownHost = renderToStaticMarkup(<HostMark host="no-such-host" />);
+    const hosts = SOURCES.map((s) => renderToStaticMarkup(<HostMark host={s} />));
+    expect(new Set(hosts).size).toBe(SOURCES.length);
+    for (const [i, s] of SOURCES.entries()) {
+      expect(hostHasMark(s)).toBe(true);
+      expect(hosts[i]).not.toBe(unknownHost);
+    }
+    expect(hostHasMark('pagerduty')).toBe(false);
+  });
+});

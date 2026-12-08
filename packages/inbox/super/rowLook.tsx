@@ -10,14 +10,18 @@
  */
 import type { InboxListRow, InboxListRowSuper } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
+import { isSourceMarkId, SOURCE_MARK_IDS, SOURCE_NAMES, sourceMark, type SourceMarkId } from '@plannotator/ui/components/icons/SourceMarks';
 import { Icon, type IconName } from '../icons';
 
 /** A drawn row that `superLook` marked: the field is the window's own (no server sends it), so a memoized row that compares rows by value draws again when the switch turns. */
 type SuperLookRow = InboxListRow & { super_look?: true };
 const looks = new WeakMap<InboxListRow, InboxListRow>();
 
-/** The icons a super thread can take (the dialog's choice), by the house icon set's names. */
-export const SUPER_ICONS: readonly IconName[] = ['github', 'pullRequest', 'gitBranch', 'bell', 'eye', 'star'];
+/** The icons a super thread can take (the dialog's choice): a source's own logo, never a generic glyph. */
+export const SUPER_ICONS: readonly SourceMarkId[] = SOURCE_MARK_IDS;
+
+/** A source's own name ("GitHub"), or null for a source without a mark. */
+export const superSourceName = (source: string | null | undefined): string | null => (isSourceMarkId(source) ? SOURCE_NAMES[source] : null);
 
 /** The row as the list draws it: unchanged unless the switch is on and the row is a super thread's. */
 export function superLook(row: InboxListRow, on: boolean): InboxListRow {
@@ -32,18 +36,21 @@ export function superLook(row: InboxListRow, on: boolean): InboxListRow {
 /** The super thread a drawn row belongs to (only a row `superLook` marked, so only while the switch is on). */
 export const superOf = (row: InboxListRow): InboxListRowSuper | undefined => ((row as SuperLookRow).super_look ? row.super : undefined);
 
-/** The mark of a super thread: the icon picked for it, else its source's (GitHub's). */
+/**
+ * The mark of a super thread: the logo the person picked for it (another source's), else its source's own logo, else
+ * a neutral globe (a source without a mark). An icon that names no source (an older generic pick) counts as none.
+ */
 export function SuperMark({ source, icon, size = 14 }: { source?: string | null; icon?: string | null; size?: number }) {
-  const name: IconName = icon && (SUPER_ICONS as readonly string[]).includes(icon) ? (icon as IconName) : source === 'github' ? 'github' : 'scheduled';
-  return <Icon name={name} size={size} />;
+  return sourceMark(isSourceMarkId(icon) ? icon : source, { size }) ?? <Icon name={NEUTRAL_MARK} size={size} />;
 }
+const NEUTRAL_MARK: IconName = 'globe';
 
 /** The sender's tile in a row: the super thread's mark in place of the agents' marks. */
 export function SuperTile({ row }: { row: InboxListRow }) {
   const s = superOf(row);
   if (!s) return null;
   return (
-    <span className="sp-tile" role="img" aria-label={s.source === 'github' ? 'GitHub' : 'Super thread'} data-super-tile={s.source ?? ''}>
+    <span className="sp-tile" role="img" aria-label={superSourceName(s.source) ?? 'Super thread'} data-super-tile={s.source ?? ''}>
       <SuperMark source={s.source} icon={s.icon} size={13} />
     </span>
   );

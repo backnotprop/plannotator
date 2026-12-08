@@ -1,6 +1,10 @@
 /* Super threads (Step 1, hidden behind experimental.super): the row's tile and count, the sidebar group, the thread's
    top line, the dialog. Hover feedback is instant (no colour transitions). */
 
+/* The one-colour source logos (GitHub, Sentry: packages/ui/components/icons/SourceMarks.tsx) keep their brand ink in
+   light and turn white in dark, wherever they draw (rows, sidebar, dialog, a message's author mark). */
+:root:not(.light) .ib-src-ink { fill: #fff; }
+
 /* A row: the super thread's mark in the agents' tile place (drawn first, as a routine's play tile is). */
 .sp-tile { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: color-mix(in oklch, var(--muted) 85%, var(--foreground) 6%); color: var(--foreground); order: -1; }
 .sp-tile svg.ib-ic { width: 13px; height: 13px; stroke-width: 1.8px; }
@@ -39,7 +43,7 @@
 .sp-source-t > span { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .sp-icon { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--foreground); cursor: pointer; flex: none; }
 .sp-icon:hover { background: var(--muted); }
-.sp-icons { display: grid; grid-template-columns: repeat(6, 32px); gap: 2px; padding: 4px; }
+.sp-icons { display: grid; grid-template-columns: repeat(7, 32px); gap: 2px; padding: 4px; }
 .sp-icons .sp-icon-o { justify-content: center; padding: 0; width: 32px; height: 32px; }
 .sp-icons .sp-icon-o[data-on] { background: var(--muted); }
 .sp-name { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; font-size: var(--ib-fs-17, 17px); font-weight: 650; color: var(--foreground); }

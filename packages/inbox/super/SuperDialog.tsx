@@ -12,10 +12,10 @@
 import { useEffect, useId, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxSuperGrouping } from '@plannotator/core/inbox-super-types';
-import { Icon, type IconName } from '../icons';
+import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { Modal } from '../components/Updates';
-import { SUPER_ICONS, SuperMark } from './rowLook';
+import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk, type SuperDialogAsk } from './dialogState';
 import { createSuperThread, deleteSuperThread, saveSuperThread, testSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
@@ -68,7 +68,7 @@ function SuperDialog({ ask }: { ask: SuperDialogAsk }) {
             <div className="sp-sources">
               <button type="button" className="sp-source" data-super-source="github" onClick={() => setStep('settings')}>
                 <span className="sp-source-mk" aria-hidden="true">
-                  <Icon name="github" size={20} />
+                  <SuperMark source="github" size={22} />
                 </span>
                 <span className="sp-source-t">
                   <b>GitHub</b>
@@ -132,8 +132,8 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
             <Menu.Positioner className="ib-pm-pos" sideOffset={4} align="start">
               <Menu.Popup className="ib-pm sp-icons" aria-label={W.iconLabel}>
                 {SUPER_ICONS.map((name) => (
-                  <Menu.Item key={name} className="ib-pmi sp-icon-o" label={name} data-on={icon === name ? '' : undefined} data-super-icon-pick={name} onClick={() => setIcon(name)}>
-                    <Icon name={name as IconName} size={16} />
+                  <Menu.Item key={name} className="ib-pmi sp-icon-o" label={superSourceName(name) ?? name} aria-label={superSourceName(name) ?? name} data-on={icon === name ? '' : undefined} data-super-icon-pick={name} onClick={() => setIcon(name)}>
+                    <SuperMark source={name} size={16} />
                   </Menu.Item>
                 ))}
               </Menu.Popup>
