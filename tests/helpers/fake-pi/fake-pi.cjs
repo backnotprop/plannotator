@@ -323,7 +323,11 @@ function handle(command) {
   }
   if (command.type === "get_state") {
     // Config `stateId`: the id it reports instead of its own (an answer that is not a session id).
-    const answer = () => out({ id: command.id, type: "response", command: "get_state", success: true, data: { sessionId: config().stateId ?? sessionId, sessionFile, messageCount: messageCount(), isStreaming: busy, sessionName } });
+    const answer = () => {
+      out({ id: command.id, type: "response", command: "get_state", success: true, data: { sessionId: config().stateId ?? sessionId, sessionFile, messageCount: messageCount(), isStreaming: busy, sessionName } });
+      // Config `turnAfterState`: the start's turn begins only once the client was told the session is up.
+      if (!terminal && config().turnOnStart && config().turnAfterState && !startTurnTimer) startTurnTimer = setTimeout(() => void localTurn(), config().turnOnStartMs ?? 200);
+    };
     // A Pi slow to come up (config `readyDelayMs`): its first answer waits.
     const delay = config().readyDelayMs ?? 0;
     if (delay > 0) setTimeout(answer, delay);
@@ -331,6 +335,8 @@ function handle(command) {
     return;
   }
   if (command.type === "abort") aborted = true;
+  // Oh My Pi's steer and follow-up: queued for the turn (recorded; the fake's turn takes nothing from them).
+  if (OMP && (command.type === "steer" || command.type === "follow_up")) append("rpc.jsonl", { type: command.type, from: sessionId, message: command.message });
   if (OMP && command.type === "new_session") {
     append("rpc.jsonl", { type: "new_session", from: sessionId });
     // An extension's `session_before_switch` may cancel it (agent-session.ts newSession): the session stays.
@@ -371,9 +377,16 @@ if (!terminal) {
 
 // ── A turn's extension dialog: asked over RPC, answered (or not) by the client ──
 let busy = false;
+/** The start's own turn (config `turnOnStart`), once scheduled. */
+let startTurnTimer = null;
 async function askDialog() {
   const spec = config().dialog;
   if (!spec) return null;
+  // Several at once (an array): each its own dialog, all open together; the first one's answer is the turn's.
+  if (Array.isArray(spec)) return (await Promise.all(spec.map(askOne)))[0] ?? null;
+  return askOne(spec);
+}
+async function askOne(spec) {
   const id = crypto.randomUUID();
   const got = new Promise((resolve) => dialogs.set(id, resolve));
   // Oh My Pi's `form` (its `ask` tool in RPC mode) has no title: the whole form as HTML.
@@ -598,5 +611,6 @@ if (held) {
     for (const command of frames) handle(command);
   });
 }
-// A turn as the session starts (config `turnOnStart`), as an extension's own prompt would run one.
-if (!terminal && config().turnOnStart) setTimeout(() => void localTurn(), config().turnOnStartMs ?? 200);
+// A turn as the session starts (config `turnOnStart`), as an extension's own prompt would run one: `turnOnStartMs`
+// after the process starts, or with `turnAfterState` after its first `get_state` answer (see `handle`).
+if (!terminal && config().turnOnStart && !config().turnAfterState) startTurnTimer = setTimeout(() => void localTurn(), config().turnOnStartMs ?? 200);

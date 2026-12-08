@@ -31,6 +31,16 @@ function fakeRuntime(): string {
   }
 }
 
+/** An extension dialog the fake asks over RPC (`FakePiConfig.dialog`). */
+export interface FakePiDialog {
+  method?: "select" | "confirm" | "input" | "editor" | "form";
+  title: string;
+  options?: string[];
+  html?: string;
+  cancelAfterMs?: number;
+  waitMs?: number;
+}
+
 export interface FakePiConfig {
   /** `pi --version` (default 0.85.1). */
   version?: string;
@@ -43,8 +53,9 @@ export interface FakePiConfig {
   /**
    * Each turn first asks this extension dialog over RPC, and waits for the answer (`waitMs`, default 10 s, at most).
    * `cancelAfterMs`: Oh My Pi closes it itself then (an RPC `cancel` naming it), as when the turn is aborted.
+   * Several (an array): all asked at once, each with its own id.
    */
-  dialog?: { method?: "select" | "confirm" | "input" | "editor" | "form"; title: string; options?: string[]; html?: string; cancelAfterMs?: number; waitMs?: number } | null;
+  dialog?: FakePiDialog | FakePiDialog[] | null;
   /** Ask `dialog` once as the session starts, before any turn (an extension's session_start). */
   dialogOnStart?: boolean;
   /** How long a turn works before it answers (ms, default 600). */
@@ -63,8 +74,10 @@ export interface FakePiConfig {
   settles?: boolean;
   /** One turn of the RPC process's own as the session starts (no Inbox message). */
   turnOnStart?: boolean;
-  /** When that turn starts (ms after the process, default 200). */
+  /** When that turn starts (ms after the process, or after `turnAfterState`'s answer; default 200). */
   turnOnStartMs?: number;
+  /** That turn starts only after the first `get_state` is answered (the client knows the session is up). */
+  turnAfterState?: boolean;
   /** Oh My Pi only: a start with no `--resume` reopens the newest session in its folder (its Auto Resume setting). */
   autoResume?: boolean;
   /** Oh My Pi only: RPC `new_session` is refused (an extension cancelled it); the session stays. */

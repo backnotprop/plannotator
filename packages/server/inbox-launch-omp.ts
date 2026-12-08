@@ -223,7 +223,7 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
   choices: false,
   launchArgs: ompLaunchArgs,
   approval: ompApprovalAnswer,
-  cards: (context, respond) => createOmpApprovalCards({ ...context, agent: OMP, name: OMP_NAME, respond }),
+  cards: (context, respond, steer) => createOmpApprovalCards({ ...context, agent: OMP, name: OMP_NAME, respond, steer }),
 };
 
 /**
@@ -261,6 +261,11 @@ function ompInboxMcpNames(): Set<string> {
 /**
  * Whether Oh My Pi's tool `name` is the Inbox's own: its extension's tool, or exactly one of the Inbox MCP server's
  * tools (another server whose name merely starts the same is not).
+ *
+ * Oh My Pi's names can still collide: its prompt gives only the joined name, so a server the person added named
+ * `plannotator` with a tool `inbox_send_message`, or `plannotator_inbox_send` with a tool `message`, is
+ * `mcp__plannotator_inbox_send_message` exactly as the Inbox's own `send_message`, and is approved as it is. Nothing in
+ * the prompt tells them apart (as OpenCode's `plannotator-inbox_*` names, docs/agent-guides/inbox-launch.md).
  */
 export function ompInboxTool(name: string): boolean {
   return name === INBOX_TOOL_NAME || ompInboxMcpNames().has(name);

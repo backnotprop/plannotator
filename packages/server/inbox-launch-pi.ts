@@ -152,9 +152,14 @@ export interface PiLaunchFlavor {
   approval?(event: Record<string, unknown>, full: boolean): string | null;
   /**
    * Only an agent that asks before it acts (Oh My Pi): its other approval prompts as cards in the launch's thread
-   * (inbox-launch-omp-permission.ts), answered with `respond` (a label, or null: Cancel). Without it they are Cancel.
+   * (inbox-launch-omp-permission.ts), answered with `respond` (a label, or null: Cancel); `steer` gives the session a
+   * message for its turn's next step (RPC `steer`: a Deny's reason). Without it they are Cancel.
    */
-  cards?<T extends PiCardTarget>(context: LaunchPermissionContext, respond: (target: T, requestId: string, value: string | null) => boolean): PiApprovalCards<T>;
+  cards?<T extends PiCardTarget>(
+    context: LaunchPermissionContext,
+    respond: (target: T, requestId: string, value: string | null) => boolean,
+    steer: (target: T, text: string) => void,
+  ): PiApprovalCards<T>;
 }
 
 /** The process a carded prompt came from. */
@@ -1327,12 +1332,19 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     permissions(context: LaunchPermissionContext) {
       threads = context;
       cards =
-        flavor.cards?.<PiProcess>(context, (p, requestId, value) => {
-          if (p.exited) return false;
-          send(p, value === null ? { type: "extension_ui_response", id: requestId, cancelled: true } : { type: "extension_ui_response", id: requestId, value });
-          if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${BIN} approval ${requestId} answered ${value ?? "cancelled"} from the Inbox`);
-          return true;
-        }) ?? null;
+        flavor.cards?.<PiProcess>(
+          context,
+          (p, requestId, value) => {
+            if (p.exited) return false;
+            send(p, value === null ? { type: "extension_ui_response", id: requestId, cancelled: true } : { type: "extension_ui_response", id: requestId, value });
+            if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${BIN} approval ${requestId} answered ${value ?? "cancelled"} from the Inbox`);
+            return true;
+          },
+          // Queued by Oh My Pi for the turn's next step (a turn that has ended starts again for it), after the answer above.
+          (p, text) => {
+            if (!p.exited) send(p, { type: "steer", message: text, id: `inbox-${++rpcIds}` });
+          },
+        ) ?? null;
       return {
         sweep() {
           for (const session of [...handoffs.keys()]) handingOff(session);
