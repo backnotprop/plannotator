@@ -121,6 +121,32 @@ describe('reviewSearch', () => {
     expect(cranes.map(match => [match.side, match.lineNumber, match.altLineNumber])).toEqual([['context', 5, 5]]);
   });
 
+  it('finds a changed line that starts like a file header and numbers what follows it', () => {
+    // A removed `-- comment` (SQL) is `--- comment` in the patch and an added
+    // one is `+++ comment`; both are hunk content, not file headers.
+    const patch = [
+      'diff --git a/schema.sql b/schema.sql',
+      'index 1111111..2222222 100644',
+      '--- a/schema.sql',
+      '+++ b/schema.sql',
+      '@@ -1,4 +1,4 @@',
+      ' select 1;',
+      '--- old comment',
+      '-select 3;',
+      '+select 3;',
+      '+++ new comment',
+      ' select 4;',
+    ].join('\n');
+    const files = [{ path: 'schema.sql', patch, additions: 2, deletions: 2 }];
+    expect(findReviewSearchMatches(files, 'comment').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 2],
+      ['addition', 3],
+    ]);
+    expect(findReviewSearchMatches(files, 'select 4').map(match => [match.side, match.lineNumber, match.altLineNumber])).toEqual([
+      ['context', 4, 4],
+    ]);
+  });
+
   it('returns short labels for diff sides', () => {
     expect(getReviewSearchSideLabel('addition')).toBe('new');
     expect(getReviewSearchSideLabel('deletion')).toBe('old');
