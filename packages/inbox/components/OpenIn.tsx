@@ -665,18 +665,24 @@ export function useOpenInCodeRegion(scope: OpenInFileScope, on: boolean): { hand
 
 function CodeRegionWindow({ anchor, ...words }: CodeHoverWords & { anchor: HTMLElement }) {
   // Over a floating window (Ask AI's), so drawn above it.
-  const { hover, touch, enter, leave, element } = useCodeHover(words, true);
+  const { hover, touch, enter, leave, windowEl, element } = useCodeHover(words, true);
   useEffect(() => {
     hover.anchorRef.current = anchor;
     const open = touch ? () => hover.onEnter() : enter;
     // It came on the pointer's arrival or the tap, which started this.
     open();
     const type = touch ? 'click' : 'mouseenter';
+    // Straight from the span into its window (a quick move skips the gap): the browser's mouseleave comes after
+    // React's enter on the window, so leaving here would close the window under the pointer.
+    const away = (event: MouseEvent) => {
+      if (event.relatedTarget instanceof Node && windowEl.current?.contains(event.relatedTarget)) return;
+      leave();
+    };
     anchor.addEventListener(type, open);
-    if (!touch) anchor.addEventListener('mouseleave', leave);
+    if (!touch) anchor.addEventListener('mouseleave', away);
     return () => {
       anchor.removeEventListener(type, open);
-      anchor.removeEventListener('mouseleave', leave);
+      anchor.removeEventListener('mouseleave', away);
     };
     // One span for this window's life (`key` in OpenInCodeRegion); its handlers read only refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
