@@ -27,11 +27,11 @@
     },
     "apps/cline-plugin": {
       "name": "@plannotator/cline",
-      "version": "0.29.23",
+      "version": "0.29.25",
     },
     "apps/dsh-plugin": {
       "name": "@plannotator/dsh",
-      "version": "0.29.23",
+      "version": "0.29.25",
     },
     "apps/feedback-service": {
       "name": "@plannotator/feedback-service",
@@ -135,11 +135,11 @@
     },
     "apps/openclaw-plugin": {
       "name": "@plannotator/openclaw",
-      "version": "0.29.23",
+      "version": "0.29.25",
     },
     "apps/opencode-plugin": {
       "name": "@plannotator/opencode",
-      "version": "0.29.23",
+      "version": "0.29.25",
       "devDependencies": {
         "@opencode-ai/plugin": "1.19.3",
         "@opencode/plugin": "2.0.32",
@@ -158,7 +158,7 @@
     },
     "apps/pi-extension": {
       "name": "@plannotator/pi-extension",
-      "version": "0.29.23",
+      "version": "0.29.25",
       "dependencies": {
         "@agentclientprotocol/sdk": "1.9.0",
         "@joplin/turndown-plugin-gfm": "^1.0.68",
@@ -422,7 +422,7 @@
     },
     "packages/server": {
       "name": "@plannotator/server",
-      "version": "0.29.23",
+      "version": "0.29.25",
       "dependencies": {
         "@agentclientprotocol/sdk": "1.9.0",
         "@modelcontextprotocol/server": "2.3.1",
