@@ -60,6 +60,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 function send(): void {
   if (timer) clearTimeout(timer);
   timer = null;
+  if (laterTimer) clearTimeout(laterTimer);
+  laterTimer = null;
   const counts = batch;
   batch = {};
   if (Object.keys(counts).length === 0) return;
@@ -78,13 +80,33 @@ function send(): void {
 export function resetUsageCountsForTests(): void {
   if (timer) clearTimeout(timer);
   timer = null;
+  if (laterTimer) clearTimeout(laterTimer);
+  laterTimer = null;
   batch = {};
 }
 
-/** Count one use of a fact only the window sees. Cheap: an in-memory add; the batch goes a few seconds later. */
-export function countUsage(fact: UsageWindowFact): void {
+/** How long a count that is in no hurry waits for company before it goes by itself. */
+const LATER_MS = 10 * 60_000;
+let laterTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Count one use of a fact only the window sees. Cheap: an in-memory add; the batch goes a few seconds later.
+ * `later` is for a count the page makes by itself as it loads (the list view it has chosen): it asks for no request
+ * of its own, and goes with the next batch, when the page hides, or after ten minutes, whichever is first. So a
+ * page's first seconds carry no usage request.
+ */
+export function countUsage(fact: UsageWindowFact, when: 'soon' | 'later' = 'soon'): void {
   try {
     batch[fact] = (batch[fact] ?? 0) + 1;
+    if (when === 'later') {
+      if (!timer && !laterTimer) {
+        laterTimer = setTimeout(() => {
+          laterTimer = null;
+          send();
+        }, LATER_MS);
+      }
+      return;
+    }
     if (!timer) timer = setTimeout(send, BATCH_MS);
   } catch {
     // Never.

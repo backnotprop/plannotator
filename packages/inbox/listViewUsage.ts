@@ -21,7 +21,8 @@ export function noteListViewShown(view: View): void {
     const day = utcDay();
     if (countedOn.get(view) === day) return;
     countedOn.set(view, day);
-    countUsage(`inbox.view.${view}`);
+    // In no hurry: no request of its own while the page loads (usageApi.ts `later`).
+    countUsage(`inbox.view.${view}`, 'later');
   } catch {
     // A count is never worth an error.
   }
