@@ -64,7 +64,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
     <div className="ib-sheet-sec sp-sec" data-sheet-section="super" data-super-section="" data-closed={open ? undefined : ''}>
       <div className="ib-secrow">
         <button type="button" id={`${id}-h`} className="ib-side-sec" aria-expanded={open} aria-controls={`${id}-b`} data-sidebar-section="super" onClick={() => setSuperGroupOpen(!open)}>
-          <Icon name="refresh" />
+          <Icon name="superThreads" />
           <span className="ib-side-sec-l">Super threads</span>
           <span className="ib-side-sec-tail">
             {fresh > 0 && (
