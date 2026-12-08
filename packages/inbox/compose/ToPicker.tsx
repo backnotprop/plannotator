@@ -325,8 +325,10 @@ export function ToPicker({
                 <b className="ib-cp-oa">{hostLabel(target.host, target.runtime)}</b>
               )}
               {name ? (
-                <>
-                  {/* Its agent and project, muted, over the project and folder columns; the folder in its Tip. */}
+                // The name wins (inbox.css `.ib-cp-ok`): after it, one cell over the project, folder and time columns,
+                // where its agent and project give way first, then its time, shown whole or not at all.
+                <span className="ib-cp-ok" data-compose-named-end="">
+                  {/* Its agent and project, muted; the folder in its Tip. */}
                   <Tip content={cloud ? null : <ProjectTipText name={tail ? `${target.project.name} · ${tail}` : target.project.name} root={folder} />}>
                     {tail ? (
                       // What tells twins apart stays whole: "Claude Code · harbor" before it gives way first (inbox.css).
@@ -346,7 +348,7 @@ export function ToPicker({
                       {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : cloud ? null : `· ${target.busy && !parts ? 'working' : whenTime(target.started_at)}`}
                     </span>
                   </Tip>
-                </>
+                </span>
               ) : (
                 <>
                   {target.label ? (

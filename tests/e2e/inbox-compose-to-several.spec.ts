@@ -292,8 +292,16 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
           after: option.querySelector('.ib-cp-om')?.textContent ?? '',
           checked: !!option.querySelector('.ib-cp-check svg'),
           cut: (['.ib-cp-oa', '.ib-cp-om', '.ib-cp-os'] as const).filter((part) => !whole(option.querySelector<HTMLElement>(part))),
-          // The room between the agent-and-project box and the time: the column gap, never an empty column.
-          gap: option.querySelector('.ib-cp-os')!.getBoundingClientRect().left - option.querySelector('.ib-cp-om')!.getBoundingClientRect().right,
+          // The time shows whole or not at all (it wraps out of its one-line box), never clipped mid-glyph ("· 7:").
+          time: (() => {
+            const box = option.querySelector<HTMLElement>('.ib-cp-os')!;
+            const range = document.createRange();
+            range.selectNodeContents(box);
+            const words = range.getBoundingClientRect();
+            const shown = box.getBoundingClientRect();
+            if (words.width === 0 || words.top >= shown.bottom - 0.5) return 'hidden';
+            return words.left >= shown.left - 0.5 && words.right <= shown.right + 0.5 ? 'whole' : 'clipped';
+          })(),
         };
       }),
     };
@@ -303,10 +311,10 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
     expect(row.lead, `${row.session} leads with its name`).toBe(labelOf(row.session));
     expect(row.after, `${row.session}: its agent and project after`).toMatch(/^(Claude Code|Codex) · (harbor|fern-api|quill-docs|ledger)$/);
     expect(row.checked, `${row.session} checked`).toBe(picked.includes(row.session));
-    // Short names, so nothing is cut: the name's column is its longest name, and "Claude Code · harbor" has the room up
-    // to the time (it once had only a column of its own, cut to "Claude Code · ha…" beside an empty one).
+    // Names to 20 characters ("Nightly sync retries"), so nothing is cut: the name's column is its longest name (the
+    // owner, 2026-12-08: "I can't see the full names"), and "Claude Code · harbor" has the room up to the time.
     expect(row.cut, `${row.session}: its name, agent and project, and time are whole`).toEqual([]);
-    expect(row.gap, `${row.session}: its agent and project reach the time's column`).toBeLessThanOrEqual(10.5);
+    expect(row.time, `${row.session}: its time whole`).toBe('whole');
   }
   await page.keyboard.press('Escape');
   await expect(dialog.locator('[data-compose-picker]')).toBeHidden();

@@ -381,8 +381,9 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
     expect(by('ses-cjk').labelText).toBe('Pi · ai-collab');
     expect(by('ses-long').nameText).toBe(LONG);
     expect(by('ses-long').nameWhole).toBe(false);
-    // A long name in a list with labels is cut at the names' column (28ch), never as wide as itself, and every row keeps
-    // its check inside it: the labels' grid (later in inbox.css, the same weight) once won and took the name's width.
+    // The name wins (the owner, 2026-12-08: "I can't see the full names"): the names' column is no longer capped at 28ch;
+    // a name longer than the row is cut at the row, and every row keeps its check inside it (the labels' grid, later in
+    // inbox.css at the same weight, once won and pushed the checks out).
     const grid = await dialog.locator('[role="listbox"]').evaluate((list) => {
       const probe = list.ownerDocument.createElement('span');
       probe.style.cssText = 'position: absolute; width: 28ch; visibility: hidden';
@@ -403,14 +404,13 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
       };
     });
     expect(grid.both).toBe(true);
-    expect(grid.nameTrack).toBeLessThanOrEqual(grid.cap + 0.5);
+    expect(grid.nameTrack).toBeGreaterThan(grid.cap + 0.5);
     expect(grid.checksIn).toBe(true);
     expect(grid.timesCut).toBe(0);
     expect(by('ses-plain-1').named).toBe(false);
     expect(by('ses-plain-1').nameText).toBe('Claude Code');
     expect(by('ses-plain-1').labelText).toBe('ai-collab');
     expect(by('ses-plain-2').labelText).toBe('ai-collab');
-    expect(by('ses-plain-1').folderWidth).toBeGreaterThan(70);
 
     // The cut name's whole text is a tooltip; one that fits has none.
     await dialog.locator('[data-compose-session="ses-long"] .ib-cp-oa').hover();
