@@ -3,6 +3,7 @@ import { Icon } from '../icons';
 import { hostLabel, type ComposeStart, type ComposeTarget } from '../compose/model';
 import { toNamedWords, toSessionWords, toStartWords } from '../compose/toName';
 import { AgentPill } from '../components/AgentPill';
+import { Tip } from '../components/Tip';
 import { ToPicker } from '../compose/ToPicker';
 import { PhoneToSheet } from '../compose/PhoneToSheet';
 import type { ToMachine } from '../compose/toMachines';
@@ -32,7 +33,8 @@ export function swarmPickTags(picks: readonly SwarmPick[], machines: readonly To
  * New message's other agents and the Swarm badge (docs/agent-guides/inbox-swarm.md, "Starting a swarm"), while Swarm
  * is on (swarmOn.ts; off, ComposeDialog draws none of this). After the first pick a `+` (Add an agent) opens the same
  * picker over every computer To reaches (an agent on a linked computer works in the thread too), each picked row
- * checked; a pick adds or removes an agent. With a second agent in To a computer's To is one button on one line
+ * checked; a pick adds or removes an agent. The `+` stays however many are in To (the owner, 2026-12-08), disabled with
+ * a Tip saying why while no other agent is running. With a second agent in To a computer's To is one button on one line
  * (`deskTo`, the owner 2026-12-07: "just stack the icons staggered like on top of each other slightly"): the agents'
  * marks stacked, "N agents", a Tip naming them; it opens the same list, where taking out To's first makes the next one
  * To. Send carries `tags`: one thread with every agent in it, each handed it with its own delivery.
@@ -139,10 +141,25 @@ export function useSwarmPicks(input: {
   const asIs = (pill: ReactNode) => pill;
   if (!anchor) return { row: null, phoneTo: asIs, deskTo: asIs, picker: null, send: {}, picks, on: false };
 
-  const add = picks.length === 0 && (
-    <button type="button" className="ib-swarm-add" data-compose-add-agent="" aria-label="Add an agent" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
-      <Icon name="plus" size={16} />
-    </button>
+  // Add an agent stays beside To however many are in it (the owner, 2026-12-08: "I just always want the ability to add
+  // agents. Especially when I start swarming, the plus button goes away"): it was drawn only while To had one agent.
+  // With no other agent running it stays, disabled, and its Tip says why.
+  const others = [...live].some((session) => session !== firstSession && !checked.has(session));
+  const add = (
+    <Tip content={others ? null : 'No other agent is running.'}>
+      <button
+        type="button"
+        className="ib-swarm-add"
+        data-compose-add-agent=""
+        aria-label={others ? 'Add an agent' : 'Add an agent. No other agent is running.'}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={!others && !open}
+        onClick={() => setOpen((was) => !was)}
+      >
+        <Icon name="plus" size={16} />
+      </button>
+    </Tip>
   );
   const badge = (
     <span className="ib-swarm-end">
@@ -159,7 +176,7 @@ export function useSwarmPicks(input: {
     </span>
   );
 
-  /** A computer: after To's button, in To's row: Add an agent while To has one agent, then the badge. */
+  /** A computer: after To's button, in To's row: Add an agent, then the badge. */
   const row: ReactNode = input.phone ? null : (
     <>
       {add}

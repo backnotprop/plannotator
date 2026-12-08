@@ -395,6 +395,8 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
         both: list.hasAttribute('data-session-names') && list.hasAttribute('data-session-labels'),
         nameTrack: parseFloat(getComputedStyle(list).gridTemplateColumns.split(' ')[1]!),
         cap,
+        // The list's content width: the names' column stops at 60% of it, so one long name leaves the rest their room.
+        inner: list.clientWidth - parseFloat(getComputedStyle(list).paddingLeft) - parseFloat(getComputedStyle(list).paddingRight),
         checksIn: rows.every((row) => row.querySelector('.ib-cp-check')!.getBoundingClientRect().right <= row.getBoundingClientRect().right + 0.5),
         // The time is never what gives way to a long name.
         timesCut: rows.filter((row) => {
@@ -405,6 +407,7 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
     });
     expect(grid.both).toBe(true);
     expect(grid.nameTrack).toBeGreaterThan(grid.cap + 0.5);
+    expect(grid.nameTrack).toBeLessThanOrEqual(grid.inner * 0.6 + 0.5);
     expect(grid.checksIn).toBe(true);
     expect(grid.timesCut).toBe(0);
     expect(by('ses-plain-1').named).toBe(false);

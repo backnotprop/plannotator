@@ -232,7 +232,7 @@ test.skipIf(!hasDom)('an asleep machine: a moon and no count, since when, its ag
   expect(inDialog('[data-compose-start="claude-code"]')!.textContent).toContain("starts when it's back");
 });
 
-test.skipIf(!hasDom)('more than four running: four, then "N more running", which opens the rest', async () => {
+test.skipIf(!hasDom)('eight running on a machine: all eight listed straight away, no "N more running" to press', async () => {
   const many = Array.from({ length: 6 }, (_, i) => live(`ses_m${i}`, 'claude-code', `Task ${i + 1}`, false));
   ATLAS_LIVE.push({ project: { id: 'prj_tp', name: 'tidepool', root: '/Users/atlas/tidepool' }, sessions: many });
   restore.push(() => void ATLAS_LIVE.pop());
@@ -243,11 +243,10 @@ test.skipIf(!hasDom)('more than four running: four, then "N more running", which
   await until(() => inDialog(`[data-compose-switch="${ATLAS}"]`) !== null, 'the switch');
   expect(inDialog(`[data-compose-switch="${ATLAS}"]`)!.textContent).toBe('Atlas8');
   click(inDialog(`[data-compose-switch="${ATLAS}"]`));
-  expect(all('[data-compose-session]')).toHaveLength(4);
-  expect(inDialog('[data-compose-more-running]')!.textContent).toBe('4 more running');
-  expect(caps()).toEqual(['Running', 'Start new']);
-  click(inDialog('[data-compose-more-running]'));
+  // The owner, 2026-12-08: "half the time I am clicking more to see more". The list scrolls instead.
   expect(all('[data-compose-session]')).toHaveLength(8);
+  expect(all('[role="option"]').filter((row) => /more running/.test(row.textContent ?? ''))).toEqual([]);
+  expect(caps()).toEqual(['Running', 'Start new']);
 });
 
 test.skipIf(!hasDom)('five machines with long names: this computer and the chosen one keep buttons, the rest are under "3 more", and one picked there swaps in', async () => {

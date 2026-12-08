@@ -93,9 +93,9 @@ const LIVE: Record<string, { host: string; project: string; label: string; ago: 
 /**
  * A world: the Inbox, a message from Claude Code in each of `messages`' projects, and `sessions` live.
  * `starting`: a fake `claude` on the sandbox's launch PATH and Plannotator's plugin on in its agent home, launching
- * on, so New message offers "New Claude Code session". To's list then comes in parts (Running, Start new) and shows
- * four running sessions, the rest under "N more running" (packages/inbox/compose/toMachines.ts `RUNNING_SHOWN`): the
- * four-and-eight tests pick from the plain list of every session, in a world without it.
+ * on, so New message offers "New Claude Code session". To's list then comes in parts (Running, Start new), every
+ * running session listed (packages/inbox/compose/toMachines.ts): the four-and-eight tests pick from the plain list of
+ * every session, in a world without it.
  */
 async function openWorld(options: { starting: boolean; messages: readonly string[]; sessions: readonly string[] }): Promise<World> {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -175,6 +175,8 @@ interface RowRead {
   marks: number;
   words: string;
   chips: number;
+  /** Add an agent's `+` in the row, pressable (the owner, 2026-12-08: it must stay however many agents are in To). */
+  adds: number;
 }
 
 /** What the To row paints, item by item. */
@@ -240,8 +242,9 @@ function readRow(page: Page): Promise<RowRead> {
       toButtons: row.querySelectorAll('[data-compose-to]').length,
       marks: stack ? stack.querySelectorAll('.ib-atile').length : 0,
       words: stack?.querySelector('[data-swarm-to-count]')?.textContent ?? '',
-      // A `+`, or an agent's mark anywhere in the row but the stack (a chip per agent).
-      chips: row.querySelectorAll('[data-compose-add-agent]').length + [...row.querySelectorAll('.ib-mk')].filter((mark) => !stack?.contains(mark)).length,
+      // An agent's mark anywhere in the row but the stack (a chip per agent).
+      chips: [...row.querySelectorAll('.ib-mk')].filter((mark) => !stack?.contains(mark)).length,
+      adds: [...row.querySelectorAll<HTMLButtonElement>('[data-compose-add-agent]')].filter((add) => !add.disabled && add.offsetWidth > 0).length,
     };
   });
 }
@@ -372,7 +375,7 @@ function fourThenEight(width: number, height: number): void {
       }
       const read = await readRow(page);
       expectOneLine(read, `four, badge ${pressed ? 'pressed' : 'at rest'}`);
-      expect([read.toButtons, read.marks, read.words, read.chips]).toEqual([1, 4, '4 agents', 0]);
+      expect([read.toButtons, read.marks, read.words, read.chips, read.adds]).toEqual([1, 4, '4 agents', 0, 1]);
     }
     // Hovering the stack names every agent in a Tip.
     await stack.hover();
@@ -381,15 +384,15 @@ function fourThenEight(width: number, height: number): void {
     await page.mouse.move(0, 0);
     await expectListNamesFirst(page, dialog, SESSIONS.slice(0, 4));
 
-    // Eight: still one line, five marks, the count says the rest.
+    // Eight, the rest added with the `+` (Swarm on): still one line, five marks, the count says the rest.
     for (const session of SESSIONS.slice(4)) {
-      await stack.click();
+      await dialog.locator('[data-compose-add-agent]').click();
       await dialog.locator(`[data-compose-session="${session}"]`).click();
     }
     await expect(stack.locator('[data-swarm-to-count]')).toHaveText('8 agents');
     const eight = await readRow(page);
     expectOneLine(eight, 'eight');
-    expect([eight.toButtons, eight.marks, eight.words, eight.chips]).toEqual([1, 5, '8 agents', 0]);
+    expect([eight.toButtons, eight.marks, eight.words, eight.chips, eight.adds]).toEqual([1, 5, '8 agents', 0, 1]);
     await expectListNamesFirst(page, dialog, SESSIONS);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

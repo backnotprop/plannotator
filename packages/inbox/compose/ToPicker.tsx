@@ -70,10 +70,9 @@ export function ToPicker({
     [machines, groups, start, home],
   );
   const [chosen, setChosen] = useState(opensOn ?? HERE);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const typing = query.trim() !== '';
   const many = all.length > 1;
-  const items = useMemo(() => toItems({ machines: all, chosen, query, expanded, current: start?.current ?? null }), [all, chosen, query, expanded, start?.current]);
+  const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
   // Folders of the same name in different places ("~/work/api", "~/oss/api"): their parent stays whole too, so the
   // rows tell them apart where the path is cut.
   const twins = useMemo(() => {
@@ -102,7 +101,6 @@ export function ToPicker({
   const pick = (option: ToItem | undefined) => {
     if (option?.type === 'start') onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
-    else if (option?.type === 'more') setExpanded((had) => new Set([...had, option.machine.key]));
   };
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   const optionId = (i: number) => `ib-cp-o-${uid}-${i}`;
@@ -249,14 +247,6 @@ export function ToPicker({
                 </span>
                 <span className="ib-cp-stk">{item.name}</span>
                 <span className="ib-cp-stend">Not on {item.machine.name}</span>
-              </div>
-            );
-          }
-          if (item.type === 'more') {
-            const { hl: on, ...props } = rowProps(item);
-            return (
-              <div key={item.key} {...props} className={`ib-cp-opt ib-cp-st ib-cp-more${on ? ' ib-hl' : ''}`} data-compose-more-running={item.machine.key}>
-                {item.count} more running
               </div>
             );
           }

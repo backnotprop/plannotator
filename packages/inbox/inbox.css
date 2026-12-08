@@ -5087,15 +5087,16 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-check { width: 16px; flex: none; color: var(--primary); display: inline-flex; }
 /* Name first (the owner's pick, 2026-12-07; compose/sessionNames.tsx): a named session's row is its name, then its
    agent and project muted, then working, its time or its Rex place. THE NAME WINS (the owner, 2026-12-08: "I can't see
-   the full names"): the names' column is as wide as the longest name (no cap, no floor kept for anything after it) and
-   takes the free room before the folder column; only a name longer than the whole row is cut ("…", whole in its Tip).
+   the full names"): the names' column is as wide as the longest name, up to 60% of the list (no floor kept for anything
+   after it), and takes the free room before the folder column; only a name longer than that is cut ("…", whole in its
+   Tip). The 60%: one very long name must not push every row's agent, project and time out of a wide list.
    It was `fit-content(28ch)` with a zero minimum beside a folder column that kept min(10ch, 24%) and a time column as
    wide as the longest time or Rex place ("· Rex · harbor / scheduler trial"): the names gave way first. Both
    attributes in the second rule: a list with a session label too must not take the labels' grid (later in this
    file, the same weight). On a computer a label makes its row a named one, so the third column holds only plain rows'
    projects, never a label. The last column is the state word or the check, whole. */
-.ib-cp-list[data-session-names] { grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr) max-content max-content; }
-.ib-cp-list[data-session-names][data-session-labels] { grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr) max-content max-content; }
+.ib-cp-list[data-session-names] { grid-template-columns: auto fit-content(60%) minmax(0, max-content) minmax(0, 1fr) max-content max-content; }
+.ib-cp-list[data-session-names][data-session-labels] { grid-template-columns: auto fit-content(60%) minmax(0, max-content) minmax(0, 1fr) max-content max-content; }
 .ib-cp-opt[data-compose-named] > .ib-cp-oa { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* After the name, one cell over the project, folder and time columns (ToPicker.tsx): an item crossing the flexible
    folder column sizes no column, so neither "Claude Code · harbor" nor a long time or Rex place takes room from the
@@ -5150,7 +5151,6 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-stk { flex: none; color: var(--foreground); white-space: nowrap; }
 .ib-cp-stin { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .ib-cp-stend { flex: none; margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
-.ib-cp-opt.ib-cp-more { color: var(--muted-foreground); padding-inline-start: 36px; }
 .ib-cp-opt[aria-disabled="true"]:not(.ib-cp-fnotice) { opacity: 0.55; }
 /* A running agent's state where the check goes. */
 .ib-cp-check[data-compose-state] { width: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }

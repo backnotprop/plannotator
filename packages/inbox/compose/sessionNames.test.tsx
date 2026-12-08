@@ -123,7 +123,7 @@ test.skipIf(!hasDom)("To says what it shows: a named session's spoken name leads
   expect(said(target('ses_plain'), null)).toBe('To: Claude Code in harbor. Change');
 });
 
-test.skipIf(!hasDom)("a list with a session label and a long name keeps the names' grid: the name column as wide as its longest name, never capped", () => {
+test.skipIf(!hasDom)("a list with a session label and a long name keeps the names' grid: the name column as wide as its longest name, up to 60% of the list", () => {
   // The list's own one-line grid rules from inbox.css: the labels' rule comes later with the same weight, and once won.
   const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
   sheet = document.createElement('style');
@@ -138,9 +138,10 @@ test.skipIf(!hasDom)("a list with a session label and a long name keeps the name
   const list = host!.querySelector<HTMLElement>('[role="listbox"]')!;
   expect([list.hasAttribute('data-session-names'), list.hasAttribute('data-session-labels')]).toEqual([true, true]);
   // The owner's report (2026-12-08, "I can't see the full names"): a 28ch cap with a zero minimum, beside a folder
-  // column that kept min(10ch, 24%), cut every name first. The names' column now grows to its longest name.
+  // column that kept min(10ch, 24%), cut every name first. The names' column now grows to its longest name, up to 60%
+  // of the list, so one very long name cannot push every row's agent, project and time out of a wide list.
   const columns = getComputedStyle(list).gridTemplateColumns.replace(/\s+/g, ' ');
-  expect(columns).toStartWith('auto minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr) ');
+  expect(columns).toStartWith('auto fit-content(60%) minmax(0, max-content) minmax(0, 1fr) ');
   expect(columns).not.toContain('ch');
 });
 
