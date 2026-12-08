@@ -19,7 +19,8 @@
  *    thrown away, list filters, the list view it showed, the window opened, which buttons and menu items it used).
  *    Only the facts in USAGE_WINDOW_FACTS, n a whole number (at most USAGE_MAX_ADD a batch, USAGE_DAY_CAP a day),
  *    the first USAGE_MAX_BATCH_KEYS keys (the window sends no more in one batch); anything else is dropped. A batch
- *    with a counted fact notes the day's `ui` group. 204: a count is never worth an error in a person's window.
+ *    with a counted fact notes the day's `ui` group. With usage off it does nothing at all (the window also stops
+ *    sending once it knows). 204: a count is never worth an error in a person's window.
  *  Both POSTs come only from this Inbox's window: the server's same-origin
  *  check for every POST runs before this, and a body whose `serverSession` is
  *  another server's gets the usual 409 and changes nothing.
@@ -106,6 +107,9 @@ export function createInboxUsage(deps: {
       try {
         if (url.pathname === INBOX_USAGE_COUNT_PATH) {
           if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+          // Off (the switch, DO_NOT_TRACK, NO_ANON_PING, CI, dev): nothing at all, not even the `ui` group's note,
+          // whose off path would clear the day files on every batch.
+          if (usageOff(gate) !== null) return new Response(null, { status: 204 });
           const body = (await readBody(req)) as { counts?: unknown } | null;
           const refused = mismatch(body);
           if (refused) return refused;

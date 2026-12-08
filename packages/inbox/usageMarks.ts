@@ -1,11 +1,13 @@
 /**
  * The anonymous usage totals' `ui` group (packages/core/usage-metrics.ts USAGE_USE_FACTS): which of the Inbox's buttons
  * and menu items a window used at least once today. One capture-phase click listener on the document reads a fixed
- * table of controls (USE_MARKS), each found by the `data-*` attribute it already carries, so no control's own code
- * changes to be counted. Only "used today" goes out, once a UTC day per fact per page: never how often, never which
- * thread, project, agent or tag (no text, id or attribute value is read beyond matching the fixed selectors).
+ * table of controls (USE_MARKS), each found by the `data-*` attribute it carries (inert ones only where two controls
+ * share one: the reaction tray's `data-tray-for`, the 👍's `data-held`). Only "used today" goes out, once a UTC day per
+ * fact per page: never how often, never which thread, project, agent or tag (no text, id or attribute value is read
+ * beyond matching the fixed selectors).
  *
  *  - Only a person's own press counts (`event.isTrusted`): a click a script dispatches is not one.
+ *  - Nothing under the tour (the window's `data-tour`) counts: its controls are real, its presses a walkthrough's.
  *  - A Base UI menu item opened with Enter or Space dispatches its click from a script (useButton's
  *    `dispatchClickWithModifiers`), so the keydown that did it is what counts there: a trusted Enter or Space on an
  *    element with a menu-item role.
@@ -13,14 +15,16 @@
  *  - The nearest listed control around the press counts (a menu item inside a menu inside a header counts as the item).
  *  - Never throws, never stops or changes the event.
  *
- * A selector that matches nothing any more fails usageMarks.test.tsx, which renders each control.
+ * A selector naming an attribute (or value) no code writes fails usageMarksSource.test.ts; the usageMarks*.test.tsx
+ * files press the real controls of the sidebar, the list, a row, a thread's header, menu and foot, and the reply.
  */
 import type { UsageUseFact, UsageWindowFact } from '@plannotator/core/usage-metrics';
 import { isPhone } from '@plannotator/ui/components/inbox-thread/field/phone';
 import { storage } from '@plannotator/ui/utils/storage';
 import { SIDEBAR_OPEN_COOKIE } from './app/constants';
 
-/** Each fact and the controls that mark it, nearest first wins; a control matching two rows counts the first. */
+/** Each fact and the controls that mark it, nearest first wins; a control matching two rows counts the first. Each
+ * attribute value in a selector must be written as that attribute's value somewhere (usageMarksSource.test.ts). */
 export const USE_MARKS: readonly (readonly [UsageUseFact, string])[] = [
   // The sidebar.
   ['ui.nav.search', '[data-open-search]'],
@@ -81,18 +85,21 @@ export const USE_MARKS: readonly (readonly [UsageUseFact, string])[] = [
   // Selected threads.
   ['ui.picks.archive', '[data-bulk-action="archive"]'],
   ['ui.picks.read', '[data-bulk-action="read"]'],
-  ['ui.picks.snooze', '[data-pick-menu="snooze"]'],
+  // The bar's Snooze, and Snooze in the menu a right-click on picked rows opens.
+  ['ui.picks.snooze', '[data-pick-menu="snooze"], [data-bulk-action="snooze"]'],
   ['ui.picks.tag', '[data-pick-popup] [data-add-tag-item], [data-picked-menu] [data-add-tag-item]'],
   ['ui.picks.combine', '[data-pick-combine]'],
   // A thread's header and its ⋯ menu.
-  ['ui.head.back', '[data-thread-back]'],
+  // Not a phone's "Back to the thread" from the Artifacts view: that one leaves the Artifacts, not the thread.
+  ['ui.head.back', '[data-thread-back]:not([data-artifacts-phone-back])'],
   ['ui.head.artifacts', '[data-artifacts-button]'],
   ['ui.head.questions', '[data-questions-only-switch]'],
   ['ui.head.expand', '[data-expand-all]'],
   ['ui.head.close', '[data-thread-close]'],
   ['ui.head.more', '[data-thread-more]'],
   ['ui.tmenu.rename', '[data-thread-rename-item]'],
-  ['ui.tmenu.copy_thread', '[data-thread-menu] [data-copy-item="thread"]'],
+  // Copy thread from the thread's menu or from a message's (the same copy).
+  ['ui.tmenu.copy_thread', '[data-copy-item="thread"]'],
   ['ui.tmenu.copy_link', '[data-thread-menu] [data-copy-item="thread-link"]'],
   ['ui.tmenu.copy_id', '[data-thread-menu] [data-copy-item="thread-id"]'],
   ['ui.tmenu.star', '[data-thread-pin-item]'],
@@ -107,11 +114,13 @@ export const USE_MARKS: readonly (readonly [UsageUseFact, string])[] = [
   ['ui.tmenu.tag', '[data-thread-menu] [data-add-tag-item]'],
   // Messages.
   ['ui.msg.more', '[data-message-more]'],
-  ['ui.msg.copy', '[data-message-menu] [data-copy-item]'],
+  ['ui.msg.copy', '[data-message-menu] [data-copy-item^="message"]'],
   ['ui.msg.reply', '[data-message-reply], [data-reply-item]'],
-  ['ui.msg.react', '[data-react-face], [data-menu-reaction]'],
+  // A message's face, its menu's reactions, and a cell of the tray a message's face opens (ReactionTray `data-tray-for`).
+  ['ui.msg.react', '[data-react-face], [data-menu-reaction], [data-tray-for="message"] [data-reaction], [data-tray-for="message"] [data-react-edit]'],
   ['ui.msg.fold', '[data-fold-head], [data-fold-all]'],
-  ['ui.msg.download', '[data-attachment-download]'],
+  // The open file's Download button; not the Download item of its "Open in" / ⋯ menu.
+  ['ui.msg.download', '[data-attachment-download]:not([role^="menuitem"])'],
   // Questions and action items.
   ['ui.ask.other', '[data-question-other]'],
   ['ui.ask.note', '[data-question-note]'],
@@ -119,12 +128,15 @@ export const USE_MARKS: readonly (readonly [UsageUseFact, string])[] = [
   ['ui.ask.accept', '[data-question-accept]'],
   ['ui.ask.action_done', '[data-action-done]'],
   ['ui.ask.action_cant', '[data-action-cant]'],
+  // Re-ask, at the foot of the open questions' list.
+  ['ui.ask.reask', '[data-reask]'],
   // A thread's foot.
   ['ui.foot.reply', '[data-reply-button]'],
-  ['ui.foot.looks_good', '[data-reaction="looks-good"]'],
-  ['ui.foot.tray', '[data-react-more]'],
+  // The one-click 👍 (not the click that ends a hold, which opens the tray: `data-held`), or the 👍 in the foot's tray.
+  ['ui.foot.looks_good', '[data-ack]:not([data-held]), [data-tray-for="foot"] [data-reaction="looks-good"]'],
+  // Any other cell of the foot's tray (it opens by resting on or holding the 👍, so its opening is no press).
+  ['ui.foot.tray', '[data-tray-for="foot"] [data-reaction], [data-tray-for="foot"] [data-react-edit]'],
   ['ui.foot.open_questions', '[data-open-questions], [data-fcomp-questions]'],
-  ['ui.foot.reask', '[data-reask]'],
   ['ui.foot.steps', '[data-steps-button]'],
   // The reply and a new message.
   ['ui.compose.voice', '[data-voice-mic]'],
@@ -137,6 +149,8 @@ export const USE_MARKS: readonly (readonly [UsageUseFact, string])[] = [
 
 /** Every selector of the table as one, so a press asks the page once. */
 const ANY_MARK = USE_MARKS.map(([, selector]) => selector).join(', ');
+/** The window's root while the tour runs (App.tsx `data-tour`). */
+const TOUR = '[data-tour]';
 
 /** The facts already counted today by this page, and that day (UTC). */
 let usedDay = '';
@@ -158,6 +172,8 @@ export function firstUseToday(fact: UsageWindowFact, now: number = Date.now()): 
 export function usedFactAt(target: EventTarget | null): UsageUseFact | null {
   const node = target as (Node & { closest?: (s: string) => Element | null; parentElement?: Element | null }) | null;
   const start = node && typeof node.closest === 'function' ? (node as Element) : (node?.parentElement ?? null);
+  // The tour draws real controls (its thread's Artifacts, its question cards) under the window's `data-tour`: not use.
+  if (start?.closest(TOUR)) return null;
   const hit = start?.closest(ANY_MARK) ?? null;
   if (!hit) return null;
   if ((hit as HTMLButtonElement).disabled === true || hit.getAttribute('aria-disabled') === 'true' || hit.hasAttribute('data-disabled')) return null;
@@ -170,25 +186,51 @@ const MENU_ITEM = '[role^="menuitem"]';
 export interface UsageMarksOptions {
   /** Whether a person made the event (tests pass their own; a page uses `isTrusted`). */
   trusted?: (event: Event) => boolean;
+  /** The clock (tests). */
+  now?: () => number;
 }
 
 /**
  * Listen, once per document, for presses on the listed controls; `count` gets each fact the first time today. Also
- * counts that a window opened the Inbox, and whether it opened in the phone layout or with the sidebar folded away.
+ * counts that a window has the Inbox open, and whether in the phone layout or with the sidebar folded away: at once,
+ * then again on each new UTC day the page is shown or used, so a window left open for days counts each day.
  * Returns the way to stop listening (tests).
  */
 export function installUsageMarks(doc: Document, count: (fact: UsageWindowFact) => void, options: UsageMarksOptions = {}): () => void {
   const trusted = options.trusted ?? ((event: Event) => event.isTrusted === true);
-  const mark = (fact: UsageWindowFact) => {
-    if (firstUseToday(fact)) count(fact);
+  const now = options.now ?? Date.now;
+  const mark = (fact: UsageWindowFact, at: number) => {
+    if (firstUseToday(fact, at)) count(fact);
+  };
+  /** The window's own facts, read once a UTC day: as the page starts, then on its first showing or press of a new day. */
+  let windowDay = '';
+  const markWindow = (at: number) => {
+    const day = new Date(at).toISOString().slice(0, 10);
+    if (day === windowDay) return;
+    windowDay = day;
+    mark('inbox.window.opened', at);
+    if (isPhone()) mark('inbox.window.phone', at);
+    if (storage.getItem(SIDEBAR_OPEN_COOKIE) === 'false') mark('inbox.look.sidebar_collapsed', at);
+  };
+  const markUse = (fact: UsageUseFact) => {
+    const at = now();
+    markWindow(at);
+    mark(fact, at);
   };
   const onClick = (event: Event) => {
     try {
       if (!trusted(event)) return;
       const fact = usedFactAt(event.target);
-      if (fact) mark(fact);
+      if (fact) markUse(fact);
     } catch {
       // A count is never worth an error.
+    }
+  };
+  const onShown = () => {
+    try {
+      if (doc.visibilityState === 'visible') markWindow(now());
+    } catch {
+      // Never.
     }
   };
   const onKey = (event: Event) => {
@@ -198,7 +240,7 @@ export function installUsageMarks(doc: Document, count: (fact: UsageWindowFact) 
       const target = event.target as Element | null;
       if (!target || typeof target.matches !== 'function' || !target.matches(MENU_ITEM)) return;
       const fact = usedFactAt(target);
-      if (fact) mark(fact);
+      if (fact) markUse(fact);
     } catch {
       // Never.
     }
@@ -206,15 +248,15 @@ export function installUsageMarks(doc: Document, count: (fact: UsageWindowFact) 
   try {
     doc.addEventListener('click', onClick, true);
     doc.addEventListener('keydown', onKey, true);
-    mark('inbox.window.opened');
-    if (isPhone()) mark('inbox.window.phone');
-    if (storage.getItem(SIDEBAR_OPEN_COOKIE) === 'false') mark('inbox.look.sidebar_collapsed');
+    doc.addEventListener('visibilitychange', onShown);
+    markWindow(now());
   } catch {
     // Never.
   }
   return () => {
     doc.removeEventListener('click', onClick, true);
     doc.removeEventListener('keydown', onKey, true);
+    doc.removeEventListener('visibilitychange', onShown);
   };
 }
 

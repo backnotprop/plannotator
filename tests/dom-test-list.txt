@@ -422,6 +422,10 @@ packages/inbox/projectSort.test.tsx
 packages/inbox/tagSort.test.tsx
 packages/inbox/updateStuck.test.tsx
 packages/inbox/usageMarks.test.tsx
+packages/inbox/usageMarksRules.test.tsx
+packages/inbox/usageMarksThread.test.tsx
+packages/inbox/usageMarksFoot.test.tsx
+packages/inbox/usageMarksList.test.tsx
 packages/inbox/palettePicker.test.tsx
 packages/inbox/textSize.test.tsx
 packages/inbox/inboxFont.test.tsx

@@ -399,8 +399,11 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
   const down = (e: ReactPointerEvent) => {
     if (e.pointerType === 'mouse') return;
     held.current = false;
+    mainRef.current?.removeAttribute('data-held');
     later(LONG_PRESS_MS, () => {
       held.current = true;
+      // Inert: the click that ends this hold is not Looks good (usageMarks.ts reads it before onClick clears it).
+      mainRef.current?.setAttribute('data-held', '');
       heldAt.current = Date.now();
       navigator.vibrate?.(8);
       show();
@@ -494,6 +497,7 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
       onClick={(e) => {
         if (held.current) {
           held.current = false;
+          e.currentTarget.removeAttribute('data-held');
           return;
         }
         clear();
@@ -555,6 +559,8 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
                 ref={popRef}
                 className="ib-react-pop"
                 data-reaction-tray=""
+                // Inert: whose tray this is, a message's face's or the foot's (usageMarks.ts counts its cells apart).
+                data-tray-for={anchor ? 'message' : 'foot'}
                 data-instant={instant ? '' : undefined}
                 aria-label="Reactions"
                 style={{ ['--n' as string]: cells }}

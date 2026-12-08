@@ -31,8 +31,8 @@
     "head": {"back": 0, "artifacts": 1, "questions": 0, "expand": 0, "close": 1, "more": 1},
     "tmenu": {"rename": 0, "copy_thread": 0, "copy_link": 1, "copy_id": 0, "star": 0, "priority": 0, "mark_read": 0, "mark_unread": 0, "snooze": 0, "archive": 1, "export": 0, "guide": 0, "add_pull": 0, "tag": 0},
     "msg": {"more": 0, "copy": 0, "reply": 1, "react": 0, "fold": 1, "download": 0},
-    "ask": {"other": 0, "note": 0, "skip": 1, "accept": 1, "action_done": 0, "action_cant": 0},
-    "foot": {"reply": 1, "looks_good": 1, "tray": 0, "open_questions": 1, "reask": 0, "steps": 0},
+    "ask": {"other": 0, "note": 0, "skip": 1, "accept": 1, "action_done": 0, "action_cant": 0, "reask": 0},
+    "foot": {"reply": 1, "looks_good": 1, "tray": 0, "open_questions": 1, "steps": 0},
     "compose": {"voice": 0, "attach": 0, "send_elsewhere": 0, "start_new": 0, "machine": 0, "starts_in": 0},
     "settings": {"prompts": 0, "cloud_agents": 0, "accounts": 0, "activity": 0, "archived": 0, "storage": 0}
   },

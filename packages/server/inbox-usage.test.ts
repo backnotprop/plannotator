@@ -105,6 +105,19 @@ describe("the window's writes", () => {
     expect((await readUsageDay(dataDir, today())).counts.size).toBe(USAGE_MAX_BATCH_KEYS);
   });
 
+  test("off: a window's batch does nothing at all (no count, no `ui` note, and no clearing of the day files on each batch)", async () => {
+    const { usage, dataDir, config } = make();
+    config.usageMetrics = false;
+    // Files the off path would remove (what an earlier run left; the switch's own removal is its own test).
+    withDays(dataDir, "@plan\nplan.comment 3\n", [1]);
+    const before = readdirSync(join(dataDir, "usage")).sort();
+    expect((await send(usage, "/api/inbox/usage/count", { counts: { "ui.nav.inbox": 1, "inbox.window.opened": 1 }, serverSession: SESSION }))!.status).toBe(204);
+    await flushUsage(dataDir);
+    await new Promise((done) => setTimeout(done, 30));
+    expect(readdirSync(join(dataDir, "usage")).sort()).toEqual(before);
+    expect((await readUsageDay(dataDir, today())).counts.size).toBe(0);
+  });
+
   test("GET ?show=1 answers { on, off, next, last } even when the store throws", async () => {
     const { usage } = make();
     const res = await get(usage, "/api/inbox/usage?show=1");

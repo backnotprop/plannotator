@@ -94,6 +94,8 @@ Why there is no public endpoint yet: anyone can send reports. A day takes report
 
 ### To deploy (the owner or the ops orchestrator runs these; never CI)
 
+Version 3 means one list only once #4731 (how the Inbox looks) and #4764 (the `ui` group) are both merged, so deploy the Worker once, from main with both merged, and never from either alone.
+
 Safe before any release sends: the migration only adds two tables, and the Worker only adds one route, `POST /usage` (`/ping` and `/totals` answer exactly as before; their tests are unchanged). Order matters: migration first, then the Worker (a Worker that writes to tables that do not exist yet would answer `/usage` with an error). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
 
 Run every step in order. Run steps 0 and 1 from the repository root, and every later step from `apps/telemetry` (`cd apps/telemetry`). Every D1 command names the database, `plannotator-ping`.

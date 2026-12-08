@@ -204,10 +204,10 @@ test.skipIf(!hasDom)('a disabled control, a press outside the table, and a press
     <div role="menuitem" data-thread-rename-item="" data-disabled="" id="c">Rename</div>
     <button id="d" data-unlisted="">Elsewhere</button>
     <div data-thread-menu=""><div role="menuitem" data-copy-item="thread-link"><span id="e">Copy link</span></div></div>
-    <div data-message-menu=""><div role="menuitem" data-copy-item="thread" id="f">Copy thread</div></div>`;
+    <div data-message-menu=""><div role="menuitem" data-copy-item="message" id="f">Copy message</div></div>`;
   for (const id of ['a', 'b', 'c', 'd']) document.getElementById(id)!.click();
   expect(counted).toEqual([]);
-  // The nearest listed control counts, from a word inside it; the same item in a message's menu is a message's copy.
+  // The nearest listed control counts, from a word inside it.
   document.getElementById('e')!.click();
   document.getElementById('f')!.click();
   expect(counted).toEqual(['ui.tmenu.copy_link', 'ui.msg.copy']);
