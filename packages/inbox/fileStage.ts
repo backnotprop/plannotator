@@ -5,8 +5,10 @@
  *
  * - Text (Markdown, code, plain text): the view is read and its draw chunks loaded (grammars, KaTeX: threadDrawReady.ts,
  *   #2593), then kept. A page, a diagram or a drawing is never read ahead (it reads as before).
- * - Pictures: the address the viewer draws (`source.imageUrl`) is fetched and decoded, and the element kept so the
- *   viewer's `<img>` of the same address finds it decoded. An original bigger than the budget's limit is skipped.
+ * - Pictures: the address the viewer draws at Fit (its fitted copy, fittedImage.ts, or the original) is fetched and
+ *   decoded, and the element kept so the viewer's `<img>` of the same address finds it decoded. The budget counts the
+ *   copy's decoded size. An original drawn as itself and bigger than the budget's limit is skipped; a copy is read
+ *   ahead whatever the original's size, up to the Inbox's scaling cap (past it the Inbox would send the original).
  * - Films, recordings, PDFs: nothing.
  *
  * When it runs: never in the step's own task. Preparing starts only once the open file has painted (`shown`), after
@@ -23,6 +25,8 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { CODE_HIGHLIGHT_MAX_CHARS, inboxViewKind } from './attachments';
 import type { InboxFileSource } from './fileSource';
+import { fittedImage, versionSha, viewerBox } from './fittedImage';
+export { viewerImageUrl } from './fittedImage';
 import { isPhone } from './phone';
 import { attachmentDrawReady } from './threadDrawReady';
 
@@ -180,6 +184,8 @@ export interface StagedFile {
 export interface StageDeps {
   read(attachment: InboxAttachmentState, version: StageVersion, signal?: AbortSignal): Promise<AttachmentView>;
   imageUrl(attachment: InboxAttachmentState, version: StageVersion): string;
+  /** The smaller copy the viewer draws instead (its address and width), or null for the original. Default: none. */
+  fitted?(attachment: InboxAttachmentState, version: StageVersion): { src: string; width: number } | null;
   /** Resolves once the view can draw finished. Default: attachmentDrawReady. */
   drawReady?(attachment: InboxAttachmentState, view: AttachmentView): Promise<void>;
   budget?: StageBudget;
@@ -188,6 +194,16 @@ export interface StageDeps {
   saveData?(): boolean;
   /** A new picture element. Default: `new Image()`. */
   image?(): HTMLImageElement;
+}
+
+/** A picture drawn from a copy is read ahead up to the Inbox's scaling caps (inbox-image-scale.ts: 32 MiB, 50 MP); past them it would send the original. */
+const COPY_MAX_BYTES = 32 * MiB;
+const COPY_MAX_PIXELS = 50_000_000;
+
+/** The pixels of a picture `width` by `height` as decoded from a copy `copy` wide (the picture itself when no copy). */
+export function copyPixels(width: number, height: number, copy: number | undefined): number {
+  if (!copy || !width || copy >= width) return width * height;
+  return copy * Math.round((height * copy) / width);
 }
 
 const TEXT_VIEW_KINDS = new Set(['markdown', 'code', 'text']);
@@ -325,6 +341,7 @@ export class FileStage {
     const size = (version === 'current' ? attachment.current?.size : undefined) ?? attachment.size;
     if (attachment.kind === 'image') {
       const pixels = (attachment.width ?? 0) * (attachment.height ?? 0);
+      if (this.deps.fitted?.(attachment, version)) return size <= COPY_MAX_BYTES && pixels <= COPY_MAX_PIXELS;
       return size <= this.budget.pictureMaxBytes && pixels <= this.budget.pictureMaxPixels;
     }
     return TEXT_VIEW_KINDS.has(inboxViewKind(attachment.kind, attachment.name)) && size <= this.budget.textMaxBytes;
@@ -407,10 +424,11 @@ export class FileStage {
     const img = this.deps.image?.() ?? new Image();
     img.decoding = 'async';
     (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'low';
-    img.src = this.deps.imageUrl(attachment, version);
+    const copy = this.deps.fitted?.(attachment, version) ?? null;
+    img.src = copy?.src ?? this.deps.imageUrl(attachment, version);
     this.loading.set(key, img);
     const generation = this.generation;
-    const pixels = (attachment.width ?? 0) * (attachment.height ?? 0);
+    const pixels = copyPixels(attachment.width ?? 0, attachment.height ?? 0, copy?.width);
     // Decoded RGBA; a picture whose size is not recorded counts ten times its file.
     const bytes = pixels > 0 ? pixels * 4 : attachment.size * 10;
     const decoded =
@@ -446,6 +464,7 @@ export function useFileStage(source: InboxFileSource): FileStage {
       new FileStage({
         read: (attachment, version, signal) => sourceRef.current.view(attachment, version, signal),
         imageUrl: (attachment, version) => sourceRef.current.imageUrl(attachment, version),
+        fitted: (attachment, version) => fittedImage(sourceRef.current.imageUrl(attachment, version), attachment, versionSha(attachment, version), viewerBox()),
       }),
   );
   useEffect(() => () => stage.release(), [stage]);

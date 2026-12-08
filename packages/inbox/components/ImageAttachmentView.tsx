@@ -1,5 +1,6 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
-import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type NaturalBox, type WheelHintGate, type ZoomMode } from '@plannotator/ui/components/ImageZoomStage';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type NaturalBox, type WheelHintGate, type ZoomMode, type ZoomPreview } from '@plannotator/ui/components/ImageZoomStage';
+import { copyRatio, fittedImage, rememberViewerBox, versionSha, viewerBox } from '../fittedImage';
 import { canPanToward } from '@plannotator/ui/components/imageZoom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ImageAnnotator } from '@plannotator/ui/components/ImageAnnotator';
@@ -284,6 +285,9 @@ export function ImageAttachmentView({
     const read = () => {
       const value = parseFloat(getComputedStyle(stage).paddingTop);
       setPad(Number.isFinite(value) ? value : 0);
+      // The box Fit draws in: the copy for it is chosen here, and the read-ahead chooses the same (fittedImage.ts).
+      const inner = Number.isFinite(value) ? 2 * value : 0;
+      rememberViewerBox({ width: stage.clientWidth - inner, height: stage.clientHeight - inner });
     };
     read();
     if (typeof window.matchMedia !== 'function') return;
@@ -291,6 +295,14 @@ export function ImageAttachmentView({
     query.addEventListener?.('change', read);
     return () => query.removeEventListener?.('change', read);
   }, []);
+  // At Fit a copy about the drawn size; the original once a zoom needs it (fittedImage.ts). Chosen once per picture.
+  const measured = pad !== null;
+  const preview = useMemo<ZoomPreview | undefined>(() => {
+    if (!measured || !attachment.width || !attachment.height) return undefined;
+    const copy = fittedImage(src, attachment, versionSha(attachment, version), viewerBox());
+    return copy ? { ...copy, size: { width: attachment.width, height: attachment.height }, ratio: copyRatio() } : undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [src, measured]);
 
   // Ctrl + wheel (a pinch) and Safari's gesture events over the size bar or the
   // chip must not zoom the page; the stage zooms the image from its own listeners.
@@ -565,6 +577,7 @@ export function ImageAttachmentView({
               ref={zoomRef}
               key={src}
               src={src}
+              preview={preview}
               alt={attachment.name}
               label={`Image: ${attachment.name}`}
               mode={mode}

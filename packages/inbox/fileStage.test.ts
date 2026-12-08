@@ -8,7 +8,8 @@
 import { expect, test } from 'bun:test';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
-import { DESKTOP_BUDGET, FileStage, SMALL_BUDGET, StageCache, type StageBudget, type StagedFile } from './fileStage';
+import { DESKTOP_BUDGET, FileStage, SMALL_BUDGET, StageCache, type StageBudget, type StageDeps, type StagedFile } from './fileStage';
+import { fittedImage, versionSha } from './fittedImage';
 
 function file(id: string, name: string, kind: string, extra: Partial<InboxAttachmentState> = {}): InboxAttachmentState {
   return {
@@ -45,12 +46,13 @@ interface FakePicture {
 }
 
 /** A stage with every outside thing stood in for: reads counted and held, idle time run by hand. */
-function world(options: { budget?: StageBudget; saveData?: boolean } = {}) {
+function world(options: { budget?: StageBudget; saveData?: boolean; fitted?: StageDeps['fitted'] } = {}) {
   const requests: { id: string; signal?: AbortSignal; answer(text?: string): void }[] = [];
   const idles: Array<() => void> = [];
   const pictures: FakePicture[] = [];
   const stage = new FileStage({
     budget: options.budget ?? DESKTOP_BUDGET,
+    fitted: options.fitted,
     saveData: () => options.saveData === true,
     drawReady: async () => {},
     idle: (run) => {
@@ -239,6 +241,40 @@ test('a picture is fetched and decoded at the address the viewer draws; a phone 
   phone.stage.shown();
   await phone.idleTime();
   expect(phone.pictures.map((p) => p.src)).toEqual(['/attachments/att_shot/image']);
+});
+
+test('with fitted copies a picture is read ahead at the copy the viewer draws, counted at the copy\'s size, and a phone no longer skips a 4K original', async () => {
+  // The viewer's box on a 2x desktop (700 x 440 CSS) and on a 3x phone (366 x 600): the same choice the viewer makes.
+  const fitted = (box: { width: number; height: number }, ratio: number): StageDeps['fitted'] => (attachment, version) =>
+    fittedImage(`/attachments/${attachment.id}/image`, attachment, versionSha(attachment, version), box, ratio);
+  const desk = world({ fitted: fitted({ width: 700, height: 440 }, 2) });
+  desk.stage.open(notes, 'current', [at(big)]);
+  desk.stage.shown();
+  await desk.idleTime();
+  expect(desk.pictures.map((p) => p.src)).toEqual([fittedImage('/attachments/att_big/image', big, versionSha(big, 'current'), { width: 700, height: 440 }, 2)!.src]);
+  expect(desk.pictures[0]!.src).toBe(`/attachments/att_big/image?w=1600&h=${'a'.repeat(64)}`);
+  desk.pictures[0]!.finish();
+  await desk.idleTime();
+  // 1600 x 900 decoded, not the original's 3840 x 2160.
+  expect(desk.stage.state.pictureBytes).toBe(1600 * 900 * 4);
+
+  const phone = world({ budget: SMALL_BUDGET, fitted: fitted({ width: 366, height: 600 }, 3) });
+  phone.stage.open(notes, 'current', [at(shot), at(big)]);
+  phone.stage.shown();
+  await phone.idleTime();
+  expect(phone.pictures.map((p) => p.src)).toEqual([`/attachments/att_shot/image?w=800&h=${'a'.repeat(64)}`, `/attachments/att_big/image?w=800&h=${'a'.repeat(64)}`]);
+  for (const picture of phone.pictures) picture.finish();
+  await phone.idleTime();
+  expect(phone.stage.state.pictures).toBe(2);
+  expect(phone.stage.state.pictureBytes).toBeLessThanOrEqual(SMALL_BUDGET.pictureBytes);
+
+  // Past the Inbox's scaling cap the copy's address would bring the original: still skipped.
+  const huge = file('att_huge', 'scan.png', 'image', { width: 12000, height: 9000, size: 40_000_000 });
+  const capped = world({ budget: SMALL_BUDGET, fitted: fitted({ width: 366, height: 600 }, 3) });
+  capped.stage.open(notes, 'current', [at(huge)]);
+  capped.stage.shown();
+  await capped.idleTime();
+  expect(capped.pictures).toEqual([]);
 });
 
 test('saving data turns read ahead off; what the person opened is still kept', async () => {

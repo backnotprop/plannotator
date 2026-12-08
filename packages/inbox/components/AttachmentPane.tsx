@@ -30,7 +30,7 @@ import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHig
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
 import { InboxApiError, type AttachmentView } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
-import { afterPaint, useFileStage, useStageNeighbours } from '../fileStage';
+import { afterPaint, useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, selectionOnPhrase, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
 import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNavigation';
@@ -2662,7 +2662,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               steps={steps}
               index={index}
               area={docAreaRef}
-              urlOf={(file) => source.imageUrl(file, stepVersion(file))}
+              urlOf={(file) => viewerImageUrl(source.imageUrl(file, stepVersion(file)), file, stepVersion(file))}
             />
           )}
           {isVideo && (

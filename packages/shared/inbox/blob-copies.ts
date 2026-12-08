@@ -1,0 +1,68 @@
+/**
+ * Plannotator Inbox: smaller copies of a picture blob (`blob-copies/<sha256>.w<width>.webp`), beside `blobs/` and
+ * named by the blob's hash, so the window can draw a picture at about the size it shows it without the Inbox scaling
+ * it on that first view. The Inbox's server makes them (packages/server/inbox-image-copies.ts); this file names them,
+ * tells the server when a picture blob is stored, and removes a copy once its blob is gone.
+ */
+import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import { inboxBlobPath } from "./attachments";
+
+export const BLOB_COPIES_DIR = "blob-copies";
+const COPY_RE = /^([0-9a-f]{64})\.w(\d+)\.webp$/;
+
+export function inboxBlobCopiesDir(inboxDirPath: string): string {
+  return join(inboxDirPath, BLOB_COPIES_DIR);
+}
+
+/** The copy `width` wide of the blob `sha256`. */
+export function inboxBlobCopyPath(inboxDirPath: string, sha256: string, width: number): string {
+  inboxBlobPath(inboxDirPath, sha256); // refuses a name that is not a hash
+  return join(inboxBlobCopiesDir(inboxDirPath), `${sha256}.w${Math.trunc(width)}.webp`);
+}
+
+/** What the server needs to know of a picture blob just stored. */
+export interface StoredImageBlob {
+  sha256: string;
+  size: number;
+  width?: number;
+  height?: number;
+  media_type?: string;
+}
+
+type ImageBlobListener = (inboxDirPath: string, blob: StoredImageBlob) => void;
+let listener: ImageBlobListener | null = null;
+
+/** The server's hook for a picture blob just stored (an agent's send, an upload); null removes it. */
+export function onInboxImageBlobStored(next: ImageBlobListener | null): void {
+  listener = next;
+}
+
+/** Called where a picture blob is stored. The listener schedules its own work: this never waits or throws. */
+export function inboxImageBlobStored(inboxDirPath: string, blob: StoredImageBlob): void {
+  try {
+    listener?.(inboxDirPath, blob);
+  } catch {
+    // A copy is an optimisation: storing the picture never fails for it.
+  }
+}
+
+/** Remove every copy whose blob is no longer on disk. */
+export function removeOrphanInboxBlobCopies(inboxDirPath: string): void {
+  const dir = inboxBlobCopiesDir(inboxDirPath);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const match = COPY_RE.exec(name);
+    if (!match || existsSync(inboxBlobPath(inboxDirPath, match[1]!))) continue;
+    try {
+      unlinkSync(join(dir, name));
+    } catch {
+      // Already gone.
+    }
+  }
+}

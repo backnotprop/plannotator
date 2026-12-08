@@ -70,6 +70,24 @@ export interface ZoomDraw {
 /** Fit (the whole image), Actual size (its own pixels), or anything a gesture left. */
 export type ZoomMode = 'fit' | 'actual' | 'zoom';
 
+/**
+ * A smaller copy of the image (`width` pixels wide) drawn in its place while it is sharp enough, laid out at
+ * `size`, the original's own size, so every scale, Actual size and drawn box stays in the original's pixels.
+ * `ratio` is the screen's pixel ratio the copy was chosen for. Once a zoom shows the image at more pixels than the
+ * copy has, the original loads over it and replaces it only once decoded: no empty frame, no shift.
+ */
+export interface ZoomPreview {
+  src: string;
+  width: number;
+  size: ZoomSize;
+  ratio: number;
+}
+
+/** Whether the image drawn at `scale` (1 = Actual size) needs more pixels than the copy has. */
+export function previewNeedsOriginal(preview: ZoomPreview, scale: number): boolean {
+  return scale * preview.size.width * preview.ratio > preview.width * 1.01;
+}
+
 /** What the host's capture-phase key handler reaches the stage through. */
 export interface ImageZoomStageHandle {
   /** The focusable stage, to tell whether a key was aimed at it. */
@@ -224,9 +242,18 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
   children?: React.ReactNode;
   /** The "⌘ + scroll to zoom" hint's gate, shared across the viewer's stages; `false` turns the hint off. Absent: once per stage. */
   wheelHint?: WheelHintGate | false;
-}>(function ImageZoomStage({ src, alt, mode, onModeChange, onScaleChange, inset, padding, fitAxis, clear, overlay, onImageLoad, onImageError, onBackgroundTap, className, imageClassName, radius = 6, stageAttributes, label, description, drawing = false, onDraw, onViewChange, children, wheelHint }, ref) {
+  /** A smaller copy of `src` to draw instead while it is sharp enough (see ZoomPreview). Absent: `src` from the start. */
+  preview?: ZoomPreview;
+}>(function ImageZoomStage({ src, alt, mode, onModeChange, onScaleChange, inset, padding, fitAxis, clear, overlay, onImageLoad, onImageError, onBackgroundTap, className, imageClassName, radius = 6, stageAttributes, label, description, drawing = false, onDraw, onViewChange, children, wheelHint, preview }, ref) {
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  // The original over a preview: 'no' until a zoom needs it, 'loading' (over the copy, unseen), 'shown' once decoded (the copy goes).
+  const [original, setOriginal] = useState<'no' | 'loading' | 'shown'>(preview ? 'no' : 'shown');
+  const originalState = useRef(original);
+  originalState.current = original;
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
+  const originalRef = useRef<HTMLImageElement | null>(null);
   const [dims, setDims] = useState<ZoomSize | null>(null);
   const [failed, setFailed] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
@@ -334,11 +361,27 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     [paint],
   );
 
+  // The original takes the image's transform the moment it mounts over the copy.
+  const attachOriginal = useCallback(
+    (el: HTMLImageElement | null) => {
+      originalRef.current = el;
+      if (el && viewRef.current) paint(el, viewRef.current, false);
+    },
+    [paint],
+  );
+
   const apply = useCallback(
     (view: ZoomViewport, animate = false) => {
       viewRef.current = view;
       if (imgRef.current) paint(imgRef.current, view, animate);
+      if (originalRef.current) paint(originalRef.current, view, animate);
       if (overlayRef.current) paint(overlayRef.current, view, animate);
+      // Zoomed past what the copy can show sharply (Actual size always is): the original loads, under the copy until decoded.
+      const copy = previewRef.current;
+      if (copy && originalState.current === 'no' && dimsRef.current && previewNeedsOriginal(copy, view.scale)) {
+        originalState.current = 'loading';
+        setOriginal('loading');
+      }
       if (dimsRef.current && boxRef.current) setOverflowing(overflows(view, dimsRef.current, boxRef.current));
       callbacks.current.onScaleChange?.(view.scale);
       if (boxRef.current) callbacks.current.onViewChange?.(view, { width: boxRef.current.width, height: boxRef.current.height }, animate && !prefersReducedMotion());
@@ -412,7 +455,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
   useEffect(() => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
-      const size = { width: img.naturalWidth, height: img.naturalHeight };
+      const size = previewRef.current?.size ?? { width: img.naturalWidth, height: img.naturalHeight };
       setDims(size);
       callbacks.current.onImageLoad?.(size);
     }
@@ -738,6 +781,19 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     callbacks.current.onBackgroundTap();
   };
 
+  const imageStyle = (opacity: number): React.CSSProperties => ({
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    maxWidth: 'none',
+    maxHeight: 'none',
+    width: dims ? `${dims.width}px` : undefined,
+    height: dims ? `${dims.height}px` : undefined,
+    transformOrigin: '0 0',
+    opacity,
+    // Beside the image a click closes (zoom-out); on it, a click does nothing.
+    cursor: drawing ? 'crosshair' : onBackgroundTap && !overflowing ? 'default' : undefined,
+  });
   const cursor = drawing ? 'crosshair' : panning ? 'grabbing' : overflowing ? 'grab' : onBackgroundTap ? 'zoom-out' : 'default';
   return (
     <div
@@ -755,39 +811,56 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       onPointerCancel={(e) => endPointer(e, true)}
       {...stageAttributes}
     >
-      <img
-        ref={imgRef}
-        src={src}
-        alt={alt}
-        draggable={false}
-        onLoad={(e) => {
-          const img = e.currentTarget;
-          if (img.naturalWidth > 0) {
-            const size = { width: img.naturalWidth, height: img.naturalHeight };
-            setDims(size);
-            callbacks.current.onImageLoad?.(size);
-          }
-        }}
-        onError={() => {
-          setFailed(true);
-          callbacks.current.onImageError?.();
-        }}
-        className={imageClassName}
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: 0,
-          maxWidth: 'none',
-          maxHeight: 'none',
-          width: dims ? `${dims.width}px` : undefined,
-          height: dims ? `${dims.height}px` : undefined,
-          transformOrigin: '0 0',
-          opacity: dims ? 1 : 0,
-          // Beside the image a click closes (zoom-out); on it, a click does nothing.
-          cursor: drawing ? 'crosshair' : onBackgroundTap && !overflowing ? 'default' : undefined,
-        }}
-        data-lightbox-image=""
-      />
+      {(!preview || original !== 'shown') && (
+        <img
+          key="base"
+          ref={imgRef}
+          src={preview ? preview.src : src}
+          alt={alt}
+          draggable={false}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0) {
+              // A copy is laid out at the original's size: zoom, Actual size and drawn boxes are in the original's pixels.
+              const size = previewRef.current?.size ?? { width: img.naturalWidth, height: img.naturalHeight };
+              setDims(size);
+              callbacks.current.onImageLoad?.(size);
+            }
+          }}
+          onError={() => {
+            setFailed(true);
+            callbacks.current.onImageError?.();
+          }}
+          className={imageClassName}
+          style={imageStyle(dims ? 1 : 0)}
+          data-lightbox-image=""
+          data-lightbox-copy={preview ? '' : undefined}
+        />
+      )}
+      {preview && original !== 'no' && (
+        <img
+          key="original"
+          ref={attachOriginal}
+          src={src}
+          alt={original === 'shown' ? alt : ''}
+          draggable={false}
+          decoding="async"
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            // Shown only once decoded, so the copy under it is never replaced by an empty frame.
+            const decoded = typeof img.decode === 'function' ? img.decode() : Promise.resolve();
+            decoded.then(
+              () => originalRef.current === img && setOriginal('shown'),
+              () => {},
+            );
+          }}
+          className={imageClassName}
+          style={imageStyle(original === 'shown' && dims ? 1 : 0)}
+          aria-hidden={original === 'shown' ? undefined : true}
+          data-lightbox-image={original === 'shown' ? '' : undefined}
+          data-lightbox-original={original}
+        />
+      )}
       {overlay != null && dims && (
         <div
           ref={attachOverlay}
