@@ -135,4 +135,8 @@ export interface InboxAntigravityLink {
   at: string;
   /** The agy process the conversation runs in, when it was found: the hand-over ends with it. */
   pid?: number;
+  /** The folder the command ran in (the agent's shell): the session's project. Absent from an older command. */
+  cwd?: string;
+  /** Where it lives (a Rex pane's ids, as a poll's `place` says them). Absent: none, or an older command. */
+  place?: { kind: "rex"; session: string; block: string };
 }

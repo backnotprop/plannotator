@@ -7,7 +7,9 @@
  * server's `open`); Escape (its Not now) not holding the next offer three days.
  */
 import { describe, expect, test } from "bun:test";
-import { INBOX_REVEALS, REVEAL_NOT_NOW_SPACING_MS, revealNext, revealNotNowAllowed, type RevealEntry, type RevealState } from "./reveals";
+import { INBOX_REVEALS, REVEAL_NOT_NOW_SPACING_MS, type RevealEntry, type RevealState } from "./reveals";
+// The Board's offer (off since 2026-12-08) stays the offer after Priority in these examples: the line as it was.
+import { revealNext, revealNotNowAllowed } from "./reveals-as-before.fixtures";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
