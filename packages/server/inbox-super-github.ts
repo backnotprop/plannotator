@@ -10,7 +10,7 @@
  * - Escapes all untrusted GitHub text before embedding in markdown so hostile PR/issue titles
  *   cannot inject remote images or break links.
  */
-import type { InboxSuperGitHubTrigger, InboxSuperIncomingEvent } from "@plannotator/core/inbox-super-types";
+import type { InboxSuperGitHubTrigger, InboxSuperIncomingEvent } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 
 export interface GitHubNotificationApiItem {

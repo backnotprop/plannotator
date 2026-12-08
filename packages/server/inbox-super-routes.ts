@@ -3,7 +3,7 @@
  * (`PLANNOTATOR_EXPERIMENTAL=super`). Off: every route returns `404 super_threads_off`.
  * Mutations are window-only (`isWindowRequest`), matching Routines and `:::run`.
  */
-import type { InboxSuperVerdict } from "@plannotator/core/inbox-super-types";
+import type { InboxSuperVerdict } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
 import type { InboxSuperThreads } from "./inbox-super";

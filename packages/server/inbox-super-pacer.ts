@@ -10,7 +10,7 @@
  *   the pacer, they collapse into ONE single digest emission instead of flooding the Inbox list.
  * - Calls `onPendingChange(superThreadId, entries)` whenever a bucket changes so pending items persist safely across restarts.
  */
-import type { InboxSuperIncomingEvent } from "@plannotator/core/inbox-super-types";
+import type { InboxSuperIncomingEvent } from "@plannotator/core/inbox-types";
 import type { InboxSuperPendingEntry } from "./inbox-super-ledger";
 
 export interface PacedSingleEmission {

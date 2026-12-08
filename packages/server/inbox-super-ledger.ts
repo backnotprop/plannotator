@@ -29,14 +29,14 @@ import {
 import { join } from "node:path";
 import {
   emptySuperCounts,
+  inboxId,
   type InboxSuperActivityRecord,
   type InboxSuperCountEntry,
   type InboxSuperIncomingEvent,
   type InboxSuperQuietItem,
   type InboxSuperQuietPage,
   type InboxSuperVerdict,
-} from "@plannotator/core/inbox-super-types";
-import { inboxId } from "@plannotator/core/inbox-types";
+} from "@plannotator/core/inbox-types";
 
 export interface InboxSuperSourceCursor {
   last_modified?: string;

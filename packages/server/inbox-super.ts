@@ -16,17 +16,19 @@
  */
 import { basename, join } from "node:path";
 import type { InboxScheduledFolder, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
-import type {
-  InboxSuperCountEntry,
-  InboxSuperGoal,
-  InboxSuperGrouping,
-  InboxSuperIncomingEvent,
-  InboxSuperQuietPage,
-  InboxSuperReach,
-  InboxSuperTrigger,
-  InboxSuperVerdict,
-} from "@plannotator/core/inbox-super-types";
-import { inboxId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
+import {
+  inboxId,
+  type InboxMessage,
+  type InboxProject,
+  type InboxSuperCountEntry,
+  type InboxSuperGoal,
+  type InboxSuperGrouping,
+  type InboxSuperIncomingEvent,
+  type InboxSuperQuietPage,
+  type InboxSuperReach,
+  type InboxSuperTrigger,
+  type InboxSuperVerdict,
+} from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createDayFileSuperLedger, type InboxSuperEventLedger } from "./inbox-super-ledger";
