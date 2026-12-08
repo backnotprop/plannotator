@@ -1150,14 +1150,14 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 const checked = selected.includes(choice.label);
                 const hasChange = !!choiceChanges?.[choiceIndex];
                 // A choice with a change of its own: the row and its change take the tint (hover, picked) as one.
-                const tint = cx('rounded-[7px]', !readOnly && 'hover:bg-muted/45', checked && 'bg-primary/12 hover:bg-primary/12');
+                const tint = cx('rounded-[7px] transition-colors', !readOnly && 'hover:bg-muted/45', checked && 'bg-primary/12 hover:bg-primary/12');
                 const row = (
                   <label
                     key={choice.label}
                     className={hasChange
                       ? cx('flex items-start gap-2.5 rounded-[7px] px-[9px] py-1.5', readOnly ? 'cursor-default' : 'cursor-pointer')
                       : cx(
-                        'flex items-start gap-2.5 rounded-[7px] px-[9px] py-1.5',
+                        'flex items-start gap-2.5 rounded-[7px] px-[9px] py-1.5 transition-colors',
                         readOnly ? 'cursor-default' : 'cursor-pointer hover:bg-muted/45',
                         checked && 'bg-primary/12 hover:bg-primary/12',
                       )}
@@ -1200,7 +1200,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               // the card reads as one list of answers.
               <label
                 className={cx(
-                  'flex items-start gap-2.5 rounded-[7px] px-[9px] py-1.5',
+                  'flex items-start gap-2.5 rounded-[7px] px-[9px] py-1.5 transition-colors',
                   readOnly ? 'cursor-default' : 'cursor-pointer hover:bg-muted/45',
                   suggestionPicked && 'bg-primary/12 hover:bg-primary/12',
                 )}
@@ -1542,7 +1542,7 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
           <div
             key={choice.label}
             className={cx(
-              'relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
+              'relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
               checked ? 'border-primary/70 bg-primary/10' : 'border-border/80 bg-background/40',
               !readOnly && !checked && 'hover:border-foreground/30',
             )}
