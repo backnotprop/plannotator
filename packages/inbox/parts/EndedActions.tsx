@@ -6,7 +6,10 @@ export function EndedActions({ sendElsewhere, onArchive }: { sendElsewhere: (() 
       {sendElsewhere && (
         <button type="button" className="ib-btn" data-ended-send="" onClick={sendElsewhere}>
           <Icon name="forward" size={15} />
-          Send to another session
+          {/* Short of room on a phone "Send to…" (thread/phoneFootFit.ts `send`): the rest stays as hidden text, so the name is whole. */}
+          <span className="ib-ended-to">
+            Send to<span className="ib-ended-more"> another session</span>
+          </span>
         </button>
       )}
       <button type="button" className="ib-btn" data-ended-archive="" onClick={onArchive}>

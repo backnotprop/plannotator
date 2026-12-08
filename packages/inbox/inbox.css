@@ -11210,12 +11210,18 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-noproj .ib-row:has(.ib-rended) { --ib-words-track: max-content; }
 .ib-rended + .ib-c { margin-left: 8px; }
 
-/* Send to another session and Archive beside Reply when the session ended; a phone gives them their own line, last
-   in the row's markup too (Thread.tsx), so the tab order is what is on screen. */
+/* Send to another session and Archive beside Reply when the session ended. A phone keeps them on the row's one line
+   too (no second row of buttons): the row gives way one step per `data-fit` token (thread/phoneFootFit.ts). */
 .ib-footended { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-footended { flex: 1 0 100%; }
+  .pn-inbox .ib-footended { flex: none; flex-wrap: nowrap; }
+  .pn-inbox .ib-footrow[data-fit~="tight"] .ib-footended { gap: 6px; }
 }
+/* `archive`: Archive is in the thread's ⋯ sheet. `send`: "Send to…", the rest hidden text (the name stays whole).
+   `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes the reply). */
+.ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
+.ib-footrow[data-fit~="send"] .ib-ended-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+.ib-footrow[data-fit~="send"] .ib-ended-to::after { content: "…" / ""; }
 
 /* Update on a linked machine (approval "inbox-machine-update"): the word beside it, Snooze's why, the dialog's states. */
 .ib-mside { position: relative; }
