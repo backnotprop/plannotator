@@ -1,18 +1,17 @@
 /**
- * Bro mode (approval "bro-mode", 2026-11-05) on a real Inbox in a temp data dir: the switch, the line in the tool list,
- * and the one-time offer.
+ * How agents write to you (it replaced Bro mode, the owner, 2026-12-08) on a real Inbox in a temp data dir: the text in
+ * the tool list, Bro mode's old switch migrated, and its one-time offer gone.
  *
- * What regresses: Bro mode off or undecided changing a byte of what an agent reads; on, the line reaching anything but
- * send_message's `body`; the switch needing a restart; the offer turning anything on, showing twice, or overriding a
- * person's own setting; the offer leaving the line of one-time dialogs (approval "inbox-one-time-dialogs": heavy use
- * only, never on day 0 or 1, the 40-minute spacing, Not now's gap); a dev build meeting the offer.
+ * What regresses: someone who never touched it losing the default; Bro mode turned off coming back on; off changing a
+ * byte of what an agent reads; the text reaching anything but send_message's `body` (and its `_meta`); a change needing
+ * a restart; the old `bro` switch or its offer coming back.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { inboxAgentTool, INBOX_BRO_LINE, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { inboxAgentTool, inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY, parseInboxToolList } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { SEND_BODY_DESCRIPTION } from "./inbox-mcp";
@@ -131,8 +130,12 @@ async function world(options: WorldOptions = {}) {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     const list = await rpc("tools/list", {});
     const tool = inboxAgentTool(parseInboxToolList(list))!;
+    const send = (list.tools as Json[]).find((entry) => entry.name === "send_message")!;
+    // Every word an agent reads: `_meta` (never shown to an agent) apart, as `meta`.
+    const words = { ...list, tools: (list.tools as Json[]).map(({ _meta, ...rest }) => rest) };
     return {
-      text: JSON.stringify({ instructions: init.instructions, list, tool }),
+      meta: send._meta as Json | undefined,
+      text: JSON.stringify({ instructions: init.instructions, list: words, tool }),
       body: (list.tools as Json[]).find((entry) => entry.name === "send_message")!.inputSchema.properties.body.description as string,
       toolBody: (tool.inputSchema.properties as Json).body.description as string,
     };
@@ -140,33 +143,53 @@ async function world(options: WorldOptions = {}) {
   return { post, settings, next, claim, saved, agent };
 }
 
-describe("the line", () => {
-  test("unset and off are byte-equal to today's field; on, the line is in that one field and nowhere else", async () => {
-    const unset = await (await world()).agent();
-    expect(unset.body).toBe(SEND_BODY_DESCRIPTION);
-    expect(unset.text).not.toContain(INBOX_BRO_LINE);
-    const off = await (await world({ config: { inboxBro: false } })).agent();
-    expect(off.text).toBe(unset.text);
+describe("the writing style (it replaced Bro mode)", () => {
+  test("never touched: the default sentence once in send_message's body and once in the agent tool's, no `_meta`, nowhere else", async () => {
+    const off = await (await world({ config: { inboxWritingStyle: "" } })).agent();
+    expect(off.body).toBe(SEND_BODY_DESCRIPTION);
+    expect(off.meta).toBeUndefined();
+    expect(off.text).not.toContain(INBOX_BRO_LINE);
 
-    const on = await (await world({ config: { inboxBro: true } })).agent();
-    expect(on.body.split(INBOX_BRO_LINE).length - 1).toBe(1);
-    expect(on.toolBody.split(INBOX_BRO_LINE).length - 1).toBe(1);
-    // Once in the list's `body` and once in the agent tool's, and with those two taken out the text is off's.
-    expect(on.text.split(INBOX_BRO_LINE).length - 1).toBe(2);
-    expect(on.text.replaceAll(`${INBOX_BRO_LINE} `, "")).toBe(off.text);
+    const unset = await (await world()).agent();
+    expect(unset.body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, INBOX_BRO_LINE));
+    expect(unset.toolBody.split(INBOX_BRO_LINE).length - 1).toBe(1);
+    // The default sentence is known by itself: a default install lists send_message as Bro mode on did, no `_meta`.
+    expect(unset.meta).toBeUndefined();
+    // Once in the list's `body` and once in the agent tool's; with those two taken out the text is off's.
+    expect(unset.text.split(INBOX_BRO_LINE).length - 1).toBe(2);
+    expect(unset.text.replaceAll(`${INBOX_BRO_LINE} `, "")).toBe(off.text);
   });
 
-  test("the switch takes effect at the next tool list, with no restart, and saves config.json", async () => {
+  test("Bro mode on stays on; Bro mode turned off stays off (byte-equal to the off field)", async () => {
+    expect((await (await world({ config: { inboxBro: true } })).agent()).body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, INBOX_BRO_LINE));
+    const broOff = await (await world({ config: { inboxBro: false } })).agent();
+    expect(broOff.text).toBe((await (await world({ config: { inboxWritingStyle: "" } })).agent()).text);
+  });
+
+  test("the person's text: in the next tool list with no restart, once, cleaned, in the agent tool too; cleared, off", async () => {
     const w = await world();
-    expect((await w.settings()).bro).toEqual({ on: false });
-    expect(await (await w.post("/api/inbox/settings", { bro: { on: true } })).json()).toMatchObject({ bro: { on: true } });
-    expect(w.saved().inboxBro).toBe(true);
-    expect((await w.settings()).bro).toEqual({ on: true });
-    expect((await w.agent()).body).toContain(INBOX_BRO_LINE);
-    await w.post("/api/inbox/settings", { bro: { on: false } });
-    expect(w.saved().inboxBro).toBe(false);
-    expect((await w.agent()).body).toBe(SEND_BODY_DESCRIPTION);
-    expect((await w.post("/api/inbox/settings", { bro: { on: "yes" } })).status).toBe(422);
+    const save = (writing_style: string | null) => w.post("/api/inbox/settings", { prompts: { writing_style } });
+    expect((await save("Lead with the answer.\n\n## Then the details.")).status).toBe(200);
+    const custom = await w.agent();
+    expect(custom.body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, "Lead with the answer. ## Then the details."));
+    expect(custom.toolBody).toContain("The message, markdown. Lead with the answer. ## Then the details. ");
+    expect(custom.text).not.toContain(INBOX_BRO_LINE);
+    expect(custom.meta).toEqual({ [INBOX_WRITING_STYLE_META_KEY]: "Lead with the answer. ## Then the details." });
+    expect((await save("")).status).toBe(200);
+    const cleared = await w.agent();
+    expect(cleared.body).toBe(SEND_BODY_DESCRIPTION);
+    expect(cleared.meta).toBeUndefined();
+    expect((await save(null)).status).toBe(200);
+    const back = await w.agent();
+    expect(back.body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, INBOX_BRO_LINE));
+    expect(back.meta).toBeUndefined();
+  });
+
+  test("Bro mode's old switch is gone: no `bro` in the settings, a `bro` save refused, no capability", async () => {
+    const w = await world();
+    expect((await w.settings()).bro).toBeUndefined();
+    expect((await w.post("/api/inbox/settings", { bro: { on: true } })).status).toBe(422);
+    expect(w.saved().inboxBro).toBeUndefined();
   });
 });
 
@@ -180,52 +203,17 @@ describe("the offer", () => {
     expect((await dev.claim()).show).toBe(false);
   });
 
-  test("heavy use: next, once; the claim turns nothing on and leaves agent text as off", async () => {
-    const w = await world(HEAVY);
-    const before = await w.agent();
-    expect(await w.next()).toBe("bro");
-    expect((await w.claim("key-one-1")).show).toBe(true);
-    expect(w.saved().inboxBro).toBeUndefined();
-    expect(w.saved().inboxReveals.bro.shownAt).toBe(w.saved().inboxReveals.lastShownAt);
-    expect((await w.agent()).text).toBe(before.text);
-    expect(await w.next()).toBeNull();
-    // A second tab never shows it; the same page's retry after a lost answer does.
-    expect((await w.claim("key-two-2")).show).toBe(false);
-    expect((await w.claim("key-one-1")).show).toBe(true);
-    // Turn it on, as Settings saves it.
-    await w.post("/api/inbox/settings", { bro: { on: true } });
-    expect((await w.agent()).body).toContain(INBOX_BRO_LINE);
-    expect((await w.claim("key-one-1")).show).toBe(false);
-  });
-
+  // Off since the writing style replaced Bro mode (reveals.ts `BRO_OFFER_SHOWN`: the entry is off in the queue, so the
+  // server never opens or claims it).
   for (const [name, options] of [
-    ["nine threads read", { read: 9 }],
-    ["ten threads read, all on one day", { read: 10, oneDay: true }],
-    ["day 1 of use", { ...HEAVY, firstUseDays: 1 }],
-    ["a dialog of the line less than 40 minutes ago", { ...HEAVY, config: { inboxReveals: { lastShownAt: new Date(Date.now() - 10 * 60_000).toISOString() } } }],
+    ["heavy use, Bro mode never decided", HEAVY],
+    ["heavy use, Bro mode on", { ...HEAVY, config: { inboxBro: true } }],
+    ["heavy use, Bro mode off", { ...HEAVY, config: { inboxBro: false } }],
   ] as const) {
-    test(`never for ${name}`, async () => {
+    test(`never for ${name}: not next, a claim shows nothing and stamps nothing`, async () => {
       const w = await world(options);
       expect(await w.next()).toBeNull();
-      expect((await w.claim()).show).toBe(false);
-      expect(w.saved().inboxReveals?.bro).toBeUndefined();
-    });
-  }
-
-  test("Not now writes no switch and holds the next dialog back (the line's gap)", async () => {
-    const w = await world(HEAVY);
-    expect((await w.claim()).show).toBe(true);
-    expect((await w.post("/api/inbox/reveal", { id: "bro", answer: "not_now" })).status).toBe(200);
-    expect(w.saved().inboxReveals.notNowAt).toMatch(/^\d{4}-/);
-    expect(w.saved().inboxBro).toBeUndefined();
-  });
-
-  for (const inboxBro of [true, false]) {
-    test(`a person who set it ${inboxBro ? "on" : "off"} is never offered it, and their setting stays`, async () => {
-      const w = await world({ ...HEAVY, config: { inboxBro } });
-      expect(await w.next()).toBeNull();
-      expect((await w.claim()).show).toBe(false);
-      expect(w.saved().inboxBro).toBe(inboxBro);
+      expect((await w.claim("key-one-1")).show).toBe(false);
       expect(w.saved().inboxReveals?.bro).toBeUndefined();
     });
   }
