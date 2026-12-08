@@ -117,7 +117,7 @@ export function relayForPerson(
   // DRAFT words (the owner approves them): what the assistant reads back. It claims no more than is known: the note
   // waits for that session as the person's reply would, whether it runs now or not. A `thread` beside `reply_to` names
   // the thread in an ordinary send; a passed-on note changes nothing of the thread, so it says the name was not set.
-  const named = !!input.reply_to?.trim() && !!input.thread?.trim();
+  const named = !!input.reply_to?.trim() && !!input.thread?.trim() && input.thread.trim() !== threadId;
   const dropped = [input.priority !== undefined ? "priority" : "", (context.inlineImageFiles?.length ?? 0) > 0 ? "the pictures you uploaded" : "", named ? "the thread name" : ""].filter(Boolean);
   const text = [
     `Passed on to ${agent}'s session in this thread (${threadId}) as the person's reply would be: it gets it when that session next takes the person's messages, and answers the person there.`,

@@ -24,7 +24,10 @@ const ch = (...codes: number[]): string => String.fromCharCode(...codes);
 const range = (from: number, to: number): string => `${ch(from)}-${ch(to)}`;
 
 /** Every line break a reader might honour: CRLF, a lone CR, LINE SEPARATOR, PARAGRAPH SEPARATOR, NEXT LINE. */
-const LINE_BREAKS = new RegExp(`${ch(13, 10)}|[${ch(13, 0x2028, 0x2029, 0x85)}]`, "g");
+const LINE_BREAKS = new RegExp(`${ch(13, 10)}|[${ch(13, 0x0b, 0x0c, 0x1c, 0x1d, 0x1e, 0x2028, 0x2029, 0x85)}]`, "g");
+
+/** Unicode tag characters: invisible to the person in the window, read by an agent as text. */
+const TAG_CHARS = /[\u{E0000}-\u{E007F}]/gu;
 
 /** Zero-width characters, the BOM, and the marks and controls that change text direction. */
 const INVISIBLE = new RegExp(`[${range(0x200b, 0x200f)}${range(0x202a, 0x202e)}${range(0x2060, 0x2064)}${range(0x2066, 0x2069)}${ch(0xfeff, 0x061c, 0x180e)}]`, "g");
@@ -32,7 +35,7 @@ const INVISIBLE = new RegExp(`[${range(0x200b, 0x200f)}${range(0x202a, 0x202e)}$
 /** The words as a wake carries them: between the fence lines of this note, each line started by "> ". */
 export function assistantRelayFenced(body: string, id: string): string {
   const tag = assistantRelayFenceTag(id);
-  const lines = body.replace(LINE_BREAKS, "\n").replace(INVISIBLE, "").split("\n").map((line) => `> ${line}`);
+  const lines = body.replace(LINE_BREAKS, "\n").replace(INVISIBLE, "").replace(TAG_CHARS, "").split("\n").map((line) => `> ${line}`);
   return [assistantRelayFenceStart(tag), ...lines, assistantRelayFenceEnd(tag)].join("\n");
 }
 
