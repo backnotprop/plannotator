@@ -25,7 +25,7 @@ import { codexAccountLine } from '../codexAccount';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
-import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
+import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOOL_AGENTS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 
 /** The agents New message starts, as Settings names them in "Start new agents in". */
 const REX_LAUNCH_AGENTS = ['claude-code', 'pi', 'codex', 'opencode'];
@@ -35,6 +35,17 @@ const listWords = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?
 /** Whether any host has an open session that needs a restart or an update: Settings' Agents dot. */
 export function agentsNeedRestart(model: InboxAgentsModel | null | undefined): boolean {
   return Object.values(model?.sessions ?? {}).some((host) => (host?.outdated ?? 0) > 0);
+}
+
+/**
+ * The Inbox tool switches Orca's agent list depends on (INBOX_ORCA_TOOL_AGENTS: OpenCode, Pi, Oh My Pi), as one
+ * string: it changes exactly when one of them flips, so "Start new agents in" reads its list again.
+ */
+export function orcaToolSwitchesKey(model: InboxAgentsModel | null | undefined): string {
+  return (model?.agents ?? [])
+    .filter((row) => INBOX_ORCA_TOOL_AGENTS.includes(row.id))
+    .map((row) => `${row.id}:${row.tool?.on ?? '-'}:${row.reach.on}`)
+    .join(' ');
 }
 
 /** "9:14 AM" today, "yesterday, 6:02 PM", "Oct 3, 6:02 PM". */
@@ -684,6 +695,9 @@ export function AgentsSettings({
   // `rex_here` (and `rex_shared` with it), and T3 Code's `t3_here` and `t3_open`, come only from this pane's own read (the
   // window's settings model never asks): kept across the model's changes.
   useEffect(() => setLaunchState((was) => (launch ? { ...launch, rex_here: was?.rex_here, rex_shared: was?.rex_shared, t3_here: was?.t3_here, t3_open: was?.t3_open, orca_here: was?.orca_here, orca_open: was?.orca_open, orca_old: was?.orca_old } : null)), [launch?.enabled, launch?.full_permissions, launch?.follows, launch?.needs_consent, launch?.bypass_off, launch?.own_mode, launch?.scratch_dir, launch?.settings_file]);
+  // The Inbox tool switches of the agents Orca takes only while theirs is on (OpenCode, Pi and, through Pi's, Oh My Pi):
+  // flipping one changes `orca_agents`, so the launch rows are read again.
+  const orcaToolKey = orcaToolSwitchesKey(model);
   // Shown: the switches as they stand now (full permissions never set: it follows the login shell, read again here).
   useEffect(() => {
     if (!launch) return;
@@ -695,7 +709,7 @@ export function AgentsSettings({
     return () => {
       live = false;
     };
-  }, [launch?.enabled]);
+  }, [launch?.enabled, orcaToolKey]);
   /** A save's answer: it never asks Rex or T3 Code (`rex_here`, `t3_here` absent), so the pane keeps what its own read said. */
   const takeLaunch = (next: InboxLaunchSettings) =>
     setLaunchState((was) => ({

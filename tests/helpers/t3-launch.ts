@@ -157,6 +157,10 @@ export interface T3LaunchOptions {
   trust?: true;
   /** More of the person's login env (a clone's git sees it: a URL rewrite to a repository on disk). */
   login?: Record<string, string>;
+  /** config.json's `inboxTool` (the person's Inbox tool switch per host); absent: each host's default. */
+  inboxTool?: Record<string, boolean>;
+  /** An Oh My Pi stand-in too, whose sessions write as `pi` (its real host's `sessionHost`). */
+  omp?: true;
 }
 
 export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: T3LaunchOptions = {}) {
@@ -166,7 +170,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
   const dataDir = join(root, "data");
   const shop = join(home, "code", "shop");
   for (const dir of [home, dataDir, shop]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.startIn === "inbox" ? {} : { startIn: options.startIn ?? "t3" }) } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.startIn === "inbox" ? {} : { startIn: options.startIn ?? "t3" }) }, ...(options.inboxTool ? { inboxTool: options.inboxTool } : {}) }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -223,7 +227,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       now: () => clock.now,
       firstTurn: (message) => codexQueueMessage(commandOf(message)),
       // Every agent T3 Code runs, standing in: no real Claude Code, Codex, OpenCode or Pi is ever asked anything.
-      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted, options.rexCommands), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background, undefined, options.rexCommands), backgroundHost("pi", "Pi", background, undefined, options.rexCommands)],
+      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted, options.rexCommands), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background, undefined, options.rexCommands), backgroundHost("pi", "Pi", background, undefined, options.rexCommands), ...(options.omp ? [{ ...backgroundHost("oh-my-pi", "Oh My Pi", background), sessionHost: "pi" }] : [])],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
       ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
       ...(options.placesWaitMs ? { placesWaitMs: options.placesWaitMs } : {}),

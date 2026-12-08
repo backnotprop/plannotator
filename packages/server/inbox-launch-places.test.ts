@@ -187,7 +187,7 @@ describe("Starts in: a runtime's places", () => {
     await expect(t.prepare("claude-code", { start_in: "orca", place: { orca_workspace: "wt-gone" } }, "Five.")).rejects.toMatchObject({ code: "place_unavailable", message: "That workspace isn't in Orca now. Nothing was sent." });
     await expect(t.prepare("claude-code", { start_in: "rex", place: { rex_session: SESSION_LEDGER } }, "Six.")).rejects.toMatchObject({ code: "place_unavailable", message: "That session isn't in Rex now. Nothing was sent." });
     await expect(t.prepare("codex", { start_in: "t3", place: { t3_worktree: { base: "no-such-branch" } } }, "Seven.")).rejects.toMatchObject({ code: "place_unavailable", message: "There's no branch no-such-branch in shop now. Nothing was sent." });
-    // Step 1's agent × runtime check still comes first.
+    // Step 1's agent × runtime check still comes first (OpenCode with its Inbox tool off, its default: not Orca's).
     await expect(t.prepare("opencode", { start_in: "orca", place: { orca_workspace: "wt-fix" } }, "Eight.")).rejects.toMatchObject({ code: "agent_unavailable" });
     expect(t.store.listRows()).toHaveLength(0);
     expect(t.orcaCalls("agent launch")).toHaveLength(0);

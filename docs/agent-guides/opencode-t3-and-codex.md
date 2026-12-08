@@ -343,7 +343,7 @@ Settings → Agents' "Start new agents in" T3 Code starts the person's Claude Co
 
 ### Orca: agents the Inbox starts there
 
-Settings → Agents' "Start new agents in" Orca starts the person's Claude Code or Codex as a new Orca chat, the T3 Code way (`inbox-launch-orca.ts`; the flow, the words and the fallbacks are in `inbox-launch.md`, "Start in Orca"). Only Orca's public CLI is used. A Codex chat's first prompt names the message by its id; its Codex reads and answers it as its own Codex thread, and the root then moves to that thread (`orcaWrote`), whose replies go through the Codex wake. OpenCode 2 and Pi start in the background: their Inbox tool is off unless turned on, and Orca's CLI can't turn it on for a chat.
+Settings → Agents' "Start new agents in" Orca starts the person's Claude Code, Codex, OpenCode 2, Pi or Oh My Pi as a new Orca chat, the T3 Code way (`inbox-launch-orca.ts`; the flow, the words and the fallbacks are in `inbox-launch.md`, "Start in Orca"). Only Orca's public CLI is used. A Codex chat's first prompt names the message by its id; its Codex reads and answers it as its own Codex thread, and the root then moves to that thread (`orcaWrote`), whose replies go through the Codex wake. OpenCode 2, Pi and Oh My Pi go the same way with Plannotator's `plannotator_inbox` tool, whose wake in the chat takes the replies, but only while their Inbox tool switch is on (`orcaChatToolOn`; off by default for OpenCode 2 and Pi, on for Oh My Pi): Orca's CLI can't turn it on for a chat, so with it off they start in the background.
 
 ### Orca: waking a chat Orca put to sleep
 

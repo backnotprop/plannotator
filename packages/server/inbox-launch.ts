@@ -112,7 +112,7 @@ import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
 import { createAntigravityLaunchHost } from "./inbox-launch-antigravity";
 import { createT3LaunchHost, t3LaunchWriterOf, t3TitleOf } from "./inbox-launch-t3";
-import { createOrcaLaunchHost } from "./inbox-launch-orca";
+import { createOrcaLaunchHost, orcaChatToolOn } from "./inbox-launch-orca";
 import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
 import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { pathFoldersOf } from "./env-path";
@@ -674,6 +674,15 @@ export function createInboxLaunch(options: {
   const offeredHost = (agent: string): AgentHost | null => (Object.hasOwn(hosts, agent) && hosts[agent]!.offered?.() !== false ? hosts[agent]! : null);
   /** Whose trust a folder needs: the launch's own agent's, also when T3 Code runs it (the same agent runs in that folder). */
   const trustHostOf = (launch: InboxLaunchRecord, host: LaunchHost): LaunchHost => (isAppHost(host) && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : host);
+  /**
+   * Whether a new start of `agent` may ask Orca now: an agent Orca runs for the Inbox whose chat will have the Inbox's
+   * tools (`orcaChatToolOn`: OpenCode, Pi and Oh My Pi only while the person's Inbox tool switch has it on; read each
+   * time, as their plugin or extension reads it at its start). Settings → Agents' `orca_agents`, New message's Starts
+   * in and a Send all ask it, so with the switch off they start in the background as before.
+   */
+  const orcaRuns = (agent: string): boolean => Object.hasOwn(INBOX_ORCA_AGENTS, agent) && orcaChatToolOn(agent, loadConfig(), options.ownEnv() as NodeJS.ProcessEnv);
+  /** The host a session of `agent` writes as: its host's `sessionHost` (Oh My Pi's sessions write as `pi`), else the agent. */
+  const sessionHostOf = (agent: string): string => (Object.hasOwn(hosts, agent) ? hosts[agent]!.sessionHost : undefined) ?? agent;
   /** The host of a launch's agent; null for an agent with no host here. One that asked for T3 Code and didn't fall back: T3 Code's. */
   const hostOf = (launch: InboxLaunchRecord): LaunchHost | null => {
     if (inboxLaunchInT3(launch) && Object.hasOwn(INBOX_T3_DRIVERS, launch.agent)) return t3;
@@ -705,7 +714,7 @@ export function createInboxLaunch(options: {
     const firsts = store.firstThreadsBySession();
     const messages = store.threadMessageIds(root.thread_id).flatMap((id) => store.message(id) ?? []);
     const own = launch.session_ref && root.to && !root.to.session.startsWith("launch:") ? root.to.session : null;
-    return t3LaunchWriterOf(messages, { threadId: root.thread_id, agent: launch.agent, since: Date.parse(launch.started_at), own }, (session) => firsts.get(session)?.id ?? null, (session) => sessionElsewhere(session, launch.id));
+    return t3LaunchWriterOf(messages, { threadId: root.thread_id, agent: sessionHostOf(launch.agent), since: Date.parse(launch.started_at), own }, (session) => firsts.get(session)?.id ?? null, (session) => sessionElsewhere(session, launch.id));
   };
   /** The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root. */
   const threadLaunch = (threadId: string): InboxMessage | undefined => store.scheduledRunOf(threadId) ?? launchesOf(threadId).at(-1) ?? store.message(threadId) ?? undefined;
@@ -931,18 +940,19 @@ export function createInboxLaunch(options: {
   };
 
   /**
-   * A Codex started as an Orca chat (no mod there names the chat, as Claude Code's does): its first prompt names the
-   * message, and the chat's Codex reads it and answers as its own Codex thread. Once that thread wrote in the launch's
-   * thread (`t3WriterOf`, as a Codex started in T3 Code is found), the root, and what the person wrote to the chat
-   * meanwhile, move to that thread, delivered (it read the message to answer it), and the Codex wake takes the replies.
-   * Orca's id stays the launch's `session_ref`. Once per launch: a root already delivered or moved is left as it is.
+   * A Codex, OpenCode, Pi or Oh My Pi started as an Orca chat (no mod there names the chat, as Claude Code's does): its
+   * first prompt names the message, and the chat's agent reads it and answers as its own session. Once that session
+   * wrote in the launch's thread (`t3WriterOf`, as one started in T3 Code is found; Oh My Pi writes as `pi`), the root,
+   * and what the person wrote to the chat meanwhile, move to that session, delivered (it read the message to answer
+   * it), and its own wake takes the replies (the Codex wake; the plugin's or the extension's in the chat). Orca's id
+   * stays the launch's `session_ref`. Once per launch: a root already delivered or moved is left as it is.
    */
   const orcaWrote = (root: InboxMessage): void => {
     const launch = root.launch;
     if (!launch || launch.deleted_at || launch.agent === "claude-code" || !inboxLaunchInOrca(launch) || !launch.session_ref) return;
     if (root.to?.host !== orca.agent || root.to.session !== launch.session_ref || root.delivery) return;
     const writer = t3WriterOf(root);
-    if (!writer || writer.host !== launch.agent) return;
+    if (!writer || writer.host !== sessionHostOf(launch.agent)) return;
     store.settleLaunch(root.id, { to: { host: writer.host, session: writer.session }, session_ref: launch.session_ref, rebind: true, delivered: true });
     startLog(launch.id, `Orca chat ${launch.session_ref}: its ${writer.host} session ${writer.session} wrote in the thread; the message is that session's`);
     log(`Inbox launch ${launch.id}: Orca chat ${launch.session_ref} is ${writer.host} ${writer.session}`);
@@ -2089,7 +2099,8 @@ ${result.text}`);
           // `orca_open` only when known: a slow first `orca status`, or no command, says nothing of whether Orca is open.
           // `orca_old`: its Orca is too old for the commands a reply to its chat needs (the row says to update it).
           ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
-          orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
+          // The agents a start in Orca takes now (`orcaRuns`: OpenCode, Pi and Oh My Pi while their Inbox tool is on).
+          orca_agents: hostList.filter((host) => orcaRuns(host.agent)).map((host) => host.agent),
         }
       : { enabled: false, full_permissions: false }),
   });
@@ -2734,10 +2745,10 @@ ${result.text}`);
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
-      const inOrca = input.inOrca === true && !!host && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume);
+      const inOrca = input.inOrca === true && !!host && orcaRuns(host.agent) && input.background !== true && !("resume" in target && target.resume);
       if (!host) throw new InboxError("agent_unavailable", `${target.agent} can't be started here. Nothing was sent.`);
       // New message's "Starts in" for this message, else the setting. A pair that can't work is refused, never moved.
-      checkStartInPair(target.start_in, host);
+      checkStartInPair(target.start_in, host, orcaRuns);
       const startIn = target.start_in ?? config().startIn;
       // A place picked in that runtime ("Starts in"'s list): only for a project. The runtime is asked whether it has it
       // below, once the project's drive answered, before anything is written.
@@ -2914,9 +2925,9 @@ ${result.text}`);
         // Start new agents in T3 Code: the same, for an agent T3 Code runs (Claude Code, Codex, OpenCode, Pi). Never the
         // saved line's Resume: T3 Code takes no session it did not make, so the agent's own host resumes it.
         ...(startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) && !inOrca ? { t3: placeRecord.t3 } : {}),
-        // Start new agents in Orca: the same, for an agent Orca runs as a chat for the Inbox (Claude Code). Also a
+        // Start new agents in Orca: the same, for an agent Orca runs as a chat for the Inbox now (`orcaRuns`). Also a
         // reply in place of an Orca chat whose chat is gone (`inOrca`): it starts as a new chat in Orca, never outside.
-        ...((startIn === "orca" && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: inOrca ? {} : placeRecord.orca } : {}),
+        ...((startIn === "orca" && orcaRuns(host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: inOrca ? {} : placeRecord.orca } : {}),
       };
       // Default sent while the lists were being read or could not be read (no menu to pick from): the saved pick stays.
       const picked = !!(target.choice?.model || target.choice?.effort || target.choice?.primary_agent);
@@ -3080,7 +3091,7 @@ ${result.text}`);
         // New message's "Starts in": the setting, and where each agent can start. Nothing is run or opened to know it:
         // Rex's last read as it stands (no read is started; null when none has come back since the Inbox started),
         // T3 Code's and Orca's commands found.
-        start_in: composeStartIn(config().startIn, named, { rex: options.rex?.attachedKnown ? options.rex.attachedKnown() : false, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
+        start_in: composeStartIn(config().startIn, named, { rex: options.rex?.attachedKnown ? options.rex.attachedKnown() : false, t3: (await t3.here()).installed, orca: (await orca.available()).ok }, orcaRuns),
       };
     },
 
@@ -3181,7 +3192,7 @@ ${result.text}`);
     /** Whether `place` can run `agent` (`startInTakes` of its offered host): a coordinator's `start` asks before it names its own place. */
     startsIn(place: InboxStartInPlace, agent: string): boolean {
       const host = offeredHost(agent);
-      return !!host && startInTakes(place, host);
+      return !!host && startInTakes(place, host, orcaRuns);
     },
 
     /** A folder a routine runs in, by a typed folder's rules (home, `/` and hidden folders refused): its real path. */
