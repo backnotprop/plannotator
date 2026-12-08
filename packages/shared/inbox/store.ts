@@ -2102,9 +2102,9 @@ export class InboxStore {
     return this.labeled(record);
   }
 
-  /** The projects a person sees: one for each group. */
+  /** The projects a person sees: one for each group, excluding internal hidden backing projects. */
   listProjects(): InboxProject[] {
-    return this.allProjects().filter((project) => this.canonicalProjectId(project.id) === project.id);
+    return this.allProjects().filter((project) => !project.hidden && this.canonicalProjectId(project.id) === project.id);
   }
 
   /** Every project folder, combined ones included: what is on disk (`listProjects` is what a person sees). */
@@ -4804,7 +4804,7 @@ export class InboxStore {
   }
 
   /** The project for `root` (an absolute realpath), created on first use. */
-  ensureProject(input: { name: string; root: string }): InboxProject {
+  ensureProject(input: { name: string; root: string; hidden?: true }): InboxProject {
     const existing = this.projectsByRoot.get(input.root);
     if (existing) return this.labeled(existing);
     const at = this.stamp();
@@ -4822,6 +4822,7 @@ export class InboxStore {
       name: input.name,
       root: input.root,
       created_at: at,
+      ...(input.hidden ? { hidden: true as const } : {}),
     };
     const line: InboxLine = { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "project", id: project.id, record: project };
     this.log.createProject(project, line);
@@ -9129,6 +9130,7 @@ export class InboxStore {
     const live = this.scheduledById.get(meta.super_id);
     const icon = live?.icon ?? meta.icon;
     const name = live?.name ?? meta.name;
+    const grouping = live?.grouping ?? meta.grouping;
     return {
       id: meta.super_id,
       ...(name ? { name } : {}),
@@ -9137,6 +9139,7 @@ export class InboxStore {
       ...(meta.key ? { key: meta.key } : {}),
       ...(meta.url ? { url: meta.url } : {}),
       reach: live?.reach ?? "every",
+      ...(grouping ? { grouping } : {}),
       event_count: Math.max(1, eventCount),
     };
   }
@@ -9163,9 +9166,11 @@ export class InboxStore {
     if (!this.projectsById.has(project_id)) throw new InboxError("project_not_found", `No project ${project_id}.`);
     const at = this.stamp();
     const id = inboxId("msg");
-    const desiredName = input.thread_name ?? input.name;
-    const checked = checkInboxThreadName(desiredName);
-    const threadName = !root && checked.ok ? this.freeThreadName(project_id, checked.name, true, true) : null;
+    // Only set an explicit thread_name when requested (e.g. rolling Super Threads). For per_item / per_day
+    // threads (`thread_name: null`), leave it unset so the UI renders each item's own `subject` (PR title, etc.).
+    const desiredName = input.thread_name ?? null;
+    const checked = desiredName ? checkInboxThreadName(desiredName) : null;
+    const threadName = !root && checked?.ok ? this.freeThreadName(project_id, checked.name, true, true) : null;
     const message: InboxMessage = {
       id,
       project_id,

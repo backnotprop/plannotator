@@ -696,6 +696,7 @@ export interface InboxServerOptions {
   superGithubFetch?: GitHubFetch;
   superGithubApiBase?: string;
   superPaceMs?: number;
+  superPerThreadGapMs?: number;
   superBurstThreshold?: number;
   /** Tests: the store's clock (what it stamps on messages, cards and deliveries), so a test can write what reads as hours old. Default: the wall clock. */
   storeNow?: () => Date;
@@ -4671,7 +4672,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (Object.entries(change).some(([key, on]) => saved?.[key] !== on)) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
     // The coordinators' watch runs its timer only while the switch is on: it looks again (and stops when turned off).
     if (change.coordinator !== undefined) coordinatorWatch?.changed();
-    if (change.super !== undefined) superThreads?.changed();
+    if (change.super !== undefined) {
+      superThreads?.changed();
+      scheduled.sync();
+    }
     // Grid turned on or off: the linked machines are asked again with or without Grid's fields and looks.
     if (gridOn() !== gridWas) machines?.gridChanged();
     // Every window follows at once (its Settings switch, Grid's sidebar row, Decision mode).
@@ -6257,30 +6261,29 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launch,
     on: scheduledCap.on,
     launchOn: () => launch.enabled(),
+    superOn: superThreadsOn,
+    onSuperTick: () => superThreads?.tick(),
     resolveProject,
     recordAttachments: (paths, project, base) => recordInboxAttachments(store.dir, paths, { base, at: new Date().toISOString() }),
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     log: (line) => process.stderr.write(`${line}\n`),
   });
-  scheduled.sync();
-  void scheduledCap.syncLoginAtStart();
   superThreads = createInboxSuperThreads({
     dataDir,
     store,
     on: superThreadsOn,
     resolveProject,
-    defaultScratchDir: () => {
-      const s = launch.settingsState().scratch_dir;
-      return typeof s === "string" && s.trim() ? s : join(dataDir, "inbox", "scratch");
-    },
     githubToken: options.superGithubToken,
     githubFetch: options.superGithubFetch,
     githubApiBase: options.superGithubApiBase,
     paceMs: options.superPaceMs,
+    perThreadGapMs: options.superPerThreadGapMs,
     burstDigestThreshold: options.superBurstThreshold,
     log: (line) => process.stderr.write(`${line}\n`),
   });
   superThreads.changed();
+  scheduled.sync();
+  void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
   // or a test decides here is not shared. Taking a flip turns it as its Settings row does. `chosen`: its own key is
   // set (a choice from before flips were kept counts as a flip at time 0; an untouched default as none). Decision mode:

@@ -4623,6 +4623,15 @@
           ],
           "x-open": true
         },
+        "grouping": {
+          "type": "string",
+          "enum": [
+            "per_day",
+            "per_item",
+            "rolling"
+          ],
+          "x-open": true
+        },
         "event_count": {
           "type": "integer"
         }
@@ -5812,6 +5821,10 @@
         },
         "separated_from": {
           "type": "string"
+        },
+        "hidden": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -7805,6 +7818,15 @@
         },
         "icon": {
           "type": "string"
+        },
+        "grouping": {
+          "type": "string",
+          "enum": [
+            "per_day",
+            "per_item",
+            "rolling"
+          ],
+          "x-open": true
         }
       },
       "required": [
@@ -8252,6 +8274,10 @@
             },
             "separated_from": {
               "type": "string"
+            },
+            "hidden": {
+              "type": "boolean",
+              "const": true
             },
             "repo": {
               "anyOf": [
@@ -9466,6 +9492,10 @@
         },
         "separated_from": {
           "type": "string"
+        },
+        "hidden": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

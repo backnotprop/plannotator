@@ -27,7 +27,7 @@ export async function superThreadsRoute(
   if (path !== "/api/inbox/super" && !path.startsWith("/api/inbox/super/")) return null;
   const { superThreads, json } = deps;
   if (!deps.on()) {
-    return json({ error: "Super threads are off on this computer. Turn them on in Settings, Experimental.", code: "super_threads_off" }, 404);
+    return json({ error: "Super threads are off on this computer.", code: "super_threads_off" }, 404);
   }
   const parts = path.slice("/api/inbox/super".length).split("/").filter(Boolean);
 
