@@ -12,6 +12,9 @@ import type { TaggableModel } from '../api';
 import { RECIPIENTS_MAX, toggleRecipient, type RecipientPerson } from '../replyRecipients';
 import { SwarmSelectAll } from './SwarmSelectAll';
 import { swarmReplyPicks } from './swarmReplyPicks';
+import { MakeSwarmFoot } from './MakeSwarm';
+
+export { useSwarmAddLink } from './MakeSwarm';
 
 /**
  * Whether the ghost pane covers its thread instead of opening beside it: on the rule an open file follows (stack.ts),
@@ -55,7 +58,7 @@ export function useThreadSwarm(input: {
   onToast?: SwarmRemoveHost['onToast'];
   /** Read the thread again (after Add an agent or Remove). */
   changed?: SwarmRemoveHost['changed'];
-}): { open: boolean; beside: boolean; button: ReactNode; row: ReactNode; pane: ReactNode; close: () => void } {
+}): { open: boolean; beside: boolean; button: ReactNode; row: ReactNode; pane: ReactNode; make: ReactNode; close: () => void } {
   const switchOn = useSwarmSwitch();
   const swarm = switchOn ? (input.thread.swarm ?? null) : null;
   const threadId = input.thread.thread_id;
@@ -79,9 +82,12 @@ export function useThreadSwarm(input: {
     shareThreadSwarm(threadId, swarm ? { swarm, openGhost, phone: input.phone } : null);
   }, [threadId, swarm, openGhost, input.phone]);
   useLayoutEffect(() => () => shareThreadSwarm(threadId, null), [threadId]);
-  if (!swarm) return { open: false, beside: false, button: null, row: null, pane: null, close };
+  // Not a swarm: with Swarm on, the "N sessions" list's foot offers Make this a swarm (MakeSwarm.tsx).
+  const make = switchOn && !input.thread.swarm ? <MakeSwarmFoot threadId={threadId} changed={input.changed} /> : null;
+  if (!swarm) return { open: false, beside: false, button: null, row: null, pane: null, make, close };
   return {
     close,
+    make: null,
     open: shown,
     beside: shown && !input.phone && !covers,
     button: <GhostButton unread={swarm.ghost_unread ?? 0} open={shown} onToggle={() => (shown ? close() : show())} />,

@@ -96,8 +96,8 @@ function onSwarm(store: InboxStore, threadId: string): InboxSwarmRecord {
   return swarm;
 }
 
-/** Start (or turn back on) the swarm of `threadId`, with its ghost thread. */
-export function startSwarm(store: InboxStore, threadId: string): InboxSwarmRecord {
+/** Start (or turn back on) the swarm of `threadId`, with its ghost thread. `converted`: Make this a swarm's (no plan step). */
+export function startSwarm(store: InboxStore, threadId: string, options: { converted?: boolean } = {}): InboxSwarmRecord {
   const root = store.message(threadId);
   if (!root || root.thread_id !== threadId || store.ghostParentOf(threadId)) throw refuse("thread_not_found", `No thread ${threadId}.`);
   const was = store.swarmOf(threadId);
@@ -105,7 +105,7 @@ export function startSwarm(store: InboxStore, threadId: string): InboxSwarmRecor
   const ghost = store.ghostThreadFor(threadId);
   const at = new Date().toISOString();
   // Turned back on: the store stamps `on_seq`, so what was said before waits for nobody (no burst of old wakes).
-  return store.writeSwarm({ id: threadId, thread_id: threadId, project_id: root.project_id, on: true, ghost_id: ghost.id, members: was?.members ?? [], person_seen_at: was?.person_seen_at ?? null, on_seq: was?.on_seq ?? null, started_at: was?.started_at ?? at, updated_at: at });
+  return store.writeSwarm({ id: threadId, thread_id: threadId, project_id: root.project_id, on: true, ghost_id: ghost.id, members: was?.members ?? [], person_seen_at: was?.person_seen_at ?? null, on_seq: was?.on_seq ?? null, ...(options.converted || was?.converted ? { converted: true } : {}), started_at: was?.started_at ?? at, updated_at: at });
 }
 
 /** Turn a thread's swarm on or off (the person's Turn off). Off keeps its members and ghost thread. */
@@ -396,6 +396,7 @@ export function swarmJoinText(store: InboxStore, threadId: string, wire: InboxTh
     SWARM_WORDS.joined(name, threadId, again),
     swarmStatusText(threadId, wire, now),
     ghost.length === 0 ? SWARM_WORDS.ghostNone : [SWARM_WORDS.ghostLatest(latest.length, ghost.length), ...latest].join("\n"),
-    SWARM_WORDS.next,
+    // A thread the person turned into a swarm has no plan step: the "Next" line, which leads with `propose`, is left out.
+    ...(store.swarmOf(threadId)?.converted ? [] : [SWARM_WORDS.next]),
   ].join("\n\n");
 }
