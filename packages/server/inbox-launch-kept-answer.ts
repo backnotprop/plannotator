@@ -4,7 +4,7 @@
  * next one. Reads at the same time share one read, so a dozen windows polling never start a dozen probes. Only the
  * first answer is waited on (`first`), as every read waited before: a read never says a list that silently lacks one.
  * A caller that must have a fresh answer (a launch, an automatic start) calls `read`, which joins a read already
- * running or starts one.
+ * running or starts one. A read that started before a later `put` never replaces that newer answer.
  */
 export interface KeptAnswer<A, T> {
   /** The last answer, or undefined before the first one landed. */
@@ -14,12 +14,12 @@ export interface KeptAnswer<A, T> {
   /** A read now, or the one already running. Rejects when it failed or ran past `timeoutMs` (the last answer stays). */
   read(arg: A): Promise<T>;
   /**
-   * Before the first answer: wait for it (a read is started when none is running), at most `capMs` from this call, and
-   * say `fallback` when it has not come by then (the read goes on; its answer is kept when it lands, and `changed` is
-   * called, since a reader was told `fallback`). After the first answer: `peek`.
+   * Before the first answer: wait for it, joining the read already running or starting one, until it settles or its
+   * time-out (`timeoutMs`) ends, and say `fallback` when it failed or timed out (the next due read asks again; its
+   * answer, when it lands, calls `changed`, since a reader was told `fallback`). After the first answer: `peek`.
    */
-  first(arg: A, capMs: number, fallback: T): Promise<T>;
-  /** A fresh answer learned elsewhere (a Send's own check): kept as if read now. */
+  first(arg: A, fallback: T): Promise<T>;
+  /** A fresh answer learned elsewhere (a Send's own check): kept as if read now; a read already running never replaces it. */
   put(value: T): void;
 }
 
@@ -41,8 +41,9 @@ export function createKeptAnswer<A, T>(
   let running: Promise<T> | null = null;
   /** A `first` said its fallback: the first answer, when it lands, is news. */
   let toldFallback = false;
-  /** The read a `first` gave up on at its cap (while it still runs, later `first`s say the fallback at once). */
-  let capped: Promise<T> | null = null;
+  /** Order of reads started and `put`s (a counter, not the clock): a read older than the last `put` is not kept. */
+  let order = 0;
+  let lastPut = -1;
   const keep = (value: T) => {
     const before = kept;
     kept = { at: options.now(), value };
@@ -50,14 +51,17 @@ export function createKeptAnswer<A, T>(
   };
   const start = (arg: A): Promise<T> => {
     if (running) return running;
+    const startedAt = ++order;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("timed out")), options.timeoutMs ?? KEPT_ANSWER_TIMEOUT_MS);
       (timer as { unref?: () => void }).unref?.();
     });
+    // Past its time-out the race has rejected: an answer that comes after is dropped.
     const mine: Promise<T> = Promise.race([read(arg), late])
       .then((value) => {
-        if (running === mine) keep(value);
+        // A `put` since this read started is the newer answer: it stays.
+        if (startedAt > lastPut) keep(value);
         return value;
       })
       .finally(() => {
@@ -76,27 +80,18 @@ export function createKeptAnswer<A, T>(
     last: () => kept?.value,
     peek,
     read: start,
-    async first(arg, capMs, fallback) {
+    async first(arg, fallback) {
       if (kept) return peek(arg)!;
-      // This read already ran past the cap for one reader: the others don't wait on it again.
-      if (running && running === capped) return fallback;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const cap = new Promise<"cap">((done) => {
-        timer = setTimeout(() => done("cap"), capMs);
-        (timer as { unref?: () => void }).unref?.();
-      });
-      const reading = start(arg);
-      const got = await Promise.race([reading.then((value) => ({ value }), () => null), cap]);
-      clearTimeout(timer);
-      if (got !== "cap" && got) return got.value;
-      if (got === "cap" && running === reading) capped = reading;
-      // A failed or timed-out read, or none by the cap: as a failed probe was (a later answer is kept and told).
-      // (Read again: a `put` may have landed while this read waited.)
+      // Every reader before the first answer joins the read running (bounded only by its own time-out).
+      await start(arg).catch(() => {});
+      // What is kept now: this read's answer, or a newer `put`. None: the read failed or timed out, as a failed probe
+      // was (the next due read asks again; its answer is kept and told).
       const landed = kept as { value: T } | null;
       if (!landed) toldFallback = true;
       return landed ? landed.value : fallback;
     },
     put(value) {
+      lastPut = ++order;
       keep(value);
     },
   };

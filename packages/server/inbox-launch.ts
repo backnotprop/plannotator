@@ -138,14 +138,11 @@ const HOST_TTL_MS = 10_000;
  */
 export const OFFER_RECHECK_MS = 5_000;
 /**
- * An agent's first answer is waited on, as every read waited before, so New message never shows a To list that silently
- * lacks an agent whose first check still runs (four places act on the first list they get). Bounded only by this, an
- * agent's own command time-out (`--version`, its sign-in read): past it the read says "could not check", as a failed
- * check always did, and the answer, when it lands, is kept and told (`onChange`). The checks start when the first window
- * watches (`warmOffers`), so a first read rarely waits at all.
+ * What a read says for an agent whose first check failed or ran past its time-out (`KEPT_ANSWER_TIMEOUT_MS`), as a failed
+ * check always said. Every read before an agent's first answer waits on that one check until it settles (four places
+ * act on the first To list they get, so it never silently lacks an agent whose check is merely slow); the checks start
+ * when the first window watches (`warmOffers`), so a first read rarely waits at all.
  */
-export const OFFER_FIRST_CAP_MS = 10_000;
-/** What a read says for an agent whose check failed or has not answered by `OFFER_FIRST_CAP_MS` (as a failed check always said). */
 const COULD_NOT_CHECK: LaunchAvailability = { ok: false, missing: false, reason: "could not check" };
 /** A `ps` that could not run (or hung) is tried again by New message's read after this long, not on every read. */
 export const LISTING_RETRY_MS = 10_000;
@@ -393,8 +390,8 @@ export function createInboxLaunch(options: {
   rexStatus?: (session: string) => InboxRexStatus | null;
   /** Every process's command line (`ps`), for whether a Rex tab still runs a session (inbox-rex-resume.ts); tests stand in. */
   processListing?: () => Promise<string | null>;
-  /** The longest a sessions read waits for an agent's first answer (`OFFER_FIRST_CAP_MS`; tests shorten it). */
-  offerFirstCapMs?: number;
+  /** How long New message's agent check or `ps` may run before it is given up (`KEPT_ANSWER_TIMEOUT_MS`; tests shorten it). */
+  offerTimeoutMs?: number;
   /** Ends one process (SIGTERM): Stop of an agent in a Rex pane the Inbox did not open; tests stand in. */
   endProcess?: (pid: number) => boolean;
   now?: () => number;
@@ -752,7 +749,12 @@ export function createInboxLaunch(options: {
       availability: null,
       lastAvailable: null,
       // An answer that changed (the background re-check found it installed, signed out…): windows hear it at once.
-      offer: createKeptAnswer(() => offerCheck(host), { now, dueAfter: (value) => (value.ok ? AVAILABLE_TTL_MS : OFFER_RECHECK_MS), changed: () => options.onChange() }),
+      offer: createKeptAnswer(() => offerCheck(host), {
+        now,
+        dueAfter: (value) => (value.ok ? AVAILABLE_TTL_MS : OFFER_RECHECK_MS),
+        timeoutMs: options.offerTimeoutMs,
+        changed: () => options.onChange(),
+      }),
       view: null,
       fetching: null,
       permissions: host.permissions({
@@ -809,14 +811,15 @@ export function createInboxLaunch(options: {
   /**
    * A Send's or a respawn's fresh answer goes into To's kept answer too, so To stops offering an agent a Send just found
    * down (and offers one it found up). Only an answer that holds for the whole computer: a plugin off (or Codex's tool
-   * off) may be on in a project's settings, and "could not check" in one folder says nothing of the others.
+   * off) may be on in a project's settings, and "could not check" in one folder says nothing of the others. Can start
+   * only from the computer's own check (`machineWide`): one folder's settings may turn a plugin on for it alone.
    */
-  const keepOfferAnswer = (host: LaunchHost, ok: LaunchAvailability) => {
-    if (ok.ok || ok.code === "missing" || ok.code === "too_old" || ok.code === "signed_out") stateOf(host).offer.put(ok);
+  const keepOfferAnswer = (host: LaunchHost, ok: LaunchAvailability, machineWide: boolean) => {
+    if ((ok.ok && machineWide) || (!ok.ok && (ok.code === "missing" || ok.code === "too_old" || ok.code === "signed_out"))) stateOf(host).offer.put(ok);
   };
   /** An agent's answer for New message's read: the kept one (only its first waited on), or with `fresh` a check now. */
   const offerAnswer = (host: LaunchHost, fresh: boolean): Promise<LaunchAvailability> =>
-    fresh ? stateOf(host).offer.read().catch(() => COULD_NOT_CHECK) : stateOf(host).offer.first(undefined, options.offerFirstCapMs ?? OFFER_FIRST_CAP_MS, COULD_NOT_CHECK);
+    fresh ? stateOf(host).offer.read().catch(() => COULD_NOT_CHECK) : stateOf(host).offer.first(undefined, COULD_NOT_CHECK);
   /**
    * The checks started ahead, once, when the first window watches (mirrors `warmLogin`; never at Inbox start, which
    * hooks do often): the login shell first, whose PATH finds an agent installed only there, then every agent's check
@@ -1401,7 +1404,11 @@ export function createInboxLaunch(options: {
    * New message's read waits for the first answer (`listing.first`, a `ps` is killed after 5 s) and then takes the last
    * one, and asks a `ps` that failed again after `LISTING_RETRY_MS`.
    */
-  const listing = createKeptAnswer(async (_: void) => (await (options.processListing ?? inboxProcessListing)()) !== null, { now, dueAfter: (readable) => (readable ? Infinity : LISTING_RETRY_MS) });
+  const listing = createKeptAnswer(async (_: void) => (await (options.processListing ?? inboxProcessListing)()) !== null, {
+    now,
+    dueAfter: (readable) => (readable ? Infinity : LISTING_RETRY_MS),
+    timeoutMs: options.offerTimeoutMs,
+  });
   /** A Send's Resume: a readable list kept, else `ps` now (or the one already running), never a failure kept. */
   const listingHere = async (): Promise<boolean> => listing.last() === true || (await listing.read().catch(() => false));
   /** The saved line's Resume still stands for `root`: its launch `launchId` is on it, and it is still only saved (not moved, taken back or delivered elsewhere). */
@@ -1818,7 +1825,7 @@ ${result.text}`);
         attempt.untrusted = result.failure.code === "untrusted";
         const fresh = await available(host, true);
         stateOf(host).lastAvailable = fresh;
-        keepOfferAnswer(host, fresh);
+        keepOfferAnswer(host, fresh, true);
       })
       .finally(() => {
         options.onChange();
@@ -2895,7 +2902,7 @@ ${result.text}`);
       if (shell === null) await readLogin();
       const ok = startsIn ? await availableIn(host, [startsIn]) : await available(host, true);
       stateOf(host).lastAvailable = ok;
-      keepOfferAnswer(host, ok);
+      keepOfferAnswer(host, ok, !startsIn);
       if (!ok.ok) {
         // An Inbox started over SSH reads "signed out" for any start, a routine's included: the SSH cause, said wherever
         // the thread is read, so with this machine's name when it has one. Sent from another machine: that name, as
@@ -3119,8 +3126,7 @@ ${result.text}`);
       // The saved line's Resume only where a session is known not to run elsewhere (a process list here).
       const named = offeredHosts();
       // Each agent's kept answer and `ps`'s (re-checked in the background, `OFFER_RECHECK_MS`): only a first answer is waited on.
-      const cap = options.offerFirstCapMs ?? OFFER_FIRST_CAP_MS;
-      const [answers, listed] = await Promise.all([Promise.all(named.map((host) => offerAnswer(host, read.fresh === true))), named.some((h) => h.adopts) ? listing.first(undefined, cap, false) : false]);
+      const [answers, listed] = await Promise.all([Promise.all(named.map((host) => offerAnswer(host, read.fresh === true))), named.some((h) => h.adopts) ? listing.first(undefined, false) : false]);
       const adoptable = listed === true;
       const offered = await Promise.all(
         named.map(async (host, i) => {

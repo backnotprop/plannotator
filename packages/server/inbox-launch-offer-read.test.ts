@@ -1,13 +1,14 @@
 /**
  * New message's sessions read (`composeBlock`) and an agent's own check or `ps`, on a real launch engine over a temp
  * data dir with the fake host. What each test guards: a read never says a To list that silently lacks an agent whose
- * first check still runs (it waits for the first answer, as every read did, up to the cap, past which it reads as a
- * failed check did); after the first answer no read waits, and an agent that can't start is checked at most once per
- * `OFFER_RECHECK_MS` however many reads come; reads at the same time share one check; a changed answer is told to the
- * windows; the checks start when the first window watches; a Send's fresh answer is what To says next; a check that
+ * first check still runs (every read before the first answer joins that check until it settles, as every read did, or
+ * its time-out ends, past which it reads as a failed check did); after the first answer no read waits, and an agent
+ * that can't start is checked at most once per `OFFER_RECHECK_MS` however many reads come; reads at the same time share
+ * one check; a changed answer is told to the windows; the checks start when the first window watches; a Send's fresh
+ * answer is what To says next (unless it holds only for its folder), and an older check never replaces it; a check that
  * never settles is given up and asked again; `ps` that failed is not run on every read, and a hung `ps` is killed.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch, LISTING_RETRY_MS, OFFER_RECHECK_MS } from "./inbox-launch";
 import type { LaunchAvailability } from "./inbox-launch-host";
-import { createKeptAnswer } from "./inbox-launch-kept-answer";
+import { createKeptAnswer, KEPT_ANSWER_TIMEOUT_MS } from "./inbox-launch-kept-answer";
 import { inboxProcessListing } from "./inbox-rex-resume";
 
 const restore: (() => void)[] = [];
@@ -35,8 +36,11 @@ function setEnv(name: string, value: string) {
 const OK: LaunchAvailability = { ok: true, version: "1.0.0" };
 const TOO_OLD: LaunchAvailability = { ok: false, missing: false, reason: "Fake Agent 0.1 is older than 1.0", code: "too_old" };
 
-/** The engine with the fake host, whose check answers `answer.now` after `answer.gate` (when set) and counts itself. */
-function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; capMs?: number } = {}) {
+/**
+ * The engine with the fake host, whose check answers `answer.now` after `answer.gate` (when set) and counts itself; a
+ * check in named folders answers `answer.inFolder` when set (a project's own settings turning a plugin on).
+ */
+function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; timeoutMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-offer-read-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -50,11 +54,11 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "harbor", root: folder });
   const fake = fakeLaunchHost(options.adopts ? { adopts: true } : {});
-  const answer: { now: LaunchAvailability; gate: Promise<void> | null; checks: number } = { now: OK, gate: null, checks: 0 };
-  fake.host.available = async () => {
+  const answer: { now: LaunchAvailability; inFolder: LaunchAvailability | null; gate: Promise<void> | null; checks: number } = { now: OK, inFolder: null, gate: null, checks: 0 };
+  fake.host.available = async (folders?: readonly string[]) => {
     answer.checks++;
     await answer.gate;
-    return answer.now;
+    return folders && answer.inFolder ? answer.inFolder : answer.now;
   };
   const told = { n: 0 };
   const launch = createInboxLaunch({
@@ -74,13 +78,16 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
     selfCommand: ["plannotator"],
     hosts: () => [fake.host],
     now: () => clock.now,
-    ...(options.capMs !== undefined ? { offerFirstCapMs: options.capMs } : {}),
+    ...(options.timeoutMs !== undefined ? { offerTimeoutMs: options.timeoutMs } : {}),
     ...(options.listing ? { processListing: options.listing } : {}),
   });
   restore.push(() => launch.stop());
   const offered = async () => (await launch.composeBlock())!.agents.some((a) => a.agent === FAKE);
   const send = () => launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
-  return { clock, answer, fake, launch, offered, send, told };
+  /** A Send into a new scratch folder: the agent checked with the computer's own settings, no folder's. */
+  const sendScratch = () =>
+    launch.prepare(launch.target({ launch: { agent: FAKE, scratch: true } })!, { name: "Tidy", body: "Tidy.", resolveProject: async (path) => store.ensureProject({ name: "scratch", root: path }) });
+  return { clock, answer, fake, launch, offered, send, sendScratch, told };
 }
 
 /** A gate the test opens by hand. */
@@ -104,22 +111,43 @@ describe("New message's first read", () => {
     expect(t.answer.checks).toBe(1);
   });
 
-  test("past the cap it reads as a failed check did; later reads don't wait again, and the answer, when it lands, is told", async () => {
-    const t = setup({ capMs: 300 });
+  test("a read that comes while the slow first check runs joins it and offers the agent when it lands", async () => {
+    const t = setup();
+    const slow = gate();
+    t.answer.gate = slow.shut;
+    const early = t.offered();
+    await Bun.sleep(100);
+    const later = t.offered();
+    await Bun.sleep(100);
+    slow.open();
+    expect(await early).toBe(true);
+    expect(await later).toBe(true);
+    expect(t.answer.checks).toBe(1);
+    // No read was told "could not check", so the answer is no news to the windows.
+    expect(t.told.n).toBe(0);
+  });
+
+  test("past its time-out it reads as a failed check did; the next read asks again, and an answer after the time-out is dropped", async () => {
+    const t = setup({ timeoutMs: 200 });
     const hung = gate();
     t.answer.gate = hung.shut;
     const first = (await t.launch.composeBlock())!;
     expect(first.agents.map((a) => a.agent)).not.toContain(FAKE);
     expect(first.not_ready).toContainEqual({ agent: FAKE, name: "Fake Agent", code: "unknown" });
-    const started = performance.now();
-    expect(await t.offered()).toBe(false);
-    expect(performance.now() - started).toBeLessThan(200);
     expect(t.answer.checks).toBe(1);
+    // The next read starts a new check, which answers: the agent is offered, and the windows are told. (The clock moves
+    // as the time-out did, so the hung shared availability check is not reused.)
+    t.answer.gate = null;
+    t.clock.now += OFFER_RECHECK_MS;
+    expect(await t.offered()).toBe(true);
+    expect(t.answer.checks).toBe(2);
+    expect(t.told.n).toBe(1);
+    // The first check settles long after its time-out, saying something else: dropped.
+    t.answer.now = TOO_OLD;
     hung.open();
     await settle();
-    expect(t.told.n).toBe(1);
     expect(await t.offered()).toBe(true);
-    expect(t.answer.checks).toBe(1);
+    expect(t.answer.checks).toBe(2);
   });
 
   test("the checks start when the first window watches, so the first read finds the answer there", async () => {
@@ -193,7 +221,7 @@ describe("New message's later reads and an agent's own check", () => {
     expect(await t.offered()).toBe(false);
     // Updated since, inside the interval: a Send asks again and starts, and To offers it from the next read.
     t.answer.now = OK;
-    expect((await t.send()).launch.agent).toBe(FAKE);
+    expect((await t.sendScratch()).launch.agent).toBe(FAKE);
     expect(t.answer.checks).toBe(2);
     expect(await t.offered()).toBe(true);
 
@@ -202,6 +230,17 @@ describe("New message's later reads and an agent's own check", () => {
     u.answer.now = TOO_OLD;
     await expect(u.send()).rejects.toMatchObject({ code: "agent_unavailable" });
     expect(await u.offered()).toBe(false);
+  });
+
+  test("a Send that can start only by its project's own settings does not make To offer the agent everywhere", async () => {
+    const t = setup();
+    // Its plugin is off for the computer (no project in home turns it on), on in the Send's project alone.
+    t.answer.now = { ok: false, missing: false, reason: "The plugin is off", code: "plugin_off" };
+    t.answer.inFolder = OK;
+    expect(await t.offered()).toBe(false);
+    expect((await t.send()).launch.agent).toBe(FAKE);
+    expect(await t.offered()).toBe(false);
+    expect(t.told.n).toBe(0);
   });
 });
 
@@ -227,21 +266,79 @@ describe("a kept answer's read that never settles", () => {
   });
 });
 
+describe("a kept answer's first read", () => {
+  test("waits on a check slower than an agent's own command time-out (11 s), and a reader at 10.5 s gets the answer too", async () => {
+    jest.useFakeTimers();
+    restore.push(() => jest.useRealTimers());
+    const slow = gate();
+    const reads = { n: 0 };
+    const kept = createKeptAnswer(async (_: void) => (reads.n++, await slow.shut, "listed"), { now: () => 0, dueAfter: () => Infinity });
+    const said: string[] = [];
+    const early = kept.first(undefined, "could not check").then((v) => (said.push(v), v));
+    jest.advanceTimersByTime(10_500);
+    const late = kept.first(undefined, "could not check").then((v) => (said.push(v), v));
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+    expect(said).toEqual([]);
+    slow.open();
+    expect(await early).toBe("listed");
+    expect(await late).toBe("listed");
+    expect(reads.n).toBe(1);
+  });
+
+  test("past its time-out every waiting reader says the fallback, and the next read asks again", async () => {
+    jest.useFakeTimers();
+    restore.push(() => jest.useRealTimers());
+    const reads = { n: 0 };
+    const kept = createKeptAnswer(async (_: void) => (reads.n++, await new Promise<string>(() => {})), { now: () => 0, dueAfter: () => Infinity });
+    const waiting = [kept.first(undefined, "could not check"), kept.first(undefined, "could not check")];
+    jest.advanceTimersByTime(KEPT_ANSWER_TIMEOUT_MS);
+    expect(await Promise.all(waiting)).toEqual(["could not check", "could not check"]);
+    expect(reads.n).toBe(1);
+    void kept.first(undefined, "could not check");
+    expect(reads.n).toBe(2);
+  });
+
+  test("a check that started before a newer answer was put does not replace it when it lands", async () => {
+    const slow = gate();
+    const reads = { n: 0 };
+    const changed: string[] = [];
+    const kept = createKeptAnswer(async (_: void) => (reads.n++ === 0 ? (await slow.shut, "old") : "newest"), {
+      now: () => 0,
+      dueAfter: () => 0,
+      changed: (v) => changed.push(v),
+    });
+    const waiting = kept.first(undefined, "could not check");
+    kept.put("fresh");
+    slow.open();
+    expect(await waiting).toBe("fresh");
+    expect(kept.last()).toBe("fresh");
+    expect(changed).toEqual([]);
+    // A check started after the put does replace it.
+    expect(await kept.read()).toBe("newest");
+    expect(kept.last()).toBe("newest");
+    expect(changed).toEqual(["newest"]);
+  });
+});
+
 describe("New message's read and `ps`", () => {
-  test("a hung `ps` holds the first read only to the cap, and is not run again while it hangs", async () => {
+  test("a hung `ps` holds the first read only to its time-out, one `ps` for reads at the same time; one that answers is kept", async () => {
     const calls = { n: 0 };
     const hung = gate();
-    const t = setup({ adopts: true, capMs: 50, listing: async () => (calls.n++, await hung.shut, "") });
+    const t = setup({ adopts: true, timeoutMs: 50, listing: async () => (++calls.n === 1 && (await hung.shut), "") });
+    const adopts = async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === FAKE)?.adopts;
     const started = performance.now();
-    for (let i = 0; i < 5; i++) expect((await t.launch.composeBlock())!.agents.find((a) => a.agent === FAKE)?.adopts).toBeUndefined();
+    for (const said of await Promise.all(Array.from({ length: 5 }, adopts))) expect(said).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(calls.n).toBe(1);
-    // It answers: Resume is offered from the next read on, and a list once read is kept.
+    // The next read asks again; that `ps` answers: Resume is offered, and a list once read is kept.
+    expect(await adopts()).toBe(true);
+    expect(calls.n).toBe(2);
     hung.open();
     await settle();
     t.clock.now += LISTING_RETRY_MS;
-    expect((await t.launch.composeBlock())!.agents.find((a) => a.agent === FAKE)?.adopts).toBe(true);
-    expect(calls.n).toBe(1);
+    expect(await adopts()).toBe(true);
+    expect(calls.n).toBe(2);
   });
 
   test("a `ps` that failed is run again after the retry interval, not on every read", async () => {
