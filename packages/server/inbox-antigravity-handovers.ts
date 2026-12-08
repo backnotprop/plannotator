@@ -17,7 +17,7 @@
  *    token);
  *  - it names a pid. A file with none (a command that found no agy above it, or a command older than the pid field)
  *    is not listed from its file: its conversation is listed at its first Inbox call, as before;
- *  - that pid runs as this user (signal 0: another user's process is refused), `ps` shows its command is `agy` (the
+ *  - that pid runs as this user (signal 0: another user's process, EPERM, is not listed), `ps` shows its command is `agy` (the
  *    rule the command used to find it), and it started before the hand-over was written. `ps` is run once per look
  *    for every pid that needs it (`-p a,b,c`), asynchronously, at most one at a time, with a timeout; a `ps` that
  *    fails or runs out of time says "unknown": nothing is listed on a guess, and it is asked again later (after
@@ -37,11 +37,15 @@
  * server refuses a lookup or a send), or when its file is removed or replaced by one that is not valid.
  *
  * A gone agy's hand-over file is removed here (it holds a token for a server that ended with that agy): when signal 0
- * finds no process of this user's at its pid, or `ps` shows that pid runs another command. Only a file the checked
- * reader passes, still naming that pid and unchanged around the read. Never a file the reader refuses, never on a
- * `ps` or lookup that could not say (a timeout is not "gone"), and not for an agy with another start time (a reused pid,
- * or a wall clock set forward: it is looked at again each minute and removed once that pid stops running). Before, only
- * the wake's prune removed such files, and only on its passes (a reply to sweep, a call), so a quiet one stayed.
+ * says ESRCH (no such process) at its pid, or `ps` shows that pid runs another command (a program name and its
+ * arguments; `ps -ww`, never cut to a width). Only a file the checked reader passes, still naming that pid and
+ * unchanged around the read; it is moved to a private name first and removed only if it is still that file there
+ * (`removeGone`). Never a file the reader refuses, never on a signal 0 refused for another reason (EPERM: a sandbox, or
+ * another user's process), a `ps` line that may be cut short, or a `ps` or lookup that could not say (a timeout is not
+ * "gone"): those are `pid_unknown` or retried, not listed, the file kept and looked at again each minute. Not for an
+ * agy with another start time either (a reused pid, or a wall clock set forward: looked at again each minute and
+ * removed once that pid stops running). Before, only the wake's prune removed such files, and only on its passes (a
+ * reply to sweep, a call), so a quiet one stayed.
  *
  * Windows: there are no owner or mode bits to check and no `ps`, so nothing is listed from a hand-over file there:
  * an agy conversation is listed at its first Inbox call, as before (delivery still reads the file through the
@@ -56,7 +60,7 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { lstatSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { linkSync, lstatSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
@@ -70,7 +74,7 @@ export type { AntigravityHandover };
  * Why a hand-over did not list its conversation, or why a listed one ended (its `agy_handover` debug-log line): the
  * checked reader's refusal, no pid, the pid's process (gone, not agy, started after the file), or the wake's lookup.
  */
-export type AntigravityHandoverWhy = AntigravityLinkFileRefusal | "no_pid" | "pid_dead" | "not_agy" | "started_later" | "no_client" | "absent" | "refused" | "unreachable";
+export type AntigravityHandoverWhy = AntigravityLinkFileRefusal | "no_pid" | "pid_dead" | "pid_unknown" | "not_agy" | "started_later" | "no_client" | "absent" | "refused" | "unreachable";
 
 /** How often the links folder is looked at (one stat) when no command said a hand-over was written. */
 export const INBOX_ANTIGRAVITY_HANDOVER_LOOK_MS = 10_000;
@@ -82,19 +86,37 @@ const PS_UNKNOWN_LIMIT = 3;
 const PS_TIMEOUT_MS = 2_000;
 /** `ps` gives a start to the second: a hand-over written in the same second as its agy started is still its. */
 const START_SLACK_MS = 2_000;
+/** A gone agy's file is moved to `<ASIDE><conversation>` before it is removed (`removeGone`). */
+const ASIDE = ".gone-";
+const LEFTOVER = /^\.gone-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function lexists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** A hand-over file, checked as inbox-antigravity-link-file.ts says, without its token; null when it is not one. */
 export function readAntigravityHandover(dir: string, name: string, options: AntigravityLinkFileOptions = {}): AntigravityHandover | null {
   return readAntigravityLinkFile(dir, name, options)?.handover ?? null;
 }
 
-/** Whether this user's process with this pid runs (another user's does not count). */
-export function ownPidAlive(pid: number): boolean {
+/**
+ * Signal 0 on a hand-over's pid: `alive` (this user's process runs there), `gone` (ESRCH: no such process, the only
+ * answer a file is removed on), or `unknown` (refused for another reason: EPERM from another user's process or a
+ * sandbox that blocks signal checks, or anything else). Unknown is not listed, and its file is kept.
+ */
+export type OwnPidState = "alive" | "gone" | "unknown";
+
+export function ownPidState(pid: number): OwnPidState {
   try {
     process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+    return "alive";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === "ESRCH" ? "gone" : "unknown";
   }
 }
 
@@ -145,7 +167,8 @@ export function psProcesses(pids: readonly number[], timeoutMs = PS_TIMEOUT_MS):
     };
     let child: ChildProcess;
     try {
-      child = spawn("ps", ["-o", "pid=,etime=,command=", "-p", pids.join(",")], { env: childEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+      // `-ww`: never cut the command to a width (procps cuts it to $COLUMNS when that is set and stdout is no tty).
+      child = spawn("ps", ["-ww", "-o", "pid=,etime=,command=", "-p", pids.join(",")], { env: childEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     } catch {
       finish(null);
       return;
@@ -199,9 +222,15 @@ export interface AntigravityHandovers {
 
 type Listed = { handover: AntigravityHandover & { pid: number }; startedAt: number };
 
-/** Whether `ps` shows this pid as something other than `agy` (null: `ps` did not show it). */
-function notAgy(seen: AgyProcess | undefined): boolean | null {
-  return seen ? basename(seen.command.split(/\s+/)[0] ?? "") !== "agy" : null;
+/**
+ * What `ps` shows at a pid: `agy`; `other`, another command for certain (a program name followed by its arguments);
+ * `cut`, one word that is not `agy` (a `ps` that cut the line short can leave a long agy path as that: unknown, never
+ * "another command"); null when `ps` did not show it.
+ */
+export function psCommandKind(seen: AgyProcess | undefined): "agy" | "other" | "cut" | null {
+  if (!seen) return null;
+  if (basename(seen.command.split(/\s+/)[0] ?? "") === "agy") return "agy";
+  return /\S\s+\S/.test(seen.command) ? "other" : "cut";
 }
 
 export function createAntigravityHandovers(options: {
@@ -222,13 +251,16 @@ export function createAntigravityHandovers(options: {
   uid?: number | null;
   /** How `ps` is read (tests: a stand-in). */
   readProcesses?: AgyProcessesRead;
-  alive?: (pid: number) => boolean;
+  alive?: (pid: number) => OwnPidState;
+  /** Tests only: runs as a gone agy's file is about to be moved aside (a writer's new hand-over landing then). */
+  removing?: (conversation: string) => void;
   /** Start looking (a first look and the timer). Default true. */
   start?: boolean;
 }): AntigravityHandovers {
   const now = options.now ?? Date.now;
-  const alive = options.alive ?? ownPidAlive;
+  const alive = options.alive ?? ownPidState;
   const platform = options.platform ?? process.platform;
+  const uid = options.uid !== undefined ? options.uid : typeof process.getuid === "function" ? process.getuid() : null;
   const retryMs = options.retryMs ?? INBOX_ANTIGRAVITY_HANDOVER_RETRY_MS;
   const slowMs = options.slowMs ?? INBOX_ANTIGRAVITY_HANDOVER_SLOW_MS;
   /** The conversations listed from their hand-over, with their agy's start. */
@@ -286,8 +318,11 @@ export function createAntigravityHandovers(options: {
   /**
    * The hand-over of an agy that is gone (its pid does not run, or runs something that is not agy) is removed: it
    * holds a token for a server that ended with that agy. Only a file the checked reader still passes, naming that same
-   * pid, unchanged between the two looks around the read (a new hand-over written meanwhile is kept); `unlink` removes
-   * the name itself, never what a link points at. Never on Windows (nothing is read from these files there).
+   * pid, unchanged between the two looks around the read. It is first moved to a private name in the same folder
+   * (`ASIDE`: no `.json`, so nothing lists or delivers from it) and looked at there: a writer's atomic rename can land
+   * between the read and the move, and a new hand-over moved aside goes back to its name (a hard link, which never
+   * replaces a newer one standing there; that newer one wins). `rename` and `unlink` act on names, never on what a
+   * link points at. Never on Windows (nothing is read from these files there).
    */
   const removeGone = (conversation: string, pid: number): boolean => {
     if (platform === "win32") return false;
@@ -297,20 +332,56 @@ export function createAntigravityHandovers(options: {
     if (before === null) return false;
     const again = readAntigravityHandover(options.linksDir, name, { platform, uid: options.uid });
     if (!again || again.pid !== pid || fileMarkOf(path) !== before) return false;
+    options.removing?.(conversation);
+    const aside = join(options.linksDir, `${ASIDE}${conversation}`);
     try {
-      unlinkSync(path);
+      renameSync(path, aside);
     } catch {
       return false;
     }
+    if (fileMarkOf(aside) !== before) {
+      try {
+        // A plain file only: link(2) follows a symlink on macOS. Not one, or no hard links here: renamed back when
+        // nothing stands at the name.
+        if (fileMarkOf(aside) === null) throw new Error("not a plain file");
+        linkSync(aside, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !lexists(path)) {
+          try {
+            renameSync(aside, path);
+          } catch {}
+          return false;
+        }
+      }
+      try {
+        unlinkSync(aside);
+      } catch {}
+      return false;
+    }
+    try {
+      unlinkSync(aside);
+    } catch {}
     looked.delete(conversation);
     retryAt.delete(conversation);
     return true;
+  };
+  /** A file left at a private name by a stop between the move and the unlink: removed (this user's private plain file only; never read). */
+  const removeLeftover = (name: string) => {
+    try {
+      const st = lstatSync(join(options.linksDir, name));
+      if (st.isFile() && uid !== null && st.uid === uid && (st.mode & 0o077) === 0) unlinkSync(join(options.linksDir, name));
+    } catch {}
   };
   /** Its agy is gone for certain (signal 0: no such process of this user's; or `ps` shows another command): said and removed. */
   const ended = (conversation: string, pid: number, why: "pid_dead" | "not_agy") => {
     const removed = removeGone(conversation, pid);
     say(conversation, why, removed);
     if (removed) said.delete(conversation);
+  };
+  /** Whether its agy runs could not be told (signal 0 refused other than ESRCH, or a `ps` line cut short): not listed, file kept, looked at again later. */
+  const unsure = (conversation: string) => {
+    say(conversation, "pid_unknown");
+    retryAt.set(conversation, now() + retryMs);
   };
 
   const lookOnce = async (): Promise<void> => {
@@ -328,10 +399,12 @@ export function createAntigravityHandovers(options: {
       folderMark = mark;
       let names: string[] = [];
       try {
-        names = mark === null ? [] : readdirSync(options.linksDir).filter((name) => name.endsWith(".json"));
+        names = mark === null ? [] : readdirSync(options.linksDir);
       } catch {
         names = [];
       }
+      for (const name of names) if (LEFTOVER.test(name)) removeLeftover(name);
+      names = names.filter((name) => name.endsWith(".json"));
       const present = new Set<string>();
       for (const name of names) {
         const conversation = name.slice(0, -".json".length);
@@ -362,11 +435,13 @@ export function createAntigravityHandovers(options: {
         }
         const handover = read.handover;
         // No pid: not listed from its file (its first Inbox call lists it, as before this module).
-        if (handover.pid === null || !alive(handover.pid)) {
+        const state = handover.pid === null ? null : alive(handover.pid);
+        if (handover.pid === null || state !== "alive") {
           looked.set(conversation, fileMark);
           drop(conversation);
           if (handover.pid === null) say(conversation, "no_pid");
-          else ended(conversation, handover.pid, "pid_dead");
+          else if (state === "gone") ended(conversation, handover.pid, "pid_dead");
+          else unsure(conversation);
           continue;
         }
         toList.push({ conversation, fileMark, handover: { ...handover, pid: handover.pid } });
@@ -377,12 +452,15 @@ export function createAntigravityHandovers(options: {
       for (const conversation of [...said.keys()]) if (!present.has(conversation)) said.delete(conversation);
       for (const conversation of [...held.keys()]) if (!present.has(conversation)) drop(conversation);
     }
-    // Each look: an agy that exited ends its hand-over at once, and its file is removed.
+    // Each look: an agy that exited ends its hand-over at once, and its file is removed (signal 0 that cannot say:
+    // ended, its file kept).
     for (const [conversation, listed] of [...held]) {
-      if (alive(listed.handover.pid)) continue;
+      const state = alive(listed.handover.pid);
+      if (state === "alive") continue;
       looked.delete(conversation);
       drop(conversation);
-      ended(conversation, listed.handover.pid, "pid_dead");
+      if (state === "gone") ended(conversation, listed.handover.pid, "pid_dead");
+      else unsure(conversation);
     }
     const relisting = new Set(toList.map((one) => one.conversation));
     const pids = [...new Set([...[...held.values()].map((listed) => listed.handover.pid), ...toList.map((one) => one.handover.pid)])];
@@ -400,7 +478,9 @@ export function createAntigravityHandovers(options: {
         if (startedAt !== null && Math.abs(startedAt - listed.startedAt) <= START_SLACK_MS) continue;
         looked.delete(conversation);
         drop(conversation);
-        if (notAgy(shown) === true) ended(conversation, listed.handover.pid, "not_agy");
+        const kind = psCommandKind(shown);
+        if (kind === "other") ended(conversation, listed.handover.pid, "not_agy");
+        else if (kind === "cut") unsure(conversation);
         else {
           // Looked at again later, so its file goes once that pid does.
           if (shown) say(conversation, "started_later");
@@ -425,7 +505,9 @@ export function createAntigravityHandovers(options: {
       if (startedAt === null) {
         looked.set(one.conversation, one.fileMark);
         drop(one.conversation);
-        if (notAgy(shown) === true) ended(one.conversation, one.handover.pid, "not_agy");
+        const kind = psCommandKind(shown);
+        if (kind === "other") ended(one.conversation, one.handover.pid, "not_agy");
+        else if (kind === "cut") unsure(one.conversation);
         else {
           // Looked at again later, so its file goes once that pid does.
           say(one.conversation, "started_later");
@@ -487,7 +569,7 @@ export function createAntigravityHandovers(options: {
   return {
     holds: (conversation) => {
       const listed = held.get(conversation);
-      return !!listed && alive(listed.handover.pid);
+      return !!listed && alive(listed.handover.pid) === "alive";
     },
     notice: async (conversation) => {
       if (typeof conversation === "string" && isAntigravityConversationId(conversation)) forced.add(conversation.toLowerCase());

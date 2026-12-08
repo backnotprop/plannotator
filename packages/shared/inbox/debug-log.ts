@@ -102,12 +102,13 @@ export function pullCloseFields(act: "close" | "reopen", status: number, code: u
 /**
  * Why an agy CLI hand-over did not list its conversation, or why a listed one ended (packages/server/
  * inbox-antigravity-handovers.ts): `link`, `not_file`, `folder`, `owner_mode`, `invalid` (the checked reader refused
- * the file); `no_pid` (the file names no agy); `pid_dead`; `not_agy` (the pid runs something else); `started_later` (an
+ * the file); `no_pid` (the file names no agy); `pid_dead`; `pid_unknown` (signal 0 was refused for another reason
+ * than "no such process": the file is kept); `not_agy` (the pid runs something else); `started_later` (an
  * agy that started after the file was written); `no_client` (no agentapi client: no agy found); `absent` (its server
  * does not have the conversation); `refused` (its server refused the token); `unreachable` (its server did not answer,
  * or the lookup ran out of time).
  */
-const AGY_HANDOVER_REASONS = new Set(["link", "not_file", "folder", "owner_mode", "invalid", "no_pid", "pid_dead", "not_agy", "started_later", "no_client", "absent", "refused", "unreachable"]);
+const AGY_HANDOVER_REASONS = new Set(["link", "not_file", "folder", "owner_mode", "invalid", "no_pid", "pid_dead", "pid_unknown", "not_agy", "started_later", "no_client", "absent", "refused", "unreachable"]);
 /** An Antigravity conversation id: a random UUID Antigravity makes, which holds no words. */
 const AGY_CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

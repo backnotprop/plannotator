@@ -6,8 +6,10 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
+import { pruneAntigravityLinks } from "@plannotator/shared/inbox/antigravity-links";
 import { agyHandoverFields } from "@plannotator/shared/inbox/debug-log";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -21,6 +23,7 @@ import {
   readAntigravityHandover,
   type AgyProcessesRead,
   type AntigravityHandovers,
+  type OwnPidState,
 } from "./inbox-antigravity-handovers";
 import { createInboxLiveSessions } from "./inbox-sessions";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
@@ -75,7 +78,7 @@ function world() {
   };
 
   /** One Inbox run: its wake, its live sessions and its hand-overs (as inbox.ts wires them). */
-  const inbox = (over: { uid?: number | null; skip?: (conversation: string) => boolean; readProcesses?: AgyProcessesRead; alive?: (pid: number) => boolean; clocked?: boolean } = {}) => {
+  const inbox = (over: { uid?: number | null; skip?: (conversation: string) => boolean; readProcesses?: AgyProcessesRead; alive?: (pid: number) => OwnPidState; clocked?: boolean } = {}) => {
     let handovers: AntigravityHandovers | null = null;
     const wake: InboxAntigravityWake = createInboxAntigravityWake({
       store,
@@ -377,7 +380,7 @@ describe("ps: batched, asynchronous, and never a tight loop", () => {
     const w = world();
     const ps = fakePs();
     const admitted: string[] = [];
-    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async (one) => (admitted.push(one.conversation), true), gone: () => {}, start: false, alive: () => true, readProcesses: ps.read });
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async (one) => (admitted.push(one.conversation), true), gone: () => {}, start: false, alive: () => "alive", readProcesses: ps.read });
     stops.push(() => handovers.stop());
     const ids = Array.from({ length: 50 }, (_, i) => `2cb0b3d5-163d-4a94-a19b-${String(i).padStart(12, "0")}`);
     ids.forEach((id, i) => w.link({ pid: 100_000 + i }, id));
@@ -399,7 +402,7 @@ describe("ps: batched, asynchronous, and never a tight loop", () => {
     let renamed = false;
     const ps = fakePs((pid) => (pid === 100_001 && renamed ? { elapsedMs: 60_000, command: "/usr/bin/python3 x.py" } : { elapsedMs: pid === 100_000 && restarted ? 1_000 : 60_000, command: "agy --resume" }));
     const ended: string[] = [];
-    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: (one) => ended.push(one), start: false, alive: () => true, readProcesses: ps.read });
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: (one) => ended.push(one), start: false, alive: () => "alive", readProcesses: ps.read });
     stops.push(() => handovers.stop());
     w.link({ pid: 100_000 });
     w.link({ pid: 100_001 }, OTHER);
@@ -418,7 +421,7 @@ describe("ps: batched, asynchronous, and never a tight loop", () => {
     // Started an hour before the test clock (which moves on here), so before the hand-over was written.
     const ps = fakePs(() => ({ elapsedMs: HOUR, command: "agy" }));
     ps.fail(true);
-    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: () => {}, start: false, alive: () => true, readProcesses: ps.read, now: () => w.clock.t, retryMs: 60_000, slowMs: 300_000 });
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: () => {}, start: false, alive: () => "alive", readProcesses: ps.read, now: () => w.clock.t, retryMs: 60_000, slowMs: 300_000 });
     stops.push(() => handovers.stop());
     w.link({ pid: 100_000 });
     await handovers.look();
@@ -560,7 +563,7 @@ describe("a gone agy's hand-over file is removed, and only then", () => {
   test("Windows (nothing listed from files there): nothing is removed", async () => {
     const w = world();
     w.link({ pid: GONE_PID });
-    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: () => {}, start: false, platform: "win32", alive: () => false });
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: () => {}, start: false, platform: "win32", alive: () => "gone" });
     stops.push(() => handovers.stop());
     await handovers.look();
     expect(existsSync(fileOf(w, CONVERSATION))).toBe(true);
@@ -571,7 +574,7 @@ describe("a gone agy's hand-over file is removed, and only then", () => {
     const ps = fakePs();
     ps.fail(true);
     const notes: Record<string, unknown>[] = [];
-    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => "unreachable", gone: () => {}, start: false, alive: () => true, readProcesses: ps.read, note: (fields) => notes.push(fields) });
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => "unreachable", gone: () => {}, start: false, alive: () => "alive", readProcesses: ps.read, note: (fields) => notes.push(fields) });
     stops.push(() => handovers.stop());
     w.link({ pid: 100_000 });
     await handovers.look();
@@ -595,7 +598,7 @@ describe("a gone agy's hand-over file is removed, and only then", () => {
       start: false,
       now: () => w.clock.t,
       retryMs: 60_000,
-      alive: (pid) => pid === 100_000 || laterAgyRuns,
+      alive: (pid) => (pid === 100_000 || laterAgyRuns ? "alive" : "gone"),
       readProcesses: ps.read,
       note: (fields) => notes.push(fields),
     });
@@ -634,6 +637,131 @@ describe("a gone agy's hand-over file is removed, and only then", () => {
     await run.handovers.look();
     expect(existsSync(fileOf(w, CONVERSATION))).toBe(true);
     expect(run.listed()).toEqual([CONVERSATION]);
+  });
+
+  test("signal 0 refused with EPERM (a sandbox, another user's process): not listed, the file kept, said once; only ESRCH removes it", async () => {
+    const w = world();
+    // The real signal-0 check, with process.kill answering for two made-up pids (restored below).
+    const answer = new Map<number, string | null>([[100_000, null], [100_001, "EPERM"]]);
+    const realKill = process.kill;
+    process.kill = ((pid: number, signal?: string | number) => {
+      if (signal === 0 && answer.has(pid)) {
+        const code = answer.get(pid);
+        if (code) throw Object.assign(new Error(code), { code });
+        return true;
+      }
+      return realKill.call(process, pid, signal);
+    }) as typeof process.kill;
+    try {
+      const notes: Record<string, unknown>[] = [];
+      const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: () => {}, start: false, now: () => w.clock.t, retryMs: 60_000, readProcesses: fakePs().read, note: (fields) => notes.push(fields) });
+      stops.push(() => handovers.stop());
+      w.link({ pid: 100_000 });
+      w.link({ pid: 100_001 }, OTHER);
+      await handovers.look();
+      expect(handovers.holds(CONVERSATION)).toBe(true);
+      expect(handovers.holds(OTHER)).toBe(false);
+      // The listed one's signal 0 is refused too: dropped, its file kept.
+      answer.set(100_000, "EPERM");
+      for (let i = 0; i < 3; i++) {
+        w.clock.t += 61_000;
+        await handovers.look();
+      }
+      expect(handovers.holds(CONVERSATION)).toBe(false);
+      expect(existsSync(fileOf(w, CONVERSATION)) && existsSync(fileOf(w, OTHER))).toBe(true);
+      expect(notes.sort((a, b) => String(a.conv).localeCompare(String(b.conv)))).toEqual([
+        { conv: CONVERSATION, why: "pid_unknown" },
+        { conv: OTHER, why: "pid_unknown" },
+      ]);
+      answer.set(100_000, "ESRCH");
+      answer.set(100_001, "ESRCH");
+      w.clock.t += 61_000;
+      await handovers.look();
+      expect(existsSync(fileOf(w, CONVERSATION)) || existsSync(fileOf(w, OTHER))).toBe(false);
+      expect(notes.slice(2)).toContainEqual({ conv: OTHER, why: "pid_dead", removed: true });
+      expect(notes.slice(2)).toContainEqual({ conv: CONVERSATION, why: "pid_dead", removed: true });
+    } finally {
+      process.kill = realKill;
+    }
+  });
+
+  test("a ps line that may be cut short (one word, not agy) is not another command: kept and said as pid_unknown", async () => {
+    const w = world();
+    let cut = false;
+    const ps = fakePs((pid) => (pid === 100_001 || cut ? { elapsedMs: 60_000, command: "/opt/tools/antigravity-cli/releases/2026.12/bi" } : { elapsedMs: 60_000, command: "/opt/tools/agy" }));
+    const notes: Record<string, unknown>[] = [];
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: () => {}, start: false, alive: () => "alive", readProcesses: ps.read, note: (fields) => notes.push(fields) });
+    stops.push(() => handovers.stop());
+    w.link({ pid: 100_000 });
+    w.link({ pid: 100_001 }, OTHER);
+    await handovers.look();
+    expect(handovers.holds(CONVERSATION)).toBe(true);
+    expect(handovers.holds(OTHER)).toBe(false);
+    cut = true;
+    await handovers.look();
+    expect(handovers.holds(CONVERSATION)).toBe(false);
+    expect(existsSync(fileOf(w, CONVERSATION)) && existsSync(fileOf(w, OTHER))).toBe(true);
+    expect(notes).toContainEqual({ conv: OTHER, why: "pid_unknown" });
+    expect(notes).toContainEqual({ conv: CONVERSATION, why: "pid_unknown" });
+  });
+
+  test("a new hand-over that lands as a gone agy's file is being removed is kept; nothing stays at the private name", async () => {
+    const w = world();
+    const handovers = createAntigravityHandovers({
+      linksDir: w.linksDir,
+      admit: async () => true,
+      gone: () => {},
+      start: false,
+      alive: (pid) => (pid === GONE_PID ? "gone" : "alive"),
+      readProcesses: fakePs().read,
+      removing: () => w.link({ pid: 100_000 }),
+    });
+    stops.push(() => handovers.stop());
+    w.link({ pid: GONE_PID });
+    await handovers.look();
+    expect(JSON.parse(readFileSync(fileOf(w, CONVERSATION), "utf8")).pid).toBe(100_000);
+    expect(readdirSync(w.linksDir)).toEqual([`${CONVERSATION}.json`]);
+    await handovers.notice(CONVERSATION);
+    expect(handovers.holds(CONVERSATION)).toBe(true);
+  });
+
+  test("a file left at the private name by a stop mid-removal is removed at a later look; not a link, nor a file others may read", async () => {
+    const w = world();
+    w.link({}, THIRD);
+    const leftover = join(w.linksDir, `.gone-${CONVERSATION}`);
+    writeFileSync(leftover, "{}", { mode: 0o600 });
+    const loose = join(w.linksDir, `.gone-${OTHER}`);
+    writeFileSync(loose, "{}", { mode: 0o644 });
+    chmodSync(loose, 0o644);
+    const elsewhere = join(w.fake.root, "kept.json");
+    writeFileSync(elsewhere, "{}", { mode: 0o600 });
+    const linked = join(w.linksDir, `.gone-${THIRD}`);
+    symlinkSync(elsewhere, linked);
+    const run = w.inbox();
+    await run.handovers.look();
+    expect(existsSync(leftover)).toBe(false);
+    expect(existsSync(loose)).toBe(true);
+    expect(lstatSync(linked).isSymbolicLink()).toBe(true);
+    expect(existsSync(elsewhere)).toBe(true);
+  });
+
+  test("the wake's prune: a folder put at a hand-over's name while it looks is left alone, and the pass does not throw", async () => {
+    const w = world();
+    // A loopback port nothing listens on: a hand-over with no pid is gone when its port refuses (an asynchronous check).
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    await new Promise((resolve) => server.close(resolve));
+    w.link({ address: `127.0.0.1:${port}` });
+    w.link({ address: `127.0.0.1:${port}` }, OTHER);
+    // The first file is read and its port being tried when this returns: both names become folders meanwhile.
+    const pass = pruneAntigravityLinks(w.linksDir);
+    for (const id of [CONVERSATION, OTHER]) {
+      renameSync(fileOf(w, id), join(w.fake.root, `${id}-moved.json`));
+      mkdirSync(fileOf(w, id));
+    }
+    expect(await pass).toEqual([]);
+    expect(lstatSync(fileOf(w, CONVERSATION)).isDirectory() && lstatSync(fileOf(w, OTHER)).isDirectory()).toBe(true);
   });
 });
 

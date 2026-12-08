@@ -16,7 +16,7 @@
  * only when a reply is swept or a conversation calls.
  */
 
-import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { antigravityLoopbackAddress, isAntigravityConversationId, type InboxAntigravityLink } from "@plannotator/core/inbox-types";
@@ -90,20 +90,37 @@ export async function pruneAntigravityLinks(dir: string, keep?: string): Promise
   for (const name of names) {
     const conversation = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
     if (!isAntigravityConversationId(conversation) || conversation === keep?.toLowerCase()) continue;
-    let link: Partial<InboxAntigravityLink>;
+    // One bad entry (a folder or link swapped in, a file that cannot be read) never stops the pass.
     try {
-      // Only what the hand-over reader would trust (packages/server/inbox-antigravity-link-file.ts): a plain file, not
-      // a link (never followed), and, off Windows, this user's with no access for others. Anything else is left alone.
-      const st = lstatSync(join(dir, name));
-      if (!st.isFile()) continue;
-      if (process.platform !== "win32" && (uid === null || st.uid !== uid || (st.mode & 0o077) !== 0)) continue;
-      link = JSON.parse(readFileSync(join(dir, name), "utf8")) as Partial<InboxAntigravityLink>;
-    } catch {
-      continue;
-    }
-    if (!(await antigravityLinkGone(link))) continue;
-    rmSync(join(dir, name), { force: true });
-    removed.push(conversation);
+      const path = join(dir, name);
+      const read = readPrivateFile(path, uid);
+      if (!read || !(await antigravityLinkGone(JSON.parse(read.text) as Partial<InboxAntigravityLink>))) continue;
+      // Still that same file (a new hand-over, a folder or a link put there since is left); `unlink` removes the name.
+      const now = lstatSync(path);
+      if (!now.isFile() || now.dev !== read.dev || now.ino !== read.ino || now.mtimeMs !== read.mtimeMs) continue;
+      unlinkSync(path);
+      removed.push(conversation);
+    } catch {}
   }
   return removed;
+}
+
+/**
+ * Only what the hand-over reader would trust (packages/server/inbox-antigravity-link-file.ts): a plain file, opened
+ * without following a link (`O_NOFOLLOW` where there is one; the open file must be the one lstat saw), and, off
+ * Windows, this user's with no access for others. Null for anything else.
+ */
+function readPrivateFile(path: string, uid: number | null): { text: string; dev: number; ino: number; mtimeMs: number } | null {
+  const st = lstatSync(path);
+  if (!st.isFile()) return null;
+  if (process.platform !== "win32" && (uid === null || st.uid !== uid || (st.mode & 0o077) !== 0)) return null;
+  const flags = fsConstants as { O_NOFOLLOW?: number; O_NONBLOCK?: number };
+  const fd = openSync(path, fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : (flags.O_NOFOLLOW ?? 0) | (flags.O_NONBLOCK ?? 0)));
+  try {
+    const open = fstatSync(fd);
+    if (!open.isFile() || open.dev !== st.dev || open.ino !== st.ino || open.size > 1 << 16) return null;
+    return { text: readFileSync(fd, "utf8"), dev: open.dev, ino: open.ino, mtimeMs: open.mtimeMs };
+  } finally {
+    closeSync(fd);
+  }
 }
