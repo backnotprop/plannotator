@@ -60,13 +60,11 @@ export function PhoneToSheet({
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // Each opening starts with no filter, on the machine To's pick is on.
   useEffect(() => {
     if (!open) return;
     setQuery('');
     setChosen(opensOn ?? HERE);
-    setExpanded(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const all = useMemo<readonly ToMachine[]>(
@@ -75,7 +73,7 @@ export function PhoneToSheet({
   );
   const typing = query.trim() !== '';
   const parts = inParts(all);
-  const items = useMemo(() => toItems({ machines: all, chosen, query, expanded, current: start?.current ?? null }), [all, chosen, query, expanded, start?.current]);
+  const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
   const options = useMemo(() => items.filter(pickable), [items]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.
   const [hlKey, setHlKey] = useState<string | null>(null);
@@ -96,7 +94,6 @@ export function PhoneToSheet({
   const pick = (option: ToItem | undefined) => {
     if (option?.type === 'start') onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
-    else if (option?.type === 'more') setExpanded((had) => new Set([...had, option.machine.key]));
   };
   const onKey = (event: ReactKeyboardEvent) => {
     if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
@@ -163,20 +160,6 @@ export function PhoneToSheet({
             }
             if (item.type === 'missing') {
               return <SheetRow key={item.key} host={item.agent} title={item.name} disabled end={<span className="ib-cp-stend">Not on {item.machine.name}</span>} attrs={{ 'data-compose-start-missing': item.agent }} />;
-            }
-            if (item.type === 'more') {
-              return (
-                <SheetRow
-                  key={item.key}
-                  id={optionId(i)}
-                  lead={<Icon name="chevD" size={16} />}
-                  title={`${item.count} more running`}
-                  quiet
-                  highlighted={i === hl}
-                  attrs={{ 'data-compose-more-running': item.machine.key }}
-                  onClick={() => pick(item)}
-                />
-              );
             }
             const on = toItemOn(item, selected, typing) || (item.type === 'session' && !!checked?.has(item.key));
             const check = on && <Icon name="check" size={18} className="ib-sheet-check" />;

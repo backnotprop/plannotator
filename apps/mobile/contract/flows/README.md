@@ -1,6 +1,6 @@
 # The flows
 
-One file per flow: what the person sees, what they can do and what happens, then numbered checks (`[list-04]`). A test or a UI test names the check it proves (`// proves: list-04`). A flow changes by changing its file first. `scripts/mobile/surface.ts` lists every check in `parity/surface.json`, so a new check needs a ledger row. A new flow file is added to `FLOW_FILES` in `scripts/mobile/flows.ts`.
+One file per flow: what the person sees, what they can do and what happens, then numbered checks (`[list-04]`). A test or a UI test names the check it proves (`// proves: list-04`). A flow changes by changing its file first. A new flow file is added to `FLOW_FILES` in `scripts/mobile/flows.ts`.
 
 The window is the truth. Every behaviour here is taken from the product's code, and each check ends with where: ` (path:line)`, or several joined by `; `, repo-relative. `tests/mobile-flows.test.ts` fails when a check has no citation or cites a file or line that does not exist. Where the phone deliberately does something else, the check says `phone differs: <what>, because <reason>`; a check with no window counterpart at all ends with `(phone only)` instead of a path. Never let a check disagree with the window silently. When the window changes, correct the check and its citation.
 

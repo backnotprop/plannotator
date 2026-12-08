@@ -1138,6 +1138,7 @@ packages/inbox/commentBoxFiles.test.tsx
 packages/inbox/commentRowFiles.test.tsx
 packages/inbox/sidebarStickyHeadings.test.tsx
 packages/inbox/grid/gridPage.test.tsx
+packages/inbox/grid/gridNotice.test.tsx
 packages/inbox/grid/gridPicks.test.tsx
 packages/inbox/listNudge.test.tsx
 packages/inbox/titleFilter.test.tsx

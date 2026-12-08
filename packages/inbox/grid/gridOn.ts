@@ -1,5 +1,5 @@
 /**
- * Grid's switch in the window (approval "inbox-agent-grid"; Settings → Capabilities → Experimental, off by default),
+ * Grid's switch in the window (approval "inbox-agent-grid"; Settings → Capabilities → Deprecated, off by default),
  * and the list reads Grid needs.
  *
  * Off, nothing of Grid is written: its sidebar row stays out of the cookie (sidebarLayout.ts) as the server leaves

@@ -17,6 +17,13 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { antigravityLoopbackAddress, isAntigravityConversationId, type InboxAntigravityLink } from "@plannotator/core/inbox-types";
 
+/**
+ * The control route `plannotator inbox antigravity` calls after it writes a hand-over (`{ conversation }`, the Inbox
+ * token): the Inbox looks at that hand-over now, so the conversation is listed at once. packages/server/inbox.ts
+ * spells it out (the mobile contract's surface reads route literals).
+ */
+export const INBOX_ANTIGRAVITY_LINK_ROUTE = "/api/inbox/control/antigravity-link";
+
 /** Whether a process with this pid runs (one this user may not signal runs too). */
 export function antigravityPidAlive(pid: unknown): boolean {
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;

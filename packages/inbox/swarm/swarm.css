@@ -3,7 +3,8 @@
 
 /* ── New message: the other agents, Add an agent, the badge at the row's end ── */
 .ib-swarm-add { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-width: 34px; height: 34px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); cursor: pointer; align-self: center; }
-@media (hover: hover) { .ib-swarm-add:hover { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); } }
+.ib-swarm-add[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+@media (hover: hover) { .ib-swarm-add:not([aria-disabled="true"]):hover { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); } }
 .ib-swarm-add[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); }
 .pn-inbox .ib-swarm-add:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-swarm-end { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }

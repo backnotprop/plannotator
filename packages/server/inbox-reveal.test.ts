@@ -120,6 +120,8 @@ interface Options {
   viewChoice?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
   codeReviewOffer?: boolean;
+  /** Grid's removal notice on or off (the Inbox's `gridNotice` test option). Absent: `GRID_REMOVAL_NOTICE_ON` decides. */
+  gridNotice?: boolean;
   /**
    * The line's entries shown or not (the Inbox's `revealShown` test option). Default: the Board's and Routines' offers
    * shown, as before 2026-12-08, so these cases keep them as the line's examples; `{}` is the release's own line, where
@@ -152,7 +154,8 @@ async function world(options: Options = {}) {
   const dataDir = join(root, "data");
   mkdirSync(dataDir, { recursive: true });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
-  for (const name of ["PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_URL_HOST", "PLANNOTATOR_UPDATE_CHECK"]) setEnv(name, undefined);
+  // PLANNOTATOR_EXPERIMENTAL turns Grid on from the shell: cleared, so "Grid off" here never depends on the developer's.
+  for (const name of ["PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_URL_HOST", "PLANNOTATOR_UPDATE_CHECK", "PLANNOTATOR_EXPERIMENTAL"]) setEnv(name, undefined);
   const days = options.days ?? 4;
   const config: Record<string, unknown> = {
     updateCheck: false,
@@ -242,6 +245,7 @@ async function world(options: Options = {}) {
     phones: false,
     version: options.version ?? RELEASE,
     ...(options.codeReviewOffer === undefined ? {} : { codeReviewOffer: options.codeReviewOffer }),
+    ...(options.gridNotice === undefined ? {} : { gridNotice: options.gridNotice }),
     revealShown: options.revealShown ?? { board: true, routines: true },
     ...(options.tailnet ? { tailscale: fakeTailscale(options.tailnet === "tagged") } : {}),
     ...(options.upMs === undefined ? {} : { startedAtMs: Date.now() - options.upMs }),
@@ -1253,6 +1257,45 @@ describe("Code review's offer switched off (as from 0.29.6: the owner, \"I will 
     expect(saved.code_review).toEqual({ on: true });
     expect(w.saved().inboxCodeReview).toBe(true);
     expect((await w.settings()).code_review).toEqual({ on: true });
+  });
+});
+
+describe("Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE_ON`, held back)", () => {
+  const GRID_ON = { experimental: { grid: true } };
+
+  test("off: never next and never claimed, even with Grid on; nothing written for it, and the Board goes as before", async () => {
+    const w = await world({ gridNotice: false, config: GRID_ON });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice).toBeUndefined();
+    expect((await w.claim("board")).show).toBe(true);
+  });
+
+  test("on, Grid on: next ahead of the offers; one claim shows it and the server stamps it; never again", async () => {
+    const w = await world({ gridNotice: true, config: GRID_ON });
+    expect(await w.next()).toBe("grid_notice");
+    expect((await w.claim("grid_notice")).show).toBe(true);
+    expect(typeof w.saved().inboxReveals?.grid_notice?.shownAt).toBe("string");
+    expect(await w.next()).not.toBe("grid_notice");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    // Grid itself is untouched.
+    expect((await w.settings()).experimental.grid.on).toBe(true);
+  });
+
+  test("on, Grid on, shown long ago: never again, well past the gap; the line goes on to the Board", async () => {
+    const longAgo = new Date(Date.now() - 10 * DAY).toISOString();
+    const w = await world({ gridNotice: true, config: { ...GRID_ON, inboxReveals: { lastShownAt: longAgo, grid_notice: { shownAt: longAgo } } } });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice?.shownAt).toBe(longAgo);
+    expect(w.saved().inboxReveals?.lastShownAt).toBe(longAgo);
+  });
+
+  test("on, Grid off: never next and never claimed; the Board goes as before", async () => {
+    const w = await world({ gridNotice: true });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice).toBeUndefined();
   });
 });
 
