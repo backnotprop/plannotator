@@ -435,7 +435,7 @@ describe('the phone contract (apps/mobile/contract)', () => {
     expect(runners('scripts/mobile/check.ts')).toEqual(['mobile-contract.yml contract']);
     const wf = workflow('mobile-contract.yml') as Workflow & { on: Record<string, { paths?: string[]; branches?: string[] } | null> };
     expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04']);
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
+    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'packages/core/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
   });
 
   test('an Inbox pull request starts no mobile job', () => {

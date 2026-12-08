@@ -2,6 +2,8 @@
 
 This folder is the reference a phone client of the Plannotator Inbox is built from: the door, the wire types, the words, the look and the flows, all taken from the window and its server. It holds data only. The guide is [`docs/agent-guides/mobile.md`](../../../docs/agent-guides/mobile.md).
 
+`door.json`, `tokens.json`, `words.json` and `vectors/questions.json` are generated into [`packages/core/contract/`](../../../packages/core/contract/) instead, so they ship inside `@plannotator/core` for a phone client.
+
 | File | Generated | How |
 |---|---|---|
 | `VERSION` | yes | `bun scripts/mobile/door.ts`, from the door's `DOOR_CONTRACT` |
