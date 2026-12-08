@@ -251,6 +251,7 @@
       "/api/inbox/combine/:id/cancel",
       "/api/inbox/combine/:id/undo",
       "/api/inbox/combine/hold",
+      "/api/inbox/control/antigravity-link",
       "/api/inbox/control/cloudflare-access",
       "/api/inbox/control/connect",
       "/api/inbox/control/machines",
