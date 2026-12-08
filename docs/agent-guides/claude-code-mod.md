@@ -370,7 +370,7 @@ companion plugin `plannotator-run`, which reports each run it hears through
 `$.plannotatorRun.open` (`onToolRan`), and not where a guard sends `tool.run`
 past the user tier. Without the companion the mod hears no `tool.run` on any
 engine, 2.1.326-2.1.328 included, so no permission is told there (an accepted
-cost, "Two hearers at `tool.run`" below). Elsewhere an approved call's run is
+cost, "One hearer at `tool.run`" below). Elsewhere an approved call's run is
 unseen and would read as "asking" for its whole run, so no permission is told
 there at all. Another tool's permission prompt is never seen, so never told. A
 prompt also ends at that loop's next `turn.step` or at the turn's end. An `ask`
@@ -747,7 +747,7 @@ later**, the first with hooks modules. What each range gets:
   Inbox's Agents list never shows "waiting on a permission". Where no guard
   holds calls the companion changes nothing but that Agents-list signal. On
   2.1.326-2.1.328 the mod itself once opened held calls through a `tool.*`
-  glob; #4752 removed it ("Two hearers at `tool.run`").
+  glob; #4752 removed it ("One hearer at `tool.run`").
 
 The two plugins have no `dependencies` link: on 2.1.287 a `plugin update` that
 adds a dependency does not install it and marks the main plugin "failed to
@@ -1256,7 +1256,7 @@ takes over a Bash command by the same rule as `tool.call`. It never answers
 hides the call's words from it (writing the arguments to a file would, and the
 mod must not).
 
-**Two hearers at `tool.run`, two plugins (#3915).** From Claude Code 2.1.329
+**One hearer at `tool.run`, two plugins (#3915).** From Claude Code 2.1.329
 the engine raises `tool.run` only for a hook registered by that name (`tool.*`,
 `*` and a negation were tried in CI: on 2.1.330 none opened a held call, and on
 2.1.327 `*` put the mod in other events' chains, where the guard reported its
