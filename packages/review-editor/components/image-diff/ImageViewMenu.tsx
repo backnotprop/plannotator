@@ -50,7 +50,7 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
   const choice: ImageViewChoice = source?.active ? 'source' : comparable ? settings.mode : 'side';
   const label = choice === 'source' ? 'Source' : comparable ? IMAGE_DIFF_MODE_LABEL[choice] : 'Image';
   const options: ImageViewChoice[] = [...modes, ...(source ? (['source'] as const) : [])];
-  const itemClass = `flex cursor-default select-none items-start gap-2.5 rounded-md outline-none data-[highlighted]:bg-muted ${touch ? 'min-h-14 px-3 py-2.5' : 'px-2.5 py-2'}`;
+  const itemClass = `flex cursor-default select-none items-start gap-2.5 rounded-md outline-none data-[highlighted]:bg-foreground/8 ${touch ? 'min-h-14 px-3 py-2.5' : 'px-2.5 py-2'}`;
   const check = (
     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.25} aria-hidden="true">
       <path strokeLinecap="round" strokeLinejoin="round" d="M20 6 9 17l-5-5" />

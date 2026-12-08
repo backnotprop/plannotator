@@ -98,10 +98,10 @@ export const EvoLogPicker: React.FC<EvoLogPickerProps> = ({
                   type="button"
                   disabled={isCurrent}
                   onClick={() => !isCurrent && handleSelect(entry.commitId)}
-                  className={`w-full flex items-start gap-2 px-3 py-2 text-xs text-left transition-colors focus:outline-none focus:bg-muted ${
+                  className={`w-full flex items-start gap-2 px-3 py-2 text-xs text-left transition-colors focus:outline-none focus:bg-foreground/8 ${
                     isCurrent
                       ? 'opacity-40 cursor-default'
-                      : 'hover:bg-muted cursor-pointer'
+                      : 'hover:bg-foreground/8 cursor-pointer'
                   } ${isSelected && !isCurrent ? 'text-foreground font-medium' : 'text-foreground/80'}`}
                 >
                   <span className="w-3 flex-shrink-0 mt-0.5">

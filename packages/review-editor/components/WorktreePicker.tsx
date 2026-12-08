@@ -169,7 +169,7 @@ const WorktreeRow: React.FC<WorktreeRowProps> = ({ label, sublabel, isSelected, 
   <button
     type="button"
     onClick={onClick}
-    className={`w-full flex items-center gap-2 mx-1 px-2 py-1.5 text-xs text-left rounded hover:bg-muted focus:outline-none focus:bg-muted ${
+    className={`w-full flex items-center gap-2 mx-1 px-2 py-1.5 text-xs text-left rounded hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 ${
       isSelected ? 'text-foreground font-medium' : 'text-foreground/80'
     }`}
   >

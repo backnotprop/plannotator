@@ -154,7 +154,7 @@ export const MarkdownViewMenu: React.FC<MarkdownViewMenuProps> = ({
                   label={LABEL[option]}
                   closeOnClick
                   data-markdown-view-option={option}
-                  className={`flex cursor-default select-none items-start gap-2.5 rounded-md outline-none data-[highlighted]:bg-muted ${
+                  className={`flex cursor-default select-none items-start gap-2.5 rounded-md outline-none data-[highlighted]:bg-foreground/8 ${
                     touch ? 'min-h-14 px-3 py-2.5' : 'px-2.5 py-2'
                   }`}
                 >
