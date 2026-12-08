@@ -54,17 +54,21 @@
 /* A command in an action item (ActionCommandRun): Run in the code block's top-right tools beside Copy, the run under
    the block in the card's own parts. Copy shows at rest there, as the why's lone Copy does (inbox.css). */
 .pn-inbox .ib-chk-why [data-code-tools] > button[title] { opacity: 1; }
-.pn-inbox .ib-chk-why [data-code-tools] + pre > code { padding-right: 118px; }
-.pn-inbox .ib-acr-run { height: 26px; padding: 0 9px; gap: 5px; }
+/* Room for "Run again" and Copy, so a long command wraps before the tools, never under them. */
+.pn-inbox .ib-chk-why [data-code-tools] + pre > code { padding-right: 140px; }
+.pn-inbox .ib-btn.ib-sm.ib-acr-run { height: 26px; padding: 0 9px; gap: 5px; }
 .pn-inbox .ib-acr-run .ib-ic { width: 12px; height: 12px; }
 .pn-inbox .ib-acr-run[aria-disabled="true"], .pn-inbox .ib-acr-run:disabled { opacity: 0.55; cursor: default; }
 .pn-inbox .ib-chk-run-top .ib-acr-run { margin-right: 6px; }
+.pn-inbox .ib-chk-run-top .ib-btn.ib-sm.ib-acr-run { height: 28px; }
 .pn-inbox .ib-acr { margin: -12px 0 12px; min-width: 0; }
 .pn-inbox .ib-chk-run + .ib-acr { margin-top: -4px; }
 .pn-inbox .ib-acr .ib-rb-where { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 2px; margin-top: 0; }
 .pn-inbox .ib-acr .ib-rb-out { margin-top: 8px; padding-top: 8px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-acr-run, .pn-inbox .ib-chk-run-top .ib-acr-run { height: 34px; padding: 0 11px; }
+  .pn-inbox .ib-btn.ib-sm.ib-acr-run { height: 34px; padding: 0 10px; font-size: var(--ib-fs-13, 13px); }
+  .pn-inbox .ib-chk-run-top .ib-btn.ib-sm.ib-acr-run { height: 44px; }
+  .pn-inbox .ib-chk-why [data-code-tools] + pre > code { padding-right: 150px; }
   .pn-inbox .ib-chk-run-top > .ib-tipwrap { margin-left: auto; }
   .pn-inbox .ib-rb { padding: 12px 12px 14px; }
   .pn-inbox .ib-rb-acts .ib-btn, .pn-inbox .ib-sec-form .ib-btn { height: 44px; }
