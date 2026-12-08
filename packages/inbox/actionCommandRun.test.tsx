@@ -93,12 +93,12 @@ afterEach(() => {
 });
 
 const marks: unknown[] = [];
-function mount(action = record()) {
+function mount(action = record(), readOnly = false) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.append(host);
   root = createRoot(host);
-  act(() => root!.render(<ActionChecklist actions={[action]} agent="Claude Code" onMark={async (_a, mark) => (marks.push(mark), true)} />));
+  act(() => root!.render(<ActionChecklist actions={[action]} agent="Claude Code" readOnly={readOnly} onMark={async (_a, mark) => (marks.push(mark), true)} />));
 }
 const settle = (ms = 0) => act(async () => void (await Bun.sleep(ms)));
 async function until(check: () => boolean, ms = 5_000) {
@@ -119,7 +119,7 @@ test.if(hasDom)('a shell command in an action item has Run beside its Copy; a js
   expect(runIn('./scripts/publish.sh')).not.toBeNull();
   expect(runIn('{ "version": "0.9.0" }')).toBeNull();
   // Copy stays where it was on every block, the json one too.
-  for (const text of ['./scripts/publish.sh', 'npm view harbor version', '{ "version": "0.9.0" }']) expect(blockOf(text).querySelector('button[title="Copy code"]')).not.toBeNull();
+  for (const text of ['./scripts/publish.sh', 'npm view harbor version', '{ "version": "0.9.0" }']) expect(blockOf(text).querySelector('[data-code-copy]')).not.toBeNull();
   // Where it runs, before the press, in the card's own words.
   expect(host!.querySelector(`[data-action-command="${VIEW}"] [data-run-where]`)!.textContent).toBe('On your Mac · in ~/harbor');
 });
@@ -164,4 +164,86 @@ test.if(hasDom)("the item's one `Run:` line gets Run beside its Copy too", async
   await until(() => !!run() && !run()!.disabled);
   await act(async () => run()!.click());
   expect(sent).toEqual([`${key} npm whoami`]);
+});
+
+test.if(hasDom)("a `Run:` line that repeats a fence of the why sends the key the server has for it", async () => {
+  const body = [':::action', 'Log in to npm', 'Run: `npm whoami`', '', 'Check it first:', '', '```sh', 'npm whoami', '```', ':::'].join('\n');
+  const keys = parseInboxActionRuns(body).map((r) => r.key);
+  const sent: string[] = [];
+  runApi.state = async () => wire(keys);
+  runApi.start = async (_id, k) => (sent.push(k), { ok: true });
+  mount(record(body));
+  const run = () => host!.querySelector<HTMLButtonElement>('[data-action-run] .ib-chk-run-top [data-action-run-start]');
+  await until(() => !!run());
+  await act(async () => run()!.click());
+  expect(sent).toEqual([keys[1]!]);
+});
+
+const DONE = { outcome: 'done', note: null, at: '2026-12-08T10:00:00.000Z', by: 'person', staged: true } as const;
+
+test.if(hasDom)('a done item, or one in a read-only message, has Copy only on its commands', async () => {
+  runApi.state = async () => wire([PUBLISH, VIEW]);
+  mount({ ...record(), state: 'picked', revision: 1, action_result: DONE });
+  // Its why is drawn (folded), the computer's answer comes, and still no Run.
+  await until(() => !!blockOf('npm view harbor version'));
+  await settle(60);
+  expect(host!.querySelector('[data-action-run-start]')).toBeNull();
+  expect(blockOf('npm view harbor version').querySelector('[data-code-copy]')).not.toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  mount(record(), true);
+  await until(() => !!blockOf('npm view harbor version'));
+  await settle(60);
+  expect(runIn('npm view harbor version')).toBeNull();
+  expect(blockOf('npm view harbor version').querySelector('[data-code-copy]')).not.toBeNull();
+});
+
+test.if(hasDom)('no Run before the computer answers, and none when it does not know the command (an older Inbox)', async () => {
+  let answer: (wire: RunStateWire) => void = () => {};
+  runApi.state = () => new Promise<RunStateWire>((resolve) => (answer = resolve));
+  mount();
+  await settle(60);
+  // Not a disabled button: none at all, so a read that never comes leaves Copy as it was.
+  expect(runIn('npm view harbor version')).toBeNull();
+  await act(async () => answer(wire([PUBLISH])));
+  await until(() => !!runIn('./scripts/publish.sh'));
+  expect(runIn('npm view harbor version')).toBeNull();
+});
+
+test.if(hasDom)('a command with a placeholder has Copy only', async () => {
+  const body = [':::action', 'Set the project', '', '```sh', 'gcloud config set project <project-id>', '```', '', '```sh', 'gcloud auth list', '```', ':::'].join('\n');
+  runApi.state = async () => wire(parseInboxActionRuns(body).map((r) => r.key));
+  mount(record(body));
+  await until(() => !!runIn('gcloud auth list'));
+  expect(runIn('gcloud config set project <project-id>')).toBeNull();
+});
+
+test.if(hasDom)("a command with a hidden character keeps Copy and shows the Run card's warning, with no Run", async () => {
+  const command = 'npm view harbor​ version';
+  const body = [':::action', 'Check the version', '', '```sh', command, '```', ':::'].join('\n');
+  runApi.state = async () => wire(parseInboxActionRuns(body).map((r) => r.key));
+  mount(record(body));
+  await until(() => !!host!.querySelector('[data-run-refused]'));
+  expect(runIn(command)).toBeNull();
+  expect(blockOf(command).querySelector('[data-code-copy]')).not.toBeNull();
+  expect(host!.querySelector('[data-run-refused] .ib-rb-cmd')!.textContent).toContain('⟨U+200B⟩');
+  expect(host!.querySelector('[data-run-refused] [role="note"]')!.textContent).toContain('Ask Claude Code to send it again without it.');
+});
+
+test.if(hasDom)('a run stalled on typing offers the Run card\'s Open in terminal, and says where it opened', async () => {
+  const opened: string[] = [];
+  runApi.state = async () => wire([PUBLISH, VIEW], { [VIEW]: runView(VIEW, { waiting_for_input: true, lines: ['Password:'], total_lines: 1 }) });
+  runApi.terminal = async (_id, key, command) => (opened.push(`${key} ${command}`), { ok: true, terminal: 'Terminal', copied: true });
+  mount();
+  const under = () => host!.querySelector<HTMLElement>(`[data-action-command="${VIEW}"]`);
+  await until(() => !!under()?.querySelector('[data-run-terminal]'));
+  const button = under()!.querySelector<HTMLButtonElement>('[data-run-terminal]')!;
+  expect(button.textContent).toBe('Open in terminal');
+  expect(button.classList.contains('ib-pri')).toBe(true);
+  // The other command, not stalled, has none.
+  expect(host!.querySelector(`[data-action-command="${PUBLISH}"] [data-run-terminal]`)).toBeNull();
+  await act(async () => button.click());
+  expect(opened).toEqual([`${VIEW} npm view harbor version`]);
+  await until(() => !!under()!.querySelector('[data-run-note]')!.textContent);
+  expect(under()!.querySelector('[data-run-note]')!.textContent).toBe('Opened Terminal on your Mac in ~/harbor. The command is on its clipboard: paste it there.');
 });

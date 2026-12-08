@@ -34,11 +34,10 @@ export const INBOX_SECRET_EXAMPLE = [
  * The short form, on send_message's `body` description (every tool listing carries it, so it stays short): when
  * to write each block and its shape. The full text is INBOX_RUN_GUIDE, in `plannotator inbox --help` and /llms.
  */
-// DRAFT words for the owner (2026-12-08, clean-room tested by the coordinator: with the action guide's `:::run`
-// sentence, 4 of 4 fresh agents wrote well-formed Run cards; the sentence alone, 4 of 4 malformed). Rides right after
-// the action paragraph on every surface that teaches `:::action`.
-export const INBOX_RUN_TOOL_TEXT =
-  "`:::run` (Inbox only): a command the person runs on their own computer with one press, because it needs their machine, sign-in or a secret. Lines: a short title; one line of why; optional `Folder: <project path>`; optional `Uses: NAME` (a saved secret the program reads itself); the command in one ``` fence, POSIX shell. One block per command. You get the exit code and the last 60 lines in a reply. A command that asks for typing (password, y/n, 2FA) goes in a plain code block instead. Secrets: a `:::secret` block (NAME; why; optional `Where: <url>`), never in chat.";
+export const INBOX_RUN_TOOL_TEXT = [
+  "`:::run` (Inbox only): a command the person runs on their computer with one press (it needs their machine, sign-in or secret). Only these lines: title; why; optional `Folder: <project path>`; optional `Uses: NAME` for a secret the program reads itself; the command in one ``` fence (POSIX shell). You get its exit code and output tail. A command needing typing goes in a plain code block.",
+  "`:::secret`, only these lines: NAME; why; optional `Where: <url>`. They save it on their computer; you hear only that. A run gets it only by naming it: `$NAME` in its command or `Uses: NAME`. Details: `plannotator inbox --help`.",
+].join("\n");
 
 /** When to write each block, and what comes back: `plannotator inbox --help` and /llms carry it whole. */
 export const INBOX_RUN_GUIDE = [
@@ -93,11 +92,15 @@ const fenceFor = (text: string): string => {
   return fence;
 };
 
-/** The person reply a finished run writes: what ran, where, how it ended, and the output's tail. */
-export function inboxRunReportText(run: InboxRunReportInput): string {
-  const head = run.action
+/** A report's first line: a `:::run` by its title, an action item's command by the command and the item. */
+const reportHead = (run: Pick<InboxRunReportInput, "title" | "command" | "folder" | "action">): string =>
+  run.action
     ? `${INBOX_RUN_REPORT_HEADING}: "${commandHead(run.command)}" (from your action item A${run.action.position + 1}, "${run.action.prompt}"), in ${run.folder}.`
     : `${INBOX_RUN_REPORT_HEADING}: "${run.title}", in ${run.folder}.`;
+
+/** The person reply a finished run writes: what ran, where, how it ended, and the output's tail. */
+export function inboxRunReportText(run: InboxRunReportInput): string {
+  const head = reportHead(run);
   const ended =
     run.outcome === "failed_to_start"
       ? `It did not start: ${run.error ?? "the command could not be started"}.`
@@ -129,8 +132,8 @@ export function inboxRunReportText(run: InboxRunReportInput): string {
 }
 
 /** The person reply when they stop a run the Inbox lost that was still going: it ended, and its result is still unknown. */
-export function inboxRunLostStoppedText(title: string, folder: string): string {
-  return `${INBOX_RUN_REPORT_HEADING}: "${title}", in ${folder}.\nThe person stopped it. It had gone on running after the Inbox stopped, so its result was never recorded. Ask them to run it again if you still need it.`;
+export function inboxRunLostStoppedText(title: string, folder: string, from?: Pick<InboxRunReportInput, "command" | "action"> | null): string {
+  return `${reportHead({ title, folder, command: from?.command ?? "", action: from?.action ?? null })}\nThe person stopped it. It had gone on running after the Inbox stopped, so its result was never recorded. Ask them to run it again if you still need it.`;
 }
 
 /** The person reply a Save writes: the name, never the value. */

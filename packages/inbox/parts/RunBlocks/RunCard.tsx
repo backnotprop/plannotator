@@ -6,13 +6,14 @@
  * the card says why: it knows that from the block itself, before and without the computer's answer.
  */
 import { useCallback, useRef, useState } from 'react';
-import { inboxRunBlockHidden, inboxRunShowHidden, type ParsedInboxRun } from '@plannotator/core/inbox-run-blocks';
+import { inboxRunBlockHidden, type ParsedInboxRun } from '@plannotator/core/inbox-run-blocks';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { runApi, type RunStateWire } from '../../data/runApi';
 import { refreshRunState } from '../../data/runStore';
 import { Icon } from '../../icons';
 import { useMoreBelow } from './runCardWords';
+import { OpenInTerminalButton, openRunInTerminal, RunHiddenWarning } from './RunCardParts';
 import { RunDetails, RunStatusLine } from './RunDetails';
 
 export function RunCard({ messageId, block, state, agent, cardRef }: { messageId: string; block: ParsedInboxRun; state: RunStateWire | null; agent: string; cardRef?: (element: Element | null) => (() => void) | undefined }) {
@@ -64,16 +65,7 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
   const start = () => act(() => runApi.start(messageId, block.key, block.command));
   const stop = () => act(() => runApi.stop(messageId, block.key));
   const copy = async () => setCopied((await copyTextToClipboard(block.command)) ? 'ok' : 'failed');
-  const terminal = () =>
-    act(async () => {
-      const opened = await runApi.terminal(messageId, block.key, block.command);
-      const where = `Opened ${opened.terminal} on ${computer} in ${view?.folder ?? 'the project folder'}.`;
-      const paste = opened.copied ? 'The command is on its clipboard: paste it there.' : 'Copy the command from this card and paste it there.';
-      // Names the person's own shell sets are set in that terminal too: only the saved ones are not.
-      const names = (view?.uses ?? []).filter((name) => !(view?.from_shell ?? []).includes(name));
-      const unset = names.length > 0 ? ` ${names.join(' and ')} ${names.length === 1 ? "isn't" : "aren't"} set in that terminal.` : '';
-      setNote(`${where} ${paste}${unset}`);
-    });
+  const terminal = () => act(async () => setNote(await openRunInTerminal(messageId, block, view, computer)));
 
   const stopping = live || leftRunning;
   const waiting = needs.length > 0 && !stopping;
@@ -102,13 +94,7 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
         </p>
       )}
       {hidden ? (
-        <div className="ib-rb-refused" data-run-refused="">
-          <p className="ib-rb-warn" role="note">
-            <Icon name="warn" />
-            <span>{`${hidden.words} Ask ${agent} to send it again without it.`}</span>
-          </p>
-          <pre className="ib-rb-cmd">{hidden.where === 'folder' ? `Folder: ${inboxRunShowHidden(block.folder ?? '')}` : inboxRunShowHidden(block.command)}</pre>
-        </div>
+        <RunHiddenWarning block={block} hidden={hidden} agent={agent} />
       ) : (
         <>
           <div className="ib-rb-cmdrow">
@@ -148,19 +134,7 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
               <Icon name={main.icon} />
               {main.label}
             </button>
-            <button
-              type="button"
-              className={`ib-btn ${run?.needs_terminal || run?.waiting_for_input ? 'ib-pri' : 'ib-ghost'}`}
-              disabled={!view || view.folder_missing}
-              aria-disabled={pressing || undefined}
-              onClick={() => {
-                if (!pressing) void terminal();
-              }}
-              data-run-terminal=""
-            >
-              <Icon name="terminal" />
-              Open in terminal
-            </button>
+            <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />
           </div>
         </>
       )}

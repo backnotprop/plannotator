@@ -41,7 +41,7 @@ import {
   type ParsedInboxRun,
 } from "@plannotator/core/inbox-run-blocks";
 // A message's run blocks and its action items' commands (each a Run beside its Copy): one list, one route.
-import { parseInboxMessageRuns, type ParsedInboxActionRun } from "@plannotator/core/inbox-action-runs";
+import { inboxActionRunOpen, parseInboxMessageRuns, type ParsedInboxActionRun } from "@plannotator/core/inbox-action-runs";
 import { inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -257,12 +257,21 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     }
   };
 
+  /** A lost run's action item command, when it was one: its report names the command and the item, not the item's task. */
+  const lostAction = (record: Pick<InboxRunRecord, "message_id" | "key">): { command: string; action: ParsedInboxActionRun["action"] } | null => {
+    const message = agentMessage(record.message_id);
+    const block = message ? parseInboxMessageRuns(message.body).find((b) => b.key === record.key) : undefined;
+    return block?.action ? { command: block.command, action: block.action } : null;
+  };
+
   // A run the last Inbox lost (it died while the run went on): the agent hears it once, with whether it still runs.
   void options.runs
     .recover((record: InboxRunRecord) => {
+      const from = lostAction(record);
       const text = inboxRunReportText({
         title: record.title,
-        command: "",
+        command: from?.command ?? "",
+        action: from?.action ?? null,
         folder: record.folder,
         outcome: "inbox_lost",
         exit_code: null,
@@ -299,7 +308,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
       if (!options.runs.stop(message.id, key)) {
         // A run the last Inbox lost that still runs: stopped only when it is still that command; the agent hears it.
         const record = await options.runs.stopLost(message.id, key);
-        if (record) note(message, inboxRunLostStoppedText(record.title, record.folder), "a lost run's stop");
+        if (record) note(message, inboxRunLostStoppedText(record.title, record.folder, lostAction({ message_id: message.id, key })), "a lost run's stop");
       }
       return json({ ok: true });
     }
@@ -307,6 +316,12 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     if (!block) return json({ error: "That command is no longer in this message.", code: "run_not_found" }, 404);
     // The bytes the card showed are the bytes that run: anything else is a stale or forged page.
     if (body.command !== block.command) return json({ error: "This command changed since the page showed it. Reload to see it as it is now.", code: "run_changed" }, 409);
+    // An action item's command runs only while the item is open: done, can't-do, skipped, archived or replaced, the
+    // window shows it copy-only, and a stale page's press is refused here too.
+    if (block.action) {
+      const item = store.questionsOf(message.id).find((q) => q.kind === "action" && q.key === block.action!.key);
+      if (!item || !inboxActionRunOpen(item)) return json({ error: "This action item is no longer open, so its command can't be run from here.", code: "run_action_closed" }, 409);
+    }
     const hidden = inboxRunBlockHidden(block);
     if (hidden) return json({ error: hidden.words, code: "run_hidden_char" }, 422);
     const root = rootOf(message);

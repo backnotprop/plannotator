@@ -16,6 +16,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } f
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_RUN_REPORT_HEADING } from "@plannotator/core/inbox-run-guide";
+import { parseInboxActionRuns } from "@plannotator/core/inbox-action-runs";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxDoorCaller } from "./inbox-devices";
 import type { InboxRunStart, InboxRunView } from "./inbox-run";
@@ -793,5 +794,54 @@ describe("a command in an action item", () => {
     const after = (await w.read()).blocks as Record<string, { uses: string[]; needs: string[] }>;
     expect(after[named!]).toMatchObject({ uses: ["HARBOR_TOKEN"], needs: [] });
     expect(after[plain!]!.uses).toEqual([]);
+  });
+
+  test("a command with a placeholder is no run block: the route will not run it", async () => {
+    const command = "gcloud config set project <project-id>";
+    const w = world([":::action", "Set the project", "", "```sh", command, "```", ":::"].join("\n"));
+    expect((await w.read()).blocks).toEqual({});
+    const key = `r-${"0".repeat(8)}`;
+    expect((await w.request("run", { key, op: "start", command }))!.status).toBe(404);
+    expect(w.started).toEqual([]);
+  });
+
+  test("once the item is done (or the thread archived), its command is refused; a Stop still goes through", async () => {
+    const w = world(ACTION_BODY);
+    const [, key] = Object.keys((await w.read()).blocks);
+    const item = w.store.questionsOf(w.message.id).find((q) => q.kind === "action")!;
+    w.store.markAction(w.message.id, item.key, { outcome: "done" });
+    const refused = (await w.request("run", { key, op: "start", command: "npm view harbor version" }))!;
+    expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([409, "run_action_closed"]);
+    expect((await w.request("run", { key, op: "terminal", command: "npm view harbor version" }))!.status).toBe(409);
+    expect(w.started).toEqual([]);
+    expect(w.clipboard).toEqual([]);
+    expect((await w.request("run", { key, op: "stop" }))!.status).toBe(200);
+    expect(w.stopped).toEqual([key]);
+  });
+
+  test("a lost run's word, and a Stop of one, name the command and the item, not only the item's task", async () => {
+    const [, view] = parseInboxActionRuns(ACTION_BODY);
+    const lost = { key: view!.key, run_id: "run_1", state: "stopped", exit_code: null, signal: null, started_at: "", ended_at: null, duration_ms: 0, lines: [], total_lines: 0, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: "lost", left_running: false } as InboxRunView;
+    const record = { message_id: "", key: view!.key, title: "Publish the harbor packages", folder: "~/project", view: lost, live: false };
+    const head = `${INBOX_RUN_REPORT_HEADING}: "npm view harbor version" (from your action item A1, "Publish the harbor packages"), in ~/project.`;
+    const w = world(ACTION_BODY, { lost: [record] });
+    await Bun.sleep(5);
+    expect(w.store.thread(w.message.thread_id)!.messages.at(-1)!.body.split("\n")[0]).toBe(head);
+    const s = world(ACTION_BODY, { stopLost: record });
+    expect((await s.request("run", { key: view!.key, op: "stop" }))!.status).toBe(200);
+    expect(s.store.thread(s.message.thread_id)!.messages.at(-1)!.body.split("\n")[0]).toBe(head);
+  });
+
+  test("an `:::action` in the person's own message is not the agent's: the route runs nothing from it", async () => {
+    const w = world(ACTION_BODY);
+    const own = w.store.appendPersonNote(w.message.id, ACTION_BODY);
+    const [, run] = parseInboxActionRuns(ACTION_BODY);
+    const req = new Request(`http://${HOST}/api/inbox/messages/${own.id}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Host: HOST, Origin: `http://${HOST}` },
+      body: JSON.stringify({ key: run!.key, op: "start", command: run!.command, serverSession: SESSION }),
+    });
+    expect((await w.routes.route(req, `/api/inbox/messages/${own.id}/run`))!.status).toBe(404);
+    expect(w.started).toEqual([]);
   });
 });

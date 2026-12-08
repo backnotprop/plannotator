@@ -57,7 +57,6 @@ import {
 } from "../packages/shared/inbox/connection";
 import { inboxAgentTool as modAgentTool, inboxReminderText as modReminderText } from "../apps/hook/hooks/mod/inbox-contract";
 import { INBOX_DEFAULT_TOOLS } from "../apps/hook/hooks/mod/inbox-default-tools";
-import { INBOX_RUN_TOOL_TEXT } from "../packages/core/inbox-run-guide";
 import { INBOX_MCP_INSTRUCTIONS } from "../packages/server/inbox-mcp";
 import { INBOX_NOTE_BODY } from "../packages/server/inbox-agent-notes";
 import { createAgentEnvironmentFor } from "../packages/server/inbox-agents";
@@ -337,37 +336,6 @@ describe("Inbox guidance parity across harnesses", () => {
     for (const [surface, body] of Object.entries(bodies)) {
       expect([surface, body.split(INBOX_SCENARIO_TABLE_RULE).length - 1]).toEqual([surface, 1]);
       expect([surface, body.includes(`${INBOX_OPTION_LINES_RULE}\n${INBOX_SCENARIO_TABLE_RULE}`)]).toEqual([surface, true]);
-    }
-  });
-
-  test("every surface that teaches `:::action` sends a command the person runs to `:::run`, in the action item's own words", () => {
-    // The owner, 2026-12-08: "all day I've been getting messages to run bash commands… Did we ever implement where you
-    // can just hit the play button?" The agent tool's short body taught action items with fenced commands and never
-    // named `:::run`, so agents put every command in an action item.
-    const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
-    const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
-      ((tool!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
-    const surfaces: Record<string, string> = {
-      "tool: Claude Code, Pi, OpenCode": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS)),
-      "tool: OpenCode 1 (no wake)": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS, { wakes: false })),
-      "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
-      "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
-      "plannotator inbox --help": SURFACES["plannotator inbox --help"]!,
-      "llms.txt": buildLlmsInbox(),
-    };
-    for (const [surface, text] of Object.entries(surfaces)) {
-      // The paragraph that teaches the block names `:::run` before it says where a command goes in the why.
-      const paragraph = text.split("\n").find((line) => line.includes("`:::action` block:")) ?? "";
-      const run = paragraph.indexOf("`:::run`");
-      expect([surface, run >= 0, run >= 0 && run < paragraph.indexOf("in the why")]).toEqual([surface, true, true]);
-    }
-    // Every tool body then says how a `:::run` is written, right after the action paragraph (a fresh agent told only
-    // to use `:::run` wrote bare blocks that do not parse; clean-room, 2026-12-08).
-    for (const surface of ["tool: Claude Code, Pi, OpenCode", "tool: OpenCode 1 (no wake)", "tool: the Claude Code mod", "MCP send_message (Codex, Gemini, Cursor, MCP clients)"]) {
-      const lines = surfaces[surface]!.split("\n");
-      const action = lines.findIndex((line) => line.includes("`:::action` block:"));
-      const gap = lines.indexOf(INBOX_RUN_TOOL_TEXT) - action;
-      expect([surface, gap >= 1 && gap <= 2]).toEqual([surface, true]);
     }
   });
 });

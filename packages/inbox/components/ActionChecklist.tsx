@@ -278,8 +278,10 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
   const chipId = useId();
   const { onLinePress, onLineClick } = useLineToggle(onToggle);
   // Commands the person runs from here: each in the why, and the one `Run:` line (parts/RunBlocks/ActionCommandRun.tsx).
-  const commandFrame = useActionCommandFrame(action, agent);
-  const runLine = useMemo(() => actionRunLineCommand(action, facts.run), [action.key, facts.run]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Run only while the item is open and its message is not read-only (an archived thread): else copy-only.
+  const runnable = live && !readOnly;
+  const commandFrame = useActionCommandFrame(action, agent, runnable);
+  const runLine = useMemo(() => actionRunLineCommand(action, facts.run), [action.key, action.context, facts.run]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (composing) areaRef.current?.focus();
     else if (refocusCant.current) {
@@ -514,7 +516,7 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
             </div>
           );
           // Its one `Run:` command gets Run beside Copy too.
-          return runLine ? <ActionCommandRun messageId={action.message_id} command={runLine} prompt={action.prompt} agent={agent} renderBlock={box} /> : box(null);
+          return runLine ? <ActionCommandRun messageId={action.message_id} command={runLine} prompt={action.prompt} agent={agent} open={runnable} renderBlock={box} /> : box(null);
         })()}
         {settled && (
           <p className="ib-chk-settled" data-action-settled="">
