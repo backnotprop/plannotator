@@ -71,7 +71,15 @@ export interface InboxRunReportInput {
   error?: string | null;
   /** A lost run's command, looked for when the Inbox started again: still running, ended, or unknown. */
   left_running?: boolean | null;
+  /** A command from an action item's why (not a `:::run`): the item, named in the report with the command. */
+  action?: { position: number; prompt: string } | null;
 }
+
+/** The command's first line, for a report that names it ("npm view harbor version", "./publish.sh …"). */
+const commandHead = (command: string): string => {
+  const lines = command.trim().split("\n");
+  return `${lines[0]!.trim()}${lines.length > 1 ? " …" : ""}`;
+};
 
 /** How many lines of output the agent gets: enough to see a failure, short enough for its context. */
 export const INBOX_RUN_REPORT_LINES = 60;
@@ -86,7 +94,9 @@ const fenceFor = (text: string): string => {
 
 /** The person reply a finished run writes: what ran, where, how it ended, and the output's tail. */
 export function inboxRunReportText(run: InboxRunReportInput): string {
-  const head = `${INBOX_RUN_REPORT_HEADING}: "${run.title}", in ${run.folder}.`;
+  const head = run.action
+    ? `${INBOX_RUN_REPORT_HEADING}: "${commandHead(run.command)}" (from your action item A${run.action.position + 1}, "${run.action.prompt}"), in ${run.folder}.`
+    : `${INBOX_RUN_REPORT_HEADING}: "${run.title}", in ${run.folder}.`;
   const ended =
     run.outcome === "failed_to_start"
       ? `It did not start: ${run.error ?? "the command could not be started"}.`

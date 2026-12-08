@@ -3965,6 +3965,9 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * line); Board on 18,465 → 19,366. The description stays under Claude Code's 2,048 characters: 2,037, 2,039 with the
  * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
  * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
+ * Commands to `:::run` (2026-12-08): the short `body`'s action-item command sentence now points a command the person
+ * should run to a `:::run` block, +113 bytes (about 30 tokens) on every entry; under the 5% the cost tests allow, so
+ * the figures above are left as measured.
  */
 const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */

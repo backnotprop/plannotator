@@ -328,6 +328,7 @@ packages/inbox/replyHoldTray.test.tsx
 packages/inbox/reactEveryMessage.test.tsx
 packages/inbox/reactFaceSelect.test.tsx
 packages/inbox/actionChecklist.test.tsx
+packages/inbox/actionCommandRun.test.tsx
 packages/inbox/keyboardKeys.test.tsx
 packages/inbox/keyGuardsPageQueries.test.tsx
 packages/ui/shortcuts/runtime.guardCalls.test.tsx

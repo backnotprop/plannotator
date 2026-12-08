@@ -728,3 +728,70 @@ test("each store, in the words the card says before and after Save", () => {
   for (const words of kept.slice(0, 3)) expect(words).toContain("Studio Mac");
   expect(inboxSecretKeptWords("keychain", "Mike Jones")).toContain("Mike Jones' Keychain");
 });
+
+// Agents put the commands a person must run inside action items (the guide told them to, before 2026-12-08): each
+// shell command there runs through this route as a run block, and the report names the action item.
+describe("a command in an action item", () => {
+  const ACTION_BODY = [
+    ":::action",
+    "Publish the harbor packages",
+    "The 0.9.0 build passed. Run these from the repo:",
+    "",
+    "```bash",
+    "./scripts/publish.sh",
+    "```",
+    "",
+    "```",
+    "npm view harbor version",
+    "```",
+    "",
+    "```json",
+    '{ "version": "0.9.0" }',
+    "```",
+    ":::",
+  ].join("\n");
+
+  test("each shell command is a run block in the project folder; a json block is not", async () => {
+    const w = world(ACTION_BODY);
+    const blocks = (await w.read()).blocks as Record<string, { folder: string; needs: string[] }>;
+    expect(Object.keys(blocks)).toHaveLength(2);
+    for (const view of Object.values(blocks)) expect(view.folder).toBe("~/project");
+  });
+
+  test("Run runs that command where the project is, and the report names the action item; the item stays open", async () => {
+    const w = world(ACTION_BODY);
+    const [, key] = Object.keys((await w.read()).blocks);
+    expect((await w.request("run", { key, op: "start", command: "npm view harbor version" }))!.status).toBe(200);
+    expect(w.started).toHaveLength(1);
+    expect(w.started[0]!.cwd).toBe(w.root);
+    expect((await w.request("run", { key, op: "start", command: '{ "version": "0.9.0" }' }))!.status).toBe(409);
+    w.started[0]!.onEnd({
+      message_id: w.message.id,
+      outcome: "exited",
+      waited_for_input: false,
+      view: { key: key!, run_id: "run_1", state: "done", exit_code: 0, signal: null, started_at: "", ended_at: "", duration_ms: 800, lines: ["0.9.0"], total_lines: 1, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: null },
+    });
+    const note = w.store.thread(w.message.thread_id)!.messages.at(-1)!;
+    expect(note.author.kind).toBe("person");
+    expect(note.reply_to).toBe(w.message.id);
+    expect(note.body).toContain(`${INBOX_RUN_REPORT_HEADING}: "npm view harbor version" (from your action item A1, "Publish the harbor packages"), in ~/project.`);
+    expect(note.body).toContain("It exited with code 0 after 0.8 s.");
+    // A run that ended well is not the person's Done: the action item waits for them.
+    expect(w.store.questionsOf(w.message.id).find((q) => q.kind === "action")).toMatchObject({ state: "open", action_result: null });
+  });
+
+  test("a saved secret reaches it only when it names it, and an unsaved one it names holds Run back", async () => {
+    const command = 'curl -H "Bearer $HARBOR_TOKEN" https://example.invalid';
+    const body = [":::secret", "HARBOR_TOKEN", "The deploy needs it.", ":::", "", ":::action", "Deploy harbor", "", "```sh", command, "```", "", "```sh", "echo plain", "```", ":::"].join("\n");
+    const w = world(body);
+    const before = (await w.read()).blocks as Record<string, { uses: string[]; needs: string[] }>;
+    const [named, plain] = Object.keys(before);
+    expect(before[named!]!.needs).toEqual(["HARBOR_TOKEN"]);
+    expect(before[plain!]!.needs).toEqual([]);
+    expect(((await (await w.request("run", { key: named, op: "start", command }))!.json()) as { code: string }).code).toBe("run_needs_secret");
+    await w.secrets.save(w.project.id, "HARBOR_TOKEN", SENTINEL);
+    const after = (await w.read()).blocks as Record<string, { uses: string[]; needs: string[] }>;
+    expect(after[named!]).toMatchObject({ uses: ["HARBOR_TOKEN"], needs: [] });
+    expect(after[plain!]!.uses).toEqual([]);
+  });
+});
