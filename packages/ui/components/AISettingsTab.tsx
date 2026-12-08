@@ -9,7 +9,7 @@ import {
   savePreferredModel,
   type AIProviderOption,
 } from '../utils/aiProvider';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Origin } from '@plannotator/core/agents';
 
 interface AIProvider extends AIProviderOption {
@@ -37,10 +37,6 @@ export const AISettingsTab: React.FC<AISettingsTabProps> = ({
   const [preferredModels, setPreferredModels] = useState<Record<string, string>>(() =>
     getAIProviderSettings().preferredModels
   );
-
-  useEffect(() => {
-    if (effectiveSelection) onActivateProvider?.(effectiveSelection);
-  }, [effectiveSelection, onActivateProvider]);
 
   const handleSelectProvider = (providerId: string) => {
     onProviderChange(providerId);

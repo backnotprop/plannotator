@@ -267,11 +267,13 @@ describe.if(posix)("Antigravity review agent", () => {
     await until(() => !fake.alive(pid), 6000);
   });
 
-  test("strips inherited ANTIGRAVITY_* env vars for engine choices and review jobs", async () => {
+  test("strips inherited agy child env vars for engine choices and review jobs while keeping custom ANTIGRAVITY_* vars", async () => {
     const prevLs = process.env.ANTIGRAVITY_LS_ADDRESS;
     const prevToken = process.env.ANTIGRAVITY_CSRF_TOKEN;
+    const prevCustom = process.env.ANTIGRAVITY_USER_CUSTOM;
     process.env.ANTIGRAVITY_LS_ADDRESS = "127.0.0.1:43210";
     process.env.ANTIGRAVITY_CSRF_TOKEN = "parent-secret";
+    process.env.ANTIGRAVITY_USER_CUSTOM = "keep-me";
     try {
       const nonce = makeMarkerNonce();
       useFake({ configOptions: [MODELS], reply: replyFor(nonce), recordEnv: true });
@@ -282,13 +284,17 @@ describe.if(posix)("Antigravity review agent", () => {
       const starts = fake.starts();
       expect(starts.length).toBe(2);
       for (const s of starts) {
-        expect(Object.keys(s.env).filter((k) => k.startsWith("ANTIGRAVITY_"))).toEqual([]);
+        expect(s.env.ANTIGRAVITY_LS_ADDRESS).toBeUndefined();
+        expect(s.env.ANTIGRAVITY_CSRF_TOKEN).toBeUndefined();
+        expect(s.env.ANTIGRAVITY_USER_CUSTOM).toBe("keep-me");
       }
     } finally {
       if (prevLs === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
       else process.env.ANTIGRAVITY_LS_ADDRESS = prevLs;
       if (prevToken === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
       else process.env.ANTIGRAVITY_CSRF_TOKEN = prevToken;
+      if (prevCustom === undefined) delete process.env.ANTIGRAVITY_USER_CUSTOM;
+      else process.env.ANTIGRAVITY_USER_CUSTOM = prevCustom;
     }
   });
 

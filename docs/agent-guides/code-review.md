@@ -1026,6 +1026,8 @@ Ask AI providers are detected independently from installed/authenticated local C
 | `qwen-code` | `qwen-sdk` |
 | `dsh` | no dedicated provider; fallback to saved/server default |
 
+Antigravity (`antigravity-sdk`, `packages/ai/providers/antigravity-acp.ts`, vendored to Pi) is also registered whenever `agy` is on PATH (no origin default yet): deferred model discovery runs on `?activate=antigravity-sdk` or first session, filtering per-model `thought_level` efforts against `models.availableModels`; sessions run `agy acp --sandbox` through `@plannotator/acp-client/client` in a read-only mode (`READ_ONLY_MODE_IDS`, refusing to start if unavailable or rejected), answer permission requests with `allow_once` only, strip `ANTIGRAVITY_CHILD_ENV_VARS` (shared with Antigravity review jobs in both `agent-jobs.ts` runtimes), and stop the process group on dispose.
+
 DeepSeek Harness reviews opened by the `@plannotator/dsh` plugin's tool and commands (see "DeepSeek Harness" in `plan-review.md`) carry no session bridge yet, so they offer no "Ask this session" and no Settings row for the agent tool (`agentToolHostOf` has no `dsh` until the bridge has that host).
 
 Automatic resolution is session-only and never writes a preference. Explicit per-origin choices are persisted in cookies, so a user can override the automatic match for one agent without changing the default for another.

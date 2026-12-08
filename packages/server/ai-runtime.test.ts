@@ -314,8 +314,8 @@ rl.on("line", (line) => {
   if (!line.trim()) return;
   const { id, method, params } = JSON.parse(line);
   if (method === "initialize") return send({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentInfo: { name: "Fake", version: "1.0.0" } } });
-  if (method === "session/new") return send({ jsonrpc: "2.0", id, result: { sessionId: "s-1", models: { currentModelId: "m-a-high", availableModels: [{ modelId: "m-a-high", name: "Model A (High)" }] }, configOptions: [{ id: "model", category: "model", type: "select", currentValue: "m-a", options: [{ value: "m-a", name: "Model A" }] }, { id: "thought_level", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high", name: "High" }] }] } });
-  if (method === "session/set_config_option") return send({ jsonrpc: "2.0", id, result: {} });
+  if (method === "session/new") return send({ jsonrpc: "2.0", id, result: { sessionId: "s-1", models: { currentModelId: "m-a-high", availableModels: [{ modelId: "m-a-high", name: "Model A (High)" }] }, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }] }, configOptions: [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "m-a", options: [{ value: "m-a", name: "Model A" }] }, { id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high", name: "High" }] }, { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] }] } });
+  if (method === "session/set_config_option") return send({ jsonrpc: "2.0", id, result: { configOptions: [] } });
   if (method === "session/prompt") {
     send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "pong" } } } });
     return send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });

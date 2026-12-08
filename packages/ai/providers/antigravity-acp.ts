@@ -2,62 +2,38 @@
  * Antigravity provider (registered as "antigravity-sdk"): Ask AI answered by
  * the user's installed `agy` CLI over Agent Client Protocol (ACP) stdio.
  *
- * Keeps one `agy acp --sandbox` process per Ask AI session for fast multi-turn
- * follow-ups and native `session/cancel`. Sessions run in ACP `plan` mode
- * (read-only) with parent `ANTIGRAVITY_*` env vars stripped so a child `agy`
- * never inherits an enclosing Antigravity session's language-server or identity.
- *
- * Written with node:child_process so one file serves both the Bun server and
- * the Pi (Node) extension.
+ * Keeps one `agy acp --sandbox` process per Ask AI session via Plannotator's
+ * shared ACP client (`@plannotator/acp-client/client`, also used by the
+ * Antigravity review agent and already vendored into Pi). Sessions must enter
+ * a read-only mode (`READ_ONLY_MODE_IDS`) before any prompt runs, permission
+ * requests answer `allow_once` only (never `allow_always`), unhandled server
+ * requests (`fs/write_text_file`, `terminal/*`, extensions) return JSON-RPC
+ * errors, `ANTIGRAVITY_CHILD_ENV_VARS` are stripped, and disposing a session
+ * stops its entire process group.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import type { PermissionOption, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
+import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, type AcpClientInfo } from "@plannotator/acp-client/client";
 import { effortList, type CatalogModel } from "@plannotator/core/model-catalog";
 import { BaseSession } from "../base-session.ts";
 import { buildEffectivePrompt, buildSystemPrompt } from "../context.ts";
 import { registerProviderFactory } from "../provider.ts";
-import type {
-  AIMessage,
-  AIPermissionRequestMessage,
-  AIProvider,
-  AIProviderCapabilities,
-  AntigravitySDKConfig,
-  CreateSessionOptions,
-} from "../types.ts";
+import type { AIMessage, AIPermissionRequestMessage, AIProvider, AIProviderCapabilities, AntigravitySDKConfig, CreateSessionOptions } from "../types.ts";
 import { askAiChildEnv, withoutAntigravityEnv } from "./ask-ai-env.ts";
-import { guardChildStreams, toChildError, writeChildLine } from "./child-io.ts";
-import {
-  buildWindowsCommandScriptSpawnCommand,
-  killWindowsProcessTree,
-  resolveWindowsCommandShim,
-} from "./command-path.ts";
+import { toChildError } from "./child-io.ts";
 
 const PROVIDER_NAME = "antigravity-sdk";
-const PROCESS_LABEL = "Antigravity ACP";
-const ACP_PROTOCOL_VERSION = 1;
-const ACP_INIT_PARAMS: RpcRecord = {
-  protocolVersion: ACP_PROTOCOL_VERSION,
-  clientInfo: { name: "plannotator", version: "1.0.0" },
-  clientCapabilities: {},
-};
-const DISCOVERY_TIMEOUT_MS = 10_000;
+const ANTIGRAVITY_ARGS = ["acp", "--sandbox"];
+const CLIENT_INFO: AcpClientInfo = { name: "plannotator-ask-ai", title: "Plannotator", version: "1" };
+const DISCOVERY_TIMEOUT_MS = 15_000;
 const RPC_TIMEOUT_MS = 30_000;
-const STDERR_TAIL_CHARS = 4000;
+const SIGNED_OUT_MESSAGE = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
+
+/** Session modes that keep Ask AI read-only (matching `packages/server/acp-review.ts`). */
+export const READ_ONLY_MODE_IDS: readonly string[] = ["read-only", "plan"];
 
 type RpcRecord = Record<string, unknown>;
-
-interface AcpPermissionOption {
-  optionId?: string;
-  kind?: string;
-}
-
-interface AcpConfigOption {
-  id?: string;
-  category?: string;
-  type?: string;
-  currentValue?: unknown;
-  options?: Array<{ value?: string; name?: string }>;
-}
+type ToolCallSeen = { name?: string; title?: string; input?: Record<string, unknown> };
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for tests)
@@ -66,49 +42,25 @@ interface AcpConfigOption {
 /** Build Plannotator's model catalog from an ACP `session/new` result. */
 export function antigravityCatalogFromSession(result: RpcRecord | undefined): CatalogModel[] {
   if (!result) return [];
-  const configOptions = Array.isArray(result.configOptions)
-    ? (result.configOptions as AcpConfigOption[])
-    : [];
-  const modelsObj = result.models as {
-    availableModels?: Array<{ modelId?: string; name?: string }>;
-    currentModelId?: string;
-  } | undefined;
-  const availableIds = new Set(
-    (modelsObj?.availableModels ?? [])
-      .map((m) => m.modelId)
-      .filter((id): id is string => typeof id === "string" && !!id),
-  );
+  const configOptions = Array.isArray(result.configOptions) ? (result.configOptions as SessionConfigOption[]) : [];
+  const modelsObj = result.models as { availableModels?: Array<{ modelId?: string; name?: string }>; currentModelId?: string } | undefined;
+  const availableIds = new Set((modelsObj?.availableModels ?? []).map((m) => m.modelId).filter((id): id is string => typeof id === "string" && !!id));
 
-  const modelSelect = configOptions.find(
-    (o) => o.type === "select" && (o.category === "model" || o.id === "model"),
-  );
-  const effortSelect = configOptions.find(
-    (o) => o.type === "select" && (o.category === "thought_level" || o.id === "thought_level"),
-  );
-
-  if (modelSelect?.options?.length) {
-    const currentModel = typeof modelSelect.currentValue === "string" ? modelSelect.currentValue : "";
-    const currentEffort = typeof effortSelect?.currentValue === "string" ? effortSelect.currentValue : "";
-    const allEfforts = (effortSelect?.options ?? [])
-      .map((o) => o.value)
-      .filter((v): v is string => typeof v === "string" && !!v);
-
+  const modelSelect = readModelSelect(configOptions);
+  const effortSelect = readEffortSelect(configOptions);
+  if (modelSelect?.options.length) {
+    const currentEffort = effortSelect?.current ?? "";
+    const allEfforts = (effortSelect?.options ?? []).map((o) => o.value).filter((v): v is string => typeof v === "string" && !!v);
     const catalog: CatalogModel[] = [];
     for (const opt of modelSelect.options) {
       if (!opt.value) continue;
-      const efforts = availableIds.size > 0
-        ? allEfforts.filter((e) => availableIds.has(`${opt.value}-${e}`))
-        : allEfforts;
+      // Real `agy acp` returns one flat thought_level list; intersect with availableModels (`<model>-<effort>`).
+      const efforts = availableIds.size > 0 ? allEfforts.filter((e) => availableIds.has(`${opt.value}-${e}`)) : allEfforts;
       catalog.push({
         id: opt.value,
-        label: opt.name?.trim() || opt.value,
-        ...(opt.value === currentModel ? { default: true } : {}),
-        ...(efforts.length
-          ? {
-              reasoningEfforts: effortList(efforts),
-              ...(efforts.includes(currentEffort) ? { defaultReasoningEffort: currentEffort } : {}),
-            }
-          : {}),
+        label: opt.name.trim() || opt.value,
+        ...(opt.value === modelSelect.current ? { default: true } : {}),
+        ...(efforts.length ? { reasoningEfforts: effortList(efforts), ...(efforts.includes(currentEffort) ? { defaultReasoningEffort: currentEffort } : {}) } : {}),
       });
     }
     if (catalog.length > 0 && !catalog.some((m) => m.default)) catalog[0]!.default = true;
@@ -127,16 +79,13 @@ export function antigravityCatalogFromSession(result: RpcRecord | undefined): Ca
 }
 
 function extractToolResultText(update: RpcRecord): string {
-  const content = update.content;
-  if (Array.isArray(content)) {
-    const parts = content
+  if (Array.isArray(update.content)) {
+    const parts = update.content
       .map((item) => {
         if (!item || typeof item !== "object") return "";
         const rec = item as RpcRecord;
         const inner = rec.content as RpcRecord | undefined;
-        if (typeof inner?.text === "string") return inner.text;
-        if (typeof rec.text === "string") return rec.text;
-        return "";
+        return typeof inner?.text === "string" ? inner.text : typeof rec.text === "string" ? rec.text : "";
       })
       .filter(Boolean);
     if (parts.length > 0) return parts.join("\n");
@@ -146,241 +95,122 @@ function extractToolResultText(update: RpcRecord): string {
   return typeof update.status === "string" ? update.status : "";
 }
 
-function extractToolInfo(rec: RpcRecord): { toolName: string; toolInput: Record<string, unknown> } {
+function extractToolInfo(rec: RpcRecord, prior?: ToolCallSeen): { toolName: string; toolInput: Record<string, unknown> } {
   const toolName =
     (typeof rec.name === "string" && rec.name) ||
     (typeof rec.title === "string" && rec.title) ||
+    prior?.name || prior?.title ||
+    (typeof rec.kind === "string" && rec.kind) ||
     "tool";
-  const input = (rec.args ?? rec.rawInput) as Record<string, unknown> | undefined;
-  return { toolName, toolInput: input && typeof input === "object" ? input : {} };
-}
-
-function respondPermission(
-  proc: AgyAcpProcess,
-  rpcId: string | number,
-  options: readonly AcpPermissionOption[],
-  allow: boolean,
-): void {
-  const optionId = pickPermissionOption(options, allow);
-  proc.respond(rpcId, {
-    outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" },
-  });
+  const raw = rec.args ?? rec.rawInput;
+  const toolInput = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : (prior?.input ?? {});
+  return { toolName, toolInput };
 }
 
 /** Map one ACP `session/update` payload to zero or more AIMessages. */
 export function mapAcpSessionUpdate(update: RpcRecord | undefined): AIMessage[] {
   if (!update) return [];
-  switch (update.sessionUpdate) {
-    case "agent_message_chunk": {
-      const content = update.content as { type?: string; text?: string } | undefined;
-      return content?.type === "text" && content.text
-        ? [{ type: "text_delta", delta: content.text }]
-        : [];
-    }
-    case "tool_call": {
-      const { toolName, toolInput } = extractToolInfo(update);
-      return [{
-        type: "tool_use",
-        toolName,
-        toolInput,
-        toolUseId: typeof update.toolCallId === "string" ? update.toolCallId : "",
-      }];
-    }
-    case "tool_call_update": {
-      if (update.status !== "completed" && update.status !== "failed") return [];
-      return [{
-        type: "tool_result",
-        toolUseId: typeof update.toolCallId === "string" ? update.toolCallId : "",
-        result: extractToolResultText(update),
-      }];
-    }
-    default:
-      return [];
+  if (update.sessionUpdate === "agent_message_chunk") {
+    const content = update.content as { type?: string; text?: string } | undefined;
+    return content?.type === "text" && content.text ? [{ type: "text_delta", delta: content.text }] : [];
   }
+  if (update.sessionUpdate === "tool_call") {
+    const { toolName, toolInput } = extractToolInfo(update);
+    return [{ type: "tool_use", toolName, toolInput, toolUseId: typeof update.toolCallId === "string" ? update.toolCallId : "" }];
+  }
+  if (update.sessionUpdate === "tool_call_update") {
+    if (update.status !== "completed" && update.status !== "failed") return [];
+    return [{ type: "tool_result", toolUseId: typeof update.toolCallId === "string" ? update.toolCallId : "", result: extractToolResultText(update) }];
+  }
+  return [];
 }
 
-/** Pick an ACP permission optionId matching allow/deny. */
-export function pickPermissionOption(
-  options: readonly AcpPermissionOption[] | undefined,
-  allow: boolean,
-): string | null {
-  const preferred = allow ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"];
-  for (const kind of preferred) {
-    const match = options?.find((o) => o.kind === kind && typeof o.optionId === "string");
-    if (match?.optionId) return match.optionId;
+/**
+ * Pick an ACP permission optionId. Allow selects `allow_once` only — never
+ * `allow_always`, which persists a lasting rule in the user's agy settings.
+ * When `allow_once` is absent, falls back to a reject option (or null → `cancelled`).
+ */
+export function pickPermissionOption(options: readonly Pick<PermissionOption, "optionId" | "kind" | "name">[] | undefined, allow: boolean): string | null {
+  if (!options?.length) return null;
+  if (allow) {
+    const allowOnce = options.find((o) => o.kind === "allow_once" && typeof o.optionId === "string");
+    if (allowOnce?.optionId) return allowOnce.optionId;
   }
-  return null;
+  const reject =
+    options.find((o) => o.kind === "reject_once" && typeof o.optionId === "string") ??
+    options.find((o) => typeof o.kind === "string" && o.kind.startsWith("reject_") && typeof o.optionId === "string") ??
+    options.find((o) => !o.kind && /^(deny|reject)\b/i.test(String(o.name ?? o.optionId)) && typeof o.optionId === "string");
+  return reject?.optionId ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// Minimal ACP JSON-RPC stdio process
-// ---------------------------------------------------------------------------
+const permissionResponse = (options: readonly PermissionOption[] | undefined, allow: boolean): RequestPermissionResponse => {
+  const optionId = pickPermissionOption(options, allow);
+  return { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } };
+};
 
-interface AcpHandlers {
-  onNotification?: (method: string, params: RpcRecord) => void;
-  onServerRequest?: (id: string | number, method: string, params: RpcRecord) => void;
+function isSignedOutError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  const message = err instanceof Error ? err.message : typeof (err as { message?: unknown } | null)?.message === "string" ? String((err as { message: string }).message) : String(err);
+  return code === ACP_AUTH_REQUIRED_CODE && /auth|credential|sign.?in|log.?in/i.test(message);
 }
 
-/** One `agy acp` stdio subprocess. Exported for tests. */
-export class AgyAcpProcess {
-  private proc: ChildProcess | null = null;
-  private buffer = "";
-  private stderrTail = "";
-  private nextId = 1;
-  private closed = false;
-  private handlers: AcpHandlers = {};
-  private pending = new Map<number, {
-    resolve: (value: RpcRecord) => void;
-    reject: (err: Error) => void;
-    timer?: ReturnType<typeof setTimeout>;
-  }>();
+function stopReasonError(stopReason: string, allowCancelled: boolean): string | null {
+  if (stopReason === "end_turn" || (stopReason === "cancelled" && allowCancelled)) return null;
+  if (stopReason === "refusal") return "Antigravity refused to answer.";
+  if (stopReason === "max_tokens") return "Antigravity reached its token limit before it finished.";
+  if (stopReason === "max_turn_requests") return "Antigravity reached its turn limit before it finished.";
+  if (stopReason === "cancelled") return "Antigravity's turn was cancelled.";
+  return `Antigravity stopped (${stopReason}).`;
+}
 
-  start(agyPath: string, cwd: string, handlers: AcpHandlers = {}): void {
-    this.handlers = handlers;
-    const commandPath = resolveWindowsCommandShim(agyPath);
-    const args = ["acp", "--sandbox"];
-    const [file, ...rest] =
-      buildWindowsCommandScriptSpawnCommand(commandPath, args) ?? [commandPath, ...args];
-
-    const proc = spawn(file!, rest, {
-      cwd,
-      env: withoutAntigravityEnv(askAiChildEnv()),
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    this.proc = proc;
-
-    guardChildStreams(proc, PROCESS_LABEL, (err) => this.closeAll(err));
-    proc.stdout?.on("data", (chunk: Buffer) => this.readChunk(chunk.toString()));
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString()).slice(-STDERR_TAIL_CHARS);
-    });
-    proc.once("close", (code) => {
-      const tail = this.stderrTail.trim().slice(-400);
-      const detail = tail ? ` Stderr: ${tail}` : "";
-      this.closeAll(new Error(`Antigravity ACP exited (code ${code ?? "null"}).${detail}`));
-    });
-  }
-
-  get isClosed(): boolean {
-    return this.closed;
-  }
-
-  private send(payload: RpcRecord): Error | null {
-    if (this.closed || !this.proc) return new Error("Antigravity ACP process is not running.");
-    return writeChildLine(
-      this.proc,
-      JSON.stringify(payload) + "\n",
-      PROCESS_LABEL,
-      (err) => this.closeAll(err),
-    );
-  }
-
-  request(method: string, params: RpcRecord, timeoutMs?: number): Promise<RpcRecord> {
-    if (this.closed || !this.proc) {
-      return Promise.reject(new Error("Antigravity ACP process is not running."));
-    }
-    const id = this.nextId++;
-    return new Promise<RpcRecord>((resolve, reject) => {
-      const timer = timeoutMs
-        ? setTimeout(() => {
-            this.pending.delete(id);
-            reject(new Error(`Antigravity ACP request "${method}" timed out.`));
-          }, timeoutMs)
-        : undefined;
-      timer?.unref?.();
-      this.pending.set(id, { resolve, reject, timer });
-
-      const err = this.send({ jsonrpc: "2.0", id, method, params });
-      if (err) {
-        this.pending.delete(id);
-        if (timer) clearTimeout(timer);
-        reject(err);
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string, signal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let onAbort: (() => void) | null = null;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      if (signal?.aborted) return reject(new Error("Antigravity ACP request aborted."));
+      if (signal) {
+        onAbort = () => reject(new Error("Antigravity ACP request aborted."));
+        signal.addEventListener("abort", onAbort, { once: true });
       }
-    });
-  }
+      timer = setTimeout(() => reject(new Error(message)), ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+    if (onAbort && signal) signal.removeEventListener("abort", onAbort);
+  });
+}
 
-  notify(method: string, params: RpcRecord): void {
-    this.send({ jsonrpc: "2.0", method, params });
-  }
+/** Put the session into an offered read-only mode; throws rather than falling back to normal mode. */
+async function enterReadOnlyMode(
+  client: AcpClient,
+  sessionId: string,
+  modes: SessionModeState | null | undefined,
+  configOptions: readonly SessionConfigOption[] | null | undefined,
+  signal?: AbortSignal,
+): Promise<readonly SessionConfigOption[] | null | undefined> {
+  const select = readModeSelect(configOptions);
+  const current = select?.current ?? modes?.currentModeId;
+  if (current && READ_ONLY_MODE_IDS.includes(current)) return configOptions;
 
-  respond(id: string | number, result: RpcRecord): void {
-    this.send({ jsonrpc: "2.0", id, result });
-  }
+  const viaConfig = select ? READ_ONLY_MODE_IDS.find((id) => select.options.some((o) => o.value === id)) : undefined;
+  const viaModes = !viaConfig && modes ? READ_ONLY_MODE_IDS.find((id) => modes.availableModes.some((m) => m.id === id)) : undefined;
 
-  dispose(): void {
-    this.closeAll(new Error("Antigravity ACP disposed."));
-    const proc = this.proc;
-    this.proc = null;
-    if (!proc) return;
-    try {
-      proc.stdin?.end();
-    } catch {
-      // Already closed.
+  if (select && viaConfig) {
+    const after = await withTimeout(client.setConfigOption(sessionId, select.configId, viaConfig), RPC_TIMEOUT_MS, "Antigravity did not confirm read-only mode in time.", signal);
+    const updated = readModeSelect(after);
+    if (updated && !READ_ONLY_MODE_IDS.includes(updated.current)) {
+      throw new Error(`Antigravity stayed in "${updated.current}" mode instead of read-only mode "${viaConfig}".`);
     }
-    if (proc.exitCode === null && proc.signalCode === null) {
-      try {
-        if (!killWindowsProcessTree(proc.pid)) proc.kill("SIGTERM");
-      } catch {
-        // Already exited.
-      }
-    }
+    return after.length > 0 ? after : configOptions;
   }
-
-  private readChunk(text: string): void {
-    this.buffer += text;
-    const lines = this.buffer.split("\n");
-    this.buffer = lines.pop() ?? "";
-    for (const raw of lines) {
-      const line = raw.replace(/\r$/, "");
-      if (!line) continue;
-      let msg: RpcRecord;
-      try {
-        msg = JSON.parse(line) as RpcRecord;
-      } catch {
-        continue;
-      }
-      this.dispatch(msg);
-    }
+  if (viaModes) {
+    await withTimeout(client.setMode(sessionId, viaModes), RPC_TIMEOUT_MS, "Antigravity did not confirm read-only mode in time.", signal);
+    return configOptions;
   }
-
-  private dispatch(msg: RpcRecord): void {
-    const hasId = msg.id !== undefined && msg.id !== null;
-    const method = typeof msg.method === "string" ? msg.method : null;
-
-    if (hasId && !method) {
-      const entry = this.pending.get(msg.id as number);
-      if (!entry) return;
-      this.pending.delete(msg.id as number);
-      if (entry.timer) clearTimeout(entry.timer);
-      if (msg.error && typeof msg.error === "object") {
-        const err = msg.error as { message?: string };
-        entry.reject(new Error(err.message || "Antigravity ACP error"));
-      } else {
-        entry.resolve((msg.result as RpcRecord) ?? {});
-      }
-      return;
-    }
-
-    if (hasId && method) {
-      this.handlers.onServerRequest?.(msg.id as string | number, method, (msg.params as RpcRecord) ?? {});
-      return;
-    }
-
-    if (method) {
-      this.handlers.onNotification?.(method, (msg.params as RpcRecord) ?? {});
-    }
-  }
-
-  private closeAll(err: Error): void {
-    if (this.closed) return;
-    this.closed = true;
-    for (const entry of this.pending.values()) {
-      if (entry.timer) clearTimeout(entry.timer);
-      entry.reject(err);
-    }
-    this.pending.clear();
-  }
+  throw new Error("Antigravity did not offer a read-only mode; refusing to start Ask AI.");
 }
 
 // ---------------------------------------------------------------------------
@@ -389,22 +219,13 @@ export class AgyAcpProcess {
 
 export class AntigravitySDKProvider implements AIProvider {
   readonly name = PROVIDER_NAME;
-  readonly capabilities: AIProviderCapabilities = {
-    fork: false,
-    resume: true,
-    streaming: true,
-    tools: true,
-  };
+  readonly capabilities: AIProviderCapabilities = { fork: false, resume: true, streaming: true, tools: true };
   models?: CatalogModel[];
   modelsSource?: "fallback" | "discovered";
   toolVersion?: string;
 
-  private config: AntigravitySDKConfig;
   private sessions = new Map<string, AntigravityACPSession>();
-
-  constructor(config: AntigravitySDKConfig) {
-    this.config = config;
-  }
+  constructor(private config: AntigravitySDKConfig) {}
 
   private agyPath(): string {
     return this.config.agyExecutablePath ?? "agy";
@@ -425,22 +246,12 @@ export class AntigravitySDKProvider implements AIProvider {
   }
 
   async forkSession(): Promise<never> {
-    throw new Error(
-      "Antigravity does not support session forking. " +
-        "The endpoint layer should fall back to createSession().",
-    );
+    throw new Error("Antigravity does not support session forking. The endpoint layer should fall back to createSession().");
   }
 
   async resumeSession(sessionId: string): Promise<AntigravityACPSession> {
     const session = new AntigravityACPSession(
-      {
-        agyExecutablePath: this.agyPath(),
-        cwd: this.config.cwd ?? process.cwd(),
-        systemPrompt: "",
-        model: this.config.model,
-        oneShot: false,
-        resume: true,
-      },
+      { agyExecutablePath: this.agyPath(), cwd: this.config.cwd ?? process.cwd(), systemPrompt: "", model: this.config.model, oneShot: false, resume: true },
       sessionId,
     );
     this.sessions.set(session.id, session);
@@ -448,25 +259,28 @@ export class AntigravitySDKProvider implements AIProvider {
   }
 
   async fetchModels(): Promise<void> {
-    const proc = new AgyAcpProcess();
     const cwd = this.config.cwd ?? process.cwd();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
+    timer.unref?.();
+    let client: AcpClient | null = null;
     try {
-      proc.start(this.agyPath(), cwd);
-      const init = await proc.request("initialize", ACP_INIT_PARAMS, DISCOVERY_TIMEOUT_MS);
-      const version = (init.agentInfo as { version?: string } | undefined)?.version;
-      if (version) this.toolVersion = version;
-
-      const session = await proc.request("session/new", { cwd, mcpServers: [] }, DISCOVERY_TIMEOUT_MS);
-      const catalog = antigravityCatalogFromSession(session);
+      client = await AcpClient.start(
+        { command: this.agyPath(), args: ANTIGRAVITY_ARGS, cwd },
+        { onUpdate: () => {}, requestPermission: async (req) => permissionResponse(req.options, false) },
+        CLIENT_INFO,
+        { env: withoutAntigravityEnv(askAiChildEnv()), augmentPath: false, initializeTimeoutMs: DISCOVERY_TIMEOUT_MS, signal: controller.signal, readRoot: cwd },
+      );
+      if (client.initializeResult?.agentInfo?.version) this.toolVersion = client.initializeResult.agentInfo.version;
+      const session = await withTimeout(client.newSession(cwd, []), DISCOVERY_TIMEOUT_MS, "Antigravity did not list its models in time.", controller.signal);
+      const catalog = antigravityCatalogFromSession(session as unknown as RpcRecord);
       if (catalog.length > 0) {
         this.models = catalog;
         this.modelsSource = "discovered";
       }
-      if (typeof session.sessionId === "string") {
-        proc.notify("session/close", { sessionId: session.sessionId });
-      }
     } finally {
-      proc.dispose();
+      clearTimeout(timer);
+      client?.dispose();
     }
   }
 
@@ -490,123 +304,138 @@ interface SessionConfig {
   resume: boolean;
 }
 
-interface PendingPermission {
-  rpcId: string | number;
-  options: readonly AcpPermissionOption[];
-}
-
 class AntigravityACPSession extends BaseSession {
-  private config: SessionConfig;
-  private proc: AgyAcpProcess | null = null;
+  private client: AcpClient | null = null;
   private acpSessionId: string | null = null;
   private replaying = false;
   private onMessage: ((msg: AIMessage) => void) | null = null;
-  private pendingPermissions = new Map<string, PendingPermission>();
+  private toolCalls = new Map<string, ToolCallSeen>();
+  private pendingPermissions = new Map<string, { options: readonly PermissionOption[]; resolve: (res: RequestPermissionResponse) => void }>();
   private nextPermId = 1;
 
-  constructor(config: SessionConfig, initialId?: string) {
+  constructor(private config: SessionConfig, initialId?: string) {
     super({ parentSessionId: null, ...(initialId ? { initialId } : {}) });
-    this.config = config;
     if (config.resume && initialId) {
       this.acpSessionId = initialId;
       this._firstQuerySent = true;
     }
   }
 
-  private async ensureSession(): Promise<{ proc: AgyAcpProcess; sessionId: string }> {
-    if (this.proc && !this.proc.isClosed && this.acpSessionId) {
-      return { proc: this.proc, sessionId: this.acpSessionId };
+  private handleUpdate(notification: SessionNotification): void {
+    if (this.replaying) return;
+    const update = notification.update as RpcRecord | undefined;
+    if (update && (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string" && update.toolCallId) {
+      const prior = this.toolCalls.get(update.toolCallId);
+      const raw = update.args ?? update.rawInput;
+      this.toolCalls.set(update.toolCallId, {
+        name: (typeof update.name === "string" && update.name) || prior?.name,
+        title: (typeof update.title === "string" && update.title) || prior?.title,
+        input: raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : prior?.input,
+      });
     }
+    if (!this.onMessage) return;
+    for (const msg of mapAcpSessionUpdate(update)) this.onMessage(msg);
+  }
 
-    const proc = new AgyAcpProcess();
-    proc.start(this.config.agyExecutablePath, this.config.cwd, {
-      onNotification: (method, params) => {
-        if (method !== "session/update" || this.replaying || !this.onMessage) return;
-        for (const msg of mapAcpSessionUpdate(params.update as RpcRecord | undefined)) {
-          this.onMessage(msg);
-        }
-      },
-      onServerRequest: (rpcId, method, params) => {
-        if (method !== "session/request_permission") return;
-        this.handlePermissionRequest(proc, rpcId, params);
-      },
-    });
-    this.proc = proc;
+  private async ensureSession(signal: AbortSignal): Promise<{ client: AcpClient; sessionId: string }> {
+    if (this.client && !this.client.hasExited && this.acpSessionId) return { client: this.client, sessionId: this.acpSessionId };
+    this.client?.dispose();
+    this.client = null;
 
+    let client: AcpClient | null = null;
     try {
-      await proc.request("initialize", ACP_INIT_PARAMS, RPC_TIMEOUT_MS);
+      client = await AcpClient.start(
+        { command: this.config.agyExecutablePath, args: ANTIGRAVITY_ARGS, cwd: this.config.cwd },
+        { onUpdate: (n) => this.handleUpdate(n), requestPermission: (req, s) => this.handlePermissionRequest(req, s) },
+        CLIENT_INFO,
+        { env: withoutAntigravityEnv(askAiChildEnv()), augmentPath: false, initializeTimeoutMs: RPC_TIMEOUT_MS, signal, readRoot: this.config.cwd },
+      );
+      this.client = client;
 
       let sessionId: string;
+      let modes: SessionModeState | null | undefined;
+      let configOptions: readonly SessionConfigOption[] | null | undefined;
       if (this.config.resume && this.acpSessionId) {
         this.replaying = true;
         try {
-          await proc.request(
-            "session/load",
-            { sessionId: this.acpSessionId, cwd: this.config.cwd, mcpServers: [] },
-            RPC_TIMEOUT_MS,
-          );
+          const loaded = await withTimeout(client.loadSession(this.acpSessionId, this.config.cwd, []), RPC_TIMEOUT_MS, "Antigravity did not load the session in time.", signal);
+          ({ modes, configOptions } = loaded);
         } finally {
           this.replaying = false;
         }
         sessionId = this.acpSessionId;
       } else {
-        const res = await proc.request(
-          "session/new",
-          { cwd: this.config.cwd, mcpServers: [] },
-          RPC_TIMEOUT_MS,
-        );
-        sessionId = res.sessionId as string;
+        const created = await withTimeout(client.newSession(this.config.cwd, []), RPC_TIMEOUT_MS, "Antigravity did not start a session in time.", signal);
+        ({ sessionId, modes, configOptions } = created);
+      }
+
+      const afterMode = await enterReadOnlyMode(client, sessionId, modes, configOptions, signal);
+      await this.applyModelAndEffort(client, sessionId, afterMode, signal);
+
+      if (!this.config.resume) {
         this.acpSessionId = sessionId;
         this.resolveId(sessionId);
       }
-
-      await this.applySessionConfig(proc, sessionId);
-      return { proc, sessionId };
+      return { client, sessionId };
     } catch (err) {
-      proc.dispose();
-      this.proc = null;
-      throw toChildError(err);
+      const message = isSignedOutError(err) ? SIGNED_OUT_MESSAGE : client ? await client.describeFailure(err) : toChildError(err).message;
+      client?.dispose();
+      if (this.client === client) this.client = null;
+      throw new Error(message);
     }
   }
 
-  private async applySessionConfig(proc: AgyAcpProcess, sessionId: string): Promise<void> {
-    // Keep Ask AI read-only via ACP plan mode; ignore if an older agy lacks it.
-    await proc.request("session/set_config_option", { sessionId, configId: "mode", value: "plan" }, RPC_TIMEOUT_MS).catch(() => {});
-    if (this.config.model) {
-      await proc.request("session/set_config_option", { sessionId, configId: "model", value: this.config.model }, RPC_TIMEOUT_MS).catch(() => {});
+  private async applyModelAndEffort(client: AcpClient, sessionId: string, configOptions: readonly SessionConfigOption[] | null | undefined, signal: AbortSignal): Promise<void> {
+    let options = configOptions ?? [];
+    const modelSelect = readModelSelect(options);
+    if (this.config.model && modelSelect?.options.some((o) => o.value === this.config.model) && modelSelect.current !== this.config.model) {
+      const updated = await withTimeout(client.setConfigOption(sessionId, modelSelect.configId, this.config.model), RPC_TIMEOUT_MS, "Antigravity did not apply the model selection in time.", signal);
+      if (updated.length > 0) options = updated;
     }
-    if (this.config.reasoningEffort) {
-      await proc.request("session/set_config_option", { sessionId, configId: "thought_level", value: this.config.reasoningEffort }, RPC_TIMEOUT_MS).catch(() => {});
+    const effortSelect = readEffortSelect(options);
+    if (this.config.reasoningEffort && effortSelect?.options.some((o) => o.value === this.config.reasoningEffort) && effortSelect.current !== this.config.reasoningEffort) {
+      await withTimeout(client.setConfigOption(sessionId, effortSelect.configId, this.config.reasoningEffort), RPC_TIMEOUT_MS, "Antigravity did not apply the reasoning effort in time.", signal);
     }
   }
 
-  private handlePermissionRequest(proc: AgyAcpProcess, rpcId: string | number, params: RpcRecord): void {
-    const options = (params.options as AcpPermissionOption[] | undefined) ?? [];
-    if (this.config.oneShot || !this.onMessage) {
-      respondPermission(proc, rpcId, options, false);
-      return;
+  private handlePermissionRequest(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+    const options = request.options ?? [];
+    // Refuse one-shot runs, idle turns, and any request without `allow_once` so `allow_always` is never granted.
+    if (this.config.oneShot || !this.onMessage || !options.some((o) => o.kind === "allow_once")) {
+      return Promise.resolve(permissionResponse(options, false));
     }
 
     const requestId = `agy-perm-${this.nextPermId++}`;
-    this.pendingPermissions.set(requestId, { rpcId, options });
-    const toolCall = (params.toolCall as RpcRecord | undefined) ?? {};
-    const { toolName, toolInput } = extractToolInfo(toolCall);
-    const msg: AIPermissionRequestMessage = {
-      type: "permission_request",
-      requestId,
-      toolName,
-      toolInput,
-      title: typeof toolCall.title === "string" ? toolCall.title : undefined,
-      toolUseId: typeof toolCall.toolCallId === "string" ? toolCall.toolCallId : requestId,
-    };
-    this.onMessage(msg);
+    const toolCall = (request.toolCall as unknown as RpcRecord | undefined) ?? {};
+    const toolUseId = typeof toolCall.toolCallId === "string" && toolCall.toolCallId ? toolCall.toolCallId : requestId;
+    const { toolName, toolInput } = extractToolInfo(toolCall, this.toolCalls.get(toolUseId));
+
+    return new Promise<RequestPermissionResponse>((resolve) => {
+      const finish = (response: RequestPermissionResponse) => {
+        if (!this.pendingPermissions.delete(requestId)) return;
+        signal.removeEventListener("abort", onAbort);
+        resolve(response);
+      };
+      const onAbort = () => finish({ outcome: { outcome: "cancelled" } });
+      if (signal.aborted) return resolve({ outcome: { outcome: "cancelled" } });
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.pendingPermissions.set(requestId, { options, resolve: finish });
+
+      const msg: AIPermissionRequestMessage = {
+        type: "permission_request",
+        requestId,
+        toolName,
+        toolInput,
+        title: typeof toolCall.title === "string" ? toolCall.title : undefined,
+        toolUseId,
+      };
+      this.onMessage?.(msg);
+    });
   }
 
   respondToPermission(requestId: string, allow: boolean): void {
     const pending = this.pendingPermissions.get(requestId);
-    if (!pending || !this.proc) return;
-    this.pendingPermissions.delete(requestId);
-    respondPermission(this.proc, pending.rpcId, pending.options, allow);
+    if (pending) pending.resolve(permissionResponse(pending.options, allow));
   }
 
   async *query(prompt: string): AsyncIterable<AIMessage> {
@@ -616,63 +445,55 @@ class AntigravityACPSession extends BaseSession {
       return;
     }
     const { gen, signal } = started;
-
     const queue: AIMessage[] = [];
     let wake: (() => void) | null = null;
     let done = false;
-    const push = (msg: AIMessage) => {
-      queue.push(msg);
-      wake?.();
-    };
-    const finish = () => {
-      done = true;
-      wake?.();
-    };
+    const push = (msg: AIMessage) => { queue.push(msg); wake?.(); };
+    const finish = () => { done = true; wake?.(); };
 
     try {
-      const { proc, sessionId } = await this.ensureSession();
+      const { client, sessionId } = await this.ensureSession(signal);
       if (signal.aborted) return;
 
       const text = buildEffectivePrompt(prompt, this.config.systemPrompt, this._firstQuerySent);
+      let oneShotCancelled = false;
       this.onMessage = (msg) => {
         push(msg);
-        if (this.config.oneShot && msg.type === "tool_use") {
-          proc.notify("session/cancel", { sessionId });
+        if (this.config.oneShot && msg.type === "tool_use" && !oneShotCancelled) {
+          oneShotCancelled = true;
+          void client.cancel(sessionId);
         }
       };
 
       const onAbort = () => {
-        proc.notify("session/cancel", { sessionId });
+        void client.cancel(sessionId);
         this.cancelPendingPermissions();
         finish();
       };
       signal.addEventListener("abort", onAbort, { once: true });
 
       let turnDone = false;
-      const turn = proc
-        .request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })
-        .then(() => {
+      const turn = client
+        .prompt(sessionId, text)
+        .then((res) => {
           this._firstQuerySent = true;
-          if (!signal.aborted) push({ type: "result", sessionId: this.id, success: true });
+          if (signal.aborted) return;
+          const stopErr = stopReasonError(String(res.stopReason), oneShotCancelled);
+          push(stopErr ? { type: "error", error: stopErr, code: "antigravity_acp_error" } : { type: "result", sessionId: this.id, success: true });
         })
-        .catch((err) => {
+        .catch(async (err) => {
           if (!signal.aborted) {
-            push({ type: "error", error: toChildError(err).message, code: "antigravity_acp_error" });
+            const message = isSignedOutError(err) ? SIGNED_OUT_MESSAGE : await client.describeFailure(err);
+            push({ type: "error", error: message, code: "antigravity_acp_error" });
           }
         })
-        .finally(() => {
-          turnDone = true;
-          finish();
-        });
+        .finally(() => { turnDone = true; finish(); });
 
       try {
         while (!done || queue.length > 0) {
-          if (queue.length > 0) {
-            yield queue.shift()!;
-          } else {
-            await new Promise<void>((r) => {
-              wake = r;
-            });
+          if (queue.length > 0) yield queue.shift()!;
+          else {
+            await new Promise<void>((r) => { wake = r; });
             wake = null;
           }
         }
@@ -680,39 +501,29 @@ class AntigravityACPSession extends BaseSession {
         signal.removeEventListener("abort", onAbort);
         this.onMessage = null;
         if (!turnDone) {
-          proc.notify("session/cancel", { sessionId });
+          void client.cancel(sessionId);
           this.cancelPendingPermissions();
         }
         void turn;
       }
     } catch (err) {
-      if (!signal.aborted) {
-        yield { type: "error", error: toChildError(err).message, code: "provider_error" };
-      }
+      if (!signal.aborted) yield { type: "error", error: toChildError(err).message, code: "provider_error" };
     } finally {
       this.endQuery(gen);
     }
   }
 
   private cancelPendingPermissions(): void {
-    for (const [id, pending] of this.pendingPermissions) {
-      this.pendingPermissions.delete(id);
-      this.proc?.respond(pending.rpcId, { outcome: { outcome: "cancelled" } });
-    }
+    for (const pending of [...this.pendingPermissions.values()]) pending.resolve({ outcome: { outcome: "cancelled" } });
   }
 
   dispose(): void {
     this.abort();
     this.cancelPendingPermissions();
-    if (this.proc && this.acpSessionId) {
-      this.proc.notify("session/close", { sessionId: this.acpSessionId });
-    }
-    this.proc?.dispose();
-    this.proc = null;
+    const client = this.client;
+    this.client = null;
+    client?.dispose();
   }
 }
 
-registerProviderFactory(
-  PROVIDER_NAME,
-  async (config) => new AntigravitySDKProvider(config as AntigravitySDKConfig),
-);
+registerProviderFactory(PROVIDER_NAME, async (config) => new AntigravitySDKProvider(config as AntigravitySDKConfig));

@@ -53,16 +53,38 @@ export function askAiChildEnv(
 }
 
 /**
- * Strip `ANTIGRAVITY_*` env vars before spawning a child `agy` process so it
- * does not inherit an enclosing Antigravity session's language-server address,
- * CSRF token, or conversation identity.
+ * Variables Antigravity sets on its child processes for the enclosing session
+ * and language server. Stripping only these names (not the whole `ANTIGRAVITY_`
+ * prefix) keeps child `agy` spawns isolated from a parent Antigravity session
+ * while preserving any `ANTIGRAVITY_*` variable a user set on purpose.
+ */
+export const ANTIGRAVITY_CHILD_ENV_VARS: readonly string[] = [
+	"ANTIGRAVITY_AGENT",
+	"ANTIGRAVITY_AGENTAPI_EXE",
+	"ANTIGRAVITY_APP_DATA_DIR",
+	"ANTIGRAVITY_CONVERSATION_ID",
+	"ANTIGRAVITY_CSRF_TOKEN",
+	"ANTIGRAVITY_LS_ADDRESS",
+	"ANTIGRAVITY_LS_VERSION",
+	"ANTIGRAVITY_PROJECT_ID",
+	"ANTIGRAVITY_SOURCE_METADATA",
+	"ANTIGRAVITY_TRAJECTORY_ID",
+];
+
+const ANTIGRAVITY_CHILD_ENV_SET: ReadonlySet<string> = new Set(ANTIGRAVITY_CHILD_ENV_VARS);
+
+/**
+ * Strip `ANTIGRAVITY_CHILD_ENV_VARS` before spawning a child `agy` process so
+ * it does not inherit an enclosing Antigravity session's language-server
+ * address, CSRF token, or conversation identity, while keeping any other
+ * `ANTIGRAVITY_*` variable the user set explicitly.
  */
 export function withoutAntigravityEnv(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): Record<string, string | undefined> {
 	const out: Record<string, string | undefined> = {};
 	for (const [k, v] of Object.entries(env)) {
-		if (!k.startsWith("ANTIGRAVITY_")) out[k] = v;
+		if (!ANTIGRAVITY_CHILD_ENV_SET.has(k)) out[k] = v;
 	}
 	return out;
 }

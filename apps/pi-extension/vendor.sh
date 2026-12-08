@@ -170,6 +170,7 @@ for f in claude-agent-sdk codex-app-server opencode-sdk opencode-v2 command-path
   printf '// @generated — DO NOT EDIT. Source: packages/ai/providers/%s.ts\n' "$f" | cat - "$src" \
     | sed -e "s|from ['\"]@plannotator/core/model-catalog['\"]|from '../model-catalog.ts'|g" \
           -e "s|from ['\"]@plannotator/core/child-input['\"]|from '../child-input.ts'|g" \
+          -e "s|from ['\"]@plannotator/acp-client/client['\"]|from '../../acp-client/client.ts'|g" \
     > "generated/ai/providers/$f.ts"
 done
 
