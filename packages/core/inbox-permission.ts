@@ -431,6 +431,8 @@ export interface InboxPermissionOptions {
   overwrite?: boolean;
   /** The file the tool writes is a symbolic link: where it points, as the person reads it ("Links to …" under the path; one line, so it reads back the same). */
   linksTo?: string;
+  /** False when the host cannot say where the call runs (Oh My Pi's bash takes its own `cwd`): no "in" line, never a wrong folder. */
+  folderLine?: boolean;
 }
 
 /** The line under a file's path when the path is a symbolic link. */
@@ -483,7 +485,8 @@ export function inboxPermissionQuestion(event: InboxPermissionEvent, options: { 
   if (purpose) lines.push(`Purpose: ${purpose}`, "");
   if (options.note) lines.push(`${NOTE}${oneLine(options.note, 300)}`, "");
   if (options.handoff) lines.push(`${HANDOFF}${oneLine(options.handoff, 300)}`, "");
-  lines.push(`in ${code(oneLine(options.folder, FOLDER_LINE_MAX))}`, "", ":::question", prompt, "");
+  if (options.folderLine !== false) lines.push(`in ${code(oneLine(options.folder, FOLDER_LINE_MAX))}`, "");
+  lines.push(":::question", prompt, "");
   for (const choice of choices) lines.push(`- [ ] ${choice}`);
   lines.push(":::");
   const askable =

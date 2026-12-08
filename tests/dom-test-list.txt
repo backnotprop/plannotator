@@ -156,6 +156,7 @@ packages/inbox/threadRefs/threadRefs.test.tsx
 packages/inbox/threadSteps.test.tsx
 packages/inbox/threadPane/threadPane.test.tsx
 packages/inbox/threadPane/threadPaneSettings.test.tsx
+packages/inbox/threadPane/workDecisionsIntro.test.tsx
 packages/inbox/threadPane/workingSpinner.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
@@ -748,6 +749,7 @@ packages/ui/components/sidebar/SidebarContainer.mobile.test.tsx
 packages/ui/components/sidebar/SidebarContainer.tabs.test.tsx
 packages/ui/components/sidebar/FileBrowser.fileLimit.test.tsx
 packages/ui/components/ui/mobile-foundation.test.tsx
+packages/ui/components/ui/dropdown-menu.highlight.test.tsx
 packages/ui/components/Settings.vim.test.tsx
 packages/ui/components/Settings.annotateParity.test.tsx
 packages/ui/components/Settings.compactDisplay.test.tsx
@@ -992,6 +994,7 @@ packages/inbox/prs/stackActions.test.tsx
 packages/inbox/pulls/pullReviewRange.test.tsx
 packages/inbox/fileQuestionCards.test.tsx
 packages/inbox/agents/agentsSection.test.tsx
+packages/inbox/agents/machineFolds.test.tsx
 packages/inbox/agents/faceFan.test.tsx
 packages/inbox/agents/agentFacesEverywhere.test.tsx
 packages/inbox/starredPills.test.tsx
