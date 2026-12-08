@@ -740,15 +740,17 @@ test.skipIf(!hasDom)('Capabilities: no row for an Inbox with nothing to switch (
   expect(value({ ...off, board: { on: true } })).toBe('Board');
   expect(value({ ...off, decision_mode: { on: true } })).toBe('Decision mode');
   expect(value({ ...off, board: { on: true }, decision_mode: { on: true } })).toBe('2 on');
-  // Decision mode's row is in the main card, never in the Experimental group (here holding Grid alone)...
+  // Decision mode's row is in the main card, never in the Experimental group, nor in Deprecated (here holding Grid alone)...
   act(() => root!.render(page('capabilities', false, { ...off, decision_mode: { on: true } })));
   expect(host.querySelector('[data-settings-capabilities] [data-settings-decision-mode] [role="switch"]')?.getAttribute('aria-checked')).toBe('true');
-  expect(host.querySelector('[data-settings-experimental] [data-settings-grid]')).not.toBeNull();
-  expect(host.querySelector('[data-settings-experimental] [data-settings-decision-mode]')).toBeNull();
-  // ...and with no Grid, Bro or Float here, the Experimental group is not drawn for it.
+  expect(host.querySelector('[data-settings-deprecated] [data-settings-grid]')).not.toBeNull();
+  expect(host.querySelector('[data-settings-experimental]')).toBeNull();
+  expect(host.querySelector('[data-settings-deprecated] [data-settings-decision-mode]')).toBeNull();
+  // ...and with no Grid, Bro or Float here, neither the Experimental group nor the Deprecated one is drawn for it.
   act(() => root!.render(page('capabilities', false, { ...off, experimental: {}, decision_mode: { on: true } })));
   expect(host.querySelector('[data-settings-capabilities] [data-settings-decision-mode] [role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   expect(host.querySelector('[data-settings-experimental]')).toBeNull();
+  expect(host.querySelector('[data-settings-deprecated]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('Pair a phone: step 1 first; no code until a way is on; the code with its address; what reached the door; Paired; Done back to Devices with the phone', async () => {

@@ -261,6 +261,7 @@ import { GrillMeTip } from './components/GrillMeTip';
 import { ListViewIntro } from './components/ListViewIntro';
 import { RulesIntro } from './components/RulesIntro';
 import { useRoutinesReveal } from './components/useRoutinesReveal';
+import { useGridNoticeReveal } from './grid/GridNotice';
 import { revealFeatureSave } from './revealSaves';
 import { PersonalAgentsIntro, usePersonalAgentsBanner } from './components/PersonalAgentsIntro';
 import { usePriorityReveal } from './components/usePriorityReveal';
@@ -3790,6 +3791,8 @@ function Inbox() {
   const openCapabilities = () => void (window.location.hash = '#settings/capabilities');
   // The Routines intro (components/useRoutinesReveal.tsx): three good days of sends, the line's gap from any other dialog.
   const { reveal: routinesReveal, dialog: routinesDialog } = useRoutinesReveal({ due: lineLatch?.next === 'routines', revealAt, idle: pageIdle, listLoaded: lineLatch !== null, firstRun, phone, settings: () => settingsRef.current, setSettings, showToast, dismissToast, refreshSettings, openSettings: openCapabilities });
+  // Grid's removal notice (grid/GridNotice.tsx; held back while reveals.ts `GRID_REMOVAL_NOTICE_ON` is false): Grid on here.
+  const { reveal: gridNoticeReveal, dialog: gridNoticeDialog } = useGridNoticeReveal({ due: lineLatch?.next === 'grid_notice', revealAt, idle: pageIdle, listLoaded: lineLatch !== null, firstRun, phone, gridOn: () => settingsRef.current?.experimental?.grid?.on === true, openFeedback: () => setFeedbackOpen('message') });
   // Personal agents (core/inbox-personal-agents.ts): the Inbox names it only while none is connected. Its banner is
   // loaded before the claim, so the dialog opens with it or, offline, without it, and never changes while open.
   const personalAgentsDue = lineLatch?.next === 'personal_agents';
@@ -3864,7 +3867,7 @@ function Inbox() {
   // The "Star the repo" ask (approval "star-ask"): beside the line, never in its order (settings `reveal.aside`), at the
   // same calm moment (a thread read and left, 60 s into the page) while no other reveal is showing or claiming; its
   // claim runs the already-starred check, then the corner card shows.
-  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
+  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
   const starReveal = useStarReveal({
     due: lineLatch?.aside.includes('star') === true,
     listLoaded: lineLatch !== null,
@@ -3912,19 +3915,14 @@ function Inbox() {
     (!voiceIntro.wanted || voiceIntro.decided || !voiceMoment) &&
     voiceIntro.stage !== 'open' &&
     voiceIntro.stage !== 'claimed' &&
-    snoozeIntro.stage !== 'open' &&
-    snoozeIntro.stage !== 'claimed' &&
-    boardReveal.stage !== 'open' &&
-    boardReveal.stage !== 'claimed' &&
-    broReveal.stage !== 'open' &&
-    broReveal.stage !== 'claimed' &&
-    agentRulesReveal.stage !== 'open' &&
-    agentRulesReveal.stage !== 'claimed' &&
+    snoozeIntro.stage !== 'open' && snoozeIntro.stage !== 'claimed' &&
+    boardReveal.stage !== 'open' && boardReveal.stage !== 'claimed' &&
+    broReveal.stage !== 'open' && broReveal.stage !== 'claimed' &&
+    agentRulesReveal.stage !== 'open' && agentRulesReveal.stage !== 'claimed' &&
     routinesReveal.stage !== 'open' && routinesReveal.stage !== 'claimed' &&
-    personalAgentsReveal.stage !== 'open' &&
-    personalAgentsReveal.stage !== 'claimed' &&
-    priorityReveal.stage !== 'open' &&
-    priorityReveal.stage !== 'claimed' &&
+    gridNoticeReveal.stage !== 'open' && gridNoticeReveal.stage !== 'claimed' &&
+    personalAgentsReveal.stage !== 'open' && personalAgentsReveal.stage !== 'claimed' &&
+    priorityReveal.stage !== 'open' && priorityReveal.stage !== 'claimed' &&
     grillMeTipReveal.stage !== 'open' &&
     grillMeTipReveal.stage !== 'claimed' &&
     starReveal.stage !== 'open' &&
@@ -4368,7 +4366,7 @@ function Inbox() {
   const reviewWelcome = useReviewWelcome({ ...offerMoment, due: lineLatch?.next === 'review_welcome', clear: reviewWelcomeClear(route, { search: searchOpen, compose: compose !== null }) && updateDialog === null && !restarting, on: reviewOnly });
   const offerLinesFree = linesFree && ![codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'open' || stage === 'claimed');
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
-  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
+  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
     (stage) => stage === 'claimed' || stage === 'open',
   );
   useEffect(() => setLineStagesBusy(stagesBusy), [stagesBusy]);
@@ -5747,6 +5745,7 @@ function Inbox() {
         />
       )}
       {routinesDialog}
+      {gridNoticeDialog}
       {personalAgentsReveal.stage === 'open' && (
         <PersonalAgentsIntro phone={phone} banner={personalAgentsBanner === true} close={personalAgentsReveal.close} />
       )}
