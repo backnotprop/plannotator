@@ -112,6 +112,16 @@ describe.if(hasDom)('Ask this session notices in the document chat panel', () =>
     expect(el.querySelector('[data-session-ask-note="taken-over"]')?.textContent).toBe('NOTE-SENTINEL');
   });
 
+  test('a notice still renders when the turn ends in an error', () => {
+    const el = render({
+      messages: [entry({ error: 'Antigravity left read-only mode.', notice: 'Antigravity ran a command without asking; its own settings allowed it.' })],
+    });
+    expect(el.textContent).toContain('Antigravity left read-only mode.');
+    expect(el.querySelector('[data-session-ask-note="taken-over"]')?.textContent).toBe(
+      'Antigravity ran a command without asking; its own settings allowed it.',
+    );
+  });
+
   test('a waiting question shows the waiting status instead of "Thinking"', () => {
     const el = render({ messages: [entry({ isStreaming: true, status: 'waiting' })] });
     expect(el.querySelector('[data-session-ask-status="waiting"]')).not.toBeNull();

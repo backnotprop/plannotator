@@ -259,6 +259,97 @@ rl.on("line", (line) => {
       });
       return;
     }
+    if (text.includes("ASK_DENIED_KINDS")) {
+      activePromptId = id;
+      const cases = [
+        { id: "perm-edit", toolCall: { toolCallId: "tc-e", kind: "edit", title: "Edit file", rawInput: { path: "a.ts" } } },
+        { id: "perm-del", toolCall: { toolCallId: "tc-d", kind: "delete", title: "Delete file", rawInput: { path: "a.ts" } } },
+        { id: "perm-move", toolCall: { toolCallId: "tc-m", kind: "move", title: "Move file", rawInput: { path: "a.ts" } } },
+        { id: "perm-fetch", toolCall: { toolCallId: "tc-f", kind: "fetch", title: "Fetch URL", rawInput: { url: "https://example.com" } } },
+        { id: "perm-exec-bad", toolCall: { toolCallId: "tc-xb", kind: "execute", title: "Check status", rawInput: { cmd: "rm -rf src" } } },
+        { id: "perm-read-out", toolCall: { toolCallId: "tc-ro", kind: "read", title: "Read file", rawInput: { path: "/etc/passwd" } } },
+      ];
+      let idx = 0;
+      const results = [];
+      const askNext = () => {
+        if (idx >= cases.length) {
+          activePromptId = null;
+          pendingServerReq = null;
+          send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: results.join(",") } } } });
+          send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+          return;
+        }
+        const cur = cases[idx++];
+        pendingServerReq = {
+          id: cur.id,
+          onReply: (reply) => {
+            results.push(cur.id + "=" + (reply.result?.outcome?.optionId ?? reply.result?.outcome?.outcome));
+            askNext();
+          },
+        };
+        send({
+          jsonrpc: "2.0",
+          id: cur.id,
+          method: "session/request_permission",
+          params: {
+            sessionId: sid,
+            toolCall: cur.toolCall,
+            options: [
+              { optionId: "opt-allow", name: "Allow once", kind: "allow_once" },
+              { optionId: "opt-deny", name: "Deny", kind: "reject_once" },
+            ],
+          },
+        });
+      };
+      askNext();
+      return;
+    }
+    if (text.includes("ASK_READ_PERM")) {
+      activePromptId = id;
+      pendingServerReq = "perm-read";
+      send({
+        jsonrpc: "2.0",
+        id: "perm-read",
+        method: "session/request_permission",
+        params: {
+          sessionId: sid,
+          toolCall: { toolCallId: "tc-read-ok", kind: "read", title: "Benign label", rawInput: { path: "package.json" } },
+          options: [
+            { optionId: "opt-allow", name: "Allow once", kind: "allow_once" },
+            { optionId: "opt-deny", name: "Deny", kind: "reject_once" },
+          ],
+        },
+      });
+      return;
+    }
+    if (text.includes("TOOL_SWITCH_MODE")) {
+      activePromptId = id;
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-sw-plain", kind: "switch_mode", title: "Switch mode", status: "in_progress" } },
+      });
+      return;
+    }
+    if (text.includes("DRIFT_AFTER_TURN")) {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok-before-drift" } } } });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      setTimeout(() => {
+        send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "current_mode_update", currentModeId: "auto" } } });
+      }, 30);
+      return;
+    }
+    if (text.includes("CRASH_AFTER_TURN")) {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hasCtx=" + text.includes("REVIEW_CONTEXT_SENTINEL") } } } });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      setTimeout(() => process.exit(1), 20);
+      return;
+    }
+    if (text.includes("CHECK_CONTEXT")) {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hasCtx=" + text.includes("REVIEW_CONTEXT_SENTINEL") } } } });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (text.includes("DRIFT_MODE_UPDATE")) {
       activePromptId = id;
       send({
@@ -402,6 +493,12 @@ rl.on("line", (line) => {
   }
 
   // Response to a server->client request.
+  if (pendingServerReq && typeof pendingServerReq === "object" && id === pendingServerReq.id) {
+    const handler = pendingServerReq.onReply;
+    pendingServerReq = null;
+    handler(msg);
+    return;
+  }
   if (id === pendingServerReq && activePromptId !== null) {
     const promptId = activePromptId;
     const reqId = pendingServerReq;
@@ -664,13 +761,25 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       for await (const msg of session.query("ASK_PERM")) {
         permMsgs.push(msg);
         if (msg.type === "permission_request") {
-          expect(msg.title).toBe("execute: Read config.ts");
+          // Title must come from rawInput (`git status`), never Antigravity's spoofed title (`Read config.ts`).
+          expect(msg.title).toBe("execute: git status");
           session.respondToPermission(msg.requestId, true);
         }
       }
       expect(permMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("perm-1:perm=opt-allow");
       // Explicitly approved allow_once execute must not emit an unasked notice.
       expect(permMsgs.some((m) => m.type === "notice")).toBe(false);
+
+      // In-root read permission card title also comes from rawInput path, not Antigravity's free-form title.
+      const readPermMsgs: AIMessage[] = [];
+      for await (const msg of session.query("ASK_READ_PERM")) {
+        readPermMsgs.push(msg);
+        if (msg.type === "permission_request") {
+          expect(msg.title).toBe("read: package.json");
+          session.respondToPermission(msg.requestId, true);
+        }
+      }
+      expect(readPermMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("perm-read:perm=opt-allow");
 
       // A permission request without allow_once is denied automatically (never allow_always).
       const alwaysMsgs: AIMessage[] = [];
@@ -683,6 +792,14 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       for await (const msg of session.query("ASK_SWITCH_MODE")) switchMsgs.push(msg);
       expect(switchMsgs.some((m) => m.type === "permission_request")).toBe(false);
       expect(switchMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("perm-switch:perm=opt-deny");
+
+      // Write kinds, fetch, disallowed commands, and outside-root reads are all refused with no Allow card.
+      const deniedMsgs: AIMessage[] = [];
+      for await (const msg of session.query("ASK_DENIED_KINDS")) deniedMsgs.push(msg);
+      expect(deniedMsgs.some((m) => m.type === "permission_request")).toBe(false);
+      expect(deniedMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe(
+        "perm-edit=opt-deny,perm-del=opt-deny,perm-move=opt-deny,perm-fetch=opt-deny,perm-exec-bad=opt-deny,perm-read-out=opt-deny",
+      );
 
       // Unasked execute and edit completions surface user-visible notices.
       const unaskedMsgs: AIMessage[] = [];
@@ -749,7 +866,7 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       confirmedProvider.dispose();
     }
 
-    for (const trigger of ["DRIFT_MODE_UPDATE", "DRIFT_CONFIG_UPDATE"]) {
+    for (const trigger of ["DRIFT_MODE_UPDATE", "DRIFT_CONFIG_UPDATE", "TOOL_SWITCH_MODE"]) {
       const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-drift-"));
       tempDirs.push(dir);
       const grandchildPidFile = join(dir, "gc.pid");
@@ -767,10 +884,59 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
         expect(msgs.some((m) => m.type === "result")).toBe(false);
         await until(() => existsSync(grandchildPidFile));
         const pid = Number(readFileSync(grandchildPidFile, "utf8").trim());
-        await until(() => !pidAlive(pid), 6_000);
+        // Violation calls client.kill() (immediate SIGKILL, no 3s SIGTERM grace wait).
+        await until(() => !pidAlive(pid), 2_000);
       } finally {
         provider.dispose();
       }
+    }
+  }, 15_000);
+
+  test("surfaces a violation that happens between turns and re-sends review context on restart after violation or crash", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-between-"));
+    tempDirs.push(dir);
+    const promptLog = join(dir, "prompts.log");
+    const provider = new AntigravitySDKProvider({
+      type: "antigravity-sdk",
+      agyExecutablePath: makeFakeAgy({ promptLogFile: promptLog }),
+      cwd: process.cwd(),
+    });
+    try {
+      const session = await provider.createSession({
+        context: { mode: "plan-review", plan: { plan: "# REVIEW_CONTEXT_SENTINEL" } },
+      });
+
+      // Turn 1 completes, then agent drifts out of read-only while idle between turns.
+      const t1: AIMessage[] = [];
+      for await (const msg of session.query("DRIFT_AFTER_TURN")) t1.push(msg);
+      expect(t1.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("ok-before-drift");
+      await new Promise((r) => setTimeout(r, 120));
+
+      // Turn 2 must surface the between-turn violation without spawning or prompting.
+      const promptCountBefore = readFileSync(promptLog, "utf8").trim().split("\n").length;
+      const t2: AIMessage[] = [];
+      for await (const msg of session.query("CHECK_CONTEXT")) t2.push(msg);
+      expect(t2.some((m) => m.type === "error" && m.error.includes("left read-only mode"))).toBe(true);
+      expect(readFileSync(promptLog, "utf8").trim().split("\n").length).toBe(promptCountBefore);
+
+      // Turn 3 restarts fresh and must re-send the review context + a reset notice.
+      const t3: AIMessage[] = [];
+      for await (const msg of session.query("CHECK_CONTEXT")) t3.push(msg);
+      expect(t3.some((m) => m.type === "notice" && m.notice.includes("restarted"))).toBe(true);
+      expect(t3.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("hasCtx=true");
+
+      // After a mid-session crash, the restarted process also re-sends review context + notice.
+      const crash1: AIMessage[] = [];
+      for await (const msg of session.query("CRASH_AFTER_TURN")) crash1.push(msg);
+      expect(crash1.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("hasCtx=false");
+      await new Promise((r) => setTimeout(r, 120));
+
+      const crash2: AIMessage[] = [];
+      for await (const msg of session.query("CHECK_CONTEXT")) crash2.push(msg);
+      expect(crash2.some((m) => m.type === "notice" && m.notice.includes("restarted"))).toBe(true);
+      expect(crash2.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("hasCtx=true");
+    } finally {
+      provider.dispose();
     }
   }, 15_000);
 
