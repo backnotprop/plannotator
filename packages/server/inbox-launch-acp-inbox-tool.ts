@@ -32,10 +32,17 @@ function prefixed(name: string, prefixes: readonly string[]): string | null {
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
-/** agy's MCP call fields: `ToolName` and `ServerName` (or their lower-camel forms), trimmed; empty when absent. */
+/** The only keys agy's MCP call input has; any other key (a shell call's `CommandLine`, say) means it is not one. */
+const AGY_MCP_KEYS: ReadonlySet<string> = new Set(["Arguments", "arguments", "ServerName", "serverName", "ToolName", "toolName"]);
+
+/**
+ * agy's MCP call fields: `ToolName` and `ServerName` (or their lower-camel forms), trimmed; empty when absent or when
+ * the input has any key an MCP call does not carry.
+ */
 function agyMcpCall(call: AcpCall): { tool: string; server: string } {
   const input = call.rawInput;
   if (!input || typeof input !== "object" || Array.isArray(input)) return { tool: "", server: "" };
+  if (Object.keys(input).some((key) => !AGY_MCP_KEYS.has(key))) return { tool: "", server: "" };
   const fields = input as Record<string, unknown>;
   return { tool: text(fields.ToolName ?? fields.toolName), server: text(fields.ServerName ?? fields.serverName) };
 }

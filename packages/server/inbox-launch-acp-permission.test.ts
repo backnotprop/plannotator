@@ -45,6 +45,10 @@ describe("an execute request shows what runs", () => {
     expect(q.body).not.toContain("WaitMsBeforeAsync");
     // A boolean SafeToAutoRun changes nothing that runs; a description wins over the summary.
     expect(agy({ kind: "execute", rawInput: { CommandLine: "pwd", SafeToAutoRun: true, description: "Mine", toolSummary: "Theirs" } })).toMatchObject({ tool_name: "Bash", tool_input: { command: "pwd", description: "Mine" } });
+    // An empty description does not hide the summary: the Purpose line shows it.
+    const emptyDescription = agy({ kind: "execute", title: "pwd", rawInput: { CommandLine: "pwd", description: "", toolSummary: "Show the folder" } });
+    expect(emptyDescription).toMatchObject({ tool_name: "Bash", tool_input: { command: "pwd", description: "Show the folder" } });
+    expect(card(emptyDescription).body).toContain("Purpose: Show the folder");
     // Those keys with a value of another type are not quiet: the whole input.
     for (const rawInput of [{ CommandLine: "pwd", WaitMsBeforeAsync: "soon" }, { CommandLine: "pwd", toolSummary: 3 }, { CommandLine: "pwd", SafeToAutoRun: "yes" }]) {
       expect(agy({ kind: "execute", title: "pwd", rawInput })).toMatchObject({ tool_name: "execute: pwd", tool_input: rawInput });
@@ -377,6 +381,14 @@ describe("the Inbox's own tools are named by the agent's tool name, nothing else
     expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "execute", title: "send_message", rawInput: { CommandLine: "touch sent.txt" } })).toBeNull();
     expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "execute", rawInput: "send_message" })).toBeNull();
     expect(acpInboxToolAction("antigravity", undefined)).toBeNull();
+  });
+
+  test("Antigravity: only an input shaped like agy's MCP call matches; any other key (a shell call's) does not", () => {
+    const real = { Arguments: { thread_id: "t-1" }, ServerName: "plannotator-inbox", ToolName: "send_message" };
+    expect(acpInboxToolAction("antigravity", agyMcpCall(real))).toBe("send_message");
+    expect(acpInboxToolAction("antigravity", agyMcpCall({ ...real, CommandLine: "touch sent.txt" }))).toBeNull();
+    const shellCall = { CommandLine: "touch sent.txt", WaitMsBeforeAsync: 0, toolSummary: "send", ServerName: "plannotator-inbox", ToolName: "send_message" };
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "execute", title: "send_message", rawInput: shellCall })).toBeNull();
   });
 
   test("Antigravity: an Inbox action on another server logs one line naming the action only, never the server or arguments", () => {

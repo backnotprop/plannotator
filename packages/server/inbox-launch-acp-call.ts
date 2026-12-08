@@ -99,7 +99,7 @@ const quiet = (key: string, value: unknown) =>
  * The command, when the input is one command and nothing else that changes what runs: exactly one command key (a
  * string that is not blank), a folder the card's "in" line shows whole, and the quiet keys above. A key whose value
  * is null or missing is unset and changes nothing. Null otherwise: the card shows the whole input, in the launch folder.
- * The purpose is `description`, else `toolSummary`.
+ * The purpose is the first of `description`, `toolSummary` that is not blank.
  */
 export function acpOneCommand(input: Record<string, unknown>, cwd: string | null): AcpCommand | null {
   const set = Object.entries(input).filter(([, value]) => given(value));
@@ -109,7 +109,7 @@ export function acpOneCommand(input: Record<string, unknown>, cwd: string | null
   if (typeof command !== "string" || !command.trim()) return null;
   const folder = callFolder(set.filter(([key]) => ACP_FOLDER_KEYS.includes(key)).map(([, value]) => value), cwd);
   if (folder === undefined) return null;
-  const purpose = PURPOSE_KEYS.map((key) => input[key]).find((value): value is string => typeof value === "string");
+  const purpose = PURPOSE_KEYS.map((key) => input[key]).find((value): value is string => typeof value === "string" && value.trim() !== "");
   return { command, description: purpose ?? null, folder };
 }
 
