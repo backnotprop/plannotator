@@ -16,6 +16,9 @@
  * requests board, says how it went and never which PR: this log may be pasted in public. Which PR it was is kept only in
  * the Inbox's own `pull-closes.jsonl` (packages/server/inbox-pull-closes.ts).
  *
+ * The server's `agy_handover` line names an Antigravity conversation by its id, a random UUID Antigravity makes (the
+ * second exception to the shapes above), so a person can see why an agy agent did not show up; never its token.
+ *
  * The window imports this by relative path, so it stays free of imports. It is private: `@plannotator/core` is
  * published, and a new core export would need a release of core before the UI's.
  */
@@ -94,6 +97,26 @@ export function pullCloseFields(act: "close" | "reopen", status: number, code: u
   const fields: Record<string, unknown> = { act, ok: status >= 200 && status < 300, status, via, by };
   if (typeof code === "string") fields.code = PULL_CLOSE_CODES.has(code) ? code : "other";
   return fields;
+}
+
+/**
+ * Why an agy CLI hand-over did not list its conversation, or why a listed one ended (packages/server/
+ * inbox-antigravity-handovers.ts): `link`, `not_file`, `folder`, `owner_mode`, `invalid` (the checked reader refused
+ * the file); `no_pid` (the file names no agy); `pid_dead`; `not_agy` (the pid runs something else); `started_later` (an
+ * agy that started after the file was written); `no_client` (no agentapi client: no agy found); `absent` (its server
+ * does not have the conversation); `refused` (its server refused the token); `unreachable` (its server did not answer,
+ * or the lookup ran out of time).
+ */
+const AGY_HANDOVER_REASONS = new Set(["link", "not_file", "folder", "owner_mode", "invalid", "no_pid", "pid_dead", "not_agy", "started_later", "no_client", "absent", "refused", "unreachable"]);
+/** An Antigravity conversation id: a random UUID Antigravity makes, which holds no words. */
+const AGY_CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The server's `agy_handover` line: which conversation (its UUID, else `*`), why (a word above, else `other`), and
+ * whether its file was removed. Never the token, the file's contents or a path: the debug log writes it as is.
+ */
+export function agyHandoverFields(conversation: string, why: string, removed = false): Record<string, unknown> {
+  return { conv: AGY_CONVERSATION.test(conversation) ? conversation : "*", why: AGY_HANDOVER_REASONS.has(why) ? why : "other", ...(removed ? { removed: true } : {}) };
 }
 
 /** A window's page id and its requests' ids: digits only, so no words fit. */

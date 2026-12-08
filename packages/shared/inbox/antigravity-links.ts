@@ -9,10 +9,14 @@
  * Gone means: the agy pid the hand-over names is not running, or, for one
  * that names no pid, nothing answers on its loopback port. Anything else
  * (an answer that is late, a file this build cannot read) is kept: a reply
- * attempt that the server refuses still ends it.
+ * attempt that the server refuses still ends it. A file that is a link, or
+ * (off Windows) not this user's private file, is never read or removed here.
+ * The Inbox also removes a gone agy's hand-over on its own looks
+ * (packages/server/inbox-antigravity-handovers.ts), since these passes run
+ * only when a reply is swept or a conversation calls.
  */
 
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { antigravityLoopbackAddress, isAntigravityConversationId, type InboxAntigravityLink } from "@plannotator/core/inbox-types";
@@ -82,11 +86,17 @@ export async function pruneAntigravityLinks(dir: string, keep?: string): Promise
     return [];
   }
   const removed: string[] = [];
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
   for (const name of names) {
     const conversation = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
     if (!isAntigravityConversationId(conversation) || conversation === keep?.toLowerCase()) continue;
     let link: Partial<InboxAntigravityLink>;
     try {
+      // Only what the hand-over reader would trust (packages/server/inbox-antigravity-link-file.ts): a plain file, not
+      // a link (never followed), and, off Windows, this user's with no access for others. Anything else is left alone.
+      const st = lstatSync(join(dir, name));
+      if (!st.isFile()) continue;
+      if (process.platform !== "win32" && (uid === null || st.uid !== uid || (st.mode & 0o077) !== 0)) continue;
       link = JSON.parse(readFileSync(join(dir, name), "utf8")) as Partial<InboxAntigravityLink>;
     } catch {
       continue;

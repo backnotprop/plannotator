@@ -36,25 +36,41 @@
  * time than when it was listed (a reused pid: re-checked on each look, in the same `ps` run, and at once when its
  * server refuses a lookup or a send), or when its file is removed or replaced by one that is not valid.
  *
+ * A gone agy's hand-over file is removed here (it holds a token for a server that ended with that agy): when signal 0
+ * finds no process of this user's at its pid, or `ps` shows that pid runs another command. Only a file the checked
+ * reader passes, still naming that pid and unchanged around the read. Never a file the reader refuses, never on a
+ * `ps` or lookup that could not say (a timeout is not "gone"), and not for an agy with another start time (a reused pid,
+ * or a wall clock set forward: it is looked at again each minute and removed once that pid stops running). Before, only
+ * the wake's prune removed such files, and only on its passes (a reply to sweep, a call), so a quiet one stayed.
+ *
  * Windows: there are no owner or mode bits to check and no `ps`, so nothing is listed from a hand-over file there:
  * an agy conversation is listed at its first Inbox call, as before (delivery still reads the file through the
  * checked reader).
  *
  * A conversation the Inbox started itself (New message, `skip`) has its own path and is never looked at here.
  *
- * The token never leaves the file and the wake: this module keeps the conversation, pid, folder and place only, and
- * logs nothing.
+ * The token never leaves the file and the wake: this module keeps the conversation, pid, folder and place only. Its
+ * one log is the debug log's `agy_handover` line (`note`): a hand-over not listed, or a listed one ended, with the
+ * conversation id and one fixed word for why (`AntigravityHandoverWhy`), once per file per reason; never the token,
+ * the file's contents or a path from it.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { lstatSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
+import { agyHandoverFields } from "@plannotator/shared/inbox/debug-log";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
-import { readAntigravityLinkFile, type AntigravityHandover, type AntigravityLinkFileOptions } from "./inbox-antigravity-link-file";
+import { checkAntigravityLinkFile, readAntigravityLinkFile, type AntigravityHandover, type AntigravityLinkFileOptions, type AntigravityLinkFileRefusal } from "./inbox-antigravity-link-file";
 
 export type { AntigravityHandover };
+
+/**
+ * Why a hand-over did not list its conversation, or why a listed one ended (its `agy_handover` debug-log line): the
+ * checked reader's refusal, no pid, the pid's process (gone, not agy, started after the file), or the wake's lookup.
+ */
+export type AntigravityHandoverWhy = AntigravityLinkFileRefusal | "no_pid" | "pid_dead" | "not_agy" | "started_later" | "no_client" | "absent" | "refused" | "unreachable";
 
 /** How often the links folder is looked at (one stat) when no command said a hand-over was written. */
 export const INBOX_ANTIGRAVITY_HANDOVER_LOOK_MS = 10_000;
@@ -183,10 +199,17 @@ export interface AntigravityHandovers {
 
 type Listed = { handover: AntigravityHandover & { pid: number }; startedAt: number };
 
+/** Whether `ps` shows this pid as something other than `agy` (null: `ps` did not show it). */
+function notAgy(seen: AgyProcess | undefined): boolean | null {
+  return seen ? basename(seen.command.split(/\s+/)[0] ?? "") !== "agy" : null;
+}
+
 export function createAntigravityHandovers(options: {
   linksDir: string;
-  /** Lists the conversation if the Inbox can deliver to it (`antigravityHandoverAdmit`); true when listed. */
-  admit: (handover: AntigravityHandover) => Promise<boolean>;
+  /** Lists the conversation if the Inbox can deliver to it (`antigravityHandoverAdmit`): true when listed, else false or why not. */
+  admit: (handover: AntigravityHandover) => Promise<boolean | AntigravityHandoverWhy>;
+  /** One debug-log line (`agy_handover`: the conversation, why, whether its file was removed). Never the token. */
+  note?: (fields: Record<string, unknown>) => void;
   /** Its hand-over ended: the list drops it. */
   gone: (conversation: string) => void;
   /** A conversation never looked at here (one the Inbox started itself: it is there through its own path). */
@@ -242,6 +265,54 @@ export function createAntigravityHandovers(options: {
     } catch {}
   };
 
+  /** The last reason said per file (by conversation): a refused file is said once, not at every look. */
+  const said = new Map<string, AntigravityHandoverWhy>();
+  const say = (conversation: string, why: AntigravityHandoverWhy, removed = false) => {
+    if (said.get(conversation) === why) return;
+    said.set(conversation, why);
+    try {
+      options.note?.(agyHandoverFields(conversation, why, removed));
+    } catch {}
+  };
+
+  const fileMarkOf = (path: string): string | null => {
+    try {
+      const st = lstatSync(path);
+      return st.isFile() ? `${st.mtimeMs}:${st.size}:${st.ino}` : null;
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * The hand-over of an agy that is gone (its pid does not run, or runs something that is not agy) is removed: it
+   * holds a token for a server that ended with that agy. Only a file the checked reader still passes, naming that same
+   * pid, unchanged between the two looks around the read (a new hand-over written meanwhile is kept); `unlink` removes
+   * the name itself, never what a link points at. Never on Windows (nothing is read from these files there).
+   */
+  const removeGone = (conversation: string, pid: number): boolean => {
+    if (platform === "win32") return false;
+    const name = `${conversation}.json`;
+    const path = join(options.linksDir, name);
+    const before = fileMarkOf(path);
+    if (before === null) return false;
+    const again = readAntigravityHandover(options.linksDir, name, { platform, uid: options.uid });
+    if (!again || again.pid !== pid || fileMarkOf(path) !== before) return false;
+    try {
+      unlinkSync(path);
+    } catch {
+      return false;
+    }
+    looked.delete(conversation);
+    retryAt.delete(conversation);
+    return true;
+  };
+  /** Its agy is gone for certain (signal 0: no such process of this user's; or `ps` shows another command): said and removed. */
+  const ended = (conversation: string, pid: number, why: "pid_dead" | "not_agy") => {
+    const removed = removeGone(conversation, pid);
+    say(conversation, why, removed);
+    if (removed) said.delete(conversation);
+  };
+
   const lookOnce = async (): Promise<void> => {
     if (platform === "win32") return;
     let mark: string | null = null;
@@ -281,11 +352,21 @@ export function createAntigravityHandovers(options: {
           drop(conversation);
           continue;
         }
-        const handover = readAntigravityHandover(options.linksDir, name, { platform, uid: options.uid });
-        // No pid: not listed from its file (its first Inbox call lists it, as before this module).
-        if (!handover || handover.pid === null || !alive(handover.pid)) {
+        const read = checkAntigravityLinkFile(options.linksDir, name, { platform, uid: options.uid });
+        // Refused by the checked reader: said, never removed (a file not trusted to read is left alone).
+        if (typeof read === "string") {
           looked.set(conversation, fileMark);
           drop(conversation);
+          say(conversation, read);
+          continue;
+        }
+        const handover = read.handover;
+        // No pid: not listed from its file (its first Inbox call lists it, as before this module).
+        if (handover.pid === null || !alive(handover.pid)) {
+          looked.set(conversation, fileMark);
+          drop(conversation);
+          if (handover.pid === null) say(conversation, "no_pid");
+          else ended(conversation, handover.pid, "pid_dead");
           continue;
         }
         toList.push({ conversation, fileMark, handover: { ...handover, pid: handover.pid } });
@@ -293,27 +374,38 @@ export function createAntigravityHandovers(options: {
       forced.clear();
       for (const conversation of [...looked.keys()]) if (!present.has(conversation)) looked.delete(conversation);
       for (const conversation of [...retryAt.keys()]) if (!present.has(conversation)) retryAt.delete(conversation);
+      for (const conversation of [...said.keys()]) if (!present.has(conversation)) said.delete(conversation);
       for (const conversation of [...held.keys()]) if (!present.has(conversation)) drop(conversation);
     }
-    // Each look: an agy that exited ends its hand-over at once.
+    // Each look: an agy that exited ends its hand-over at once, and its file is removed.
     for (const [conversation, listed] of [...held]) {
       if (alive(listed.handover.pid)) continue;
       looked.delete(conversation);
       drop(conversation);
+      ended(conversation, listed.handover.pid, "pid_dead");
     }
     const relisting = new Set(toList.map((one) => one.conversation));
     const pids = [...new Set([...[...held.values()].map((listed) => listed.handover.pid), ...toList.map((one) => one.handover.pid)])];
     const seen = await readProcesses(pids);
     if (stopped) return;
     // A listed one whose pid is no longer its agy (not agy now, or started at another time: reused) ends. `ps` could
-    // not say: kept (signal 0 still ends it when the pid goes).
+    // not say: kept (signal 0 still ends it when the pid goes). Its file is removed only when `ps` shows another
+    // command there: an agy with another start time may be a clock set forward since (the file is left; it goes when
+    // that pid does).
     if (seen) {
       for (const [conversation, listed] of [...held]) {
         if (relisting.has(conversation)) continue;
-        const startedAt = antigravityHandoverStart(listed.handover, seen.get(listed.handover.pid), now());
+        const shown = seen.get(listed.handover.pid);
+        const startedAt = antigravityHandoverStart(listed.handover, shown, now());
         if (startedAt !== null && Math.abs(startedAt - listed.startedAt) <= START_SLACK_MS) continue;
         looked.delete(conversation);
         drop(conversation);
+        if (notAgy(shown) === true) ended(conversation, listed.handover.pid, "not_agy");
+        else {
+          // Looked at again later, so its file goes once that pid does.
+          if (shown) say(conversation, "started_later");
+          retryAt.set(conversation, now() + retryMs);
+        }
       }
     }
     for (const one of toList) {
@@ -322,25 +414,41 @@ export function createAntigravityHandovers(options: {
         retryAt.set(one.conversation, now() + (psUnknowns >= PS_UNKNOWN_LIMIT ? slowMs : retryMs));
         continue;
       }
-      const startedAt = antigravityHandoverStart(one.handover, seen.get(one.handover.pid), now());
+      const shown = seen.get(one.handover.pid);
+      // Not in `ps`'s answer: it exited since signal 0 said it ran. Looked at again later (signal 0 then decides).
+      if (!shown) {
+        drop(one.conversation);
+        retryAt.set(one.conversation, now() + retryMs);
+        continue;
+      }
+      const startedAt = antigravityHandoverStart(one.handover, shown, now());
       if (startedAt === null) {
         looked.set(one.conversation, one.fileMark);
         drop(one.conversation);
+        if (notAgy(shown) === true) ended(one.conversation, one.handover.pid, "not_agy");
+        else {
+          // Looked at again later, so its file goes once that pid does.
+          say(one.conversation, "started_later");
+          retryAt.set(one.conversation, now() + retryMs);
+        }
         continue;
       }
-      let listed = false;
+      let answer: boolean | AntigravityHandoverWhy = false;
       try {
-        listed = await options.admit(one.handover);
+        answer = await options.admit(one.handover);
       } catch {
-        listed = false;
+        answer = false;
       }
       looked.set(one.conversation, one.fileMark);
-      if (listed) held.set(one.conversation, { handover: one.handover, startedAt });
-      else {
+      if (answer === true) {
+        held.set(one.conversation, { handover: one.handover, startedAt });
+        said.delete(one.conversation);
+      } else {
         // Not reached now: asked again after retryMs. The wake's own backoff (a conversation its server says it does
         // not have) still decides whether that look asks the server at all.
         drop(one.conversation);
         retryAt.set(one.conversation, now() + retryMs);
+        say(one.conversation, answer === false ? "unreachable" : answer);
       }
     }
   };
@@ -402,13 +510,18 @@ export function createAntigravityHandovers(options: {
  * lookup that fails changes nothing in the wake: a conversation it ended stays ended, and its backoff stands.
  */
 export function antigravityHandoverAdmit(parts: {
-  wake: { noteHandover(session: string): void; noteToolCall(session: string, meta: unknown): void; wakes(host: unknown, session: unknown, meta: unknown): Promise<boolean> };
+  wake: {
+    noteHandover(session: string): void;
+    noteToolCall(session: string, meta: unknown): void;
+    wakes(host: unknown, session: unknown, meta: unknown): Promise<boolean>;
+    whyNotFound?(session: string): "no_client" | "absent" | "refused" | "unreachable" | null;
+  };
   live: { seenWakeOnly(session: string, host: string, projectPath: unknown, said?: { place?: InboxPlace | null }): Promise<void> };
   names?: { refresh(session: string): Promise<void> };
-}): (handover: AntigravityHandover) => Promise<boolean> {
+}): (handover: AntigravityHandover) => Promise<boolean | AntigravityHandoverWhy> {
   return async (handover) => {
     parts.wake.noteHandover(handover.conversation);
-    if (!(await parts.wake.wakes(INBOX_ANTIGRAVITY_HOST, handover.conversation, undefined))) return false;
+    if (!(await parts.wake.wakes(INBOX_ANTIGRAVITY_HOST, handover.conversation, undefined))) return parts.wake.whyNotFound?.(handover.conversation) ?? false;
     parts.wake.noteToolCall(handover.conversation, undefined);
     await parts.live.seenWakeOnly(handover.conversation, INBOX_ANTIGRAVITY_HOST, handover.cwd ?? undefined, { place: handover.place });
     void parts.names?.refresh(handover.conversation).catch(() => {});
