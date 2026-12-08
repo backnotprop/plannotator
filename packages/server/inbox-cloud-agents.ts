@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
-  INBOX_CLOUD_ENVIRONMENT_NAME,
+  INBOX_CLOUD_SESSION_KINDS,
   INBOX_CLOUD_PRESET_NAMES,
   inboxCloudPresetTakesWebhook,
   inboxCloudSessionKindOf,
@@ -86,8 +86,7 @@ export function cloudAgentLaunches(agent: InboxCloudAgent, wakers: InboxCloudSes
   return !!waker?.start && waker.available();
 }
 
-/** The CLI prints `session_…` for the session whose environment says `cse_…`. */
-const remoteKey = (id: string) => id.replace(/^(?:cse|session)_/, "");
+const remoteKey = (kind: InboxCloudSessionKindId, id: string) => INBOX_CLOUD_SESSION_KINDS[kind].keyOf(id);
 
 /** How long after its last call a cloud session stays in the lists of running agents. A reply wakes it either way. */
 export const INBOX_CLOUD_SESSION_IDLE_MS = 7 * 24 * 60 * 60_000;
@@ -220,22 +219,31 @@ export function createInboxCloudAgents(options: {
     return { state: "waiting", last_seen_at: null };
   };
 
-  const view = (agent: InboxCloudAgent): InboxCloudAgentView => ({
-    session: agent.session,
-    name: agent.name,
-    preset: agent.preset,
-    project: projectName(agent.project_id),
-    created_at: agent.created_at,
-    wake: wakes(agent),
-    key_rejected_at: agent.key_rejected_at,
-    link: link(agent),
-    ...(agent.parent ? { parent: agent.parent, ended_at: agent.ended_at ?? null } : {}),
-    ...(agent.repo ? { repo: agent.repo } : {}),
-    ...(agent.branch ? { branch: agent.branch } : {}),
-    ...(sessionKindOf(agent) && !agent.parent ? { sessions: agents.filter((candidate) => candidate.parent === agent.session).length } : {}),
-    ...(sessionKindOf(agent) && wakers[sessionKindOf(agent)!]?.available() ? { wakes_through: wakers[sessionKindOf(agent)!]!.through } : {}),
-    ...(sessionKindOf(agent) && !agent.parent && wakers[sessionKindOf(agent)!]?.start ? { launch: { folder: agent.launch?.root ?? "", ready: cloudAgentLaunches(agent, wakers) } } : {}),
-  });
+  const view = (agent: InboxCloudAgent): InboxCloudAgentView => {
+    const shown: InboxCloudAgentView = {
+      session: agent.session,
+      name: agent.name,
+      preset: agent.preset,
+      project: projectName(agent.project_id),
+      created_at: agent.created_at,
+      wake: wakes(agent),
+      key_rejected_at: agent.key_rejected_at,
+      link: link(agent),
+    };
+    if (agent.repo) shown.repo = agent.repo;
+    if (agent.branch) shown.branch = agent.branch;
+    const kind = sessionKindOf(agent);
+    const waker = kind ? wakers[kind] : undefined;
+    if (waker?.available()) shown.wakes_through = waker.through;
+    if (agent.parent) {
+      shown.parent = agent.parent;
+      shown.ended_at = agent.ended_at ?? null;
+    } else if (kind) {
+      shown.sessions = agents.filter((candidate) => candidate.parent === agent.session).length;
+      if (waker?.start) shown.launch = { folder: agent.launch?.root ?? "", ready: cloudAgentLaunches(agent, wakers) };
+    }
+    return shown;
+  };
 
   // A cloud session's threads go where its environment pairing's do.
   const baseOf = (agent: InboxCloudAgent): InboxCloudAgent => (agent.parent ? (agents.find((candidate) => candidate.session === agent.parent) ?? agent) : agent);
@@ -272,7 +280,8 @@ export function createInboxCloudAgents(options: {
   };
 
   const refuseWake = (preset: InboxCloudPreset): never => {
-    if (preset === "claude-environment") throw new CloudAgentError("no_wake", "Claude Code cloud sessions take no wake address: they are woken through your Claude login on this computer.", "url");
+    const kind = inboxCloudSessionKindOf(preset);
+    if (kind) throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} take no wake address: they are woken through ${wakers[kind]?.through ?? "their host"}.`, "url");
     throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} has no wake address: it checks for your messages itself.`, "url");
   };
 
@@ -307,7 +316,8 @@ export function createInboxCloudAgents(options: {
     if (!isInboxCloudPreset(body.preset)) throw new CloudAgentError("validation_error", "Pick what kind of agent it is.", "preset");
     const preset = body.preset;
     const given = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim() : "";
-    const name = given || (preset === "claude-environment" ? unusedName(INBOX_CLOUD_ENVIRONMENT_NAME) : "");
+    const kind = inboxCloudSessionKindOf(preset);
+    const name = given || (kind ? unusedName(INBOX_CLOUD_SESSION_KINDS[kind].pairing) : "");
     if (!name || name.length > 60) throw new CloudAgentError("validation_error", "Give it a name (up to 60 characters).", "name");
     if (!inboxCloudPresetTakesWebhook(preset) && (body.url != null || body.key != null)) refuseWake(preset);
     const webhook = webhookOf(body, false);
@@ -370,7 +380,7 @@ export function createInboxCloudAgents(options: {
 
   const child = (parent: InboxCloudAgent, remote: InboxCloudSessionIdentity): InboxCloudAgent => {
     lastCall.set(`${parent.session} ${remote.kind} ${remote.id}`, now().getTime());
-    const found = agents.find((candidate) => candidate.parent === parent.session && candidate.remote?.kind === remote.kind && candidate.remote.id !== "" && remoteKey(candidate.remote.id) === remoteKey(remote.id));
+    const found = agents.find((candidate) => candidate.parent === parent.session && candidate.remote?.kind === remote.kind && candidate.remote.id !== "" && remoteKey(remote.kind, candidate.remote.id) === remoteKey(remote.kind, remote.id));
     // A session the Inbox started is kept under the id its own environment gives.
     if (found && found.remote!.id !== remote.id) replace({ ...found, remote: { kind: remote.kind, id: remote.id } });
     // A start that ran out of time may have made this session: with one such start it is that agent.
@@ -478,7 +488,7 @@ export function createInboxCloudAgents(options: {
   /** Gives a reserved session the id its start answered. A session that already called under that id is kept in its place. */
   const launched = (session: string, id: string): InboxCloudAgent => {
     const agent = find(session);
-    const called = agents.find((candidate) => candidate.parent === agent.parent && candidate.session !== session && !!candidate.remote?.id && remoteKey(candidate.remote.id) === remoteKey(id));
+    const called = agents.find((candidate) => candidate.parent === agent.parent && candidate.session !== session && !!candidate.remote?.id && remoteKey(agent.remote!.kind, candidate.remote.id) === remoteKey(agent.remote!.kind, id));
     if (called) {
       save(agents.filter((candidate) => candidate.session !== session).map((candidate) => (candidate.session === called.session ? { ...candidate, launched_for: agent.launched_for } : candidate)));
       return agents.find((candidate) => candidate.session === called.session)!;
@@ -538,7 +548,7 @@ export function createInboxCloudAgents(options: {
           .sort((x, y) => lastCallOf(y) - lastCallOf(x))[0];
     if (!target) return { started: false, words: "No cloud session has called through this pairing yet." };
     const waker = wakers[target.remote.kind];
-    if (!waker?.available()) return { started: false, words: "This computer can't wake these sessions because Claude Code isn't on its PATH. A session sees your replies only when it next reads its thread." };
+    if (!waker?.available()) return { started: false, words: `${INBOX_CLOUD_SESSION_KINDS[target.remote.kind].unavailable}. A session sees your replies only when it next reads its thread.` };
     const sent = await sendToCloudSession(waker, { id: target.remote.id, ...(target.repo ? { repo: target.repo } : {}), ...(target.branch ? { branch: target.branch } : {}) }, inboxCloudTestText(target.name), options.timeoutMs);
     switch (sent.kind) {
       case "started":

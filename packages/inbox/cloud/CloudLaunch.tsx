@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
+import { INBOX_CLOUD_SESSION_KINDS, inboxCloudSessionKindOf, type InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { Icon } from '../icons';
 import { errorText, noEnter } from './cloudShared';
@@ -28,8 +28,10 @@ export function CloudLaunchRow({ agent, onModel }: { agent: InboxCloudAgentView;
       />
     );
   }
+  const kind = inboxCloudSessionKindOf(agent.preset);
+  const unavailable = kind ? INBOX_CLOUD_SESSION_KINDS[kind].unavailable : 'This computer can’t start one';
   const said = !launch.ready
-    ? 'Claude Code isn’t on this computer’s PATH, so a message to this pairing can’t start a session.'
+    ? `${unavailable}, so a message to this pairing can’t start a session.`
     : launch.folder
       ? `A message to this pairing starts a new session. Outside a checkout, it starts from ${launch.folder}.`
       : 'A message to this pairing starts a new session for the thread’s project.';
@@ -48,17 +50,16 @@ function LaunchForm({ agent, onModel, onCancel }: { agent: InboxCloudAgentView; 
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
-  const save = () => {
+  const save = async () => {
     if (busy) return;
     setBusy(true);
     setError(null);
-    inboxApi
-      .setCloudLaunch(agent.session, folder.trim())
-      .then(onModel)
-      .catch((cause) => {
-        setError(errorText(cause));
-        setBusy(false);
-      });
+    try {
+      onModel(await inboxApi.setCloudLaunch(agent.session, folder.trim()));
+    } catch (cause) {
+      setError(errorText(cause));
+      setBusy(false);
+    }
   };
   return (
     <div className="ib-cl-wake" data-cloud-launch-form="">

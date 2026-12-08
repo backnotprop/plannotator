@@ -44,16 +44,26 @@ export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string
   other: "Other",
 };
 
+/** A pairing is woken by a webhook the person pastes or session by session through its host, or it checks for messages itself. */
+export type InboxCloudWakeRoute = "webhook" | "session" | "self";
+
+export const INBOX_CLOUD_WAKE_ROUTES: Readonly<Record<InboxCloudPreset, InboxCloudWakeRoute>> = {
+  "claude-routine": "webhook",
+  "claude-environment": "session",
+  "grok-bot": "webhook",
+  muse: "self",
+  hermes: "webhook",
+  openclaw: "webhook",
+  other: "webhook",
+};
+
 export function inboxCloudPresetWakes(preset: InboxCloudPreset): boolean {
-  return preset !== "muse";
+  return INBOX_CLOUD_WAKE_ROUTES[preset] !== "self";
 }
 
-/** Whether its wake is a webhook the person pastes. */
 export function inboxCloudPresetTakesWebhook(preset: InboxCloudPreset): boolean {
-  return preset !== "muse" && preset !== "claude-environment";
+  return INBOX_CLOUD_WAKE_ROUTES[preset] === "webhook";
 }
-
-export const INBOX_CLOUD_ENVIRONMENT_NAME = "Claude Code cloud";
 
 /** A kind of hosted agent session whose many sessions share one pairing (an environment), each told apart by its own id. */
 export interface InboxCloudSessionKind {
@@ -69,10 +79,16 @@ export interface InboxCloudSessionKind {
   id: RegExp;
   /** A session's label before it has a repository or thread to be named by. */
   noun: string;
+  /** One session's id without the prefix that differs between the forms its host gives it. */
+  keyOf(id: string): string;
+  /** The pairing's name when the person leaves it empty. */
+  pairing: string;
+  /** Why this computer can't wake or start its sessions, for Settings. */
+  unavailable: string;
 }
 
 export const INBOX_CLOUD_SESSION_KINDS = {
-  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, noun: "Cloud session" },
+  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, keyOf: (id) => id.replace(/^(?:cse|session)_/, ""), noun: "Cloud session", pairing: "Claude Code cloud", unavailable: "Claude Code isn’t on this computer’s PATH" },
 } as const satisfies Record<string, InboxCloudSessionKind>;
 
 export type InboxCloudSessionKindId = keyof typeof INBOX_CLOUD_SESSION_KINDS;
@@ -332,7 +348,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "failed":
       return `Could not wake ${name}: ${inboxCloudStatusWords(wake.status)}. Nothing was started.`;
     case "unpaired":
-      return preset === "claude-environment" ? `Not sent: ${name} ended or was removed.` : `Not sent: ${name} was removed.`;
+      return preset && INBOX_CLOUD_WAKE_ROUTES[preset] === "session" ? `Not sent: ${name} ended or was removed.` : `Not sent: ${name} was removed.`;
   }
 }
 

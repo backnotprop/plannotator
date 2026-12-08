@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { inboxCloudHostOf, INBOX_CLOUD_PRESET_LABELS, type InboxCloudPreset, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
+import { inboxCloudHostOf, inboxCloudSessionKindOf, INBOX_CLOUD_PRESET_LABELS, type InboxCloudPreset, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { errorText, noEnter } from './cloudShared';
@@ -68,7 +68,7 @@ export function CloudPairForm({
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), [preset]);
-  const takesName = preset !== 'claude-environment';
+  const takesName = !inboxCloudSessionKindOf(preset);
   const ready = !busy && (!takesName || name.trim() !== '');
 
   const submit = async () => {

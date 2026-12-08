@@ -49,13 +49,12 @@ async function sendToClaudeCodeSession(run: ClaudeCloudRun, id: string, text: st
   return { kind: "failed", words: ran.stdout.trim().split("\n").at(-1)?.slice(0, 300) || `claude exited ${ran.code}.` };
 }
 
-const CONTROL = /\x1b\[[0-9;?<>=]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Za-z0-9]|\x1b[78]|[\x00-\x09\x0b-\x1f]/g;
-const CREATED = /Created cloud session[\s\S]*?\b(session_[A-Za-z0-9]{1,128})\b/;
+const SESSION_ID = /\bsession_[A-Za-z0-9]{1,128}\b/;
 
-/** What `claude --cloud "<task>"` printed to its terminal: the new session's id, else its last line as the reason. */
+/** What `claude --cloud "<task>"` printed to its terminal: the new session's id wherever it is named, else its last line as the reason. */
 export function claudeCloudStartOf(output: string): { id: string } | { words: string } {
-  const plain = output.replace(/\r/g, "\n").replace(CONTROL, "");
-  const id = CREATED.exec(plain)?.[1];
+  const plain = Bun.stripANSI(output).replace(/\r/g, "\n");
+  const id = SESSION_ID.exec(plain)?.[0];
   if (id) return { id };
   const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
   return { words: (last ?? "").replace(/^Error:\s*/, "").slice(0, 300) };
