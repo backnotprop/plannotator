@@ -273,7 +273,7 @@
   --ib-fs-104: max(11px, calc(104px * var(--ib-type) / 14));
   --ib-fs-132: max(11px, calc(132px * var(--ib-type) / 14));
   --ib-fs-16-in: max(16px, calc(16px * var(--ib-type) / 14));
-  /* Hovers and fades (--ib-soft-hover). Today's fade is ui's global one (packages/ui/theme.css `*`). */
+  /* Hovers and fades (--ib-soft-hover). The colour fade ui's global `*` rule used to give; that rule now runs none (packages/ui/theme.css). */
   --ib-ui-fade: color 150ms cubic-bezier(0.4, 0, 0.2, 1), background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), border-color 150ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --ib-hover-s: var(--ib-soft-hover) var(--ib-hover);
   --ib-fade-s: var(--ib-soft-hover) background-color 140ms ease-out;

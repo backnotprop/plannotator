@@ -8,7 +8,7 @@
  * A `*` colour fade coming back, a revert of the surfaces' opt-in, or a surface losing its utility fails here.
  *
  * The stylesheet is the one the apps build: Tailwind compiled with theme.css (as packages/editor/index.css imports
- * it), for the transition utilities the mounted parts carry. The cascade is worked out with the Inbox's helper
+ * it), for the transition utilities the mounted parts carry. The cascade is worked out with the shared helper
  * (cssCascade.testing.ts): unlayered beats layered, `revert-layer` hands the property back to the layered winner.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -19,10 +19,11 @@ import { dirname, resolve } from 'node:path';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { compile } from 'tailwindcss';
-import { loadCascade, type Cascade } from '../inbox/cssCascade.testing';
+import { loadCascade, type Cascade } from './cssCascade.testing';
 import { Button } from './components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './components/ui/dropdown-menu';
+import { Tooltip, TooltipProvider } from './components/Tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const folder = import.meta.dir;
@@ -44,11 +45,23 @@ function candidates(): string[] {
 }
 
 /** The app's cascade (Tailwind + theme.css) and Tailwind's alone (what `revert-layer` falls back to). */
-async function cascades(): Promise<{ app: Cascade; utilities: Cascade }> {
+async function cascades(): Promise<{ app: Cascade; utilities: Cascade; css: string }> {
   const list = candidates();
   const app = await compile('@import "tailwindcss";\n@import "./theme.css";\n', { base: folder, loadStylesheet });
   const tw = await compile('@import "tailwindcss";\n', { base: folder, loadStylesheet });
-  return { app: loadCascade(app.build(list)), utilities: loadCascade(tw.build(list)) };
+  const css = app.build(list);
+  return { app: loadCascade(css), utilities: loadCascade(tw.build(list)), css };
+}
+
+/**
+ * The stylesheet as a browser applies it under reduced motion: the helper applies `@supports` blocks and never
+ * `@media`, so the reduced-motion blocks become `@supports`; and `transition: none` is written as the longhand the
+ * helper compares (`transition-property: none`), as the shorthand sets it.
+ */
+function asReducedMotion(css: string): string {
+  return css
+    .replace(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/g, '@supports (reduced-motion)')
+    .replace(/(^|[{;\s])transition:\s*none\s*(;|})/g, (_m, before: string, after: string) => `${before}transition-property: none${after}`);
 }
 
 /** What `transition-property` the element computes to ('all' is CSS's initial value, with 0s: nothing runs). */
@@ -145,5 +158,32 @@ describe.skipIf(!hasDom)('a hover lands at once, a surface still moves', () => {
     expect(transitionProperty(c, menu!)).toBe('opacity, scale');
     // Its rows are hover targets: they land at once.
     for (const item of document.body.querySelectorAll('[role="menuitem"]')) expect(fades(c, item)).toEqual([]);
+  });
+
+  test('under reduced motion a tooltip only fades in, and one Base UI marks instant shows at once', async () => {
+    const el = await mount(
+      <TooltipProvider delayDuration={0}>
+        <Tooltip content="Copy path">
+          <button type="button">Trigger</button>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+    const trigger = el.querySelector('button')!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      trigger.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    await act(async () => new Promise((r) => setTimeout(r, 40)));
+    const popup = document.body.querySelector<HTMLElement>('[data-pn-tooltip]');
+    expect(popup).not.toBeNull();
+    const c = await cascades();
+    const reduced = { app: loadCascade(asReducedMotion(c.css)), utilities: c.utilities };
+    popup!.removeAttribute('data-instant');
+    expect(transitionProperty(reduced, popup!)).toBe('opacity');
+    // Base UI writes data-instant when the pointer moves on from another tooltip (or on focus, a dismiss). The
+    // tooltip's own `data-[instant]:transition-none` is layered, so theme.css's unlayered reduced-motion opacity rule
+    // would win over it and fade the tooltip in for 150 ms.
+    popup!.setAttribute('data-instant', 'delay');
+    expect(transitionProperty({ ...reduced, app: loadCascade(asReducedMotion(c.css)) }, popup!)).toBe('none');
   });
 });

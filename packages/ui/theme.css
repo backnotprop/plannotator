@@ -70,9 +70,9 @@
  * readable through it. During IME composition `.pn-ref-composing` restores
  * the native text so composition underlines render normally.
  *
- * No transition: the overlay's `visibility` flips instantly, so the global
- * `*` 150ms color transition would fade the textarea's glyphs in (blank text
- * at every composition start) and out (doubled text at every end). With
+ * No transition: the overlay's `visibility` flips instantly, so a colour
+ * transition here would fade the textarea's glyphs in (blank text at every
+ * composition start) and out (doubled text at every end). With
  * Korean/Japanese/Chinese IMEs that swap happens on nearly every keystroke,
  * and the whole field flickers. */
 .pn-ref-input {
@@ -2164,14 +2164,18 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
    detects the absence of a running transition and unmounts immediately.
    The doubled .popover-enter selector out-specifies the app-level keyframe
    rule without !important. A surface opening (the transition runs after
-   data-starting-style is gone) only fades in: no scale, no slide. */
+   data-starting-style is gone) only fades in: no scale, no slide. A tooltip
+   Base UI marks [data-instant] (the pointer moved on from another tooltip,
+   focus, a dismiss) shows and hides at once: its own data-[instant]:transition-none is layered, so the opacity
+   rule above would otherwise win. */
 @media (prefers-reduced-motion: reduce) {
   [class*="starting-style"],
   [class*="ending-style"] {
     transition-property: opacity;
   }
   [data-starting-style],
-  [data-ending-style] {
+  [data-ending-style],
+  [data-instant] {
     transition: none;
   }
   .popover-enter.popover-enter {

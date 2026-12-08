@@ -634,6 +634,8 @@ test('the top bar holds what the rail held: chapters, the count, files, Overview
   // The gear: code review's popover, with its Whole file (the diffs obey it) and without Hide whitespace.
   await controls.getByRole('button', { name: 'Diff display options' }).click();
   await expect(page.locator('[data-diff-display-popup]').getByRole('switch')).toHaveText(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Whole file', 'Show moved & renamed code']);
+  // It still fades: theme.css's `*` turns every transition off, and `revert-layer` hands a starting-style surface its own back.
+  expect(await page.locator('[data-diff-display-popup]').evaluate((el) => getComputedStyle(el).transitionProperty)).toContain('opacity');
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-diff-display-popup]')).toHaveCount(0);
   await expect(pane).toBeVisible();
