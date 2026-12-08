@@ -255,12 +255,12 @@ export const SEND_BODY_DESCRIPTION = [
   "",
   // Action items (approval "inbox-next-actions"): when to write one, and when not.
   INBOX_ACTION_GUIDE,
+  // Run and Secret, right after the action paragraph that sends commands there: a command the person runs with one
+  // press, a secret they save on their computer. Short here; the whole text and its examples are in
+  // `plannotator inbox --help` (INBOX_RUN_GUIDE).
+  INBOX_RUN_TOOL_TEXT,
   "",
   INBOX_ACTION_EXAMPLE,
-  "",
-  // Run and Secret: a command the person runs with one press, a secret they save on their computer. Short here;
-  // the whole text and its examples are in `plannotator inbox --help` (INBOX_RUN_GUIDE).
-  INBOX_RUN_TOOL_TEXT,
   "",
   INBOX_REREAD_RULE,
 ].join("\n");

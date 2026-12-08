@@ -34,10 +34,12 @@ export const INBOX_SECRET_EXAMPLE = [
  * The short form, on send_message's `body` description (every tool listing carries it, so it stays short): when
  * to write each block and its shape. The full text is INBOX_RUN_GUIDE, in `plannotator inbox --help` and /llms.
  */
-export const INBOX_RUN_TOOL_TEXT = [
-  "`:::run` (Inbox only): a command the person runs on their computer with one press (it needs their machine, sign-in or secret). Only these lines: title; why; optional `Folder: <project path>`; optional `Uses: NAME` for a secret the program reads itself; the command in one ``` fence (POSIX shell). You get its exit code and output tail. A command needing typing goes in a plain code block.",
-  "`:::secret`, only these lines: NAME; why; optional `Where: <url>`. They save it on their computer; you hear only that. A run gets it only by naming it: `$NAME` in its command or `Uses: NAME`. Details: `plannotator inbox --help`.",
-].join("\n");
+// DRAFT words for the owner (2026-12-08, clean-room tested by the coordinator: with the action guide's `:::run`
+// sentence, 4 of 4 fresh agents wrote well-formed Run cards; the sentence alone, 4 of 4 malformed). Rides right after
+// the action paragraph on every surface that teaches `:::action`. "Details: …" (from the text before) is added after
+// that test; "you hear only that" and "a run gets it only by naming it" did not fit under the 620 its test allows.
+export const INBOX_RUN_TOOL_TEXT =
+  "`:::run` (Inbox only): a command the person runs on their own computer with one press, because it needs their machine, sign-in or a secret. Lines: a short title; one line of why; optional `Folder: <project path>`; optional `Uses: NAME` (a saved secret the program reads itself); the command in one ``` fence, POSIX shell. One block per command. You get the exit code and the last 60 lines in a reply. A command that asks for typing (password, y/n, 2FA) goes in a plain code block instead. Secrets: a `:::secret` block (NAME; why; optional `Where: <url>`), never in chat. Details: `plannotator inbox --help`.";
 
 /** When to write each block, and what comes back: `plannotator inbox --help` and /llms carry it whole. */
 export const INBOX_RUN_GUIDE = [
