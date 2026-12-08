@@ -12,6 +12,9 @@
  *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too
  *   pane   the thread pane's header button leaves the bar for the ⋯ sheet (threadPane/PaneMenuItem.tsx): the bar is
  *          then the one it was before that button came, so every rule above holds as it did
+ *   questions  the questions view's switch leaves the bar for the ⋯ sheet the same way (thread/QuestionsOnlyMenuItem.tsx),
+ *          after the experimental pane's button and before "Inbox": at 320 px a bar with both keeps "Inbox" whole
+ *          and the subject its floor
  *   back   the way back shows its chevron alone ("Back to Inbox" stays its name)
  * A way fits when nothing is past the edge, the way back's label shows whole
  * or at least its floor, and the subject has room to be read (`SUBJECT_FLOOR`).
@@ -31,20 +34,31 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** One way the header gives way. */
-export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'back';
+export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'back';
 
 /**
  * The ways to try, best first, as the header's `data-fit` tokens: the count
- * goes, then the thread pane's button, before the way back's label, which goes last.
+ * goes, then the thread pane's button, then the questions switch, before the way back's label, which goes last.
  */
-export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [[], ['tight'], ['tight', 'count'], ['tight', 'count', 'pane'], ['tight', 'count', 'pane', 'back']];
+export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
+  [],
+  ['tight'],
+  ['tight', 'count'],
+  ['tight', 'count', 'pane'],
+  ['tight', 'count', 'pane', 'questions'],
+  ['tight', 'count', 'pane', 'questions', 'back'],
+];
 
 /**
  * The ways a bar tries: a bar with no thread pane button (the switch off, or a thread that does not offer the pane)
- * has no `pane` step, so it gives way, and says so in `data-fit`, exactly as before the button came.
+ * has no `pane` step, and one with no questions switch (no agent asked anything) no `questions` step, so it gives
+ * way, and says so in `data-fit`, exactly as before that button came.
  */
-export function headFitsFor(paneButton: boolean): readonly (readonly PhoneHeadStep[])[] {
-  return paneButton ? PHONE_HEAD_FITS : PHONE_HEAD_FITS.filter((fit) => !fit.includes('pane') || fit.includes('back')).map((fit) => fit.filter((step) => step !== 'pane'));
+export function headFitsFor(paneButton: boolean, questionsSwitch = false): readonly (readonly PhoneHeadStep[])[] {
+  if (paneButton && questionsSwitch) return PHONE_HEAD_FITS;
+  const absent = new Set<PhoneHeadStep>([...(paneButton ? [] : ['pane' as const]), ...(questionsSwitch ? [] : ['questions' as const])]);
+  // A way whose last step is an absent button's is the way before it again: left out.
+  return PHONE_HEAD_FITS.filter((fit) => fit.length === 0 || !absent.has(fit[fit.length - 1]!)).map((fit) => fit.filter((step) => !absent.has(step)));
 }
 
 /** The least of a long way-back label (a project's name) shown before it goes: about six letters at 16 px. */
@@ -126,7 +140,7 @@ function draw(head: HTMLElement, fit: readonly PhoneHeadStep[]): void {
 export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null {
   if (head.getBoundingClientRect().width <= 0) return null;
   head.removeAttribute('data-subject-off');
-  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null);
+  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null);
   const tryEach = (withSubject: boolean) =>
     fits.find((candidate) => {
       draw(head, candidate);

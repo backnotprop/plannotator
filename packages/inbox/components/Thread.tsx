@@ -21,7 +21,6 @@ import { createHeldPicks, heldPickLostWords } from '../heldPicks';
 import { ThreadSessions } from './ThreadSessions';
 import { useSwarmParticipants, useSwarmReply, useThreadSwarm } from '../swarm/useThreadSwarm';
 import { snoozeBackAbove } from '../snoozeBack';
-import { HeldWrites } from './HeldWrites';
 import { FootLine } from './FootLine';
 import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, fileCommentCounts, inboxViewKind, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
@@ -106,12 +105,13 @@ import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
+import { threadSpeaker } from '../thread/speaker';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
 import type { MessageActs } from '../parts/messageActs';
 import { useSendReply } from '../data/actions/send';
 import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, replyLanded, sendErrors, unconfirmed, unconfirmedSend, UNCONFIRMED_MS, type UnconfirmedSend } from '../data/actions/sendLanded';
 import { useDrawSend, useSendsDrawn } from '../data/actions/sendDraw';
-import { SendingReply } from '../parts/SendingReply';
+import { SendStrip } from '../thread/SendStrip';
 import { pickComposerMode } from '../fullScreenComposer';
 import { ReuseContext, sourceOf, type ReuseApi } from '../reuse';
 import { attachedAnnouncement, pastedSignature, useFileDrop } from '../compose/ComposeFiles';
@@ -197,7 +197,7 @@ import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutC
 import { useTextUnderFoot } from '../footLine';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
 import { useInboxTypeKey } from '../inboxFont';
-import { openQuestionsShown, reaskItemLabel, skipToggledAnswer, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
+import { openCounts, openQuestionsShown, reaskItemLabel,skipToggledAnswer, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
 import { newUuid } from '../uuid';
 import { ShortcutHint, useShortcutAria, useShortcutHintShown, withShortcut } from '../shortcuts/hint';
 import { lastInput, traversedJustNow } from '../lastInput';
@@ -924,8 +924,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const key = `${thread.thread_id}/${target.messageId}`;
     if (landedOn.current === key) return;
     landedOn.current = key;
-    if (!thread.messages.some((m) => m.id === target.messageId)) {
-      // Not in this thread (a stale link): nothing to land on.
+    if (!thread.messages.some((m) => m.id === target.messageId) || questionsOnly.land(target)) {
+      // Not in this thread (a stale link): nothing to land on. Or ringed in the questions view (else it turned off: lands below).
       onLandedRef.current?.();
       return;
     }
@@ -1644,7 +1644,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // The Artifacts view: opening it moves focus to its heading, leaving it returns focus to the Artifacts
   // button (the messages keep the scroll they had: keptScroll.ts). Only on a change in this
   // pane, never on the first draw (a reload or a link lands where the window puts focus).
-  useKeptScroll(bodyRef, artifactsOn || questionsOnly.on);
+  useKeptScroll(bodyRef, artifactsOn || questionsOnly.on, thread.thread_id);
   const artifactsWas = useRef(artifactsOn);
   useLayoutEffect(() => {
     if (artifactsWas.current === artifactsOn) return;
@@ -2061,7 +2061,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           const origin = keyOrigin(event);
           return origin === 'thread' || origin === 'row';
         },
-        handle: () => openNewestByKey(),
+        handle: questionsOnly.leave(() => openNewestByKey()),
       },
       send: {
         when: (event) => {
@@ -3770,7 +3770,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // these" is offered (they live in the list, so never out of reach). Every question answered in the draft: the icon
   // alone, "? ⌄" (approval "reply-bar-pairs": the draft counts those), so the list and its Unskip stay in reach.
   const openQShown = openQuestionsShown(openQ.questions, reaskShown, openActions.length) || decide !== null;
-  const measureOpenQuestions = () => measureOpenPlaces(bodyRef.current, foldRef.current, openQ.questions, openActions);
+  const measureOpenQuestions = () => (questionsOnly.on ? questionsOnly.measure(openQ.questions, openActions) : measureOpenPlaces(bodyRef.current, foldRef.current, openQ.questions, openActions));
 
   // The error after a failed Send (or Re-ask) sits ABOVE the button row it belongs to (approval
   // "thread-foot-status-right"), in the two states that have one: the reply box and the closed foot.
@@ -4139,7 +4139,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   }, [pillOnRow, placePill]);
   const newPill = (
     <div className="ib-npill-wrap" data-above={phone && pillAbove ? '' : undefined}>
-      <NewPill count={pillCount} back={chrome.back} onJump={jumpNew} onBack={() => { stopHold(); returnPlace.goBack(); }} onDrawn={pillOnRow ? placePill : undefined} />
+      <NewPill count={pillCount} back={chrome.back} onJump={questionsOnly.leave(jumpNew)} onBack={questionsOnly.leave(() => { stopHold(); returnPlace.goBack(); })} onDrawn={pillOnRow ? placePill : undefined} />
     </div>
   );
 
@@ -4405,7 +4405,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       acts, ...(only ? { only } : {}),
     };
   };
-  const speakerOf = (m: InboxMessageWire) => (m.author.kind === 'agent' ? (speakerNames?.get(m.author.session ?? '') ?? sessionNames.get(m.author.session ?? '') ?? [messageAuthorName(m), labelOf(sessionLabels, m.author.session)].filter(Boolean).join(' · ')) : messageAuthorName(m));
+  /** Who wrote a message, as the thread names them (thread/speaker.ts): its heads and bodies, and the questions view's. */
+  const speakerOf = (m: InboxMessageWire) => threadSpeaker(m, m.author.kind === 'agent' ? (speakerNames?.get(m.author.session ?? '') ?? sessionNames.get(m.author.session ?? '') ?? null) : null, m.author.kind === 'agent' ? (labelOf(sessionLabels, m.author.session) ?? null) : null);
+  const sendStrip = <SendStrip outbox={outbox} machine={machine} onDismiss={onDismissOutbox} sends={sendsDrawn} announced={announced} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={runLine ?? null} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
@@ -4621,7 +4623,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 review={pullReview}
               />
             )}
-            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} at="head" count={openQ.questions.filter((q) => !q.picked).length + openActions.length} />}{artifactsButton && (
+            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total} />}{artifactsButton && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
@@ -4817,11 +4819,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           // append to, so it never proves who wrote (the agent's name and mark stay, and the server refuses "You").
           // In a thread with two or more sessions the header's name for the session leads, its agent in the mark,
           // the tooltip and after it for a screen reader: "Billing refactor", heard "Billing refactor, Claude Code".
-          const kind = message.author.kind === 'agent' ? messageAuthorName(message) : null;
-          const sessionName = message.author.kind === 'agent' ? (speakerNames?.get(message.author.session ?? '') ?? sessionNames.get(message.author.session ?? '') ?? null) : null;
-          const named = sessionName && sessionName !== kind ? sessionName : null;
-          const authorLabel = message.author.kind === 'agent' && !named ? labelOf(sessionLabels, message.author.session) : null;
-          const name = named ?? kind ?? message.coordinator_note?.name ?? 'You'; // a coordinator's message: its name, never "You"
+          const { kind, named, label: authorLabel, name } = speakerOf(message); // one rule with the questions view: thread/speaker.ts
           const labelled = authorLabel ? authorWithLabel(name, authorLabel) : null;
           const nameTip = named ? `${named} · ${kind}` : (labelled?.shown ?? name);
           const nameSaid = named ? `${named}, ${kind}` : (labelled?.spoken ?? name);
@@ -5153,20 +5151,20 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         })}
         {threadMoves.end.map((move) => moveLine(move))}
         {reviewView && <ReviewViewNote view={reviewView} />}
-        {/* Linked machines: what the person sent here that the thread's machine has not taken yet (HeldWrites.tsx). */}
-        <HeldWrites entries={outbox} machine={machine} onDismiss={onDismissOutbox} />
-        <SendingReply sends={sendsDrawn} held={outbox} machine={machine} />
+        {/* Held replies, "Sending…", the live region (thread/SendStrip.tsx): at the questions view's end while it is on. */}
+        {!questionsOnly.on && sendStrip}
         {(showNew || returnPlace.here !== null) && !phone && newPill}
-        <div className="ib-sr" aria-live="polite" data-fold-live="">{announced}</div>
         {footHeld.live(error, true)}
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
       </div>
       {questionsOnly.on && !artifactsOn && (
-        <QuestionsOnlyView state={questionsOnly} messages={thread.messages} open={{ questions: openQ.questions, actions: openActions }} live={liveMessage} nameOf={speakerOf} jump={jumpTo}
-          card={(m, key) => voice.others.wrap(<MessageView data={bodyData(m, messageAuthorName(m), key)} draw={drawMessageBody} />)} whole={(m) => (isPermMessage(m) ? permCard(m) : null)}
-          actions={(m, keys) => drawActionItems(bodyData(m, messageAuthorName(m)), [...(m.questions ?? []), ...(m.actions ?? [])].filter((a, i, all) => keys.includes(a.key) && all.findIndex((b) => b.key === a.key) === i))}
-          inFile={(m, key) => { const asked = m.questions?.find((q) => q.key === key)?.attachment; return asked ? (allFiles.find((a) => a.id === asked.id)?.name ?? null) : null; }} />
+        <QuestionsOnlyView
+          state={questionsOnly} messages={thread.messages} open={{ questions: openQ.questions, actions: openActions }} live={liveMessage} speaker={speakerOf} jump={jumpTo} files={allFiles} tail={sendStrip}
+          card={(m, key, name) => voice.others.wrap(<MessageView data={bodyData(m, name, key)} draw={drawMessageBody} />)}
+          whole={(m) => (isPermMessage(m) ? permCard(m) : null)}
+          actions={(m, records, name) => drawActionItems(bodyData(m, name), records)}
+        />
       )}
       {/* An html block opened big from the Artifacts grid or wall (HtmlArtifactOpen.tsx), with the message's own comments. */}
       <HtmlArtifactOpen threadId={thread.thread_id} messages={thread.messages} commentsOf={(m) => ((m.author.kind === 'agent' || !isInboxNote(m)) && liveMessage(m) ? (messageComments.get(m.id) ?? NO_ANNOTATIONS) : null)} acts={acts} />
@@ -5349,7 +5347,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   triggerRef={reaskRef}
                   phone={phone}
                   measure={measureOpenQuestions}
-                  onPick={(q) => jumpTo({ kind: 'question', messageId: q.messageId, key: q.key })}                  onPickAction={(a) => jumpTo({ kind: 'action', messageId: a.messageId, key: a.key })}
+                  onPick={(q) => jumpTo({ kind: 'question', messageId: q.messageId, key: q.key })}
+                  onPickAction={(a) => jumpTo({ kind: 'action', messageId: a.messageId, key: a.key })}
                   onSetSkipped={setSkippedFromList}
                   rowForm={rowFit && footStatusShown ? footRowOpenQuestionsForm(rowFit.level, rowFit.max) : null}
                   openRequest={openItemsRequest}
@@ -5360,7 +5359,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 />
               )}
               {/* The agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
-              <QuestionsOnlySwitch state={questionsOnly} at="foot" count={openQ.questions.filter((q) => !q.picked).length + openActions.length} />{stepLists.length > 0 && (
+              {stepLists.length > 0 && (
                 <StepsButton
                   lists={stepLists}
                   phone={phone}
