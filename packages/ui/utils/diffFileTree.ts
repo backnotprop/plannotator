@@ -11,6 +11,11 @@
  * - when the whole tree is one root folder holding only files, that folder is
  *   unwrapped and the files sit at the root;
  * - a folder's +/- counts are the sums of everything under it.
+ * - one row per path: when a path is a file in one change and a folder in
+ *   another (`docs` deleted while `docs/index.md` is added), the folder row
+ *   wins and the same-path file stays out of the tree. Callers draw it as a
+ *   row of its own (`reviewFiles`' `loose`), because a tree keyed by path,
+ *   Pierre's included, cannot hold two rows of the same path.
  */
 
 /** Change status a tree row can show. 'binary' is a host-facing extra; the
@@ -87,11 +92,13 @@ function trieToNodes<F extends DiffFileTreeFile>(
     const fullPath = parentPath ? `${parentPath}/${name}` : name;
 
     // A node that is a file and a folder at once (a file replaced by a
-    // directory of the same name) has both rows: dropping either would hide a
-    // changed file from the tree, j/k and Next/Prev change.
+    // directory of the same name) gets the folder row only: a tree keyed by
+    // path cannot hold both, and the folder keeps every file beneath it
+    // reachable. The same-path file stays out of the tree, so the caller draws
+    // it after the tree as a row of its own.
     const children = child.children.size > 0 ? trieToNodes(child, fullPath, depth + 1) : undefined;
 
-    if (child.file) {
+    if (child.file && !children) {
       fileNodes.push({
         type: 'file',
         name,

@@ -82,21 +82,24 @@ describe('buildDiffFileTree', () => {
     expect(getVisualFileOrder(tree)).toEqual([1, 0]);
   });
 
-  test('a file and a folder of the same path both keep their changed files', () => {
+  test('a file and a folder of the same path keep the folder row and every file under it', () => {
     // A commit can turn a file into a directory of the same name: `pkg/config`
     // is deleted while `pkg/config/schema.ts` is added, in one diff.
     const files = [
       f('pkg/config', { status: 'deleted', deletions: 2 }),
       f('pkg/config/schema.ts', { status: 'added', additions: 2 }),
+      f('README.md'),
     ];
     const tree = buildDiffFileTree(files);
-    expect(outline(tree)).toEqual(['0:d:pkg', '1:d:config', '2:f:schema.ts', '1:f:config']);
-    // Both files stay reachable from j/k and Next/Prev change.
-    expect(getVisualFileOrder(tree)).toEqual([1, 0]);
-    // The folder counts every changed file under it, the same-path file too.
-    expect([tree[0].additions, tree[0].deletions]).toEqual([2, 2]);
-    // Neither input order may lose one of them.
-    expect(getVisualFileOrder(buildDiffFileTree([files[1], files[0]])).sort()).toEqual([0, 1]);
+    // One row per path: the folder row wins, and its file stays in the tree.
+    // The deleted file of the same path is the caller's loose row (a tree keyed
+    // by path, Pierre's included, cannot hold two rows of one path).
+    expect(outline(tree)).toEqual(['0:d:pkg/config', '1:f:schema.ts', '0:f:README.md']);
+    expect(getVisualFileOrder(tree)).toEqual([1, 2]);
+    // The folder counts what sits under it.
+    expect([tree[0].additions, tree[0].deletions]).toEqual([2, 0]);
+    // Neither input order may drop the folder's file.
+    expect(outline(buildDiffFileTree([files[1], files[0], files[2]]))).toEqual(outline(tree));
   });
 
   test('empty input is an empty tree', () => {
