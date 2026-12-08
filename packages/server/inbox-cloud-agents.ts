@@ -70,6 +70,11 @@ export interface InboxCloudAgent {
 export const INBOX_CLOUD_SESSION_IDLE_MS = 7 * 24 * 60 * 60_000;
 const CALL_STAMP_MS = 60_000;
 
+/** False for a cloud session that ended or has not called within INBOX_CLOUD_SESSION_IDLE_MS. */
+export function cloudAgentRunning(agent: InboxCloudAgent, nowMs: number): boolean {
+  return !isCloudSessionChild(agent) || (!agent.ended_at && nowMs - Date.parse(agent.last_call_at ?? agent.created_at) < INBOX_CLOUD_SESSION_IDLE_MS);
+}
+
 /** The most cloud sessions one environment pairing keeps. Past it, the oldest ended one goes first. */
 export const INBOX_CLOUD_SESSIONS_MAX = 500;
 
@@ -328,9 +333,6 @@ export function createInboxCloudAgents(options: {
   const lastCall = new Map<string, number>();
   const lastCallOf = (agent: InboxCloudAgent) => lastCall.get(`${agent.parent} ${agent.remote?.kind} ${agent.remote?.id}`) ?? Date.parse(agent.last_call_at ?? agent.created_at);
 
-  /** False for a cloud session that ended or has not called within INBOX_CLOUD_SESSION_IDLE_MS. */
-  const running = (agent: InboxCloudAgent): boolean => !isCloudSessionChild(agent) || (!agent.ended_at && now().getTime() - lastCallOf(agent) < INBOX_CLOUD_SESSION_IDLE_MS);
-
   /** A label another session of the pairing already has gets the end of this session's id added. */
   const sessionName = (label: string, parent: string, id: string, self?: string): string => {
     const taken = agents.some((candidate) => candidate.parent === parent && candidate.session !== self && !candidate.ended_at && candidate.name === label);
@@ -486,7 +488,6 @@ export function createInboxCloudAgents(options: {
     },
     byDevice: (deviceId: string) => agents.find((agent) => agent.device_id === deviceId) ?? null,
     wakes,
-    running,
     child,
     nameFromThread,
     markEnded,

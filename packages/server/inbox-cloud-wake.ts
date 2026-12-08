@@ -14,7 +14,7 @@ import {
 import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
 import { coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { cloudAgentWakes, hasCloudWake, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
+import { cloudAgentRunning, cloudAgentWakes, hasCloudWake, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
 import { postCloudWebhook, type CloudPostResult } from "./inbox-cloud-post";
 import { defaultCloudSessionWakers, sendToCloudSession, type InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
 import { swarmNoticeOf } from "./inbox-swarm-wake";
@@ -74,7 +74,7 @@ export function createInboxCloudWake(options: {
   const pinAll = (list: readonly InboxCloudAgent[]) => {
     const seen = new Set<string>();
     for (const agent of list) {
-      if ((inboxCloudSessionKindOf(agent.preset) && !agent.parent) || !agents.running(agent)) continue;
+      if ((inboxCloudSessionKindOf(agent.preset) && !agent.parent) || !cloudAgentRunning(agent, now())) continue;
       seen.add(agent.session);
       options.pin(agent.session, agents.homeRoot(agent), agent.name, inboxCloudHostOf(agent.preset));
       pinned.set(agent.session, agent.name);
