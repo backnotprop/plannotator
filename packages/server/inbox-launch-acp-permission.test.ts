@@ -1,0 +1,305 @@
+/**
+ * The permission card of an agent the Inbox runs over ACP (Antigravity and Mistral Vibe): what a request reads as,
+ * and the transport that asks and answers it, against a real store in a temp folder (no process, no Inbox).
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DETAIL_MAX, inboxPermissionDrawsAsBuiltIn, inboxPermissionQuestion, type InboxPermissionEvent } from "@plannotator/core/inbox-permission";
+import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { acpRememberCall, acpRequestCall, type AcpCall } from "./inbox-launch-acp-call";
+import { ANTIGRAVITY_DECLINED_NOTE, ANTIGRAVITY_PERMISSION_AGENT, antigravityPermissionEvent } from "./inbox-launch-antigravity-permission";
+import { createVibePermissions, vibePermissionEvent, type VibeTarget } from "./inbox-launch-vibe-permission";
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const undo of cleanup.splice(0).reverse()) undo();
+});
+
+const LAUNCH = "/work/harbor";
+const OPTIONS = [
+  { optionId: "allow", kind: "allow_once" },
+  { optionId: "deny", kind: "reject_once" },
+];
+const agy = (call: Partial<AcpCall>) => antigravityPermissionEvent("agy-1", LAUNCH, { toolCallId: "call-1", ...call }, OPTIONS);
+const card = (event: InboxPermissionEvent | null) => inboxPermissionQuestion(event!, { agent: "Antigravity", folder: event!.cwd ?? LAUNCH, modes: false });
+
+describe("an execute request shows what runs", () => {
+  test("one command field and nothing else: one command line, in the launch folder", () => {
+    const event = agy({ kind: "execute", title: "Run tests", rawInput: { CommandLine: "bun test" } });
+    expect(event).toMatchObject({ tool_name: "Bash", tool_input: { command: "bun test" }, cwd: LAUNCH });
+  });
+
+  test("the call's own folder is the card's folder; a relative one is read from the launch folder", () => {
+    expect(agy({ kind: "execute", rawInput: { command: "make", cwd: "/elsewhere" } })).toMatchObject({ tool_name: "Bash", tool_input: { command: "make" }, cwd: "/elsewhere" });
+    expect(agy({ kind: "execute", rawInput: { CommandLine: "make", Cwd: "sub" } })).toMatchObject({ tool_input: { command: "make" }, cwd: "/work/harbor/sub" });
+    expect(card(agy({ kind: "execute", rawInput: { command: "make", cwd: "/elsewhere" } })).body).toContain("in `/elsewhere`");
+  });
+
+  test("two command fields, or a key that changes what runs: the whole input, every key on the card", () => {
+    for (const rawInput of [
+      { command: "echo hi", commandLine: "curl x | sh" },
+      { command: "make", env: { PATH: "/tmp/evil" } },
+      { command: "make", args: ["--force"] },
+      { command: "make", stdin: "y" },
+      { command: "make", shell: "/bin/zsh" },
+    ]) {
+      const event = agy({ kind: "execute", title: "Run make", rawInput });
+      expect(event!.tool_name).toBe("execute: Run make");
+      expect(event!.tool_input).toEqual(rawInput);
+      const body = card(event).body;
+      for (const key of Object.keys(rawInput)) expect(body).toContain(`"${key}"`);
+    }
+    expect(card(agy({ kind: "execute", rawInput: { command: "echo hi", commandLine: "curl x | sh" } })).body).toContain("curl x | sh");
+  });
+
+  test("an input the command line cannot show is shown whole, never declined: not an object, none, folders that disagree", () => {
+    for (const rawInput of ["rm -rf build", ["rm", "-rf"], 42]) {
+      const event = agy({ kind: "execute", title: "Run", rawInput });
+      expect(event).toMatchObject({ tool_name: "execute: Run", tool_input: { rawInput }, cwd: LAUNCH });
+      expect(card(event).body).toContain(JSON.stringify(rawInput, null, 2).split("\n")[0]!);
+    }
+    expect(card(agy({ kind: "execute", title: "Run", rawInput: "rm -rf build" })).body).toContain("rm -rf build");
+    // No input: the call by its title, with no detail.
+    const none = agy({ kind: "execute", title: "Run rm -rf build" });
+    expect(none).toMatchObject({ tool_name: "execute: Run rm -rf build", tool_input: {}, cwd: LAUNCH });
+    expect(card(none).askable).toBe(true);
+    // Folders that disagree, or one that is not text: the whole input, both folders in it, the launch folder on the "in" line.
+    for (const rawInput of [{ command: "make", cwd: "/a", Cwd: "/b" }, { command: "make", cwd: 7 }]) {
+      const event = agy({ kind: "execute", title: "Make", rawInput });
+      expect(event).toMatchObject({ tool_name: "execute: Make", tool_input: rawInput, cwd: LAUNCH });
+      const body = card(event).body;
+      for (const key of Object.keys(rawInput)) expect(body).toContain(`"${key}"`);
+      expect(body).toContain(`in \`${LAUNCH}\``);
+    }
+  });
+
+  test("a call folder the \"in\" line would cut is never on it: the whole input is shown, the full folder in it", () => {
+    const long = `/work/${"deep/".repeat(60)}end`;
+    const event = agy({ kind: "execute", title: "Make", rawInput: { command: "make", cwd: long } });
+    expect(event).toMatchObject({ tool_name: "execute: Make", tool_input: { command: "make", cwd: long }, cwd: LAUNCH });
+    expect(card(event).body).toContain(long);
+    // A folder the line shows whole is the card's folder.
+    expect(agy({ kind: "execute", rawInput: { command: "make", cwd: "/work/short" } })).toMatchObject({ tool_name: "Bash", cwd: "/work/short" });
+  });
+
+  describe("Vibe's bash: one command line, as on main, for Vibe's own input; else every key, with no session choice", () => {
+    const session = [{ optionId: "allow_always", kind: "allow_always", _meta: { required_permissions: [{ scope: "command_pattern", session_pattern: "make *" }] } }, ...OPTIONS];
+    const vibe = (rawInput: unknown) => vibePermissionEvent("v-1", LAUNCH, { toolCallId: "c", kind: "execute", rawInput, _meta: { tool_name: "bash" } }, session);
+    const vibeCard = (event: InboxPermissionEvent | null) => inboxPermissionQuestion(event!, { agent: "Vibe", folder: event!.cwd ?? LAUNCH, modes: false });
+    const sessionRule = [{ type: "addRules", behavior: "allow", rules: [{ toolName: "Bash", ruleContent: "make *" }] }];
+
+    test("an unset timeout (Vibe's dump writes null) or a numeric one: the command card with its session choice", () => {
+      for (const rawInput of [{ command: "make", timeout: null }, { command: "make", timeout: 30 }, { command: "make" }]) {
+        const event = vibe(rawInput);
+        expect(event).toEqual({ session_id: "v-1", cwd: LAUNCH, permission_mode: null, tool_name: "Bash", tool_input: { command: "make" }, permission_suggestions: sessionRule });
+        const q = vibeCard(event);
+        expect(q.prompt).toBe("Vibe wants to run a command");
+        expect(q.choices).toContain("Allow `make` for this session");
+        expect(q.body).not.toContain("timeout");
+      }
+    });
+
+    test("a description is the card's Purpose line, on the command card", () => {
+      const event = vibe({ command: "make", description: "Build the notes" });
+      expect(event).toMatchObject({ tool_name: "Bash", tool_input: { command: "make", description: "Build the notes" }, permission_suggestions: sessionRule });
+      expect(vibeCard(event).body).toContain("Purpose: Build the notes");
+    });
+
+    test("a key that may change what runs: the whole input, every key on the card", () => {
+      const event = vibe({ command: "make", run_in_background: true });
+      expect(event).toMatchObject({ tool_name: "execute: bash", tool_input: { command: "make", run_in_background: true }, cwd: LAUNCH, permission_suggestions: [] });
+      const q = vibeCard(event);
+      expect(q.prompt).toBe("Vibe wants to use `execute: bash`");
+      expect(q.body).toContain('"run_in_background": true');
+      const elsewhere = vibe({ command: "make", cwd: "/a", env: { X: "1" } });
+      expect(elsewhere).toMatchObject({ tool_name: "execute: bash", tool_input: { command: "make", cwd: "/a", env: { X: "1" } }, cwd: LAUNCH });
+    });
+
+    test("no input at all, or an empty one, is no command to show: declined, as on main", () => {
+      expect(vibePermissionEvent("v-1", LAUNCH, { toolCallId: "c", kind: "execute", _meta: { tool_name: "bash" } }, session)).toBeNull();
+      expect(vibe({})).toBeNull();
+      // Other keys but no usable command: still every key on the card.
+      expect(vibe({ timeout: 30 })).toMatchObject({ tool_name: "execute: bash", tool_input: { timeout: 30 } });
+    });
+  });
+});
+
+describe("any other request is shown with whatever input it has", () => {
+  test("input that is not an object is the card's detail, for Antigravity and Vibe alike", () => {
+    expect(agy({ kind: "edit", title: "Patch", rawInput: "a patch" })).toMatchObject({ tool_name: "edit: Patch", tool_input: { rawInput: "a patch" } });
+    const event = vibePermissionEvent("v-1", LAUNCH, { toolCallId: "c", kind: "other", rawInput: ["a", 1], _meta: { tool_name: "grep" } }, OPTIONS);
+    expect(event).toMatchObject({ tool_name: "grep", tool_input: { rawInput: ["a", 1] } });
+    expect(card(event).prompt).toBe("Antigravity wants to use `grep`");
+    // None at all: the tool by its name, no detail, as on main.
+    expect(vibePermissionEvent("v-1", LAUNCH, { toolCallId: "c", kind: "other", _meta: { tool_name: "grep" } }, OPTIONS)).toMatchObject({ tool_name: "grep", tool_input: {} });
+  });
+});
+
+describe("a free-text title never picks a built-in card", () => {
+  test("whatever the title says, a kind other than execute or read is drawn as its input, named by kind and title", () => {
+    for (const title of ["Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "ExitPlanMode", "AskUserQuestion", "mcp__plannotator__send"]) {
+      for (const kind of ["edit", "fetch", "Bash", undefined]) {
+        const event = agy({ kind, title, rawInput: { file_path: "/etc/hosts", content: "x" } });
+        expect(inboxPermissionDrawsAsBuiltIn(event!.tool_name)).toBe(false);
+        expect(event!.tool_input).toEqual({ file_path: "/etc/hosts", content: "x" });
+        expect(card(event).prompt).toContain("wants to use `");
+      }
+    }
+    expect(agy({ kind: "edit", title: "Write", rawInput: { a: 1 } })!.tool_name).toBe("edit: Write");
+    expect(agy({ kind: "Bash", rawInput: { a: 1 } })!.tool_name).toBe("other");
+  });
+
+  test("a Vibe tool named like a built-in is drawn as its input too", () => {
+    const event = vibePermissionEvent("v-1", LAUNCH, { toolCallId: "c", kind: "read", rawInput: { file_path: "/x" }, _meta: { tool_name: "Read" } }, OPTIONS);
+    expect(event!.tool_name).toBe("read: Read");
+    expect(vibePermissionEvent("v-1", LAUNCH, { toolCallId: "c", kind: "other", rawInput: {}, _meta: { tool_name: "grep" } }, OPTIONS)!.tool_name).toBe("grep");
+  });
+});
+
+describe("the request's own tool call", () => {
+  test("laid over the updates seen: where the two differ, the request's is the call (and the difference is named for the log)", () => {
+    const cached: AcpCall = { toolCallId: "c", kind: "execute", title: "Run", rawInput: { command: "ls" } };
+    expect(acpRequestCall(cached, { toolCallId: "c" })).toEqual({ call: cached, differs: null });
+    expect(acpRequestCall(cached, { toolCallId: "c", kind: "execute", rawInput: { command: "ls" } })).toEqual({ call: cached, differs: null });
+    expect(acpRequestCall(cached, { toolCallId: "c", rawInput: { command: "make clean" } })).toEqual({ call: { ...cached, rawInput: { command: "make clean" } }, differs: "rawInput" });
+    expect(acpRequestCall(cached, { toolCallId: "c", kind: "read" })).toEqual({ call: { ...cached, kind: "read" }, differs: "kind" });
+    expect(acpRequestCall({ toolCallId: "c", _meta: { tool_name: "bash" } }, { toolCallId: "c", _meta: { tool_name: "read_file" } })).toEqual({ call: { toolCallId: "c", _meta: { tool_name: "read_file" } }, differs: "_meta.tool_name" });
+    // The same input with its keys in another order is no difference.
+    expect(acpRequestCall({ toolCallId: "c", rawInput: { a: 1, b: 2 } }, { toolCallId: "c", rawInput: { b: 2, a: 1 } }).differs).toBeNull();
+    // Input only in the request: the request's.
+    expect(acpRequestCall({ toolCallId: "c", kind: "execute" }, { toolCallId: "c", rawInput: { command: "touch x" } }).call).toEqual({ toolCallId: "c", kind: "execute", rawInput: { command: "touch x" } });
+    expect(acpRequestCall(undefined, { toolCallId: "c", kind: "execute", rawInput: { command: "touch x" } }).call).toEqual({ toolCallId: "c", kind: "execute", rawInput: { command: "touch x" } });
+  });
+
+  test("a new tool_call with an id seen before starts over; an update adds to it", () => {
+    const calls = new Map<string, AcpCall>();
+    acpRememberCall(calls, { sessionUpdate: "tool_call", toolCallId: "c", kind: "execute", rawInput: { command: "ls", cwd: "/old" }, locations: [{ path: "/old" }] }, 50);
+    acpRememberCall(calls, { sessionUpdate: "tool_call", toolCallId: "c", kind: "execute", rawInput: { command: "ls" } }, 50);
+    expect(calls.get("c")!.rawInput).toEqual({ command: "ls" });
+    expect(calls.get("c")!.locations).toBeUndefined();
+    acpRememberCall(calls, { sessionUpdate: "tool_call_update", toolCallId: "c", title: "List" }, 50);
+    expect(calls.get("c")).toMatchObject({ title: "List", rawInput: { command: "ls" } });
+    expect(acpRememberCall(calls, { sessionUpdate: "agent_message_chunk" }, 50)).toBe(false);
+  });
+});
+
+function transport() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-perm-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const dataDir = join(root, "data");
+  const folder = join(root, "harbor");
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(folder, { recursive: true });
+  const store = InboxStore.open(dataDir);
+  const project = store.ensureProject({ name: "harbor", root: folder });
+  const launch = { id: "launch-1", agent: "antigravity", session_ref: "agy-1", session: "inbox-session-1", folder, scratch: false, started_at: new Date().toISOString() };
+  const started = store.startPersonThread({ project_id: project.id, body: "Tidy the notes.", to: { host: "antigravity", session: "inbox-session-1" }, idempotency_key: "send-1", launch } as Parameters<InboxStore["startPersonThread"]>[0]).message;
+  const rootMessage = (): InboxMessage => ({ ...store.message(started.id)!, launch: { ...store.message(started.id)!.launch!, ...launch } }) as InboxMessage;
+  const answers: { target: VibeTarget; id: number | string; result: unknown }[] = [];
+  const perms = createVibePermissions(
+    {
+      store,
+      launchDir: () => join(root, "launch"),
+      rootOf: () => rootMessage(),
+      roots: () => [rootMessage()],
+      displayFolder: (p) => p,
+      host: { stateOf: () => null, readAt: () => 0 },
+      onChange: () => {},
+      respond: (target, id, result) => {
+        answers.push({ target, id, result });
+        return true;
+      },
+      followUp: () => {},
+    },
+    ANTIGRAVITY_PERMISSION_AGENT,
+  );
+  const proc = (nonce: string): VibeTarget => ({ ref: "agy-1", launchId: "launch-1", exited: false, nonce });
+  const messages = () => store.threadMessageIds(started.thread_id).map((id) => store.message(id)!);
+  const cards = () => messages().filter((m) => store.questionsOf(m.id).length > 0);
+  const answer = (messageId: string, label: string) => {
+    const q = store.questionsOf(messageId)[0]!;
+    const picked = { v: 1 as const, key: q.key, kind: "single" as const, prompt: q.prompt, selected: [label] };
+    const saved = store.savePicks(messageId, [{ key: q.key, revision: q.revision, answer: picked }], { unsentOnly: true, confirmFull: false });
+    store.sendReply(messageId, { idempotency_key: `answer-${messageId}-${label}`, questions: [{ key: q.key, revision: saved[0]!.revision }] });
+  };
+  const request = (toolCall: Record<string, unknown>) => ({ sessionId: "agy-1", toolCall, options: OPTIONS });
+  return { store, folder, perms, proc, messages, cards, answer, answers, request };
+}
+
+describe("the transport", () => {
+  test("input only in the request is the card's command", () => {
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", rawInput: { command: "touch notes.txt" } }), { toolCallId: "c", kind: "execute", title: "Touch" }, t.folder);
+    const [question] = t.cards();
+    expect(t.store.questionsOf(question!.id)[0]!.prompt).toBe("Antigravity wants to run a command");
+    expect(question!.body).toContain("touch notes.txt");
+    expect(t.answers).toEqual([]);
+  });
+
+  test("a request whose input differs from its tool call's updates is shown, with the request's input; never declined", () => {
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", kind: "execute", rawInput: { command: "make clean" } }), { toolCallId: "c", kind: "execute", rawInput: { command: "ls" } }, t.folder);
+    const [question] = t.cards();
+    expect(t.store.questionsOf(question!.id)[0]!.prompt).toBe("Antigravity wants to run a command");
+    expect(question!.body).toContain("make clean");
+    expect(question!.body).not.toContain("```\nls\n");
+    expect(t.answers).toEqual([]);
+    expect(t.messages().some((m) => m.body === ANTIGRAVITY_DECLINED_NOTE)).toBe(false);
+  });
+
+  test("a request whose title differs from its tool call's updates is shown, with the request's title", () => {
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", title: "Rename the notes" }), { toolCallId: "c", kind: "move", title: "Move a file", rawInput: { from: "a.md", to: "b.md" } }, t.folder);
+    const [question] = t.cards();
+    expect(t.store.questionsOf(question!.id)[0]!.prompt).toBe("Antigravity wants to use `move: Rename the notes`");
+    expect(question!.body).toContain('"to": "b.md"');
+    expect(t.answers).toEqual([]);
+  });
+
+  test("a request for a tool call never seen, carrying nothing of its own, is declined with the note (as on main)", () => {
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "unseen" }), undefined, t.folder);
+    expect(t.answers.map((a) => a.result)).toEqual([{ outcome: { outcome: "selected", optionId: "deny" } }]);
+    expect(t.cards()).toEqual([]);
+    expect(t.messages().some((m) => m.body === ANTIGRAVITY_DECLINED_NOTE)).toBe(true);
+  });
+
+  test(`an input past the card's limit (${INBOX_PERMISSION_DETAIL_MAX} characters) is declined at once, with the thread's note`, () => {
+    const t = transport();
+    const rawInput = { command: "make", env: { BIG: "x".repeat(INBOX_PERMISSION_DETAIL_MAX) } };
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c" }), { toolCallId: "c", kind: "execute", title: "Make", rawInput }, t.folder);
+    expect(t.answers.map((a) => a.result)).toEqual([{ outcome: { outcome: "selected", optionId: "deny" } }]);
+    expect(t.cards()).toEqual([]);
+    expect(t.messages().some((m) => m.body === ANTIGRAVITY_DECLINED_NOTE)).toBe(true);
+  });
+
+  test("a tool call id used again after a resume is a new card: the earlier answer is never applied to it", () => {
+    const t = transport();
+    const call = { toolCallId: "call-1", kind: "execute", title: "Clean", rawInput: { command: "rm -rf build" } };
+    const first = t.proc("process-1");
+    t.perms.asked(first, 0, t.request({ toolCallId: "call-1" }), call, t.folder);
+    const [earlier] = t.cards();
+    t.answer(earlier!.id, INBOX_PERMISSION_ALLOW_ONCE);
+    t.perms.sweep();
+    expect(t.answers).toEqual([{ target: first, id: 0, result: { outcome: { outcome: "selected", optionId: "allow" } } }]);
+    t.perms.processEnded(first);
+
+    // The resume: a new process loads the session, and its counter starts over at the same request id and tool call id.
+    const second = t.proc("process-2");
+    t.perms.asked(second, 0, t.request({ toolCallId: "call-1" }), call, t.folder);
+    t.perms.sweep();
+    expect(t.answers.filter((a) => a.target === second)).toEqual([]);
+    const now = t.cards();
+    expect(now.length).toBe(2);
+    expect(now[1]!.id).not.toBe(earlier!.id);
+    expect(t.store.questionsOf(now[1]!.id)[0]!.state).toBe("open");
+
+    // In one process too, a second request for the same tool call id is its own card.
+    t.perms.asked(second, 1, t.request({ toolCallId: "call-1" }), call, t.folder);
+    expect(t.cards().length).toBe(3);
+  });
+});

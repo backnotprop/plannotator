@@ -342,6 +342,22 @@ const DRAWN_KEYS: Record<string, string[]> = {
 };
 
 /**
+ * Whether the card draws a tool of this name in its own way (a command, a file, a page, an MCP tool's server, or a tool
+ * the hook never answers). A name built from an agent's free text (a title) must never be one of these.
+ */
+export function inboxPermissionDrawsAsBuiltIn(name: string): boolean {
+  return Object.hasOwn(DRAWN_KEYS, name) || isPassThroughTool({ tool_name: name }) || /^mcp__(.+?)__(.+)$/.test(name);
+}
+
+/** The longest folder the card's "in" line shows; a longer one is cut. */
+const FOLDER_LINE_MAX = 200;
+
+/** Whether the card's "in" line shows this folder exactly as written: not cut, no space or invisible character changed. */
+export function inboxPermissionFolderShownWhole(folder: string): boolean {
+  return oneLine(folder, FOLDER_LINE_MAX) === folder;
+}
+
+/**
  * The rest of the input, when the card draws a tool's input in parts: every key it does not draw
  * (a MultiEdit edit it cannot show as a change, a notebook cell's id and mode, a WebSearch's domain
  * lists, anything a newer Claude Code adds), shown as JSON so nothing the person allows is hidden.
@@ -467,7 +483,7 @@ export function inboxPermissionQuestion(event: InboxPermissionEvent, options: { 
   if (purpose) lines.push(`Purpose: ${purpose}`, "");
   if (options.note) lines.push(`${NOTE}${oneLine(options.note, 300)}`, "");
   if (options.handoff) lines.push(`${HANDOFF}${oneLine(options.handoff, 300)}`, "");
-  lines.push(`in ${code(oneLine(options.folder, 200))}`, "", ":::question", prompt, "");
+  lines.push(`in ${code(oneLine(options.folder, FOLDER_LINE_MAX))}`, "", ":::question", prompt, "");
   for (const choice of choices) lines.push(`- [ ] ${choice}`);
   lines.push(":::");
   const askable =
