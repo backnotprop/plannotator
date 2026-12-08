@@ -971,7 +971,7 @@ describe("On this computer's routes (inbox-local-work.ts)", () => {
     expect([offWrite.status, ((await offWrite.json()) as { code: string }).code]).toEqual([409, "code_review_off"]);
   });
 
-  test("the person's comments on local work: kept and read back by the window; `changes=last` with a branch refused", async () => {
+  test("the person's comments on local work: kept and read back by the window; a branch with Uncommitted, or one that isn't a local branch, refused", async () => {
     const w = await world();
     await w.setCodeReview(true);
     await w.call("send_message", { body: "Working on retries." });
@@ -987,11 +987,11 @@ describe("On this computer's routes (inbox-local-work.ts)", () => {
     // Another window's write on the list before this one: refused, not written over.
     const stale = await write({ project: id, changes: "uncommitted", rev: 0, comments: [] });
     expect([stale.status, ((await stale.json()) as { code: string }).code]).toEqual([409, "local_review_stale"]);
-    for (const path of [`/api/inbox/reviews/local/comments?project=${id}&changes=last&branch=main`, `/api/inbox/reviews/local/diff?project=${id}&changes=last&branch=main`]) {
+    for (const path of [`/api/inbox/reviews/local/comments?project=${id}&changes=uncommitted&branch=main`, `/api/inbox/reviews/local/diff?project=${id}&changes=last&branch=no-such-branch`]) {
       const res = await fetch(`${w.base}${path}`, { headers: sameOrigin });
       expect([path, res.status]).toEqual([path, 400]);
     }
-    expect((await write({ project: id, changes: "last", branch: "main", rev: 0, comments: [] })).status).toBe(400);
+    expect((await write({ project: id, changes: "uncommitted", branch: "main", rev: 0, comments: [] })).status).toBe(400);
   });
 
   test("the window reads the project folder's uncommitted changes, and their diff; a bad branch name is refused", async () => {

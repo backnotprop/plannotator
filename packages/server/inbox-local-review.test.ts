@@ -108,8 +108,8 @@ describe("local review comments", () => {
     expect(read).toEqual({ status: 200, body: { comments: [comment("c1", "One.")], rev: wrote.body.rev } });
     expect(route({ project: "prj_harbor", changes: "uncommitted", comments: [] }, true).status).toBe(400);
     expect(route({ project: "prj_harbor", changes: "uncommitted", rev: 0, comments: [] }, true)).toMatchObject({ status: 409, body: { code: "local_review_stale" } });
-    expect(route({ project: "prj_harbor", changes: "last", branch: "main" }).status).toBe(400);
-    expect(route({ project: "prj_harbor", changes: "last", branch: "main", rev: 0, comments: [] }, true).status).toBe(400);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", branch: "main" }).status).toBe(400);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", branch: "main", rev: 0, comments: [] }, true).status).toBe(400);
     expect(route({ project: "prj_other", changes: "uncommitted" }).status).toBe(400);
     expect(route({ project: "prj_harbor", changes: "branch", branch: "--output=/tmp/x" }).status).toBe(400);
     expect(route({ project: "prj_harbor", changes: "uncommitted", rev: wrote.body.rev, comments: [{ text: "no id" }] }, true).status).toBe(400);
@@ -147,10 +147,24 @@ describe("local review comments", () => {
   });
 
   test("what a request may name and write", () => {
-    expect(localReviewWorkOf("prj_harbor", "uncommitted", null)).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null });
-    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths")).toEqual({ project: "prj_harbor", changes: "branch", branch: "charlie/berths" });
+    expect(localReviewWorkOf("prj_harbor", "uncommitted", null)).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: null });
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths")).toEqual({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", folder: null });
     expect(localReviewWorkOf("prj_harbor", "branch", null)).toBeNull();
-    expect(localReviewWorkOf("prj_harbor", "last", "main")).toBeNull();
+    // New review's Branch row: a branch's last commit by ref; a worktree's own changes by its folder.
+    expect(localReviewWorkOf("prj_harbor", "last", "feat/tide-alerts")).toEqual({ project: "prj_harbor", changes: "last", branch: "feat/tide-alerts", folder: null });
+    expect(localReviewWorkOf("prj_harbor", "uncommitted", null, "/work/harbor-release-notes")).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: "/work/harbor-release-notes" });
+    expect(localReviewWorkOf("prj_harbor", "branch", null, "/work/harbor-detached")?.folder).toBe("/work/harbor-detached");
+    for (const [changes, branch, folder] of [
+      ["uncommitted", "main", null],
+      ["branch", "main", "/work/harbor-release-notes"],
+      ["uncommitted", null, "relative/harbor"],
+      ["uncommitted", null, "/work/../etc"],
+      ["uncommitted", null, "/work/./harbor"],
+      ["uncommitted", null, "/work/har\0bor"],
+      ["uncommitted", null, 42],
+    ] as const) {
+      expect([changes, branch, folder, localReviewWorkOf("prj_harbor", changes, branch, folder)]).toEqual([changes, branch, folder, null]);
+    }
     expect(localReviewWorkOf("prj_harbor", "staged", null)).toBeNull();
     expect(localReviewWorkOf("", "uncommitted", null)).toBeNull();
     expect(() => localReviewCommentsOf([{ text: "no id" }])).toThrow();
@@ -158,5 +172,21 @@ describe("local review comments", () => {
     expect(() => localReviewCommentsOf(Array.from({ length: LOCAL_REVIEW_COMMENTS_MAX + 1 }, (_, i) => comment(`c${i}`, "x")))).toThrow();
     expect(() => localReviewCommentsOf([comment("c1", "x".repeat(600 * 1024))])).toThrow();
     expect(localReviewCommentsOf([comment("c1", "fine")])).toHaveLength(1);
+  });
+
+  test("a worktree's comments are its own: never on the project's own checkout, whose kept comments stay where they were", () => {
+    const store = createInboxLocalReviews(dataDir());
+    // Kept before the Branch row: the project's own checkout, keyed as it always was.
+    expect(localReviewKey("prj_harbor", "uncommitted", null)).toBe("prj_harbor:uncommitted:");
+    expect(localReviewKey("prj_harbor", "last", null)).toBe("prj_harbor:last:");
+    expect(localReviewKey("prj_harbor", "branch", "charlie/berths")).toBe("prj_harbor:branch:charlie/berths");
+    const route = (asked: Record<string, unknown>, write = false) => localReviewCommentsRoute(store, asked, write, () => true, () => true);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", rev: 0, comments: [comment("own", "On the main checkout.")] }, true).status).toBe(200);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", folder: "/work/harbor-release-notes", rev: 0, comments: [comment("wt", "On the worktree.")] }, true).status).toBe(200);
+    expect(texts(route({ project: "prj_harbor", changes: "uncommitted" }).body as { comments: Record<string, unknown>[] })).toEqual(["On the main checkout."]);
+    expect(texts(route({ project: "prj_harbor", changes: "uncommitted", folder: "/work/harbor-release-notes" }).body as { comments: Record<string, unknown>[] })).toEqual(["On the worktree."]);
+    expect(texts(route({ project: "prj_harbor", changes: "uncommitted", folder: "/work/harbor-uploader-fix" }).body as { comments: Record<string, unknown>[] })).toEqual([]);
+    // A branch's last commit by ref is not the checked-out one's.
+    expect(texts(route({ project: "prj_harbor", changes: "last", branch: "feat/tide-alerts" }).body as { comments: Record<string, unknown>[] })).toEqual([]);
   });
 });

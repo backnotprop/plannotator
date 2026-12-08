@@ -26,8 +26,9 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, sep } from "node:path";
 import { inboxLocalKeepOf, INBOX_LOCAL_KEPT_MAX, inboxPullSafeBranch, type InboxLocalDiffAnswer, type InboxLocalRefProjectsAnswer, type InboxLocalRefsAnswer, type InboxLocalWork, type InboxProject } from "@plannotator/core/inbox-types";
 import { getWorktrees, runGitDiff, type ReviewGitRuntime } from "@plannotator/shared/review-core";
-import { BRANCH_DIFF_MAX_BYTES, BranchDiffTooLarge, branchBaseName, readDefaultBranch } from "./inbox-branch-reports";
+import { BRANCH_DIFF_MAX_BYTES, BranchDiffTooLarge, branchBaseName, readBranchDiffFrom, readDefaultBranch } from "./inbox-branch-reports";
 import { cappedDiffGit, inTurn, isFolder, LOCAL_WORK_CACHE_MS, LOCAL_WORK_PROJECTS_MAX, localWorkGit, readUncommitted, repoOf } from "./inbox-local-work";
+import { localBranchRef, REVIEW_WHERE_BASE_REFUSED, REVIEW_WHERE_BRANCH_REFUSED, REVIEW_WHERE_FOLDER_REFUSED, reviewBaseName } from "./inbox-review-where";
 
 /** Branches a project's step lists, newest first. */
 export const LOCAL_REFS_BRANCHES_MAX = 500;
@@ -227,6 +228,18 @@ export function createInboxLocalRefs(options: InboxLocalRefsOptions) {
     return repo ? { top: repo.top, project } : null;
   };
 
+  /**
+   * New review's Branch row (`folder=` with `changes=`, and `/reviews/changes?folder=`): only a worktree git itself lists
+   * for this project's repository, matched by its real path (symlinks resolved), never the folder opener's folders.
+   */
+  const worktreeOf = async (project: InboxProject, folder: string): Promise<string | null> => {
+    if (!localFolderFormOk(folder) || !isAbsolute(folder)) return null;
+    const git = localWorkGit(runtime);
+    const [real, repo] = await Promise.all([realOr(folder), repoOf(git, project.root)]);
+    if (!real || !repo) return null;
+    return (await treesOf(git, repo.top)).some((tree) => tree.real === real) ? real : null;
+  };
+
   return {
     /** The first step: each project whose folder is a git repository here, with its counts. */
     projects(): Promise<InboxLocalRefProjectsAnswer> {
@@ -272,7 +285,10 @@ export function createInboxLocalRefs(options: InboxLocalRefsOptions) {
         }
         // A branch checked out in a listed folder is offered once, as the folder.
         const branches = await branchesOf(git, place.top, project.id, place.defaultRef, place.inFolders);
-        return { project_id: project.id, base: branchBaseName(place.defaultRef), folders, branches };
+        // New review's Branch row: the project's own checkout, which the folders leave out, and the branch in it.
+        const ownNamed = await git.runGit(["symbolic-ref", "-q", "--short", "HEAD"], { cwd: place.top });
+        const own = { folder: place.top, branch: ownNamed.exitCode === 0 ? ownNamed.stdout.trim() || null : null };
+        return { project_id: project.id, base: branchBaseName(place.defaultRef), folders, branches, own };
       });
     },
 
@@ -296,6 +312,49 @@ export function createInboxLocalRefs(options: InboxLocalRefsOptions) {
       if (result.error) throw new Error("git couldn't read the uncommitted changes.");
       const { row } = await folderRow(git, place.top, folder, project?.id ?? "", defaultRef);
       return { project_id: row.project_id, kind: "folder", branch: row.branch, base: branchBaseName(defaultRef), patch: result.patch, ahead: row.ahead ?? null, folder, head: row.head ?? null, uncommitted: row.uncommitted ?? false };
+    },
+
+    /**
+     * New review's Branch row: what a request names, checked before any diff (inbox-review-where.ts). `top`: the folder
+     * git reads in (the worktree's real path, else the project's own checkout); `branch`: a local branch read by ref;
+     * `base`: a local branch's full ref. `refused`: the words a 400 says. A folder and a branch together are refused.
+     */
+    async where(project: InboxProject, asked: { folder: string | null; branch: string | null; base: string | null }): Promise<{ top: string; folder: string | null; branch: string | null; base: string | null } | { refused: string }> {
+      const git = localWorkGit(runtime);
+      const repo = await repoOf(git, project.root);
+      // Nothing named: the project's own folder, git or not (the summary then says it is no repository).
+      if (asked.folder === null && asked.branch === null && asked.base === null) return { top: project.root, folder: null, branch: null, base: null };
+      if (!repo) return { refused: "This project's folder isn't a git repository on this computer." };
+      if (asked.folder !== null && asked.branch !== null) return { refused: REVIEW_WHERE_FOLDER_REFUSED };
+      const top = asked.folder === null ? project.root : await worktreeOf(project, asked.folder);
+      if (!top) return { refused: REVIEW_WHERE_FOLDER_REFUSED };
+      const branch = asked.branch === null ? null : await localBranchRef(git, repo.top, asked.branch);
+      if (asked.branch !== null && !branch) return { refused: REVIEW_WHERE_BRANCH_REFUSED };
+      const base = asked.base === null ? null : await localBranchRef(git, repo.top, asked.base);
+      if (asked.base !== null && !base) return { refused: REVIEW_WHERE_BASE_REFUSED };
+      return { top, folder: asked.folder === null ? null : top, branch: asked.branch, base };
+    },
+
+    /**
+     * One kind of a worktree's changes, read in it (`top` from `where`): its uncommitted changes, its last commit, or
+     * its checked-out commit's whole diff from its merge base with `base` (a checked full ref; null: the default branch).
+     */
+    async diffIn(project: InboxProject, top: string, changes: "uncommitted" | "last" | "branch", base: string | null): Promise<InboxLocalDiffAnswer> {
+      const git = localWorkGit(runtime);
+      const named = await git.runGit(["symbolic-ref", "-q", "--short", "HEAD"], { cwd: top });
+      const branch = named.exitCode === 0 && named.stdout.trim() ? named.stdout.trim() : null;
+      if (changes === "branch") {
+        const ref = base ?? (await readDefaultBranch(git, top));
+        const patch = await readBranchDiffFrom(git, top, ref, "HEAD");
+        const counted = await git.runGit(["rev-list", "--count", "--end-of-options", `${ref}..HEAD`], { cwd: top });
+        const ahead = counted.exitCode === 0 && /^\d+$/.test(counted.stdout.trim()) ? Number(counted.stdout.trim()) : null;
+        return { project_id: project.id, kind: "branch", branch, base: reviewBaseName(ref), patch, ahead, folder: top };
+      }
+      const capped = cappedDiffGit(git);
+      const result = await runGitDiff(capped.git, changes === "last" ? "last-commit" : "uncommitted", "HEAD", top);
+      if (capped.over() || new TextEncoder().encode(result.patch).byteLength > BRANCH_DIFF_MAX_BYTES) throw new BranchDiffTooLarge();
+      if (result.error) throw new Error(changes === "last" ? "git couldn't read the last commit." : "git couldn't read the uncommitted changes.");
+      return { project_id: project.id, kind: changes === "last" ? "last" : "uncommitted", branch, base: changes === "last" ? "HEAD~1" : "HEAD", patch: result.patch, ahead: null, folder: top };
     },
 
     /** Kept rows (`inboxLocalWorkKey` of a branch or a folder), each read again; one gone, refused or in a PR is left out. */

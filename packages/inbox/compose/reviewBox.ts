@@ -1,5 +1,6 @@
 import { inboxPullStacks, type InboxPull, type InboxPullStack, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { handoffStack, inboxPullLabel, openLayers, stackProjects, stackTitle, type PullHandoffAsk } from '../pulls/model';
+import type { ReviewWhere } from './reviewWhereModel';
 
 /**
  * New review (approval "inbox-reviews-page", DESIGN r2 section 2): the New message dialog with rows above To. This is
@@ -29,6 +30,8 @@ export interface ReviewBoxRequest {
    */
   comments?: ReviewBoxComments | null;
   ask?: 'picture_it';
+  /** The review page's worktree, branch by ref or base (reviewWhereModel.ts), with `project` or `branch`; absent: as before. */
+  where?: ReviewWhere | null;
 }
 
 /** The review page's comments as the box carries them: the work they are on, how many, the words they send. */
@@ -175,10 +178,14 @@ export function localReviewAsk(input: { ask?: ReviewBoxRequest['ask']; words: st
   return input.words.trim() ? 'custom' : 'guide';
 }
 
-/** The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here. */
-export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
+/**
+ * The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here.
+ * `folder`: a worktree New review's Branch row picked (not the project's own checkout), named after the branch.
+ */
+export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; folder?: string | null; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
   const where = input.project ? ` in ${input.project}` : '';
-  const on = input.branch ? (input.changes === 'branch' && input.base ? ` (${input.branch}, against ${input.base})` : ` (on ${input.branch})`) : '';
+  const inFolder = input.folder ? `, in ${input.folder}` : '';
+  const on = input.branch ? (input.changes === 'branch' && input.base ? ` (${input.branch}, against ${input.base}${inFolder})` : ` (on ${input.branch}${inFolder})`) : input.folder ? ` (in ${input.folder})` : '';
   const words = input.words.trim();
   // The person's own comments from the review page come last, as a review's feedback does after its words.
   const feedback = input.feedback?.trim() ?? '';

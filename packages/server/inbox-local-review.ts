@@ -20,7 +20,7 @@
  * comments that already went or changed: it reads the list again and makes its change on that.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_LOCAL_REVIEWS_FILE = "local-reviews.json";
@@ -31,17 +31,32 @@ export const LOCAL_REVIEW_ENTRY_MAX_BYTES = 512 * 1024;
 /** Which local work the comments are on: New review's own kinds. */
 export type LocalReviewChanges = "uncommitted" | "last" | "branch";
 
-/** The key of one piece of work: its project, its kind and, for a branch's whole diff, the branch. */
-export function localReviewKey(project: string, changes: LocalReviewChanges, branch: string | null): string {
-  return `${project}:${changes}:${changes === "branch" ? (branch ?? "") : ""}`;
+/**
+ * The key of one piece of work: its project, its kind, the branch (a branch's whole diff, or a branch's last commit
+ * read by ref) and, for a worktree's own changes (New review's Branch row), its folder. The project's own checkout
+ * names no folder, so its keys are as they always were.
+ */
+export function localReviewKey(project: string, changes: LocalReviewChanges, branch: string | null, folder: string | null = null): string {
+  const key = `${project}:${changes}:${changes !== "uncommitted" ? (branch ?? "") : ""}`;
+  return folder ? `${key}:${folder}` : key;
 }
 
-/** What a request names: a project id, a kind, and a branch only with `branch`. Null when it is not that. */
-export function localReviewWorkOf(project: unknown, changes: unknown, branch: unknown): { project: string; changes: LocalReviewChanges; branch: string | null } | null {
+type LocalReviewWorkAsked = { project: string; changes: LocalReviewChanges; branch: string | null; folder: string | null };
+
+/**
+ * What a request names: a project id, a kind, a branch (with `branch` and `last` only) or a worktree folder (a full
+ * path, no `.` or `..`). A whole branch names one or the other. Null when it is not that.
+ */
+export function localReviewWorkOf(project: unknown, changes: unknown, branch: unknown, folder: unknown = null): LocalReviewWorkAsked | null {
   if (typeof project !== "string" || !project || project.length > 200) return null;
   if (changes !== "uncommitted" && changes !== "last" && changes !== "branch") return null;
-  if (changes === "branch" ? typeof branch !== "string" || !branch || branch.length > 255 : branch !== null && branch !== undefined && branch !== "") return null;
-  return { project, changes, branch: changes === "branch" ? (branch as string) : null };
+  const named = typeof branch === "string" && branch ? branch : null;
+  const where = typeof folder === "string" && folder ? folder : null;
+  if ((branch !== null && branch !== undefined && branch !== "" && !named) || (folder !== null && folder !== undefined && folder !== "" && !where)) return null;
+  if (named && (named.length > 255 || changes === "uncommitted" || where)) return null;
+  if (where && (where.length > 4096 || !isAbsolute(where) || where.includes("\0") || where.split(/[\\/]/).some((part) => part === "." || part === ".."))) return null;
+  if (changes === "branch" && !named && !where) return null;
+  return { project, changes, branch: named, folder: where };
 }
 
 /** A write's comments, checked: an array of objects, each with an id and words, within the caps. */
@@ -149,9 +164,9 @@ export function localReviewCommentsRoute(
   known: (project: string) => boolean,
   safeBranch: (branch: string) => boolean,
 ): { status: number; body: Record<string, unknown> } {
-  const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null);
+  const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null, asked.folder ?? null);
   if (!work || !known(work.project) || (work.branch !== null && !safeBranch(work.branch))) return { status: 400, body: { error: "A project, which changes, and a branch only for a branch.", code: "validation_error" } };
-  const key = localReviewKey(work.project, work.changes, work.branch);
+  const key = localReviewKey(work.project, work.changes, work.branch, work.folder);
   if (!write) return { status: 200, body: store.read(key) };
   if (typeof asked.rev !== "number") return { status: 400, body: { error: "rev: the revision the comments were read at.", code: "validation_error", field: "rev" } };
   try {

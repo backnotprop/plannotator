@@ -17,20 +17,28 @@ import { inboxUrl } from '../inboxUrl';
 import { GUIDE_GLOBAL_COMMENTS_HEADING, LINE_NUMBERS_NOTE, guideCommentSections } from '../attachments';
 import type { LocalOpen } from './localRoute';
 
-/** Which work: a project, New review's kind, and the branch for a branch's whole diff. */
+/**
+ * Which work: a project, New review's kind, the branch for a branch's whole diff (or a branch's last commit read by
+ * ref), and a worktree's folder for that worktree's own changes (the project's own checkout names none).
+ */
 export interface LocalReviewWork {
   project: string;
   changes: InboxReviewChanges;
   branch: string | null;
+  folder?: string | null;
 }
 
 /** The work a row's address names (not a folder's: New review has no folder to review). */
 export function localReviewWorkOf(open: LocalOpen): LocalReviewWork {
-  if (open.branch) return { project: open.project, changes: 'branch', branch: open.branch };
+  if (open.folder && open.changes) return { project: open.project, changes: open.changes, branch: null, folder: open.folder };
+  if (open.branch) return { project: open.project, changes: open.changes === 'last' ? 'last' : 'branch', branch: open.branch };
   return { project: open.project, changes: open.changes === 'last' ? 'last' : 'uncommitted', branch: null };
 }
 
-const workQuery = (work: LocalReviewWork) => `project=${encodeURIComponent(work.project)}&changes=${work.changes}${work.branch ? `&branch=${encodeURIComponent(work.branch)}` : ''}`;
+/** A work's own name, as the server keys it: the same work in two windows is one, a worktree's never the checkout's. */
+export const localReviewWorkKey = (work: LocalReviewWork) => `${work.project}:${work.changes}:${work.branch ?? ''}${work.folder ? `:${work.folder}` : ''}`;
+
+const workQuery = (work: LocalReviewWork) => `project=${encodeURIComponent(work.project)}&changes=${work.changes}${work.branch ? `&branch=${encodeURIComponent(work.branch)}` : ''}${work.folder ? `&folder=${encodeURIComponent(work.folder)}` : ''}`;
 
 /** The comments kept for the work, and the revision a write on them names. */
 export interface LocalReviewKept {

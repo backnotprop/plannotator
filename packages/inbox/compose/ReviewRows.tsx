@@ -5,18 +5,24 @@ import { RefMarkIcon } from '../board/RefMark';
 import { plural } from '@plannotator/core/inbox-format';
 import { reviewLinkWords, yourReviewWords, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewSummary } from './reviewBox';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { Tip } from '../components/Tip';
 
 
-function Choices<T extends string>({ label, value, options, onChange, name }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (next: T) => void; name: string }) {
+function Choices<T extends string>({ label, value, options, onChange, name, off }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (next: T) => void; name: string; off?: readonly { id: string; why: string }[] }) {
   const group = useId();
   return (
     <div className="ib-cp-choices" role="radiogroup" aria-label={label} data-review-choices={name}>
-      {options.map(([id, words]) => (
-        <label key={id} className="ib-cp-choice" data-on={id === value ? '' : undefined}>
-          <input type="radio" name={group} checked={id === value} onChange={() => onChange(id)} data-review-choice={id} />
-          {words}
-        </label>
-      ))}
+      {options.map(([id, words]) => {
+        const why = off?.find((o) => o.id === id)?.why;
+        const choice = (
+          <label key={id} className="ib-cp-choice" data-on={id === value ? '' : undefined} data-off={why ? '' : undefined}>
+            <input type="radio" name={group} checked={id === value} disabled={!!why} onChange={() => onChange(id)} data-review-choice={id} />
+            {words}
+          </label>
+        );
+        // A choice this work can't have (a branch not checked out has no Uncommitted) says why on hover and on focus.
+        return why ? <Tip key={id} content={why}>{choice}</Tip> : choice;
+      })}
     </div>
   );
 }
@@ -209,6 +215,10 @@ export function ReviewRows(props: {
   folder?: ReactNode;
   /** A folder the Inbox has not seen: its work opens whole, so no Changes row. */
   folderOnly?: boolean;
+  /** New review's Branch row (ReviewWhere.tsx), Whole branch's "since <base>", and the changes this branch can't have. */
+  where?: ReactNode;
+  baseWord?: ReactNode;
+  changesOff?: readonly { id: string; why: string }[];
 }) {
   const { kind, pick, menu, onMenu, linkRead: read, linkChosen } = props;
   const linkPull = linkChosen && read?.ok ? read : null;
@@ -219,9 +229,11 @@ export function ReviewRows(props: {
         <Choices label="Review" name="kind" value={kind} onChange={props.onKind} options={[['local', 'Local'], ['pr', 'Pull request'], ['walkthrough', 'Walkthrough']]} />
       </Row>
       {kind === 'local' && props.folder}
+      {kind === 'local' && props.folder && props.where}
       {kind === 'local' && !props.folderOnly ? (
         <Row>
-          <Choices label="Changes" name="changes" value={props.changes} onChange={props.onChanges} options={[['uncommitted', 'Uncommitted'], ['last', 'Last commit'], ['branch', 'Whole branch']]} />
+          <Choices label="Changes" name="changes" value={props.changes} onChange={props.onChanges} off={props.changesOff} options={[['uncommitted', 'Uncommitted'], ['last', 'Last commit'], ['branch', 'Whole branch']]} />
+          {props.baseWord}
           <SummaryLine summary={props.summary} />
         </Row>
       ) : null}

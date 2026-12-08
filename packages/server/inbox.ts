@@ -7929,10 +7929,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const project = store.project(url.searchParams.get("project") ?? "");
         const changes = url.searchParams.get("changes");
         if (!project || (changes !== "uncommitted" && changes !== "last" && changes !== "branch")) return json({ error: "A project and which changes.", code: "validation_error" }, 400);
-        // A named branch's whole diff (Reviews' "On this computer": a branch's Review with an agent), not the checked-out one's.
-        const branch = changes === "branch" ? url.searchParams.get("branch") : null;
+        // A named branch's whole diff or last commit (Reviews' "On this computer", New review's Branch row), not the
+        // checked-out one's; `folder=` a worktree of this project; `base=` the base a whole branch is against. Each is
+        // checked before any diff (inbox-review-where.ts): a local branch, a worktree git lists; else refused, plainly.
+        const named = changes === "branch" || changes === "last" ? url.searchParams.get("branch") : null;
+        const where = await localRefs.where(project, { folder: url.searchParams.get("folder"), branch: named, base: changes === "branch" ? url.searchParams.get("base") : null });
+        if ("refused" in where) return json({ error: where.refused, code: "validation_error" }, 400);
         // A branch's diff that can't be read, or is past its cap, is said so, never "No changes" (the box would move To).
-        return await readInboxReviewChanges(project.root, changes, branch && inboxPullSafeBranch(branch) ? branch : null).then(json, (cause: unknown) =>
+        return await readInboxReviewChanges(where.top, changes, where.branch, undefined, where.base).then(json, (cause: unknown) =>
           cause instanceof BranchDiffTooLarge ? json({ error: cause.message, code: "diff_too_large" }, 413) : json({ error: cause instanceof Error ? cause.message : "The diff could not be read.", code: "git_failed" }, 500),
         );
       }
@@ -7980,8 +7984,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `folder=` (the +): a worktree git lists for that project's repository, or a folder the folder opener's own
         // rules accept (no project then); never a path taken as given (inbox-local-refs.ts).
         const folder = url.searchParams.get("folder");
-        if (folder !== null) {
-          if (branch !== null || (projectId && !project) || !localFolderFormOk(folder)) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        // New review's Branch row (inbox-review-where.ts): `changes=` one kind of a worktree's changes (`folder=`, a
+        // worktree git lists for the project, nothing else), a branch's last commit by ref, `base=` a whole branch's base.
+        const changesOf = url.searchParams.get("changes");
+        const kind = changesOf === "uncommitted" || changesOf === "last" || changesOf === "branch" ? changesOf : null;
+        const base = url.searchParams.get("base");
+        if (folder !== null && kind === null) {
+          if (branch !== null || base !== null || (projectId && !project) || !localFolderFormOk(folder)) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
           try {
             const answer = await localRefs.diff(project, folder);
             if (!answer) return json({ error: "This folder isn't a git repository on this computer.", code: "not_git" }, 404);
@@ -7991,11 +8000,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             return json({ error: cause instanceof Error ? cause.message : "The diff could not be read.", code: "git_failed" }, 500);
           }
         }
-        // `changes=last` (the review page, LocalReview.tsx): the checked-out commit's own diff, with no branch.
-        const last = url.searchParams.get("changes") === "last";
-        if (!project || (branch !== null && (last || !inboxPullSafeBranch(branch)))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        // `changes=last` (the review page, LocalReview.tsx): the checked-out commit's own diff, or a named branch's.
+        const last = kind === "last";
+        if (!project || (branch !== null && !inboxPullSafeBranch(branch))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        const where = folder !== null || branch !== null || base !== null ? await localRefs.where(project, { folder, branch, base }) : null;
+        if (where && "refused" in where) return json({ error: where.refused, code: "validation_error" }, 400);
         try {
-          const answer = await localWork.diff(project, branch, last);
+          if (where?.folder) return json({ serverSession, ...(await localRefs.diffIn(project, where.folder, kind!, where.base)) });
+          const answer = await localWork.diff(project, branch, last, where?.base ?? null);
           if (!answer) return json({ error: "This project's folder isn't a git repository on this computer.", code: "not_git" }, 404);
           return json({ serverSession, ...answer });
         } catch (cause) {

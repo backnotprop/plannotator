@@ -104,6 +104,8 @@ export interface InboxLocalRefsAnswer {
   folders: InboxLocalWork[];
   /** Branch rows: every local branch but the default one and those checked out in a listed folder. */
   branches: InboxLocalWork[];
+  /** New review's Branch row: the project's own checkout and the branch in it (null: no branch). Absent from an older Inbox. */
+  own?: { folder: string; branch: string | null };
 }
 
 /** What the group keeps of what the person opened, newest first. */
