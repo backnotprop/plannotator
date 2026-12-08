@@ -4490,10 +4490,6 @@ export function inboxRexMarkChecked(value: unknown): InboxRexMark | null {
 /** The most agents a list names per machine; `total` says how many there are past that. */
 export const INBOX_AGENTS_LISTED_MAX = 40;
 
-/**
- * An agent as another machine (or an older or newer Inbox) sent it, with its names checked: a `label`, `title` or
- * `first_thread` that is not text is dropped, the rest of the agent kept.
- */
 export interface InboxAgentCloudSession {
   environment: { id: string; name: string };
   repo?: string;
@@ -4514,6 +4510,10 @@ export function inboxAgentCloudSessionChecked(value: unknown): InboxAgentCloudSe
   return { environment: { id, name }, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };
 }
 
+/**
+ * An agent as another machine (or an older or newer Inbox) sent it, with its names checked: a `label`, `title` or
+ * `first_thread` that is not text is dropped, the rest of the agent kept.
+ */
 export function inboxAgentNamesChecked(agent: InboxAgent, options: { show: boolean } = { show: false }): InboxAgent {
   const { label, title, first_thread, place, rex_status, rex_mark, status_mark, turns_unknown, cloud_session, ...rest } = agent as InboxAgent & Record<string, unknown>;
   const cloud = inboxAgentCloudSessionChecked(cloud_session);

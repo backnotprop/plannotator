@@ -70,6 +70,8 @@ export interface InboxCloudAgent {
   launched_for?: string;
   /** The checkout its start runs from. */
   launch_root?: string;
+  /** Its start ran out of time: a session may exist, and its first call takes this agent. */
+  launch_lost_at?: string;
 }
 
 /** A session reserved for a start that has not answered yet. */
@@ -95,6 +97,9 @@ const CALL_STAMP_MS = 60_000;
 export function cloudAgentRunning(agent: InboxCloudAgent, nowMs: number): boolean {
   return !isCloudSessionChild(agent) || (!cloudSessionPending(agent) && !agent.ended_at && nowMs - Date.parse(agent.last_call_at ?? agent.created_at) < INBOX_CLOUD_SESSION_IDLE_MS);
 }
+
+/** How long a start that ran out of time waits for the first call of the session it may have made. */
+const LOST_START_MS = 30 * 60_000;
 
 /** The most cloud sessions one environment pairing keeps. Past it, the oldest ended one goes first. */
 export const INBOX_CLOUD_SESSIONS_MAX = 500;
@@ -368,7 +373,13 @@ export function createInboxCloudAgents(options: {
     const found = agents.find((candidate) => candidate.parent === parent.session && candidate.remote?.kind === remote.kind && candidate.remote.id !== "" && remoteKey(candidate.remote.id) === remoteKey(remote.id));
     // A session the Inbox started is kept under the id its own environment gives.
     if (found && found.remote!.id !== remote.id) replace({ ...found, remote: { kind: remote.kind, id: remote.id } });
-    const known = found ? agents.find((candidate) => candidate.session === found.session) : undefined;
+    // A start that ran out of time may have made this session: with one such start it is that agent.
+    const lost = found ? [] : agents.filter((candidate) => candidate.parent === parent.session && candidate.remote?.id === "" && !!candidate.launch_lost_at && now().getTime() - Date.parse(candidate.launch_lost_at) < LOST_START_MS);
+    if (lost.length === 1) {
+      const { launch_lost_at: _lost, ...rest } = lost[0]!;
+      replace({ ...rest, remote: { kind: remote.kind, id: remote.id }, ended_at: null });
+    }
+    const known = found ? agents.find((candidate) => candidate.session === found.session) : lost.length === 1 ? agents.find((candidate) => candidate.session === lost[0]!.session) : undefined;
     const repo = remote.repo?.trim().slice(0, 200) || undefined;
     const branch = remote.branch?.trim().slice(0, 200) || undefined;
     if (known) {
@@ -403,12 +414,13 @@ export function createInboxCloudAgents(options: {
       auto_named: true,
       last_call_at: at,
     };
-    const siblings = agents.filter((candidate) => candidate.parent === parent.session);
-    const over = siblings.length + 1 - INBOX_CLOUD_SESSIONS_MAX;
+    // A session being started is never dropped: its start is about to give it an id.
+    const siblings = agents.filter((candidate) => candidate.parent === parent.session && !cloudSessionPending(candidate));
+    const over = agents.filter((candidate) => candidate.parent === parent.session).length + 1 - INBOX_CLOUD_SESSIONS_MAX;
     const dropped = new Set(
       over > 0
         ? [...siblings]
-            .sort((x, y) => Number(!x.ended_at) - Number(!y.ended_at) || x.created_at.localeCompare(y.created_at))
+            .sort((x, y) => Number(!x.ended_at) - Number(!y.ended_at) || (x.last_call_at ?? x.created_at).localeCompare(y.last_call_at ?? y.created_at))
             .slice(0, over)
             .map((candidate) => candidate.session)
         : [],
@@ -481,6 +493,12 @@ export function createInboxCloudAgents(options: {
     const name = subject.replace(/\s+/g, " ").trim().slice(0, 60);
     if (!agent || !agent.auto_named || agent.repo || !name) return;
     replace({ ...agent, name: agent.parent && agent.remote ? sessionName(name, agent.parent, agent.remote.id, agent.session) : name, auto_named: false });
+  };
+
+  /** A start that ran out of time: the reserved session ends, and is kept for the first call of the session it may have made. */
+  const markLost = (session: string) => {
+    const agent = agents.find((candidate) => candidate.session === session);
+    if (agent) replace({ ...agent, ended_at: now().toISOString(), launch_lost_at: now().toISOString() });
   };
 
   const markEnded = (session: string) => {
@@ -578,6 +596,7 @@ export function createInboxCloudAgents(options: {
     child,
     nameFromThread,
     markEnded,
+    markLost,
     view,
     home,
     homeRoot,

@@ -24,7 +24,9 @@ import { swarmNoticeOf } from "./inbox-swarm-wake";
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
-const START_TIMEOUT_MS = 60_000;
+const START_TIMEOUT_MS = 120_000;
+/** The CLI starts up before it queues a message, which a webhook does not. */
+const SESSION_SEND_TIMEOUT_MS = 30_000;
 
 /**
  * A coordinator's start, send or tell (experimental `coordinator`): the notice a local agent's wake leads with
@@ -169,17 +171,21 @@ export function createInboxCloudWake(options: {
     let viaSession: InboxCloudSessionSend | null = null;
     if (!target) viaSession = { kind: "failed", words: "this thread's project is not a git checkout. Set a folder for new sessions in Settings → Cloud agents" };
     else if (isCloudSessionChild(target) && waker && cloudSessionPending(target)) {
-      const started = await waker.start!({ text: inboxCloudWakeText(input), cwd: target.launch_root! }, options.timeoutMs ?? START_TIMEOUT_MS);
-      if (started.kind === "started") {
-        agents.launched(target.session, started.id);
-        viaSession = { kind: "started", ...(started.run_url ? { run_url: started.run_url } : {}) };
-      } else {
-        // A start that ran out of time may have made a session. It gets its own agent when it calls.
-        if (started.kind === "timeout") agents.markEnded(target.session);
-        viaSession = started;
+      try {
+        const started = await waker.start!({ text: inboxCloudWakeText(input), cwd: target.launch_root! }, options.timeoutMs ?? START_TIMEOUT_MS);
+        if (started.kind === "started") {
+          agents.launched(target.session, started.id);
+          viaSession = { kind: "started", ...(started.run_url ? { run_url: started.run_url } : {}) };
+        } else {
+          if (started.kind === "timeout") agents.markLost(target.session);
+          viaSession = started;
+        }
+      } catch (error) {
+        // The person removed the pairing while the start ran.
+        viaSession = { kind: "failed", words: error instanceof Error ? error.message : "the start failed" };
       }
     } else if (isCloudSessionChild(target) && waker) {
-      viaSession = await sendToCloudSession(waker, { id: target.remote.id, ...(target.repo ? { repo: target.repo } : {}), ...(target.branch ? { branch: target.branch } : {}) }, inboxCloudWakeText(input), options.timeoutMs);
+      viaSession = await sendToCloudSession(waker, { id: target.remote.id, ...(target.repo ? { repo: target.repo } : {}), ...(target.branch ? { branch: target.branch } : {}) }, inboxCloudWakeText(input), options.timeoutMs ?? SESSION_SEND_TIMEOUT_MS);
     }
     const sent: CloudPostResult =
       viaSession !== null ? { kind: "answered", status: 0, retryAfter: null, body: null } : hasCloudWake(agent) ? await postCloudWebhook(agent, inboxCloudWakeBody(agent.preset, input), { fetch: options.fetch, timeoutMs: options.timeoutMs }) : { kind: "unreachable" };
@@ -256,6 +262,8 @@ export function createInboxCloudWake(options: {
     }
   };
 
+  const starting = new Set<string>();
+
   const sweepOnce = async (): Promise<void> => {
     const list = agents.list();
     const sessions = new Set(list.map((agent) => agent.session));
@@ -302,8 +310,19 @@ export function createInboxCloudWake(options: {
           schedule(due);
           continue;
         }
-        const lookAt = await wakeThread(agent, threadId, items);
-        if (lookAt !== null) schedule(lookAt);
+        if (!cloudAgentLaunches(agent, wakers)) {
+          const lookAt = await wakeThread(agent, threadId, items);
+          if (lookAt !== null) schedule(lookAt);
+          continue;
+        }
+        // A start can take minutes. The other wakes of this pass don't wait for it, and this thread's wait for it.
+        const slot = slotOf(threadId, session);
+        if (starting.has(slot)) continue;
+        starting.add(slot);
+        void wakeThread(agent, threadId, items)
+          .then((lookAt) => schedule(lookAt ?? now()))
+          .catch((error) => log(`a cloud session could not be started: ${error instanceof Error ? error.name : "error"}`))
+          .finally(() => starting.delete(slot));
       }
     }
   };

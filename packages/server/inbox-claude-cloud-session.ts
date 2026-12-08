@@ -1,11 +1,15 @@
+import { tmpdir } from "node:os";
 import type { InboxCloudSessionSend, InboxCloudSessionStart, InboxCloudSessionStartInput, InboxCloudSessionWaker } from "./inbox-cloud-session-wakers";
 
 export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number, cwd?: string, terminal?: boolean) => Promise<{ kind: "exited"; code: number; stdout: string } | { kind: "timeout" } | { kind: "not_found" }>;
 
 
 const RUN_URL = /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]+$/;
-// The session itself is missing, archived or no session at all: it reads ended, unlike a failed send, which may work later.
-const GONE = /not.?found|no such|archiv|deleted|does not exist|invalid session/i;
+// The session itself is missing or archived: it reads ended. Any other error, a lapsed login say, is a failed send.
+const GONE = /session[^.\n]{0,80}(?:not.?found|does not exist|no longer exists|archiv|deleted)|no such session|invalid session|\barchived\b/i;
+/** Linux refuses one argument over 128 KB. */
+const ARGUMENT_BYTES = 100_000;
+const spawnFailed = (error: unknown) => ({ kind: "exited" as const, code: 1, stdout: `Could not run claude: ${error instanceof Error ? error.message : "error"}` });
 
 interface ClaudeCloudAnswer {
   ok: boolean;
@@ -34,7 +38,8 @@ export function claudeCloudAnswerOf(stdout: string): ClaudeCloudAnswer | null {
 }
 
 async function sendToClaudeCodeSession(run: ClaudeCloudRun, id: string, text: string, timeoutMs: number): Promise<InboxCloudSessionSend> {
-  const ran = await run(["-p", "--cloud", id, "--output-format", "json"], text, timeoutMs);
+  // Run outside any project, or the CLI loads the settings and MCP servers of the folder the Inbox was started in.
+  const ran = await run(["-p", "--cloud", id, "--output-format", "json"], text, timeoutMs, tmpdir());
   if (ran.kind === "timeout") return { kind: "timeout" };
   if (ran.kind === "not_found") return { kind: "failed", words: "Claude Code is not on this computer's PATH." };
   const answer = claudeCloudAnswerOf(ran.stdout);
@@ -58,7 +63,9 @@ export function claudeCloudStartOf(output: string): { id: string } | { words: st
 
 /** `claude --cloud "<task>"` from the checkout. The CLI makes a session only on a terminal, which is why this one is a pseudo-terminal. */
 async function startClaudeCodeSession(run: ClaudeCloudRun, input: InboxCloudSessionStartInput, timeoutMs: number): Promise<InboxCloudSessionStart> {
-  const ran = await run(["--cloud", input.text], "", timeoutMs, input.cwd, true);
+  const bytes = new TextEncoder().encode(input.text);
+  const text = bytes.length > ARGUMENT_BYTES ? new TextDecoder().decode(bytes.slice(0, ARGUMENT_BYTES)).replace(/\uFFFD+$/, "") : input.text;
+  const ran = await run(["--cloud", text], "", timeoutMs, input.cwd, true);
   if (ran.kind === "timeout") return { kind: "timeout" };
   if (ran.kind === "not_found") return { kind: "failed", words: "Claude Code is not on this computer's PATH." };
   const answer = claudeCloudStartOf(ran.stdout);
@@ -71,7 +78,14 @@ async function runOnTerminal(command: string[], timeoutMs: number, cwd: string |
   let stdout = "";
   let timedOut = false;
   let made: ReturnType<typeof setTimeout> | undefined;
-  const child = Bun.spawn(command, {
+  let child: Bun.Subprocess;
+  try {
+    child = spawnOnTerminal();
+  } catch (error) {
+    return spawnFailed(error);
+  }
+  function spawnOnTerminal() {
+    return Bun.spawn(command, {
     ...(cwd ? { cwd } : {}),
     terminal: {
       cols: 250,
@@ -82,7 +96,8 @@ async function runOnTerminal(command: string[], timeoutMs: number, cwd: string |
         if (!made && "id" in claudeCloudStartOf(stdout)) made = setTimeout(() => child.kill(), 3000);
       },
     },
-  });
+    });
+  }
   child.terminal?.write("\x04");
   const timer = setTimeout(() => {
     timedOut = true;
@@ -102,7 +117,12 @@ export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async 
   const path = find();
   if (!path) return { kind: "not_found" };
   if (terminal) return runOnTerminal([path, ...args], timeoutMs, cwd);
-  const child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "ignore", ...(cwd ? { cwd } : {}) });
+  let child: Bun.Subprocess<Blob, "pipe", "ignore">;
+  try {
+    child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "ignore", ...(cwd ? { cwd } : {}) });
+  } catch (error) {
+    return spawnFailed(error);
+  }
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;

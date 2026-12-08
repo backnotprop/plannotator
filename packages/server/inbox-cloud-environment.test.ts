@@ -108,6 +108,7 @@ describe("an environment pairing", () => {
     { name: "an archived session reads ended", answer: { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "session not found" }) }, state: "unpaired", ended: true },
     { name: "no answer in time is uncertain and never sent again", answer: { kind: "timeout" }, state: "uncertain", ended: false },
     { name: "output that is not the CLI's own error never ends a session", answer: { kind: "exited", code: 1, stdout: "proxy: 404 not found" }, state: "retrying", ended: false },
+    { name: "an error that only sounds like a missing session is tried again", answer: { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "OAuth token not found" }) }, state: "retrying", ended: false },
     { name: "a failure that queued nothing is tried again later", answer: { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "not logged in" }) }, state: "retrying", ended: false },
   ])("$name", async ({ answer, state, ended }) => {
     const e = await environment();
@@ -356,6 +357,27 @@ describe("an environment that starts sessions", () => {
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
     expect(e.claude.runs).toHaveLength(2);
     expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
+  });
+
+  test("a start that ran out of time is not sent again, and the session it made is that thread's agent when it calls", async () => {
+    const e = await starting();
+    e.claude.answers.push({ kind: "timeout" });
+    const sent = await e.write("Fix the flaky login test.", "n1");
+    const threadId = sent.json.thread_id as string;
+    await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "uncertain");
+    const late = e.as({ kind: "claude-code", id: "cse_01Late00000001", repo: "acme/api", branch: "main" });
+    await late("send_message", { body: "On it.", reply_to: threadId, idempotency_key: "s1" });
+    expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
+    const root = (await e.w.thread(threadId)).messages[0]!;
+    await e.w.call(`/api/inbox/messages/${root.id}/reply`, { words: "Also check the retry path.", idempotency_key: "r1" });
+    await until(() => e.claude.runs.length === 2);
+    expect(e.claude.runs[1]!.args).toEqual(["-p", "--cloud", "cse_01Late00000001", "--output-format", "json"]);
+  });
+
+  test.skipIf(process.platform === "win32")("the real runner reports a checkout that is gone as a failed start", async () => {
+    const waker = createClaudeCodeSessionWaker({ run: runClaudeAt(() => "/bin/sh"), onPath: () => true });
+    const started = await waker.start!({ text: "Fix it.", cwd: join(tmpdir(), "plannotator-no-such-checkout") }, 10_000);
+    expect(started.kind).toBe("failed");
   });
 
   test.skipIf(process.platform === "win32")("the real runner gives the CLI a terminal, the words as one argument and the checkout as its folder", async () => {
