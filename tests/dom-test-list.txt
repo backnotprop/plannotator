@@ -992,6 +992,7 @@ packages/inbox/prs/stackActions.test.tsx
 packages/inbox/pulls/pullReviewRange.test.tsx
 packages/inbox/fileQuestionCards.test.tsx
 packages/inbox/agents/agentsSection.test.tsx
+packages/inbox/agents/machineFolds.test.tsx
 packages/inbox/agents/faceFan.test.tsx
 packages/inbox/agents/agentFacesEverywhere.test.tsx
 packages/inbox/starredPills.test.tsx

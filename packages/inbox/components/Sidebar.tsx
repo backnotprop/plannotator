@@ -809,6 +809,7 @@ export function Sidebar(props: SidebarProps) {
             // Delete asks in a dialog over the list: on a phone the sheet closes for it.
             onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
             announce={props.announce}
+            rememberFolds={props.rememberSections !== false}
           />
         )}
         {tagsShown && props.tags && sheetSection('tags',
