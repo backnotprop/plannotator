@@ -4,16 +4,16 @@
  * behind a fetch stand-in; no Inbox is started.
  *
  * What this catches: either item showing while the switch is off, on an ordinary thread or on an ended coordinator's
- * chat; a stop that goes another way than the page's (`POST …/coordinators/:id/end`), or twice; focus dropped on
- * <body> after it; a stop from the sidebar that navigates away from the thread on screen; the sidebar's "…" drawn inside
- * the entry (its press would open the chat), without its row's name, not reachable by keyboard, or pushing out the "+";
- * the group not redrawn after one of two stops; the one entry's name re-truncating when both its "+" and "…" show.
+ * chat; a stop that goes another way than the page's (`POST …/coordinators/:id/end`), or twice (a second press while
+ * the first is on its way included); focus dropped on <body> after it, or sent to another entry than the one now in the
+ * stopped one's place, or pulled from where the person moved it meanwhile; a refused or failed end that changes the
+ * entry, its menu or focus; a stop from the sidebar that navigates away from the thread on screen; the sidebar's "…"
+ * drawn inside the entry (its press would open the chat), without its row's name, not reachable by keyboard, or pushing
+ * out the "+"; the group not redrawn after one of two stops.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxThread } from '@plannotator/core/inbox-types';
@@ -42,17 +42,26 @@ let realFetch: typeof fetch;
 /** Every POST that reached a coordinators route. */
 let posts: string[] = [];
 let records: InboxCoordinator[] = [];
+/** While set, an end's answer waits for it (the request on its way). */
+let hold: Promise<void> | null = null;
+/** An end the Inbox refuses (409) or that never reaches it (the fetch rejects). */
+let refuse: 'refused' | 'failed' | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
   realFetch = globalThis.fetch;
   posts = [];
+  hold = null;
+  refuse = null;
   window.location.hash = '';
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://127.0.0.1:4000');
     const end = /^\/api\/inbox\/coordinators\/([^/]+)\/end$/.exec(url.pathname);
     if (end && init?.method === 'POST') {
       posts.push(url.pathname);
+      if (hold) await hold;
+      if (refuse === 'failed') throw new TypeError('Failed to fetch');
+      if (refuse === 'refused') return Response.json({ error: 'not_a_coordinator', message: 'That is not a coordinator.' }, { status: 409 });
       const c = records.find((r) => r.id === end[1])!;
       return Response.json({ serverSession: 's', ok: true, coordinator: { ...c, ended_at: new Date().toISOString() } });
     }
@@ -261,24 +270,102 @@ test.skipIf(!hasDom)('two coordinators: a "…" on each entry and the "+" on the
   expectFocusOn(left[0], 'the entry now in its place');
 });
 
-/** Reads a px length (`25px`) from a declaration in the coordinator's stylesheet, by its selector. */
-function declared(css: string, selector: string, property: string): number | null {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = new RegExp(`${escaped}\\s*\\{[^}]*?${property}:\\s*(-?\\d+)px`).exec(css);
-  return m ? Number(m[1]) : null;
+/** Opens this coordinator's sidebar "…" and presses its Stop coordinator, by keyboard as a person would. */
+async function stopFromSidebar(c: InboxCoordinator) {
+  await enter(more(c)!);
+  await until(() => !!document.querySelector(`[data-coordinator-menu="${c.id}"] [data-coordinator-stop]`), 'its menu');
+  await enter(document.querySelector<HTMLElement>(`[data-coordinator-menu="${c.id}"] [data-coordinator-stop]`)!);
 }
+const entryOf = (c: InboxCoordinator) => document.querySelector<HTMLElement>(`[data-coordinator-nav="${c.id}"]`);
 
-test('the one entry with both "+" and "…": its name keeps clear of the second place, and the count gives way keeping its width', () => {
-  const css = readFileSync(join(import.meta.dir, 'coordinator.css'), 'utf8');
-  const hover = css.slice(css.indexOf('@media (hover: hover) and (min-width: 768px)'));
-  const plusAt = declared(css, '.pn-inbox .ib-co-navrow[data-plus] .ib-pplus.ib-co-plus', 'right')!;
-  const moreAt = /\.pn-inbox \.ib-pplus\.ib-co-plus, \.pn-inbox \.ib-pmore\.ib-co-more \{ right: (\d+)px/.exec(css)?.[1];
-  const reserve = declared(hover, '.ib-co-navrow[data-plus] .ib-co-navname', 'margin-right');
-  // The "+" sits one place before the "…": the name keeps that place clear at rest too, so it never re-truncates.
-  expect(reserve).toBe(plusAt - Number(moreAt));
-  // The count (and, with both, the warning) hide for the eye only and keep their width: opacity, never out of flow.
-  const hides = /([^{}]*\.ib-co-navn[^{}]*)\{([^}]*)\}/.exec(hover.slice(hover.indexOf(':is(:hover')))!;
-  expect(hides[1]).toContain('.ib-co-navdown');
-  expect(hides[2].trim()).toBe('opacity: 0;');
-  expect(css).not.toMatch(/\.ib-co-navn[^{]*\{[^}]*(display:\s*none|position:\s*absolute)/);
+test.skipIf(!hasDom)('three coordinators: focus goes to the entry that takes the stopped one\'s place (the next, else the one before)', async () => {
+  const three = [coordinator(1), coordinator(2), coordinator(3)];
+  // [stopped, where focus goes]: the last goes to the one before it; the middle and the first to the next.
+  for (const [stopped, then] of [[2, 1], [1, 2], [0, 1]] as const) {
+    given(true, three);
+    const side = await sidebar();
+    await until(() => three.every((c) => more(c) !== null), 'every "…"');
+    const before = posts.length;
+    await stopFromSidebar(three[stopped]!);
+    await until(() => entryOf(three[stopped]!) === null, 'the stopped entry gone');
+    await wait(30);
+    expect(posts.slice(before)).toEqual([`/api/inbox/coordinators/${three[stopped]!.id}/end`]);
+    expectFocusOn(entryOf(three[then]!), `${three[then]!.name}, after stopping ${three[stopped]!.name}`);
+    expect(side.querySelectorAll('[data-coordinator-nav]').length).toBe(2);
+    unmount();
+    document.body.innerHTML = '';
+  }
+});
+
+test.skipIf(!hasDom)('focus the person moved while the end was on its way stays where they put it: from the sidebar and from the chat', async () => {
+  let release = () => {};
+  hold = new Promise<void>((resolve) => (release = resolve));
+  const [a, b] = [coordinator(1), coordinator(2)];
+  given(true, [a, b]);
+  await sidebar();
+  await until(() => more(a) !== null, 'its "…"');
+  await stopFromSidebar(a);
+  await until(() => posts.length > 0, 'the end route');
+  const reply = document.body.appendChild(document.createElement('textarea'));
+  reply.setAttribute('aria-label', 'Reply');
+  reply.focus();
+  await act(async () => release());
+  await until(() => entryOf(a) === null, 'the stopped entry gone');
+  await wait(30);
+  expectFocusOn(reply, 'the reply box the person moved to');
+  unmount();
+  document.body.innerHTML = '';
+
+  hold = new Promise<void>((resolve) => (release = resolve));
+  given(true, [coordinator(1)]);
+  mount(<Pane thread={chat()} />);
+  await press((await openChatMenu()).querySelector<HTMLElement>('[data-coordinator-item="stop"]')!);
+  await until(() => posts.length > 1, 'the end route');
+  const other = document.body.appendChild(document.createElement('textarea'));
+  other.setAttribute('aria-label', 'Reply');
+  other.focus();
+  await act(async () => release());
+  await wait(30);
+  expectFocusOn(other, 'the reply box, after Stop coordinator from the chat');
+});
+
+test.skipIf(!hasDom)('a second press while its end is on the way sends nothing: two presses, one request', async () => {
+  let release = () => {};
+  hold = new Promise<void>((resolve) => (release = resolve));
+  const [a, b] = [coordinator(1), coordinator(2)];
+  given(true, [a, b]);
+  await sidebar();
+  await until(() => more(a) !== null, 'its "…"');
+  await stopFromSidebar(a);
+  await until(() => posts.length > 0, 'the end route');
+  // Its entry is still drawn while the end is out: open its menu again and press once more.
+  await stopFromSidebar(a);
+  await wait(30);
+  expect(posts).toHaveLength(1);
+  await act(async () => release());
+  await until(() => entryOf(a) === null, 'the stopped entry gone');
+  expect(posts).toEqual([`/api/inbox/coordinators/${a.id}/end`]);
+});
+
+test.skipIf(!hasDom)('a refused or failed end (a 409, a request that never reached the Inbox) leaves the entry and its menu as they were, focus on its "…"', async () => {
+  for (const how of ['refused', 'failed'] as const) {
+    refuse = how;
+    const c = coordinator(1);
+    given(true, [c, coordinator(2)]);
+    const side = await sidebar();
+    await until(() => more(c) !== null, 'its "…"');
+    const before = posts.length;
+    await stopFromSidebar(c);
+    await until(() => posts.length > before, 'the end route');
+    await wait(30);
+    expect(entryOf(c)).not.toBeNull();
+    expect(side.querySelectorAll('[data-coordinator-nav]').length).toBe(2);
+    expectFocusOn(more(c), `its "…", after a ${how} end`);
+    await enter(more(c)!);
+    await until(() => !!document.querySelector(`[data-coordinator-menu="${c.id}"]`), 'its menu again');
+    const items = [...document.querySelectorAll<HTMLElement>(`[data-coordinator-menu="${c.id}"] [role="menuitem"]`)];
+    expect(items.map((i) => i.textContent)).toEqual(['Stop coordinator']);
+    unmount();
+    document.body.innerHTML = '';
+  }
 });

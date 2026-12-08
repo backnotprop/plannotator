@@ -2,7 +2,7 @@
  * A coordinator's own page, "Instructions and setup" (docs/agent-guides/inbox-coordinator.md; the owner's yes on the
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
  * it starts threads with, how many at once, what it looks after), its recent
- * activity, and Stop being a coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
+ * activity, and Stop coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
  * chat. Reminders are not drawn yet: nothing sets one.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -19,7 +19,7 @@ import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorPick } from './CoordinatorPick';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
-import { stopCoordinator } from './stopCoordinator';
+import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
 const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof Icon>[0]['name']> = {
@@ -223,7 +223,7 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           <Settings coordinator={coordinator} />
           <div className="ib-co-stop">
             <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">
-              Stop being a coordinator
+              {STOP_COORDINATOR}
             </button>
             <span className="ib-co-hint">The chat and its threads stay.</span>
           </div>
