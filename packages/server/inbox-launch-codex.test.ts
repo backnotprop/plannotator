@@ -540,7 +540,48 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
     expect(notesOf(t, root)).toEqual(["Codex didn't accept full permissions here (“approval policy never is not allowed here”), so it started with your own Codex settings."]);
     await until("the root went in as a turn", () => t.fake.turnTexts().some((text) => text.includes("Tidy the readme.")));
+    // Only full permissions were dropped: the Inbox's own tools still need no approval.
+    expect(starts[1]!.params.config["mcp_servers.plannotator-inbox.default_tools_approval_mode"]).toBe("approve");
   });
+
+  test("a Codex that refuses full permissions and the Inbox tools' approval: full permissions dropped first, then the tools' approval too", async () => {
+    const t = setup({ full: true, state: { refuseNever: true, refuseToolsApproval: true } });
+    const root = await t.send("Tidy the readme.");
+    await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
+    expect(t.fake.rpc("thread/start").map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
+      ["never", "approve"],
+      [null, "approve"],
+      [null, null],
+    ]);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+    expect(notesOf(t, root)).toHaveLength(1);
+  });
+
+  test("a Codex that takes full permissions at the start but refuses them on a resume: one note across resumes, and the launch is recorded not full", async () => {
+    const t = setup({ full: true });
+    const root = await t.send("Tidy the readme.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    const resumeOnce = async (n: number) => {
+      await until("the turn over", async () => (await t.launch.runOf(root.id))?.state !== "working");
+      const pid = t.fake.starts().at(-1)!.pid;
+      await t.stopRoute(t.store.message(root.id)!.launch!.id);
+      await until("the app-server ended", () => !t.fake.alive(pid));
+      t.store.sendReply(root.id, { words: `Please go on (${n}).`, idempotency_key: `reply-${n}` });
+      await until("resumed", () => t.fake.turnTexts().some((text) => text.includes(`Please go on (${n}).`)), 15_000);
+    };
+    // A company policy now forbids `never`.
+    t.fake.set({ refuseNever: true });
+    await resumeOnce(1);
+    await until("recorded not full", () => t.store.message(root.id)!.launch!.full_permissions === undefined);
+    await resumeOnce(2);
+    const resumes = t.fake.rpc("thread/resume").filter((call) => call.params.threadId === thread);
+    // The first resume asked for full permissions and then without; the second never asked again.
+    expect(resumes.map((call) => call.params.approvalPolicy ?? null)).toEqual(["never", null, null]);
+    expect(notesOf(t, root).filter((body) => body.startsWith("Codex didn't accept full permissions"))).toHaveLength(1);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+  }, 40_000);
 });
 
 describe("Codex host pieces", () => {

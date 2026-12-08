@@ -446,7 +446,7 @@ function AgentGroup({
   shared?: string;
   /** A run is still connecting the agents (`model.connecting`): the switches may still turn on, so no off line yet. */
   settling?: boolean;
-  /** Rows after its own (Claude Code: "Start new sessions with full permissions", launch only). */
+  /** Rows after its own (Claude Code: launch's settings file and "Scratch folders", launch only). */
   extra?: ReactNode;
   noteText: string;
   onChange: (change: Change) => void;
@@ -823,10 +823,11 @@ export function AgentsSettings({
     }
   };
   // One switch for every agent New message starts (Claude Code's own mode and bypass notes, each marked as its own).
+  // Never set and on only because Claude Code follows the person's own bypass setup (`follows`): the others ask first.
   const fullRow = launchState?.enabled ? (
     <Row
       k="Start new sessions with full permissions"
-      v={launchState.full_permissions ? 'Full permissions' : 'Asks first'}
+      v={!launchState.full_permissions ? 'Asks first' : launchState.follows ? 'Claude Code only' : 'Full permissions'}
       sub={
         <>
           Agents you start from New message work without asking first. Any check an agent still makes, such as before deleting files, comes to you here. Applies to the next session you start.
@@ -861,7 +862,8 @@ export function AgentsSettings({
       r={<Switch on={launchState.full_permissions} label="Start new sessions with full permissions" busy={launchBusy} onClick={() => void toggleFull()} />}
     />
   ) : null;
-  // Windows (`unsupported`): no switch; launch there is config.json only.
+  // Windows (`unsupported`): no switch; launch there is config.json only. Turned on there, it keeps its full
+  // permissions switch all the same.
   const enabledRow = launchState && !launchState.unsupported ? (
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
@@ -874,6 +876,8 @@ export function AgentsSettings({
       {fullRow}
       {startInRow}
     </div>
+  ) : fullRow ? (
+    <div className="ib-agent ib-aglaunch">{fullRow}</div>
   ) : null;
   // "Scratch folders": where New message's "New scratch folder" makes each one (`inboxLaunch.scratchDir`).
   const [scratchEdit, setScratchEdit] = useState<string | null>(null);

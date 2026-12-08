@@ -145,6 +145,11 @@ export interface PiLaunchFlavor {
    * them), so they never cost a start. Pi asks nothing: no member, and Settings' full permissions does not apply.
    */
   launchArgs?(launch: InboxLaunchRecord, launchDir: string): string[];
+  /**
+   * Only an agent that asks before it acts (Oh My Pi): the answer to a dialog that is its approval prompt, for a
+   * process of a launch recorded with full permissions (`full`) or not; null for any other dialog (answered Cancel).
+   */
+  approval?(event: Record<string, unknown>, full: boolean): string | null;
 }
 
 /** Pi's own settings file under its agent dir, or null. */
@@ -434,6 +439,8 @@ interface PiProcess {
   itemsSince: number;
   /** Notes said before the agent named its new session (an extension's dialog at its start): written once it has. */
   later?: (() => void)[];
+  /** Its launch is recorded with full permissions: every approval prompt it sends is approved (`flavor.approval`). */
+  full: boolean;
 }
 
 /** A restart under way (`resume`): what cancelled it, if anything, and when it is over. */
@@ -637,6 +644,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
 
   /** A dialog no one here can show: Cancel at once, and one note in the launch's thread saying so. */
   const dialog = (p: PiProcess, event: Record<string, unknown>) => {
+    // Oh My Pi asking leave for one call it may make here (the Inbox's own tool; any, on a full launch): approved once.
+    const approve = flavor.approval?.(event, p.full) ?? null;
+    if (approve !== null) {
+      send(p, { type: "extension_ui_response", id: event.id, value: approve });
+      ctx.startLog(p.launchId, `${BIN} approval answered ${approve}: ${String(event.title ?? "").split("\n", 1)[0]!.slice(0, 200)}`);
+      return;
+    }
     send(p, { type: "extension_ui_response", id: event.id, cancelled: true });
     ctx.startLog(p.launchId, `extension dialog ${String(event.method)} answered cancelled: ${String(event.title ?? "").slice(0, 200)}`);
     ctx.log(`Inbox launch ${p.launchId}: a Pi extension dialog (${String(event.method)}) answered Cancel`);
@@ -751,7 +765,10 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       return { ok: false, cancelled: false, missing: false, text: piCause(text), output: text };
     }
     // A new session of an agent that picks its own id is kept under the launch until it says which.
-    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now() };
+    // Full as its record says: a new session that came up only without its flags is recorded not full (`start`), a
+    // resume keeps the record as it is, so its approvals are answered as that record says.
+    const full = launch.full_permissions === true && (withLaunchArgs || session !== null);
+    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now(), full };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;

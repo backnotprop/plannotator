@@ -9,8 +9,9 @@
  *   resumes with `approvalPolicy: "never"` and `sandbox: "danger-full-access"`.
  *
  * Neither may cost a start: a Codex that refuses them (a company-managed Codex can forbid `never`; an older one may not
- * know the key) is started again without them, and a launch that wanted full permissions then runs in the person's
- * own Codex settings, says so in the thread, and is recorded as not full.
+ * know the key) is asked again with full permissions dropped, then with the tools' approval dropped too. A launch that
+ * wanted full permissions then runs in the person's own Codex settings (approvals come as cards, never answered for
+ * them), says so in the thread once, and is recorded as not full: at its start or at a later resume alike.
  */
 import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { launchNoteText } from "./inbox-launch-host";

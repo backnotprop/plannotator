@@ -566,6 +566,8 @@ export function createCodexLaunchHost(
   let permissions: ReturnType<typeof createCodexPermissions> | null = null;
   let rpcIds = 0;
   let notes = 0;
+  /** The launches whose thread already says Codex refused full permissions (one note each). */
+  const fullRefusedNoted = new Set<string>();
 
   const running = (thread: string): CodexProcess | null => {
     const p = procs.get(thread);
@@ -710,6 +712,8 @@ export function createCodexLaunchHost(
     return Object.keys(config).length > 0 ? config : null;
   };
 
+  /** What of the Inbox's own a thread opens with: full permissions and its tools' approval, only the tools' approval, or neither. */
+  type CodexAdditions = "full" | "tools" | "none";
   /** `refusedFull`: the launch wanted full permissions, Codex refused them, and the thread runs in the person's own settings. */
   type SpawnResult = { ok: true; thread: string; refusedFull?: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
   /**
@@ -798,33 +802,35 @@ export function createCodexLaunchHost(
       const account = await request(p, "account/read", {}, readyMs).catch((): null => null);
       if (account && codexSignedOut(account)) return await fail(CODEX_SIGNED_OUT);
       const model = codexThreadChoice(launch).model;
-      // `own`: the Inbox's additions (its tools need no approval; full permissions when the launch has them). A Codex
-      // that refuses them gets the thread again without them: they never cost a start.
-      const chosen = (own: boolean) => {
-        const config = threadConfig(launch, own);
-        return { ...(model ? { model } : {}), ...(own ? codexFullParams(launch) : {}), ...(config ? { config } : {}) };
+      // The Inbox's additions: full permissions when the launch has them, and its own tools needing no approval. A
+      // Codex that refuses them gets the thread again with less, full permissions dropped first, then the tools'
+      // approval too: they never cost a start.
+      const chosen = (adds: CodexAdditions) => {
+        const config = threadConfig(launch, adds !== "none");
+        return { ...(model ? { model } : {}), ...(adds === "full" ? codexFullParams(launch) : {}), ...(config ? { config } : {}) };
       };
-      const open = (own: boolean) =>
-        thread ? request(p, "thread/resume", { threadId: thread, ...chosen(own) }, readyMs) : request(p, "thread/start", { cwd: launch.folder, ...chosen(own) }, readyMs);
+      const open = (adds: CodexAdditions) =>
+        thread ? request(p, "thread/resume", { threadId: thread, ...chosen(adds) }, readyMs) : request(p, "thread/start", { cwd: launch.folder, ...chosen(adds) }, readyMs);
+      const tries: CodexAdditions[] = launch.full_permissions === true ? ["full", "tools", "none"] : ["tools", "none"];
       let refusedFull: string | undefined;
-      let opened: Rpc;
-      try {
-        opened = await open(true);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (!(error instanceof RpcError) || error.timedOut || p.exited || /active writer/i.test(message)) throw error;
-        ctx.startLog(launch.id, `${thread ? "thread/resume" : "thread/start"} refused (${message.slice(0, 500)}); again without ${launch.full_permissions ? "full permissions and " : ""}the Inbox tools' approval`);
-        opened = await open(false);
-        if (launch.full_permissions) {
-          refusedFull = message;
-          ctx.log(`Inbox launch ${launch.id}: Codex refused full permissions; it runs with the person's own Codex settings`);
+      let opened: Rpc | undefined;
+      for (const [at, adds] of tries.entries()) {
+        try {
+          opened = await open(adds);
+          break;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!(error instanceof RpcError) || error.timedOut || p.exited || /active writer/i.test(message) || at === tries.length - 1) throw error;
+          ctx.startLog(launch.id, `${thread ? "thread/resume" : "thread/start"} refused (${message.slice(0, 500)}); again without ${adds === "full" ? "full permissions" : "the Inbox tools' approval"}`);
+          if (adds === "full") refusedFull = message;
         }
       }
+      if (refusedFull !== undefined) ctx.log(`Inbox launch ${launch.id}: Codex refused full permissions; it runs with the person's own Codex settings`);
       let id: string;
       if (thread) {
         id = thread;
       } else {
-        const made = opened.thread?.id;
+        const made = opened?.thread?.id;
         if (typeof made !== "string" || !made) return await fail("Codex answered thread/start without a thread");
         id = made;
         p.thread = id;
@@ -838,7 +844,11 @@ export function createCodexLaunchHost(
       }
       p.ready = true;
       ctx.startLog(launch.id, `codex app-server in ${launch.folder}\nready: thread ${id}${thread ? " (resumed)" : ""}${launch.full_permissions && refusedFull === undefined ? ", full permissions" : ""}`);
-      if (refusedFull !== undefined) note(launch.id, id, codexFullRefusedNote(refusedFull), `codex-full-refused-${launch.id}-${++notes}`);
+      // Said once per launch: a refused resume records the launch not full (`resume`), so later ones never ask again.
+      if (refusedFull !== undefined && !fullRefusedNoted.has(launch.id)) {
+        fullRefusedNoted.add(launch.id);
+        note(launch.id, id, codexFullRefusedNote(refusedFull), `codex-full-refused-${launch.id}-${++notes}`);
+      }
       return { ok: true, thread: id, ...(refusedFull !== undefined ? { refusedFull } : {}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -887,7 +897,8 @@ export function createCodexLaunchHost(
     return listCodexModels(path, { ...codexSpawnEnv(e.env as LaunchEnv, dataDirArg()), ...(home ? { CODEX_HOME: home } : {}) }, ctx.homeDir, LAUNCH_CHOICES_RUN_MS);
   });
 
-  type ResumeResult = LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null };
+  /** `notFull`: Codex refused full permissions on this resume and runs without them; the record says so from now on. */
+  type ResumeResult = LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; notFull?: true };
   const nothing = (text: string): ResumeResult => ({ exitCode: 0, text, failure: null });
 
   return {
@@ -995,7 +1006,7 @@ export function createCodexLaunchHost(
           return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${p ? "ended as it came up" : "nothing started"}`);
         }
         if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
-        return nothing(`codex app-server, thread/resume ${thread}: ready`);
+        return { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
       } finally {
         spawning.delete(thread);
         finish();

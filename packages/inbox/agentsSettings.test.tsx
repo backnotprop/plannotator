@@ -424,6 +424,28 @@ test.skipIf(!hasDom)('Windows (launch unsupported there): no switch, and no laun
   expect(el.querySelector('[data-launch-full-row]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('Windows with launch turned on in config.json: still no "Start agents" switch, and the full permissions switch is there', () => {
+  const el = mount(model(), { enabled: true, full_permissions: false, unsupported: true });
+  expect(el.querySelector('[data-launch-enabled-row]')).toBeNull();
+  const full = el.querySelector('[data-launch-full-row]');
+  expect(full).not.toBeNull();
+  expect(full!.querySelector('[role="switch"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('the full permissions value says what starts without asking: every agent, none, or only Claude Code while it follows its own bypass setup', () => {
+  const valueOf = (launch: InboxLaunchSettings) => {
+    const el = mount(model(), launch);
+    const row = rows(el.querySelector('[data-launch-full-row]')!.parentElement!).find((r) => r.k === 'Start new sessions with full permissions')!;
+    act(() => root?.unmount());
+    host?.remove();
+    return [row.v, row.sw];
+  };
+  expect(valueOf({ enabled: true, full_permissions: true })).toEqual(['Full permissions', 'true']);
+  expect(valueOf({ enabled: true, full_permissions: false })).toEqual(['Asks first', 'false']);
+  expect(valueOf({ enabled: true, full_permissions: true, follows: 'shell' })).toEqual(['Claude Code only', 'true']);
+  expect(valueOf({ enabled: true, full_permissions: true, follows: 'claude' })).toEqual(['Claude Code only', 'true']);
+});
+
 test.skipIf(!hasDom)('connected under another QWEN_HOME: shown off, where it is, and turning it on asks to move it here', async () => {
   const qwen = mcp('qwen', 'Qwen Code', '~/.qwen/settings.json', {
     reach: { kind: 'mcp', on: false, state: 'elsewhere', path: '~/.qwen/settings.json', locked: false, reason: null },

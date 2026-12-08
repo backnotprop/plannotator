@@ -24,7 +24,7 @@ import type { FakePi } from "../../tests/helpers/fake-pi";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import type { LaunchHostContext, LaunchLive } from "./inbox-launch-host";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { createOhMyPiLaunchHost, ompAgentDir, ompPluginInstalled, ompPluginsDirs, ompSessionDirOf, ompSessionsRoot, OMP_STOPPED_NOTE } from "./inbox-launch-omp";
+import { createOhMyPiLaunchHost, ompAgentDir, ompApprovalAnswer, ompPluginInstalled, ompPluginsDirs, ompSessionDirOf, ompSessionsRoot, OMP_STOPPED_NOTE } from "./inbox-launch-omp";
 import { piSessionContinues, piSessionProcesses } from "./inbox-launch-pi";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -118,9 +118,10 @@ function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConn
     rmSync(root, { recursive: true, force: true });
   });
   let n = 0;
-  const started = async () => {
+  /** `full`: the launch recorded with full permissions. */
+  const started = async (full = false) => {
     n += 1;
-    const launch: InboxLaunchRecord = { id: `lch_01J0000000000000000000000${n}`, agent: "oh-my-pi", session_ref: null, folder, scratch: false, started_at: new Date().toISOString() };
+    const launch: InboxLaunchRecord = { id: `lch_01J0000000000000000000000${n}`, agent: "oh-my-pi", session_ref: null, folder, scratch: false, started_at: new Date().toISOString(), ...(full ? { full_permissions: true as const } : {}) };
     mkdirSync(ctx.launchDir(launch.id), { recursive: true });
     const message = store.startPersonThread({ project_id: project.id, body: "Tidy the readme.", to: { host: "oh-my-pi", session: `launch:${launch.id}` }, idempotency_key: `send-${n}`, thread_name: n === 1 ? "Tidy the readme" : `Tidy the readme ${n}`, launch }).message;
     roots.set(launch.id, message);
@@ -362,6 +363,53 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
     const note = await until("the note in the thread", () => agentNotes(root)[0]);
     expect(note.author).toMatchObject({ kind: "agent", host: "pi", session, name: "Oh My Pi" });
     expect(note.body).toBe("Oh My Pi asked something the Inbox can't show yet (“Allow bash: rm -rf build?”); answered Cancel.");
+  });
+
+  // Oh My Pi's approval prompt in RPC mode (tools/approval.ts requestApproval): a select titled "Allow tool: <name>",
+  // the call's details below, its approve-once choice, any session choice, and Deny last.
+  const approval = (tool: string, options: string[]) => ({ method: "select" as const, title: `Allow tool: ${tool}\nCommand: rm -rf build`, options });
+  const WITH_GRANTS = ["Approve Directory: harbor", "Approve", "Always Approve Directory: harbor", "Always Approve", "Approve Once", "Deny"];
+
+  test("its approval for the Inbox's own tool is approved for that call, on a launch without full permissions: no Cancel, no note", async () => {
+    const { fake, started, agentNotes } = setup({ noConnect: true, dialogOnStart: true, dialog: approval("plannotator_inbox", ["Approve", "Approve plannotator_inbox for this session", "Deny"]) });
+    const { root } = await started();
+    expect((await until("the dialog answered", () => fake.dialogs()[0])).response).toMatchObject({ type: "extension_ui_response", value: "Approve" });
+    await Bun.sleep(300);
+    expect(agentNotes(root)).toEqual([]);
+  });
+
+  test("another tool's approval on a launch without full permissions is still answered Cancel, with the note", async () => {
+    const { fake, started, agentNotes } = setup({ noConnect: true, dialogOnStart: true, dialog: approval("bash", WITH_GRANTS) });
+    const { root } = await started();
+    expect((await until("the dialog answered", () => fake.dialogs()[0])).response).toMatchObject({ cancelled: true });
+    expect((await until("the note in the thread", () => agentNotes(root)[0])).body).toContain("answered Cancel");
+  });
+
+  test("on a launch recorded with full permissions every approval is approved once (never a choice that remembers)", async () => {
+    const { fake, started, agentNotes } = setup({ noConnect: true, dialogOnStart: true, dialog: approval("bash", WITH_GRANTS) });
+    const { root } = await started(true);
+    expect((await until("the dialog answered", () => fake.dialogs()[0])).response).toMatchObject({ type: "extension_ui_response", value: "Approve Once" });
+    await Bun.sleep(300);
+    expect(agentNotes(root)).toEqual([]);
+  });
+
+  test("on a launch recorded with full permissions a dialog that is not an approval is still answered Cancel", async () => {
+    const { fake, started, agentNotes } = setup({ noConnect: true, dialogOnStart: true, dialog: { method: "select", title: "Which branch should I use?", options: ["Approve", "Deny"] } });
+    const { root } = await started(true);
+    expect((await until("the dialog answered", () => fake.dialogs()[0])).response).toMatchObject({ cancelled: true });
+    expect((await until("the note in the thread", () => agentNotes(root)[0])).body).toContain("answered Cancel");
+  });
+
+  test("which approvals are answered, and with which choice", () => {
+    const of = (tool: string, options: string[]) => approval(tool, options);
+    // The Inbox MCP server's tools as Oh My Pi names them count as its own.
+    expect(ompApprovalAnswer(of("mcp__plannotator_inbox_plannotator_inbox", ["Approve", "Deny"]), false)).toBe("Approve");
+    expect(ompApprovalAnswer(of("mcp__other_tool", ["Approve", "Deny"]), false)).toBeNull();
+    // No approve-once choice offered: nothing is picked for the person.
+    expect(ompApprovalAnswer(of("bash", ["Always Approve", "Deny"]), true)).toBeNull();
+    // Not a select, or a title that only mentions the words further down: not an approval.
+    expect(ompApprovalAnswer({ method: "confirm", title: "Allow tool: bash" }, true)).toBeNull();
+    expect(ompApprovalAnswer({ method: "select", title: "Note\nAllow tool: bash", options: ["Approve", "Deny"] }, true)).toBeNull();
   });
 
   test("Oh My Pi's form (how its ask tool asks in RPC mode) is answered Cancel as well, and the thread says so: the session never waits on it", async () => {

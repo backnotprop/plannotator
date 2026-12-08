@@ -39,6 +39,8 @@ export interface FakeCodexLaunchState {
   heldElsewhere?: boolean;
   /** `thread/start` and `thread/resume` with `approvalPolicy: "never"` are refused (a company-managed Codex). */
   refuseNever?: boolean;
+  /** `thread/start` and `thread/resume` whose config sets the Inbox MCP server's tools approval are refused (an older Codex). */
+  refuseToolsApproval?: boolean;
   models?: { id: string; efforts: string[]; hidden?: boolean }[] | "fail";
   /** No `codex` at all: the script exits 127. */
   gone?: boolean;
@@ -158,6 +160,7 @@ function handle(msg) {
   const reply = (result) => send({ id: msg.id, result });
   const fail = (message, code) => send({ id: msg.id, error: { code: code ?? -32600, message } });
   const p = msg.params || {};
+  if ((msg.method === "thread/start" || msg.method === "thread/resume") && now.refuseToolsApproval && p.config && p.config["mcp_servers.plannotator-inbox.default_tools_approval_mode"] !== undefined) return fail("unknown config key default_tools_approval_mode");
   switch (msg.method) {
     case "initialize": return reply({ userAgent: "codex/0.165.0", codexHome: process.env.CODEX_HOME || "" });
     case "model/list": {

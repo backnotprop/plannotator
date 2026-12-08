@@ -24,9 +24,12 @@
  * - `--allow-home`: Oh My Pi moves a session started in the home folder to a temp folder; the Inbox starts it where
  *   the person picked.
  * - No model or effort menus and no Rex tab yet; it starts in the background only.
- * - It asks before it acts (its approval mode), and the Inbox answers its dialogs Cancel: so it starts with
+ * - It asks before it acts (its approval mode), and the Inbox answers its other dialogs Cancel: so it starts with
  *   `--config <launch dir>/omp.yml` allowing its own Inbox tool, and with `--approval-mode yolo` when the launch has
  *   full permissions (`ompLaunchArgs`). An Oh My Pi that ends at once with them is started again without them.
+ *   What it still asks (the person's own `tools.approval` rules, restricted folders; everything, when it was started
+ *   without the flags) comes as an approval `select` (`ompApprovalAnswer`): the Inbox approves that one call when it
+ *   is for the Inbox's own tool, and every such call of a launch recorded with full permissions.
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -214,7 +217,38 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
   },
   choices: false,
   launchArgs: ompLaunchArgs,
+  approval: ompApprovalAnswer,
 };
+
+/**
+ * Oh My Pi's approval prompt in RPC mode (its tools/approval.ts `requestApproval`, through rpc-mode.ts
+ * `requestRpcSelect`): a `select` whose title's first line is `Allow tool: <tool name>` and whose options end with the
+ * approve-this-call-only choice ("Approve Once" beside choices that remember more, else "Approve"), any "for this
+ * session" choice, and "Deny".
+ */
+const OMP_APPROVAL_TITLE = /^Allow tool: (\S+)$/;
+/** The approve-this-call-only choices, the first one offered wins: "Approve" is a remembering choice when "Approve Once" is there. */
+const OMP_ONCE = ["Approve Once", "Approve"] as const;
+/** The Inbox MCP server's tools as Oh My Pi names them (`mcp__<server>_<tool>`, the server's name sanitized). */
+const OMP_INBOX_MCP_PREFIX = "mcp__plannotator_inbox_";
+
+/** Whether Oh My Pi's tool `name` is the Inbox's own: its extension's tool, or a tool of the Inbox's MCP server. */
+export function ompInboxTool(name: string): boolean {
+  return name === INBOX_TOOL_NAME || name.startsWith(OMP_INBOX_MCP_PREFIX);
+}
+
+/**
+ * The answer to an Oh My Pi dialog that is its approval prompt (`OMP_APPROVAL_TITLE`), for a launch recorded `full` or
+ * not: its approve-this-call-only choice when the call is the Inbox's own tool, or any tool on a full launch; null for
+ * every other dialog (answered Cancel, as before), and when the prompt offers no such choice.
+ */
+export function ompApprovalAnswer(event: Record<string, unknown>, full: boolean): string | null {
+  if (event.method !== "select" || typeof event.title !== "string" || !Array.isArray(event.options)) return null;
+  const tool = OMP_APPROVAL_TITLE.exec(event.title.split("\n", 1)[0]!.trim())?.[1];
+  if (!tool || (!full && !ompInboxTool(tool))) return null;
+  const options = event.options;
+  return OMP_ONCE.find((choice) => options.includes(choice)) ?? null;
+}
 
 /** The config overlay a launched Oh My Pi gets (`--config`): its own Inbox tool runs without asking. Only that key. */
 export const OMP_LAUNCH_CONFIG = `tools:\n  approval:\n    ${INBOX_TOOL_NAME}: allow\n`;
