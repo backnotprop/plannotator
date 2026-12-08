@@ -5090,26 +5090,35 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-os { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
 .ib-cp-check { width: 16px; flex: none; color: var(--primary); display: inline-flex; }
 /* Name first (the owner's pick, 2026-12-07; compose/sessionNames.tsx): a named session's row is its name, then its
-   agent and project muted over the project and folder columns, then working or its time. A long name is cut. Both
+   agent and project muted, then working, its time or its Rex place. THE NAME WINS (the owner, 2026-12-08: "I can't see
+   the full names"): the names' column is as wide as the longest name, up to 60% of the list, and takes the free room
+   before the folder column; only a name longer than that is cut ("…", whole in its Tip). The 60%: one very long name
+   must not push every row's agent, project and time out of a wide list. A plain row's folder keeps a small floor,
+   min(8ch, 18%), so a long name never shrinks it to nothing; a named row's end cell spans that column, so the floor is
+   room that cell uses, never a gap, and at most 8ch the names give up only when the row is full.
+   It was `fit-content(28ch)` with a zero minimum beside a folder column that kept min(10ch, 24%) and a time column as
+   wide as the longest time or Rex place ("· Rex · harbor / scheduler trial"): the names gave way first. Both
    attributes in the second rule: a list with a session label too must not take the labels' grid (later in this
-   file, the same weight), whose name column is as wide as the longest name. On a computer a label makes its row a named
-   one, so the third column holds only "Claude Code · harbor" and plain rows' projects, never a label. */
-.ib-cp-list[data-session-names] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
-.ib-cp-list[data-session-names][data-session-labels] { grid-template-columns: auto fit-content(28ch) minmax(0, max-content) minmax(min(10ch, 24%), 1fr) max-content minmax(16px, max-content); }
+   file, the same weight). On a computer a label makes its row a named one, so the third column holds only plain rows'
+   projects, never a label. The last column is the state word or the check, whole. */
+.ib-cp-list[data-session-names] { grid-template-columns: auto fit-content(60%) minmax(0, max-content) minmax(min(8ch, 18%), 1fr) max-content max-content; }
+.ib-cp-list[data-session-names][data-session-labels] { grid-template-columns: auto fit-content(60%) minmax(0, max-content) minmax(min(8ch, 18%), 1fr) max-content max-content; }
 .ib-cp-opt[data-compose-named] > .ib-cp-oa { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* "Claude Code · harbor" spans the project and folder columns, so it has all the room between the name and the time
-   and is cut only when that room is too small. It must span: an item that crosses the flexible folder column does not
-   size any column, so the name's column is its longest name (to 28ch) and the time's its words. In the project's
-   column alone it was a column of its own, and the grid shared the free room equally between it and the names'
-   column, cutting both while the folder column, empty in a named row, kept its minimum as a gap. */
-.ib-cp-opt[data-compose-named] > .ib-cp-om { grid-column: 3 / 5; color: var(--muted-foreground); }
+/* After the name, one cell over the project, folder and time columns (ToPicker.tsx): an item crossing the flexible
+   folder column sizes no column, so neither "Claude Code · harbor" nor a long time or Rex place takes room from the
+   names. In it "Claude Code · harbor" gives way first (to nothing: the mark says the agent), then the time, which is
+   shown whole or not at all, never clipped mid-glyph ("· 7:"): where it does not fit it wraps under the empty
+   ::before onto a line its one-line box hides. The time sits at the cell's end, so times line up across rows. */
+.ib-cp-ok { grid-column: 3 / 6; display: flex; align-items: center; column-gap: 10px; min-width: 0; }
+.ib-cp-ok > .ib-cp-om { flex: 0 1000000 auto; min-width: 0; color: var(--muted-foreground); }
+.ib-cp-ok > .ib-cp-os { display: flex; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; height: 1lh; margin-inline-start: auto; text-overflow: clip; }
+.ib-cp-ok > .ib-cp-os::before { content: ""; flex: 1 0 0; height: 1lh; }
 /* Two rows that would read alike (compose/sessionApart.ts): the folder or worktree that tells them apart stays whole
    while it fits, and "Claude Code · harbor" before it shrinks first; past that the worktree takes its own "…" (never
    a hard cut), as the folder path does (.ib-cp-ofh / .ib-cp-oft). `pre` keeps the space before its "·". */
 .ib-cp-oma { display: flex; }
 .ib-cp-omh { flex: 0 1000000 auto; min-width: 1ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-omt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-.ib-cp-opt[data-compose-named] > .ib-cp-os { grid-column: 5; }
 .ib-cp-none { grid-column: 1 / -1; padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cp-pickhead { display: none; }
 /* Launch (inboxLaunch.enabled): "Start a new session in <project>" under the live sessions, then one row per agent. */
@@ -5148,7 +5157,6 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-stk { flex: none; color: var(--foreground); white-space: nowrap; }
 .ib-cp-stin { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .ib-cp-stend { flex: none; margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
-.ib-cp-opt.ib-cp-more { color: var(--muted-foreground); padding-inline-start: 36px; }
 .ib-cp-opt[aria-disabled="true"]:not(.ib-cp-fnotice) { opacity: 0.55; }
 /* A running agent's state where the check goes. */
 .ib-cp-check[data-compose-state] { width: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
