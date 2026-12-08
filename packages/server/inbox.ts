@@ -7975,7 +7975,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const write = req.method === "POST";
           const body = write ? (((await readBody(req)) as Record<string, unknown> | null) ?? {}) : null;
           if (body && checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const answer = localReviewCommentsRoute(localReviews, body ?? Object.fromEntries(url.searchParams), write, (id) => !!store.project(id), inboxPullSafeBranch);
+          const asked = body ?? Object.fromEntries(url.searchParams);
+          // A base named: the project's default branch, so `&base=main` keys as the work on the default base does.
+          const sinceOf = typeof asked.base === "string" && asked.base && typeof asked.project === "string" ? store.project(asked.project) : null;
+          const answer = localReviewCommentsRoute(localReviews, asked, write, (id) => !!store.project(id), inboxPullSafeBranch, sinceOf ? await localRefs.defaultBase(sinceOf).catch(() => null) : null);
           return json(answer.status === 200 ? { serverSession, ...answer.body } : answer.body, answer.status);
         }
         const projectId = url.searchParams.get("project");

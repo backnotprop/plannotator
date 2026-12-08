@@ -186,6 +186,17 @@ describe("New review's Branch row: what the server takes", () => {
     expect(asked.sort()).toEqual([h.notes, h.uploader, h.detached].sort());
   });
 
+  test("a launch check that fails says the worktree is not startable; the refs answer is still given", async () => {
+    const h = harbor();
+    const p = project(h.repo);
+    for (const pickedFolder of [async (folder: string): Promise<string | null> => (folder === h.notes ? folder : Promise.reject(new Error("launch store unreadable"))), (folder: string): Promise<string | null> => { if (folder !== h.notes) throw new Error("thrown at once"); return Promise.resolve(folder); }]) {
+      const refs = createInboxLocalRefs({ runtime, projects: () => [p], project: () => p, skip: () => false, pickedFolder });
+      const answer = await refs.refs(p);
+      expect(answer!.startable).toEqual([h.notes]);
+      expect(answer!.folders.length).toBeGreaterThan(0);
+    }
+  });
+
   test("a worktree whose folder name holds a newline is one entry, never a forged second one", async () => {
     const h = harbor();
     const odd = join(h.root, "harbor\nworktree /etc");

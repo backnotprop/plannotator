@@ -17,7 +17,7 @@ import { readLocalRefs } from '../pulls/localWork';
 import type { LocalOpen } from '../pulls/localRoute';
 import type { ReviewBoxRequest } from './reviewBox';
 import type { ReviewFolder } from './reviewFirstModel';
-import { reviewBases, reviewBranchItems, reviewBranchTitle, reviewBranchWhere, reviewFolderBranch, reviewFolderFromAfar, reviewLiveInFolder, reviewNotCheckedOutWhy, reviewToInFolder, reviewWhereOf, reviewWhereOpen, reviewWhereRead, type ReviewToFolder, type ReviewWhere } from './reviewWhereModel';
+import { reviewBases, reviewBranchItems, reviewBranchTitle, reviewBranchWhere, reviewFolderBranch, reviewFolderFromAfar, reviewFromAfarShows, reviewNotCheckedOutWhy, reviewToInFolder, reviewWhereOf, reviewWhereOpen, reviewWhereRead, type ReviewToFolder, type ReviewWhere } from './reviewWhereModel';
 
 interface MenuItem {
   key: string;
@@ -107,7 +107,7 @@ type ToTargets = Parameters<typeof reviewToInFolder>[0];
  * The box's Branch row and base for the folder picked (`folder`: while New review asks first, and after it), else the
  * review page's own (`box.where`). `where`: what the review is of, for To's project only; `read`: the summary's read;
  * `open`: Open the diff's address (undefined: as before the row, not read yet); `off`: Changes it can't have, with why.
- * `toIn`: To in the worktree (`toPending` while its refs are read); `noteFor`: the line when To can't be there;
+ * `toIn`: To in the worktree (`toPending` while its refs are read); `noteFor`: the message step's line when To works elsewhere;
  * `failed`: the summary's read was refused (its words, in the size's place; Open the diff off).
  */
 export function useReviewWhere(folder: ReviewFolder | null, box: ReviewBoxRequest | null | undefined, toProject: string | null | undefined, changes: InboxReviewChanges, setChanges: (changes: InboxReviewChanges) => void, phone: boolean) {
@@ -212,17 +212,17 @@ export function useReviewWhere(folder: ReviewFolder | null, box: ReviewBoxReques
   const folderTo: ReviewToFolder | null = toWhere?.folder ? { path: toWhere.folder, real: tree?.real ?? null, startable: !!tree?.startable } : null;
   /** Review with an agent in a worktree: To in that folder (`reviewToInFolder`); null: as for the project. */
   const toIn = (targets: ToTargets, agent: string | null, lastSent: string | null, home: string | null) => (folderTo && toProjectOf ? reviewToInFolder(targets, agent, toProjectOf, folderTo, tildePath(folderTo.path, home), lastSent) : null);
-  /** No agent in the worktree and none may start there: To stays the project's, and a quiet line says so. */
-  const noteFor = (targets: ToTargets) =>
-    folderTo && toProjectOf && refsRead && !folderTo.startable && reviewLiveInFolder(targets, toProjectOf, folderTo).length === 0 ? (
-      <div className="ib-cp-rvread" data-review-from-afar="">
-        <p>{reviewFolderFromAfar(folderTo.path)}</p>
+  /** The message step: the request names a worktree and To is an agent working elsewhere (`reviewFromAfarShows`). */
+  const noteFor = (targets: ToTargets, session: string | null, start: { projectId: string; folder?: { path: string } | null } | null, home: string | null) =>
+    where?.folder && folderTo && toProjectOf && refsRead && reviewFromAfarShows(targets, toProjectOf, folderTo, tildePath(folderTo.path, home), { session, start }) ? (
+      <div className="ib-cp-rvnote" data-review-from-afar="">
+        {reviewFolderFromAfar(folderTo.path)}
       </div>
     ) : null;
   // A phone has no hover: why a choice is greyed is a line under the row.
   const offLine = phone && off.length > 0 ? (
-    <div className="ib-cp-rvread" data-review-off-why="">
-      <p>{off[0]!.why}</p>
+    <div className="ib-cp-rvnote" data-review-off-why="">
+      {off[0]!.why}
     </div>
   ) : null;
   return {

@@ -1383,7 +1383,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       }}
       changes={reviewChanges}
       onChanges={setReviewChanges}
-      summary={reviewSummary} yourReview={reviewWork.comments?.count} folderOnly={first.asking && first.folder?.kind === 'folder'} folder={first.asking && <ReviewFolderRow projects={first.projects} folder={first.folder} home={home} phone={phone} onPick={first.pick} />} where={first.asking ? where.rows : null} baseWord={first.asking ? where.baseWord : null} changesOff={first.asking ? where.off : undefined} note={<>{first.asking && where.offLine}{where.noteFor(composeTargets(projects))}</>} summaryFailed={where.failed}
+      summary={reviewSummary} yourReview={reviewWork.comments?.count} folderOnly={first.asking && first.folder?.kind === 'folder'} folder={first.asking && <ReviewFolderRow projects={first.projects} folder={first.folder} home={home} phone={phone} onPick={first.pick} />} where={first.asking ? where.rows : null} baseWord={first.asking ? where.baseWord : null} changesOff={first.asking ? where.off : undefined} note={<>{first.asking && where.offLine}{!first.asking && !noAgent && where.noteFor(composeTargets(projects), chosen, startPick, home)}</>} summaryFailed={where.failed}
       pulls={props.reviewPulls ?? []}
       pullsRead={props.reviewPullsRead ?? 'read'}
       pick={reviewPick}

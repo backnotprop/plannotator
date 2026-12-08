@@ -19,6 +19,10 @@ dialog.ib-cp[data-phone] .ib-cp-rvbasebtn::after { content: ''; position: absolu
 .ib-cp-rvbasebtn > svg { color: var(--muted-foreground); }
 .ib-cp-rvbase .ib-cp-picker.ib-cp-rvwhere-menu:not([data-phone]) { top: calc(100% + 6px); left: 0; width: 300px; }
 .ib-cp-rvsize[data-review-size-failed] { min-width: 0; white-space: normal; text-align: right; }
+/* A quiet line in the Changes row, under its controls, at the rows' inset (ReviewWhere.tsx): the row wraps to hold it. */
+.ib-cp-rvrow:has(> .ib-cp-rvnote) { flex-wrap: wrap; }
+.ib-cp-rvnote { flex: 1 0 100%; margin: 0 0 3px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; }
+.ib-cp[data-phone] .ib-cp-rvnote { margin-top: 4px; }
 .ib-cp-choice[data-off] { opacity: 0.42; cursor: default; }
 .ib-cp-choice[data-off] input { cursor: default; }
 .ib-cp-choice[data-off]:hover { color: var(--muted-foreground); }

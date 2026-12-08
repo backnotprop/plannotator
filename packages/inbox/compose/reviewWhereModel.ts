@@ -3,8 +3,8 @@
  * branch a local review is of, and what each of the box's ways forward does with it. The row itself is ReviewWhere.tsx.
  *
  * - The menu lists the project's local branches in two groups: "Checked out" (the project's own checkout first, then
- *   each worktree git lists, "in <folder>"; a worktree on no branch by its folder, "no branch") and "Other branches"
- *   ("not checked out": the default branch when no checkout has it, then the rest, newest first).
+ *   each worktree git lists, "in <folder>", by branch name A to Z; a worktree on no branch by its folder, "no branch")
+ *   and "Other branches" ("not checked out", by name A to Z).
  * - A checked-out pick is reviewed in its folder: Uncommitted and Last commit there; Whole branch by its branch's ref
  *   (the same commits), or, on no branch, in its folder.
  * - A pick that is not checked out is reviewed by ref: Last commit and Whole branch; it has no uncommitted changes.
@@ -40,6 +40,8 @@ export interface ReviewBranchItem {
 }
 
 const OWN = 'own';
+/** The menu's order within a group: by name, A to Z, whatever the case. */
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * The menu's entries, the project's own checkout first. Empty until the refs are read (or for an older Inbox). A branch
@@ -48,13 +50,11 @@ const OWN = 'own';
 export function reviewBranchItems(answer: InboxLocalRefsAnswer | null): ReviewBranchItem[] {
   if (!answer?.own) return [];
   const startable = new Set(answer.startable ?? []);
-  const checkouts: ReviewBranchItem[] = [
-    { key: OWN, branch: answer.own.branch, folder: null, folderName: inboxLocalFolderName(answer.own.folder), checkout: true },
-    ...answer.folders.flatMap((row) => (row.folder && (row.branch === null || inboxLocalBranchOk(row.branch)) ? [{ key: `dir:${row.folder}`, branch: row.branch, folder: row.folder, folderName: inboxLocalFolderName(row.folder), checkout: true, real: row.folder_real ?? null, startable: startable.has(row.folder) }] : [])),
-  ];
+  const trees: ReviewBranchItem[] = answer.folders.flatMap((row) => (row.folder && (row.branch === null || inboxLocalBranchOk(row.branch)) ? [{ key: `dir:${row.folder}`, branch: row.branch, folder: row.folder, folderName: inboxLocalFolderName(row.folder), checkout: true, real: row.folder_real ?? null, startable: startable.has(row.folder) }] : []));
+  const checkouts: ReviewBranchItem[] = [{ key: OWN, branch: answer.own.branch, folder: null, folderName: inboxLocalFolderName(answer.own.folder), checkout: true }, ...trees.sort((a, b) => byName(reviewBranchTitle(a), reviewBranchTitle(b)))];
   const out = new Set(checkouts.flatMap((item) => (item.branch ? [item.branch] : [])));
   const others = [...(out.has(answer.base) || answer.base_local !== true ? [] : [answer.base]), ...answer.branches.flatMap((row) => (row.branch && !out.has(row.branch) && row.branch !== answer.base ? [row.branch] : []))];
-  return [...checkouts, ...[...new Set(others)].filter(inboxLocalBranchOk).map((branch) => ({ key: `ref:${branch}`, branch, folder: null, folderName: null, checkout: false }))];
+  return [...checkouts, ...[...new Set(others)].filter(inboxLocalBranchOk).sort(byName).map((branch) => ({ key: `ref:${branch}`, branch, folder: null, folderName: null, checkout: false }))];
 }
 
 /** The words beside a branch: where it is checked out. */
@@ -160,7 +160,20 @@ export function reviewToInFolder(
   return agent && folder.startable ? { agent, projectId: `folder:${folderPath}`, folder: { path: folderPath, name: inboxLocalFolderName(folder.path) } } : null;
 }
 
-/** The quiet line when no agent works in the worktree and none may start there: To stays the project's. */
+/**
+ * Whether the message step says the agent reviews the worktree from where it is (`reviewFolderFromAfar`): the request
+ * names a worktree (`folder`) and To is an agent that does not work in it, the project's one To fell back to or another
+ * the person picked. `session`: To's live agent; `start`: To's new session (in the worktree when it starts there). No
+ * To at all (no agent is running): no line.
+ */
+export function reviewFromAfarShows(targets: readonly ReviewToTarget[], projectId: string, folder: ReviewToFolder, folderPath: string, to: { session: string | null; start: { projectId: string; folder?: { path: string } | null } | null }): boolean {
+  if (to.session) return !reviewLiveInFolder(targets, projectId, folder).some((t) => t.session === to.session);
+  if (!to.start) return false;
+  const names = new Set([folder.path, folder.real, folderPath].flatMap((name) => (name ? [pathKey(name)] : [])));
+  return to.start.projectId !== `folder:${folderPath}` && !(to.start.folder && names.has(pathKey(to.start.folder.path)));
+}
+
+/** The quiet line when To is an agent that does not work in the worktree. */
 export const reviewFolderFromAfar = (folder: string): string => `The agent will be asked to review ${inboxLocalFolderName(folder)} from where it is.`;
 
 /** The words' branch for a worktree: none when it is on no branch (the summary names that `HEAD`). */

@@ -12,7 +12,7 @@ import { describe, expect, test } from 'bun:test';
 import type { InboxLocalRefsAnswer } from '@plannotator/core/inbox-types';
 import { localReviewWorkFields, localReviewWorkKey, localReviewWorkOf } from '../pulls/localReviewComments';
 import { localReviewMessage } from './reviewBox';
-import { reviewBases, reviewBoxOfOpen, reviewBranchItems, reviewBranchTitle, reviewBranchWhere, reviewFolderBranch, reviewToInFolder, reviewWhereOpen } from './reviewWhereModel';
+import { reviewBases, reviewBoxOfOpen, reviewBranchItems, reviewBranchTitle, reviewBranchWhere, reviewFolderBranch, reviewFromAfarShows, reviewToInFolder, reviewWhereOpen } from './reviewWhereModel';
 
 const NOTES = '/work/harbor-release-notes';
 const comments = { work: { project: 'prj_h', changes: 'uncommitted' as const, branch: null }, count: 2, feedback: 'Two comments.', onSent: () => {} };
@@ -66,7 +66,7 @@ describe('the Branch menu', () => {
 
   test('a checkout on no branch is listed by its folder and opens in it; the default branch is offered when no checkout has it', () => {
     const items = reviewBranchItems(answer('feat/own', [{ branch: null, folder: '/work/harbor-bisect' }], ['feat/tide-alerts']));
-    expect(items.map((i) => `${reviewBranchTitle(i)} · ${reviewBranchWhere(i)}`)).toEqual(['feat/own · in harbor', 'harbor-bisect · no branch', 'main · not checked out', 'feat/tide-alerts · not checked out']);
+    expect(items.map((i) => `${reviewBranchTitle(i)} · ${reviewBranchWhere(i)}`)).toEqual(['feat/own · in harbor', 'harbor-bisect · no branch', 'feat/tide-alerts · not checked out', 'main · not checked out']);
     expect(reviewWhereOpen('prj_h', items[1]!, '/work/harbor', 'branch', null)).toEqual({ project: 'prj_h', branch: null, folder: '/work/harbor-bisect', changes: 'branch' });
     const detachedOwn = reviewBranchItems(answer(null, [], []))[0]!;
     expect([reviewBranchTitle(detachedOwn), reviewBranchWhere(detachedOwn)]).toEqual(['harbor', 'no branch']);
@@ -83,11 +83,18 @@ describe('the Branch menu', () => {
     const long = `feat/${'x'.repeat(250)}`;
     const refused = ['feat/émoji', 'fix space', long, 'trailing/', '-dash'];
     const items = reviewBranchItems(answer('feat/own', [{ branch: 'bad name', folder: '/work/harbor-odd' }, { branch: 'fix/uploader', folder: '/work/harbor-uploader' }], [...refused, 'feat/tide-alerts']));
-    expect(items.map((i) => i.key)).toEqual(['own', 'dir:/work/harbor-uploader', 'ref:main', 'ref:feat/tide-alerts']);
+    expect(items.map((i) => i.key)).toEqual(['own', 'dir:/work/harbor-uploader', 'ref:feat/tide-alerts', 'ref:main']);
     // The bases offered pass the same rule.
     expect(reviewBases(items, 'main', 'feat/own')).toEqual(['main', 'fix/uploader', 'feat/tide-alerts']);
     // Only `origin/main` here: no local branch to read by ref, so not offered.
     expect(reviewBranchItems({ ...answer('feat/own', [], ['feat/tide-alerts']), base_local: false }).map((i) => i.key)).toEqual(['own', 'ref:feat/tide-alerts']);
+  });
+
+  test('the own checkout first, then the other checkouts by branch name A to Z; the other branches A to Z, whatever the case', () => {
+    // The server lists worktrees newest first and branches newest first: the menu reads by name instead.
+    const folders = [{ branch: 'release/0.9', folder: '/work/harbor-notes' }, { branch: 'Bugfix/dock', folder: '/work/harbor-dock' }, { branch: null, folder: '/work/harbor-bisect' }, { branch: 'fix/uploader', folder: '/work/harbor-uploader' }];
+    const items = reviewBranchItems(answer('zeta/own', folders, ['wip/tides', 'Chore/bump-deps', 'feat/tide-alerts', 'alpha']));
+    expect(items.map(reviewBranchTitle)).toEqual(['zeta/own', 'Bugfix/dock', 'fix/uploader', 'harbor-bisect', 'release/0.9', 'alpha', 'Chore/bump-deps', 'feat/tide-alerts', 'main', 'wip/tides']);
   });
 });
 
@@ -101,6 +108,18 @@ describe('Review with an agent in a worktree', () => {
   });
   test('a worktree no session may start in: no new session there; To stays as for the project', () => {
     expect(reviewToInFolder([target('ses_main', '/work/harbor')], 'claude-code', 'prj_h', { ...tree, startable: false }, '/tmp/harbor-notes', null)).toBeNull();
+  });
+  test('"from where it is" only when To is an agent that does not work in the worktree; never with no To', () => {
+    const targets = [target('ses_main', '/work/harbor'), target('ses_notes', '/private/tmp/harbor-notes')];
+    const shows = (to: Parameters<typeof reviewFromAfarShows>[4]) => reviewFromAfarShows(targets, 'prj_h', tree, '/tmp/harbor-notes', to);
+    expect({
+      inIt: shows({ session: 'ses_notes', start: null }),
+      fellBack: shows({ session: 'ses_main', start: null }),
+      startsInIt: shows({ session: null, start: { projectId: 'folder:/tmp/harbor-notes', folder: { path: '/tmp/harbor-notes' } } }),
+      startsInItByRealPath: shows({ session: null, start: { projectId: 'prj_h', folder: { path: '/private/tmp/harbor-notes' } } }),
+      startsInProject: shows({ session: null, start: { projectId: 'prj_h' } }),
+      noTo: shows({ session: null, start: null }),
+    }).toEqual({ inIt: false, fellBack: true, startsInIt: false, startsInItByRealPath: false, startsInProject: true, noTo: false });
   });
 });
 

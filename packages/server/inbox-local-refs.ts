@@ -291,10 +291,19 @@ export function createInboxLocalRefs(options: InboxLocalRefsOptions) {
         // Offered by ref only when the default branch is a local one (not only `origin/<name>`): the server reads no other.
         const baseLocal = (await localBranchRef(git, place.top, base)) !== null;
         // Where Review with an agent may start a new session: by the very rule a launch is refused by (the folder opener's).
+        // A check that fails says "not startable", never fails the whole answer.
         const startable: string[] = [];
-        await inTurn(place.trees.map((tree) => async () => void ((await options.pickedFolder?.(tree.path)) && startable.push(tree.path))));
+        const mayStart = async (folder: string) => !!(await Promise.resolve().then(() => options.pickedFolder?.(folder)).catch(() => null));
+        await inTurn(place.trees.map((tree) => async () => void ((await mayStart(tree.path)) && startable.push(tree.path))));
         return { project_id: project.id, base, folders, branches, own, base_local: baseLocal, startable };
       });
+    },
+
+    /** The project's default branch as `refs` names it (its `base`); null: its folder is no git repository here. */
+    async defaultBase(project: InboxProject): Promise<string | null> {
+      const git = localWorkGit(runtime);
+      const repo = await repoOf(git, project.root);
+      return repo ? branchBaseName(await readDefaultBranch(git, repo.top)) : null;
     },
 
     /** Whether `folder` may be opened under `project` (null: none), as `folderOf` decides. */

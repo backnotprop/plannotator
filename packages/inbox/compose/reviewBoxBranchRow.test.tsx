@@ -3,7 +3,9 @@
  *  - the row missing for a git project, or shown for a folder that is no repository;
  *  - the menu's two groups ("Checked out" with "in <folder>", "Other branches" with "not checked out") out of order,
  *    the project's own checkout not first or not the pick at first;
- *  - Uncommitted offered for a branch that is not checked out (it has none), or its Tip not saying why;
+ *  - Uncommitted offered for a branch that is not checked out (it has none), or its Tip not saying why, on hover and
+ *    on keyboard focus, or its reason read twice (inside its label as well as its description);
+ *  - "from where it is" shown before Review with an agent, with To in the worktree, or with no agent at all;
  *  - "since <base>" shown with Uncommitted or Last commit, or the base menu not starting with the default branch;
  *  - Open the diff opening other work than the pick: the own checkout, a worktree's changes (in its folder), a branch not
  *    checked out (by ref), a base picked;
@@ -30,14 +32,15 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let reads: URLSearchParams[] = [];
 let git = true;
+let noAgents = false;
 const live = (session: string, root?: string) => ({ session, host: 'claude-code', started_at: '2026-12-08T08:00:00.000Z', last_seen_at: '2026-12-08T09:59:00.000Z', busy: false, idle_since: null, last_thread: null, ...(root ? { root } : {}) });
 const transport = (started: StartThreadInput[]) => ({
   sessions: async () => ({
     serverSession: 's',
     home: '/home/charlie',
     projects: [
-      { project: { id: 'prj_f', name: 'fern-api', root: '/home/charlie/fern-api' }, sessions: [live('ses_fern')] },
-      { project: { id: 'prj_h', name: 'harbor', root: '/home/charlie/harbor' }, sessions: [live('ses_harbor'), live('ses_notes', NOTES)] },
+      { project: { id: 'prj_f', name: 'fern-api', root: '/home/charlie/fern-api' }, sessions: noAgents ? [] : [live('ses_fern')] },
+      { project: { id: 'prj_h', name: 'harbor', root: '/home/charlie/harbor' }, sessions: noAgents ? [] : [live('ses_harbor'), live('ses_notes', NOTES)] },
     ],
   }),
   startThread: async (input: StartThreadInput) => (started.push(input), { thread_id: 'thr_box' }),
@@ -63,6 +66,7 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   reads = [];
   git = true;
+  noAgents = false;
   refused = null;
   refsNow = null;
   window.localStorage.clear();
@@ -170,13 +174,31 @@ test.skipIf(!hasDom)("a branch that isn't checked out: Uncommitted greyed with i
   expect([uncommitted.checked, el<HTMLInputElement>('[data-review-choice="branch"]').checked, reads.length]).toEqual([false, true, readsBefore]);
   // No line under the row on a desktop: the Tip shows it on hover.
   expect(has('[data-review-off-why]')).toBe(false);
-  const label = uncommitted.closest('label')!;
+  // The reason a screen reader hears once: described by, never inside the label it would also read.
+  expect(uncommitted.closest('label')!.contains(document.getElementById(uncommitted.getAttribute('aria-describedby')!))).toBe(false);
   await act(async () => {
-    label.dispatchEvent(new MouseEvent('mouseenter'));
-    label.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    uncommitted.dispatchEvent(new MouseEvent('mouseenter'));
+    uncommitted.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
   });
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 900)));
-  expect(document.body.textContent).toContain("feat/tide-alerts isn't checked out anywhere, so it has no uncommitted changes.");
+  expect(el('[data-pn-tooltip]').textContent).toBe(why);
+});
+
+test.skipIf(!hasDom)('keyboard focus on the greyed Uncommitted shows its Tip, under the row', async () => {
+  open([]);
+  await settle();
+  await pickBranch('ref:feat/tide-alerts');
+  const uncommitted = el<HTMLInputElement>('[data-review-choice="uncommitted"]');
+  expect(has('[data-pn-tooltip]')).toBe(false);
+  // Reached from the keyboard: the radio is the Tip's trigger, so its focus opens it as a hover does.
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    uncommitted.focus();
+  });
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 900)));
+  expectFocusOn(uncommitted, 'the greyed Uncommitted');
+  expect(el('[data-pn-tooltip]').textContent).toBe("feat/tide-alerts isn't checked out anywhere, so it has no uncommitted changes.");
+  expect(el('[data-pn-tooltip]').getAttribute('data-side')).toBe('bottom');
 });
 
 test.skipIf(!hasDom)('"since <base>" only with Whole branch; the base menu starts with the default branch, marked; a base picked is read', async () => {
@@ -329,4 +351,42 @@ test.skipIf(!hasDom)("Send to an agent from a worktree's review page: To is an a
   await settle();
   expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_harbor');
   expect(el('[data-review-from-afar]').textContent).toBe('The agent will be asked to review harbor-uploader-fix from where it is.');
+});
+
+test.skipIf(!hasDom)('"from where it is": only in the message step, only when To is an agent working outside the worktree picked', async () => {
+  // The plain box, a worktree no agent works in: no line before Review with an agent, the line once To fell back.
+  open([]);
+  await settle();
+  await pickBranch('dir:' + UPLOADER);
+  expect(has('[data-review-from-afar]')).toBe(false);
+  await click('[data-review-with-agent]');
+  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_harbor');
+  expect(el('[data-review-from-afar]').textContent).toBe('The agent will be asked to review harbor-uploader-fix from where it is.');
+  act(() => root!.unmount());
+  root = null;
+  // A worktree an agent works in: none while To is that agent; the line once the person picks one working elsewhere.
+  open([]);
+  await settle();
+  await pickBranch('dir:' + NOTES);
+  await click('[data-review-with-agent]');
+  expect([el('[data-compose-to]').getAttribute('data-compose-to'), has('[data-review-from-afar]')]).toEqual(['ses_notes', false]);
+  await click('[data-compose-to]');
+  await click('[role="option"][data-compose-session="ses_harbor"]');
+  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_harbor');
+  expect(el('[data-review-from-afar]').textContent).toBe('The agent will be asked to review harbor-release-notes from where it is.');
+  act(() => root!.unmount());
+  root = null;
+  // The project's own checkout names no worktree: never the line.
+  open([]);
+  await settle();
+  await click('[data-review-with-agent]');
+  expect(has('[data-review-from-afar]')).toBe(false);
+});
+
+test.skipIf(!hasDom)('"from where it is" never shows when no agent is running', async () => {
+  noAgents = true;
+  open([], { review: { project: 'prj_h', changes: 'uncommitted', where: { folder: UPLOADER } } });
+  await settle();
+  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('none');
+  expect(has('[data-review-from-afar]')).toBe(false);
 });

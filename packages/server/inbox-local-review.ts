@@ -48,13 +48,14 @@ type LocalReviewWorkAsked = { project: string; changes: LocalReviewChanges; bran
 /**
  * What a request names: a project id, a kind, a branch (with `branch` and `last` only) or a worktree folder (a full
  * path, no `.` or `..`), and with a whole branch a base other than the default. A whole branch names a branch or a
- * folder. Null when it is not that.
+ * folder. Null when it is not that. `defaultBase`: the project's default branch; a base naming it is dropped, so a
+ * hand-made `&base=main` keys as the work on the default base does.
  */
-export function localReviewWorkOf(project: unknown, changes: unknown, branch: unknown, folder: unknown = null, base: unknown = null): LocalReviewWorkAsked | null {
+export function localReviewWorkOf(project: unknown, changes: unknown, branch: unknown, folder: unknown = null, base: unknown = null, defaultBase: string | null = null): LocalReviewWorkAsked | null {
   const since = typeof base === "string" && base ? base : null;
   if ((base !== null && base !== undefined && base !== "" && !since) || (since && (since.length > 255 || changes !== "branch"))) return null;
   const work = localReviewWorkOn(project, changes, branch, folder);
-  return work ? { ...work, base: since } : null;
+  return work ? { ...work, base: since === defaultBase ? null : since } : null;
 }
 
 function localReviewWorkOn(project: unknown, changes: unknown, branch: unknown, folder: unknown): Omit<LocalReviewWorkAsked, "base"> | null {
@@ -165,7 +166,8 @@ export type InboxLocalReviews = ReturnType<typeof createInboxLocalReviews>;
 
 /**
  * `GET/POST /api/inbox/reviews/local/comments` past the window-only guards (inbox.ts): which work, then its comments
- * and revision, or a write made on a revision. `known(project)`: the project is the Inbox's; `safeBranch`: git takes it.
+ * and revision, or a write made on a revision. `known(project)`: the project is the Inbox's; `safeBranch`: git takes it;
+ * `defaultBase`: the project's default branch, read when a base is named (a base naming it is dropped).
  */
 export function localReviewCommentsRoute(
   store: InboxLocalReviews,
@@ -173,8 +175,9 @@ export function localReviewCommentsRoute(
   write: boolean,
   known: (project: string) => boolean,
   safeBranch: (branch: string) => boolean,
+  defaultBase: string | null = null,
 ): { status: number; body: Record<string, unknown> } {
-  const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null, asked.folder ?? null, asked.base ?? null);
+  const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null, asked.folder ?? null, asked.base ?? null, defaultBase);
   if (!work || !known(work.project) || (work.branch !== null && !safeBranch(work.branch)) || (work.base !== null && !safeBranch(work.base))) return { status: 400, body: { error: "A project, which changes, and a branch only for a branch.", code: "validation_error" } };
   const key = localReviewKey(work.project, work.changes, work.branch, work.folder, work.base);
   if (!write) return { status: 200, body: store.read(key) };

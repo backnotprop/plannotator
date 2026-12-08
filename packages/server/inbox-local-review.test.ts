@@ -116,6 +116,18 @@ describe("local review comments", () => {
     expect(texts(store.read(localReviewKey("prj_harbor", "uncommitted", null)))).toEqual(["One."]);
   });
 
+  test("a base naming the project's default branch keys as the work on the default base: a hand-made `&base=main` reads the same comments", () => {
+    const store = createInboxLocalReviews(dataDir());
+    const route = (asked: Record<string, unknown>, write = false) => localReviewCommentsRoute(store, asked, write, () => true, () => true, "main") as { status: number; body: { comments: Record<string, unknown>[] } };
+    const wrote = route({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", rev: 0, comments: [comment("c1", "On the default base.")] }, true);
+    expect(wrote.status).toBe(200);
+    expect(texts(route({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", base: "main" }).body)).toEqual(["On the default base."]);
+    // Another base is still its own work.
+    expect(texts(route({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", base: "release/0.9" }).body)).toEqual([]);
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, "main", "main")?.base).toBeNull();
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, "release/0.9", "main")?.base).toBe("release/0.9");
+  });
+
   test("the device door never reaches the route, for a phone or a linked computer", () => {
     for (const method of ["GET", "POST"]) {
       for (const machine of [false, true]) {
