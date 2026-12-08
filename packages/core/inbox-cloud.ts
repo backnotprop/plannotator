@@ -166,6 +166,8 @@ export interface InboxCloudAgentView {
   sessions?: number;
   /** The route its sessions' wakes take while this computer can wake them. Absent while it can't. */
   wakes_through?: string;
+  /** An environment pairing whose host can start sessions: what the person set, and whether a start works now. */
+  launch?: { environment: string; folder: string; ready: boolean };
 }
 
 export type InboxCloudLinkState = "waiting" | "connected" | "no_relay" | "relay_down";

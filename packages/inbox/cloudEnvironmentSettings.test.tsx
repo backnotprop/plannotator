@@ -4,6 +4,7 @@
  * - pairing it sending a name or a webhook, when the server reads only the preset;
  * - its setup missing one of the four boxes the person pastes into each environment;
  * - a session's child agents crowding the Settings list, when the Agents sidebar already shows them;
+ * - an environment that can't start sessions offering the setup, or the saved environment and folder not being sent;
  * - the kind picker growing a tile per way to pair one product, whose labels overflowed: Claude Code is one tile, and
  *   its two ways (Cloud sessions, Routine) show only while it is picked, each pairing as its own preset.
  *
@@ -113,4 +114,32 @@ test.skipIf(!hasDom)('picking another product hides the Claude Code ways and pai
   await click('[data-cloud-kind="grok-bot"] input');
   expect(host!.querySelector('[data-cloud-ways]')).toBeNull();
   expect(host!.querySelector('[data-cloud-kind="grok-bot"]')!.hasAttribute('data-on')).toBe(true);
+});
+
+test.skipIf(!hasDom)('New sessions: an environment saves its environment id and folder; a routine offers none', async () => {
+  let sent: unknown = null;
+  const parent = agent({ session: 'env', name: 'Claude Code cloud', sessions: 0, wakes_through: 'claude', launch: { environment: '', folder: '', ready: false } });
+  const routine = agent({ session: 'r', name: 'Nightly fixer', preset: 'claude-routine' });
+  inboxApi.cloudAgents = async () => ({ agents: [parent, routine] });
+  inboxApi.setCloudLaunch = async (session, environment, folder) => {
+    sent = { session, environment, folder };
+    return { agents: [{ ...parent, launch: { environment, folder, ready: true } }, routine] };
+  };
+  await mount();
+  expect(host!.querySelector('[data-cloud-agent="r"] [data-cloud-launch]')).toBeNull();
+  expect(host!.querySelector('[data-cloud-agent="env"] [data-cloud-launch]')!.getAttribute('data-cloud-launch')).toBe('unset');
+  await click('[data-cloud-launch-open]');
+  const type = (selector: string, value: string) =>
+    act(async () => {
+      const input = host!.querySelector<HTMLInputElement>(selector)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  await type('[data-cloud-launch-environment]', ' ccpool_01Test ');
+  await type('[data-cloud-launch-folder]', '/work/api');
+  await click('[data-cloud-launch-save]');
+  await act(async () => {});
+  expect(sent).toEqual({ session: 'env', environment: 'ccpool_01Test', folder: '/work/api' });
+  expect(host!.querySelector('[data-cloud-launch]')!.getAttribute('data-cloud-launch')).toBe('ready');
+  expect(host!.querySelector('[data-cloud-launch]')!.textContent).toContain('ccpool_01Test');
 });
