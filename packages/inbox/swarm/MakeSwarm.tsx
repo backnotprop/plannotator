@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
-import type { TagMode } from '../api';
+import { InboxHeldError, type TagMode } from '../api';
+import { useHeldWrite } from '../components/heldWrite';
 import { useSwarmSwitch } from './swarmOn';
 import { swarmApi } from './swarmApi';
 
@@ -57,7 +58,10 @@ export function useSwarmAddLink(
     if (!armedRef.current || mode !== 'add') return;
     setArmed(false);
     try {
-      await swarmApi.start(threadId);
+      await swarmApi.start(threadId).catch((cause: unknown) => {
+        // Held for a linked computer that is away: on its way, not failed (as Swarm's Remove); it applies when that one is back.
+        if (!(cause instanceof InboxHeldError)) throw cause;
+      });
       await changed();
     } catch (cause) {
       failed(cause instanceof Error ? cause.message : String(cause));
@@ -70,15 +74,17 @@ export function useSwarmAddLink(
 export function MakeSwarmFoot({ threadId, changed }: { threadId: string; changed?: () => unknown }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Held for the thread's linked computer while it is away: the held status ("Waiting for Laptop…"), not an error.
+  const held = useHeldWrite(setError);
   const press = async () => {
-    if (busy) return;
+    if (busy || held.waiting) return;
     setBusy(true);
     setError(null);
     try {
       await swarmApi.start(threadId);
       await changed?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      held.say(cause, cause instanceof Error ? cause.message : String(cause), { delivered: () => void changed?.() });
     } finally {
       setBusy(false);
     }
@@ -88,7 +94,7 @@ export function MakeSwarmFoot({ threadId, changed }: { threadId: string; changed
       <button
         type="button"
         className="ib-ss-make"
-        aria-disabled={busy || undefined}
+        aria-disabled={busy || held.waiting || undefined}
         onClick={(event) => {
           // The list's own click closes it: this press is the button's.
           event.stopPropagation();
@@ -97,11 +103,11 @@ export function MakeSwarmFoot({ threadId, changed }: { threadId: string; changed
       >
         {MAKE_SWARM_WORDS}
       </button>
-      {error && (
+      {held.view(error, (text) => (
         <span className="ib-ss-make-err" role="alert">
-          {error}
+          {text}
         </span>
-      )}
+      ))}
     </div>
   );
 }

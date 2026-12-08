@@ -17,6 +17,7 @@ import { SWARM_CONVERT_BODY, SWARM_SKILL, swarmJoinLine } from "@plannotator/cor
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { SWARM_WORDS, joinSwarm, saySwarm, swarmJoinText, swarmWire } from "@plannotator/shared/inbox/swarm";
 import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
+import { convertToSwarm } from "./inbox-swarm-convert";
 import { swarmWindowRoute, type SwarmRouteContext } from "./inbox-swarm-route";
 import { swarmWakeOf } from "./inbox-swarm-wake";
 
@@ -36,7 +37,8 @@ const LIVE: Record<string, InboxTag> = {
 };
 
 /** A thread under way: Claude Code owns it, the person brought Codex in, an agent that has since ended, and Qwen. */
-function world(options: { on?: boolean; tags?: InboxTag[] } = {}) {
+function world(options: { on?: boolean; tags?: InboxTag[]; live?: Record<string, InboxTag>; ms?: number } = {}) {
+  const live = options.live ?? LIVE;
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-swarm-convert-"));
   roots.push(dir);
   const store = InboxStore.open(dir, { now: () => new Date() });
@@ -58,12 +60,15 @@ function world(options: { on?: boolean; tags?: InboxTag[] } = {}) {
     on: () => on,
     live: () => null,
     serverSession: "srv_page",
-    tagOf: async (value) =>
-      (value as { session: string }[]).map((item) => {
-        const tag = LIVE[item.session];
+    tagOf: async (value) => {
+      // A linked computer's agent is asked over the network: the answer comes later.
+      if (options.ms) await new Promise((resolve) => setTimeout(resolve, options.ms));
+      return (value as { session: string }[]).map((item) => {
+        const tag = live[item.session];
         if (!tag) throw Object.assign(new Error("A session you tagged is not live any more"), { code: "session_not_live" });
         return tag;
-      }),
+      });
+    },
   };
   return { store, thread, ctx, turn: (next: boolean) => void (on = next) };
 }
@@ -105,7 +110,7 @@ test("every agent still in the thread is handed one message with the swarm text 
 test("a thread an agent started: that agent owns the message and is not tagged too; agents already in are not added again", async () => {
   const { store, ctx } = world();
   const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
-  const root = store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CLAUDE, name: "Claude Code" }, body: "I drafted the 2.4 release notes.", subject: "Release notes for 2.4" }).message;
+  const root = store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CLAUDE, name: "Claude Code" }, body: "I drafted the 2.4 release notes.", subject: "Release notes for 2.4", wakes: true }).message;
   const asked = store.sendReply(root.id, { words: "@Codex the migration steps, please.", idempotency_key: "r1", tags: [{ host: "codex", session: "ses_codex", wakes: true }] }).reply!;
   store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CODEX, name: "Codex" }, reply_to: asked.id, body: "On it." });
   expect((await start(ctx, root.id)).status).toBe(200);
@@ -162,5 +167,103 @@ test("pressed twice, or sent again by the outbox, it writes one message", async 
   const after = store.threadMessageIds(thread).length;
   expect((await start(ctx, thread, "start-1")).status).toBe(200);
   expect((await start(ctx, thread, "start-2")).status).toBe(200);
+  expect(store.threadMessageIds(thread).length).toBe(after);
+});
+
+test("two presses at once with different keys (two windows) write one message", async () => {
+  const { store, thread, ctx } = world({ ms: 20 });
+  const before = store.threadMessageIds(thread).length;
+  const answers = await Promise.all([start(ctx, thread, "desk-1"), start(ctx, thread, "phone-1")]);
+  expect(answers.map((a) => a.status)).toEqual([200, 200]);
+  expect(store.threadMessageIds(thread).length).toBe(before + 1);
+  expect(store.threadMessageIds(thread).filter((id) => inboxMessageStartsSwarm(store.message(id)!))).toHaveLength(1);
+});
+
+/** A thread an agent started (`rootSession`), with Codex and Qwen asked in a reply. */
+function agentRooted(store: InboxStore, rootSession: string, wakes: boolean): string {
+  const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
+  const root = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: rootSession, name: null }, body: "I drafted the 2.4 release notes.", subject: "Release notes for 2.4", ...(wakes ? { wakes: true } : {}) }).message;
+  store.sendReply(root.id, { words: "@Codex @Qwen the migration steps, please.", idempotency_key: "r1", tags: [LIVE.ses_codex!, LIVE.ses_qwen!] });
+  return root.id;
+}
+
+test("the agent that started the thread has ended: the first running agent owns the message, and the ended one is handed nothing", async () => {
+  const { store, ctx } = world();
+  const thread = agentRooted(store, "ses_gone", true);
+  expect((await start(ctx, thread)).status).toBe(200);
+  const sent = latest(store, thread);
+  expect(inboxMessageStartsSwarm(sent)).toBe(true);
+  expect(store.isFor(sent, "ses_gone")).toBe(false);
+  expect(store.recipientsOf(sent).map((r) => [r.session, r.owner])).toEqual([["ses_codex", true], ["ses_qwen", false]]);
+  expect(store.pendingReplies("ses_gone", { tags: true }).map((m) => m.id)).not.toContain(sent.id);
+  // Its wake still ends with the join line.
+  expect(command(store, sent).body.endsWith(swarmJoinLine(thread))).toBe(true);
+});
+
+test("the agent that started the thread was removed from it: it is not pulled back in", async () => {
+  const { store, ctx } = world();
+  const thread = agentRooted(store, "ses_claude", true);
+  const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
+  store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CODEX, name: "Codex" }, reply_to: thread, body: "On it." });
+  store.removeFromThread(thread, "ses_claude");
+  expect((await start(ctx, thread)).status).toBe(200);
+  const sent = latest(store, thread);
+  expect(store.isFor(sent, "ses_claude")).toBe(false);
+  expect(store.swarmRemoved(thread).has("ses_claude")).toBe(true);
+  expect(store.recipientsOf(sent).map((r) => r.session)).toEqual(["ses_codex", "ses_qwen"]);
+});
+
+test("the agent that started the thread is running but its first message asked for no wake: the message wakes it anyway", async () => {
+  const { store, ctx } = world();
+  const thread = agentRooted(store, "ses_claude", false);
+  expect((await start(ctx, thread)).status).toBe(200);
+  const sent = latest(store, thread);
+  // Addressed to it (`to`), so it is woken, once: not also tagged.
+  expect(sent.to?.session).toBe("ses_claude");
+  expect(store.recipientsOf(sent).map((r) => [r.session, r.owner, r.wakes])).toEqual([["ses_claude", true, true], ["ses_codex", false, true], ["ses_qwen", false, true]]);
+});
+
+test("an agent only seen lately through MCP (no wake) does not make the two; with two others it is tagged as well", async () => {
+  const live = { ...LIVE, ses_mcp: { host: null, session: "ses_mcp", wakes: false } };
+  const lone = world({ live, tags: [{ host: null, session: "ses_mcp", wakes: false }] });
+  const refused = await start(lone.ctx, lone.thread);
+  expect(refused.status).toBe(409);
+  expect(refused.json.code).toBe("too_few_agents");
+  expect(lone.store.swarmOf(lone.thread)).toBeNull();
+
+  const three = world({ live, tags: [LIVE.ses_codex!, { host: null, session: "ses_mcp", wakes: false }] });
+  expect((await start(three.ctx, three.thread)).status).toBe(200);
+  expect((latest(three.store, three.thread).tags ?? []).map((t) => t.session)).toEqual(["ses_claude", "ses_codex", "ses_mcp"]);
+});
+
+test("a converted swarm waits only on the agents its message went to and those added since, not an ended agent the thread named", async () => {
+  const { store, thread, ctx } = world({ live: { ...LIVE, ses_pi: { host: "pi", session: "ses_pi", wakes: true } } });
+  await start(ctx, thread);
+  const waiting = () => swarmWire(store, thread, () => null)!.members.filter((m) => !m.joined).map((m) => m.session);
+  expect(waiting()).toEqual(["ses_claude", "ses_codex", "ses_qwen"]);
+  // Swarm's Add an agent afterwards: listed too.
+  const req = new Request(`http://127.0.0.1:1/api/inbox/threads/${thread}/swarm/add`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: "srv_page", idempotency_key: "add-1", session: "ses_pi", host: "pi" }) });
+  expect((await swarmWindowRoute(req, new URL(req.url), ctx, readBody))!.status).toBe(200);
+  expect(waiting()).toEqual(["ses_claude", "ses_codex", "ses_qwen", "ses_pi"]);
+  joinSwarm(store, thread, CLAUDE);
+  expect(waiting()).toEqual(["ses_codex", "ses_qwen", "ses_pi"]);
+});
+
+test("the message failed to write after the swarm started: the next press writes it", async () => {
+  const { store, thread, ctx } = world();
+  const write = store.writeSwarmAdd.bind(store);
+  store.writeSwarmAdd = () => {
+    throw new Error("disk full");
+  };
+  await expect(convertToSwarm(ctx, thread, { idempotency_key: "start-1" })).rejects.toThrow("disk full");
+  expect(store.swarmOf(thread)?.converted).toBe(true);
+  store.writeSwarmAdd = write;
+  await convertToSwarm(ctx, thread, { idempotency_key: "start-2" });
+  const sent = latest(store, thread);
+  expect(inboxMessageStartsSwarm(sent)).toBe(true);
+  expect(sent.body).toContain(SWARM_CONVERT_BODY);
+  // Done now: another press writes nothing.
+  const after = store.threadMessageIds(thread).length;
+  await convertToSwarm(ctx, thread, { idempotency_key: "start-3" });
   expect(store.threadMessageIds(thread).length).toBe(after);
 });

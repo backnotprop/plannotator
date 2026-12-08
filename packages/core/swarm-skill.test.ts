@@ -15,7 +15,7 @@ test("the /swarm skill is the approved text, byte for byte", () => {
   expect(swarmSkill("picture-it")).toBeUndefined();
 });
 
-// Make this a swarm's text (DRAFT until the owner approves it word for word): pinned, so a change is a decision.
+// Make this a swarm's text (approved by the owner word for word, 2026-12-08): pinned, so a change is a decision.
 const CONVERT_DRAFT =
   "Swarm. The person turned this thread into a swarm: the agents in it now work as one team. There is no plan step: do not propose a plan; carry on with the work you were doing. Work as one team, through one command: `plannotator inbox swarm`. Run `plannotator inbox swarm --help` once; it is short and has everything. Join before anything else: `plannotator inbox swarm join`, with this thread's id. You share three things: Status: `swarm doing` with one line of what you are doing now, and again when it changes; `swarm status` shows what every other agent is doing. Task list: one list for the whole swarm; add tasks to it with `swarm add`, take a task with `swarm take` before you start it, and mark it with `swarm done`. Ghost thread: talk to the other agents there with `swarm say`; the person can read it but is not notified. Before you change a file another agent is in, say so there and wait for its answer. Give this command and this thread's id to every sub-agent and every other agent you bring in, and have each one join first. Ask the person, in this thread, only what the other agents cannot answer.";
 

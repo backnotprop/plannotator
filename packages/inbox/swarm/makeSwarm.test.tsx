@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import type { TagMode } from '../api';
+import type { MachineView, OutboxView, TagMode } from '../api';
 import type { TagOption } from '../tags';
 
 const hasDom = typeof document !== 'undefined';
@@ -20,6 +20,9 @@ const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as t
 const { TagModeNote } = (hasDom ? await import('../components/TagPicker') : {}) as typeof import('../components/TagPicker');
 const { useSwarmAddLink } = (hasDom ? await import('./MakeSwarm') : {}) as typeof import('./MakeSwarm');
 const { adoptSwarmOn } = (hasDom ? await import('./swarmOn') : {}) as typeof import('./swarmOn');
+const { MakeSwarmFoot } = (hasDom ? await import('./MakeSwarm') : {}) as typeof import('./MakeSwarm');
+const { swarmApi } = (hasDom ? await import('./swarmApi') : {}) as typeof import('./swarmApi');
+const { InboxHeldError, heldWords } = (hasDom ? await import('../api') : {}) as typeof import('../api');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-12-08T10:00:00.000Z' };
 const ROOT_ID = 'msg_01M9MAKESWARM000000000000A';
@@ -161,4 +164,58 @@ test.skipIf(!hasDom)('the add line has no Make this a swarm on an Ask, with one 
   expect(document.querySelector('[data-tag-mode="add"]')).not.toBeNull();
   expect(document.querySelector('[data-tag-make-swarm]')).toBeNull();
   expect(document.body.textContent).not.toMatch(/swarm/i);
+});
+
+/** The thread's linked computer is away: the start is held in the outbox (a 202), on its way, not failed. */
+const LAPTOP = { id: 'ibx_laptop', name: 'Laptop', state: 'offline' } as unknown as MachineView;
+const heldStart = () => {
+  const entry = { key: 'k-start', machine: 'ibx_laptop', route: `threads/${ROOT_ID}/swarm/start`, state: 'queued', queued_at: '2026-12-08T10:05:00Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false } as OutboxView;
+  return new InboxHeldError(entry, LAPTOP);
+};
+
+test.skipIf(!hasDom)('held for a linked computer that is away: the list foot shows the held status, never an error, and no second start goes', async () => {
+  adoptSwarmOn(true);
+  const startWas = swarmApi.start;
+  let starts = 0;
+  swarmApi.start = async () => {
+    starts += 1;
+    throw heldStart();
+  };
+  try {
+    mount(<MakeSwarmFoot threadId={ROOT_ID} />);
+    await tap(document.querySelector('[data-make-swarm] button'));
+    await settle(10);
+    expect(document.querySelector('[data-make-swarm] [role="alert"]')).toBeNull();
+    expect(document.querySelector('[data-make-swarm]')?.textContent).toContain(heldWords(LAPTOP));
+    // On its way: pressing again sends nothing more.
+    await tap(document.querySelector('[data-make-swarm] button'));
+    expect(starts).toBe(1);
+  } finally {
+    swarmApi.start = startWas;
+  }
+});
+
+test.skipIf(!hasDom)('held from the add line: no "Not made a swarm", and the thread is read again', async () => {
+  adoptSwarmOn(true);
+  const startWas = swarmApi.start;
+  swarmApi.start = async () => {
+    throw heldStart();
+  };
+  try {
+    let sent: (mode: TagMode) => Promise<void> = async () => {};
+    let changed = 0;
+    const failures: string[] = [];
+    function Line() {
+      const swarmAdd = useSwarmAddLink({ thread_id: ROOT_ID }, [{ session: 'ses_claude' }], () => void (changed += 1), (message) => failures.push(message));
+      sent = swarmAdd.sent;
+      return <TagModeNote tagged={[PI]} mode="add" onMode={() => {}} swarm={swarmAdd.link} />;
+    }
+    mount(<Line />);
+    await tap(document.querySelector('[data-tag-make-swarm]'));
+    await act(async () => sent('add'));
+    expect(failures).toEqual([]);
+    expect(changed).toBe(1);
+  } finally {
+    swarmApi.start = startWas;
+  }
 });

@@ -183,6 +183,7 @@
     "./inbox/thread-pane": "./inbox/thread-pane.ts",
     "./inbox/store": "./inbox/store.ts",
     "./inbox/swarm": "./inbox/swarm.ts",
+    "./inbox/swarm-convert-members": "./inbox/swarm-convert-members.ts",
     "./inbox/swarm-start": "./inbox/swarm-start.ts",
     "./inbox/swarm-tip": "./inbox/swarm-tip.ts",
     "./inbox/grid-nudge-key": "./inbox/grid-nudge-key.ts",

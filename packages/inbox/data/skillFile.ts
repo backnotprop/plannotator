@@ -143,7 +143,7 @@ export async function readSkillFile(name: string, where: SkillFileWhere, farMs =
   // `/swarm` has two texts under its one name: the skill's, and the one Make this a swarm hands a thread's agents
   // (packages/server/inbox-swarm-convert.ts). The message's own copy is what its agents read, so it is shown first.
   const swarmSent = name === SWARM_SKILL.name && where.message ? skillSentText(where.message.body, name) : null;
-  if (swarmSent) return { found: true, name, source: 'plannotator', text: swarmSent, tooLarge: false, machine: null };
+  if (swarmSent) return { found: true, name, source: 'plannotator', text: swarmSent, tooLarge: false, machine: null, ...(swarmSent.trim() !== SWARM_SKILL.body.trim() ? { sent: true as const } : {}) };
   const order: Source[] = [];
   const builtin = builtinSkillName(name);
   const add = (source: Source | undefined) => {

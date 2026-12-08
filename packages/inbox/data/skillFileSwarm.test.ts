@@ -16,7 +16,9 @@ const bodyWith = (text: string) => `/swarm\n\n${composeInboxSkillsBlock([REF], n
 
 test("a message's swarm skill opens as the text that message carried", async () => {
   const converted = await readSkillFile('swarm', { thread: null, message: { body: bodyWith(SWARM_CONVERT_BODY) } });
-  expect(converted).toMatchObject({ found: true, name: 'swarm', text: SWARM_CONVERT_BODY });
+  expect(converted).toMatchObject({ found: true, name: 'swarm', text: SWARM_CONVERT_BODY, sent: true });
   const started = await readSkillFile('swarm', { thread: null, message: { body: bodyWith(SWARM_SKILL.body) } });
   expect(started).toMatchObject({ found: true, text: SWARM_SKILL.body });
+  // The skill's own text is the skill's, not a text only that message carried.
+  expect((started as { sent?: true }).sent).toBeUndefined();
 });
