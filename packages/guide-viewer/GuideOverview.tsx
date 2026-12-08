@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import type { GuideOverview as GuideOverviewData } from '@plannotator/core/guide';
 import { useGuideHost } from './host';
 import { GuideProse } from './GuideProse';
 import { renderMarkdownProse } from './renderMarkdownProse';
-import { GuideTimeline } from './GuideTimeline';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
+
+const GuideTimeline = lazy(async () => ({ default: (await import('./GuideTimeline')).GuideTimeline }));
 
 /**
  * The agent's overview above the chapters (snapshot format version 2): a few
@@ -38,7 +39,9 @@ export const GuideOverview: React.FC<{
       className={plain ? 'gv-overview' : 'mt-6 lg:grid lg:grid-cols-[minmax(0,72ch)_minmax(300px,1fr)] lg:gap-x-12'}
     >
       {plain ? words : <div className="min-w-0">{words}</div>}
-      <GuideTimeline entries={timeline} renderLink={renderLink} plain={plain} />
+      <Suspense fallback={null}>
+        <GuideTimeline entries={timeline} renderLink={renderLink} plain={plain} />
+      </Suspense>
     </section>
   );
 };

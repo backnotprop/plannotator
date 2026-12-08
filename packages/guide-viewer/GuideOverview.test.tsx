@@ -233,6 +233,7 @@ describe('guide overview timeline (format version 6)', () => {
   test.skipIf(!hasDom)('draws the entries in the given order, grouped by local day, beside the words', async () => {
     const revealed: unknown[][] = [];
     await mount(<View guide={guide} value={hostValue({ onRevealFile: (...args) => revealed.push(args) })} />);
+    await act(async () => void (await import('./GuideTimeline')));
     expect(timelineEl().querySelector('ol')!.getAttribute('aria-label')).toBeTruthy();
     const titles = [...timelineEl().querySelectorAll('[data-guide-timeline-entry]')].map((e) => e.querySelector('.font-medium')!.textContent);
     expect(titles).toEqual(timeline.map((e) => e.title));
