@@ -446,7 +446,7 @@ function AgentGroup({
   shared?: string;
   /** A run is still connecting the agents (`model.connecting`): the switches may still turn on, so no off line yet. */
   settling?: boolean;
-  /** Rows after its own (Claude Code: "Start new sessions with full permissions", launch only). */
+  /** Rows after its own (Claude Code: launch's settings file and "Scratch folders", launch only). */
   extra?: ReactNode;
   noteText: string;
   onChange: (change: Change) => void;
@@ -810,19 +810,6 @@ export function AgentsSettings({
         data={{ 'data-launch-start-in-row': launchState.start_in ?? 'inbox' }}
       />
     ) : null;
-  // Windows (`unsupported`): no switch; launch there is config.json only.
-  const enabledRow = launchState && !launchState.unsupported ? (
-    <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
-      <Row
-        k="Start agents from New message"
-        v="Claude Code, Codex, OpenCode, Pi, Oh My Pi and Vibe"
-        sub="New message can start Claude Code, Codex, OpenCode, Pi, Oh My Pi or Vibe in a folder you pick. Turn off to only message sessions that are already running."
-        data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
-        r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
-      />
-      {startInRow}
-    </div>
-  ) : null;
   const toggleFull = async () => {
     if (!launchState || launchBusy) return;
     setLaunchBusy(true);
@@ -835,33 +822,62 @@ export function AgentsSettings({
       setLaunchBusy(false);
     }
   };
-  const launchRow = launchState?.enabled ? (
+  // One switch for every agent New message starts (Claude Code's own mode and bypass notes, each marked as its own).
+  // Never set and on only because Claude Code follows the person's own bypass setup (`follows`): the others ask first.
+  const fullRow = launchState?.enabled ? (
     <Row
-      k="Sessions you start"
-      v={launchState.full_permissions && !launchState.needs_consent && !launchState.bypass_off ? 'Full permissions' : launchState.own_mode ? 'Your default mode' : 'Auto mode'}
+      k="Start new sessions with full permissions"
+      v={!launchState.full_permissions ? 'Asks first' : launchState.follows ? 'Claude Code only' : 'Full permissions'}
       sub={
         <>
-          Start new sessions with full permissions: Claude Code you start from New message runs without asking (bypass mode); only a safety check, such as deleting files, still comes to you here. Otherwise it starts in your default mode, or auto mode. Applies to the next session you start.
+          Agents you start from New message work without asking first. Applies to the next session you start.
+          {!launchState.full_permissions && (
+            <span className="block" data-launch-claude-mode={launchState.own_mode ? 'own' : 'auto'}>
+              {launchState.own_mode ? 'Claude Code: starts in your default mode.' : 'Claude Code: starts in auto mode.'}
+            </span>
+          )}
           {launchState.follows && (
             <span className="block" data-launch-follows={launchState.follows}>
-              {launchState.follows === 'shell' ? "Uses your shell's setting until you change it." : 'Uses your Claude Code settings until you change it.'}
+              {launchState.follows === 'shell'
+                ? "Claude Code: uses your shell's setting until you change it. Other agents ask first until then."
+                : 'Claude Code: uses your Claude Code settings until you change it. Other agents ask first until then.'}
             </span>
           )}
           {launchState.full_permissions && launchState.bypass_off && (
             <span className="block" data-launch-bypass-off="">
-              Bypass mode is turned off in your Claude Code settings, so sessions start without it.
+              Claude Code: bypass mode is turned off in your Claude Code settings, so its sessions start without it.
             </span>
           )}
           {launchState.full_permissions && launchState.needs_consent && (
             <span className="block" data-launch-needs-consent="">
-              Accept Claude Code's bypass notice once in Terminal to use this. Until then sessions start without it.
+              Claude Code: accept its bypass notice once in Terminal to use this. Until then its sessions start without it.
             </span>
           )}
+          <span className="block" data-launch-full-none="">
+            Pi never asks. T3 Code and Orca use their own setting.
+          </span>
         </>
       }
       data={{ 'data-launch-full-row': '' }}
       r={<Switch on={launchState.full_permissions} label="Start new sessions with full permissions" busy={launchBusy} onClick={() => void toggleFull()} />}
     />
+  ) : null;
+  // Windows (`unsupported`): no switch; launch there is config.json only. Turned on there, it keeps its full
+  // permissions switch all the same.
+  const enabledRow = launchState && !launchState.unsupported ? (
+    <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
+      <Row
+        k="Start agents from New message"
+        v="Claude Code, Codex, OpenCode, Pi, Oh My Pi and Vibe"
+        sub="New message can start Claude Code, Codex, OpenCode, Pi, Oh My Pi or Vibe in a folder you pick. Turn off to only message sessions that are already running."
+        data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
+        r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
+      />
+      {fullRow}
+      {startInRow}
+    </div>
+  ) : fullRow ? (
+    <div className="ib-agent ib-aglaunch">{fullRow}</div>
   ) : null;
   // "Scratch folders": where New message's "New scratch folder" makes each one (`inboxLaunch.scratchDir`).
   const [scratchEdit, setScratchEdit] = useState<string | null>(null);
@@ -1007,7 +1023,7 @@ export function AgentsSettings({
             settling={model.connecting}
             onChange={(input) => void change(row.id, input)}
             {...((row.id === 'pi' || row.id === 'oh-my-pi') && piAndOmp ? { shared: SHARED_SWITCH_WORDS } : {})}
-            {...(row.id === 'claude-code' && launchRow ? { extra: <>{launchRow}{launchState?.enabled && <LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />}{scratchRow}</> } : {})}
+            {...(row.id === 'claude-code' && launchState?.enabled ? { extra: <><LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />{scratchRow}</> } : {})}
             {...(row.id === 'codex' && row.detected ? { extra: <CodexAccountRow /> } : {})}
             {...(model.sessions && (row.id === 'claude-code' || row.id === 'pi' || row.id === 'opencode') && model.sessions[row.id] ? { sessions: model.sessions[row.id] } : {})}
           />

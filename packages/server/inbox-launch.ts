@@ -1421,7 +1421,7 @@ export function createInboxLaunch(options: {
     const session = launch.session_ref!;
     const resumed = await host.resume(launch);
     startLog(launch.id, `resume ${session}: exit ${resumed.exitCode}\n${resumed.text}`);
-    return resumed.failure ? { ok: false, code: resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session };
+    return resumed.failure ? { ok: false, code: resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
   };
 
   /** The name a launch's agent starts under: its thread's (a reply's launch takes its thread's name). */
@@ -1450,7 +1450,8 @@ export function createInboxLaunch(options: {
       const at = store.message(root.id)?.launch;
       if (!thread || !at || at.session_ref || at.error || at.deleted_at) return;
       startLog(launch.id, `T3 thread ${thread}: its agent (${writer.host} ${writer.session}) wrote in the thread after the Inbox closed during its start: taken as started`);
-      store.settleLaunch(root.id, { to: { host: t3.agent, session: thread }, session_ref: thread, delivered: true });
+      // Started in T3 Code: an agent other than Claude Code runs with its own settings there (`run`'s `inApp`).
+      store.settleLaunch(root.id, { to: { host: t3.agent, session: thread }, session_ref: thread, delivered: true, ...(launch.agent !== "claude-code" && at.full_permissions ? { not_full: true as const } : {}) });
       log(`Inbox launch ${launch.id}: started ${thread} (its agent wrote first)`);
     })()
       .catch(() => {})
@@ -1558,7 +1559,11 @@ export function createInboxLaunch(options: {
         // so no wake ever sees it on the session undelivered (an Inbox stopped right after included).
         // In T3 Code the session is a T3 thread (`to.host` "t3", so the T3 wake sends the replies), and what T3 runs it on is kept.
         // Oh My Pi's sessions poll as host `pi` (`sessionHost`), so its root's `to` names `pi`.
-        store.settleLaunch(root.id, { to: { host: used.sessionHost ?? used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
+        // The agent refused full permissions and runs without them (Codex), or it really started in T3 Code or Orca,
+        // which start an agent other than Claude Code with its own settings (no flag reaches it; fallen back to the
+        // background, its own host started it with them): the record no longer says Full permissions.
+        const inApp = used === host && isAppHost(host) && !viaRex && launch.agent !== "claude-code" && launch.full_permissions === true;
+        store.settleLaunch(root.id, { to: { host: used.sessionHost ?? used.agent, session: result.session }, session_ref: result.ref, ...(("notFull" in result && result.notFull) || inApp ? { not_full: true as const } : {}), ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
         // The chat's Claude polled before this settled (a slow start and Try again, a restart, a fast first turn) and
         // may sleep now: it is linked here, so the message goes to it as its next poll's link would send it.
         if (used === orca) for (const session of options.orcaSessionsOf?.(result.ref) ?? []) orcaChat(session, result.ref);
@@ -1819,6 +1824,11 @@ ${result.text}`);
         startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
         const movedTo = !result.failure && "session" in result && typeof result.session === "string" ? result.session : null;
         if (movedTo && movedTo !== launch.session_ref) moveLaunch(root, launch.session_ref, movedTo);
+        // The agent refused full permissions on this resume (Codex): the record stops saying Full permissions, as for a start.
+        if (!result.failure && "notFull" in result && result.notFull) {
+          const now = store.message(root.id);
+          if (now?.launch?.full_permissions && now.to && now.launch.session_ref && !now.launch.deleted_at) store.settleLaunch(root.id, { to: now.to, session_ref: now.launch.session_ref, not_full: true });
+        }
         if (!result.failure) return;
         attempt.failed = result.failure.text;
         // The agent may check trust before a restart too (a scratch folder that became its own repository needs its own).

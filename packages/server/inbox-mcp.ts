@@ -79,7 +79,8 @@ import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type Bra
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
 
-export const INBOX_MCP_TOOLS = ["send_message", "read_thread", "search", "resolve_message", "snooze_thread", "rename_thread", "thread_pulls", "get_guide_brief", "submit_guide", "card", "steps", "routine"] as const;
+import { INBOX_MCP_TOOLS } from "./inbox-mcp-tool-names";
+export { INBOX_MCP_TOOLS };
 
 /**
  * The tools this Inbox serves with the Board on: every one, except `card`
