@@ -4,10 +4,9 @@ import type { ImageResolver } from '@plannotator/ui/components/ImageResolverCont
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import type { InboxInlineImage } from '@plannotator/core/inbox-types';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
-import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
 import type { HtmlEmbedHost } from '@plannotator/ui/components/html-embed/HtmlEmbedBlock';
 import { agentName } from '../../format';
-import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
+import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
 import { inboxEmbedUrl } from '../../data/actions/embed';
@@ -45,9 +44,9 @@ export function useBodyImages({
   // A cloud agent's message names media it did not send: nothing is read for it, so no `<img>` asks for it.
   const sentKey = (message.inline_images ?? []).map((image) => image.ref).join('\n');
   const notSent = useMemo(() => {
-    const kept = { author: message.author, inline_images: message.inline_images };
+    const kept = { author: message.author, coordinator_note: message.coordinator_note, inline_images: message.inline_images };
     return (src: string) => cloudMediaNotSent(kept, src);
-  }, [isInboxCloudAuthor(message.author), sentKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isCloudMediaSender(message), sentKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const resolveImage = useCallback<ImageResolver>(
     (src) => {
       if (/^(https?:|data:|blob:)/i.test(src)) return { kind: 'src', src };

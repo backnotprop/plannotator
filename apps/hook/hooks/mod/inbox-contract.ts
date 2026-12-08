@@ -1777,14 +1777,6 @@ export interface InboxWakeReplyingTo {
 export const INBOX_TAGS_POLL_FIELD = 'tags'
 
 /**
- * The poll field (`true`) by which a connection says it words a command's
- * `notice` as its first line. Only such a connection is handed words the
- * person's assistant passed on as a notice; an older one gets them as a reply
- * whose words start with the notice, never "Nothing here needs an answer".
- */
-export const INBOX_NOTICE_POLL_FIELD = 'notice'
-
-/**
  * The most of a poll's `label` (the session's name) anyone looks at, in
  * characters (code points): a client keeps no longer a name, and the server
  * reads no further before it cleans and cuts the label to what it shows.

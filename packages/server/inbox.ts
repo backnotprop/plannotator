@@ -205,7 +205,6 @@ import {
   INBOX_SESSION_LIVE_MS,
   INBOX_STEER_POLLS_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
-  INBOX_NOTICE_POLL_FIELD,
   inboxStopNoticeId,
   inboxReminderRulesText,
   type InboxPlace,
@@ -246,8 +245,8 @@ import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { inboxSwarmContext } from "./inbox-swarm-context";
 import { swarmWakeOf } from "./inbox-swarm-wake";
-import { startSwarm, swarmWire } from "@plannotator/shared/inbox/swarm";
-import { inboxWrittenMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
+import { swarmWire } from "@plannotator/shared/inbox/swarm";
+import { swarmOnWrite } from "./inbox-swarm-on-write";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
@@ -457,7 +456,6 @@ import { runtime as gitRuntime } from "./git";
 import { isInboxBoardSeq, readInboxBoardSeen, writeInboxBoardSeen } from "@plannotator/shared/inbox/board-seen";
 import { createInboxTagsRoute } from "./inbox-tags";
 import { createInboxFarTags, FAR_DELIVERED_ROUTE } from "./inbox-far-tags";
-import { assistantRelayCommandFor } from "./inbox-assistant-relay";
 import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
@@ -5394,8 +5392,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const sendNow = body[INBOX_SEND_NOW_POLL_FIELD] === true;
       // Tags: what this session was only tagged in goes to a connection that words it truthfully.
       const tags = body[INBOX_TAGS_POLL_FIELD] === true;
-      // The person's assistant's passed-on words: as a notice only to a connection that words one (inbox-assistant-relay.ts).
-      const wordsNotice = body[INBOX_NOTICE_POLL_FIELD] === true;
       // A busy session that can take an item mid-turn: what has waited long enough goes in now.
       const steer = live.deliveryConnectionOf(session);
       if (sendNow && steer?.busy === true && steer.send_now) autoSendFor(session, tags);
@@ -5410,7 +5406,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       };
       const commands = (items = handedOut()) => {
         // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag.
-        const list = [...items.map((item) => assistantRelayCommandFor(replyCommand(item.message, sendNow, item.as), item.message, wordsNotice)), ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
+        const list = [...items.map((item) => replyCommand(item.message, sendNow, item.as)), ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
         // Handed an item for the running turn: an older connection does not poll again until it goes in.
         if (body[INBOX_STEER_POLLS_POLL_FIELD] !== true && list.some((command) => command.now === true)) live.steerHanded(session);
         return list;
@@ -6010,18 +6006,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record))) return;
     const record = line.record;
     queueMicrotask(() => farTags.onPersonMessage(record));
-    // Swarm: a person's message whose skills block names `/swarm` starts the swarm of its thread (swarm-start.ts),
-    // once, when it is written (a later rewrite of it never turns a swarm the person turned off back on). Never an
-    // Inbox note, such as words their assistant passed on.
-    if (line.at === record.created_at && swarmOn() && inboxWrittenMessageStartsSwarm(record) && !store.swarmOf(record.thread_id)) {
-      queueMicrotask(() => {
-        try {
-          startSwarm(store, record.thread_id);
-        } catch (error) {
-          process.stderr.write(`Inbox: the swarm of ${record.thread_id} did not start (${error instanceof Error ? error.message : String(error)})\n`);
-        }
-      });
-    }
+    // Swarm: a person's message naming `/swarm` starts its thread's swarm, once, when written (inbox-swarm-on-write.ts).
+    swarmOnWrite(store, swarmOn, { at: line.at, record });
   });
   const tagsRoute = createInboxTagsRoute({
     store,

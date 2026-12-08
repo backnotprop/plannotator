@@ -3696,6 +3696,15 @@ export class InboxStore {
   }
 
   /**
+   * The person's assistant's passed-on note kept under this scoped key, in any thread (server inbox-assistant-relay.ts):
+   * a key is one send wherever it went, as the ordinary send's is.
+   */
+  assistantNoteByKey(key: string): InboxMessage | null {
+    for (const message of this.messages.values()) if (message.idempotency_key === key && message.coordinator_note?.kind === "assistant") return this.message(message.id);
+    return null;
+  }
+
+  /**
    * A coordinator's words into a thread it coordinates (server inbox-coordinator-run.ts `tell`): the same kind of note
    * as Ship's, to that session (`to`), marked `coordinator_note` so the wake and the window say whose words they are.
    */

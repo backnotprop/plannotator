@@ -547,6 +547,18 @@ export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: un
   return { ...rest, ...(viewing ? { viewing: inboxViewingLine(message as { viewing?: never }) } : {}), ...(from ? { sent_from: from } : {}) };
 }
 
+/**
+ * A full read's record (`format: "full"`, here and from a linked computer): the person's assistant's passed-on words
+ * (inbox-assistant-relay.ts), stored in the person's place, carry the author the windowed read gives them (`agentAuthor`),
+ * so they never count or read as the person's. Every other record is unchanged.
+ */
+export function inboxFullReadAuthor<M extends { author?: unknown; coordinator_note?: unknown }>(message: M): M {
+  const author = message.author as { kind?: unknown } | undefined;
+  const note = message.coordinator_note as InboxMessageWire["coordinator_note"] | undefined;
+  if (author?.kind !== "person" || note?.kind !== "assistant") return message;
+  return { ...message, author: agentAuthor(author as InboxMessageWire["author"], null, note) };
+}
+
 const filesField = (files: AgentFile[]) => (files.length > 0 ? { files } : {});
 
 function reviewCommentText(message: InboxMessageWire): string {

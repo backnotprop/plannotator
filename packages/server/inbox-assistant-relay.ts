@@ -7,19 +7,22 @@
  * owner's wake says whose words they are (coordinator-words.ts `assistantRelayNotice`).
  *
  * - Only into an open thread another session owns (`reply_to` a message or thread there, or `thread` a thread's id). A
- *   new thread, a thread it owns, a thread nobody owns, a thread named by a name, an archived thread, a swarm's ghost
- *   thread, or a thread another assistant owns (so two assistants never pass words back and forth) takes the ordinary
- *   send, with its ordinary refusals.
+ *   new thread, a thread it owns, a thread nobody owns (or whose owner has no host to address), a thread named by a
+ *   name, an archived thread, a swarm's ghost thread, or a thread another assistant owns (so two assistants never pass
+ *   words back and forth) takes the ordinary send, with its ordinary refusals.
+ * - Every connection is handed it exactly as a coordinator's tell (inbox.ts `ownerCommand`: `moved` with its `notice`
+ *   first). Connections word a command's notice since 2026-11-24; an older one words it as its moved-note notice.
  * - It is never the person's answer: an Inbox note (`isInboxNote`), so it answers no question, action item or
  *   permission, marks nothing done and closes or supersedes nothing; the fields that would act on cards are refused.
- * - A repeat with the same idempotency_key returns the first note and writes (and wakes) nothing.
+ * - A repeat with the same idempotency_key returns the first note and writes (and wakes) nothing; the same key with
+ *   other words or into another thread is refused.
  * - Every other sender is unchanged: agents still never wake each other.
  * - A thread on a linked computer: the far send carries the role (inbox-far-tags.ts `assistant`), and that computer
  *   decides by its own owner, here. An older computer drops it: an ordinary message there, as before.
  */
 
 import { INBOX_CLOUD_HOSTS, inboxCloudPresetRole, INBOX_CLOUD_PRESETS } from "@plannotator/core/inbox-cloud";
-import { INBOX_HOST_NAMES, isInboxAssistantRelay, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, type InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
@@ -66,7 +69,7 @@ export function assistantRelayTarget(
   context: InboxAssistantMcpContext,
   input: RelayInput,
   messageOf: (id: string) => string,
-): { threadId: string; owner: { host: string | null; session: string } } | null {
+): { threadId: string; owner: { host: string; session: string } } | null {
   const caller = input.agent_session?.trim();
   if (!context.assistant || !caller) return null;
   const threadId = namedThread(store, input, messageOf);
@@ -74,20 +77,9 @@ export function assistantRelayTarget(
   // Archived, or a swarm's ghost thread: the ordinary send decides (and refuses the ghost thread).
   if (store.message(threadId)?.resolved_at || store.ghostParentOf(threadId)) return null;
   const owner = store.threadOwner(threadId);
-  if (!owner || owner.session === caller || (owner.host !== null && ASSISTANT_HOSTS.has(owner.host))) return null;
-  return { threadId, owner };
-}
-
-/**
- * The wake command of a passed-on note as a connection is handed it. One that words a notice (it polls with
- * `INBOX_NOTICE_POLL_FIELD`, or the Inbox words the wake itself, as for Codex) gets the notice as its first line. An
- * older one would word a notice it does not know as "Nothing here needs an answer", so it gets a plain reply whose
- * words start with the notice, then the fenced words.
- */
-export function assistantRelayCommandFor<C extends { body: string; moved?: true; notice?: string }>(command: C, message: InboxMessage, wordsNotice: boolean): C {
-  if (wordsNotice || !isInboxAssistantRelay(message) || command.moved !== true || !command.notice) return command;
-  const { moved: _moved, notice, ...rest } = command;
-  return { ...rest, body: `${notice}\n\n${command.body}` } as C;
+  // An owner with no host is no one a note can be addressed to: the ordinary send.
+  if (!owner || owner.host === null || owner.session === caller || ASSISTANT_HOSTS.has(owner.host)) return null;
+  return { threadId, owner: { host: owner.host, session: owner.session } };
 }
 
 /** The scoped key a note keeps: the assistant's own key, never confused with another sender's. */
@@ -98,7 +90,7 @@ export function relayForPerson(
   store: InboxStore,
   context: Required<InboxAssistantMcpContext> & { inlineImageFiles?: readonly unknown[] },
   input: RelayInput,
-  target: { threadId: string; owner: { host: string | null; session: string } },
+  target: { threadId: string; owner: { host: string; session: string } },
 ): { text: string; structured: Record<string, unknown>; message: InboxMessage } {
   for (const field of NOT_PASSED_ON) {
     const value = input[field];
@@ -108,25 +100,28 @@ export function relayForPerson(
   const { owner, threadId } = target;
   const caller = input.agent_session!.trim();
   const key = noteKey(caller, input.idempotency_key);
-  // A retry: the first note, written and woken once.
-  const first = key ? store.threadMessageIds(threadId).map((id) => store.message(id)).find((m): m is InboxMessage => !!m && m.idempotency_key === key && isInboxAssistantRelay(m)) : undefined;
-  if (first && first.body !== input.body) throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.", { message_id: first.id });
+  // A retry: the first note, written and woken once. The key is one send wherever it went (the ordinary send's rule):
+  // other words, or another thread, under it are refused.
+  const first = key ? store.assistantNoteByKey(key) : undefined;
+  if (first && (first.body !== input.body || first.thread_id !== threadId)) throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.", { message_id: first.id });
   const message =
     first ??
     store.tellAsCoordinator(threadId, {
       body: input.body,
-      to: owner.host ? { host: owner.host, session: owner.session } : null,
+      to: { host: owner.host, session: owner.session },
       coordinator_note: { coordinator: caller, name: context.assistant.name, host: input.agent_host?.trim() || null, kind: "assistant" },
       ...(key ? { idempotency_key: key } : {}),
     });
   if (!message) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
-  const agent = (owner.host && INBOX_HOST_NAMES[owner.host]) || "its agent";
+  const agent = INBOX_HOST_NAMES[owner.host] || "its agent";
   // DRAFT words (the owner approves them): what the assistant reads back. It claims no more than is known: the note
-  // waits for that session as the person's reply would, whether it runs now or not.
-  const dropped = [input.priority !== undefined ? "priority" : "", (context.inlineImageFiles?.length ?? 0) > 0 ? "the pictures you uploaded" : ""].filter(Boolean);
+  // waits for that session as the person's reply would, whether it runs now or not. A `thread` beside `reply_to` names
+  // the thread in an ordinary send; a passed-on note changes nothing of the thread, so it says the name was not set.
+  const named = !!input.reply_to?.trim() && !!input.thread?.trim();
+  const dropped = [input.priority !== undefined ? "priority" : "", (context.inlineImageFiles?.length ?? 0) > 0 ? "the pictures you uploaded" : "", named ? "the thread name" : ""].filter(Boolean);
   const text = [
     `Passed on to ${agent}'s session in this thread (${threadId}) as the person's reply would be: it gets it when that session next takes the person's messages, and answers the person there.`,
-    ...(dropped.length > 0 ? [`Not passed on: ${dropped.join(" and ")}.`] : []),
+    ...(dropped.length > 0 ? [`Not passed on: ${dropped.length > 1 ? `${dropped.slice(0, -1).join(", ")} and ${dropped.at(-1)}` : dropped[0]}.`] : []),
   ].join(" ");
   return {
     text,

@@ -92,7 +92,6 @@ import {
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
-  INBOX_NOTICE_POLL_FIELD,
   INBOX_SESSION_LABEL_INPUT_MAX,
   INBOX_UNDELIVERED_AFTER_MS,
   inboxSentNowFollowUpText,
@@ -2238,8 +2237,6 @@ export class InboxLink {
       [INBOX_STEER_POLLS_POLL_FIELD]: true,
       // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
       [INBOX_TAGS_POLL_FIELD]: true,
-      // It words a command's `notice` as its first line (the person's assistant's passed-on words).
-      [INBOX_NOTICE_POLL_FIELD]: true,
       // What this process loaded (additive): the Inbox says when a restart would load a newer plugin.
       ...(loaded.plugin ? { plugin: loaded.plugin } : {}),
       ...(loaded.engine ? { engine: loaded.engine } : {}),

@@ -491,3 +491,21 @@ test("a session that merely ended is started again by the assistant's note, as b
   assistantNote(w);
   await until(() => w.fake.calls.includes("resume f1"));
 });
+
+test("the person's Stop still holds the assistant's note after an Inbox restart: only their own reply starts it again", async () => {
+  const w = await started();
+  await w.personStop();
+  w.clock.now += 10 * 60_000;
+  const after = w.fresh();
+  w.clock.now += 1_000;
+  const note = assistantNote(w);
+  after.launch.threadRun(w.thread.id);
+  await Bun.sleep(150);
+  after.launch.threadRun(w.thread.id);
+  expect(after.host.calls.filter((call) => call.startsWith("resume") || call.startsWith("start"))).toEqual([]);
+  expect(after.launch.threadRun(w.thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: true });
+  w.clock.now += 1_000;
+  w.store.sendReply(w.thread.id, { words: "Go on.", idempotency_key: "reply-after-restart" });
+  await until(() => after.host.calls.includes("resume f1"));
+  expect(w.store.pendingReplies("session-f1").map((m) => m.id)).toContain(note.id);
+});

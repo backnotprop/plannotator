@@ -46,7 +46,6 @@ import {
   INBOX_STEER_POLLS_POLL_FIELD,
   inboxClaimName,
   INBOX_TAGS_POLL_FIELD,
-  INBOX_NOTICE_POLL_FIELD,
   INBOX_TOOL_NAME,
   inboxHealthPeeks,
   inboxPlaceFromEnv,
@@ -840,8 +839,6 @@ export class InboxWake {
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
-        // It words a command's `notice` as its first line (the person's assistant's passed-on words).
-        [INBOX_NOTICE_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,
         // What this process loaded (additive): the Inbox says when the session runs an older one.
         ...(plugin?.version ? { plugin } : {}),

@@ -78,14 +78,14 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
 });
 
-async function render(t: InboxThread) {
+async function render(t: InboxThread, withAck = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
     root.render(
       <div className="pn-inbox">
-        <ThreadPane thread={t} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+        <ThreadPane thread={t} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} {...(withAck ? { onAck: () => {} } : {})} />
       </div>,
     );
   });
@@ -115,4 +115,29 @@ test.skipIf(!hasDom)('its delivery line: waiting for Codex until taken, then Del
   host?.remove();
   const done = await render(thread({ delivery: { state: 'delivered', host: 'codex', session: CODEX.session, at: '2026-12-08T15:04:05.000Z' } }));
   expect(done.textContent ?? '').toContain('Delivered to Codex');
+});
+
+/** The thread foot's 👍 Looks good, offered on the agent's latest message. */
+const looksGood = (el: HTMLElement) => el.querySelector('.ib-pfoot [data-ack]');
+
+test.skipIf(!hasDom)("the foot still offers Looks good after the assistant's note: it is not the person writing back", async () => {
+  const relayed = await render(thread(), true);
+  expect(looksGood(relayed)).not.toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  // The person's own reply last: their reply is the answer, so no Looks good (as before).
+  const theirs = await render(thread({ coordinator_note: undefined }), true);
+  expect(looksGood(theirs)).toBeNull();
+});
+
+test.skipIf(!hasDom)("a picture the assistant's note names by a path draws as its alt text, never a request for a file on this computer", async () => {
+  const el = await render(thread({ body: 'See ![the rate limit chart](shot.png)' }));
+  const block = relayBlock(el)!;
+  expect(block.querySelector('img[src*="shot.png"]')).toBeNull();
+  expect(block.textContent ?? '').toContain('the rate limit chart');
+  act(() => root?.unmount());
+  host?.remove();
+  // The person's own reply naming it asks this computer for it, as always.
+  const own = await render(thread({ coordinator_note: undefined, body: 'See ![the rate limit chart](shot.png)' }));
+  expect(relayBlock(own)!.querySelector('img[src*="shot.png"]')).not.toBeNull();
 });

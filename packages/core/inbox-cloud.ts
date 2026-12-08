@@ -1,4 +1,6 @@
 
+import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "./inbox-assistant-fence";
+
 export const INBOX_CLOUD_HOST = "cloud";
 
 export const INBOX_CLOUD_HOSTS = {
@@ -163,13 +165,17 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   const coordinator = input.items.length > 0 && input.items.every((item) => item.coordinator && !item.relayed);
   // All of them passed on by the person's assistant: never "the person wrote" (DRAFT words, the owner approves them).
   const relayed = input.items.length > 0 && input.items.every((item) => item.relayed);
+  // "The person wrote" only when some item is the person's own: coordinator tells with passed-on notes are neither's alone.
+  const persons = input.items.some((item) => !item.coordinator);
   const n = input.items.length;
   lines.push(
     coordinator
       ? `Plannotator Inbox: the person's coordinator wrote to you (${input.name}).`
       : relayed
         ? `Plannotator Inbox: the person's assistant passed on ${n === 1 ? "a message" : `${n} messages`} for you (${input.name}).`
-        : `Plannotator Inbox: the person wrote to you (${input.name}).`,
+        : persons
+          ? `Plannotator Inbox: the person wrote to you (${input.name}).`
+          : `Plannotator Inbox: the person's coordinator and assistant wrote to you (${input.name}).`,
   );
   lines.push(`Thread: ${input.thread.subject.replace(/\s+/g, " ").trim() || "(no subject)"}`);
   lines.push(`Thread id: ${input.thread.id}`);
@@ -180,7 +186,7 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
   lines.push("");
-  const whose = coordinator ? "The coordinator's" : relayed ? "The assistant's" : "Their";
+  const whose = coordinator ? "The coordinator's" : relayed ? "The assistant's" : persons ? "Their" : "The";
   lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
   input.items.forEach((item, index) => {
     if (index > 0) lines.push("", "---");
@@ -191,7 +197,9 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   const text = lines.join("\n");
   if (text.length <= INBOX_CLOUD_TEXT_MAX) return text;
   const note = "\n\n(Cut here: the rest is in the Inbox thread.)";
-  return text.slice(0, INBOX_CLOUD_TEXT_MAX - note.length) + note;
+  // Cut inside the assistant's passed-on words: the words are cut and their fence closed before the note (inbox-assistant-fence.ts).
+  const room = INBOX_CLOUD_TEXT_MAX - note.length - (hasAssistantRelayFence(text) ? ASSISTANT_RELAY_FENCE_END_ROOM : 0);
+  return closeAssistantRelayFence(text.slice(0, room)) + note;
 }
 
 export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWakeInput): Record<string, unknown> {
