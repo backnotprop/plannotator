@@ -11033,13 +11033,14 @@ public struct InboxSwarmMemberWire: Codable, Hashable, Sendable {
   public var forValue: String?
   public var joined: Bool
   public var state: InboxSwarmMemberWireState?
+  public var openAsks: Double?
   public var doing: InboxSwarmMemberWireDoing?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["session", "host", "name", "machine_name", "for", "joined", "state", "doing"]
+  static let knownKeys: Set<String> = ["session", "host", "name", "machine_name", "for", "joined", "state", "open_asks", "doing"]
 
-  public init(session: String, host: String? = nil, name: String, machineName: String? = nil, forValue: String? = nil, joined: Bool, state: InboxSwarmMemberWireState? = nil, doing: InboxSwarmMemberWireDoing? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(session: String, host: String? = nil, name: String, machineName: String? = nil, forValue: String? = nil, joined: Bool, state: InboxSwarmMemberWireState? = nil, openAsks: Double? = nil, doing: InboxSwarmMemberWireDoing? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.session = session
     self.host = host
     self.name = name
@@ -11047,6 +11048,7 @@ public struct InboxSwarmMemberWire: Codable, Hashable, Sendable {
     self.forValue = forValue
     self.joined = joined
     self.state = state
+    self.openAsks = openAsks
     self.doing = doing
     self.unknownFields = unknownFields
   }
@@ -11060,6 +11062,7 @@ public struct InboxSwarmMemberWire: Codable, Hashable, Sendable {
     self.forValue = try c.decodeIfPresent(String.self, forKey: WireKey("for"))
     self.joined = try c.decode(Bool.self, forKey: WireKey("joined"))
     self.state = try c.decodeIfPresent(InboxSwarmMemberWireState.self, forKey: WireKey("state"))
+    self.openAsks = try c.decodeIfPresent(Double.self, forKey: WireKey("open_asks"))
     self.doing = try c.decodeIfPresent(InboxSwarmMemberWireDoing.self, forKey: WireKey("doing"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
@@ -11073,6 +11076,7 @@ public struct InboxSwarmMemberWire: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.forValue, forKey: WireKey("for"))
     try c.encode(self.joined, forKey: WireKey("joined"))
     try c.encodeIfPresent(self.state, forKey: WireKey("state"))
+    try c.encodeIfPresent(self.openAsks, forKey: WireKey("open_asks"))
     try c.encodeIfPresent(self.doing, forKey: WireKey("doing"))
     try WireKey.write(unknownFields, to: &c)
   }

@@ -1753,6 +1753,7 @@
       "InboxSwarmMemberWire.joined",
       "InboxSwarmMemberWire.machine_name",
       "InboxSwarmMemberWire.name",
+      "InboxSwarmMemberWire.open_asks",
       "InboxSwarmMemberWire.session",
       "InboxSwarmMemberWire.state",
       "InboxSwarmPlan.at",

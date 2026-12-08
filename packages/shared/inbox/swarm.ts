@@ -11,6 +11,7 @@ import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type I
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
 import { inboxMessageStartsSwarm } from "./swarm-start";
+import { swarmOpenAsks } from "./swarm-asks";
 
 /** Who runs the command: its session, and, through a linked computer's door, that computer. */
 export interface SwarmCaller {
@@ -21,8 +22,8 @@ export interface SwarmCaller {
   machine_name?: string | null;
 }
 
-/** A member's live state, as this Inbox knows it (null: not known). */
-export type SwarmLiveState = (member: { session: string; machine?: string | null }, threadId: string) => "working" | "idle" | "waiting" | null;
+/** A member's live state, as this Inbox knows it (null: not known). "Waiting on you" is `swarmWire`'s, from the thread. */
+export type SwarmLiveState = (member: { session: string; machine?: string | null }, threadId: string) => "working" | "idle" | null;
 
 /** The longest `swarm say`. */
 export const SWARM_SAY_MAX = 20_000;
@@ -327,6 +328,12 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
   if (!swarm) return undefined;
   // One the person removed is in neither list until the person adds it again (its ghost words stay).
   const removed = store.swarmRemoved(threadId);
+  // Waiting on you only while it has something open the person must answer here; that wins over busy, so the row,
+  // the summary's count and the thread pane's "Waiting on you" agree (swarm-asks.ts).
+  const stateOf = (m: { session: string; machine?: string | null }) => {
+    const open_asks = swarmOpenAsks(store, threadId, m.session);
+    return { state: open_asks > 0 ? ("waiting" as const) : live(m, threadId), open_asks };
+  };
   const joined: InboxSwarmMemberWire[] = inSwarm(store, swarm).map((m) => ({
     session: m.session,
     host: m.host,
@@ -334,7 +341,7 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     ...(m.machine_name || m.machine ? { machine_name: m.machine_name || (nameOf?.(m.machine!) ?? null) } : {}),
     ...(m.for ? { for: m.for } : {}),
     joined: true,
-    state: live(m, threadId),
+    ...stateOf(m),
     doing: m.doing ?? null,
   }));
   const waiting = addressed(store, threadId).filter((a) => !swarm.members.some((m) => m.session === a.session) && !removed.has(a.session));
@@ -346,7 +353,7 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     members: [
       ...joined,
       ...waiting.map((a) => {
-        return { session: a.session, host: a.host, name: a.name, ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, state: live(a, threadId), doing: null };
+        return { session: a.session, host: a.host, name: a.name, ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, ...stateOf(a), doing: null };
       }),
     ],
     ghost_unread: unread,

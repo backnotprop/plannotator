@@ -26119,6 +26119,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-field-inboxswarmmemberwire-open-asks",
+      "title": "field:InboxSwarmMemberWire.open_asks",
+      "surface": [
+        "field:InboxSwarmMemberWire.open_asks"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-08",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }
