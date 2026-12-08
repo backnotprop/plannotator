@@ -13,6 +13,7 @@ import { inboxSentFromOf } from '@plannotator/core/inbox-types';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { INBOX_BUILTIN_SKILL_ROOT } from '@plannotator/core/inbox-review';
 import { CANVAS_SKILL, inboxBuiltinSkillContent } from '@plannotator/core/inbox-skills-compose';
+import { SWARM_SKILL } from '@plannotator/core/swarm-skill';
 import type { SkillCatalogEntry } from '@plannotator/core/skill-references-render';
 import { normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
 import { get } from '../api';
@@ -139,6 +140,10 @@ async function readThere(name: string, machine: string, losers: AbortSignal, ms:
  * Never throws.
  */
 export async function readSkillFile(name: string, where: SkillFileWhere, farMs = SKILL_FILE_FAR_MS): Promise<SkillFileView> {
+  // `/swarm` has two texts under its one name: the skill's, and the one Make this a swarm hands a thread's agents
+  // (packages/server/inbox-swarm-convert.ts). The message's own copy is what its agents read, so it is shown first.
+  const swarmSent = name === SWARM_SKILL.name && where.message ? skillSentText(where.message.body, name) : null;
+  if (swarmSent) return { found: true, name, source: 'plannotator', text: swarmSent, tooLarge: false, machine: null };
   const order: Source[] = [];
   const builtin = builtinSkillName(name);
   const add = (source: Source | undefined) => {
