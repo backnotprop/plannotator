@@ -49,7 +49,7 @@ import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
-  /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Experimental → Grid is on. */
+  /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
   onGrid?: () => void;
   /** Plans: the row second under Inbox, only while Plans is on (config.json `inboxPlans`); no row, menu item or Customize entry while off. */
   onPlans?: () => void;

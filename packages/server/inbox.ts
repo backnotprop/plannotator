@@ -356,6 +356,7 @@ import { changedFileOf } from "./inbox-pull-diff-files";
 import { snoozeIntroDue, snoozeIntroFirstUse, type SnoozeIntroSaved } from "./inbox-snooze-intro";
 import {
   CODE_REVIEW_OFFER_SHOWN,
+  GRID_REMOVAL_NOTICE_ON,
   INBOX_REVEALS,
   revealAgentNoteAgents,
   revealAgentNoteNew,
@@ -752,6 +753,8 @@ export interface InboxServerOptions {
    * `CODE_REVIEW_OFFER_SHOWN`), so either state can be tested whichever way the release has it. Absent: the entry decides.
    */
   codeReviewOffer?: boolean;
+  /** Tests: Grid's removal notice on or off, over `GRID_REMOVAL_NOTICE_ON` (packages/shared/inbox/reveals.ts). Absent: that switch decides. */
+  gridNotice?: boolean;
   /**
    * Tests: entries of the line shown or not, over their `enabled` (packages/shared/inbox/reveals.ts `revealsWithShown`):
    * the Board's and Routines' offers, off since 2026-12-08 (`BOARD_ROUTINES_OFFERS_SHOWN`), as the line's examples. Absent: the entries decide.
@@ -4140,8 +4143,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Code review's one-time offer shown at all (`CODE_REVIEW_OFFER_SHOWN`, off since 0.29.6; a test may decide it), and
   // the line's queue with the offer as that says (and a test's `revealShown`): every reveal rule below reads this queue.
   const codeReviewOfferShown = options.codeReviewOffer ?? CODE_REVIEW_OFFER_SHOWN;
-  const revealTable = revealsWithShown(options.revealShown ?? {}, revealsWithCodeReviewOffer(codeReviewOfferShown));
-  /** The entry is on in this Inbox's queue: an entry off (the Board's and Routines' offers) is never open, next or claimed. */
+  // Grid's removal notice too (`GRID_REMOVAL_NOTICE_ON`, held back; a test may decide it, by `gridNotice` or `revealShown`).
+  const revealTable = revealsWithShown({ grid_notice: options.gridNotice ?? GRID_REMOVAL_NOTICE_ON, ...options.revealShown }, revealsWithCodeReviewOffer(codeReviewOfferShown));
+  /** The entry is on in this Inbox's queue: an entry off (the Board's and Routines' offers, Grid's notice while held) is never open, next or claimed. */
   const revealShown = (id: RevealId) => revealTable.some((entry) => entry.id === id && entry.enabled);
   // Who Code review's offer is for, decided at the first release start that shows it, as the tab icon's is
   // (inbox-code-review-offer.ts): someone who used an earlier Inbox is marked due; a fresh install never sees it.
@@ -4207,6 +4211,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // icon dialog is still due (the owner, 2026-11-10: "it can't compete with the favicon one… The favicon one should
     // come first"): closed until that one is shown or a favicon is chosen, so patience cannot let it pass.
     theme_chooser: () => themeChooserUndecided() && !(tabIconUndecided() && !lineOfferSaved("tab_icon")?.shownAt),
+    // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
+    // while Grid is on here (config or PLANNOTATOR_EXPERIMENTAL), read live; its one showing is the line's stamp.
+    grid_notice: () => gridOn(),
   };
   type LineOfferSaved = { shownAt?: string; key?: string };
   const lineOfferSaved = (id: RevealId): LineOfferSaved | undefined => (loadConfig().inboxReveals as Record<string, LineOfferSaved | undefined> | undefined)?.[id];
