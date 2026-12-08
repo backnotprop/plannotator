@@ -749,7 +749,8 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     let switchOn = true;
     let ghInstalled = false;
     let token: { token: string; via: "env" | "gh" } | null = null;
-    let fetchMode: "ok" | "401" | "429" = "ok";
+    let fetchMode: "ok" | "401" | "403_scope" | "429" = "ok";
+    let fetchCalls = 0;
 
     const store = InboxStore.open(dataDir);
     const engine = createInboxSuperThreads({
@@ -760,7 +761,9 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
       ghInstalled: () => ghInstalled,
       githubToken: async () => token,
       githubFetch: async () => {
+        fetchCalls += 1;
         if (fetchMode === "401") return new Response("bad creds", { status: 401 });
+        if (fetchMode === "403_scope") return new Response("missing scope", { status: 403 });
         if (fetchMode === "429") return new Response("rate limited", { status: 429, headers: { "Retry-After": "120" } });
         return new Response(
           JSON.stringify([
@@ -809,7 +812,16 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "token_rejected" });
     expect(engine.ledger.counts(row.id).last_error_code).toBe("token_rejected");
 
-    // 429 sets rate_limited with retry_at.
+    // 403 without rate-limit headers is "forbidden" (missing notifications scope), NOT "rate_limited".
+    clock += 65_000;
+    fetchMode = "403_scope";
+    const p403 = await engine.pollNow(row.id);
+    expect(p403.error_code).toBe("forbidden");
+    expect(p403.error).toContain("notifications");
+    expect(await engine.githubStatus()).toMatchObject({ state: "error" });
+
+    // 429 sets rate_limited with retry_at; dryRun respects cooldown without calling GitHub;
+    // once retry_at passes, status clears back to "ok" (not stuck on "error").
     clock += 65_000;
     fetchMode = "429";
     const p429 = await engine.pollNow(row.id);
@@ -817,9 +829,18 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     const rlStatus = await engine.githubStatus();
     expect(rlStatus.state).toBe("rate_limited");
     expect(typeof rlStatus.retry_at).toBe("string");
+    const callsBeforeDry = fetchCalls;
+    const rlDry = await engine.dryRun(row.id);
+    expect(rlDry.error_code).toBe("rate_limited");
+    expect(fetchCalls).toBe(callsBeforeDry);
+    // Turning a Super Thread on does NOT reset the poll cooldown.
+    engine.setOn(row.id, true);
+    expect((await engine.pollNow(row.id)).polled).toBe(false);
+    // Once cooldown passes, status returns "ok".
+    clock += 125_000;
+    expect((await engine.githubStatus()).state).toBe("ok");
 
     // 2. Poll succeeds -> n1 surfaces, n2 stays pending; polling again while n2 is pending does NOT double-count!
-    clock += 125_000;
     fetchMode = "ok";
     await engine.pollNow(row.id);
     expect(store.listRows()).toHaveLength(1);
@@ -847,15 +868,15 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     ]);
     expect(reIngest).toEqual({ queued: 0, deduped: 2 });
 
-    // 3. Turning switch OFF pauses draining immediately while preserving pending on disk.
+    // 3. Hand-edited switch-off (without calling changed()) NEVER pops or loses the pending item on disk!
     switchOn = false;
-    engine.changed();
     clock += 20_000;
     expect(engine.pacer.tickNow()).toBe(false);
     expect(store.listRows()).toHaveLength(1);
     expect(engine.ledger.getPending(row.id)).toHaveLength(1);
-
-    // Turning switch back ON resumes n2 cleanly (count === 1, no "Collapsed 2 occurrences"!).
+    // Calling changed() after switch-off keeps pending on disk; turning switch back ON resumes n2 cleanly!
+    engine.changed();
+    expect(engine.ledger.getPending(row.id)).toHaveLength(1);
     switchOn = true;
     engine.changed();
     expect(store.listRows()).toHaveLength(2);

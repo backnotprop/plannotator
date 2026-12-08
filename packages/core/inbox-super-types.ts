@@ -132,6 +132,35 @@ export interface InboxSuperGitHubStatus {
   error?: string | null;
 }
 
+/** Response shape for `POST /api/inbox/super/:id/poll`. */
+export interface InboxSuperPollResult {
+  polled: boolean;
+  queued: number;
+  deduped: number;
+  not_modified: boolean;
+  error: string | null;
+  error_code: string | null;
+  retry_at?: string | null;
+}
+
+/** Response shape for `POST /api/inbox/super/:id/test` with `{ dry_run: true }`. */
+export interface InboxSuperDryRunResult {
+  dry_run: true;
+  github: InboxSuperGitHubStatus;
+  total_fetched: number;
+  matched: number;
+  sample: Array<{
+    key: string;
+    title: string;
+    reason: string;
+    url?: string;
+    repo?: string;
+    at: string;
+  }>;
+  error: string | null;
+  error_code: string | null;
+}
+
 /** One row returned by `GET /api/inbox/super/:id/quiet?before=<cursor>`. */
 export interface InboxSuperQuietItem {
   id: string;

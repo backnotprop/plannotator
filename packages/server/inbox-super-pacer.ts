@@ -36,6 +36,8 @@ export const DEFAULT_SUPER_BURST_THRESHOLD = 5;
 export function createSuperPacer(deps: {
   /** Called at most once per `minIntervalMs` globally and `perThreadGapMs` per Super Thread. */
   emit: (emission: PacedSuperEmission) => void;
+  /** Optional live gate checked BEFORE popping from the queue (e.g. if config.json turned the switch off by hand). */
+  canEmit?: () => boolean;
   /** Called whenever a Super Thread's queued items change so the ledger can persist them across restarts. */
   onPendingChange?: (superThreadId: string, entries: readonly InboxSuperPendingEntry[]) => void;
   minIntervalMs?: number;
@@ -138,6 +140,7 @@ export function createSuperPacer(deps: {
 
   const tick = () => {
     if (stopped) return;
+    if (deps.canEmit && !deps.canEmit()) return;
     const currentNow = now();
     const next = popNextReady(currentNow, false);
     if (!next) {
@@ -245,6 +248,7 @@ export function createSuperPacer(deps: {
     /** Force-flush one pending emission immediately (for tests). */
     flushOne(): boolean {
       clearTimer();
+      if (deps.canEmit && !deps.canEmit()) return false;
       const currentNow = now();
       const next = popNextReady(currentNow, true);
       if (!next) return false;
