@@ -5,7 +5,7 @@ import type { MachinesModel } from './machines';
 import { machineOf } from './inboxUrl';
 import { machineServesReads, useLinkedReadsRev } from './linkedReads';
 import { setSidebarSectionOpen } from './sidebarSections';
-import { canTagThread, rowTagsHere, tagById, tagsOnOwnRows, threadTagsHere, tagsSectionShown, tagThreadCounts, tagWaitingCounts, tagWrite, type ListTag, type ThreadTagsHost } from './threadTags';
+import { canTagThread, rowTagsHere, tagById, tagsOnOwnRows, threadTagsHere, tagsSectionShown, tagsUsed, tagThreadCounts, tagWaitingCounts, tagWrite, type ListTag, type ThreadTagsHost } from './threadTags';
 import { initiativeDeletedToast } from './board/model';
 import { showTagColoursAcross, type TagsAcross } from './tagsAcross';
 import { rowTint } from './tagColours';
@@ -86,6 +86,8 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const tagsHere = useMemo(() => (listTags ? tagsOnOwnRows(listTags, windowRows, machines.self, tagsOfRow, machineServesReads) : []), [listTags, windowRows, machines.self, tagsOfRow, linkedRev]);
   const tagsShown = listTags !== null && tagsSectionShown(listTags, windowRows, tagsOfRow);
+  // Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`).
+  const used = tagsShown || (listTags !== null && tagsUsed(listTags, windowRows, tagsOfRow, { open: openRow ? tagsOfRow(openRow) : undefined, projects: projects.map((p) => p.tags) }));
   const setThreadTag = async (threadId: string, tag: ListTag, on: boolean, undo = true) => {
     const before = tagPatches.get(threadId) ?? rowOf(threadId)?.tags ?? (openRow?.thread_id === threadId ? openRow.tags : undefined) ?? [];
     const next = on ? (before.includes(tag.id) ? before : [...before, tag.id]) : before.filter((id) => id !== tag.id);
@@ -171,8 +173,9 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
             here: tagsHere,
             filterTags: filterTagsOfRow,
             projects: projectTagsHost,
+            ...(used ? {} : { unused: true }),
           },
-    [listTags, tagPatches, windowRows, openRow, tagCounts, machines, filterTag, tagsOfRow, tagsHere, filterTagsOfRow, projectTagsHost],
+    [listTags, tagPatches, windowRows, openRow, tagCounts, machines, filterTag, tagsOfRow, tagsHere, filterTagsOfRow, projectTagsHost, used],
   );
   const setThreadTagRef = useRef(setThreadTag);
   setThreadTagRef.current = setThreadTag;
@@ -311,13 +314,14 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     const tintOf: ListTagColours['tintOf'] = (row) => (showColours && listTags ? rowTint(tagsOfRow(row), listTags, colourOf, shownTagId) : null);
     return {
       show: showColours,
-      setShow: coloursKept ? (on) => void setShow(on) : undefined,
+      // "Show tag colors" in the ⋮ waits, as Add tag does, until the person uses tags.
+      setShow: coloursKept && used ? (on) => void setShow(on) : undefined,
       tintOf,
       tintOfThread: (threadId) => {
         const row = rowOfRef.current(threadId);
         return row ? tintOf(row) : null;
       },
     };
-  }, [coloursKept, showColours, setShow, listTags, tagsOfRow, colourOf, shownTagId]);
+  }, [coloursKept, used, showColours, setShow, listTags, tagsOfRow, colourOf, shownTagId]);
   return { tagsOfRow, filterTagsOfRow, filterTag, shownTagId, threadTagsHost, sidebarTags: sidebarTags && { ...sidebarTags, colours: colourControls }, listColours };
 }

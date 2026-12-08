@@ -441,7 +441,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                 )}
                 {/* Pin thread first, then Add to Priority, then Add tag (and Remove from, in a tag's list), in their own group. */}
                 {pinning.map(item)}
-                {target && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}
+                {/* Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). */}
+                {target && !tags?.unused && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}
                 {removable && target && (
                   <Menu.Item className="ib-pmi" label={`Remove from ${removable.name}`} onClick={() => {
                       // Out of the tag's list: focus goes to the row now in its slot.
@@ -454,7 +455,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                     </span>
                   </Menu.Item>
                 )}
-                {(pinning.length > 0 || (target && tags?.can(target.thread_id))) && <Menu.Separator className="ib-pm-sep" />}
+                {(pinning.length > 0 || (target && !tags?.unused && tags?.can(target.thread_id))) && <Menu.Separator className="ib-pm-sep" />}
                 {/* Mention in reply (approval "inbox-drag-threads"): first in the group on a phone's sheet, last on a computer. */}
                 {props.phone && target && <MentionMenuItem rows={[target]} phone />}
                 {/* Rename… leads the copies, as in the thread's ⋯ (CopyMenus.tsx), where the thread's machine takes it. */}
