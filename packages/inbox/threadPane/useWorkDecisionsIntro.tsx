@@ -17,7 +17,7 @@
  * when it is pressed. Not now, Escape and a click outside are the line's Not now and change nothing else. App calls
  * this once, beside the other reveals, and draws `dialog`.
  */
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { inboxApi, type SettingsModel } from '../api';
 import { listIntroHeldBack } from '../app/focus';
 import { pageBusy, useIdleClock } from '../idleClock';
@@ -66,13 +66,15 @@ export function useWorkDecisionsIntro(input: WorkDecisionsIntroInput): { reveal:
   const heldBack = () => workDecisionsIntroHeldBack(input.revealAt.thread);
   // Its own count of the shared idle clock: App's holds on an open question, which this offer must not.
   const idle = useIdleClock({ enabled: armed && thread !== null, busy: () => !input.revealAt.clear || heldBack() });
+  const claimed = useRef(false);
   const here = (threadId: string | null) => threadId !== null && threadId === input.revealAt.thread && paneFillOf(threadId) && workDecisionsIntroHolds(input.settings());
   const reveal = useLineReveal({
     id: 'thread_pane',
     due: armed && paneFillOf(thread),
     ...input.revealAt,
-    // Claimed and opened only while the page is still idle and nothing is in hand.
-    heldBack: () => !idle || heldBack(),
+    // Claimed only while the page is idle and nothing is in hand. Once claimed (recorded as shown), it opens as soon as
+    // nothing is in hand: asking for a new idle spell there could lose the offer to a thread change.
+    heldBack: () => (!claimed.current && !idle) || heldBack(),
     // No leave: the moment is the page idle on the thread itself.
     leaveCounts: () => false,
     idle,
@@ -80,6 +82,7 @@ export function useWorkDecisionsIntro(input: WorkDecisionsIntroInput): { reveal:
     mayClaim: (pageAge) => input.latch !== null && !input.firstRun && pageAge >= REVEAL_TIMES.pageAgeMs,
     holds: () => here(input.revealAt.thread),
   });
+  claimed.current = reveal.stage === 'claimed';
   const dialog =
     reveal.stage === 'open' ? (
       <WorkDecisionsIntro
