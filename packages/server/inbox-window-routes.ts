@@ -3,9 +3,6 @@
  * module is imported, and nothing here runs in the server). It is Inbox code:
  * tests/inbox-api-table.test.ts holds docs/agent-guides/server-and-storage.md's
  * Inbox API table to it, and a new route module is added to ROUTE_FILES here.
- * The native app's parity surface reads the same list (`window:` entries,
- * scripts/mobile/surface.ts); keeping that in step is the mobile contract's
- * job, never an Inbox pull request's.
  *
  * The Inbox answers a request through one long chain of checks in
  * packages/server/inbox.ts and the route modules it calls. What is read:
@@ -277,11 +274,6 @@ export function windowRoutesFromCode(): WindowRoutes {
     .map((p) => p.replace(/\/$/, ''))
     .filter((p) => p !== '/api' && p !== '' && !routes.some((r) => r.startsWith(`${p}/`)));
   return { routes: [...new Set(routes)].filter((r) => !(r in NOT_SERVED)).sort(), families: [...new Set(families)].sort(), read: [...new Set(routes)].sort() };
-}
-
-/** Every entry the surface lists: the routes, then each family as `<prefix>/*`. */
-export function windowEntries(read = windowRoutesFromCode()): string[] {
-  return [...new Set([...read.routes, ...read.families.map((f) => `${f}/*`)])].sort();
 }
 
 export const API_DOC = 'docs/agent-guides/server-and-storage.md';
