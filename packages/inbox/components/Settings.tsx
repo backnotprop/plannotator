@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { KeyboardSettings } from './KeyboardSettings';
-import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
+import { DEFAULT_INBOX_QUICK_LABELS, INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
@@ -15,6 +15,7 @@ import { LinearKeySettings } from './LinearKeySettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AppearanceSection } from './AppearanceSettings';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
+import { QuickLabelsSettings } from './QuickLabelsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
 import type { TestResult, TurnOnResult } from '../notify';
@@ -66,6 +67,7 @@ const SECTION_ICON: Record<SettingsSection, IconName> = {
   'cloud-agents': 'cloud',
   accounts: 'user',
   prompts: 'prompt',
+  labels: 'pen',
   devices: 'phone',
   machines: 'system',
   voice: 'mic',
@@ -866,6 +868,7 @@ const LEDE: Record<SettingsSection, string> = {
   'cloud-agents': 'An agent in the cloud or on a server, such as a Claude Code routine, Grok Bot, Muse, Hermes Agent or OpenClaw, that reads and writes across this Inbox.',
   accounts: '',
   prompts: "What Plannotator tells your agents. A change applies to each agent's next session.",
+  labels: 'Preset annotations for one-click feedback, shared with plan review and annotate.',
   devices: 'Your phone, and browsers on your other devices.',
   machines: 'Your other computers with Plannotator. Each keeps its own Inbox; this one shows their threads too.',
   voice: 'Speak a reply instead of typing it.',
@@ -1061,6 +1064,8 @@ export function SettingsPage(props: SettingsPageProps) {
         return '';
       case 'prompts':
         return settings.prompts ? promptsSummary(settings.prompts) : '';
+      case 'labels':
+        return plural((settings.quick_labels ?? DEFAULT_INBOX_QUICK_LABELS).length, 'label');
       case 'devices':
         if (phonesOn && phones.devices && phones.devices.length > 0) return plural(phones.devices.length, 'phone');
         return settings.tailscale?.on ? 'Over your tailnet' : '';
@@ -1136,6 +1141,9 @@ export function SettingsPage(props: SettingsPageProps) {
             This Inbox is older than Settings → Prompts. Restart it to update.
           </div>
         );
+        break;
+      case 'labels':
+        body = <QuickLabelsSettings initial={settings.quick_labels ?? null} />;
         break;
       case 'devices':
         body = (

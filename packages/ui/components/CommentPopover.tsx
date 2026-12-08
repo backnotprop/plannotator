@@ -20,6 +20,8 @@ import { useMentionAutocomplete } from '../hooks/useMentionAutocomplete';
 import { MentionAutocompleteMenu, mentionActiveOptionId } from './MentionAutocomplete';
 import type { MentionSource } from '../utils/mentions';
 import { globalCommentLabel } from '../utils/globalCommentLabels';
+import type { QuickLabel } from '../utils/quickLabels';
+import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
 import {
   hasPrimaryCoarsePointer,
   layoutViewportHeight,
@@ -87,7 +89,9 @@ interface CommentPopoverProps {
    * when a `mentionSource` is supplied — without one the call is the two
    * arguments it has always been.
    */
-  onSubmit: (text: string, images?: ImageAttachment[], mentions?: readonly string[]) => void;
+  onSubmit: (text: string, images?: ImageAttachment[], mentions?: readonly string[], quickLabel?: QuickLabel) => void;
+  /** Opt-in: offer a quick-label picker inside the comment box so a highlight can be labeled standalone or together with a comment (#2626). */
+  quickLabels?: boolean;
   /**
    * One-click 👍 "Looks good" (comment-only HTML / live-app surfaces, where a
    * pinpoint click opens this composer directly and never shows the selection
@@ -444,6 +448,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   isGlobal,
   initialText = '',
   onSubmit,
+  quickLabels = false,
   onQuickLookGood,
   onDraftChange,
   onClose,
@@ -476,6 +481,9 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   autoFocus = true,
 }) => {
   const visibleBounds = useVisibleViewportBounds(16);
+  const [selectedQuickLabel, setSelectedQuickLabel] = useState<QuickLabel | null>(null);
+  const [showQuickLabelPicker, setShowQuickLabelPicker] = useState(false);
+  const quickLabelBtnRef = useRef<HTMLButtonElement>(null);
   const coarsePointer = hasPrimaryCoarsePointer();
   const prefersExpandedComposer = shouldUseExpandedComposer({
     bounds: visibleBounds,
@@ -870,7 +878,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   };
 
   const handleSubmit = useCallback(() => {
-    const canSubmitEmpty = allowEmptySubmit && initialText.trim().length > 0;
+    const canSubmitEmpty = (allowEmptySubmit && initialText.trim().length > 0) || selectedQuickLabel !== null;
     if (picturesPending || toolsBusy) return;
     if (hasUnsavedContent || canSubmitEmpty) {
       if (draftKey) {
@@ -879,12 +887,13 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       }
       hostDraft.clear();
       const submitImages = allowImages && images.length > 0 ? images : undefined;
-      // Without a mentionSource this is the two-argument call it always was.
-      if (mentionSource) onSubmit(text, submitImages, mentionAc.mentionIds);
+      // Without a mentionSource or quickLabel this is the two-argument call it always was.
+      if (selectedQuickLabel) onSubmit(text, submitImages, mentionSource ? mentionAc.mentionIds : undefined, selectedQuickLabel);
+      else if (mentionSource) onSubmit(text, submitImages, mentionAc.mentionIds);
       else onSubmit(text, submitImages);
       restoreOpeningFocus();
     }
-  }, [text, images, onSubmit, draftKey, allowImages, allowEmptySubmit, initialText, hasUnsavedContent, restoreOpeningFocus, mentionSource, mentionAc.mentionIds, picturesPending, toolsBusy, hostDraft]);
+  }, [text, images, onSubmit, draftKey, allowImages, allowEmptySubmit, initialText, hasUnsavedContent, restoreOpeningFocus, mentionSource, mentionAc.mentionIds, picturesPending, toolsBusy, hostDraft, selectedQuickLabel]);
 
   const handleAskAI = useCallback(async () => {
     const question = text.trim();
@@ -1023,7 +1032,54 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     !picturesPending &&
     !toolsBusy &&
     (hasUnsavedContent ||
+    selectedQuickLabel !== null ||
     (allowEmptySubmit && initialText.trim().length > 0));
+  const quickLabelControl = quickLabels && !isGlobal ? (
+    <>
+      <button
+        ref={quickLabelBtnRef}
+        type="button"
+        onClick={() => setShowQuickLabelPicker((prev) => !prev)}
+        aria-label={selectedQuickLabel ? `Quick label: ${selectedQuickLabel.text}` : 'Quick label'}
+        title={selectedQuickLabel ? `Change quick label (${selectedQuickLabel.text})` : 'Add a quick label'}
+        data-comment-quick-label=""
+        className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-amber-500 hover:bg-amber-500/10 transition-colors"
+      >
+        {selectedQuickLabel ? (
+          <>
+            <span>{selectedQuickLabel.emoji}</span>
+            <span className="max-w-[110px] truncate text-foreground">{selectedQuickLabel.text}</span>
+          </>
+        ) : (
+          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+        )}
+      </button>
+      {selectedQuickLabel && (
+        <button
+          type="button"
+          onClick={() => setSelectedQuickLabel(null)}
+          aria-label="Remove quick label"
+          title="Remove quick label"
+          data-comment-quick-label-clear=""
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+        >
+          ×
+        </button>
+      )}
+      {showQuickLabelPicker && quickLabelBtnRef.current && (
+        <FloatingQuickLabelPicker
+          anchorEl={quickLabelBtnRef.current}
+          onSelect={(label) => {
+            setSelectedQuickLabel(label);
+            setShowQuickLabelPicker(false);
+          }}
+          onDismiss={() => setShowQuickLabelPicker(false)}
+        />
+      )}
+    </>
+  ) : null;
   const canAskAI = !!onAskAI && !askAIDisabled && text.trim().length > 0;
   const showsSkillMenu = skillAc.menu !== null;
 
@@ -1226,6 +1282,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
                 <Icon name={cardExpanded ? 'collapse' : 'expand'} size={15} />
               </button>
             )}
+            {quickLabelControl}
             <span className="pn-cbox-mid" />
             {hasUnsavedContent && (
               <button type="button" className="pn-cbox-tool pn-cbox-bin" onClick={discard} aria-label="Discard this comment" title="Discard this comment" data-comment-card-discard="">
@@ -1367,6 +1424,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
                 {submitLabel ?? (isGlobal ? 'Add' : 'Save')}
               </button>
               {extraButton}
+              {quickLabelControl}
               {quickLookGoodButton}
               {onAskAI && (
                 <button
@@ -1539,6 +1597,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             {submitLabel ?? (isGlobal ? 'Add' : 'Save')}
           </button>
           {extraButton}
+          {quickLabelControl}
           {quickLookGoodButton}
           {onAskAI && (
             <button

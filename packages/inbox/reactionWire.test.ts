@@ -47,8 +47,8 @@ test("a change is applied to the list as it is: another window's emoji are kept;
   expect(applyInboxReactionChange([{ emoji: "🚀" }], { op: "name", emoji: "🔥", label: "Hot" })).toEqual([{ emoji: "🚀" }]);
   expect(applyInboxReactionChange([{ emoji: "🚀", label: "Ship" }, { emoji: "🎉" }], { op: "change", emoji: "🚀", to: "🎉" })).toEqual([{ emoji: "🎉", label: "Ship" }]);
   expect(applyInboxReactionChange([{ emoji: "🚀" }, { emoji: "🔥" }], { op: "remove", emoji: "🚀" })).toEqual([{ emoji: "🔥" }]);
-  const five: InboxReaction[] = ["🚀", "🔥", "🎉", "🧪", "👀"].map((emoji) => ({ emoji }));
-  expect(applyInboxReactionChange(five, { op: "add", emoji: "🌮" })).toBeNull();
+  const full: InboxReaction[] = ["🚀", "🔥", "🎉", "🧪", "👀", "❤️", "✨", "🎯"].map((emoji) => ({ emoji }));
+  expect(applyInboxReactionChange(full, { op: "add", emoji: "🌮" })).toBeNull();
   for (const bad of [{ op: "add", emoji: "👍" }, { op: "add", emoji: "ok" }, { op: "name", emoji: "🚀" }, { op: "change", emoji: "🚀", to: "👍" }, { op: "move", emoji: "🚀" }, null]) {
     expect(parseInboxReactionChange(bad), JSON.stringify(bad)).toBeNull();
   }
@@ -127,7 +127,7 @@ test("a change the server refuses is taken back on screen, and the window is tol
   expect(told).toHaveLength(1);
 });
 
-test("the saved list: at most five, each emoji once, in the order saved; anything else dropped", () => {
+test("the saved list: at most eight, each emoji once, in the order saved; anything else dropped", () => {
   const list = parseInboxSavedReactions([
     { emoji: "🚀", label: "Ship it" },
     { emoji: "🚀", label: "again" },
@@ -138,8 +138,11 @@ test("the saved list: at most five, each emoji once, in the order saved; anythin
     { emoji: "🎉" },
     { emoji: "❤️" },
     { emoji: "🔥" },
+    { emoji: "✨" },
+    { emoji: "🎯" },
+    { emoji: "🌮" },
   ]);
-  expect(list).toEqual([{ emoji: "🚀", label: "Ship it" }, { emoji: "🧪" }, { emoji: "👀" }, { emoji: "🎉" }, { emoji: "❤️" }]);
+  expect(list).toEqual([{ emoji: "🚀", label: "Ship it" }, { emoji: "🧪" }, { emoji: "👀" }, { emoji: "🎉" }, { emoji: "❤️" }, { emoji: "🔥" }, { emoji: "✨" }, { emoji: "🎯" }]);
   expect(list).toHaveLength(INBOX_SAVED_REACTIONS_MAX);
   expect(parseInboxSavedReactions(undefined)).toBeNull();
   expect(parseInboxSavedReactions({})).toBeNull();

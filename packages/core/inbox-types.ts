@@ -3022,7 +3022,7 @@ export function isInboxReactionSkill(value: unknown): value is string {
 }
 
 /** How many emoji the tray saves: there is always one free + until this many are saved. */
-export const INBOX_SAVED_REACTIONS_MAX = 5;
+export const INBOX_SAVED_REACTIONS_MAX = 8;
 /** The longest name a saved emoji takes, in characters. */
 export const INBOX_REACTION_LABEL_MAX = 24;
 
@@ -3143,6 +3143,90 @@ export function applyInboxReactionChange(list: readonly InboxReaction[], change:
     case "remove":
       return list.filter((_, i) => i !== at);
   }
+}
+
+/**
+ * Quick Labels (config.json `quickLabels`, shared by plan review, annotate and Inbox Settings):
+ * preset one-click annotation labels with an emoji, short text, color key and optional agent tip.
+ */
+export interface InboxQuickLabel {
+  id: string;
+  emoji: string;
+  text: string;
+  color: string;
+  tip?: string;
+}
+
+export const INBOX_QUICK_LABEL_COLORS = ["blue", "red", "orange", "yellow", "purple", "teal", "pink", "green", "cyan", "amber"] as const;
+export type InboxQuickLabelColor = (typeof INBOX_QUICK_LABEL_COLORS)[number];
+
+/** Maximum number of saved quick labels accepted by config.json and Settings. */
+export const INBOX_QUICK_LABELS_MAX = 20;
+/** Maximum length of a quick label's short display text, in characters. */
+export const INBOX_QUICK_LABEL_TEXT_MAX = 60;
+/** Maximum length of a quick label's optional tip instruction, in characters. */
+export const INBOX_QUICK_LABEL_TIP_MAX = 600;
+
+export const DEFAULT_INBOX_QUICK_LABELS: readonly InboxQuickLabel[] = [
+  { id: "clarify-this", emoji: "❓", text: "Clarify this", color: "yellow" },
+  { id: "missing-overview", emoji: "🗺️", text: "Missing overview", color: "purple", tip: "Provide a narrative overview of what is being built, why it is being built, and how it will be built. Add this before the implementation details." },
+  { id: "verify-this", emoji: "🔍", text: "Verify this", color: "orange", tip: "This seems like an assumption. Verify by reading the actual code before proceeding." },
+  { id: "give-me-an-example", emoji: "🔬", text: "Give me an example", color: "cyan", tip: "This is too abstract. Show a before/after, a sample input/output, or a specific scenario so I can see how this actually works." },
+  { id: "match-existing-patterns", emoji: "🧬", text: "Match existing patterns", color: "teal", tip: "Search the codebase for existing patterns, components, or utilities that already solve this. Reuse what exists rather than introducing a new approach." },
+  { id: "consider-alternatives", emoji: "🔄", text: "Consider alternatives", color: "pink", tip: "Propose 2-3 alternative approaches with trade-offs based on the actual codebase. Also check the Plannotator plans directory (PLANNOTATOR_DATA_DIR or ~/.plannotator/plans/) for prior plan versions that may have already explored or rejected similar approaches." },
+  { id: "ensure-no-regression", emoji: "📉", text: "Ensure no regression", color: "amber", tip: "Verify that this change will not break existing behavior. Identify what could regress and how to protect against it." },
+  { id: "out-of-scope", emoji: "🚫", text: "Out of scope", color: "red", tip: "This is not part of the current task. Remove it and stay focused on what was actually requested." },
+  { id: "needs-tests", emoji: "🧪", text: "Needs tests", color: "blue" },
+  { id: "nice-approach", emoji: "👍", text: "Looks good", color: "green" },
+];
+
+const QUICK_LABEL_COLOR_SET = new Set<string>(INBOX_QUICK_LABEL_COLORS);
+
+/** Derive a kebab-case identifier from a quick label's display text. */
+export function quickLabelIdFromText(text: string): string {
+  const slug = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "label";
+}
+
+function cleanQuickLabelString(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  const cleaned = value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ").replace(/(?!‍)\p{Cf}/gu, "").trim();
+  return [...cleaned].slice(0, max).join("").trim();
+}
+
+/** Parse one quick label entry from config.json or the wire, or null when invalid. */
+export function parseInboxQuickLabel(value: unknown): InboxQuickLabel | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { id, emoji, text, color, tip } = value as { id?: unknown; emoji?: unknown; text?: unknown; color?: unknown; tip?: unknown };
+  if (!isInboxReactionEmoji(emoji)) return null;
+  const cleanText = cleanQuickLabelString(text, INBOX_QUICK_LABEL_TEXT_MAX);
+  if (!cleanText) return null;
+  const cleanColor = typeof color === "string" && QUICK_LABEL_COLOR_SET.has(color) ? color : color === undefined ? "blue" : null;
+  if (!cleanColor) return null;
+  const cleanId = typeof id === "string" && id.trim().length > 0 ? id.trim().slice(0, 64) : quickLabelIdFromText(cleanText);
+  const cleanTip = tip === undefined || tip === null ? "" : cleanQuickLabelString(tip, INBOX_QUICK_LABEL_TIP_MAX);
+  if (tip !== undefined && tip !== null && typeof tip !== "string") return null;
+  return { id: cleanId, emoji, text: cleanText, color: cleanColor, ...(cleanTip ? { tip: cleanTip } : {}) };
+}
+
+/**
+ * Parse a quick-labels list from config.json or the wire: up to INBOX_QUICK_LABELS_MAX
+ * valid entries in order. Returns null when `value` is not an array.
+ */
+export function parseInboxQuickLabels(value: unknown): InboxQuickLabel[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: InboxQuickLabel[] = [];
+  for (const entry of value) {
+    const parsed = parseInboxQuickLabel(entry);
+    if (!parsed) continue;
+    out.push(parsed);
+    if (out.length === INBOX_QUICK_LABELS_MAX) break;
+  }
+  return out;
 }
 
 /**

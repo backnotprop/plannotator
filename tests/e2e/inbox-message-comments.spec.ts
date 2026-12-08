@@ -158,13 +158,13 @@ test("a comment on words in an agent's message: toolbar, composer, highlight, ch
   await page.goto(`${world.url}#thread=${sent.thread_id}`);
   await expect(page.locator(`[data-message-id="${id}"]`)).toContainText('dead-letter queue');
 
-  // Delete, Comment and 👍 (approval "inbox-toolbar-delete"), no label picker.
+  // Delete, Comment, Quick label and 👍 (issue #4511 / approval "inbox-toolbar-delete").
   await dragSelect(page, id, 'two, four and eight seconds');
   await expect(toolbar(page)).toBeVisible();
   await expect(toolbar(page).getByRole('button', { name: 'Delete' })).toBeVisible();
   await expect(toolbar(page).getByRole('button', { name: 'Comment' })).toBeVisible();
+  await expect(toolbar(page).getByRole('button', { name: 'Quick label' })).toBeVisible();
   await expect(toolbar(page).getByRole('button', { name: 'Looks good' })).toBeVisible();
-  await expect(toolbar(page).getByRole('button', { name: 'Quick label' })).toHaveCount(0);
   await shot(page, '01-desktop-selected');
   // Escape closes the toolbar, never the thread.
   await page.keyboard.press('Escape');
