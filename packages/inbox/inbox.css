@@ -11210,12 +11210,26 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-noproj .ib-row:has(.ib-rended) { --ib-words-track: max-content; }
 .ib-rended + .ib-c { margin-left: 8px; }
 
-/* Send to another session and Archive beside Reply when the session ended; a phone gives them their own line, last
-   in the row's markup too (Thread.tsx), so the tab order is what is on screen. */
+/* Send to another session and Archive beside Reply when the session ended. A phone keeps them on the row's one line
+   too (no second row of buttons): the row gives way one step per `data-fit` token (thread/phoneFootFit.ts). */
 .ib-footended { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-footended { flex: 1 0 100%; }
+  .pn-inbox .ib-footended { flex: none; flex-wrap: nowrap; }
+  .pn-inbox .ib-footrow[data-fit~="tight"] .ib-footended { gap: 6px; }
 }
+/* `archive`: Archive is in the thread's ⋯ sheet. `ack`: 👍 alone. `send`: "Send to…". The words they drop stay as
+   hidden text, so the names are whole. `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes
+   the reply), as it does with `archive` when Archive was all it held. */
+.ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="archive"] .ib-footended[data-archive-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
+.ib-footrow[data-fit~="ack"] .ib-ack .ib-ack-l,
+.ib-footrow[data-fit~="send"] .ib-ended-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+/* 👍 alone still takes a 44 px wide tap, its emoji in the middle. */
+.pn-inbox .ib-footrow[data-fit~="ack"] .ib-btn.ib-ack { min-width: 44px; justify-content: center; }
+/* The "…" in a box of its own that screen readers skip (EndedActions.tsx), not `content: "…" / ""`, which Safari
+   before 17.4 drops. */
+.ib-ended-dots { display: none; }
+.ib-ended-dots::before { content: "…"; }
+.ib-footrow[data-fit~="send"] .ib-ended-dots { display: inline; }
 
 /* Update on a linked machine (approval "inbox-machine-update"): the word beside it, Snooze's why, the dialog's states. */
 .ib-mside { position: relative; }
