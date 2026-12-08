@@ -783,11 +783,12 @@ describe("Routines: after three good days of sends, once, opt-in", () => {
     expect(await w.next()).toBeNull();
     expect((await w.claim("routines", "rt-key-1")).show).toBe(false);
     expect(w.saved().inboxReveals?.routines).toBeUndefined();
-    const kept = await world({ config: { ...decided, inboxReveals: { ...decided.inboxReveals, routines: { shownAt: earlierToday(), key: "rt-key-1" } } }, sends: goodDays(), revealShown: {} });
-    expect((await kept.claim("routines", "rt-key-1")).show).toBe(false);
+    // Before the next world: a world points the data folder at itself, so this one's save would land in the later one's.
     const saved = (await (await w.post("/api/inbox/settings", { scheduled_threads: { on: true } })).json()) as Json;
     expect(saved.scheduled_threads.on).toBe(true);
     expect(w.saved().inboxScheduledThreads).toBe(true);
+    const kept = await world({ config: { ...decided, inboxReveals: { ...decided.inboxReveals, routines: { shownAt: earlierToday(), key: "rt-key-1" } } }, sends: goodDays(), revealShown: {} });
+    expect((await kept.claim("routines", "rt-key-1")).show).toBe(false);
   });
 
   for (const [name, options] of [
