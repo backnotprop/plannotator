@@ -2,13 +2,18 @@
  * `claude` is a stub runner here, and every call stays on this computer.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
 import { decodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { doorCleanups, doorWorld, until } from "../../tests/helpers/inbox-agent-door-world";
 import { createClaudeCodeSessionWaker, runClaudeAt, type ClaudeCloudRun } from "./inbox-claude-cloud-session";
-import { cloudAgentsPath, type InboxCloudAgent } from "./inbox-cloud-agents";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
+import { SWARM_WORDS, joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
+import { cloudAgentsPath, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
+import { createInboxCloudWake } from "./inbox-cloud-wake";
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());
@@ -229,5 +234,51 @@ describe("an environment pairing", () => {
     await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/remove`, {});
     expect(await e.agents()).toEqual([]);
     expect((await e.alpha("whoami")).code).toBe("device_revoked");
+  });
+});
+
+describe("a cloud session among other agents", () => {
+  const session = (n: number, name: string): InboxCloudAgent =>
+    ({ session: `cloud.00000000000${n}`, name, preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-12-01T09:00:00.000Z", key_set_at: null, key_rejected_at: null, parent: "cloud.aaaaaaaaaaaa", remote: { kind: "claude-code", id: `cse_01Member00000${n}` } }) as InboxCloudAgent;
+
+  function wakeWorld(list: InboxCloudAgent[]) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-session-agents-")));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const store = InboxStore.open(join(root, "data"));
+    const claude = stubClaude();
+    const agents = { list: () => list, agent: (s: string) => list.find((a) => a.session === s) ?? null, markKeyRejected: () => {}, markEnded: () => {}, homeRoot: () => null } as unknown as InboxCloudAgents;
+    const wake = createInboxCloudWake({ store, agents, pin: () => {}, threadUrl: (id) => `http://127.0.0.1/#thread=${id}`, gapMs: 0, log: () => {}, sessionWakers: { "claude-code": claude.waker } });
+    cleanups.push(() => wake.stop());
+    const project = store.ensureProject({ name: "ledger", root: "/work/ledger" });
+    return { store, claude, wake, project };
+  }
+
+  test("in a swarm, each member session is woken once through claude --cloud with the swarm notice; the one that spoke is not", async () => {
+    const list = [session(1, "acme/api · fix-login"), session(2, "acme/api · docs"), session(3, "acme/api · tests")];
+    const w = wakeWorld(list);
+    const thread = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses_claude", name: "Claude Code" }, body: "The plan.", subject: "Ledger" }).message.id;
+    startSwarm(w.store, thread);
+    for (const a of list) joinSwarm(w.store, thread, { session: a.session, host: "cloud-claude-session", name: a.name });
+    await w.wake.sweep();
+    saySwarm(w.store, thread, { session: list[2]!.session, host: "cloud-claude-session", name: list[2]!.name }, "Run the load test on staging.");
+    await until(() => w.claude.runs.length >= 2);
+    await w.wake.sweep();
+    expect(w.claude.runs.map((run) => run.args[2]).sort()).toEqual(["cse_01Member000001", "cse_01Member000002"]);
+    for (const run of w.claude.runs) expect(run.stdin).toContain(SWARM_WORDS.wake(list[2]!.name));
+  });
+
+  test("a coordinator's tell wakes a session as the coordinator's words, with the tell notice", async () => {
+    const [agent] = [session(1, "acme/api · fix-login")];
+    const w = wakeWorld([agent!]);
+    const to = { host: "cloud-claude-session", session: agent!.session };
+    const thread = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", ...to, name: agent!.name }, body: "Login fix is ready.", subject: "Login fix" }).message.id;
+    w.store.tellAsCoordinator(thread, { body: "Rebase on main and rerun the checks.", to, coordinator_note: { coordinator: "crd_1", name: "Release week", host: "claude-code", kind: "tell" } });
+    await w.wake.sweep();
+    await until(() => w.claude.runs.length === 1);
+    const text = w.claude.runs[0]!.stdin;
+    expect(text.split("\n")[0]).toBe("Plannotator Inbox: the person's coordinator wrote to you (acme/api · fix-login).");
+    expect(text).toContain(["The coordinator's message:", "", coordinatorTellNotice("Claude Code"), "", "Rebase on main and rerun the checks."].join("\n"));
+    await w.wake.sweep();
+    expect(w.claude.runs).toHaveLength(1);
   });
 });
