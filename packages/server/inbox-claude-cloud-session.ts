@@ -5,7 +5,7 @@ export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number) 
 
 const RUN_URL = /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]+$/;
 // The session itself is missing, archived or no session at all: it reads ended, unlike a failed send, which may work later.
-const GONE = /not.?found|no such|archiv|deleted|does not exist|invalid session|\b404\b|\b410\b/i;
+const GONE = /not.?found|no such|archiv|deleted|does not exist|invalid session/i;
 
 interface ClaudeCloudAnswer {
   ok: boolean;
@@ -38,15 +38,15 @@ async function sendToClaudeCodeSession(run: ClaudeCloudRun, id: string, text: st
   if (ran.kind === "not_found") return { kind: "failed", words: "Claude Code is not on this computer's PATH." };
   const answer = claudeCloudAnswerOf(ran.stdout);
   if (answer?.ok) return typeof answer.url === "string" && RUN_URL.test(answer.url) ? { kind: "started", run_url: answer.url } : { kind: "started" };
-  const error = typeof answer?.error === "string" ? answer.error : ran.stdout.trim().split("\n").at(-1) ?? "";
-  if (GONE.test(error)) return { kind: "gone" };
-  return { kind: "failed", words: error.slice(0, 300) || `claude exited ${ran.code}.` };
+  // Only the CLI's own JSON error says a session is gone. Any other output is a failed run, which is sent again.
+  if (typeof answer?.error === "string") return GONE.test(answer.error) ? { kind: "gone" } : { kind: "failed", words: answer.error.slice(0, 300) };
+  return { kind: "failed", words: ran.stdout.trim().split("\n").at(-1)?.slice(0, 300) || `claude exited ${ran.code}.` };
 }
 
-export const runClaude: ClaudeCloudRun = async (args, stdin, timeoutMs) => {
-  const path = Bun.which("claude");
+export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async (args, stdin, timeoutMs) => {
+  const path = find();
   if (!path) return { kind: "not_found" };
-  const child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "ignore" });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -59,6 +59,8 @@ export const runClaude: ClaudeCloudRun = async (args, stdin, timeoutMs) => {
     clearTimeout(timer);
   }
 };
+
+export const runClaude = runClaudeAt(() => Bun.which("claude"));
 
 /** Whether `claude` is on the Inbox's PATH, looked up each time, so installing it takes effect at the next wake. */
 export function claudeOnPath(): boolean {

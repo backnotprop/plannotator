@@ -62,7 +62,13 @@ export interface InboxCloudAgent {
   ended_at?: string | null;
   /** Still the label the Inbox gave it, so its first thread may name it. */
   auto_named?: boolean;
+  /** When its cloud session last called, written at most once a minute. */
+  last_call_at?: string;
 }
+
+/** How long after its last call a cloud session stays in the lists of running agents. A reply wakes it either way. */
+export const INBOX_CLOUD_SESSION_IDLE_MS = 7 * 24 * 60 * 60_000;
+const CALL_STAMP_MS = 60_000;
 
 /** The most cloud sessions one environment pairing keeps. Past it, the oldest ended one goes first. */
 export const INBOX_CLOUD_SESSIONS_MAX = 500;
@@ -320,7 +326,16 @@ export function createInboxCloudAgents(options: {
   };
 
   const lastCall = new Map<string, number>();
-  const lastCallOf = (agent: InboxCloudAgent) => lastCall.get(`${agent.parent} ${agent.remote?.kind} ${agent.remote?.id}`) ?? Date.parse(agent.created_at);
+  const lastCallOf = (agent: InboxCloudAgent) => lastCall.get(`${agent.parent} ${agent.remote?.kind} ${agent.remote?.id}`) ?? Date.parse(agent.last_call_at ?? agent.created_at);
+
+  /** False for a cloud session that ended or has not called within INBOX_CLOUD_SESSION_IDLE_MS. */
+  const running = (agent: InboxCloudAgent): boolean => !isCloudSessionChild(agent) || (!agent.ended_at && now().getTime() - lastCallOf(agent) < INBOX_CLOUD_SESSION_IDLE_MS);
+
+  /** A label another session of the pairing already has gets the end of this session's id added. */
+  const sessionName = (label: string, parent: string, id: string, self?: string): string => {
+    const taken = agents.some((candidate) => candidate.parent === parent && candidate.session !== self && !candidate.ended_at && candidate.name === label);
+    return taken ? `${label.slice(0, 53)} · ${id.slice(-4)}` : label;
+  };
 
   const replace = (next: InboxCloudAgent) => save(agents.map((candidate) => (candidate.session === next.session ? next : candidate)));
 
@@ -335,15 +350,15 @@ export function createInboxCloudAgents(options: {
       const moved = repo !== undefined && (repo !== known.repo || branch !== known.branch);
       if (moved) {
         const { branch: _old, ...rest } = known;
-        const name = known.auto_named ? inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }) : known.name;
-        replace({ ...rest, repo, ...(branch ? { branch } : {}), name, ended_at: null });
-      } else if (known.ended_at) replace({ ...known, ended_at: null });
+        const name = known.auto_named ? sessionName(inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }), parent.session, remote.id, known.session) : known.name;
+        replace({ ...rest, repo, ...(branch ? { branch } : {}), name, ended_at: null, last_call_at: now().toISOString() });
+      } else if (known.ended_at || now().getTime() - Date.parse(known.last_call_at ?? known.created_at) > CALL_STAMP_MS) replace({ ...known, ended_at: null, last_call_at: now().toISOString() });
       return agents.find((candidate) => candidate.session === known.session)!;
     }
     const at = now().toISOString();
     const made: InboxCloudAgent = {
       session: `cloud.${randomBytes(6).toString("hex")}`,
-      name: inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }),
+      name: sessionName(inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }), parent.session, remote.id),
       preset: parent.preset,
       url: null,
       key: null,
@@ -359,6 +374,7 @@ export function createInboxCloudAgents(options: {
       ...(branch ? { branch } : {}),
       ended_at: null,
       auto_named: true,
+      last_call_at: at,
     };
     const siblings = agents.filter((candidate) => candidate.parent === parent.session);
     const over = siblings.length + 1 - INBOX_CLOUD_SESSIONS_MAX;
@@ -378,7 +394,7 @@ export function createInboxCloudAgents(options: {
     const agent = agents.find((candidate) => candidate.session === session);
     const name = subject.replace(/\s+/g, " ").trim().slice(0, 60);
     if (!agent || !agent.auto_named || agent.repo || !name) return;
-    replace({ ...agent, name, auto_named: false });
+    replace({ ...agent, name: agent.parent && agent.remote ? sessionName(name, agent.parent, agent.remote.id, agent.session) : name, auto_named: false });
   };
 
   const markEnded = (session: string) => {
@@ -470,6 +486,7 @@ export function createInboxCloudAgents(options: {
     },
     byDevice: (deviceId: string) => agents.find((agent) => agent.device_id === deviceId) ?? null,
     wakes,
+    running,
     child,
     nameFromThread,
     markEnded,

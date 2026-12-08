@@ -74,7 +74,7 @@ export function createInboxCloudWake(options: {
   const pinAll = (list: readonly InboxCloudAgent[]) => {
     const seen = new Set<string>();
     for (const agent of list) {
-      if (inboxCloudSessionKindOf(agent.preset) && !agent.parent) continue;
+      if ((inboxCloudSessionKindOf(agent.preset) && !agent.parent) || !agents.running(agent)) continue;
       seen.add(agent.session);
       options.pin(agent.session, agents.homeRoot(agent), agent.name, inboxCloudHostOf(agent.preset));
       pinned.set(agent.session, agent.name);
@@ -319,6 +319,9 @@ export function createInboxCloudWake(options: {
 
   pinAll(agents.list());
   void sweep();
+  // A session leaves the running agents by time alone, which no change to the agents announces.
+  const repin = setInterval(() => pinAll(agents.list()), 60 * 60_000);
+  repin.unref?.();
 
   return {
     status: (session) => (!isInboxCloudSession(session) ? null : agents.agent(session) && !agents.agent(session)!.ended_at ? "alive" : "dead"),
@@ -341,6 +344,7 @@ export function createInboxCloudWake(options: {
     stop: () => {
       stopped = true;
       if (timer) clearTimeout(timer);
+      clearInterval(repin);
       unsubscribe();
     },
   };

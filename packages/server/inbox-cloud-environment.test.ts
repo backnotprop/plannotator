@@ -2,10 +2,13 @@
  * `claude` is a stub runner here, and every call stays on this computer.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
 import { decodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { doorCleanups, doorWorld, until } from "../../tests/helpers/inbox-agent-door-world";
-import { createClaudeCodeSessionWaker, type ClaudeCloudRun } from "./inbox-claude-cloud-session";
+import { createClaudeCodeSessionWaker, runClaudeAt, type ClaudeCloudRun } from "./inbox-claude-cloud-session";
+import { cloudAgentsPath, type InboxCloudAgent } from "./inbox-cloud-agents";
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());
@@ -99,6 +102,7 @@ describe("an environment pairing", () => {
   test.each<{ name: string; answer: Answer; state: string; ended: boolean }>([
     { name: "an archived session reads ended", answer: { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "session not found" }) }, state: "unpaired", ended: true },
     { name: "no answer in time is uncertain and never sent again", answer: { kind: "timeout" }, state: "uncertain", ended: false },
+    { name: "output that is not the CLI's own error never ends a session", answer: { kind: "exited", code: 1, stdout: "proxy: 404 not found" }, state: "retrying", ended: false },
     { name: "a failure that queued nothing is tried again later", answer: { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "not logged in" }) }, state: "retrying", ended: false },
   ])("$name", async ({ answer, state, ended }) => {
     const e = await environment();
@@ -160,6 +164,62 @@ describe("an environment pairing", () => {
     const tested = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/test`, {});
     expect(tested.json.test).toMatchObject({ started: true });
     expect(e.claude.runs.map((run) => run.args[2])).toEqual([BETA.id]);
+  });
+
+  test("a second session on the same repository and branch gets its own name", async () => {
+    const e = await environment();
+    await e.alpha("whoami");
+    await e.as({ ...ALPHA, id: "cse_01Gamma0000003" })("whoami");
+    const names = (await e.agents()).filter((agent) => agent.parent === e.parent.session).map((agent) => agent.name);
+    expect(names).toEqual(["acme/api · fix-login", "acme/api · fix-login · 0003"]);
+  });
+
+  /** Rewrites the stored sessions while the Inbox is stopped, as time passing would leave them. */
+  const age = async (e: Awaited<ReturnType<typeof environment>>, change: (agent: InboxCloudAgent) => InboxCloudAgent) => {
+    const path = cloudAgentsPath(e.w.dataDir);
+    const stored: { v: number; agents: InboxCloudAgent[] } = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...stored, agents: stored.agents.map(change) }));
+    await e.w.restart();
+  };
+  const liveSessions = async (e: Awaited<ReturnType<typeof environment>>) =>
+    ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).flatMap((group) => group.sessions.map((entry) => entry.session));
+
+  test("a session that has not called for a week leaves the running agents, is still woken by a reply, and is back when it calls", async () => {
+    const e = await environment();
+    const sent = await e.alpha("send_message", { body: "Merge it?", subject: "Login fix", idempotency_key: "a1" });
+    await e.beta("whoami");
+    const threadId = sent.result!.structuredContent!.thread_id as string;
+    const first = (await e.w.thread(threadId)).messages[0]!;
+    const alpha = first.author.session!;
+    const longAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString();
+    await age(e, (agent) => (agent.session === alpha ? { ...agent, last_call_at: longAgo } : agent));
+    await until(async () => (await liveSessions(e)).length === 1);
+    expect(await liveSessions(e)).not.toContain(alpha);
+
+    await e.w.call(`/api/inbox/messages/${first.id}/reply`, { words: "Yes, merge it.", idempotency_key: "r1" });
+    await until(() => e.claude.runs.length === 1);
+    expect(e.claude.runs[0]!.args[2]).toBe(ALPHA.id);
+
+    await e.alpha("whoami");
+    await until(async () => (await liveSessions(e)).includes(alpha));
+  });
+
+  test("Send a test still goes to the last caller after the Inbox restarts", async () => {
+    const e = await environment();
+    await e.beta("whoami");
+    await e.alpha("whoami");
+    const later = new Date(Date.now() + 5 * 60_000).toISOString();
+    await age(e, (agent) => (agent.remote?.id === BETA.id ? { ...agent, last_call_at: later } : agent));
+    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/test`, {});
+    expect(e.claude.runs.map((run) => run.args[2])).toEqual([BETA.id]);
+  });
+
+  test("a claude that prints more to stderr than a pipe holds still answers", async () => {
+    const e = await environment();
+    const script = join(e.w.root, "claude");
+    writeFileSync(script, `#!/bin/sh\nhead -c 400000 /dev/zero >&2\necho '{"ok":true}'\n`);
+    chmodSync(script, 0o755);
+    expect(await runClaudeAt(() => script)(["-p"], "hi", 5_000)).toEqual({ kind: "exited", code: 0, stdout: '{"ok":true}\n' });
   });
 
   test("Remove ends every session paired through it", async () => {
