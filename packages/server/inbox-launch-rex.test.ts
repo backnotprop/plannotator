@@ -77,40 +77,48 @@ function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequ
   const kills = { ok: true };
   // Where live sessions say they run (their polls' place hints).
   const places = new Map<string, { kind: "rex"; session: string; block: string }>();
-  const launch = createInboxLaunch({
-    store,
-    live: { runStateOf: () => null },
-    dataDir,
-    serverSession: "srv",
-    homeDir: home,
-    platform: "darwin",
-    // The person's login shell puts its own folder on PATH: the Rex tab gets it too.
-    loginEnv: async () => ({ HOME: home, PATH: loginBin }),
-    ownEnv: () => ({ HOME: home, PATH: "" }),
-    installDirs: [],
-    displayFolder: (path) => path,
-    readBody: async (req) => (await req.json()) as Record<string, unknown>,
-    json: (body, status = 200) => Response.json(body, { status }),
-    onChange: () => {},
-    selfCommand: ["plannotator"],
-    hosts: () => [fake.host],
-    rex: {
-      open: async (request) => (opens.push(request), (options.answer ?? (async () => opened))(request)),
-      appAttachedNow: async () => (asked.attached++, options.attached ?? true),
-      ...(options.headless ? { headless: true } : {}),
-      ...(options.shared !== undefined ? { shared: () => options.shared === true } : {}),
-      paneGone: async (place) => (panes.asked.push(`${place.session}/${place.block}`), await panes.hold, panes.gone),
-      closePane: async (place) => (panes.closed.push(`${place.session}/${place.block}`), panes.closes),
-      // "Starts in"'s list of Rex sessions (the Send's check of a pick), the person's own.
-      ...(options.sessions ? { sessions: async () => options.sessions!.map((id) => ({ id, label: "ledger-ops", inbox: false, project: false })) } : {}),
-    },
-    placeOf: (session) => places.get(session) ?? null,
-    rexStatus: (session) => statuses.get(session) ?? null,
-    processListing: async () => processes.listing,
-    endProcess: (pid) => (ended.push(pid), kills.ok),
-    now: () => clock.now,
-  });
+  // `restart`: the Inbox started again over the same data (a new engine: what it heard and its boot time start over).
+  const make = () =>
+    createInboxLaunch({
+      store,
+      live: { runStateOf: () => null },
+      dataDir,
+      serverSession: "srv",
+      homeDir: home,
+      platform: "darwin",
+      // The person's login shell puts its own folder on PATH: the Rex tab gets it too.
+      loginEnv: async () => ({ HOME: home, PATH: loginBin }),
+      ownEnv: () => ({ HOME: home, PATH: "" }),
+      installDirs: [],
+      displayFolder: (path) => path,
+      readBody: async (req) => (await req.json()) as Record<string, unknown>,
+      json: (body, status = 200) => Response.json(body, { status }),
+      onChange: () => {},
+      selfCommand: ["plannotator"],
+      hosts: () => [fake.host],
+      rex: {
+        open: async (request) => (opens.push(request), (options.answer ?? (async () => opened))(request)),
+        appAttachedNow: async () => (asked.attached++, options.attached ?? true),
+        ...(options.headless ? { headless: true } : {}),
+        ...(options.shared !== undefined ? { shared: () => options.shared === true } : {}),
+        paneGone: async (place) => (panes.asked.push(`${place.session}/${place.block}`), await panes.hold, panes.gone),
+        closePane: async (place) => (panes.closed.push(`${place.session}/${place.block}`), panes.closes),
+        // "Starts in"'s list of Rex sessions (the Send's check of a pick), the person's own.
+        ...(options.sessions ? { sessions: async () => options.sessions!.map((id) => ({ id, label: "ledger-ops", inbox: false, project: false })) } : {}),
+      },
+      placeOf: (session) => places.get(session) ?? null,
+      rexStatus: (session) => statuses.get(session) ?? null,
+      processListing: async () => processes.listing,
+      endProcess: (pid) => (ended.push(pid), kills.ok),
+      now: () => clock.now,
+    });
+  let launch = make();
   restore.push(() => launch.stop());
+  const restart = () => {
+    launch.stop();
+    launch = make();
+    return launch;
+  };
   const post = (id: string, action: string, body: Record<string, unknown> = {}) =>
     launch.route(
       new Request(`http://127.0.0.1/api/inbox/launch/${id}/${action}`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv", ...body }) }),
@@ -132,7 +140,7 @@ function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequ
       "/api/inbox/launch/settings",
       "local",
     );
-  return { store, clock, project, fake, launch, opens, statuses, processes, asked, panes, places, ended, kills, post, send, setStartIn, loginBin, dataDir };
+  return { store, clock, project, fake, launch, restart, opens, statuses, processes, asked, panes, places, ended, kills, post, send, setStartIn, loginBin, dataDir };
 }
 
 describe("Start in Rex", () => {
@@ -509,6 +517,33 @@ describe("Start in Rex", () => {
     await until(() => opens.length === 2);
     expect(panes.asked.at(-1)).toBe("session:x/block:z");
     await until(() => store.message(root.id)!.launch!.rex?.block === "block:new");
+  });
+
+  test("a reply right after an Inbox restart, its Rex tab gone and the session resumed by hand from the picker (`claude --resume`, no id on argv): no second process on the session until its connection could have come back", async () => {
+    const { clock, fake, store, opens, panes, places, processes, send, restart } = setup();
+    const { root } = await send();
+    fake.poll("session-r1", false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session: "session-r1", name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer-picker" }).message;
+    // Its own tab closed long ago. The person resumed it in a shell of theirs, picked from Claude Code's resume list,
+    // so its `ps` line is `claude --resume` alone. The Inbox just restarted, so that process hasn't polled this one yet.
+    fake.ended("session-r1");
+    panes.gone = true;
+    processes.listing = "  1     0 /sbin/launchd\n 91040     1 claude --resume\n";
+    clock.now += 5 * 24 * 60 * 60_000;
+    const launch = restart();
+    clock.now += 6_000;
+    store.sendReply(answer.id, { words: "Yes, go ahead.", idempotency_key: "reply-picker-1" });
+    await Bun.sleep(30);
+    expect(opens).toHaveLength(1);
+    expect((await launch.runOf(root.thread_id))?.rex?.held).toBe("may_run");
+    // It polls again: it takes the reply itself, and no tab is ever opened for it.
+    clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
+    places.set("session-r1", { kind: "rex", session: "session:mine", block: "block:mine" });
+    fake.poll("session-r1", false, clock.now);
+    store.sendReply(answer.id, { words: "And the second one.", idempotency_key: "reply-picker-2" });
+    await Bun.sleep(30);
+    expect(opens).toHaveLength(1);
   });
 
   test("a session started in Rex counts as not connected (its tab is where it is) until it connects, for a quarter of an hour at most; stopped, or connected once and ended: no longer", async () => {

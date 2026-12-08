@@ -1766,9 +1766,13 @@ ${result.text}`);
   /** Why a Rex session must not get a new tab now (its old process may still run), or null (inbox-rex-resume.ts). */
   const rexHeld = async (launch: InboxLaunchRecord): Promise<InboxRexHeld | null> => {
     const host = hostOf(launch);
-    // Rex says its pane is gone: no need to wait for a connection that may come back since this Inbox started (its
-    // process went with the pane; the process list still has the last word).
-    const pane = ownPaneOf(launch);
+    // Rex says its pane is gone and this Inbox has heard from, started or stopped the session since it booted: no wait
+    // for a connection from before the boot (the process list still has the last word). A session this Inbox has not
+    // heard from waits even with its pane gone, as the person may have resumed it in another pane from Claude Code's
+    // resume list, whose `ps` line is `claude --resume` alone, so its next poll is the one sign that it runs.
+    const memo = memoOf(launch);
+    const known = memo.seenLive === true || memo.startedAt >= bootAt || (memo.stoppedAt ?? Number.NEGATIVE_INFINITY) >= bootAt;
+    const pane = known ? ownPaneOf(launch) : null;
     const gone = pane && options.rex ? await options.rex.paneGone(pane).catch(() => null) : null;
     return inboxRexResumeHeld({ session: launch.session ?? launch.session_ref, now: now(), bootAt: gone === true ? Number.NEGATIVE_INFINITY : bootAt, listing: options.processListing, runs: host?.runsSession ? (listing, session) => host.runsSession!(session, listing) : undefined });
   };
@@ -1812,6 +1816,11 @@ ${result.text}`);
       return false;
     }
   });
+  /** The session's live connection says it runs in a pane other than `own` (the person resumed it in a shell of theirs). */
+  const runsElsewhere = (session: string | null | undefined, own: InboxPlace): boolean => {
+    const reported = session ? (options.placeOf?.(session) ?? null) : null;
+    return !!reported && (reported.session !== own.session || reported.block !== own.block);
+  };
   /**
    * Stop of a launch in Rex. In its own pane (the one the Inbox had Rex make, `ownPaneOf`): Rex closes that pane, which
    * ends the program in it. In a pane the Inbox did not open (the person resumed it in a shell of theirs), or when its
@@ -1819,9 +1828,7 @@ ${result.text}`);
    * the words when nothing was stopped; `kept` says the held reply stays (Rex may have closed it after all).
    */
   const stopInRex = async (launch: InboxLaunchRecord, host: LaunchHost, own: InboxPlace): Promise<LaunchHostResult> => {
-    const session = launch.session ?? launch.session_ref;
-    const reported = session ? (options.placeOf?.(session) ?? null) : null;
-    const elsewhere = !!reported && (reported.session !== own.session || reported.block !== own.block);
+    const elsewhere = runsElsewhere(launch.session ?? launch.session_ref, own);
     if (!elsewhere) {
       const closed = await options.rex!.closePane(own);
       if (closed === "closed") return { exitCode: 0, text: `rex: closed ${own.block}` };
@@ -1905,9 +1912,10 @@ ${result.text}`);
       // In Rex, its own pane closed (by the person, or Rex's API): the program went with it, while its last polls
       // still read live, or its start's grace runs, for up to a minute. A reply waiting on it asks Rex every few
       // seconds, so it starts again at once.
+      // One that reports another pane runs there: its own pane closing ends nothing.
       const own = inboxLaunchInRex(launch) ? ownPaneOf(launch) : null;
       const check = memo.paneCheck;
-      if (own && options.rex && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
+      if (own && !runsElsewhere(root.to.session, own) && options.rex && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
         const polls = live?.polls ?? null;
         memo.paneCheck = { at: now(), pending: true };
         void options.rex
