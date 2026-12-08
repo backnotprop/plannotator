@@ -606,6 +606,11 @@ export interface PlannotatorConfig {
    */
   inboxPriorityIntro?: { usedAt?: string };
   /**
+   * The person used tags (packages/server/inbox-tags-used.ts): `usedAt`, written once, by their first tag write or the
+   * first list read that finds their tags. From then on the window offers Add tag everywhere, as the list's `tags_used`.
+   */
+  inboxTagsUsed?: { usedAt?: string };
+  /**
    * The Board (approval "inbox-board", 2026-10-26 amendment): something the
    * person turns on. On: the sidebar's Board row and page, and the Inbox
    * serves the agents' `card` tool. Off: neither, every card kept. Written by
@@ -1259,7 +1264,7 @@ function getStatePath(): string {
  */
 const MACHINE_STATE_KEYS = [
   "inboxAgentNotes", "inboxTour", "inboxBoardIntro", "inboxListIntro", "inboxVoiceIntro", "inboxSnoozeIntro",
-  "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
+  "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "inboxTagsUsed", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
   "inboxNoteSectionsKept", "inboxSidebarConnectOff", "inboxCloudflareAccess", "firstRunSeen",
 ] as const;
 type MachineStateKey = (typeof MACHINE_STATE_KEYS)[number];
@@ -1380,7 +1385,7 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | inboxSnoozeIntro                        | stamps, earliest `firstUseAt`                                           |
  * | inboxBoardIntro, inboxVoiceIntro,       | stamps: shown, skipped, used or not-needed anywhere stays so            |
  * | inboxThemeChooser, inboxPriorityIntro,  |                                                                         |
- * | inboxSidebarConnectOff                  |                                                                         |
+ * | inboxSidebarConnectOff, inboxTagsUsed   |                                                                         |
  * | launch                                  | stamps per campaign: shown anywhere stays shown                         |
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |

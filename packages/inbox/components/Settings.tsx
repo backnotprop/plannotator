@@ -984,7 +984,8 @@ export function SettingsPage(props: SettingsPageProps) {
   if (props.landOnExperimental && !landAsked.current) landing.current = true;
   landAsked.current = props.landOnExperimental === true;
   if (section !== 'capabilities') landing.current = false;
-  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.grid || settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+  // Grid's row is in the Deprecated group, so it does not draw the Experimental group.
+  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;

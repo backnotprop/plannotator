@@ -128,6 +128,10 @@ describe.skipIf(!hasDom)("Grid's removal notice", () => {
     }
   });
 
+  test('the page going idle is one of its moments: App runs the idle clock while it is next', () => {
+    expect(reveal.idleClockArmed({ next: 'grid_notice', ahead: [] }, false)).toBe(true);
+  });
+
   test('Grid turned off before its moment: not claimed, not shown', async () => {
     mount({ due: true, gridOn: () => false });
     await wait(TIMES.momentMs * 3);
@@ -152,7 +156,7 @@ const MODEL = {
   board: { on: false },
 };
 
-async function renderCapabilities(grid: { on: boolean; env: boolean | null }, onToggle: (next: boolean, feature?: string) => void) {
+async function renderCapabilities(grid: { on: boolean; env: boolean | null } | undefined, onToggle: (next: boolean, feature?: string) => void) {
   const { SettingsPage } = await import('../components/Settings');
   const { SidebarProvider } = await import('../shell/sidebar');
   const noop = () => {};
@@ -206,5 +210,12 @@ describe.skipIf(!hasDom)("Grid's Settings row", () => {
     const row = el.querySelector<HTMLElement>('[data-settings-deprecated] [data-settings-grid]')!;
     expect(row.querySelector('.ib-desc')!.textContent).toContain('PLANNOTATOR_EXPERIMENTAL');
     expect(row.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+  });
+
+  test('an Inbox with no Grid: no Deprecated group at all, Experimental still drawn for its own rows', async () => {
+    const el = await renderCapabilities(undefined, () => {});
+    expect(el.querySelector('[data-settings-deprecated]')).toBeNull();
+    expect(el.querySelector('[data-settings-grid]')).toBeNull();
+    expect(el.querySelector('[data-settings-experimental]')).not.toBeNull();
   });
 });

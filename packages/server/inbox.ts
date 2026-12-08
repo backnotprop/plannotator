@@ -334,6 +334,7 @@ import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
 import { priorityIntroOpen, priorityIntroUnused, priorityIntroUsed } from "./inbox-priority-intro";
 import { createInboxThreadTags } from "./inbox-thread-tags";
+import { createInboxTagsUsed, inboxTagsUsedIn, isInboxTagUse } from "./inbox-tags-used";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
@@ -371,7 +372,7 @@ import {
   revealStampNotNow,
   revealWaitStarts,
   revealsWithCodeReviewOffer,
-  revealsWithGridNotice,
+  revealsWithShown,
   type RevealId,
   type RevealState,
 } from "@plannotator/shared/inbox/reveals";
@@ -752,6 +753,11 @@ export interface InboxServerOptions {
   codeReviewOffer?: boolean;
   /** Tests: Grid's removal notice on or off, over `GRID_REMOVAL_NOTICE_ON` (packages/shared/inbox/reveals.ts). Absent: that switch decides. */
   gridNotice?: boolean;
+  /**
+   * Tests: entries of the line shown or not, over their `enabled` (packages/shared/inbox/reveals.ts `revealsWithShown`):
+   * the Board's and Routines' offers, off since 2026-12-08 (`BOARD_ROUTINES_OFFERS_SHOWN`), as the line's examples. Absent: the entries decide.
+   */
+  revealShown?: Partial<Record<RevealId, boolean>>;
   /** Tests: when this Inbox counts as started (`Date.now()` ms; the "Update Claude Code" dialog's start grace). Absent: now. */
   startedAtMs?: number;
   /** Branch reviews, decided here instead of config.json `inboxBranchReviews` (tests). Absent: config.json decides on every request. Only with Code review on. */
@@ -1334,6 +1340,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   sweepStaleInboxSendTemps(store.dir);
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
+  /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
+  const tagsUsed = createInboxTagsUsed({ loadConfig: () => loadConfig({ quiet: true }), saveConfig });
   const serverSession = createServerSessionNonce();
   // The requests the device door hands in, in-process, after it checked the device's token (inbox-devices.ts
   // `toWindow`), with the device that asked: a paired phone answers a permission prompt as a window does; a linked
@@ -2460,6 +2468,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // running agent stays listed in its own state, and its waiting count, "Waiting on you" and rank come from the
     // threads still listed.
     const ownAgents = agentsOf(allOwn, now, own.length === allOwn.length ? undefined : new Set(own.map((row) => row.thread_id)));
+    const projects = merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own);
+    const listTags = machineTags ? machineTags.tags : ownTags;
     return {
       serverSession,
       version,
@@ -2480,7 +2490,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       /** Checking for updates has failed for hours: the sidebar's quiet "Can't check for updates". Additive. */
       update_check_failing: updates.checkFailing(),
       notice: portChanged ? "The Inbox moved to a new port: allow notifications again on this page." : null,
-      projects: merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own),
+      projects,
       project: projectFilter,
       // `?archived=exclude` (the window): archived threads leave every section,
       // Quiet included, and Settings lists them (GET /api/inbox/threads/archived).
@@ -2510,7 +2520,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * The live tags, oldest first (approval "inbox-thread-tags"): the sidebar's Tags and the Add tag list. Additive.
        * Merged: one per name across the machines, each with `machines`, its id on every machine that holds it.
        */
-      tags: machineTags ? machineTags.tags : ownTags,
+      tags: listTags,
+      /**
+       * The person has used tags (inbox-tags-used.ts): marked once, by their tag write or the first read that finds
+       * their tags (`tagsOf`: every thread in a live tag, archived ones included), so the window's Add tag stays after the last tag goes. Additive.
+       */
+      tags_used: tagsUsed.seen(() => tagsOf.size > 0 || inboxTagsUsedIn(listTags, rows, projects)),
       /** "Show tag colors" and the person's own colours (inbox-tag-colours.ts); merged: over every machine that takes them. Additive. */
       tag_colours: merged ? inboxTagColoursOf([store.tagColours(), ...machines.tagColourLists()]) : store.tagColours(),
       ...(merged ? { self: machines.selfId, machines: machines.machinesView() } : {}),
@@ -4124,10 +4139,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return INBOX_PROMPT_HOSTS.every((host) => inboxReminderRulesText(config, host) === null);
   };
   // Code review's one-time offer shown at all (`CODE_REVIEW_OFFER_SHOWN`, off since 0.29.6; a test may decide it), and
-  // the line's queue with the offer as that says: every reveal rule below reads this queue.
+  // the line's queue with the offer as that says (and a test's `revealShown`): every reveal rule below reads this queue.
   const codeReviewOfferShown = options.codeReviewOffer ?? CODE_REVIEW_OFFER_SHOWN;
-  // Grid's removal notice too (`GRID_REMOVAL_NOTICE_ON`, held back; a test may decide it).
-  const revealTable = revealsWithGridNotice(options.gridNotice ?? GRID_REMOVAL_NOTICE_ON, revealsWithCodeReviewOffer(codeReviewOfferShown));
+  // Grid's removal notice too (`GRID_REMOVAL_NOTICE_ON`, held back; a test may decide it, by `gridNotice` or `revealShown`).
+  const revealTable = revealsWithShown({ grid_notice: options.gridNotice ?? GRID_REMOVAL_NOTICE_ON, ...options.revealShown }, revealsWithCodeReviewOffer(codeReviewOfferShown));
+  /** The entry is on in this Inbox's queue: an entry off (the Board's and Routines' offers, Grid's notice while held) is never open, next or claimed. */
+  const revealShown = (id: RevealId) => revealTable.some((entry) => entry.id === id && entry.enabled);
   // Who Code review's offer is for, decided at the first release start that shows it, as the tab icon's is
   // (inbox-code-review-offer.ts): someone who used an earlier Inbox is marked due; a fresh install never sees it.
   if (codeReviewOfferShown && normalizeStableVersion(version) !== null) {
@@ -4267,7 +4284,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       voice: voiceIntroOpen(),
       snooze: snoozeIntroDue(snooze, now, snoozeIntroRelease),
       // Every undecided owner (the owner: "the board we just show every user"), also someone who saw the first-visit
-      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). The Checklist's dialog
+      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). Unreachable while
+      // `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers can return by flipping it. The Checklist's dialog
       // (approval "inbox-checklist-reveal") is retired: the Checklist is on for everybody (2026-12-04).
       // The offers are read below, once the line's stamps are known.
     };
@@ -4294,8 +4312,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launchDue: launchQueue.holdsLine(),
     };
     // The offers, each one's "undecided" while unshown. They read the state above (Routines' walk waits while the line
-    // would refuse it anyway), so they come after it.
-    for (const [id, undecided] of Object.entries(lineOffers)) open[id as RevealId] = !lineOfferSaved(id as RevealId)?.shownAt && undecided!(state, now);
+    // would refuse it anyway), so they come after it. An entry off in the queue is not read (Routines' walk of the store).
+    for (const [id, undecided] of Object.entries(lineOffers)) open[id as RevealId] = revealShown(id as RevealId) && !lineOfferSaved(id as RevealId)?.shownAt && undecided!(state, now);
     // Code review only (inboxAgentWords): no dialog offers a full-Inbox feature (each stays open for the full Inbox).
     const words = reviewOnly.words();
     for (const id of Object.keys(open) as RevealId[]) if (open[id] && !words.reveal(id)) open[id] = false;
@@ -4337,6 +4355,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * draws the dialog. `key` (the page's own, kept with the stamp): the same page's retry after a lost answer gets
    * `show: true` again, without a write, while the feature is still undecided; any other key, window or device does not.
    * `agent_note`: the agent note (a setup dialog), the owner's on any of their devices: the line's gap, not an offer's Not now.
+   * The Board's and Routines' claims are unreachable while `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers
+   * can return by flipping it.
    */
   const claimReveal = (
     id: RevealId | "agent_note",
@@ -4348,7 +4368,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (id === "agent_note") return claimAgentNote(load, agents);
     if (id === "snooze") return claimSnoozeIntro(load);
     const undecided = lineOffers[id];
-    if (!undecided || !snoozeIntroRelease) return false;
+    // An entry off in the queue is never claimed, not even by the page whose key an earlier claim kept.
+    if (!undecided || !snoozeIntroRelease || !revealShown(id)) return false;
     if (key && lineOfferSaved(id)?.key === key) return undecided();
     const now = new Date();
     // A theme picked elsewhere (plan review, code review) since the last look: marked now, so the claim is refused for good.
@@ -9961,8 +9982,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // through, the one-time Snooze announcement never shows (approval "inbox-snooze-announce"). snoozes.json cannot say
   // so: it deletes itself with the last snooze.
   const handleMarkingSnoozes = async (req: Request, via: RequestVia): Promise<Response> => {
-    const ask = req.method === "POST" && INBOX_SNOOZE_WRITE.test(new URL(req.url, "http://127.0.0.1").pathname) ? req.clone() : null;
+    const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    const ask = req.method === "POST" && INBOX_SNOOZE_WRITE.test(pathname) ? req.clone() : null;
+    // The same for tags, by the same routes (inbox-tags-used.ts): the person's first tag write marks them used.
+    const tagUse = isInboxTagUse(req.method, pathname);
     const response = await handle(req, via);
+    if (tagUse && response.ok) tagsUsed.mark();
     if (ask && response.ok) {
       const body = (await ask.json().catch(() => null)) as { until?: unknown } | null;
       if (typeof body?.until === "string") markSnoozeUsed();
@@ -10386,15 +10411,16 @@ function seenFields(body: Record<string, unknown>): { reportAt?: string | null; 
 }
 
 /**
- * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`. Its rows
- * take their colours from each tag's `look` on its next list read, and "Show tag colors" off takes the looks away.
+ * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`, no
+ * `tags_used` (phones do not tag). Its rows take their colours from each tag's `look` on its next list read, and
+ * "Show tag colors" off takes the looks away.
  */
-function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean } }>(list: T): Omit<T, "tag_colours"> {
-  const { tag_colours, ...rest } = list;
+function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean }>(list: T): Omit<T, "tag_colours" | "tags_used"> {
+  const { tag_colours, tags_used: _tagsUsed, ...rest } = list;
   if (tag_colours.show) return rest;
   const tags = list.tags.map((tag) => {
     const { look: _look, ...plain } = tag as { look?: unknown };
     return plain;
   });
-  return { ...rest, tags } as Omit<T, "tag_colours">;
+  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used">;
 }

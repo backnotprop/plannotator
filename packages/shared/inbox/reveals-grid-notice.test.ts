@@ -16,6 +16,9 @@ import {
   REVEAL_SPACING_MS,
   type RevealState,
 } from "./reveals";
+// The Board's offer is off in the shipped line (`BOARD_ROUTINES_OFFERS_SHOWN`); the cases that use it as "another
+// dialog" read the line as it was, with it shown.
+import { AS_BEFORE } from "./reveals-as-before.fixtures";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2026-12-08T15:00:00.000Z");
@@ -40,8 +43,9 @@ describe("off", () => {
 
   test("it holds no other dialog back: the Board goes as if the notice did not exist", () => {
     const s = state(true, { open: { grid_notice: true, board: true } });
-    expect(revealNext(s, NOW, OFF)).toBe("board");
-    expect(revealMayClaim("board", s, NOW, OFF)).toBe(true);
+    const offAsBefore = revealsWithGridNotice(false, AS_BEFORE);
+    expect(revealNext(s, NOW, offAsBefore)).toBe("board");
+    expect(revealMayClaim("board", s, NOW, offAsBefore)).toBe(true);
   });
 });
 
@@ -61,8 +65,9 @@ describe("on", () => {
 
   test("once: shown (no longer open), it is never next again, and the line goes on after its gap", () => {
     const shown = state(false, { open: { grid_notice: false, board: true }, lastShownAt: ago(REVEAL_SPACING_MS) });
-    expect(revealNext(shown, NOW, ON)).toBe("board");
-    expect(revealMayClaim("grid_notice", shown, NOW, ON)).toBe(false);
+    const onAsBefore = revealsWithGridNotice(true, AS_BEFORE);
+    expect(revealNext(shown, NOW, onAsBefore)).toBe("board");
+    expect(revealMayClaim("grid_notice", shown, NOW, onAsBefore)).toBe(false);
   });
 
   test("an update-day dialog: never retires, however long it waits", () => {
