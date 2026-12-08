@@ -14,6 +14,7 @@ import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
 import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
 import { PostOnPullGroup, useDecisionsPostTo } from '../threadPulls/PostOnPull';
 import { Tip } from './Tip';
+import { PhoneMenuSheet } from './PhoneMenuSheet';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useMessageArm } from '../messageArming';
@@ -590,10 +591,8 @@ export function ThreadMore(
                 {downloads}
               </>
             ) : (
-              <>
-                <div className="ib-pm-title" dir="auto" aria-hidden="true">
-                  {thread.subject ?? '(no subject)'}
-                </div>
+              // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
+              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
                 {ship.items}
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
                   <>
@@ -679,7 +678,7 @@ export function ThreadMore(
                     </Menu.Item>
                   </>
                 )}
-              </>
+              </PhoneMenuSheet>
             )}
           </Menu.Popup>
         </Menu.Positioner>

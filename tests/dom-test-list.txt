@@ -1212,3 +1212,4 @@ packages/inbox/compose/sessionNames.test.tsx
 packages/inbox/compose/toRowWhenSheet.test.tsx
 packages/inbox/phoneFootOneRow.test.tsx
 packages/inbox/hoverInstant.test.tsx
+packages/inbox/phoneMenuSheet.test.tsx
