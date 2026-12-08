@@ -592,7 +592,7 @@ export function ThreadMore(
               </>
             ) : (
               // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
-              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => setOpen(false)}>
+              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
                 {ship.items}
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
                   <>
