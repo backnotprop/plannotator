@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines" | "grid_notice";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -122,6 +122,22 @@ export const CODE_REVIEW_OFFER: RevealEntry = { id: "code_review", kind: "offer"
  */
 export const CODE_REVIEW_OFFER_SHOWN: boolean = CODE_REVIEW_OFFER.enabled;
 
+/**
+ * Grid's removal notice (the owner, 2026-12-08: Grid moves to a Deprecated group and "we should notify anybody who has
+ * grid turned on that we're going to remove it ... Not any time soon. Just get prepared"). Prepared and held back:
+ * while this is false the notice is never next and never claimed, whoever has Grid on, and nothing is written for it.
+ * Flip it to true to show it: once per machine, to someone with Grid on (config.json `experimental.grid` or
+ * PLANNOTATOR_EXPERIMENTAL), under the line's rules, its show stamped by the server (`inboxReveals.grid_notice`) as
+ * every other dialog's. Grid's Settings switch and Grid itself are the same either way.
+ */
+export const GRID_REMOVAL_NOTICE_ON = false;
+
+/**
+ * Its slot in the line: an update-day dialog (no tenure, no thread minimum, never retires; its dismiss is no Not now),
+ * last of the same-day group, so it never stands before the dialogs already ordered.
+ */
+export const GRID_REMOVAL_NOTICE: RevealEntry = { id: "grid_notice", kind: "update", tenureMs: 0, minThreads: 0, enabled: GRID_REMOVAL_NOTICE_ON };
+
 /** The queue, in order. */
 export const INBOX_REVEALS: readonly RevealEntry[] = [
   // The welcome to the code review Inbox (docs/agent-guides/inbox-review-only.md; the owner's mocks, rounds 2-3,
@@ -160,6 +176,8 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   { id: "sound", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
   // 6. Voice (who: config.json `inboxVoiceIntro`, and a `codex` CLI on this computer; inbox-voice.ts).
   { id: "voice", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
+  // Grid's removal notice (`GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): for someone with Grid on.
+  GRID_REMOVAL_NOTICE,
   // The later group. 7. Snooze: its own rules stay (packages/server/inbox-snooze-intro.ts); the queue adds the spacing.
   { id: "snooze", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: true },
   // 8. Personal agents (the owner, 2026-11-12: "Only people with no personal agent connected, after a few days of use";
@@ -215,6 +233,12 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
 export function revealsWithCodeReviewOffer(shown: boolean, table: readonly RevealEntry[] = INBOX_REVEALS): readonly RevealEntry[] {
   if (table.every((entry) => entry.id !== CODE_REVIEW_OFFER.id || entry.enabled === shown)) return table;
   return table.map((entry) => (entry.id === CODE_REVIEW_OFFER.id ? { ...entry, enabled: shown } : entry));
+}
+
+/** The queue with Grid's removal notice on or off (`GRID_REMOVAL_NOTICE_ON`), every other entry as it is: for tests. */
+export function revealsWithGridNotice(on: boolean, table: readonly RevealEntry[] = INBOX_REVEALS): readonly RevealEntry[] {
+  if (table.every((entry) => entry.id !== GRID_REMOVAL_NOTICE.id || entry.enabled === on)) return table;
+  return table.map((entry) => (entry.id === GRID_REMOVAL_NOTICE.id ? { ...entry, enabled: on } : entry));
 }
 
 /**

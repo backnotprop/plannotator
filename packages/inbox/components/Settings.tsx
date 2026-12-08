@@ -91,7 +91,7 @@ export interface SettingsPageProps {
   context: ConnectContext | null;
   error: string | null;
   onToggleTool: (host: AgentToolHost, next: boolean) => void;
-  /** Settings → Capabilities → Experimental: Grid's, Swarm's, Work and decisions' and Coordinator's switches (`feature`). Absent (or an Inbox that reports none): none of their rows. */
+  /** Settings → Capabilities → Experimental: Swarm's, Work and decisions' and Coordinator's switches, and Deprecated: Grid's (`feature`). Absent (or an Inbox that reports none): none of their rows. */
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** Settings → Capabilities → Decision mode (config.json `inboxDecisionMode`, on unless turned off). Absent: no row. */
   onToggleDecisionMode?: (next: boolean) => void;
@@ -426,8 +426,10 @@ export const SYSTEM_SETTINGS_ROW_VISIBLE: boolean = INBOX_SYSTEM_SWITCH_SHOWN;
  * turned off, `{ decision_mode: { on } }`; the owner, 2026-11-24),
  * Routines, Code review. Then the
  * Experimental group ("Experimental just needs to be within Capabilities,
- * under the main list"): Grid (off unless turned on, locked while
- * PLANNOTATOR_EXPERIMENTAL decides), Swarm (the same), Bro mode, Float reply drafts.
+ * under the main list"): Swarm (off unless turned on, locked while
+ * PLANNOTATOR_EXPERIMENTAL decides), Bro mode, Float reply drafts. Last the
+ * Deprecated group (the owner, 2026-12-08): Grid (the same rules as Swarm),
+ * planned for removal and working as before.
  */
 function CapabilitiesSection({
   board,
@@ -624,27 +626,13 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(gridRow || ((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || broRow || floatRow) && (
+      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || broRow || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
           </h2>
           <p>Features still being tried. Each stays off until you turn it on.</p>
           <div className="ib-card">
-            {gridRow && experimental?.grid && (
-              // Grid (approval "inbox-agent-grid"): its page in the sidebar while on; nothing of it while off.
-              <div className="ib-prow" data-settings-grid="">
-                <span className="ib-txt">
-                  <span className="ib-l" id="ib-grid-label">Grid</span>
-                  <span className="ib-desc">
-                    {experimental.grid.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${experimental.grid.env ? 'on' : 'off'}.` : 'A page in the sidebar with all your agents’ work: what needs you, what is moving, what landed and what was dropped.'}
-                  </span>
-                </span>
-                <span className="ib-ctl">
-                  <Switch on={experimental.grid.on} labelledBy="ib-grid-label" disabled={experimental.grid.env !== null} onClick={() => onToggleExperimental(!experimental.grid!.on, 'grid')} />
-                </span>
-              </div>
-            )}
             <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
@@ -676,6 +664,28 @@ function CapabilitiesSection({
                 </span>
               </div>
             )}
+          </div>
+        </section>
+      )}
+      {gridRow && experimental?.grid && (
+        // Deprecated (the owner, 2026-12-08: "Grid should move to a deprecated experimental column"): the switches of
+        // features planned for removal, after Experimental. Grid works as before; only its row moved here.
+        <section className="ib-sgroup" data-settings-deprecated="" aria-labelledby="ib-g-deprecated">
+          <h2 id="ib-g-deprecated">Deprecated</h2>
+          <p>Planned for removal. Each keeps working until then.</p>
+          <div className="ib-card">
+            {/* Grid (approval "inbox-agent-grid"): its page in the sidebar while on; nothing of it while off. */}
+            <div className="ib-prow" data-settings-grid="">
+              <span className="ib-txt">
+                <span className="ib-l" id="ib-grid-label">Grid</span>
+                <span className="ib-desc">
+                  {experimental.grid.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${experimental.grid.env ? 'on' : 'off'}.` : 'A page in the sidebar with all your agents’ work: what needs you, what is moving, what landed and what was dropped.'}
+                </span>
+              </span>
+              <span className="ib-ctl">
+                <Switch on={experimental.grid.on} labelledBy="ib-grid-label" disabled={experimental.grid.env !== null} onClick={() => onToggleExperimental(!experimental.grid!.on, 'grid')} />
+              </span>
+            </div>
           </div>
         </section>
       )}

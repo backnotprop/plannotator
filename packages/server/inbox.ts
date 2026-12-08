@@ -353,6 +353,7 @@ import { changedFileOf } from "./inbox-pull-diff-files";
 import { snoozeIntroDue, snoozeIntroFirstUse, type SnoozeIntroSaved } from "./inbox-snooze-intro";
 import {
   CODE_REVIEW_OFFER_SHOWN,
+  GRID_REMOVAL_NOTICE_ON,
   INBOX_REVEALS,
   revealAgentNoteAgents,
   revealAgentNoteNew,
@@ -370,6 +371,7 @@ import {
   revealStampNotNow,
   revealWaitStarts,
   revealsWithCodeReviewOffer,
+  revealsWithGridNotice,
   type RevealId,
   type RevealState,
 } from "@plannotator/shared/inbox/reveals";
@@ -748,6 +750,8 @@ export interface InboxServerOptions {
    * `CODE_REVIEW_OFFER_SHOWN`), so either state can be tested whichever way the release has it. Absent: the entry decides.
    */
   codeReviewOffer?: boolean;
+  /** Tests: Grid's removal notice on or off, over `GRID_REMOVAL_NOTICE_ON` (packages/shared/inbox/reveals.ts). Absent: that switch decides. */
+  gridNotice?: boolean;
   /** Tests: when this Inbox counts as started (`Date.now()` ms; the "Update Claude Code" dialog's start grace). Absent: now. */
   startedAtMs?: number;
   /** Branch reviews, decided here instead of config.json `inboxBranchReviews` (tests). Absent: config.json decides on every request. Only with Code review on. */
@@ -4122,7 +4126,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Code review's one-time offer shown at all (`CODE_REVIEW_OFFER_SHOWN`, off since 0.29.6; a test may decide it), and
   // the line's queue with the offer as that says: every reveal rule below reads this queue.
   const codeReviewOfferShown = options.codeReviewOffer ?? CODE_REVIEW_OFFER_SHOWN;
-  const revealTable = revealsWithCodeReviewOffer(codeReviewOfferShown);
+  // Grid's removal notice too (`GRID_REMOVAL_NOTICE_ON`, held back; a test may decide it).
+  const revealTable = revealsWithGridNotice(options.gridNotice ?? GRID_REMOVAL_NOTICE_ON, revealsWithCodeReviewOffer(codeReviewOfferShown));
   // Who Code review's offer is for, decided at the first release start that shows it, as the tab icon's is
   // (inbox-code-review-offer.ts): someone who used an earlier Inbox is marked due; a fresh install never sees it.
   if (codeReviewOfferShown && normalizeStableVersion(version) !== null) {
@@ -4187,6 +4192,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // icon dialog is still due (the owner, 2026-11-10: "it can't compete with the favicon one… The favicon one should
     // come first"): closed until that one is shown or a favicon is chosen, so patience cannot let it pass.
     theme_chooser: () => themeChooserUndecided() && !(tabIconUndecided() && !lineOfferSaved("tab_icon")?.shownAt),
+    // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
+    // while Grid is on here (config or PLANNOTATOR_EXPERIMENTAL), read live; its one showing is the line's stamp.
+    grid_notice: () => gridOn(),
   };
   type LineOfferSaved = { shownAt?: string; key?: string };
   const lineOfferSaved = (id: RevealId): LineOfferSaved | undefined => (loadConfig().inboxReveals as Record<string, LineOfferSaved | undefined> | undefined)?.[id];
