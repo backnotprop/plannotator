@@ -182,7 +182,7 @@ const CAP_LABELS: Record<UsageInboxCap, string> = {
   thread_pane: "Work and decisions (the thread pane) is on",
   canvas: "Canvas is on",
   decision_mode: "Decision mode is on",
-  bro: "Bro is on",
+  bro: "How agents write to you has a text (the default included)",
   float_drafts: "Floating drafts are on",
   split_view: "Split view is on",
   voice: "Voice is on",

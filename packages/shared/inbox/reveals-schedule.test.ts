@@ -48,16 +48,16 @@ const at = (day: number, hour: number) => new Date(2026, 10, 2 + day, hour, 0, 0
 const BRO: RevealId = "bro";
 const VIEW_CHOICE: RevealId = "view_choice";
 const GRILL_ME: RevealId = "grill_me_tip";
-/** The queue with the Board's and Routines' offers shown, as before 2026-12-08: the examples these days of use run. */
+/** The queue with the Board's, Routines' and Bro mode's offers shown, as before 2026-12-08: the examples these days of use run. */
 const TABLE: readonly RevealEntry[] = AS_BEFORE;
 /** The queue with Code review's offer shown, whichever way the release has it (`CODE_REVIEW_OFFER.enabled`). */
 const OFFER_ON = revealsWithCodeReviewOffer(true, AS_BEFORE);
 /** The queue with it off, as from 0.29.6. */
 const OFFER_OFF = revealsWithCodeReviewOffer(false, AS_BEFORE);
 
-test("Bro mode is registered in the real queue as the owner's order places it (2026-11-10): right after Routines (the Checklist's retired place), an offer for heavy use, never on day 0 or 1", () => {
-  const after = INBOX_REVEALS.findIndex((entry) => entry.id === "routines") + 1;
-  expect(INBOX_REVEALS[after]).toEqual({ id: BRO, kind: "offer", tenureMs: 2 * DAY, minThreads: 0, heavyUse: true, enabled: true });
+test("Bro mode is registered in the queue as the owner's order places it (2026-11-10): right after Routines (the Checklist's retired place), an offer for heavy use, never on day 0 or 1 (shown as before; off since 2026-12-08, reveals-off.test.ts)", () => {
+  const after = AS_BEFORE.findIndex((entry) => entry.id === "routines") + 1;
+  expect(AS_BEFORE[after]).toEqual({ id: BRO, kind: "offer", tenureMs: 2 * DAY, minThreads: 0, heavyUse: true, enabled: true });
 });
 
 test("the view choice is registered in the real queue in List view's old place (the owner's order, 2026-11-10): right after the themes dialog, no tenure, five threads, an offer, ahead at its moment; List view's own entry is retired", () => {

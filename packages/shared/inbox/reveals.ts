@@ -8,7 +8,7 @@
  * In the line, in this order (the owner's, 2026-11-10): Code review's day-0 offer (`CODE_REVIEW_OFFER`, while `CODE_REVIEW_OFFER_SHOWN`), the
  * same-day group (the tab icon, themes, the view choice, list options "Rows", the sound, voice: no tenure, the
  * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, the Board, Bro mode,
- * "Set the rules"; the Board's and Routines' offers are off since 2026-12-08, `BOARD_ROUTINES_OFFERS_SHOWN`). The agent note is a setup dialog: never in the queue, but it keeps the gap
+ * "Set the rules"; the Board's and Routines' offers are off since 2026-12-08, `BOARD_ROUTINES_OFFERS_SHOWN`, and Bro mode's, `BRO_OFFER_SHOWN`). The agent note is a setup dialog: never in the queue, but it keeps the gap
  * (`revealLineFree("setup")`). The tour and the notification ask are not in the line: day 0 is theirs.
  *
  * The rules:
@@ -149,6 +149,14 @@ export const GRID_REMOVAL_NOTICE: RevealEntry = { id: "grid_notice", kind: "upda
  */
 export const BOARD_ROUTINES_OFFERS_SHOWN = false;
 
+/**
+ * Whether Bro mode's one-time offer (`bro`) is ever shown. Off since 2026-12-08: the writing style ("How agents write to
+ * you", on for everyone in Settings → Prompts) replaced Bro mode, so there is no switch left to offer. False: never next
+ * or claimed (an older page's claim answers `show: false`), so it holds no other dialog back. Stamps already in
+ * config.json (`inboxReveals.bro`, `waitingSince.bro`) are kept and still parse.
+ */
+export const BRO_OFFER_SHOWN = false;
+
 /** The queue, in order. */
 export const INBOX_REVEALS: readonly RevealEntry[] = [
   // The welcome to the code review Inbox (docs/agent-guides/inbox-review-only.md; the owner's mocks, rounds 2-3,
@@ -222,8 +230,9 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // 12. Bro mode (approval "bro-mode"; its moment, approval "inbox-one-time-dialogs"): only for heavy use
   // (`revealHeavyUse`: 10 or more threads read in 7 days, on 2 or more days), never on day 0 or 1 (2 days' tenure).
   // After the Checklist's retired place in order since 2026-11-10 (it was after Snooze). Opt-in, as the Board: the claim only stamps
-  // it, `BroIntro` opens, and only its "Turn it on" writes inboxBro (unset -> true).
-  { id: "bro", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, heavyUse: true, enabled: true },
+  // it, `BroIntro` opens, and only its "Turn it on" writes inboxBro (unset -> true). Off since 2026-12-08
+  // (`BRO_OFFER_SHOWN`): the writing style replaced Bro mode. Never next and never claimed.
+  { id: "bro", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, heavyUse: true, enabled: BRO_OFFER_SHOWN },
   { id: "agent_rules", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 10, enabled: true },
   // The grill-me tip (the owner, 2026-11-08: "if we have any gap in like consistent use, we should say, hey, have you
   // tried /grill-me yet?"; its cadence, the owner: "Sooner: after 3 answered questions, whatever the days, once"). No

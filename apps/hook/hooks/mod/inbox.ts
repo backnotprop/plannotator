@@ -81,7 +81,8 @@ import {
   inboxResultWithNote,
   inboxToolCallParams,
   inboxToolResultText,
-  inboxToolsWithoutBro,
+  inboxToolsWithStyle,
+  inboxWritingStyleOfConfigText,
   INBOX_HELD_POLL_FIELD,
   INBOX_OFF_POLL_FIELD,
   INBOX_OFF_TOOL_TEXT,
@@ -1443,8 +1444,9 @@ async function within<T>(host: Host, ms: number, work: Promise<T>): Promise<T | 
  * once at session start. A running Inbox is asked (`tools/list`) and its
  * answer remembered; a stopped one is described by the list it last answered
  * with; with neither (this computer never ran the Inbox, or nothing was
- * remembered), the list bundled with the mod. The first call starts a stopped
- * Inbox (`plannotator inbox --background`).
+ * remembered), the list bundled with the mod; either carries the writing style
+ * config.json in `dataDir` says now (`inboxToolsWithStyle`). The first call
+ * starts a stopped Inbox (`plannotator inbox --background`).
  */
 export async function discoverInboxTools(host: Host, dataDir: string): Promise<InboxToolInfo[]> {
   const path = inboxRegistryPathOf(dataDir)
@@ -1457,8 +1459,10 @@ export async function discoverInboxTools(host: Host, dataDir: string): Promise<I
       return tools
     }
   }
-  const remembered = inboxToolsWithoutBro(parseInboxToolList(await host.storeGet(STORE_INBOX_TOOLS).catch(() => null)))
-  return remembered.length > 0 ? remembered : INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool }))
+  // Not served now: the writing style this computer's config.json says (on by default), whatever the list was kept with.
+  const remembered = parseInboxToolList(await host.storeGet(STORE_INBOX_TOOLS).catch(() => null))
+  const configText = await host.readFile(`${dataDir}/config.json`).catch(() => null)
+  return inboxToolsWithStyle(remembered.length > 0 ? remembered : INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool })), inboxWritingStyleOfConfigText(configText))
 }
 
 interface InboxLease {

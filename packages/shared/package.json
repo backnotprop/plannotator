@@ -272,6 +272,7 @@
     "./inbox/drafts": "./inbox/drafts.ts",
     "./inbox/reply-drafts": "./inbox/reply-drafts.ts",
     "./inbox/connection": "./inbox/connection.ts",
+    "./inbox/writing-style": "./inbox/writing-style.ts",
     "./inbox/antigravity-links": "./inbox/antigravity-links.ts",
     "./inbox/claims": "./inbox/claims.ts",
     "./inbox/tailnet": "./inbox/tailnet.ts",
