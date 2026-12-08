@@ -788,7 +788,6 @@ test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Clo
   expect(stopped).toEqual([[id, MAC]]);
 });
 
-// The owner, 2026-12-03: cloud sessions' names overflowed the sidebar. Group them by environment and repository.
 test.skipIf(!hasDom)('cloud sessions sit under their environment by repository, named by branch, on either machine; a fold is kept', async () => {
   const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
   const stored = new Map<string, string>();
@@ -812,14 +811,11 @@ test.skipIf(!hasDom)('cloud sessions sit under their environment by repository, 
     const envs = () => [...surface()!.querySelectorAll<HTMLElement>('[data-cloud-env]')];
     const shown = (el: HTMLElement) => [...el.querySelectorAll('.ib-cloudrepo')].map((repo) => [repo.querySelector('.ib-cloudrepo-cap')?.textContent ?? null, ...[...repo.querySelectorAll('[data-sidebar-agent] .ib-proj .ib-name')].map((n) => n.textContent)]);
     expect(envs().map((el) => el.querySelector('.ib-cloudenv-head .ib-name')!.textContent)).toEqual(['Claude Code cloud', 'Claude Code cloud 2']);
-    // A session with no repository is drawn first, under the environment's header. Then each repository's caption over its branches.
     expect(shown(envs()[0]!)).toEqual([[null, 'Trip planning notes'], ['acme/api', 'fix-login', 'rate-limit-headers']]);
     expect(shown(envs()[1]!)).toEqual([['acme/mobile', 'fix-onboarding']]);
     expect(envs()[0]!.querySelector('.ib-cloudenv-n')!.textContent).toBe('3');
-    // A routine belongs to no environment: it is a plain row after them.
     const routine = surface()!.querySelector('[data-sidebar-agent="cloud.000000000009"]')!;
     expect(routine.closest('[data-cloud-env]')).toBeNull();
-    // Folding hides the sessions, says so, and stays folded on the next draw.
     const head = () => envs()[0]!.querySelector<HTMLButtonElement>('.ib-cloudenv-head')!;
     act(() => head().click());
     expect(head().getAttribute('aria-expanded')).toBe('false');
@@ -830,7 +826,6 @@ test.skipIf(!hasDom)('cloud sessions sit under their environment by repository, 
     expect(envs()[1]!.querySelectorAll('[data-sidebar-agent]').length).toBe(1);
     act(() => head().click());
     expect(envs()[0]!.querySelectorAll('[data-sidebar-agent]').length).toBe(3);
-    // When a far environment shares a local one's name, its header adds its machine, as a far project does.
     act(() => setInboxAgents([
       group([session('cloud.000000000001', 'acme/api · fix-login', { environment: ENV_A, repo: 'acme/api', branch: 'fix-login' })], SELF),
       group([session('cloud.000000000005', 'acme/infra · rotate-keys', { environment: env('cloud.cccccccccccc', 'Claude Code cloud'), repo: 'acme/infra', branch: 'rotate-keys' })], MAC),

@@ -67,7 +67,6 @@ export interface InboxCloudAgent {
 /** The most cloud sessions one environment pairing keeps. Past it, the oldest ended one goes first. */
 export const INBOX_CLOUD_SESSIONS_MAX = 500;
 
-/** Whether the Inbox wakes the agent. */
 export function cloudAgentWakes(agent: InboxCloudAgent, wakers: InboxCloudSessionWakers): boolean {
   return hasCloudWake(agent) || (isCloudSessionChild(agent) && !agent.ended_at && wakers[agent.remote.kind]?.available() === true);
 }
@@ -258,7 +257,7 @@ export function createInboxCloudAgents(options: {
     return { device_id: minted.device.id, relay: relay !== null, setup: relay ? inboxCloudSetup(preset, pairing, inboxCloudRelayHost(relay.url)) : null, pairing };
   };
 
-  /** `base`, else `base 2`, `base 3`…: each environment gets its own project name in the window. */
+  /** Each environment gets its own project name in the window. */
   const unusedName = (base: string): string => {
     const taken = new Set(agents.map((agent) => agent.name));
     let n = 1;
@@ -325,7 +324,6 @@ export function createInboxCloudAgents(options: {
 
   const replace = (next: InboxCloudAgent) => save(agents.map((candidate) => (candidate.session === next.session ? next : candidate)));
 
-  /** One cloud session's own agent under its environment pairing. */
   const child = (parent: InboxCloudAgent, remote: InboxCloudSessionIdentity): InboxCloudAgent => {
     lastCall.set(`${parent.session} ${remote.kind} ${remote.id}`, now().getTime());
     const known = agents.find((candidate) => candidate.parent === parent.session && candidate.remote?.kind === remote.kind && candidate.remote.id === remote.id);
@@ -376,7 +374,6 @@ export function createInboxCloudAgents(options: {
     return made;
   };
 
-  /** A cloud session with no repository takes the subject of the first thread it starts as its name. */
   const nameFromThread = (session: string, subject: string) => {
     const agent = agents.find((candidate) => candidate.session === session);
     const name = subject.replace(/\s+/g, " ").trim().slice(0, 60);
@@ -413,7 +410,6 @@ export function createInboxCloudAgents(options: {
     save(agents.map((candidate) => (candidate.session === session ? { ...candidate, key_rejected_at: now().toISOString() } : candidate)));
   };
 
-  /** Send a test to a cloud session: the one given, or for its environment pairing the one that called most recently. */
   const testSession = async (agent: InboxCloudAgent): Promise<{ started: boolean; run_url?: string; words: string }> => {
     const target = isCloudSessionChild(agent)
       ? agent
@@ -466,7 +462,6 @@ export function createInboxCloudAgents(options: {
   return {
     list: () => agents,
     agent: (session: string) => agents.find((agent) => agent.session === session) ?? null,
-    /** A cloud session's environment and where it works, for the agents list. Null for any other session. */
     sessionOf: (session: string): InboxAgentCloudSession | null => {
       const agent = agents.find((candidate) => candidate.session === session);
       const parent = agent?.parent ? agents.find((candidate) => candidate.session === agent.parent) : undefined;

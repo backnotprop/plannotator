@@ -1,7 +1,4 @@
-/**
- * Which cloud environments the sidebar folds, kept as the sidebar's own sections are (sidebarSections.ts): this
- * browser's choice, in a cookie through `storage`, shared by every sidebar on the page. No cookie: all open.
- */
+/** Which cloud environments the sidebar folds: this browser's choice, shared by every sidebar on the page. */
 import { useSyncExternalStore } from 'react';
 import { storage } from '@plannotator/ui/utils/storage';
 
@@ -12,7 +9,7 @@ export const CLOUD_ENVS_CLOSED_MAX = 40;
 
 const ENV_ID = /^cloud\.[0-9a-f]{1,32}$/;
 
-/** The cookie's value (environment ids, comma-separated) as a list, anything malformed left out. */
+/** The cookie's value, environment ids separated by commas. */
 export function parseClosedEnvironments(raw: string | null): readonly string[] {
   return [...new Set((raw ?? '').split(',').filter((id) => ENV_ID.test(id)))];
 }

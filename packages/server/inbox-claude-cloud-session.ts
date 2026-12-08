@@ -1,6 +1,5 @@
 import type { InboxCloudSessionSend, InboxCloudSessionWaker } from "./inbox-cloud-session-wakers";
 
-/** One `claude` run: its arguments and stdin, ended after `timeoutMs`. */
 export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number) => Promise<{ kind: "exited"; code: number; stdout: string } | { kind: "timeout" } | { kind: "not_found" }>;
 
 
@@ -33,7 +32,6 @@ export function claudeCloudAnswerOf(stdout: string): ClaudeCloudAnswer | null {
   return null;
 }
 
-/** Queue `text` into Claude Code cloud session `id` through the person's own login on this computer. */
 async function sendToClaudeCodeSession(run: ClaudeCloudRun, id: string, text: string, timeoutMs: number): Promise<InboxCloudSessionSend> {
   const ran = await run(["-p", "--cloud", id, "--output-format", "json"], text, timeoutMs);
   if (ran.kind === "timeout") return { kind: "timeout" };
@@ -67,7 +65,6 @@ export function claudeOnPath(): boolean {
   return Bun.which("claude") !== null;
 }
 
-/** Claude Code's cloud sessions, woken through the person's own Claude login on this computer. */
 export function createClaudeCodeSessionWaker(options: { run?: ClaudeCloudRun; onPath?: () => boolean } = {}): InboxCloudSessionWaker {
   const run = options.run ?? runClaude;
   return {

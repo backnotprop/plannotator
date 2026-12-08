@@ -1,6 +1,5 @@
 /**
- * One environment pairing for many cloud sessions: each session that calls through it is its own agent, and a reply
- * wakes that one session. `claude` is a stub runner here, and every call stays on this computer.
+ * `claude` is a stub runner here, and every call stays on this computer.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
@@ -16,7 +15,6 @@ const BETA = { kind: "claude-code", id: "cse_01Beta0000002" };
 
 type Answer = Awaited<ReturnType<ClaudeCloudRun>>;
 
-/** `claude` as a stub that records each run's arguments and stdin. */
 function stubClaude(onPath = true) {
   const runs: { args: string[]; stdin: string }[] = [];
   const answers: Answer[] = [];

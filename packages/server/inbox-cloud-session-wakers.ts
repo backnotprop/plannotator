@@ -10,7 +10,6 @@ export interface InboxCloudSessionTarget {
 
 export type InboxCloudSessionSend = { kind: "started"; run_url?: string } | { kind: "gone" } | { kind: "timeout" } | { kind: "failed"; words: string };
 
-/** How the Inbox wakes one kind of cloud session. */
 export interface InboxCloudSessionWaker {
   /** Whether it can wake one now. While false, a session sees replies only when it next reads its thread. */
   available(): boolean;

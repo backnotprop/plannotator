@@ -403,10 +403,6 @@ function RexShowNote({ session }: { session: string }) {
   ) : null;
 }
 
-/**
- * Draws each environment's sessions under a header that folds them away, by repository, each session named by its
- * branch. Every other cloud agent follows as its own row.
- */
 function CloudGroupRows({ entries, machines, drawRow }: { entries: readonly AgentEntry[]; machines: MachinesModel; drawRow: (entry: AgentEntry) => ReactNode }) {
   const { environments, others } = cloudEnvironmentGroups(entries);
   const machineName = (id: string) => machines.all.find((view) => view.id === id)?.name ?? null;

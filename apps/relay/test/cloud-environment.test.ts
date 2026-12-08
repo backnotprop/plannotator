@@ -7,8 +7,7 @@ import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stubB
 import { startRelay, until, type Json, type Relay } from "./wrangler-relay";
 
 /**
- * Two stand-in Claude Code cloud sessions share one environment pairing string and reach the Inbox through the relay
- * under wrangler dev. A stand-in `claude` first on the Inbox's PATH records each wake, so the person's own never runs.
+ * A stand-in `claude` first on the Inbox's PATH records each wake, so the person's own never runs.
  */
 describe("one environment pairing for many cloud sessions, through the relay under wrangler dev", () => {
   let relay: Relay;
@@ -31,7 +30,6 @@ describe("one environment pairing for many cloud sessions, through the relay und
     return { status: answer.status, json: (await answer.json()) as Json };
   };
 
-  /** Makes a git repository with an origin and a branch, as a cloud session's checkout. */
   const checkout = (name: string, remote: string, branch: string) => {
     const dir = join(sessionsRoot, name);
     mkdirSync(dir, { recursive: true });

@@ -6,16 +6,13 @@ export const CLOUD_SESSION_HOST = 'cloud-claude-session';
 
 export const isCloudSessionHost = (host: string | null | undefined): boolean => host === CLOUD_SESSION_HOST;
 
-/**
- * A cloud session's name under its environment is its branch, else its repository, else `fallback` (its row name,
- * a thread's subject for a session with no repository).
- */
+/** `fallback` is the row name, or a thread's subject for a session with no repository. */
 export function cloudSessionName(cloud: InboxAgentCloudSession, fallback: string): string {
   return cloud.branch ?? cloud.repo ?? fallback;
 }
 
 export interface CloudRepoGroup<E> {
-  /** Null: the sessions with no repository, drawn first, right under the environment, with no caption. */
+  /** Null for the sessions with no repository. */
   repo: string | null;
   entries: { entry: E; name: string }[];
 }
@@ -61,7 +58,7 @@ export function cloudEnvironmentGroups<E extends { agent: InboxAgent; name: stri
 
 /**
  * The machine an environment's header adds after its name: a far machine's, only where its environment shares a
- * name with another ("Claude Code cloud · Studio"), as the Projects list tells a far project apart.
+ * name with another ("Claude Code cloud · Studio").
  */
 export function cloudEnvironmentMachine(env: CloudEnvironmentGroup<unknown>, all: readonly CloudEnvironmentGroup<unknown>[], self: string | null, machineName: (id: string) => string | null): string | null {
   if (env.machine === null || env.machine === self) return null;

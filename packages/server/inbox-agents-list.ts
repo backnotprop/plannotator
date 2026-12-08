@@ -129,7 +129,7 @@ export interface InboxAgentsEvidence {
   now?: () => number;
   /** Labels are shown (this computer's owner). */
   labels: boolean;
-  /** A cloud session's environment, repository and branch (inbox-cloud-agents.ts `sessionOf`). Null for any other session. */
+  /** A cloud session's environment, repository and branch. Null for any other session. */
   cloudSessionOf?: (session: string) => InboxAgentCloudSession | null;
 }
 
