@@ -32,11 +32,65 @@ afterEach(async () => {
 /** A 2880 x 1800 screenshot with its 1600-wide copy, chosen for a 2x screen. */
 const PREVIEW: ZoomPreview = { src: '/picture.png?w=1600', width: 1600, size: { width: 2880, height: 1800 }, ratio: 2 };
 
-function render(mode: ZoomMode, loads: Array<{ width: number; height: number }>) {
+function render(mode: ZoomMode, loads: Array<{ width: number; height: number }>, onImageError?: () => void) {
   root!.render(
-    <ImageZoomStage src="/picture.png" preview={PREVIEW} alt="A screenshot" label="Image: a screenshot" mode={mode} onModeChange={() => {}} padding={0} onImageLoad={(size) => loads.push(size)} />,
+    <ImageZoomStage src="/picture.png" preview={PREVIEW} alt="A screenshot" label="Image: a screenshot" mode={mode} onModeChange={() => {}} padding={0} onImageLoad={(size) => loads.push(size)} onImageError={onImageError} />,
   );
 }
+
+/** happy-dom cannot fetch the pictures and fires its own `error` on them: only the test's own errors reach the stage. */
+let ownError = false;
+if (hasDom) document.addEventListener('error', (event) => !ownError && event.stopImmediatePropagation(), true);
+
+/** The image's load (or error) as the browser would fire it, with the size it decoded at. */
+async function loadAs(img: HTMLImageElement, natural: { width: number; height: number } | 'error') {
+  if (natural !== 'error') {
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: natural.width });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: natural.height });
+  }
+  await act(async () => {
+    ownError = natural === 'error';
+    img.dispatchEvent(new Event(natural === 'error' ? 'error' : 'load'));
+    ownError = false;
+  });
+}
+
+test.skipIf(!hasDom)('a copy of another shape than the size given (a file changed since, a photo turned by EXIF) gives way to the original at its own size', async () => {
+  const loads: Array<{ width: number; height: number }> = [];
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    render('fit', loads);
+  });
+  const img = host.querySelector<HTMLImageElement>('[data-lightbox-image]')!;
+  // A portrait copy where a landscape size was recorded: never laid out squashed into the old box.
+  await loadAs(img, { width: 1600, height: 2133 });
+  expect(loads).toEqual([]);
+  expect(img.getAttribute('src')).toBe('/picture.png');
+  expect(img.style.opacity).toBe('0');
+  await loadAs(img, { width: 3000, height: 4000 });
+  expect(loads).toEqual([{ width: 3000, height: 4000 }]);
+  expect(img.style.width).toBe('3000px');
+  expect(img.style.opacity).toBe('1');
+});
+
+test.skipIf(!hasDom)('a copy that fails to load gives way to the original instead of the error; the original failing is the error', async () => {
+  const loads: Array<{ width: number; height: number }> = [];
+  let errors = 0;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    render('fit', loads, () => errors++);
+  });
+  const img = host.querySelector<HTMLImageElement>('[data-lightbox-image]')!;
+  await loadAs(img, 'error');
+  expect(errors).toBe(0);
+  expect(img.getAttribute('src')).toBe('/picture.png');
+  await loadAs(img, 'error');
+  expect(errors).toBe(1);
+});
 
 async function mount(loads: Array<{ width: number; height: number }>) {
   host = document.createElement('div');

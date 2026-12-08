@@ -9,7 +9,7 @@ import { expect, test } from 'bun:test';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { DESKTOP_BUDGET, FileStage, SMALL_BUDGET, StageCache, type StageBudget, type StageDeps, type StagedFile } from './fileStage';
-import { fittedImage, versionSha } from './fittedImage';
+import { viewerCopy } from './fittedImage';
 
 function file(id: string, name: string, kind: string, extra: Partial<InboxAttachmentState> = {}): InboxAttachmentState {
   return {
@@ -33,8 +33,12 @@ function file(id: string, name: string, kind: string, extra: Partial<InboxAttach
 const notes = file('att_notes', 'notes.md', 'markdown');
 const plan = file('att_plan', 'plan.md', 'markdown');
 const code = file('att_code', 'server.ts', 'code');
-const shot = file('att_shot', 'checkout.png', 'image', { width: 1440, height: 900 });
-const big = file('att_big', 'poster.png', 'image', { width: 3840, height: 2160, size: 3_000_000 });
+/** Pictures whose file on disk is still the bytes sent (their recorded size holds). */
+const unchanged = { sha256: 's'.repeat(64), size: 1000, mtime: '2026-10-10T10:42:00.000Z' };
+const shot = file('att_shot', 'checkout.png', 'image', { width: 1440, height: 900, current: unchanged });
+const big = file('att_big', 'poster.png', 'image', { width: 3840, height: 2160, size: 3_000_000, current: unchanged });
+/** The Inbox's answer for a file now hashed `sha`. */
+const hashed = (attachment: InboxAttachmentState, sha: string): InboxAttachmentState => ({ ...attachment, current: { sha256: sha, size: 1000, mtime: '2026-10-10T11:00:00.000Z' } });
 
 const at = (attachment: InboxAttachmentState): StagedFile => ({ attachment, version: 'current' });
 
@@ -42,12 +46,13 @@ interface FakePicture {
   src: string;
   decoding: string;
   removed: boolean;
-  finish(): void;
+  /** Decoded, at `natural` (its naturalWidth and naturalHeight) when given. */
+  finish(natural?: { width: number; height: number }): void;
 }
 
 /** A stage with every outside thing stood in for: reads counted and held, idle time run by hand. */
 function world(options: { budget?: StageBudget; saveData?: boolean; fitted?: StageDeps['fitted'] } = {}) {
-  const requests: { id: string; signal?: AbortSignal; answer(text?: string): void }[] = [];
+  const requests: { id: string; signal?: AbortSignal; answer(text?: string, sha?: string): void }[] = [];
   const idles: Array<() => void> = [];
   const pictures: FakePicture[] = [];
   const stage = new FileStage({
@@ -68,7 +73,8 @@ function world(options: { budget?: StageBudget; saveData?: boolean; fitted?: Sta
         requests.push({
           id: attachment.id,
           signal,
-          answer: (text = `# ${attachment.name}`) => resolve({ serverSession: 's', attachment, version, text, html: null }),
+          // `sha`: the hash the Inbox reports for the bytes it read (the window's own, unless given).
+          answer: (text = `# ${attachment.name}`, sha?: string) => resolve({ serverSession: 's', attachment: sha ? hashed(attachment, sha) : attachment, version, text, html: null }),
         });
       }),
     imageUrl: (attachment, version) => `/attachments/${attachment.id}/image${version === 'sent' ? '?version=sent' : ''}`,
@@ -79,11 +85,16 @@ function world(options: { budget?: StageBudget; saveData?: boolean; fitted?: Sta
         src: '',
         decoding: '',
         removed: false,
+        naturalWidth: 0,
+        naturalHeight: 0,
         decode: () => decoded,
         removeAttribute(name: string) {
           if (name === 'src') picture.removed = true;
         },
-        finish: () => done(),
+        finish: (natural?: { width: number; height: number }) => {
+          if (natural) Object.assign(picture, { naturalWidth: natural.width, naturalHeight: natural.height });
+          done();
+        },
       };
       pictures.push(picture);
       return picture as unknown as HTMLImageElement;
@@ -243,16 +254,107 @@ test('a picture is fetched and decoded at the address the viewer draws; a phone 
   expect(phone.pictures.map((p) => p.src)).toEqual(['/attachments/att_shot/image']);
 });
 
+/** The viewer's own choice of copy (fittedImage.ts `viewerCopy`), in a box at a pixel ratio. */
+const fitted = (box: { width: number; height: number }, ratio: number): StageDeps['fitted'] => (attachment, version) =>
+  viewerCopy(`/attachments/${attachment.id}/image${version === 'sent' ? '?version=sent' : ''}`, attachment, version, box, ratio, false);
+
+test('a picture changed on disk since it was sent is read ahead as itself, never a copy laid out at the old size', async () => {
+  const changed = hashed(big, 'c'.repeat(64));
+  const w = world({ fitted: fitted({ width: 700, height: 440 }, 2) });
+  w.stage.open(notes, 'current', [at(changed), { attachment: changed, version: 'sent' }]);
+  w.stage.shown();
+  await w.idleTime();
+  expect(w.pictures.map((p) => p.src)).toEqual(['/attachments/att_big/image', `/attachments/att_big/image?version=sent&w=1600&h=${'s'.repeat(64)}`]);
+});
+
+test('a picture is counted at the size actually decoded, and one past the per-picture cap is let go at once', async () => {
+  const w = world({ budget: SMALL_BUDGET, fitted: fitted({ width: 366, height: 600 }, 3) });
+  w.stage.open(notes, 'current', [at(shot), at(big)]);
+  w.stage.shown();
+  await w.idleTime();
+  // The copy as asked.
+  w.pictures[0]!.finish({ width: 800, height: 500 });
+  // An Inbox that could not scale sent the 4K original at the copy's address.
+  w.pictures[1]!.finish({ width: 3840, height: 2160 });
+  await w.idleTime();
+  expect(w.stage.state.pictures).toBe(1);
+  expect(w.stage.state.pictureBytes).toBe(800 * 500 * 4);
+  expect(w.pictures[1]!.removed).toBe(true);
+});
+
+test('a kept view of the file as it is now is drawn at once, then read again in idle time and redrawn only if the Inbox\'s hash changed', async () => {
+  const w = world();
+  const first = w.stage.read(plan, 'current');
+  w.requests[0]!.answer('# Plan v1');
+  await first;
+  // The step back: drawn from memory after the frame paints, with no request on the step itself.
+  const drawn: string[] = [];
+  const cancel = w.stage.drawKept(plan, 'current', (view) => drawn.push(view.text))!;
+  expect(cancel).toBeFunction();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(drawn).toEqual(['# Plan v1']);
+  expect(w.requests).toHaveLength(1);
+  // Then quietly read again: unchanged, nothing redraws.
+  await w.idleTime();
+  expect(w.requests).toHaveLength(2);
+  w.requests[1]!.answer('# Plan v1');
+  await w.idleTime();
+  expect(drawn).toEqual(['# Plan v1']);
+
+  // Changed on disk without the window hearing (its record still holds the old hash): the new text replaces it.
+  w.stage.drawKept(plan, 'current', (view) => drawn.push(view.text));
+  await w.idleTime();
+  w.requests[2]!.answer('# Plan v2', 'b'.repeat(64));
+  await w.idleTime();
+  expect(drawn).toEqual(['# Plan v1', '# Plan v1', '# Plan v2']);
+  // Kept under the Inbox's hash, and the window's old hash leads to it (the newest read there is): v1 is gone.
+  expect(w.stage.ready(hashed(plan, 'b'.repeat(64)), 'current')?.text).toBe('# Plan v2');
+  expect(w.stage.ready(plan, 'current')?.text).toBe('# Plan v2');
+  // The version sent never changes: no read again.
+  const sent = w.stage.read(plan, 'sent');
+  w.requests[3]!.answer('# Plan sent');
+  await sent;
+  w.stage.drawKept(plan, 'sent', () => {});
+  await w.idleTime();
+  expect(w.requests).toHaveLength(4);
+});
+
+test('a change while a read is in flight: kept under the hash the Inbox read, and a read again the person stepped away from draws nothing', async () => {
+  const w = world();
+  w.stage.open(notes, 'current', [at(plan)]);
+  w.stage.shown();
+  await w.idleTime();
+  // The read ahead left with the window's hash; the file changed before the Inbox read it.
+  w.requests[0]!.answer('# Plan v2', 'b'.repeat(64));
+  await w.idleTime();
+  expect(w.stage.ready(hashed(plan, 'b'.repeat(64)), 'current')?.text).toBe('# Plan v2');
+  // The window, still on the old hash, steps to it: the newer read draws at once, and read-ahead is not asked again.
+  expect(w.stage.ready(plan, 'current')?.text).toBe('# Plan v2');
+  expect(w.requests).toHaveLength(1);
+  // A window that has since heard of a third version reads that.
+  expect(w.stage.ready(hashed(plan, 'c'.repeat(64)), 'current')).toBeNull();
+
+  const now = hashed(plan, 'b'.repeat(64));
+  const drawn: string[] = [];
+  const cancel = w.stage.drawKept(now, 'current', (view) => drawn.push(view.text))!;
+  await w.idleTime();
+  expect(w.requests).toHaveLength(2);
+  // The person steps on before the Inbox answers, and the file changed again: the late answer draws nothing.
+  cancel();
+  expect(w.requests[1]!.signal?.aborted).toBe(true);
+  w.requests[1]!.answer('# Plan v3', 'c'.repeat(64));
+  await w.idleTime();
+  expect(drawn).toEqual(['# Plan v2']);
+});
+
 test('with fitted copies a picture is read ahead at the copy the viewer draws, counted at the copy\'s size, and a phone no longer skips a 4K original', async () => {
   // The viewer's box on a 2x desktop (700 x 440 CSS) and on a 3x phone (366 x 600): the same choice the viewer makes.
-  const fitted = (box: { width: number; height: number }, ratio: number): StageDeps['fitted'] => (attachment, version) =>
-    fittedImage(`/attachments/${attachment.id}/image`, attachment, versionSha(attachment, version), box, ratio);
   const desk = world({ fitted: fitted({ width: 700, height: 440 }, 2) });
   desk.stage.open(notes, 'current', [at(big)]);
   desk.stage.shown();
   await desk.idleTime();
-  expect(desk.pictures.map((p) => p.src)).toEqual([fittedImage('/attachments/att_big/image', big, versionSha(big, 'current'), { width: 700, height: 440 }, 2)!.src]);
-  expect(desk.pictures[0]!.src).toBe(`/attachments/att_big/image?w=1600&h=${'a'.repeat(64)}`);
+  expect(desk.pictures.map((p) => p.src)).toEqual([viewerCopy('/attachments/att_big/image', big, 'current', { width: 700, height: 440 }, 2, false)!.src]);
+  expect(desk.pictures[0]!.src).toBe(`/attachments/att_big/image?w=1600&h=${'s'.repeat(64)}`);
   desk.pictures[0]!.finish();
   await desk.idleTime();
   // 1600 x 900 decoded, not the original's 3840 x 2160.
@@ -262,7 +364,7 @@ test('with fitted copies a picture is read ahead at the copy the viewer draws, c
   phone.stage.open(notes, 'current', [at(shot), at(big)]);
   phone.stage.shown();
   await phone.idleTime();
-  expect(phone.pictures.map((p) => p.src)).toEqual([`/attachments/att_shot/image?w=800&h=${'a'.repeat(64)}`, `/attachments/att_big/image?w=800&h=${'a'.repeat(64)}`]);
+  expect(phone.pictures.map((p) => p.src)).toEqual([`/attachments/att_shot/image?w=800&h=${'s'.repeat(64)}`, `/attachments/att_big/image?w=800&h=${'s'.repeat(64)}`]);
   for (const picture of phone.pictures) picture.finish();
   await phone.idleTime();
   expect(phone.stage.state.pictures).toBe(2);

@@ -4,7 +4,7 @@
  * it on that first view. The Inbox's server makes them (packages/server/inbox-image-copies.ts); this file names them,
  * tells the server when a picture blob is stored, and removes a copy once its blob is gone.
  */
-import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { inboxBlobPath } from "./attachments";
 
@@ -47,8 +47,13 @@ export function inboxImageBlobStored(inboxDirPath: string, blob: StoredImageBlob
   }
 }
 
-/** Remove every copy whose blob is no longer on disk. */
-export function removeOrphanInboxBlobCopies(inboxDirPath: string): void {
+/** A copy's write a crash or a full disk left half done (`<copy>.<pid>.<ms>.tmp`). */
+const TEMP_RE = /^[0-9a-f]{64}\.w\d+\.webp\.\d+\.\d+\.tmp$/;
+/** A temp this old is no write in progress. */
+const TEMP_STALE_MS = 60 * 60_000;
+
+/** Remove every copy whose blob is no longer on disk, and every temp a copy's write left an hour ago or more. */
+export function removeOrphanInboxBlobCopies(inboxDirPath: string, now = Date.now()): void {
   const dir = inboxBlobCopiesDir(inboxDirPath);
   let names: string[];
   try {
@@ -58,8 +63,12 @@ export function removeOrphanInboxBlobCopies(inboxDirPath: string): void {
   }
   for (const name of names) {
     const match = COPY_RE.exec(name);
-    if (!match || existsSync(inboxBlobPath(inboxDirPath, match[1]!))) continue;
     try {
+      if (TEMP_RE.test(name)) {
+        if (now - statSync(join(dir, name)).mtimeMs >= TEMP_STALE_MS) unlinkSync(join(dir, name));
+        continue;
+      }
+      if (!match || existsSync(inboxBlobPath(inboxDirPath, match[1]!))) continue;
       unlinkSync(join(dir, name));
     } catch {
       // Already gone.

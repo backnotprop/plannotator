@@ -6,10 +6,50 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { fittedCopyWidth, fittedImage } from './fittedImage';
+import { etagNames, fittedCopyWidth, fittedImage, recordedSizeHolds, viewerCopy, viewerImageUrl } from './fittedImage';
 
 const picture = (name: string, width?: number, height?: number) => ({ name, width, height }) as Pick<InboxAttachmentState, 'name' | 'width' | 'height'>;
 const screenshot = picture('checkout.png', 2880, 1800);
+
+const SENT = 's'.repeat(64);
+/** An attachment as the window holds it: sent as `SENT`, and the file on disk now hashed `now` (null: gone). */
+const attached = (now: string | null, width = 2880, height = 1800) =>
+  ({ id: 'att_1', name: 'checkout.png', width, height, sent_sha256: SENT, current: now === null ? null : { sha256: now, size: 1, mtime: '' } }) as InboxAttachmentState;
+const URL_NOW = '/api/inbox/attachments/att_1/image';
+
+test('a copy only while the recorded size describes the bytes drawn: the sent version, or the file still those bytes', () => {
+  const box = { width: 700, height: 600 };
+  expect(recordedSizeHolds(attached(SENT), 'current')).toBe(true);
+  expect(viewerCopy(URL_NOW, attached(SENT), 'current', box, 2, false)?.src).toBe(`${URL_NOW}?w=1600&h=${SENT}`);
+  // Changed on disk (an overwritten screenshot may be another size): drawn as itself, laid out at its own size.
+  expect(recordedSizeHolds(attached('c'.repeat(64)), 'current')).toBe(false);
+  expect(viewerCopy(URL_NOW, attached('c'.repeat(64)), 'current', box, 2, false)).toBeNull();
+  expect(viewerImageUrl(URL_NOW, attached('c'.repeat(64)), 'current')).toBe(URL_NOW);
+  // Its sent version is still the bytes the size was read from.
+  expect(viewerCopy(`${URL_NOW}?version=sent`, attached('c'.repeat(64)), 'sent', box, 2, false)?.src).toBe(`${URL_NOW}?version=sent&w=1600&h=${SENT}`);
+  expect(viewerCopy(URL_NOW, attached(null), 'current', box, 2, false)).toBeNull();
+});
+
+test('a tall screenshot fitted to its width and a panorama fitted to its height get a copy that covers the size they are drawn at', () => {
+  const box = { width: 700, height: 600 };
+  // 1800 x 6000: fitted whole it would be 180 wide (an 800 copy at 2x); the viewer fits its width, 700 wide, so 1400 at 2x.
+  const tall = picture('feed.png', 1800, 6000);
+  expect(fittedCopyWidth(tall, box, 2)).toBe(800);
+  expect(fittedCopyWidth(tall, box, 2, 'width')).toBe(1600);
+  expect(viewerCopy(URL_NOW, attached(SENT, 1800, 6000), 'current', box, 2, false)?.width).toBe(1600);
+  // 9000 x 1000: fitted to the height (600) it is drawn 5400 wide: no copy covers it, the original draws.
+  expect(fittedCopyWidth(picture('pano.jpg', 9000, 1000), box, 1, 'height')).toBeNull();
+  expect(viewerCopy(URL_NOW, attached(SENT, 9000, 1000), 'current', box, 1, false)).toBeNull();
+  // On a phone a panorama fits whole: a copy again.
+  expect(viewerCopy(URL_NOW, attached(SENT, 9000, 1000), 'current', { width: 366, height: 600 }, 2, true)?.width).toBe(800);
+});
+
+test("the image route's ETag names the bytes' hash, weak or strong", () => {
+  expect(etagNames(`"${SENT}"`, SENT)).toBe(true);
+  expect(etagNames(`W/"${SENT}"`, SENT)).toBe(true);
+  expect(etagNames(`"${'c'.repeat(64)}"`, SENT)).toBe(false);
+  expect(etagNames(null, SENT)).toBe(false);
+});
 
 test('the smallest copy that covers the drawn size times the pixel ratio', () => {
   // A desktop pane 700 CSS wide: 700 at 1x needs 800; at 2x needs 1400, so 1600.

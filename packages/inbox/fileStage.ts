@@ -16,16 +16,19 @@
  * when the browser asks to save data. A kept view the pane draws is drawn after the step's frame has painted
  * (`afterPaint`), so a long Markdown or code render is never inside the click.
  *
- * Kept by the file's identity and version (id, current or sent, and that version's sha256): a changed file is a
- * new key, so it reads again and never draws what it was. Least recently used goes first past the budget
- * (`stageBudget`).
+ * Kept by the file's identity and version (id, current or sent, and the sha256 the Inbox reported for the bytes it
+ * read): a changed file is a new key, so it reads again and never draws what it was. The window's own copy of the
+ * hash can be behind (it refreshes on a thread record or focus), so a kept view of the file as it is now is drawn at
+ * once and read again in idle time, and redrawn only if the Inbox's hash changed (`drawKept`). Least recently used
+ * goes first past the budget (`stageBudget`). A picture is drawn from a copy only while the size recorded at send
+ * still describes its bytes (fittedImage.ts `viewerCopy`), and the viewer checks that hash again itself.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { CODE_HIGHLIGHT_MAX_CHARS, inboxViewKind } from './attachments';
 import type { InboxFileSource } from './fileSource';
-import { fittedImage, versionSha, viewerBox } from './fittedImage';
+import { viewerCopy } from './fittedImage';
 export { viewerImageUrl } from './fittedImage';
 import { isPhone } from './phone';
 import { attachmentDrawReady } from './threadDrawReady';
@@ -214,6 +217,11 @@ export function stageKey(attachment: InboxAttachmentState, version: StageVersion
   return `${attachment.id}:${version}:${version === 'sent' ? attachment.sent_sha256 : (attachment.current?.sha256 ?? '')}`;
 }
 
+/** The key a view read from the Inbox is kept under: the hash the Inbox reported for the bytes it read. */
+export function viewKey(view: AttachmentView, version: StageVersion): string {
+  return stageKey(view.attachment, version);
+}
+
 const sameFileVersion = (a: string, b: string) => a.slice(0, a.lastIndexOf(':')) === b.slice(0, b.lastIndexOf(':'));
 
 function drawReadyDefault(attachment: InboxAttachmentState, view: AttachmentView): Promise<void> {
@@ -240,6 +248,8 @@ export class FileStage {
   private readonly pictures: StageCache<HTMLImageElement>;
   private readonly reads = new Map<string, TextRead>();
   private readonly loading = new Map<string, HTMLImageElement>();
+  /** A window's key whose read the Inbox answered for newer bytes, and the key that view is kept under (`keep`). */
+  private readonly newer = new Map<string, string>();
   private neighbours: StagedFile[] = [];
   private openKey: string | null = null;
   private painted = false;
@@ -258,9 +268,14 @@ export class FileStage {
     return { views: this.views.size, viewBytes: this.views.bytes, pictures: this.pictures.size, pictureBytes: this.pictures.bytes, inFlight: this.inFlight() };
   }
 
-  /** A view kept and ready to draw, or null. */
+  /** A view kept and ready to draw, or null: the one kept under the window's hash, or the Inbox's newer read for it. */
   ready(attachment: InboxAttachmentState, version: StageVersion): AttachmentView | null {
-    return this.views.get(stageKey(attachment, version)) ?? null;
+    return this.kept(stageKey(attachment, version)) ?? null;
+  }
+
+  private kept(key: string): AttachmentView | undefined {
+    const newer = this.newer.get(key);
+    return (newer === undefined ? undefined : this.views.get(newer)) ?? this.views.get(key);
   }
 
   /**
@@ -269,7 +284,7 @@ export class FileStage {
    */
   read(attachment: InboxAttachmentState, version: StageVersion): Promise<AttachmentView> {
     const key = stageKey(attachment, version);
-    const kept = this.views.get(key);
+    const kept = this.kept(key);
     if (kept) return Promise.resolve(kept);
     const running = this.reads.get(key);
     if (running) {
@@ -290,7 +305,8 @@ export class FileStage {
     this.cancelWait?.();
     this.cancelWait = null;
     this.neighbours = this.deps.saveData?.() ?? savingData() ? [] : neighbours.filter((file) => this.worthPreparing(file));
-    const keep = new Set([this.openKey, ...this.neighbours.map((file) => stageKey(file.attachment, file.version))]);
+    const asked = [this.openKey, ...this.neighbours.map((file) => stageKey(file.attachment, file.version))];
+    const keep = new Set([...asked, ...asked.flatMap((key) => this.newer.get(key) ?? [])]);
     for (const [key, read] of this.reads) {
       if (keep.has(key) || read.claimed || !read.abort) continue;
       read.abort.abort();
@@ -331,10 +347,63 @@ export class FileStage {
     for (const img of this.loading.values()) unload(img);
     this.loading.clear();
     this.views.clear();
+    this.newer.clear();
     this.pictures.clear();
     this.neighbours = [];
     this.openKey = null;
     this.painted = false;
+  }
+
+  /**
+   * Draws a kept view (`draw`) once the step's frame has painted; null when none is kept for the file as the window
+   * knows it. The file as it is now may have changed on disk without the window hearing (its record refreshes on a
+   * thread record or focus), so a 'current' view is read again quietly in idle time after it is drawn, and drawn
+   * again only when the Inbox reports another hash (nothing redraws when it is unchanged). Returns the cancel.
+   */
+  drawKept(attachment: InboxAttachmentState, version: StageVersion, draw: (view: AttachmentView) => void): (() => void) | null {
+    const kept = this.ready(attachment, version);
+    if (!kept) return null;
+    const abort = new AbortController();
+    let cancelIdle = () => {};
+    const cancelPaint = afterPaint(() => {
+      draw(kept);
+      if (version === 'current') cancelIdle = this.idle(() => void this.recheck(attachment, kept, abort.signal).then((next) => next && !abort.signal.aborted && draw(next)));
+    });
+    return () => {
+      abort.abort();
+      cancelPaint();
+      cancelIdle();
+    };
+  }
+
+  /** The file read again: its new view (kept in place of the old) when the Inbox's hash differs, else null. */
+  private async recheck(attachment: InboxAttachmentState, kept: AttachmentView, signal: AbortSignal): Promise<AttachmentView | null> {
+    const generation = this.generation;
+    try {
+      const next = await this.deps.read(attachment, 'current', signal);
+      if (signal.aborted || generation !== this.generation || viewKey(next, 'current') === viewKey(kept, 'current')) return null;
+      await (this.deps.drawReady ?? drawReadyDefault)(attachment, next);
+      if (signal.aborted || generation !== this.generation) return null;
+      this.views.delete(viewKey(kept, 'current'));
+      this.keep(next, 'current', stageKey(attachment, 'current'));
+      return next;
+    } catch {
+      // Not readable now (gone, changed type): nothing kept of it, so the next step reads it as the pane does.
+      if (!signal.aborted) this.views.delete(viewKey(kept, 'current'));
+      return null;
+    }
+  }
+
+  /**
+   * Keeps a text view under the hash the Inbox reported for it, never the window's copy of the hash (which may be
+   * behind). The window's key (`asked`) points at it when they differ: what the Inbox read after the window last heard
+   * is the newest there is, so a step to it draws at once (and reads again in idle time), and read-ahead is done.
+   */
+  private keep(view: AttachmentView, version: StageVersion, asked: string): void {
+    if (!TEXT_VIEW_KINDS.has(inboxViewKind(view.attachment.kind, view.attachment.name, view.text))) return;
+    const key = viewKey(view, version);
+    if (asked !== key) this.newer.set(asked, key);
+    this.views.set(key, view, view.text.length * 2 + (view.html?.length ?? 0) * 2);
   }
 
   private worthPreparing({ attachment, version }: StagedFile): boolean {
@@ -374,7 +443,7 @@ export class FileStage {
     for (const file of this.neighbours) {
       if (this.inFlight() >= MAX_IN_FLIGHT) return;
       const key = stageKey(file.attachment, file.version);
-      if (key === this.openKey || this.views.has(key) || this.pictures.has(key) || this.reads.has(key) || this.loading.has(key)) continue;
+      if (key === this.openKey || this.kept(key) || this.pictures.has(key) || this.reads.has(key) || this.loading.has(key)) continue;
       if (file.attachment.kind === 'image') this.startPicture(key, file);
       else this.startRead(key, file.attachment, file.version, new AbortController()).promise.catch(() => {});
     }
@@ -404,9 +473,7 @@ export class FileStage {
       await (this.deps.drawReady ?? drawReadyDefault)(attachment, view);
       if (abort?.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       // Only text is kept: a page, a diagram or a drawing reads again as it always did.
-      if (generation === this.generation && TEXT_VIEW_KINDS.has(inboxViewKind(attachment.kind, attachment.name, view.text))) {
-        this.views.set(key, view, view.text.length * 2 + (view.html?.length ?? 0) * 2);
-      }
+      if (generation === this.generation) this.keep(view, version, key);
       return view;
     });
     entry.promise = promise;
@@ -428,9 +495,6 @@ export class FileStage {
     img.src = copy?.src ?? this.deps.imageUrl(attachment, version);
     this.loading.set(key, img);
     const generation = this.generation;
-    const pixels = copyPixels(attachment.width ?? 0, attachment.height ?? 0, copy?.width);
-    // Decoded RGBA; a picture whose size is not recorded counts ten times its file.
-    const bytes = pixels > 0 ? pixels * 4 : attachment.size * 10;
     const decoded =
       typeof img.decode === 'function'
         ? img.decode()
@@ -442,7 +506,12 @@ export class FileStage {
       () => {
         if (this.loading.get(key) !== img || generation !== this.generation) return;
         this.loading.delete(key);
-        this.pictures.set(key, img, bytes);
+        // Counted as decoded (RGBA) from the picture actually decoded: an Inbox that could not scale sends the original
+        // at a copy's address. Past the per-picture cap it goes at once (StageCache keeps none bigger than the whole budget).
+        const pixels = img.naturalWidth > 0 ? img.naturalWidth * img.naturalHeight : copyPixels(attachment.width ?? 0, attachment.height ?? 0, copy?.width);
+        if (pixels > this.budget.pictureMaxPixels) unload(img);
+        // A picture whose size is not known counts ten times its file.
+        else this.pictures.set(key, img, pixels > 0 ? pixels * 4 : attachment.size * 10);
         this.done();
       },
       () => {
@@ -464,7 +533,7 @@ export function useFileStage(source: InboxFileSource): FileStage {
       new FileStage({
         read: (attachment, version, signal) => sourceRef.current.view(attachment, version, signal),
         imageUrl: (attachment, version) => sourceRef.current.imageUrl(attachment, version),
-        fitted: (attachment, version) => fittedImage(sourceRef.current.imageUrl(attachment, version), attachment, versionSha(attachment, version), viewerBox()),
+        fitted: (attachment, version) => viewerCopy(sourceRef.current.imageUrl(attachment, version), attachment, version),
       }),
   );
   useEffect(() => () => stage.release(), [stage]);

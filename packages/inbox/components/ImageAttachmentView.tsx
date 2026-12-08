@@ -1,6 +1,6 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type NaturalBox, type WheelHintGate, type ZoomMode, type ZoomPreview } from '@plannotator/ui/components/ImageZoomStage';
-import { copyRatio, fittedImage, rememberViewerBox, versionSha, viewerBox } from '../fittedImage';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
+import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type NaturalBox, type WheelHintGate, type ZoomMode } from '@plannotator/ui/components/ImageZoomStage';
+import { rememberViewerBox, useViewerCopy } from '../fittedImage';
 import { canPanToward } from '@plannotator/ui/components/imageZoom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ImageAnnotator } from '@plannotator/ui/components/ImageAnnotator';
@@ -295,14 +295,8 @@ export function ImageAttachmentView({
     query.addEventListener?.('change', read);
     return () => query.removeEventListener?.('change', read);
   }, []);
-  // At Fit a copy about the drawn size; the original once a zoom needs it (fittedImage.ts). Chosen once per picture.
-  const measured = pad !== null;
-  const preview = useMemo<ZoomPreview | undefined>(() => {
-    if (!measured || !attachment.width || !attachment.height) return undefined;
-    const copy = fittedImage(src, attachment, versionSha(attachment, version), viewerBox());
-    return copy ? { ...copy, size: { width: attachment.width, height: attachment.height }, ratio: copyRatio() } : undefined;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, measured]);
+  // At Fit a copy about the drawn size while the recorded size holds; the original once a zoom needs it (fittedImage.ts).
+  const preview = useViewerCopy(src, attachment, version, pad !== null, natural !== null, phone);
 
   // Ctrl + wheel (a pinch) and Safari's gesture events over the size bar or the
   // chip must not zoom the page; the stage zooms the image from its own listeners.

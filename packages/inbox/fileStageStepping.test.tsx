@@ -144,21 +144,30 @@ test.skipIf(!hasDom)('a step to the next file asks the Inbox nothing (it was rea
   await step(']');
   // Drawn from memory, but not inside the step's own task: the step's frame paints first.
   expect(shows(plan)).toBe(false);
+  // Drawn with no request of its own: the Inbox was asked nothing when it appears.
+  await untilShown(plan);
+  expect(pane().getAttribute('data-attachment-pane')).toBe(plan.id);
+  expect(route.count(plan)).toBe(1);
+  // Then, in idle time, it is read again once (the file may have changed on disk without the window hearing); unchanged, it stays as drawn.
   // Two waits: an update made inside act() renders when that act() ends, so the draw and the read ahead it lets
   // start each get their own.
   await settle();
   await settle();
-  expect(pane().getAttribute('data-attachment-pane')).toBe(plan.id);
+  expect(route.count(plan)).toBe(2);
   expect(shows(plan)).toBe(true);
-  expect(route.count(plan)).toBe(1);
   // And now the one after it.
   expect(route.count(notes)).toBe(1);
 
   await step('[');
-  await settle();
-  expect(shows(intro)).toBe(true);
+  await untilShown(intro);
   expect(route.count(intro)).toBe(1);
 });
+
+/** Short waits until `a` is drawn (each wait too short for idle time, which comes after the draw). */
+async function untilShown(a: InboxAttachmentState) {
+  for (let i = 0; i < 100 && !shows(a); i++) await settle(5);
+  expect(shows(a)).toBe(true);
+}
 
 test.skipIf(!hasDom)('nothing is read ahead while the open file is still on its way', async () => {
   const route = inbox();

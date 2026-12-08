@@ -30,7 +30,7 @@ import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHig
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
 import { InboxApiError, type AttachmentView } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
-import { afterPaint, useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
+import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, selectionOnPhrase, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
 import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNavigation';
@@ -397,13 +397,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   useEffect(() => {
     let cancelled = false;
-    // Kept or read ahead: drawn from memory once the step's frame has painted (a long render never inside the click).
-    const kept = readsText ? stage.ready(attachment, effectiveVersion) : null;
     setView(null);
     setTooLarge(false);
     setError(null);
     setUnanchored(new Set());
-    if (kept) return afterPaint(() => setView(kept));
+    // Kept or read ahead: drawn once the step's frame has painted (a long render never inside the click), then checked again in idle time.
+    const kept = readsText ? stage.drawKept(attachment, effectiveVersion, setView) : null;
+    if (kept) return kept;
     if (!readsText) return;
     stage
       .read(attachment, effectiveVersion)

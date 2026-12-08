@@ -574,7 +574,6 @@ export function sweepInboxUploads(
       // Already gone.
     }
   }
-  removeOrphanInboxBlobCopies(inboxDirPath);
   const blobs = inboxBlobsDir(inboxDirPath);
   try {
     for (const name of readdirSync(blobs)) {
@@ -589,5 +588,7 @@ export function sweepInboxUploads(
   } catch {
     // No blobs yet.
   }
+  // Last, once every blob this sweep removes is gone: their copies go with them.
+  removeOrphanInboxBlobCopies(inboxDirPath, now);
   return [...staleIds];
 }
