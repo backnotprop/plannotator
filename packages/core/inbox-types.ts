@@ -1856,6 +1856,10 @@ export interface InboxQuestionContract {
   why?: string;
   /** `Reversible: no — <why>`: the answer cannot be taken back. Absent means reversible. */
   reversible?: { value: false; why: string | null };
+  /** `Goal:` — what the person wants from this, one line. */
+  goal?: string;
+  /** `Assumes: a; b; c` — what the recommendation takes for granted (1 to 3 items). */
+  assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows (approval "inbox-question-tradeoffs"), as written. */
   prototype?: { target: string; label?: string };
   /**

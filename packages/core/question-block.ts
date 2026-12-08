@@ -116,8 +116,9 @@
  *   recommendation), `Reversible: no — <why>` (the answer cannot be taken
  *   back; `yes`, or no line, means it can), `Goal: <one line>` (what the
  *   person wants from this; cut at MAX_QUESTION_GOAL_CHARS), `Assumes: <a>;
- *   <b>; <c>` (what the recommendation takes for granted: split on `;`,
- *   trimmed, empties dropped, the first MAX_QUESTION_ASSUMPTIONS kept, each
+ *   <b>; <c>` (what the recommendation takes for granted: split on `;` outside
+ *   inline code and web addresses, trimmed, empties and repeats dropped, the
+ *   first MAX_QUESTION_ASSUMPTIONS kept, each
  *   cut at MAX_QUESTION_ASSUMPTION_CHARS). Each is read into its own field
  *   (`stakes`, `shows`, `why`, `reversible`, `goal`, `assumes`) and is never the prompt, never
  *   context, and never changes the key. Only a line at the block's own
@@ -404,7 +405,38 @@ export const MAX_QUESTION_GOAL_CHARS = 300;
 export const MAX_QUESTION_ASSUMPTIONS = 3;
 /** The longest `Assumes:` item kept; a longer one is cut with an ellipsis. */
 export const MAX_QUESTION_ASSUMPTION_CHARS = 200;
-const capContractText = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
+// Cut between characters a person sees (sliceText), never inside an emoji.
+const capContractText = (text: string, max: number): string => (text.length <= max ? text : `${sliceText(text, max - 1).trimEnd()}…`);
+// A web address (`https://a.b/x;y`) up to the next space: its `;` is the address's own.
+const URL_START_RE = /(?:^|[\s(<])[a-z][a-z0-9+.-]*:\/\/\S*$/i;
+
+/**
+ * An `Assumes:` value's items: split on `;`, except a `;` inside inline code
+ * (backticks) or inside a web address, which is the item's own text.
+ */
+function splitAssumptions(value: string): string[] {
+  const items: string[] = [];
+  let start = 0;
+  let tick = 0; // the backtick run that opened the code span, 0 outside one
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '`') {
+      let run = 1;
+      while (value[i + run] === '`') run++;
+      // A run opens a span only when the same run closes it later (an unclosed backtick is a backtick).
+      if (tick === 0) tick = new RegExp(`(?<!\`)\`{${run}}(?!\`)`).test(value.slice(i + run)) ? run : 0;
+      else if (tick === run) tick = 0;
+      i += run - 1;
+      continue;
+    }
+    if (value[i] !== ';' || tick !== 0) continue;
+    const before = value.slice(start, i);
+    if (URL_START_RE.test(before) && /\S/.test(value[i + 1] ?? '')) continue;
+    items.push(before);
+    start = i + 1;
+  }
+  items.push(value.slice(start));
+  return items;
+}
 const SHOWS_IMAGE_RE = /^!\[([^\]\n]*)\]\(([^)\n]+)\)\.?$/;
 const SHOWS_LINK_RE = /^\[([^\]\n]+)\]\(([^)\n]+)\)\.?$/;
 /** A picture's or link's address without the title markdown allows after it (`![a](b.png "Title")` → `b.png`). */
@@ -1044,13 +1076,13 @@ const readContractLine = (line: string): ContractValue | null => {
   if (field === 'stakes' || field === 'why') return { field, value };
   if (field === 'goal') return { field, value: capContractText(value, MAX_QUESTION_GOAL_CHARS) };
   if (field === 'assumes') {
-    // `a; b; c`: each trimmed, empties dropped, the first three kept. None left: prose.
-    const items = value
-      .split(';')
+    // `a; b; c`: each trimmed, empties and repeats dropped (one "Not true?" per
+    // assumption), the first three kept. None left: prose.
+    const capped = splitAssumptions(value)
       .map((item) => item.trim())
       .filter(Boolean)
-      .slice(0, MAX_QUESTION_ASSUMPTIONS)
       .map((item) => capContractText(item, MAX_QUESTION_ASSUMPTION_CHARS));
+    const items = [...new Set(capped)].slice(0, MAX_QUESTION_ASSUMPTIONS);
     return items.length > 0 ? { field, value: items } : null;
   }
   if (field === 'shows') {

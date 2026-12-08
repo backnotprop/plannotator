@@ -276,7 +276,7 @@ function scenariosFact(table: InboxQuestionScenarios | undefined): InboxQuestion
   };
 }
 
-function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "why" | "reversible" | "prototype" | "scenarios">): InboxQuestionContract {
+function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios">): InboxQuestionContract {
   const scenarios = scenariosFact(parsed.scenarios);
   return {
     ...(scenarios ? { scenarios } : {}),
@@ -285,6 +285,8 @@ function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "why" |
     ...(parsed.shows ? { shows: { kind: parsed.shows.kind, label: parsed.shows.label, src: parsed.shows.src } } : {}),
     ...(parsed.why ? { why: parsed.why } : {}),
     ...(parsed.reversible ? { reversible: { value: false as const, why: parsed.reversible.why ?? null } } : {}),
+    ...(parsed.goal ? { goal: parsed.goal } : {}),
+    ...(parsed.assumes?.length ? { assumes: [...parsed.assumes] } : {}),
   };
 }
 
@@ -295,6 +297,10 @@ function wireContract(facts: InboxQuestionContract): InboxQuestionContract {
     ...(facts.shows ? { shows: { ...facts.shows } } : {}),
     ...(typeof facts.why === "string" && facts.why ? { why: facts.why } : {}),
     ...(facts.reversible ? { reversible: { value: false as const, why: facts.reversible.why ?? null } } : {}),
+    ...(typeof facts.goal === "string" && facts.goal ? { goal: facts.goal } : {}),
+    ...(Array.isArray(facts.assumes) && facts.assumes.some((a) => typeof a === "string" && a)
+      ? { assumes: facts.assumes.filter((a): a is string => typeof a === "string" && a !== "") }
+      : {}),
     ...(facts.prototype && typeof facts.prototype.target === "string" ? { prototype: prototypeFact(facts.prototype) } : {}),
     ...(scenariosFact(facts.scenarios) ? { scenarios: scenariosFact(facts.scenarios)! } : {}),
   };
@@ -381,8 +387,9 @@ export function inboxQuestionState(
 // Where a build through 0.28.26 may have joined a `Context:` line onto the
 // plain bullet above it: `Keep it pinned forever Context: an archived thread…`.
 // A build from before contract lines joined one (`Stakes:`, `Shows:`, `Why:`,
-// `Reversible:`) onto it the same way.
-const STORED_CONTEXT_SPLIT_RE = /\s+(?:[*_]{1,2})?(?:context|stakes|shows|why|reversible)(?:[*_]{1,2})?\s*:/gi;
+// `Reversible:`) onto it the same way, and one from before `Goal:` and
+// `Assumes:` joined those.
+const STORED_CONTEXT_SPLIT_RE = /\s+(?:[*_]{1,2})?(?:context|stakes|shows|why|reversible|goal|assumes)(?:[*_]{1,2})?\s*:/gi;
 
 /** A label holding `![` with no complete `![alt](src)` after it: what an older parser stored when a dash in the alt text split the label. */
 const UNCLOSED_IMAGE_RE = /!\[(?![^\]\n]*\]\([^)\n]+\))/;

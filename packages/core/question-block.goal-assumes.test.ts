@@ -16,6 +16,7 @@ import {
   questionExportItems,
   type QuestionAnswer,
 } from "./question-block";
+import { checkInboxAnswer, parseInboxQuestionBlocks } from "./inbox-questions";
 
 const BASE = [
   "Which retry policy for the uploader?",
@@ -125,6 +126,82 @@ describe("Goal and Assumes", () => {
     const answer: QuestionAnswer = { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: ["A · Fixed 2 s, three tries"], note: "It is a kiosk app.\nNot true: the app stays open while uploading" };
     const out = formatQuestionAnswersSection(questionExportItems(indexed), [answer]);
     expect(out).toContain("Note:\n> It is a kiosk app.\n> Not true: the app stays open while uploading\n");
+  });
+
+  test("a lowercase goal: right after a wrapped Recommended: is the Goal, not more of the recommendation", () => {
+    const q = parse([
+      BASE[0]!,
+      "",
+      "- [ ] A · Fixed 2 s, three tries",
+      "- [ ] B · Back off up to 5 minutes",
+      "",
+      "Recommended: B · Back off up to 5 minutes, because the",
+      "hotel case needs it",
+      "goal: uploads finish on bad Wi-Fi",
+    ]);
+    expect(q.goal).toBe("uploads finish on bad Wi-Fi");
+    expect(q.recommendation ?? "").not.toContain("goal");
+    expect(q.context).not.toContain("goal:");
+  });
+
+  test("a ; inside inline code or a web address stays in its assumption", () => {
+    const q = parse([...BASE, "Assumes: `a; b` is one command; https://x.test/p;v=1 stays up; the cache is warm"]);
+    expect(q.assumes).toEqual(["`a; b` is one command", "https://x.test/p;v=1 stays up", "the cache is warm"]);
+    // An unclosed backtick is a backtick: the ; after it still splits.
+    expect(parse([...BASE, "Assumes: a ` b; c"]).assumes).toEqual(["a ` b", "c"]);
+    // A ; that ends an address (a space after it) still splits.
+    expect(parse([...BASE, "Assumes: see https://x.test/p; then c"]).assumes).toEqual(["see https://x.test/p", "then c"]);
+  });
+
+  test("identical assumptions are read once, so each \"Not true?\" has its own line", () => {
+    expect(parse([...BASE, "Assumes: one; one ; two; one; three"]).assumes).toEqual(["one", "two", "three"]);
+  });
+
+  test("a cut never splits an emoji (no lone surrogate)", () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (let pad = 0; pad < 4; pad++) {
+      const goal = parse([...BASE, `Goal: ${"g".repeat(MAX_QUESTION_GOAL_CHARS - 3 + pad)}${"😀".repeat(10)}`]).goal!;
+      expect(goal.endsWith("…")).toBe(true);
+      expect(lone.test(goal)).toBe(false);
+      const item = parse([...BASE, `Assumes: ${"a".repeat(MAX_QUESTION_ASSUMPTION_CHARS - 3 + pad)}${"👍🏽".repeat(10)}`]).assumes![0]!;
+      expect(lone.test(item)).toBe(false);
+      expect(item.length).toBeLessThanOrEqual(MAX_QUESTION_ASSUMPTION_CHARS);
+    }
+  });
+
+  test("a pick on an old record whose plain bullet swallowed a Goal: or Assumes: line is taken", () => {
+    // A build before these lines joined an unindented one onto the plain bullet above it, and stored that label.
+    const inner = ["Which retry policy?", "- Option A", "Goal: uploads finish", "- Option B", "Assumes: one; two"];
+    const card = parse(inner, { decisionLines: false });
+    expect(card.choices.map((c) => c.label)).toEqual(["Option A", "Option B"]);
+    const labels = ["Option A Goal: uploads finish", "Option B Assumes: one; two"];
+    const record = {
+      key: card.key,
+      kind: "single" as const,
+      prompt: card.prompt,
+      parsed: {
+        context: null,
+        choices: labels.map((label) => ({ label, description: null, recommended: false, settled: false })),
+        aliases: [null, null],
+        recommendation: null,
+        suggested_text: null,
+        line: 1,
+      },
+    };
+    labels.forEach((stored, i) => {
+      const checked = checkInboxAnswer(record, { v: 1, key: card.key, kind: "single", prompt: card.prompt, selected: [card.choices[i]!.label] }, "answer");
+      expect(checked.ok && checked.answer.selected).toEqual([stored]);
+    });
+  });
+
+  test("the Inbox's record keeps Goal and Assumes as fields (what the phone reads), not context", () => {
+    const body = [":::question", ...BASE, "Goal: ship it", "Assumes: one; two", ":::"].join("\n");
+    const [q] = parseInboxQuestionBlocks(body);
+    expect(q!.parsed.goal).toBe("ship it");
+    expect(q!.parsed.assumes).toEqual(["one", "two"]);
+    expect(q!.parsed.context ?? "").not.toContain("Goal:");
+    const [plain] = parseInboxQuestionBlocks([":::question", ...BASE, ":::"].join("\n"));
+    expect("goal" in plain!.parsed || "assumes" in plain!.parsed).toBe(false);
   });
 
   test("a block without the lines parses exactly as it did (no new keys on the result)", () => {

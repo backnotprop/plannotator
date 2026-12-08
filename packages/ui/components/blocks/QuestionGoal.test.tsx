@@ -13,7 +13,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React, { useState } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { indexQuestionBlocks, type QuestionAnswer } from '@plannotator/core/question-block';
+import { indexQuestionBlocks, isQuestionAnswerEmpty, isQuestionAnswered, type QuestionAnswer } from '@plannotator/core/question-block';
 import { parseMarkdownToBlocks } from '../../utils/parser';
 import { QuestionBlock } from './QuestionBlock';
 import { QuestionAskedContext, isMarkedNotTrue, toggleNotTrue, youAskedLine } from './QuestionGoal';
@@ -128,8 +128,33 @@ describe('note helpers', () => {
   test('youAskedLine keeps one line and cuts a long message on a word with an ellipsis', () => {
     expect(youAskedLine('one\n\ntwo   three')).toBe('one two three');
     const cut = youAskedLine('word '.repeat(60));
-    expect(cut.length).toBeLessThanOrEqual(141);
-    expect(cut.endsWith('word…')).toBe(true);
+    expect(cut!.length).toBeLessThanOrEqual(141);
+    expect(cut!.endsWith('word…')).toBe(true);
+  });
+
+  test('pressing again takes out one line, the last, and leaves the same words the person typed above it', () => {
+    expect(toggleNotTrue('Not true: a\nmine\nNot true: a', 'a')).toBe('Not true: a\nmine');
+    expect(isMarkedNotTrue(toggleNotTrue('Not true: a\nmine\nNot true: a', 'a'), 'a')).toBe(true);
+  });
+
+  test('youAskedLine shows plain words: no markup, no picture path, nothing when no words are left', () => {
+    expect(youAskedLine('# Fix **the** _upload_ `retry`\n\n> - [ ] see [the log](https://x.test/a.log)')).toBe('Fix the upload retry see the log');
+    expect(youAskedLine('![](/Users/someone/shot.png)')).toBeNull();
+    expect(youAskedLine('![/Users/someone/shot.png](/Users/someone/shot.png)')).toBeNull();
+    expect(youAskedLine('Look ![the broken drawer](/abs/drawer.png) here')).toBe('Look the broken drawer here');
+    expect(youAskedLine('```ts\nconst a = 1;\n```')).toBeNull();
+    expect(youAskedLine('Before\n~~~\n/abs/secret/path\n~~~\nafter')).toBe('Before after');
+    expect(youAskedLine('keep snake_case_names and 2 items')).toBe('keep snake_case_names and 2 items');
+    for (const line of [youAskedLine('![a](/abs/x.png) b ![](/abs/y.png)'), youAskedLine('[x](/abs/z.png)')]) expect(line ?? '').not.toContain('/abs/');
+  });
+
+  test('youAskedLine never cuts inside an emoji', () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (let pad = 0; pad < 3; pad++) {
+      const line = youAskedLine(`${'a'.repeat(130 + pad)}${'😀'.repeat(40)}`)!;
+      expect(line.endsWith('…')).toBe(true);
+      expect(lone.test(line)).toBe(false);
+    }
   });
 });
 
@@ -190,6 +215,42 @@ describe.skipIf(!hasDom)('Goal, You asked and Assumes on the card', () => {
     expect(note(el)!.value).toBe('It is a kiosk app.\nNot true: Files are under 50 MB');
     expect(notTrueButtons(el)[1]!.getAttribute('aria-pressed')).toBe('false');
     expect(notTrueButtons(el)[0]!.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('the control\'s accessible name stays "Not true" when pressed; aria-pressed carries the state', () => {
+    const el = mount(<Harness doc={BIG} />);
+    expect(notTrueButtons(el)[0]!.getAttribute('aria-label')).toBe('Not true');
+    expect(notTrueButtons(el)[0]!.textContent).toBe('Not true?');
+    act(() => notTrueButtons(el)[0]!.click());
+    expect(notTrueButtons(el)[0]!.getAttribute('aria-label')).toBe('Not true');
+    expect(notTrueButtons(el)[0]!.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('marking an assumption with no pick is the same note-only draft typing those words in Add note makes', () => {
+    const el = mount(<Harness doc={BIG} />);
+    act(() => notTrueButtons(el)[0]!.click());
+    const fromToggle = answers.at(-1)!;
+    expect(fromToggle.selected).toEqual([]);
+    expect(isQuestionAnswerEmpty(fromToggle)).toBe(false);
+    expect(isQuestionAnswered(fromToggle)).toBe(false);
+    // Clear it, then type the same words into the note box: the same answer.
+    act(() => notTrueButtons(el)[0]!.click());
+    expect(answers.at(-1)).toBeNull();
+    act(() => root!.unmount());
+    root = null;
+    answers = [];
+    const typed = mount(<Harness doc={BIG} initial={{ ...fromToggle, note: 'x' }} />);
+    typeInto(note(typed)!, 'Not true: Files are under 50 MB');
+    expect(answers.at(-1)).toEqual(fromToggle);
+  });
+
+  test('with the line typed by the person and added by the control, pressing again takes out only the added one', () => {
+    const el = mount(<Harness doc={BIG} />);
+    act(() => notTrueButtons(el)[0]!.click());
+    // The person typed the same line above the one the control added.
+    typeInto(note(el)!, 'Not true: Files are under 50 MB\nmine\nNot true: Files are under 50 MB');
+    act(() => notTrueButtons(el)[0]!.click());
+    expect(note(el)!.value).toBe('Not true: Files are under 50 MB\nmine');
   });
 
   test('the note is the record: deleting the line by hand un-presses the control', () => {

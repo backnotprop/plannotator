@@ -6038,6 +6038,15 @@
           ],
           "additionalProperties": true
         },
+        "goal": {
+          "type": "string"
+        },
+        "assumes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "prototype": {
           "type": "object",
           "properties": {
