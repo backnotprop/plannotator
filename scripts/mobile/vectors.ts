@@ -65,7 +65,8 @@ export const VECTORS = {
   words: 'apps/mobile/contract/vectors/words.json',
   time: 'apps/mobile/contract/vectors/time.json',
   crypto: 'apps/mobile/contract/vectors/crypto.json',
-  questions: 'apps/mobile/contract/vectors/questions.json',
+  // Ships inside @plannotator/core (its exports map) for the phone client.
+  questions: 'packages/core/contract/vectors/questions.json',
   skew: 'apps/mobile/contract/vectors/skew.json',
   snooze: 'apps/mobile/contract/vectors/snooze.json',
   rows: 'apps/mobile/contract/vectors/rows.json',
@@ -371,7 +372,7 @@ export async function generateVectors(): Promise<Output[]> {
     },
     {
       path: VECTORS.quote,
-      text: jsonText(quoteVectors(about('The lead the Inbox writes in front of a quoting reply\'s words (inboxReplyQuoteLead), each body with it and what the window draws of it (withoutInboxReplyQuoteLead), and in each thread which messages ↩ quotes whole (arrowQuotesWhole).', QUOTE_FIXTURE))),
+      text: jsonText(quoteVectors(about('The lead the Inbox writes in front of a quoting reply\'s words (inboxReplyQuoteLead), each body with it and what the window draws of it (withoutInboxReplyQuoteLead), and in each thread which messages ↩ quotes whole (arrowQuotesWhole), and what a quote\'s line shows for a diagram\'s part (inboxDiagramPartQuoteShown).', QUOTE_FIXTURE))),
     },
     {
       path: VECTORS.writing,

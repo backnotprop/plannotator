@@ -190,7 +190,7 @@ const AgentRow = memo(
     const named = agentIsNamed(entry.agent);
     // Stop and Delete as the launch's thread offers them (Thread.tsx `launchMenu`), for an agent the Inbox launched.
     const launch = entry.agent.launch;
-    const onStop = launch && props.onStop && inboxLaunchStops(launch.started === true, launch.run ?? null, launch.rex === true, launch.t3 === true || launch.orca === true) ? props.onStop : undefined;
+    const onStop = launch && props.onStop && inboxLaunchStops(launch.started === true, launch.run ?? null, launch.rex === true, launch.t3 === true || launch.orca === true, launch.turn_error === true) ? props.onStop : undefined;
     // A session the Inbox only resumed (`adopted`) is not one it started: no Delete, as for an agent it did not launch.
     const onDelete = launch && !launch.adopted ? props.onDelete : undefined;
     // Show in Rex only where it works now (the list said so for this window): never a dead item.
@@ -466,7 +466,7 @@ export function AgentsSection(props: AgentsSectionProps) {
   );
   return (
     // A section like Projects, straight on the sidebar's ground (the owner, 2026-11-09: "I like it without
-    // background"). Its heading carries Add machine, then Add agent (under Tags' New tag); closed, nothing under it.
+    // background"). Its heading carries Add machine, then Add agent (above Tags' New tag); closed, nothing under it.
     <div className="ib-agentsec" data-agents-surface="" data-closed={props.closed ? '' : undefined} {...holdHandlers}>
       <div className="ib-secrow" data-agents-head="" data-one-add={props.onAddMachine ? undefined : ""}>
         {props.header(<GogglesMark />, waitingCount)}

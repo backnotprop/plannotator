@@ -6,6 +6,7 @@ import { openedFromWall } from '../app/wallReturn';
 import { writeRoute } from '../app/writeRoute';
 import { CardChip } from '../board/CardChip';
 import { NotificationAsk } from '../components/NotificationAsk';
+import { turnOnForTour } from '../components/turnOnAsk';
 import { ThreadPane } from '../components/Thread';
 import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
@@ -27,6 +28,7 @@ import { openTakenBack } from '../takenBackCompose';
 import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
+import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotHost } from './slotHost';
 
 export interface ThreadSlotProps {
@@ -112,7 +114,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onClose={onClose}
         />
       )}
-      {threadId && thread && ready && (
+      {threadId && thread && ready && withCoordinator({ thread, phone, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
         <ThreadPane
           notice={
             <>
@@ -127,10 +129,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
                   kind={host.notifications.ask!}
                   soundOn={host.soundOn}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => {
-                    host.saveTour({ notify_again: false });
-                    void host.notifications.turnOn();
-                  }}
+                  onTurnOn={() => turnOnForTour(host.notifications.turnOn, () => host.saveTour({ notify_again: false }))}
                   onNotNow={() => host.saveTour({ notify_again: false })}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />
@@ -224,7 +223,6 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onPickSaves={(ids, paneClosed) => host.onPickSaves(ids, paneClosed, threadId)}
           onChanged={host.afterWrite}
           onTakenBack={(draft) => openTakenBack(draft, host.openCompose, host.afterWrite)}
-          readPending={host.rowPatches.get(thread.thread_id)?.read_at !== undefined}
           onSentRead={async (model) => {
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
@@ -293,7 +291,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             closeByPerson({ ...routeRef.current, file: null });
           }}
         />
-      )}
+      ))}
       </RegionBoundary>
     </DiagramThreadScope>
   );

@@ -368,6 +368,15 @@ describe.skipIf(!hasDom)('useTokenHover', () => {
     expect(latest!.hover).toBeNull();
   });
 
+  test('an answer from the external resolver renders a card', async () => {
+    await mount();
+    await act(async () => latest!.onTokenHoverEnter(REQUEST, token()));
+    await act(async () => { jest.advanceTimersByTime(300); });
+    await settle(0, hoverResponse({ backend: 'external' }));
+
+    expect(latest!.hover).not.toBeNull();
+  });
+
   test('an answer with no definition and one reference renders nothing', async () => {
     await mount();
     await act(async () => latest!.onTokenHoverEnter(REQUEST, token()));

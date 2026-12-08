@@ -22,7 +22,8 @@
  * `continues`) is listed once, as the live session that stands in for the old id. The old id's launch and its
  * waiting threads are that agent's, and an old id that no longer polls is no agent of its own (nor "ended today":
  * it did not end). The agent says which ids its conversation continues (`continues`), so the window finds its
- * threads under them. An old id that still polls keeps its own row here (both conversations may go on).
+ * threads under them. An old id that still polls keeps its own row here (both conversations may go on), unless the
+ * host handed it over to the live session (`handed_over`): then it is that agent's, as a gone one is.
  *
  * The order is fixed (owner, 2026-11-15: "each agent stays where it first appeared"): the newest first seen first,
  * ties by session id, never by state or by when it was last heard. First seen is the earliest of what this machine
@@ -59,6 +60,11 @@ export interface InboxAgentLaunch {
   /** The host started it (`session_ref`). */
   started: boolean;
   run: InboxRunState | null;
+  /**
+   * Its `failed` line is a turn that ended in an error (`InboxRun.turn_error`): its session runs on, so it is no
+   * failed start and never ended. Absent: false.
+   */
+  turn_error?: boolean;
   /** Its scratch folder's name; null in a project. */
   scratch: string | null;
   /** A routine's run (its root is a run divider). */
@@ -109,6 +115,11 @@ export interface InboxAgentsEvidence {
   firstThreadOf?: (sessions: readonly string[]) => { id: string; name: string | null; at: string } | null;
   /** A thread's name as the list shows it (its short name, else its subject); null when unknown. */
   threadNameOf?: (threadId: string) => string | null;
+  /**
+   * A launched session's title from its own host (Antigravity's ACP title update, inbox-launch-antigravity.ts), for a
+   * launch no live session names; null when none. Absent: none.
+   */
+  launchTitleOf?: (launch: InboxAgentLaunch) => string | null;
   /**
    * What is kept of each session across restarts (inbox-first-seen.ts): read for each listed agent and the sessions
    * its conversation continues, and given what this list worked out. Absent: nothing kept.
@@ -192,8 +203,8 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const heir = evidence.continuedBy(session);
     return heir !== null && bySession.get(heir)?.live ? heir : session;
   };
-  // An old id whose conversation goes on is no agent of its own.
-  for (const entry of evidence.sessions) if (!entry.live && nowAs(entry.session) !== entry.session) bySession.delete(entry.session);
+  // An old id whose conversation goes on is no agent of its own: gone, or handed over while it still polls.
+  for (const entry of evidence.sessions) if (nowAs(entry.session) !== entry.session) bySession.delete(entry.session);
 
   // A routine is one agent however many runs it has: its newest run's. An earlier run's session is listed
   // only while it is live.
@@ -218,12 +229,16 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const run = launch.run;
     // Stopped by the person: its last polls may still say working for a while, which it no longer is.
     const working = run === "starting" || run === "working" || run === "cloning" || (run !== "stopped" && known?.state === "working");
-    const ended = !known?.live && (run === "failed" || run === "missing" || run === "clone_failed" || run === "clone_cancelled");
+    // A failed start ended it; a failed turn did not (its session runs on, whether or not it is in the live sessions).
+    const turnError = run === "failed" && launch.turn_error === true;
+    const ended = !known?.live && ((run === "failed" && !turnError) || run === "missing" || run === "clone_failed" || run === "clone_cancelled");
+    const ownTitle = evidence.labels && !known?.label && !known?.title ? (evidence.launchTitleOf?.(launch) ?? null) : null;
     bySession.set(session, {
       ...(known ?? { host: launch.host, project: evidence.projectById(launch.project_id), started_at: launch.started_at, last_seen_at: null }),
+      ...(ownTitle ? { title: ownTitle } : {}),
       id: launch.launch_id,
       session,
-      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
+      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, ...(turnError ? { turn_error: true as const } : {}), scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
       host: known?.host ?? launch.host,
       state: working ? "working" : ended ? "ended" : "idle",
       waiting: 0,

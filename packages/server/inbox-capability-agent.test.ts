@@ -7,14 +7,14 @@
  * does not take; the route answering another site's page or a request through a device door.
  */
 import { describe, expect, test } from "bun:test";
-import type { InboxCapabilitySwitches, InboxCapabilitySwitchKey } from "@plannotator/core/inbox-types";
+import { inboxCapabilitySwitchesOf, type InboxCapabilitySwitches, type InboxCapabilitySwitchKey } from "@plannotator/core/inbox-types";
 import { capabilityAskOf, capabilityLineText, capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 
 type Result = { isError?: boolean; content: { text: string }[]; structuredContent?: Record<string, unknown> };
 
 function world() {
-  const here: InboxCapabilitySwitches = { board: { on: false }, steps: { on: false }, scheduled_threads: { on: false }, bro: { on: false } };
+  const here: InboxCapabilitySwitches = { board: { on: false }, steps: { on: false }, scheduled_threads: { on: false }, float_drafts: { on: false } };
   const lines: { thread: string | null; project: string | null; body: string; by: string }[] = [];
   const turns: string[] = [];
   const context: InboxCapabilityContext = {
@@ -44,6 +44,26 @@ function world() {
 
 const SHELL_NOW = "Agents get the routine action in their next session (a session's tools are listed once, at its start); from a shell it works now: `plannotator routine --help`.";
 
+describe("Swarm in plannotator inbox capability", () => {
+  // Swarm ships hidden (INBOX_SWARM_AGENT_SWITCH_SHOWN): an agent never learns of it here, off or on.
+  for (const on of [false, true]) {
+    test(`hidden from agents while it is ${on ? "on" : "off"}: never listed or turned, and no line for the person`, async () => {
+      const w = world();
+      // As this Inbox's own settings say it: `experimental.swarm`, not a key of its own.
+      Object.assign(w.here, inboxCapabilitySwitchesOf({ board: { on: false }, experimental: { decision_mode: { on: false, env: null }, swarm: { on, env: null } } }));
+      expect(w.here.swarm).toEqual({ on });
+      const listed = await w.call({});
+      expect(listed.content[0]!.text).not.toContain("swarm");
+      expect(Object.keys(listed.structuredContent!.capabilities as object)).not.toContain("swarm");
+      const refused = await w.call({ capability: "swarm", on: !on, thread_id: "msg_work" });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]!.text).toContain("capability: one of");
+      expect(refused.content[0]!.text).not.toContain("swarm");
+      expect([w.here.swarm, w.turns, w.lines]).toEqual([{ on }, [], []]);
+    });
+  }
+});
+
 describe("plannotator inbox capability, on the Inbox's side", () => {
   test("turns one on here: one line for the person, in the thread named", async () => {
     const w = world();
@@ -58,12 +78,15 @@ describe("plannotator inbox capability, on the Inbox's side", () => {
     expect(again.content[0]!.text).toBe(`Routines was already on (this computer). Nothing changed. ${SHELL_NOW}`);
     expect([w.lines.length, w.turns]).toEqual([1, ["here scheduled_threads true"]]);
     // A switch that serves no action, or a turn off, says nothing of a next session.
-    expect((await w.call({ capability: "bro_mode", on: true })).content[0]!.text).toBe("Turned on Bro mode. The person sees it in thread msg_new.");
+    expect((await w.call({ capability: "float_drafts", on: true })).content[0]!.text).toBe("Turned on Float reply drafts. The person sees it in thread msg_new.");
+    // Nor the Checklist: agents have steps whatever its switch says (on for everybody, 2026-12-04), so no
+    // "next session" line that would send an agent looking for an action it already has.
+    expect((await w.call({ capability: "checklist", on: true })).content[0]!.text).toBe("Turned on Checklist. The person sees it in thread msg_new.");
   });
 
   test("lists each one and whether it is on; a capability not offered here is refused", async () => {
     const w = world();
-    expect((await w.call({})).content[0]!.text).toBe("On this computer: board off, checklist off, routines off, bro_mode off.");
+    expect((await w.call({})).content[0]!.text).toBe("On this computer: board off, checklist off, routines off, float_drafts off.");
     w.here.code_review = { on: true };
     const refused = await w.call({ capability: "chapter_diagrams", on: true });
     expect([refused.isError, refused.content[0]!.text]).toEqual([true, "not_offered: Chapter diagrams is not offered on this computer."]);
@@ -116,14 +139,14 @@ describe("plannotator inbox capability, on the Inbox's side", () => {
     const w = world();
     const listed = await w.call({});
     const here = Object.keys(listed.structuredContent!.capabilities as object);
-    expect(here).toEqual(["board", "checklist", "routines", "bro_mode"]);
+    expect(here).toEqual(["board", "checklist", "routines", "float_drafts"]);
     for (const name of here) expect([name, (await w.call({ capability: name, on: true })).isError ?? false]).toEqual([name, false]);
   });
 
   test("a list by GET", async () => {
     const w = world();
     const get = async (query: string) => (await (await capabilityRoute(new Request(`http://127.0.0.1/api/inbox/capability${query}`), new URL(`http://127.0.0.1/api/inbox/capability${query}`), w.context, async () => ({})))!.json()) as Record<string, unknown>;
-    expect((await get("")).text).toBe("On this computer: board off, checklist off, routines off, bro_mode off.");
+    expect((await get("")).text).toBe("On this computer: board off, checklist off, routines off, float_drafts off.");
     expect(w.turns).toEqual([]);
   });
 });

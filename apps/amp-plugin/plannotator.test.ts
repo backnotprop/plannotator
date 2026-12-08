@@ -15,6 +15,7 @@ import {
   resolveAmpWorkspaceRoot,
   resolveCwd,
   splitCommandArgs,
+  writeInputAndCloseQuietly,
 } from "./plannotator";
 
 describe("Amp Plannotator plugin helpers", () => {
@@ -533,3 +534,46 @@ function commandContextWithCwd(cwd: string): Parameters<typeof resolveCwd>[0] {
     $: async () => ({ exitCode: 0, stdout: `${cwd}\n`, stderr: "" }),
   } as Parameters<typeof resolveCwd>[0];
 }
+
+// A CLI that exits before reading its input closes the pipe; Bun reports the EPIPE by a throw or a rejected promise.
+// What regresses: either one escaping, which ends Amp's plugin process instead of letting the exit code answer.
+test("input to a CLI that is gone leaves no throw and no unhandled rejection", async () => {
+  const epipe = () => Object.assign(new Error("EPIPE: broken pipe, write"), { code: "EPIPE" });
+  let shared: Promise<number> | undefined;
+  const pending = () => (shared ??= Promise.reject(epipe()));
+  const shapes: Record<string, { write(chunk: string): unknown; end(): unknown }> = {
+    "write rejects on its own, end answers a number": { write: () => Promise.reject(epipe()), end: () => 0 },
+    "write and end share one rejected promise": { write: pending, end: pending },
+    "write throws, end rejects": {
+      write: () => {
+        throw epipe();
+      },
+      end: () => Promise.reject(epipe()),
+    },
+    "write answers, end throws": {
+      write: () => 1,
+      end: () => {
+        throw epipe();
+      },
+    },
+  };
+  for (const [shape, sink] of Object.entries(shapes)) {
+    let ended = false;
+    const tracked = { write: (chunk: string) => sink.write(chunk), end: () => ((ended = true), sink.end()) };
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    let threw = false;
+    try {
+      try {
+        writeInputAndCloseQuietly(tracked, "{}");
+      } catch {
+        threw = true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+    expect({ shape, unhandled: unhandled.length, threw, ended }).toEqual({ shape, unhandled: 0, threw: false, ended: true });
+  }
+});

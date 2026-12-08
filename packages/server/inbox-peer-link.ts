@@ -36,6 +36,8 @@ import { readSharedReactions, type SharedReactions } from "./inbox-reactions-sha
 import { readLinkThroughWire, type LinkThroughWire } from "@plannotator/core/inbox-link-through";
 import { readCapabilitySet, type CapabilitySet } from "./inbox-capability-set";
 import { readFarArtifactPins } from "./inbox-artifacts-merged";
+import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
+export { FAR_READ_MAX_BYTES, readCapped };
 import type { InboxArtifactPin } from "@plannotator/core/inbox-artifact-pins";
 
 /** How long the Archived group waits for a linked machine's page before it shows the one that machine last gave. */
@@ -186,10 +188,14 @@ export interface PeerLinkOptions {
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean }) => void;
   /** That machine removed this one (401 device_revoked): the owner of the link cleans up. */
   onRevoked: () => void;
+  /** A person's write whose file kept failing to go there ended, and its words and files were put in this Inbox's Drafts. */
+  onDraftsKept?: () => void;
   /** Grid is on here (experimental): only then does this Inbox ask that machine for Grid's fields and looks. */
   gridOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then does this Inbox ask that machine for its canvas frames and drawing jobs. */
   canvasOn?: () => boolean;
+  /** Where a link problem nobody sees in the window is written (the Inbox's stderr, as its other link lines). */
+  log?: (line: string) => void;
   timings?: Partial<PeerLinkTimings>;
 }
 
@@ -197,25 +203,8 @@ type Json = Record<string, any>;
 
 /** No refusal is longer: a far side that answers 401 with more is not read past this. */
 const REFUSAL_MAX_BYTES = 64 * 1024;
-
-/** A far answer's body as text, reading no further than `maxBytes`: past that it cancels the stream and answers null. */
-export async function readCapped(response: Response, maxBytes: number): Promise<string | null> {
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks).toString("utf8");
-    size += value.length;
-    if (size > maxBytes) {
-      // Not awaited: a clone's cancel settles only once its twin is cancelled too.
-      void reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-}
+/** A list refused for its size is logged at most once in this long per machine: the same list comes on every event. */
+const LIST_TOO_LARGE_LOG_MS = 60_000;
 
 /** The `code` of a door's refusal, if it reads as one. */
 async function refusalCode(response: Response): Promise<unknown> {
@@ -272,6 +261,8 @@ export class PeerLink {
   private cardsWanted = false;
   private cardsReading: Promise<void> | null = null;
   private cardsAgain = false;
+  /** When a list refused for its size was last logged (`LIST_TOO_LARGE_LOG_MS`). */
+  private listTooLargeLoggedAt: number | null = null;
   private readonly archived = new Map<string, FarArchived["page"]>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
@@ -283,6 +274,9 @@ export class PeerLink {
   /** Held answers' files, in their own lane (inbox-outbox-file-lane.ts): nothing in the write queue waits on one. */
   private readonly files: OutboxFileLane;
   private filesTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the event stream now open said hello (null: none open), and when it last carried a byte. */
+  private upSince: number | null = null;
+  private heardAt = 0;
 
   constructor(private readonly options: PeerLinkOptions) {
     this.id = options.link.id;
@@ -296,6 +290,9 @@ export class PeerLink {
       onChange: () => this.flush(),
       retryMinMs: this.t.fileRetryMinMs,
       retryMaxMs: this.t.backoffMaxMs,
+      // One stream open from before the failure and heard from after it: the line was up all along.
+      stayedUp: (at) => this.state === "online" && this.upSince !== null && this.upSince <= at && this.heardAt > at,
+      onKept: () => this.options.onDraftsKept?.(),
     });
   }
 
@@ -452,6 +449,7 @@ export class PeerLink {
     }
     const abort = new AbortController();
     this.stream = abort;
+    this.upSince = null;
     const headers = this.auth(this.cursor === null ? {} : { "Last-Event-ID": String(this.cursor) });
     // A machine that sleeps between its health answer and this one must not hang the line until TCP gives up:
     // the stream's headers get the same deadline as its silence.
@@ -498,6 +496,7 @@ export class PeerLink {
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         lastByte = Date.now();
+        this.heardAt = lastByte;
         buffer += decoder.decode(chunk, { stream: true });
         let cut: number;
         while ((cut = buffer.indexOf("\n\n")) >= 0) {
@@ -510,6 +509,7 @@ export class PeerLink {
             helloCursor = typeof hello.cursor === "number" ? hello.cursor : 0;
             if (this.cursor === null) this.cursor = helloCursor;
             wasOnline = true;
+            this.upSince = Date.now();
             this.setState("online");
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
@@ -556,6 +556,8 @@ export class PeerLink {
     } finally {
       clearInterval(watchdog);
       if (this.stream === abort) this.stream = null;
+      // No stream open now (a newer one keeps its own hello): the line is not known to be up.
+      if (this.stream === null) this.upSince = null;
     }
     if (silent) return "no heartbeat for 20 s";
     if (this.redial) {
@@ -582,8 +584,16 @@ export class PeerLink {
         try {
           // `grid=1` only while Grid is on here: that machine adds Grid's fields to its rows only then.
           const response = await this.options.transport.request("threads", this.options.gridOn?.() === true ? "?grid=1" : "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
-          if (!response.ok) continue;
-          accepted = this.acceptList((await response.json()) as Json, asked);
+          if (!response.ok) {
+            void response.body?.cancel().catch(() => {});
+            continue;
+          }
+          const text = await readCapped(response, FAR_READ_MAX_BYTES);
+          if (text === null) {
+            this.listTooLarge();
+            continue;
+          }
+          accepted = this.acceptList(JSON.parse(text) as Json, asked);
         } catch {
           // The stream's own failure handling marks the line.
         }
@@ -595,6 +605,15 @@ export class PeerLink {
     });
     this.listing = listing;
     return listing;
+  }
+
+  /** Its list was past FAR_READ_MAX_BYTES decoded and not taken: said once a minute at most, since it comes again on every event. */
+  private listTooLarge(): void {
+    const now = Date.now();
+    if (this.listTooLargeLoggedAt !== null && now - this.listTooLargeLoggedAt < LIST_TOO_LARGE_LOG_MS) return;
+    this.listTooLargeLoggedAt = now;
+    const log = this.options.log ?? ((line: string) => console.error(line));
+    log(`Plannotator Inbox: the thread list from ${this.options.link.name} is larger than ${FAR_READ_MAX_BYTES / (1024 * 1024)} MB once unpacked, so it was not read; its last list read stays.`);
   }
 
   /** Rule 5: a list older than the one held is dropped. `asked`: which read of the list it is (`listAsked`). */
@@ -651,7 +670,9 @@ export class PeerLink {
         this.cardsAgain = false;
         try {
           const response = await this.options.transport.request("cards", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
-          if (response.ok && this.acceptCards((await response.json()) as Json)) this.options.onCards?.();
+          // Past the cap decoded, read as a failed read: the Board held stays.
+          const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
+          if (text !== null && this.acceptCards(JSON.parse(text) as Json)) this.options.onCards?.();
         } catch {
           // The stream's own failure handling marks the line.
         }
@@ -696,7 +717,10 @@ export class PeerLink {
       const response = await this.request("threads/archived", search, { method: "GET", headers: {}, timeoutMs: FAR_ARCHIVED_WAIT_MS });
       if (response.status === 404) return { machine: this.id, page: null, away: false };
       if (!response.ok) return { machine: this.id, page: held, away: true };
-      const page = farArchivedPage(this.id, await response.json());
+      const text = await readCapped(response, FAR_READ_MAX_BYTES);
+      // Past the cap decoded, read as a failed read.
+      if (text === null) return { machine: this.id, page: held, away: true };
+      const page = farArchivedPage(this.id, JSON.parse(text));
       this.archived.delete(search);
       this.archived.set(search, page);
       for (const old of this.archived.keys()) if (this.archived.size > FAR_ARCHIVED_KEPT) this.archived.delete(old);

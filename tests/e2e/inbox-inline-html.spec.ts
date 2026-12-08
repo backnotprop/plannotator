@@ -37,6 +37,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { agentWhenTime } from '../../packages/core/inbox-format';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
@@ -410,20 +411,24 @@ test('an element of an html block is commented in place: same boundary, the pers
 
     // Send: the agent reads which block, which element and the comment, under the message.
     await page.locator('.ib-rbox textarea').fill('One note on the chart.');
+    const sentFrom = new Date();
     await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.locator('.ib-rbox')).toHaveCount(0);
     const answer = await world.agent.nextReply(sent.thread_id as string, 10);
     const body = answer.body as string;
     expect(body).toContain('One note on the chart.');
     expect(body).toContain('# Feedback on your messages');
-    expect(body).toMatch(new RegExp(`## Feedback on your message from \\d{1,2}:\\d{2} [AP]M \\(${id}\\)`));
+    // The message's time as the agent reads it: "2:58 PM" the same day, "Dec 5, 11:59 PM" when the Send fell past midnight.
+    // The page and this process share the runner's time zone; the Send's "now" lies between the click and the reply.
+    const at = ((await world.agent.readThread(sent.thread_id as string)) as { messages: { id: string; created_at: string }[] }).messages.find((m) => m.id === id)!.created_at;
+    const heading = (now: Date) => `## Feedback on your message from ${agentWhenTime(at, now)} (${id})`;
+    expect([heading(sentFrom), heading(new Date(answer.created_at as string))]).toContainEqual(body.split('\n').find((line) => line.startsWith('## Feedback on your message from')));
     expect(body).toMatch(/### 1\. Feedback on: "Pro, W3"\nHTML block 1 in the message, lines \d+–\d+\n/);
     expect(body).toContain('- **selector** `#pro-3`');
     expect(body).toContain('> Label this dip with the date the pricing page changed');
     expect(body).not.toContain('FORGED');
-    // The person's own reply in the thread: the block and the words, never the element's outline drawn as a page.
-    const reply = page.locator('[data-reply-feedback]');
-    await expect(reply).toContainText('HTML block 1 in the message');
+    // The person's own reply in the thread: the comment as a row of the quiet list (from its record), never the element's outline drawn as a page.
+    const reply = page.locator('[data-sent-feedback]');
     await expect(reply).toContainText('Label this dip with the date the pricing page changed');
     await expect(reply.locator('iframe')).toHaveCount(0);
     await expect(reply).not.toContainText('selector');

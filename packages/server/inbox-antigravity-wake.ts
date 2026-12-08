@@ -16,7 +16,12 @@
  *  - for the CLI, which publishes nothing, the hand-over the agent wrote with
  *    `plannotator inbox antigravity` (inbox/antigravity/links/<id>.json, 0600;
  *    apps/hook/server/inbox-antigravity-command.ts). It lasts as long as that
- *    agy process.
+ *    agy process. It is read at each lookup and send through the one checked
+ *    reader (inbox-antigravity-link-file.ts: this user's private plain file,
+ *    no link, named for its conversation, loopback, well-formed token); a
+ *    file that fails is no hand-over. A valid hand-over also lists its
+ *    conversation before any call (inbox-antigravity-handovers.ts:
+ *    `noteHandover`, `ended`).
  * Before a send the server is asked for the conversation
  * (`get-conversation-metadata`): `send-message` answers 0 for any id, even one
  * no conversation has, so its exit says nothing on its own.
@@ -44,9 +49,10 @@
  *  - a hand-over whose agy is gone (its pid, else its port) is removed on each
  *    pass (packages/shared/inbox/antigravity-links.ts).
  *
- * The token never leaves this module: it is passed in the environment of the
- * one `agentapi` run, never in an argument, a log line, an event or a store
- * record.
+ * The token never leaves this module but for the title's read
+ * (inbox-antigravity-title.ts, its one request header): it is passed in the
+ * environment of the one `agentapi` run, never in an argument, a log line, an
+ * event or a store record.
  */
 
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -60,15 +66,16 @@ import {
   antigravityPrintRun,
   isAntigravityConversationId,
   isAntigravityToken,
-  type InboxAntigravityLink,
   type InboxAntigravityProduct,
   type InboxMessage,
 } from "@plannotator/core/inbox-types";
+import { readAntigravityLinkFile } from "./inbox-antigravity-link-file";
 import { antigravityPidAlive, pruneAntigravityLinks } from "@plannotator/shared/inbox/antigravity-links";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
+import { createAntigravityTitles, type AntigravityNames } from "./inbox-antigravity-title";
 
 /** One `agentapi` call may take this long. */
 export const INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS = 30_000;
@@ -176,6 +183,14 @@ export interface InboxAntigravityWake {
   status(session: string): "alive" | "dead" | null;
   /** The conversation called an Inbox tool: it is there. */
   noteToolCall(session: string, meta: unknown): void;
+  /**
+   * An agy CLI conversation handed over (a valid hand-over file, inbox-antigravity-handovers.ts): its product is the
+   * CLI (only agy hands over), so its lookup asks its hand-over's server. Nothing else: it is "there" (noteToolCall)
+   * only once that lookup finds it.
+   */
+  noteHandover(session: string): void;
+  /** Its hand-over ended (its agy exited, the file went or is no longer valid): ended until it hands over or calls again. */
+  ended(session: string): void;
   /** A send whose outcome is not known and not found in the transcript: saved for the agent's next read. */
   uncertain(session: string, itemId: string): boolean;
   uncertainItems(session: string): string[];
@@ -189,6 +204,11 @@ export interface InboxAntigravityWake {
   linkNeeded(session: string, meta?: unknown): boolean;
   /** Whether this Inbox has an agent API client to run (the agents list's row). */
   canWake(): boolean;
+  /**
+   * The conversation's own title (inbox-antigravity-title.ts): from the server a lookup last found holding it, else
+   * its product's files. Null when nothing could be read. Never throws.
+   */
+  title(session: string): Promise<AntigravityNames | null>;
   sweep(): Promise<void>;
   stop(): void;
 }
@@ -200,6 +220,8 @@ export function createInboxAntigravityWake(options: {
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
   hold?: (session: string) => boolean;
+  /** Sessions New message started (inbox-launch-antigravity.ts): their own host puts the person's items in, never agentapi. */
+  startedHere?: (session: string) => boolean;
   now?: () => number;
   log?: (line: string) => void;
   sendTimeoutMs?: number;
@@ -207,6 +229,17 @@ export function createInboxAntigravityWake(options: {
   waitCheckMs?: number;
   /** The App's own client besides the products' `bin/agentapi`. Default: INBOX_ANTIGRAVITY_APP_CLIENT on macOS, never under the test sandbox. */
   appClients?: readonly string[];
+  /** A lookup found a server holding the conversation (the Inbox reads its title then). */
+  onFound?: (session: string) => void;
+  /** How titles are read (tests: a stand-in fetch). */
+  titles?: Parameters<typeof createAntigravityTitles>[0];
+  /** This user's id, as the hand-over reader checks the file's owner against (tests). */
+  uid?: number | null;
+  /**
+   * A CLI hand-over's server refused a lookup or a send: the hand-overs look again at once (inbox-antigravity-
+   * handovers.ts re-checks each listed agy's pid and start time), so a reused pid drops its conversation.
+   */
+  linkRefused?: (session: string) => void;
 }): InboxAntigravityWake {
   const { store, environment } = options;
   const now = options.now ?? Date.now;
@@ -218,6 +251,7 @@ export function createInboxAntigravityWake(options: {
   const dataDirOf = (product: InboxAntigravityProduct) => join(gemini, INBOX_ANTIGRAVITY_DATA_DIRS[product]);
   // A test run reads Antigravity's files only in a scratch home (never the person's real ~/.gemini).
   const homeOk = () => agentHomeAllowed(environment);
+  const titles = createAntigravityTitles(options.titles);
 
   // ── The client ──
   const defaultAppClients = (): string[] => {
@@ -287,15 +321,12 @@ export function createInboxAntigravityWake(options: {
     return found.sort((a, b) => b.at - a.at).map((one) => one.server);
   };
   const linkPath = (conversation: string) => join(linksDir, `${conversation.toLowerCase()}.json`);
+  // Read afresh at every lookup and send, through the one checked reader (inbox-antigravity-link-file.ts): a file that
+  // is not this user's private plain file, named for its conversation, with a loopback address and a well-formed
+  // token, is no hand-over, so nothing is sent to the port and token it names.
   const linkOf = (conversation: string): Server | null => {
-    try {
-      const link = JSON.parse(readFileSync(linkPath(conversation), "utf8")) as Partial<InboxAntigravityLink>;
-      const address = antigravityLoopbackAddress(link.address);
-      if (!address || !isAntigravityToken(link.token) || link.conversation?.toLowerCase() !== conversation.toLowerCase()) return null;
-      return { address, token: link.token, via: "link", product: "cli" };
-    } catch {
-      return null;
-    }
+    const link = readAntigravityLinkFile(linksDir, `${conversation.toLowerCase()}.json`, { uid: options.uid });
+    return link ? { address: link.handover.address, token: link.token, via: "link", product: "cli" } : null;
   };
   /** The files that say where servers are, as a value: a hand-over or an App launch changes it. */
   const serversMark = (): string => {
@@ -350,6 +381,8 @@ export function createInboxAntigravityWake(options: {
     }
     return { server: null, linkGone, unreachable, asked: count };
   };
+  /** The server a lookup last found holding each conversation: its title is asked there. */
+  const holder = new Map<string, Server>();
   /** The last lookup's answer per conversation, for its own calls (a short while, while the server files stay the same). */
   const recent = new Map<string, { at: number; mark: string; found: boolean }>();
   /** Conversations the servers answered they do not have: not asked again before `until` while the server files stay the same. */
@@ -362,8 +395,16 @@ export function createInboxAntigravityWake(options: {
     const where = await find(conversation, timeoutMs);
     const mark = serversMark();
     recent.set(conversation, { at: now(), mark, found: !!where.server });
-    if (where.server) missing.delete(conversation);
-    else if (where.asked > 0 && !where.unreachable && !where.linkGone) {
+    // Only the server this lookup found: an old port and token are never asked after a restart.
+    holder.delete(conversation);
+    if (where.server) {
+      missing.delete(conversation);
+      holder.set(conversation, where.server);
+      while (holder.size > 500) holder.delete(holder.keys().next().value as string);
+      try {
+        options.onFound?.(conversation);
+      } catch {}
+    } else if (where.asked > 0 && !where.unreachable && !where.linkGone) {
       // Every server answered (no such conversation, or a token it does not take): back off until the files change.
       const before = missing.get(conversation);
       const wait = before && before.mark === mark ? Math.min(before.wait * 2, MISSING_MAX_MS) : MISSING_FIRST_MS;
@@ -439,6 +480,11 @@ export function createInboxAntigravityWake(options: {
     return false;
   };
 
+  const linkRefused = (session: string) => {
+    try {
+      options.linkRefused?.(session);
+    } catch {}
+  };
   const retryAt = new Map<string, { at: number; wait: number }>();
   const failuresSaid = new Set<string>();
   const sayOnce = (line: string) => {
@@ -497,6 +543,7 @@ export function createInboxAntigravityWake(options: {
         dead.add(session);
         found.delete(session);
         rmSync(linkPath(session), { force: true });
+        linkRefused(session);
       }
       return true;
     }
@@ -532,6 +579,7 @@ export function createInboxAntigravityWake(options: {
       // Nothing went: the server is not there or does not take the token now (a new launch). Looked at again later.
       dropClaim(id, session);
       backOff(key);
+      if (where.server.via === "link") linkRefused(session);
       sayOnce(`Antigravity did not take a reply for conversation ${session} (${words.replace(/\s+/g, " ")}). Trying again later.`);
       return false;
     }
@@ -572,7 +620,7 @@ export function createInboxAntigravityWake(options: {
     const pendingKeys = new Set<string>();
     const work: { item: InboxMessage; session: string }[] = [];
     for (const [session, items] of pending) {
-      if (!isAntigravityConversationId(session)) continue;
+      if (!isAntigravityConversationId(session) || options.startedHere?.(session)) continue;
       for (const item of items) {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = keyOf(store.deliveryIdOf(item, session), session);
@@ -637,7 +685,8 @@ export function createInboxAntigravityWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       if (message.author.host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(message.author.session)) return;
       sweptSessions().add(message.author.session);
     } else {
@@ -663,9 +712,20 @@ export function createInboxAntigravityWake(options: {
     else printRuns.delete(session);
   };
 
+  const noteToolCall = (session: string, meta: unknown) => {
+    if (!isAntigravityConversationId(session)) return;
+    remember(session, meta);
+    sweptSessions().add(session);
+    dead.delete(session);
+    // It called: a server holds it, so it is asked for again now.
+    missing.delete(session);
+    for (const key of [...retryAt.keys()]) if (key.endsWith(`.${session}`)) retryAt.delete(key);
+    void sweep();
+  };
+
   return {
     wakes: async (host, session, meta) => {
-      if (host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(session)) return false;
+      if (host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(session) || options.startedHere?.(session)) return false;
       // A subagent's call, or a call that names another conversation, is not this conversation's own.
       if (meta !== undefined && antigravityConversationOfCall(meta)?.conversation !== session) return false;
       remember(session, meta);
@@ -686,15 +746,16 @@ export function createInboxAntigravityWake(options: {
       return true;
     },
     status: (session) => (dead.has(session) ? "dead" : found.has(session) ? "alive" : null),
-    noteToolCall: (session, meta) => {
+    noteToolCall,
+    noteHandover: (session) => {
+      // Only what the lookup needs: no dead, missing or retry state changes until the lookup finds it (then
+      // antigravityHandoverAdmit calls noteToolCall).
+      if (isAntigravityConversationId(session)) products.set(session, "cli");    },
+    ended: (session) => {
       if (!isAntigravityConversationId(session)) return;
-      remember(session, meta);
-      sweptSessions().add(session);
-      dead.delete(session);
-      // It called: a server holds it, so it is asked for again now.
-      missing.delete(session);
-      for (const key of [...retryAt.keys()]) if (key.endsWith(`.${session}`)) retryAt.delete(key);
-      void sweep();
+      dead.add(session);
+      found.delete(session);
+      recent.delete(session);
     },
     uncertain: (session, itemId) => uncertain.has(keyOf(itemId, session)),
     uncertainItems: (session) => [...uncertain.keys()].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
@@ -704,6 +765,17 @@ export function createInboxAntigravityWake(options: {
       return products.get(session) === "cli" && !printRuns.has(session) && !dead.has(session) && !existsSync(linkPath(session));
     },
     canWake: () => clientFor(null) !== null,
+    title: async (session) => {
+      if (!isAntigravityConversationId(session)) return null;
+      const server = holder.get(session) ?? null;
+      const product = products.get(session) ?? server?.product ?? null;
+      const dirs = homeOk() ? (product ? [product] : (["cli", "app", "ide"] as const)).map(dataDirOf) : [];
+      try {
+        return await titles.titleOf(session, { server: server ? { address: server.address, token: server.token } : null, dataDirs: dirs });
+      } catch {
+        return null;
+      }
+    },
     sweep,
     stop: () => {
       stopping.abort();

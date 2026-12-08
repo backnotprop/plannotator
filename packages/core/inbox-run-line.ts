@@ -131,6 +131,8 @@ export interface InboxRunEvidence {
   respawnUntrusted?: boolean;
   /** The session's last turn ended in an error it wrote down (Claude Code's transcript): when (ms); null otherwise. */
   turnErrorAt?: number | null;
+  /** That turn was for nothing Try again may send again (a Ship note, another thread's item, a refusal): no Try again. */
+  turnErrorNoRetry?: boolean;
   /** When the person pressed Stop, while it still holds. */
   stoppedByPersonAt: number | null;
   /** The host's words for a stop that was not the person's (`LaunchHost.stoppedNote`): the stopped line's `cause`. */
@@ -181,11 +183,13 @@ export function inboxLaunchedSession(root: { to?: { session: string } | null; la
 export function inboxLaunchedWakeOf(message: {
   to?: { session: string } | null;
   launch?: Pick<InboxLaunchRecord, "agent" | "session" | "session_ref" | "scratch" | "made_folder" | "clone" | "deleted_at"> | null;
-}): { agent: InboxLaunchRecord["agent"]; project: boolean } | null {
+}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity">; project: boolean } | null {
   const launch = message.launch;
-  if (!launch || launch.deleted_at || !message.to) return null;
+  // Antigravity's wake text carries no bridge fields (inbox-vibe-wake.ts), so it gets none: the wire is unchanged.
+  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity") return null;
   if (inboxLaunchedSession(message) !== message.to.session) return null;
-  return { agent: launch.agent, project: !launch.scratch && !launch.made_folder && !launch.clone };
+  // Oh My Pi runs Plannotator's Pi extension: its session is told what a Pi session is, word for word.
+  return { agent: launch.agent === "oh-my-pi" ? "pi" : launch.agent, project: !launch.scratch && !launch.made_folder && !launch.clone };
 }
 
 export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
@@ -245,8 +249,9 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   const inGrace = e.now - e.startedAt < INBOX_RUN_START_GRACE_MS;
   if (e.live) {
     if (e.live.busy === true) return line("working", { since: iso(e.live.busySince) });
-    // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again.
-    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt) });
+    // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
+    // was for nothing Try again may send again (`turnErrorNoRetry`).
+    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}) });
     return e.turnWaiting && inGrace ? starting() : null;
   }
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;

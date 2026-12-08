@@ -54,6 +54,7 @@ import {
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
   INBOX_ANTIGRAVITY_PRINT_META_KEY,
+  INBOX_ANTIGRAVITY_SESSION_ENV,
   antigravityConversationOfCall,
   isAntigravityConversationId,
   INBOX_CODEX_HOST,
@@ -68,6 +69,9 @@ import {
   INBOX_T3_HOST,
   INBOX_T3_NAME,
   INBOX_T3_THREAD_ENV,
+  INBOX_VIBE_HOST,
+  INBOX_VIBE_NAME,
+  INBOX_VIBE_SESSION_ENV,
   INBOX_WAKING_HOSTS,
   codexThreadOfCall,
   inboxId,
@@ -88,13 +92,14 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
-const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "card", "steps", "thread_pulls", "routine", "resolve_message"]);
+const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "card", "steps", "thread_pulls", "routine", "resolve_message", "rename_thread"]);
 /**
- * The filled tools that take no project: thread steps name their thread, and resolve_message its message (their
- * schemas are strict, so no `project_path`). resolve_message takes the session only with `moved_to` (a plain
- * archive is sent untouched, as an older Inbox's strict schema takes it), never an author.
+ * The filled tools that take no project: thread steps name their thread, resolve_message its message, and
+ * rename_thread its thread (their schemas are strict, so no `project_path`). resolve_message takes the session only
+ * with `moved_to` (a plain archive is sent untouched, as an older Inbox's strict schema takes it), never an author;
+ * rename_thread takes the session (a new name routes for that session) and no author (its schema has no `agent_name`).
  */
-const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message"]);
+const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread"]);
 /** The tools that take the project but no session: search (its schema is strict, so no `agent_session`). */
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
 /** The tools that record an author, and so take `agent_host` / `agent_name` (their schemas are strict). A card records who made and moved it; a thread's PRs, who added each. */
@@ -125,6 +130,8 @@ export interface InboxHostSession {
  * `isT3ThreadId`); then
  * `PI_SESSION_ID`, which Pi sets on each bash tool call; then
  * `CODEX_THREAD_ID`, which Codex sets in the commands its shell runs; Qwen's;
+ * `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
+ * server of a Mistral Vibe session it launched (inbox-launch-vibe.ts);
  * last `DSH_SESSION_ID`, DeepSeek Harness's, only beside `DSH_SHELL=1` (its
  * MCP client strips every `DSH_*` variable, so this is a DSH model shell's
  * `plannotator inbox call`). Anything
@@ -164,6 +171,10 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   if (isQwenSessionId(qwen)) return { host: INBOX_QWEN_HOST, session: qwen, name: INBOX_QWEN_NAME };
   const muse = env[INBOX_MUSE_SESSION_ENV];
   if (isInboxSessionId(muse)) return { host: INBOX_MUSE_HOST, session: muse, name: INBOX_MUSE_NAME };
+  const vibe = env[INBOX_VIBE_SESSION_ENV];
+  if (isInboxSessionId(vibe)) return { host: INBOX_VIBE_HOST, session: vibe, name: INBOX_VIBE_NAME };
+  const agy = env[INBOX_ANTIGRAVITY_SESSION_ENV];
+  if (isInboxSessionId(agy)) return { host: INBOX_ANTIGRAVITY_HOST, session: agy, name: INBOX_ANTIGRAVITY_NAME };
   // DeepSeek Harness sets DSH_SESSION_ID with DSH_SHELL=1 in every model shell. Only there: the person's own
   // terminal in DSH Web gets DSH_SESSION_ID without DSH_SHELL, and whatever runs in it is not that session.
   // Last, and only when no other agent's marker is there: every process started from a DSH shell inherits
@@ -433,6 +444,8 @@ export interface InboxMcpShimOptions {
   ensureRunning: () => Promise<InboxRegistryEntry>;
   /** The agent host session the shim runs inside (`inboxHostSessionFromEnv`); absent: one `ses_` id per process. */
   hostSession?: InboxHostSession | null;
+  /** The shim serves an Antigravity session New message started (INBOX_ANTIGRAVITY_SESSION_ENV): `dropStartedAntigravityMeta`. */
+  antigravityStarted?: boolean;
   /** The Claude Code session that started the shim as its MCP server (`inboxClaudeMcpSessionFromEnv`); used while the client is Claude Code. */
   claude?: InboxHostSession | null;
   /** Where a Qwen Code session is read at each call (`inboxQwenShimContext`); absent: Qwen only through `hostSession`. */
@@ -559,6 +572,30 @@ export function markAgyPrintRun(message: JsonRpc, printRun: (() => boolean) | un
   return { ...message, params: { ...message.params, _meta: { ...(meta as Record<string, unknown>), [INBOX_ANTIGRAVITY_PRINT_META_KEY]: true } } };
 }
 
+/**
+ * A `tools/call` from an Antigravity session New message started (`startedHere`): Antigravity's own `_meta`
+ * conversation keys go, so the call is filed under the Inbox's id for the session (INBOX_ANTIGRAVITY_SESSION_ENV)
+ * whether or not agy's conversation id is its ACP session id, and the agentapi wake never takes it for a conversation
+ * of its own. Any other call is as it came.
+ */
+export function dropStartedAntigravityMeta(message: JsonRpc, startedHere: boolean): JsonRpc {
+  if (!startedHere || message.method !== "tools/call" || !message.params) return message;
+  const meta = message.params._meta;
+  if (!meta || typeof meta !== "object") return message;
+  const kept = Object.fromEntries(Object.entries(meta as Record<string, unknown>).filter(([key]) => !key.startsWith("antigravity.google/")));
+  return { ...message, params: { ...message.params, _meta: kept } };
+}
+
+/**
+ * Whether the shim serves an Antigravity session New message started (`dropStartedAntigravityMeta`'s `startedHere`):
+ * INBOX_ANTIGRAVITY_SESSION_ENV is the session its calls are filed under, not merely set beside another host's
+ * marker that outranks it (a Claude Code or Codex the started agy ran).
+ */
+export function inboxAntigravityStarted(hostSession: InboxHostSession | null, env: Record<string, string | undefined>): boolean {
+  const marker = env[INBOX_ANTIGRAVITY_SESSION_ENV];
+  return hostSession?.host === INBOX_ANTIGRAVITY_HOST && isInboxSessionId(marker) && hostSession.session === marker;
+}
+
 /** What a request other than initialize, tools/list and ping gets from a shim with no tools. */
 export const INBOX_ASK_AI_CHILD_REFUSAL = "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.";
 export const INBOX_T3_ENTRY_REFUSAL = "This plannotator-inbox entry (plannotator inbox mcp --t3) lists its tools only inside a T3 Code thread.";
@@ -668,7 +705,7 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       if (isRequest) write(JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, result: { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true } }));
       return;
     }
-    const outgoing = markAgyPrintRun(fillInboxToolArguments(message, options.cwd, own, callHost, clientName, options.sessionProject), agyPrint);
+    const outgoing = markAgyPrintRun(fillInboxToolArguments(dropStartedAntigravityMeta(message, options.antigravityStarted === true), options.cwd, own, callHost, clientName, options.sessionProject), agyPrint);
     let target: InboxRegistryEntry;
     try {
       target = await entry();
@@ -688,8 +725,13 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       Accept: "application/json, text/event-stream",
     };
     const envelopeVersion = (outgoing.params?._meta as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY];
-    if (typeof envelopeVersion === "string") headers["MCP-Protocol-Version"] = envelopeVersion;
-    else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
+    if (typeof envelopeVersion === "string") {
+      headers["MCP-Protocol-Version"] = envelopeVersion;
+      if (isRequest) {
+        headers["Mcp-Method"] = outgoing.method!;
+        if (outgoing.method === "tools/call" && typeof outgoing.params?.name === "string") headers["Mcp-Name"] = outgoing.params.name;
+      }
+    } else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
 
     let response: Response;
     try {

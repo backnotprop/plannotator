@@ -45,6 +45,11 @@ test("T3's words: a folder in no project, T3 not running, and what counts as add
   expect(T3_NOT_RUNNING.test(t3LastLine("Model 'retired' is not available for provider instance 'codex'."))).toBe(false);
   expect(t3ProjectAdded({ exitCode: 0, stdout: "Added project p (shop) at /x/shop.", stderr: "" })).toBe(true);
   expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "An active project already exists for '/x/shop'." })).toBe(true);
+  // A real T3 0.1.15: the uncaught error logged on stdout, a log prefix before it and stack lines after, stderr empty.
+  const logged = "[11:29:21.860] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '/x/shop'.\n    at projectAddMutation (file:///t3/binCli.mjs:9599:26374)\n    at runProjectMutation (file:///t3/binCli.mjs:9599:27433)\n";
+  expect(t3ProjectAdded({ exitCode: 1, stdout: logged, stderr: "" })).toBe(true);
+  expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "ProjectAlreadyExistsError\n" })).toBe(true);
+  expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "ProjectCreateError: Could not add '/x/shop'." })).toBe(false);
   expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "Something went wrong." })).toBe(false);
   expect(t3ProjectAdded({ exitCode: null, timedOut: true, stdout: "", stderr: "" })).toBe(false);
 });

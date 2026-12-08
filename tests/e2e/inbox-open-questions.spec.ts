@@ -114,7 +114,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-open-q-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  // Work and decisions (experimental, off by default) on: the list's last item is its way in.
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_EXPERIMENTAL: 'thread-pane' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
@@ -201,14 +202,16 @@ test('desktop: the button sits after Edit draft, its list names state and place,
   const rows = list.locator('.ib-oq-row');
   await expect(rows).toHaveCount(6);
   // This Send's skip first, then decision mode's "Decide these N" (on by default), the rows, then the last row: Re-ask
-  // and "Skip…" (approval "oq-skip-select"). No Skip on any row.
-  await expect(list.getByRole('menuitem')).toHaveCount(10);
+  // and "Skip…" (approval "oq-skip-select"), then the way into Work and decisions, last. No Skip on any row.
+  await expect(list.getByRole('menuitem')).toHaveCount(11);
   await expect(list.locator('[data-open-questions-skip-row]')).toContainText('5 stay open when you send');
   await expect(list.getByRole('menuitem').first()).toHaveText('Skip them');
   await expect(list.getByRole('menuitem').nth(1)).toHaveAttribute('data-thread-decide', '');
   await expect(list.locator('[data-open-question-skip]')).toHaveCount(0);
   await expect(list.getByRole('menuitem').nth(8)).toHaveText('Re-ask in one new message');
-  await expect(list.getByRole('menuitem').last()).toHaveText('Skip…');
+  await expect(list.getByRole('menuitem').nth(9)).toHaveText('Skip…');
+  await expect(list.getByRole('menuitem').last()).toHaveText('Work and decisions');
+  await expect(list.getByRole('menuitem').last()).toHaveAttribute('data-open-questions-pane', '');
   await expect(rows.nth(1)).toContainText('How many times should a rate-limited charge be retried?');
   await expect(rows.nth(1).locator('.ib-oq-when')).toHaveText(/ · in a folded message$/);
   await expect(rows.nth(2).locator('.ib-b-stop')).toHaveText('Stopped');
@@ -239,6 +242,18 @@ test('desktop: the button sits after Edit draft, its list names state and place,
   await expect(card).toBeFocused();
   await expect(card).toBeInViewport();
   await shot(page, 'desktop-landed');
+
+  // Its last item opens Work and decisions on Waiting on you, focus on that tab; Escape closes the pane again.
+  await button.click();
+  await expect(list).toBeVisible();
+  await list.locator('[data-open-questions-pane]').click();
+  await expect(list).toHaveCount(0);
+  const sidePane = page.locator('[data-thread-pane]');
+  await expect(sidePane).toBeVisible();
+  await expect(sidePane.locator('[data-thread-pane-tab="waiting"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(sidePane.locator('[data-thread-pane-tab="waiting"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sidePane).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 

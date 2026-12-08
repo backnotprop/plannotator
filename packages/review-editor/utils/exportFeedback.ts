@@ -1,9 +1,10 @@
-import type { CodeAnnotation, ConventionalLabel, ConventionalDecoration, CommentAnnotation, Annotation, ArtifactAnnotationMeta, MarkdownPreviewAnchor } from '@plannotator/ui/types';
+import type { CodeAnnotation, ConventionalLabel, ConventionalDecoration, CommentAnnotation, Annotation, ArtifactAnnotationMeta, MarkdownPreviewAnchor, GuideProseAnchor } from '@plannotator/ui/types';
 import type { PRMetadata } from '@plannotator/shared/pr-types';
 import { getMRLabel, getMRNumberLabel, getDisplayRepo } from '@plannotator/shared/pr-types';
 import { exportAnnotations, parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { artifactAnchorLabel } from './artifactAnnotations';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
+import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import { attachedLines } from '@plannotator/ui/utils/attachedLines';
 
 /**
@@ -55,16 +56,34 @@ export interface FeedbackDiffContext {
  *  screen?" check, so they can never parse the mode differently. */
 export function commitShaFromMode(mode: string | undefined): string | undefined {
   if (!mode) return undefined;
-  for (const prefix of ['commit:', 'jj-commit:']) {
+  // A picked range (`commits:` / `jj-commits:<oldest>..<newest>`) anchors as
+  // the range itself, so its annotations never read as one commit's.
+  for (const prefix of ['commit:', 'jj-commit:', 'commits:', 'jj-commits:']) {
     if (mode.startsWith(prefix)) return mode.slice(prefix.length) || undefined;
   }
   return undefined;
+}
+
+/** True for a commit anchor that is a range (`<oldest>..<newest>`). */
+export function isRangeAnchor(anchor: string): boolean {
+  return anchor.includes('..');
+}
+
+/** A commit anchor at display length: `abc1234`, or `abc1234..def5678`. */
+export function shortCommitAnchor(anchor: string): string {
+  const sep = anchor.indexOf('..');
+  return sep === -1 ? anchor.slice(0, 7) : `${anchor.slice(0, sep).slice(0, 7)}..${anchor.slice(sep + 2).slice(0, 7)}`;
 }
 
 function describeDiff(ctx: FeedbackDiffContext): string {
   const { mode, base, worktreePath } = ctx;
   let label: string;
   const commitSha = commitShaFromMode(mode);
+  if (commitSha && isRangeAnchor(commitSha)) {
+    const sep = commitSha.indexOf('..');
+    const oldest = commitSha.slice(0, sep).slice(0, 7);
+    return `Commits \`${shortCommitAnchor(commitSha)}\` as one diff (from the parent of \`${oldest}\`, both ends included)${worktreePath ? ` _(worktree: ${worktreePath})_` : ''}`;
+  }
   if (commitSha) {
     const subject = ctx.commitSubject ? ` — ${ctx.commitSubject}` : '';
     // jj users read change ids; git keeps its 7-char sha.
@@ -126,11 +145,15 @@ function describeDiff(ctx: FeedbackDiffContext): string {
  */
 function commitMismatchNote(ann: CodeAnnotation, currentCommitSha?: string): string {
   if (ann.commitSha && ann.commitSha !== currentCommitSha) {
+    if (isRangeAnchor(ann.commitSha)) {
+      return `_Made on commits \`${shortCommitAnchor(ann.commitSha)}\` as one diff — anchored to that diff, not the diff above._\n`;
+    }
     const subject = ann.commitSubject ? ` ("${ann.commitSubject}")` : '';
     return `_Made on commit \`${ann.commitSha.slice(0, 7)}\`${subject} — anchored to that commit's diff, not the diff above._\n`;
   }
   if (!ann.commitSha && currentCommitSha) {
-    return `_Made on a working-tree diff, not commit \`${currentCommitSha.slice(0, 7)}\` — anchored there._\n`;
+    const what = isRangeAnchor(currentCommitSha) ? 'commits' : 'commit';
+    return `_Made on a working-tree diff, not ${what} \`${shortCommitAnchor(currentCommitSha)}\` — anchored there._\n`;
   }
   return '';
 }
@@ -205,13 +228,23 @@ const MARKDOWN_PREVIEW_CONTEXT_LABEL: Record<NonNullable<MarkdownPreviewAnchor['
   unchanged: 'in unchanged text',
 };
 
+/** Selected prose as a Markdown quote, one `> ` per line. */
+function quoteBlock(text: string): string {
+  return text.trim().split('\n').map((line) => `> ${line}`).join('\n');
+}
+
+/** The words a comment on a guide's prose was made on, as a Markdown quote and a blank line; '' without one. */
+export function guideProseQuote(anchor: GuideProseAnchor | undefined): string {
+  return anchor ? `${quoteBlock(anchor.originalText)}\n\n` : '';
+}
+
 /**
  * The quoted text of a comment made in a Markdown file's rendered preview,
  * as a Markdown quote, plus where in the rendered diff it was when that says
  * something (removed text no longer exists in the file).
  */
 export function markdownPreviewQuote(anchor: MarkdownPreviewAnchor): string {
-  const quote = anchor.originalText.trim().split('\n').map((line) => `> ${line}`).join('\n');
+  const quote = quoteBlock(anchor.originalText);
   const where = anchor.diffContext && anchor.diffContext !== 'unchanged'
     ? `\n_(${MARKDOWN_PREVIEW_CONTEXT_LABEL[anchor.diffContext]})_`
     : '';
@@ -340,22 +373,62 @@ function formatSuggestionBlocks(ann: CodeAnnotation): string {
  */
 export const GLOBAL_COMMENTS_HEADING = 'Global comments';
 
+function renderGeneralComment(ann: CodeAnnotation): string {
+  let output = '';
+  const prefix = formatConventionalPrefix(ann.conventionalLabel, ann.decorations);
+  if (ann.text) {
+    output += `${prefix}${ann.text}\n`;
+  } else if (prefix) {
+    output += `${prefix.trimEnd()}\n`;
+  }
+  if (ann.reasoning) {
+    output += `\n**Reasoning:** ${ann.reasoning}\n`;
+  }
+  output += formatCallFlowAnnotationTargets(ann);
+  return output + '\n';
+}
+
 function renderGeneralComments(annotations: CodeAnnotation[]): string {
-  let output = `## ${GLOBAL_COMMENTS_HEADING}\n\n`;
+  return `## ${GLOBAL_COMMENTS_HEADING}\n\n` + annotations.map(renderGeneralComment).join('');
+}
+
+/**
+ * Every word the agent reads around comments on a Guided Review's prose
+ * (`CodeAnnotation.guideProse`), in one place so they are easy to change.
+ * `chapter` takes the chapter's number as `chapter:N` links count it (1-based
+ * reading order) and its title (none: the number alone).
+ */
+export const GUIDE_PROSE_EXPORT_WORDS = {
+  heading: "Comments on the guide's text",
+  overview: 'Overview',
+  chapter: (n: number, title: string) => (title.trim() ? `Chapter ${n}: ${title}` : `Chapter ${n}`),
+} as const;
+
+/** Comments on the guide's prose, grouped by chapter (the overview first, then reading order), each under its quoted words. */
+function renderGuideProseComments(annotations: CodeAnnotation[]): string {
+  // Keyed by the chapter's place, never its title: two chapters may share one.
+  const byChapter = new Map<number, CodeAnnotation[]>();
   for (const ann of annotations) {
-    const prefix = formatConventionalPrefix(ann.conventionalLabel, ann.decorations);
-    if (ann.text) {
-      output += `${prefix}${ann.text}\n`;
-    } else if (prefix) {
-      output += `${prefix.trimEnd()}\n`;
+    const at = ann.guideProse?.chapterIndex ?? -1;
+    byChapter.set(at, [...(byChapter.get(at) ?? []), ann]);
+  }
+  let output = `## ${GUIDE_PROSE_EXPORT_WORDS.heading}\n\n`;
+  for (const at of [...byChapter.keys()].sort((a, b) => a - b)) {
+    const comments = byChapter.get(at)!;
+    const title = at < 0 ? GUIDE_PROSE_EXPORT_WORDS.overview : GUIDE_PROSE_EXPORT_WORDS.chapter(at + 1, comments[0]!.guideProse?.chapter ?? '');
+    output += `### ${title}\n\n`;
+    for (const ann of comments) {
+      output += `${guideProseQuote(ann.guideProse)}${renderGeneralComment(ann)}`;
     }
-    if (ann.reasoning) {
-      output += `\n**Reasoning:** ${ann.reasoning}\n`;
-    }
-    output += formatCallFlowAnnotationTargets(ann);
-    output += '\n';
   }
   return output;
+}
+
+/** Review-level comments: the plain ones under Global comments, then those on the guide's prose. */
+function renderReviewLevelComments(general: CodeAnnotation[]): string {
+  const plain = general.filter(a => !a.guideProse);
+  const onGuide = general.filter(a => a.guideProse);
+  return (plain.length > 0 ? renderGeneralComments(plain) : '') + (onGuide.length > 0 ? renderGuideProseComments(onGuide) : '');
 }
 
 function groupByFile(annotations: CodeAnnotation[]): Map<string, CodeAnnotation[]> {
@@ -402,11 +475,14 @@ function renderScopedGroups(annotations: CodeAnnotation[], headingLevel: string,
 }
 
 export function exportReviewFeedback(
-  annotations: CodeAnnotation[],
+  allAnnotations: CodeAnnotation[],
   prMeta?: PRMetadata | null,
   diffContext?: FeedbackDiffContext,
   prReviewScope?: string,
 ): string {
+  // An outside tool's context notes are for the reviewer to read, not the
+  // reviewer's feedback (#2588): never exported, whoever calls this.
+  const annotations = allAnnotations.filter((a) => !isContextAnnotation(a));
   if (annotations.length === 0) {
     return '# Code Review\n\nNo feedback provided.';
   }
@@ -415,7 +491,7 @@ export function exportReviewFeedback(
   // section, first, and group only the rest by file.
   const general = annotations.filter(a => (a.scope ?? 'line') === 'general');
   const placed = annotations.filter(a => (a.scope ?? 'line') !== 'general');
-  const generalSection = general.length > 0 ? renderGeneralComments(general) : '';
+  const generalSection = renderReviewLevelComments(general);
 
   const prUrls = new Set(placed.map(a => a.prUrl).filter(Boolean));
   const isMultiPR = prUrls.size > 1;

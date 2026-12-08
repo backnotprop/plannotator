@@ -34,6 +34,7 @@ import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
 import { inboxEventsServedBy } from './sharedEvents';
 import { signalNotificationClick } from './history';
 import { gestured } from './recentActs';
+import { onThreadTabChange, openInOwnTab, threadTabNow } from './threadTab';
 
 /** The one tag every Inbox notification carries: a new one replaces the last. */
 export const NOTIFICATION_TAG = 'plannotator-inbox';
@@ -310,6 +311,14 @@ export const TEST_NOTIFICATION_TAG = 'plannotator-inbox-test';
 
 export type TestResult = 'sent' | 'not-allowed' | 'failed';
 
+/** What a Turn on came to: the browser's answer, or `unavailable` (no Notification, or the ask threw). */
+export type TurnOnResult = NotificationPermission | 'unavailable';
+
+/** How long a Turn on waits for the browser before the line says it gave no answer. */
+export const TURN_ON_WAIT_MS = 5000;
+/** The wait a Turn on uses: `TURN_ON_WAIT_MS` in the product; tests lower `ms` so they need not wait the real 5 s. */
+export const turnOnWait = { ms: TURN_ON_WAIT_MS };
+
 export interface InboxNotifications {
   /** The browser's answer for this origin, kept live (site settings, focus). */
   permission: NotificationPermission | 'unsupported';
@@ -338,9 +347,41 @@ export interface InboxNotifications {
   observe: (event: InboxEvent | null) => void;
   /** After a list read: raise what the lines brought (and remember the threads it shows). */
   flush: (list: ListModel) => void;
-  turnOn: () => Promise<void>;
+  /**
+   * Ask the browser; settles with its answer, or `default` after `TURN_ON_WAIT_MS` with none. `onAnswer` runs on the
+   * browser's answer whenever it comes, in time or after the wait.
+   */
+  turnOn: (onAnswer?: (answer: NotificationPermission) => void) => Promise<TurnOnResult>;
   notNow: () => void;
-  setEnabled: (next: boolean) => Promise<void>;
+  /** On asks the browser the way `turnOn` does and settles with what came of it; off settles with nothing. */
+  setEnabled: (next: boolean) => Promise<TurnOnResult | void>;
+}
+
+/**
+ * Ask the browser for notifications. Settles with its answer once `onAnswer` has run, `unavailable` when the
+ * ask throws or fails, or `default` after `TURN_ON_WAIT_MS` with none: a quiet prompt (Edge's default, Chrome's
+ * quiet chip) waits in the address bar with no answer, maybe forever. A later answer still runs `onAnswer`.
+ */
+function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>): Promise<TurnOnResult> {
+  // The answer comes through the promise, or through the callback: an old Safari takes only the callback and returns
+  // nothing, so nothing is known until it calls back (still within the wait below). The first answer counts; a
+  // request that throws rejects, which is `unavailable`.
+  const asked = new Promise<NotificationPermission>((resolve, reject) => {
+    const returned: Promise<NotificationPermission> | undefined = Notification.requestPermission(resolve);
+    if (returned) Promise.resolve(returned).then(resolve, reject);
+  });
+  const answered = asked.then(
+    async (answer): Promise<TurnOnResult> => {
+      await onAnswer(answer);
+      return answer;
+    },
+    (): TurnOnResult => 'unavailable',
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<TurnOnResult>((settle) => {
+    timer = setTimeout(() => settle('default'), turnOnWait.ms);
+  });
+  return Promise.race([answered, waited]).finally(() => clearTimeout(timer));
 }
 
 export function useInboxNotifications(options: {
@@ -433,17 +474,20 @@ export function useInboxNotifications(options: {
   // stream's hello), so "Notifications reach you" is true across tabs, past
   // a long disconnect and across an Inbox restart (inbox-windows.ts). An
   // older Inbox answers 404: nothing to tell.
-  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `lastUsed`).
+  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `showTarget`).
   const reportWindow = useCallback(() => {
     void inboxApi
       // A tab listening to another tab's stream names it, so the server counts this tab under it (sharedEvents.ts).
-      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus() })
+      // `thread_tab`: the thread this tab shows alone (threadTab.ts), so `--open` never moves it to another thread.
+      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus(), thread_tab: threadTabNow() })
       .then((answer) => setReach(answer.notify_reach))
       .catch(() => {});
   }, []);
   useEffect(() => {
     reportWindow();
   }, [permission, reportWindow]);
+  // The person went back to the full Inbox in a thread's own tab: it is an Inbox tab now.
+  useEffect(() => onThreadTabChange(reportWindow), [reportWindow]);
   // The window the person comes back to is the one they use: report it, so it is the one a thread is shown in.
   useEffect(() => {
     window.addEventListener('focus', reportWindow);
@@ -563,7 +607,8 @@ export function useInboxNotifications(options: {
       });
       // The question it notified about (`<message id>/<key>`). Unused since decision mode went thread only (2026-10-27).
       const question = item.keys.filter((key) => !key.startsWith('thread:')).at(-1);
-      open = () => openRef.current.thread(item.threadId, question);
+      // A thread open in its own tab shows there (threadTab.ts); else here, as a row's click.
+      open = () => void (openInOwnTab(item.threadId) || openRef.current.thread(item.threadId, question));
     } else {
       const entries = [...burst.current.values()];
       text = burstNotificationText(
@@ -684,17 +729,26 @@ export function useInboxNotifications(options: {
     [raise],
   );
 
-  const turnOn = useCallback(async () => {
-    if (!supported()) return;
-    const answer = await Notification.requestPermission();
-    setPermission(answer);
-    // Allow: on, here. Block in the browser's prompt is an answer too (no line
-    // nags about it after). Closing the prompt answers nothing: the line stays.
-    if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
-    else if (answer === 'denied') await save({ dismissed: true });
+  /** Blocked by this page's Turn on: the line says so until Hide, though the block is saved as an answer. */
+  const [blockedNow, setBlockedNow] = useState(false);
+
+  const turnOn = useCallback(async (onAnswer?: (answer: NotificationPermission) => void): Promise<TurnOnResult> => {
+    if (!supported()) return 'unavailable';
+    return askBrowser(async (answer) => {
+      setPermission(answer);
+      // Allow: on, here. Block in the browser's prompt is an answer too (no line
+      // nags about it on a later load). Closing the prompt answers nothing: the line stays.
+      if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      else if (answer === 'denied') {
+        setBlockedNow(true);
+        await save({ dismissed: true });
+      }
+      onAnswer?.(answer);
+    });
   }, [save]);
 
   const notNow = useCallback(() => {
+    setBlockedNow(false);
     void save({ dismissed: true });
   }, [save]);
 
@@ -736,20 +790,26 @@ export function useInboxNotifications(options: {
   const dismissSlept = useCallback(() => setSlept(null), []);
 
   const setEnabled = useCallback(
-    async (next: boolean) => {
+    async (next: boolean): Promise<TurnOnResult | void> => {
       if (!next) return save({ enabled: false });
-      if (!supported()) return;
-      let answer = Notification.permission;
-      if (answer === 'default') answer = await Notification.requestPermission();
-      setPermission(answer);
-      // Turning them on here is an answer too: an earlier "Not now" no longer stands.
-      if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      if (!supported()) return 'unavailable';
+      const onAnswer = async (answer: NotificationPermission) => {
+        setPermission(answer);
+        // Turning them on here is an answer too: an earlier "Not now" no longer stands.
+        if (answer === 'granted') await save({ enabled: true, dismissed: false, allowed_origin: window.location.origin });
+      };
+      const known = Notification.permission;
+      if (known !== 'default') return onAnswer(known).then(() => known);
+      // Not asked yet: the same ask as Turn on, so a prompt closed or never shown is said, not silent.
+      return askBrowser(onAnswer);
     },
     [save],
   );
 
-  const ask = options.settings && permission !== 'unsupported' ? askKind(options.settings, permission, window.location.origin, hasThreads) : null;
-  const firstRunAsk = options.settings && permission !== 'unsupported' ? askKind(options.settings, permission, window.location.origin, true) : null;
+  // A block this page's Turn on got stays said on this page (the blocked line, with How to allow), not a line that vanishes.
+  const lineSettings = options.settings && blockedNow ? { ...options.settings, dismissed: false } : options.settings;
+  const ask = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, hasThreads) : null;
+  const firstRunAsk = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, true) : null;
 
   return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, turnOn, notNow, setEnabled };
 }

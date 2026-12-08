@@ -64,12 +64,12 @@ export function useSidebarMenu(aside: RefObject<HTMLElement | null>, enabled = t
 }
 
 /**
- * The items the menu offers, as the sidebar reads top to bottom: the logo, the top stack, Starred, Tags, Agents,
+ * The items the menu offers, as the sidebar reads top to bottom: the logo, the top stack, Starred, Agents, Tags,
  * Projects, the bottom stack, the Settings row's buttons. A hidden one too, unticked, as Reviews with Code review off
  * (sidebarShow.ts `sidebarListedItems`). Not a locked one (sidebarShow.ts: Reviews while code review only).
  */
 export function sidebarMenuItems(layout: InboxSidebarLayout, drawn: ReadonlySet<InboxSidebarItem>, reviewOnly = false): InboxSidebarItem[] {
-  const order: InboxSidebarItem[] = ['logo', ...layout.top, 'starred', 'tags', 'agents', 'projects', ...layout.bottom, 'help', 'theme'];
+  const order: InboxSidebarItem[] = ['logo', ...layout.top, 'starred', 'agents', 'tags', 'projects', ...layout.bottom, 'help', 'theme'];
   const listed = sidebarListedItems(drawn, reviewOnly);
   return order.filter((item) => listed.has(item) && !sidebarItemLocked(item, reviewOnly));
 }

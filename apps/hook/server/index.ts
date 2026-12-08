@@ -83,7 +83,10 @@
  *   PLANNOTATOR_PORT   - Fixed port to use (default: random locally, 19432 for remote)
  */
 
-// First import: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
+// First import: the allowed Plannotator settings from the start folder's `.env`
+// files reach process.env before any module reads it (project-env-load.ts).
+import "./project-env-load";
+// Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
@@ -98,10 +101,12 @@ import {
   handleReviewServerReady,
 } from "@plannotator/server/review";
 import { runGuideCli } from "@plannotator/server/guide-cli";
+import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
+import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
 import {
   startAnnotateServer as startAnnotateServerUnguarded,
   handleAnnotateServerReady,
@@ -160,6 +165,7 @@ import { readHostMessages, takeHostMessagesPath } from "./host-messages";
 import { exitOnPortInUse } from "./port-in-use";
 import { exitWhenParentGone } from "./orphan-plan-review";
 import { cliReviewAgentWatch, endReviewWhenAgentGone, noTabMsFromEnv } from "./review-agent-watch";
+import { reviewT3Wake } from "./review-t3-wake";
 import { parseModPlanInput, readModPlanRevision, writeModPlanRevisionAck } from "./claude-mod-plan";
 import { INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 import { isInboxSessionId } from "@plannotator/core/inbox-types";
@@ -194,7 +200,7 @@ import {
 } from "@plannotator/shared/prompts";
 import { buildReviewOutput, supportsReviewApprovalNotes } from "./review-output";
 import { registerSession, unregisterSession, listSessions, listInProcessSessions, type SessionInfo } from "@plannotator/server/sessions";
-import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
+import { enableAutoUpdateNotice, isManagedBinary, runUpdateHost, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
 import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
 import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
@@ -214,7 +220,7 @@ import {
   waitForPlanReviewDecision,
 } from "@plannotator/shared/plan-review-lifecycle";
 import type { Origin } from "@plannotator/shared/agents";
-import { detectOrigin } from "./detect-origin";
+import { detectOrigin, takeOriginFlag } from "./detect-origin";
 import {
   findDroidSessionLogsByAncestorWalk,
   findDroidSessionLogsForCwd,
@@ -241,6 +247,8 @@ import { composeDshPlanOutput, dshPlanTimeoutFeedback, parseDshPlanInput } from 
 import { resolveLatestVibePlan } from "./vibe-plan";
 import { findQwenSessionLog, getRecentQwenMessages } from "./qwen-session";
 import { isQwenPlanPermissionRequest, qwenPlanFromEvent, qwenPlanHookOutput } from "./qwen-plan";
+import { zcodePlanHookOutput } from "./zcode-plan";
+import { readZcodeRecentMessages, recordZcodeStopMessage, zcodeSessionStartOutput } from "./zcode-session";
 import { resolveClaudePlan } from "./claude-plan";
 import { takeModPlanApproval } from "./mod-plan-approval";
 import {
@@ -271,6 +279,7 @@ import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxSwarmCommand } from "./inbox-swarm-command";
 import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
@@ -354,7 +363,12 @@ const hostReviewId = takeHostReviewId();
 // jobs included, may inherit it. The switch is kept for this process's own plan hook.
 const modPlanReviewSwitch = scrubModSessionEnv();
 
-const rawArgs = process.argv.slice(2);
+// `--origin <agent>` names the calling agent explicitly. ZCode's plugin hooks
+// and slash commands pass it because the app is a GUI process whose PATH and
+// environment are not the shell's; it also works on Windows without a POSIX
+// env prefix. Read only in the first position, and removed before every
+// subcommand parser sees the arguments.
+const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(2));
 // The Board's cards from a shell (unreleased, HIDDEN_SUBCOMMANDS): a thin
 // client over the Inbox's `card` tool, starting a stopped Inbox like the shim.
 // Before the strict-annotate parse, which takes `--json` and other flags for itself.
@@ -369,6 +383,43 @@ const rawArgs = process.argv.slice(2);
         ensureRunning: () => ensureInboxRunning(cardDataDir),
       }),
     );
+  }
+}
+// `plannotator zcode-install …` (internal): the installers' one writer for
+// ZCode's user-scope commands, hooks and MCP server. Loaded only when asked
+// for, so a normal run does not read the installer's fs helpers.
+{
+  const args = rawArgs;
+  if (args[0] === "zcode-install") {
+    const { runZcodeInstall } = await import("./zcode-install");
+    process.exit(runZcodeInstall(args.slice(1)));
+  }
+}
+// ZCode's Stop hook: cache the reply before ZCode deletes the temporary
+// transcript. Stop hooks run inline, so a failed write must never fail the
+// turn; it exits 0 either way and logs to stderr only.
+{
+  const args = rawArgs;
+  if (args[0] === "zcode-stop-cache") {
+    try {
+      recordZcodeStopMessage(JSON.parse(await Bun.stdin.text()), {
+        dataDir: getPlannotatorDataDir(),
+      });
+    } catch (error) {
+      console.error(`zcode-stop-cache: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    process.exit(0);
+  }
+}
+// ZCode's SessionStart `compact` reminder: additionalContext only while the
+// Inbox is on, empty otherwise.
+{
+  const args = rawArgs;
+  if (args[0] === "zcode-session-start") {
+    await Bun.stdin.text();
+    const output = zcodeSessionStartOutput(getPlannotatorDataDir());
+    if (output) console.log(output);
+    process.exit(0);
   }
 }
 // `plannotator plans …`: Plans' switch and list (plans-command.ts; unreleased, HIDDEN_SUBCOMMANDS). Bare `plans`
@@ -441,7 +492,7 @@ const rawArgs = process.argv.slice(2);
   const args = rawArgs;
   if (args[0] === "inbox" && args[1] === "antigravity") {
     const { runInboxAntigravityCommand } = await import("./inbox-antigravity-command");
-    process.exit(await runInboxAntigravityCommand(args.slice(2), { env: process.env, dataDir: getPlannotatorDataDir() }));
+    process.exit(await runInboxAntigravityCommand(args.slice(2), { env: process.env, dataDir: getPlannotatorDataDir(), cwd: process.env.PLANNOTATOR_CWD || process.cwd() }));
   }
 }
 // `plannotator routine <command> [options]`: sugar over `inbox call routine` (routine-command.ts). Its --help needs no Inbox.
@@ -506,6 +557,36 @@ const rawArgs = process.argv.slice(2);
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(capabilityDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox swarm <join|say|doing|status|leave>`: a swarm's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "swarm") {
+    const swarmDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxSwarmCommand(args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(swarmDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "coordinator") {
+    const coordinatorDataDir = getPlannotatorDataDir();
+    const { runInboxCoordinatorCommand } = await import("./inbox-coordinator-command");
+    process.exit(
+      await runInboxCoordinatorCommand(args.slice(2), {
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(coordinatorDataDir),
       }),
     );
   }
@@ -731,7 +812,7 @@ if (tailscaleFlag) {
  * otherwise (review and non-strict annotate; strict flags only parse on the
  * annotate subcommand, so review sessions always take the exit-1 leg).
  */
-async function handleTailscaleReady(port: number): Promise<void> {
+async function handleTailscaleReady(port: number, guide?: string): Promise<void> {
   // Who counts as the owner over the tailnet (the owner of this machine, or
   // the inboxTailscaleAllow logins when Tailscale names no owner), read before
   // the address exists: the session opens over the tailnet for them alone
@@ -767,10 +848,11 @@ async function handleTailscaleReady(port: number): Promise<void> {
   }
   setSessionTailnetServedUrl(url);
   setServerReadyTailnet({ ask: bridged });
-  await announceTailscaleSession(url, port);
+  // `review --guide`: the served address stays bare; the reader's URL carries the guide.
+  await announceTailscaleSession(reviewReaderUrl(url, guide), port);
 }
 
-async function handleCloudflareAccessReady(port: number): Promise<void> {
+async function handleCloudflareAccessReady(port: number, guide?: string): Promise<void> {
   const failStartup = (line: string): never => {
     process.stderr.write(`${line}\nTo keep working on this computer, run the same command without --cloudflare-access.\n`);
     return process.exit(annotateStartupFailureExitCode({ requireApproval: requireApprovalFlag, resultFile }));
@@ -791,7 +873,7 @@ async function handleCloudflareAccessReady(port: number): Promise<void> {
   if (!entry.cloudflare_access?.url) return failStartup(`Cloudflare Access is not open in the running Inbox${entry.cloudflare_access?.error ? `: ${entry.cloudflare_access.error}` : "; restart it with plannotator inbox restart"}.`);
   const { url } = openSessionDoor(dataDir, port, sessionHost);
   setServerReadyTailnet({ ask: resolveAIEnabled() && takeEnvPullSessionBridgeConfig() !== undefined });
-  await announceTailscaleSession(url, port, CF_ACCESS_SESSION_LINE);
+  await announceTailscaleSession(reviewReaderUrl(url, guide), port, CF_ACCESS_SESSION_LINE);
 }
 
 // Global flag: --no-jina (disables Jina Reader for URL annotation)
@@ -1113,6 +1195,13 @@ if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
 }
 
+// Internal: the detached Windows update's host. It runs the update wrapper in
+// Windows PowerShell with a console that has no window (runUpdateHost). The
+// name is UPDATE_HOST_COMMAND, spelled out for unknown-subcommand.test.ts.
+if (args[0] === "update-host") {
+  process.exit(await runUpdateHost());
+}
+
 // Internal: the daily check for Claude Code's companion plugin, in the detached
 // child a CLI session started after claiming the day (claude-run-companion.ts).
 // The name is RUN_COMPANION_COMMAND, spelled out for unknown-subcommand.test.ts.
@@ -1196,7 +1285,12 @@ function registerCliSession(info: SessionInfo): void {
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.
   const pingTool = cliDailyPingTool(info.mode, args[0]);
-  if (pingTool) scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+  if (pingTool) {
+    scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+    // Usage totals (packages/shared/usage-report.ts): this tool ran today; send any past day's report in the background.
+    noteUsageGroup(usageGroupOfTool(pingTool), { version: getCliVersion() });
+    scheduleUsageReport({ version: getCliVersion() });
+  }
 }
 
 // Route fatal signals through process.exit() so "exit" handlers run — by
@@ -1225,7 +1319,7 @@ const pasteApiUrl = process.env.PLANNOTATOR_PASTE_URL || undefined;
 
 // Detect calling agent from environment variables set by agent runtimes.
 // The priority chain (and how to add an agent) is documented on detectOrigin.
-const detectedOrigin: Origin = detectOrigin(process.env);
+const detectedOrigin: Origin = detectOrigin(process.env, originFlag);
 
 type OpenCodeBridgeAgent = {
   name: string;
@@ -1830,9 +1924,14 @@ if (args[0] === "sessions") {
   // Who reads the decision, and whether they are gone (review-agent-watch.ts).
   // A review the Inbox opened from a live thread answers into that thread:
   // no agent to lose.
-  const agentWatch = liveSession ? null : cliReviewAgentWatch();
+  const cliWatch = liveSession ? null : cliReviewAgentWatch();
+  // In a T3 Code thread whose Claude T3 stopped, Send wakes the thread first
+  // (review-t3-wake.ts).
+  const t3Wake = reviewT3Wake(cliWatch);
+  const agentWatch = t3Wake?.watch ?? cliWatch;
   const server = await startReviewServer({
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
+    reviveAgent: t3Wake?.revive,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
     liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
     rawPatch,
@@ -1851,6 +1950,8 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    // `--guide <id>`: checked at start; only the reader's URL carries it.
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -1870,11 +1971,11 @@ if (args[0] === "sessions") {
     onCleanup: worktreeCleanup,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port);
+        await handleCloudflareAccessReady(port, reviewArgs.guide);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port);
+        await handleTailscaleReady(port, reviewArgs.guide);
         return;
       }
       handleReviewServerReady(url, isRemote, port);
@@ -1899,8 +2000,10 @@ if (args[0] === "sessions") {
   // Once its agent is gone the page says so and keeps every comment; a local
   // review ends when no tab has had it open for a while, keeping its draft.
   // A PR review never ends that way: it can still post to GitHub/GitLab.
+  // In a T3 thread the page is not told (a Send wakes the thread), but the
+  // review still ends with no tab open (review-t3-wake.ts `endServer`).
   const stopAgentWatch = agentWatch
-    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    ? endReviewWhenAgentGone(agentWatch, t3Wake ? t3Wake.endServer(server) : server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
     : () => {};
 
   // Wait for user feedback
@@ -2265,6 +2368,7 @@ if (args[0] === "sessions") {
   // explicit PLANNOTATOR_ORIGIN=dsh skips the Copilot ancestor check below.
   const isExplicitDsh = isDsh && process.env.PLANNOTATOR_ORIGIN === "dsh";
   const isQwen = detectedOrigin === "qwen-code";
+  const isZcode = detectedOrigin === "zcode";
 
   // Collect up to N recent assistant messages so the user can pick the right
   // one — defaults to the same selection as the legacy "last message"
@@ -2281,7 +2385,7 @@ if (args[0] === "sessions") {
   // earlier branch claims the invocation.
   let copilotLockSessionDir: string | null = null;
   let copilotSessionDir: string | null = null;
-  if (!stdinFlag && !isCodex && !isDroid && !isVibe && !isExplicitDsh && !isQwen) {
+  if (!stdinFlag && !isCodex && !isDroid && !isVibe && !isExplicitDsh && !isQwen && !isZcode) {
     copilotLockSessionDir = findCopilotSessionByAncestorPids();
     copilotSessionDir = copilotLockSessionDir ??
       (isCopilot ? findCopilotSessionForCwd(projectRoot) : null);
@@ -2420,6 +2524,20 @@ if (args[0] === "sessions") {
       recentMessages = getRecentQwenMessages(qwenLog, RECENT_MESSAGES_LIMIT);
       lastMessage = recentMessages[0] ?? null;
     }
+  } else if (isZcode) {
+    // ZCode deletes the hook's transcript_path with the hook, so the Stop
+    // hook's cache is the only durable copy (zcode-session.ts). A known
+    // session never borrows an older session's reply.
+    if (process.env.PLANNOTATOR_DEBUG) {
+      console.error(`[DEBUG] ZCode detected, project root: ${projectRoot}`);
+    }
+    recentMessages = readZcodeRecentMessages({
+      dataDir: getPlannotatorDataDir(),
+      cwd: projectRoot,
+      sessionId: process.env.ZCODE_SESSION_ID,
+      limit: RECENT_MESSAGES_LIMIT,
+    });
+    lastMessage = recentMessages[0] ?? null;
   } else {
     // Claude Code path: resolve session log
     //
@@ -2472,7 +2590,9 @@ if (args[0] === "sessions") {
   if (!lastMessage) {
     console.error(stdinFlag
       ? "No message content received on stdin."
-      : "No rendered assistant message found in session logs.");
+      : isZcode
+        ? "No ZCode assistant message cached yet. The ZCode Stop hook writes it after the agent finishes a reply; check that the Plannotator ZCode hooks are enabled, then run this again after the next reply."
+        : "No rendered assistant message found in session logs.");
     process.exit(1);
   }
 
@@ -2938,6 +3058,7 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -3615,6 +3736,13 @@ if (args[0] === "sessions") {
   planFilename = isQwen ? "" : event.tool_input?.plan_filename || event.tool_input?.plan_path || "";
   isGemini = !!planFilename;
 
+  // ZCode: the same PermissionRequest/ExitPlanMode pair and inline plan as
+  // Claude Code; its origin comes from ZCODE_* or `--origin zcode`. A payload
+  // that names another host (Qwen's exit_plan_mode, Gemini's plan_filename)
+  // wins: a Qwen or Gemini session started from a ZCode terminal inherits the
+  // ZCODE_* variables, and its own decision shape must stay its own.
+  const isZcode = detectedOrigin === "zcode" && !isQwen && !isGemini;
+
   if (isQwen) {
     planContent = qwenPlanFromEvent(event);
   } else if (isGemini) {
@@ -3628,7 +3756,9 @@ if (args[0] === "sessions") {
     planContent = resolveClaudePlan(event.tool_input);
   }
 
-  permissionMode = event.permission_mode || "default";
+  // ZCode's mode vocabulary (plan/build/edit/yolo/guarded) does not map to
+  // Claude Code's setMode values, and this hook never changes the host mode.
+  permissionMode = isZcode ? "default" : event.permission_mode || "default";
 
   if (!planContent) {
     console.error("No plan content in hook event");
@@ -3644,8 +3774,8 @@ if (args[0] === "sessions") {
     origin: isQwen ? "qwen-code" : isGemini ? "gemini-cli" : detectedOrigin,
     // No approvalNotesSupported: Claude Code's PermissionRequest allow carries
     // no message, Gemini CLI shows a systemMessage to the person, not the
-    // model, and Qwen Code ignores a hook's allow on exit_plan_mode, so notes
-    // sent with an approval would be lost.
+    // model, Qwen Code ignores a hook's allow on exit_plan_mode, and ZCode's
+    // allow carries no message, so notes sent with an approval would be lost.
     // Claude Code writes the plan to disk before the hook fires.
     planFilePath: isGemini || isQwen ? undefined : event.tool_input?.planFilePath,
     // Claude Code sets CLAUDE_PROJECT_DIR (the session's project root) for
@@ -3655,7 +3785,9 @@ if (args[0] === "sessions") {
     // (the session's working directory) plays the same part for Qwen.
     historyRoot: isQwen
       ? process.env.QWEN_PROJECT_DIR || undefined
-      : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
+      : isZcode
+        ? process.env.ZCODE_PROJECT_DIR || (typeof event.cwd === "string" ? event.cwd : undefined)
+        : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
     permissionMode,
     sharingEnabled,
     shareBaseUrl,
@@ -3690,7 +3822,13 @@ if (args[0] === "sessions") {
   server.stop();
 
   // Output decision in the appropriate format for the harness
-  if (isQwen) {
+  if (isZcode) {
+    // ZCode stops the turn on a denied ExitPlanMode; the deny message carries
+    // the reviewer's feedback to the agent. No feedback file is written. An
+    // approval is a bare allow (no updatedInput: unverified against ZCode; a
+    // plan file edited after ZCode took its copy is approved as ZCode holds it).
+    console.log(zcodePlanHookOutput(result));
+  } else if (isQwen) {
     console.log(qwenPlanHookOutput(result));
   } else if (isGemini) {
     if (result.approved) {

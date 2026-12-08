@@ -12,14 +12,14 @@ mock.module('../../workerPool', () => ({
 import { ReviewStateProvider, type ReviewState } from '../../dock/ReviewStateContext';
 import { DEMO_GUIDE_ID } from '../../demoGuide';
 
-const { GuideScreen } = await import('./GuideScreen');
-
 // The guided review hides the dock, and with it the dock strip's Split/Unified,
 // Collapse all and gear (ReviewDockRightActions). These guard that an open
 // guide draws them in the top bar's slot and that Split/Unified writes the
 // `diffStyle` setting the rest of code review reads.
 
 const hasDom = typeof document !== 'undefined';
+// GuideScreen's prose comments pull in web-highlighter, which reads `window` at module-eval time.
+const { GuideScreen } = (hasDom ? await import('./GuideScreen') : {}) as typeof import('./GuideScreen');
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let bar: HTMLElement | null = null;

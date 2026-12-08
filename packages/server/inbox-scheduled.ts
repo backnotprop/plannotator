@@ -36,6 +36,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { COORDINATOR_WHEN_OFFERED } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
@@ -261,7 +262,9 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      if (typeof input.agent !== "string" || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode or pi.", { field: "agent" });
+      // Never a kind not verified yet (COORDINATOR_WHEN_OFFERED: Antigravity), even while To offers it.
+      const notYet = (COORDINATOR_WHEN_OFFERED as readonly string[]).includes(input.agent as string);
+      if (typeof input.agent !== "string" || notYet || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.", { field: "agent" });
       out.agent = input.agent;
     }
     if (input.model !== undefined) out.model = optionalToken(input.model, "model");
@@ -377,7 +380,8 @@ export function createInboxScheduled(deps: {
       try {
         if (!deps.launchOn()) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
         // A routine's run starts in the background whatever "Start new agents in" says: never a new Rex tab per run.
-        prepared = await launch.prepare(target, { name: first.name, body: bodyOf(first), resolveProject: deps.resolveProject, background: true });
+        // Its model is the routine's, not a pick in New message: the person's saved pick there stays (`keepLastChoice`).
+        prepared = await launch.prepare(target, { name: first.name, body: bodyOf(first), resolveProject: deps.resolveProject, background: true, keepLastChoice: true });
       } catch (error) {
         const before = currentForRun();
         const project = projectOf(before) ?? (await firstProject(before));

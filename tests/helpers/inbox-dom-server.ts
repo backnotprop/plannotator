@@ -391,6 +391,10 @@ const leakedIds =
   // The message rail tip (ticks-tip.ts) as shown, so no thread a test opens shows it beside the rail.
   const revealsRail = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsRail?.ticks_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, ticks_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // Grid's removal notice (reveals.ts `grid_notice`) as shown: once `GRID_REMOVAL_NOTICE_ON` is true, it would open over
+  // a release-numbered mode's window in a world with Grid on.
+  const revealsGrid = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
+  if (revealsGrid?.grid_notice === undefined) Object.assign(settled, { inboxReveals: { ...revealsGrid, grid_notice: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   if (Object.keys(settled).length > 0) writeFileSync(file, JSON.stringify({ ...config, ...settled }));
 }
 const server = await startInboxServer({

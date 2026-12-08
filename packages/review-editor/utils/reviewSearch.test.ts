@@ -97,6 +97,56 @@ describe('reviewSearch', () => {
     expect(findMatchesInIndex(index, 'searchTerm')).toHaveLength(5);
   });
 
+  it('numbers a hit after a bare blank context row in a CRLF patch like the drawn diff', () => {
+    const patch = [
+      'diff --git a/src/pier.ts b/src/pier.ts',
+      'index 1111111..2222222 100644',
+      '--- a/src/pier.ts',
+      '+++ b/src/pier.ts',
+      '@@ -1,5 +1,5 @@',
+      ' export const PIER = "north";',
+      '',
+      '-export const DEPTH = 7;',
+      '+export const DEPTH = 8;',
+      ' export const LIGHTS = 4;',
+      ' export const CRANES = 2;',
+      '',
+    ].join('\r\n');
+    const files = [{ path: 'src/pier.ts', patch, additions: 1, deletions: 1 }];
+    expect(findReviewSearchMatches(files, 'DEPTH').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 3],
+      ['addition', 3],
+    ]);
+    const cranes = findReviewSearchMatches(files, 'CRANES');
+    expect(cranes.map(match => [match.side, match.lineNumber, match.altLineNumber])).toEqual([['context', 5, 5]]);
+  });
+
+  it('finds a changed line that starts like a file header and numbers what follows it', () => {
+    // A removed `-- comment` (SQL) is `--- comment` in the patch and an added
+    // one is `+++ comment`; both are hunk content, not file headers.
+    const patch = [
+      'diff --git a/schema.sql b/schema.sql',
+      'index 1111111..2222222 100644',
+      '--- a/schema.sql',
+      '+++ b/schema.sql',
+      '@@ -1,4 +1,4 @@',
+      ' select 1;',
+      '--- old comment',
+      '-select 3;',
+      '+select 3;',
+      '+++ new comment',
+      ' select 4;',
+    ].join('\n');
+    const files = [{ path: 'schema.sql', patch, additions: 2, deletions: 2 }];
+    expect(findReviewSearchMatches(files, 'comment').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 2],
+      ['addition', 3],
+    ]);
+    expect(findReviewSearchMatches(files, 'select 4').map(match => [match.side, match.lineNumber, match.altLineNumber])).toEqual([
+      ['context', 4, 4],
+    ]);
+  });
+
   it('returns short labels for diff sides', () => {
     expect(getReviewSearchSideLabel('addition')).toBe('new');
     expect(getReviewSearchSideLabel('deletion')).toBe('old');

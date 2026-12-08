@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import katex from 'katex';
+import { extractCandidateCodePaths } from '@plannotator/core/extract-code-paths';
 import { InlineMarkdown, resetCrossRepoRefsWithoutRepo, resetDigitHexIssueRefs, setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, trimUrlTail } from './InlineMarkdown';
 import { CodePathValidationContext, type CodePathValidationContextValue } from './CodePathValidationContext';
 import { getMathRenderer, getMathRendererSource, resetMathRenderer, setMathRenderer } from '../utils/math';
@@ -9,6 +10,18 @@ import { getMathRenderer, getMathRendererSource, resetMathRenderer, setMathRende
 function renderInline(text: string): string {
   return renderToStaticMarkup(createElement(InlineMarkdown, { text }));
 }
+
+test('renders a validated code-file link immediately after an HTML comment', () => {
+  const text = 'See<!-- src/hidden.ts -->src/real.ts for details.';
+  const validated: CodePathValidationContextValue['validated'] = new Map();
+  for (const path of extractCandidateCodePaths(text)) {
+    if (path === 'src/real.ts') validated.set(path, { status: 'found', resolved: path });
+  }
+  const html = renderToStaticMarkup(createElement(CodePathValidationContext.Provider, {
+    value: { ready: true, validated },
+  }, createElement(InlineMarkdown, { text, onOpenCodeFile: () => {} })));
+  expect(html).toContain('title="View: src/real.ts"');
+});
 
 describe('trimUrlTail', () => {
   test('trims trailing period', () => {

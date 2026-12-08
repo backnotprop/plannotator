@@ -75,8 +75,12 @@ export type T3LocalSend =
   | { sent: true }
   /** No T3 server runs for this home: nothing was sent. */
   | { notRunning: string }
-  /** Anything else: it may have gone. */
-  | { unknown: string };
+  /**
+   * Anything else: it may have gone. `failed`: T3's command ended by itself
+   * with an error (not out of time): `thread_gone` when T3 has no such thread
+   * (nothing was taken), `error` for any other (a turn may still have gone in).
+   */
+  | { unknown: string; failed?: "thread_gone" | "error" };
 
 /**
  * Which way a reply to a T3 thread went, or that it waits: `mod` (the Claude Code mod in the thread's Claude),
@@ -328,8 +332,9 @@ export function createT3Local(options: {
         shown.set(t3Thread, now());
         return { sent: true };
       }
-      if (!result.timedOut && T3_NOT_RUNNING.test(last)) return { notRunning: last };
-      return { unknown: result.timedOut ? "no answer" : last || `exit ${result.exitCode}` };
+      if (result.timedOut) return { unknown: "no answer" };
+      if (T3_NOT_RUNNING.test(last)) return { notRunning: last };
+      return { unknown: last || `exit ${result.exitCode}`, failed: T3_THREAD_GONE.test(last) ? "thread_gone" : "error" };
     },
     read: async (t3Thread, marker) => {
       if (!running()) return "unknown";

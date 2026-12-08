@@ -1,5 +1,5 @@
 /**
- * The native app's contract helpers (apps/mobile/contract,
+ * The phone contract's helpers (apps/mobile/contract,
  * docs/agent-guides/mobile.md), checked on fixed inputs only. Whether the
  * committed contract files are in step with the product, and the generators'
  * own rules on the live product (door.json, the schema, the words), is

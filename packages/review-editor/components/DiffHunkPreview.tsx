@@ -1,6 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { FileDiff } from '@pierre/diffs/react';
 import { getSingularPatch } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+import { PIERRE_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
 import type { DiffLineBgIntensity } from '@plannotator/shared/config';
 import { extendThemeSwitch, useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { useConfigValue } from '@plannotator/ui/config';
@@ -89,7 +91,7 @@ export const DiffHunkPreview: React.FC<DiffHunkPreviewProps> = ({
         : shown.startsWith('--- ')
           ? `diff --git a/file b/file\n${shown}`
           : `diff --git a/file b/file\n--- a/file\n+++ b/file\n${shown}`;
-      return getSingularPatch(patch);
+      return getSingularPatch(withBlankContextPrefixes(patch));
     } catch {
       return undefined;
     }
@@ -140,6 +142,8 @@ export const DiffHunkPreview: React.FC<DiffHunkPreviewProps> = ({
             diffStyle: 'unified',
             disableLineNumbers: true,
             overflow: 'wrap',
+            // Long lines drawn whole, never cut (pierre-long-lines.ts).
+            ...PIERRE_LONG_LINE_OPTIONS,
             // A narrowed hunk starts mid-file; Pierre would otherwise spend a
             // row on an "N unmodified lines" separator for the lines it cut
             // (which are not even unmodified on a new file).

@@ -5,10 +5,10 @@
  * CodeNavRuntime implementation to run subprocess commands.
  */
 
-function validateFilePath(filePath: string): void {
-  if (filePath.includes("..") || filePath.startsWith("/")) {
-    throw new Error("Invalid file path");
-  }
+import { parseDiffGitHeader, parseDiffMetadataPathLines, patchHeaderLines, splitPatchFiles } from "./diff-paths";
+
+function isSafeFilePath(filePath: string): boolean {
+  return !filePath.includes("..") && !filePath.startsWith("/");
 }
 
 // ---------------------------------------------------------------------------
@@ -34,7 +34,8 @@ export interface CodeNavLocation {
 }
 
 export interface CodeNavResponse {
-  backend: "search" | "unavailable";
+  /** `external`: answered by the resolver at PLANNOTATOR_CODE_NAV_URL. */
+  backend: "search" | "external" | "unavailable";
   complete: boolean;
   definitions: CodeNavLocation[];
   references: CodeNavLocation[];
@@ -109,7 +110,7 @@ export interface CodeNavHoverReference {
 }
 
 export interface CodeNavHoverResponse {
-  backend: "search" | "unavailable";
+  backend: "search" | "external" | "unavailable";
   /** Tier 1 widens this to 'syntax', Tier 2 to 'index'. */
   source: "search";
   symbol: string;
@@ -337,6 +338,9 @@ function isAncestorOfOrigin(
   return true;
 }
 
+/** rg's `--max-count`: it reports this many matching lines of a file, then stops reading it. */
+const RG_MAX_COUNT = 50;
+
 export function buildRgArgs(
   symbol: string,
   language?: string,
@@ -353,7 +357,7 @@ export function buildRgArgs(
     "--line-number",
     "--column",
     "--max-count",
-    "50",
+    String(RG_MAX_COUNT),
     "--max-filesize",
     "1M",
     "--no-messages",
@@ -395,9 +399,15 @@ export function buildRgArgs(
 // rg JSON output parsing
 // ---------------------------------------------------------------------------
 
+/** rg sends text that is not valid UTF-8 as base64 `bytes`, with no `text`. */
+interface RgText {
+  text?: string;
+  bytes?: string;
+}
+
 interface RgMatchData {
-  path: { text: string };
-  lines: { text: string };
+  path: RgText;
+  lines: RgText;
   line_number: number;
   submatches: Array<{ start: number; end: number }>;
 }
@@ -417,25 +427,37 @@ export function normalizeRgPath(
   return slashed.startsWith("./") ? slashed.slice(2) : slashed;
 }
 
+/** A line's text, decoded leniently from `bytes` when rg could not send it as text. */
+function rgLineText(lines: RgText | undefined): string | null {
+  if (typeof lines?.text === "string") return lines.text;
+  if (typeof lines?.bytes !== "string") return null;
+  return Buffer.from(lines.bytes, "base64").toString("utf8");
+}
+
 export function parseRgJsonOutput(
   stdout: string,
   symbol: string,
   language?: string,
   originFilePath?: string,
+  platform: string = process.platform,
 ): CodeNavLocation[] {
   const locations: CodeNavLocation[] = [];
   const originLocations: CodeNavLocation[] = [];
   const lines = stdout.split("\n");
   // The origin path as it appears inside rg's JSON, so lines past the cap that
-  // cannot be the origin file are skipped without being parsed.
-  const originInJson = originFilePath
-    ? JSON.stringify(originFilePath).slice(1, -1)
-    : "";
+  // cannot be the origin file are skipped without being parsed. On Windows rg
+  // prints it with backslashes; normalizeRgPath takes either separator there.
+  const originsInJson = !originFilePath
+    ? []
+    : [
+        originFilePath,
+        ...(platform === "win32" ? [originFilePath.replaceAll("/", "\\")] : []),
+      ].map((path) => JSON.stringify(path).slice(1, -1));
 
   for (const line of lines) {
     if (locations.length >= PARSE_CAP) {
       if (!originFilePath) break;
-      if (!line.includes(originInJson)) continue;
+      if (!originsInJson.some((origin) => line.includes(origin))) continue;
     }
     if (!line.trim()) continue;
 
@@ -449,12 +471,26 @@ export function parseRgJsonOutput(
     if (parsed.type !== "match") continue;
 
     const d = parsed.data;
-    const filePath = normalizeRgPath(d.path.text);
+    // rg sends a path or line that is not valid UTF-8 as `bytes`, with no text.
+    // On Windows those past the cap were never read. Reading one would throw.
+    if (
+      platform === "win32" &&
+      locations.length >= PARSE_CAP &&
+      (d.path.text === undefined || d.lines.text === undefined)
+    ) {
+      continue;
+    }
+    // A path in `bytes` names a file the file endpoint could not open: skip it.
+    if (typeof d.path.text !== "string") continue;
+    const filePath = normalizeRgPath(d.path.text, platform);
     // rg's parallel output order is arbitrary. Keep origin-file matches even
     // after the repository-wide cap, so ranking can still prefer that file.
     const target = filePath === originFilePath ? originLocations : locations;
     if (target.length >= PARSE_CAP) continue;
-    const snippet = d.lines.text.trimEnd();
+    // A line in `bytes` is still a match: show it, invalid bytes as U+FFFD.
+    const lineText = rgLineText(d.lines);
+    if (lineText === null) continue;
+    const snippet = lineText.trimEnd();
     const column = d.submatches?.[0]?.start ?? 0;
     const kind = classifyMatch(snippet, symbol, language);
 
@@ -519,12 +555,20 @@ export function classifyMatch(
 // Ranking
 // ---------------------------------------------------------------------------
 
+/**
+ * Definitions a response keeps when references alone would fill it. More than
+ * one, because the client jumps straight to a definition that is the only one.
+ */
+const DEFINITION_ROOM = 5;
+
 export function rankLocations(
   locations: CodeNavLocation[],
   context: {
     sourceFilePath: string;
     changedFiles: string[];
     isTestFile: boolean;
+    /** Give the best-ranked definitions their places before any reference. */
+    keepDefinitions?: boolean;
   },
   cap = 50,
 ): { definitions: CodeNavLocation[]; references: CodeNavLocation[]; capped: boolean } {
@@ -547,7 +591,19 @@ export function rankLocations(
   }
 
   const sorted = [...locations].sort((a, b) => score(b) - score(a));
-  const truncated = sorted.slice(0, cap);
+  let truncated = sorted.slice(0, cap);
+
+  if (context.keepDefinitions) {
+    const kept = sorted
+      .filter((l) => l.kind === "definition")
+      .slice(0, Math.min(DEFINITION_ROOM, cap));
+    truncated = [
+      ...kept,
+      ...sorted
+        .filter((l) => l.kind === "reference")
+        .slice(0, cap - kept.length),
+    ];
+  }
 
   return {
     definitions: truncated.filter((l) => l.kind === "definition"),
@@ -563,15 +619,19 @@ export function rankLocations(
 export function extractChangedFiles(patch: string | null): string[] {
   if (!patch) return [];
   const set = new Set<string>();
-  // A header is a `\n` line that starts with `diff --git `, never text after a
-  // lone `\r`, U+2028 or U+2029 inside a changed line (`m` alone would match
-  // there). `m` stays so a CRLF header's path ends before its `\r`, as before.
-  for (const line of patch.split("\n")) {
-    if (!line.startsWith("diff --git ")) continue;
-    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(line);
-    if (!m || m.index !== 0) continue;
-    set.add(m[1]);
-    set.add(m[2]);
+  for (const file of splitPatchFiles(patch).files) {
+    const lines = patchHeaderLines(file);
+    // Git quotes each side independently, but rename and copy metadata puts each path on its own line.
+    const metadata = parseDiffMetadataPathLines(lines);
+    if (metadata.oldPath && metadata.newPath) {
+      set.add(metadata.oldPath);
+      set.add(metadata.newPath);
+      continue;
+    }
+    // The header parser reads a CRLF header's paths without its trailing `\r`.
+    const { oldPath, newPath } = parseDiffGitHeader(lines[0] ?? "");
+    if (oldPath) set.add(oldPath);
+    if (newPath) set.add(newPath);
   }
   return [...set];
 }
@@ -592,9 +652,7 @@ export function validateCodeNavRequest(
   if (typeof b.filePath !== "string" || !b.filePath.trim()) {
     return "Missing filePath";
   }
-  try {
-    validateFilePath(b.filePath as string);
-  } catch {
+  if (!isSafeFilePath(b.filePath)) {
     return "Invalid filePath";
   }
   if (b.side !== "old" && b.side !== "new") {
@@ -610,6 +668,227 @@ export function validateCodeNavRequest(
 
 let rgAvailable: boolean | null = null;
 
+/**
+ * An external resolver (a language-server bridge, a SCIP index) answers before
+ * the search when this names its URL. It gets the request plus `cwd` and
+ * `changedFiles` as a JSON POST and answers with a `CodeNavResponse`.
+ */
+export const CODE_NAV_URL_ENV = "PLANNOTATOR_CODE_NAV_URL";
+
+/** Asked first, so kept short: the search still has the rest of the budget. */
+const EXTERNAL_TIMEOUT_MS = 1500;
+const EXTERNAL_RESULT_CAP = 50;
+
+/**
+ * Stricter than isSafeFilePath, which guards paths the browser sent: these come
+ * from an external service, and the hover reads the file and the viewer opens
+ * it as given. Builds on isSafeFilePath, so whatever passes here the hover can
+ * read.
+ */
+function isRepoRelativePath(path: string): boolean {
+  if (!path || !isSafeFilePath(path) || path.includes("\\") || path.includes("\0")) return false;
+  if (/^[A-Za-z]:/.test(path)) return false;
+  return !path.split("/").some((segment) => segment === "" || segment === ".");
+}
+
+function isExternalLocation(value: unknown): value is CodeNavLocation {
+  if (!value || typeof value !== "object") return false;
+  const loc = value as Record<string, unknown>;
+  return (
+    (loc.kind === "definition" || loc.kind === "reference") &&
+    (loc.confidence === "likely" || loc.confidence === "possible") &&
+    typeof loc.filePath === "string" &&
+    isRepoRelativePath(loc.filePath) &&
+    Number.isInteger(loc.line) && (loc.line as number) >= 1 &&
+    Number.isInteger(loc.column) && (loc.column as number) >= 1 &&
+    typeof loc.snippet === "string"
+  );
+}
+
+const externalWarnings = new Set<string>();
+
+/** Falling back is silent to the reader, so a misconfigured URL says why once per reason. */
+function warnExternalOnce(reason: string): null {
+  if (!externalWarnings.has(reason)) {
+    externalWarnings.add(reason);
+    console.warn(`[code-nav] ${CODE_NAV_URL_ENV}: ${reason}; using the built-in search.`);
+  }
+  return null;
+}
+
+/**
+ * The external resolver's answer, or null for anything but a usable one:
+ * unset, unreachable, slow, a non-OK status, malformed, `backend:
+ * "unavailable"`, or nothing found. Null means the caller searches as if no
+ * resolver were configured.
+ */
+async function resolveExternal(
+  request: CodeNavRequest,
+  cwd: string,
+  changedFiles: string[],
+  timeoutMs: number,
+): Promise<Pick<CodeNavResponse, "definitions" | "references" | "complete"> & { capped: boolean } | null> {
+  const url = process.env[CODE_NAV_URL_ENV]?.trim();
+  if (!url || timeoutMs <= 0) return null;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      // Only the known fields: the request object is the browser's body.
+      body: JSON.stringify({
+        symbol: request.symbol,
+        filePath: request.filePath,
+        line: request.line,
+        charStart: request.charStart,
+        side: request.side,
+        language: request.language,
+        cwd,
+        changedFiles,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: "error",
+    });
+    if (!res.ok) return warnExternalOnce(`status ${res.status}`);
+    const body = (await res.json()) as Record<string, unknown> | null;
+    if (!body || typeof body !== "object") return warnExternalOnce("answer is not an object");
+    if (body.backend === "unavailable") return null;
+    if (!Array.isArray(body.definitions) || !Array.isArray(body.references)) {
+      return warnExternalOnce("definitions or references is not a list");
+    }
+    if (!body.definitions.every(isExternalLocation) || !body.references.every(isExternalLocation)) {
+      return warnExternalOnce("a location is malformed or not repo-relative");
+    }
+    // The same exclusions as the search (node_modules, dist, ...), so both backends show the same files.
+    const allowed = (loc: CodeNavLocation) => isCodeNavPathAllowed(loc.filePath, request.filePath);
+    const definitions = body.definitions.filter(allowed);
+    const references = body.references.filter(allowed);
+    // A resolver that knows nothing (another language, an index without the file) must not hide the search.
+    if (definitions.length === 0 && references.length === 0) return null;
+    const defs = definitions.slice(0, EXTERNAL_RESULT_CAP);
+    const refs = references.slice(0, EXTERNAL_RESULT_CAP - defs.length);
+    return {
+      definitions: defs,
+      references: refs,
+      complete: body.complete !== false,
+      capped: defs.length + refs.length < definitions.length + references.length,
+    };
+  } catch (err) {
+    const reason = err instanceof Error && err.name === "TimeoutError"
+      ? `no answer within ${timeoutMs} ms`
+      : `request failed (${err instanceof Error ? err.message : String(err)})`;
+    return warnExternalOnce(reason);
+  }
+}
+
+/**
+ * Search `files` again past RG_MAX_COUNT, for the definitions rg had not
+ * reached. Null when they cannot be told for sure: a file that reaches the
+ * limit here fills the parse cap by itself.
+ */
+async function findDefinitionsIn(
+  files: string[],
+  runtime: CodeNavRuntime,
+  request: CodeNavRequest,
+  cwd: string,
+  timeoutMs: number,
+): Promise<CodeNavLocation[] | null> {
+  if (timeoutMs <= 0) return null;
+  try {
+    const result = await runtime.runCommand(
+      "rg",
+      [
+        "--json",
+        "--line-number",
+        "--column",
+        "--max-count",
+        String(PARSE_CAP),
+        "--no-messages",
+        "--word-regexp",
+        "--",
+        escapeRegex(request.symbol),
+        ...files.map((file) => `./${file}`),
+      ],
+      { cwd, timeoutMs },
+    );
+    if (result.exitCode !== 0) return null;
+    const all = parseRgJsonOutput(result.stdout, request.symbol, request.language);
+    return all.length < PARSE_CAP
+      ? all.filter((l) => l.kind === "definition")
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A comment, by how the line starts. `#[` opens a Rust attribute. */
+const COMMENT_LINE = /^\s*(?:\/\/|\/?\*|#(?!\[))/;
+
+/** A file named as a test, `a.test.ts` or `a.spec.ts`. Nothing imports from one. */
+const TEST_FILE_NAME = /\.(?:test|spec)\.[^/]*$/i;
+
+/** An indented `const`, `let` or `var` with no `export`: a local of some function. */
+function isLocal(loc: CodeNavLocation, request: CodeNavRequest): boolean {
+  if (!/^\s+(?!\s|export\b)/.test(loc.snippet)) return false;
+  const { symbolKind } = classifyMatchDetailed(
+    loc.snippet,
+    request.symbol,
+    request.language,
+  );
+  return symbolKind === "const" || symbolKind === "variable";
+}
+
+/**
+ * Can a use in the request's file mean this definition? Not a comment that
+ * reads like one, nor one in another test file, nor one in a test when the
+ * file is no test, nor a local of a function in another file, nor a local
+ * further down the same file (a local comes before its uses).
+ */
+function canBeMeant(loc: CodeNavLocation, request: CodeNavRequest): boolean {
+  if (COMMENT_LINE.test(loc.snippet)) return false;
+  if (loc.filePath === request.filePath) {
+    return loc.line < request.line || !isLocal(loc, request);
+  }
+  if (TEST_FILE_NAME.test(loc.filePath)) return false;
+  if (isTestFile(loc.filePath) && !isTestFile(request.filePath)) return false;
+  return !isLocal(loc, request);
+}
+
+/**
+ * `found` plus the definitions rg stopped short of, when the origin's own
+ * references would take every place in the response and it shows no definition
+ * of its own. Null when that is not the case, when the definitions are not all
+ * known, or when none of them can be the one.
+ */
+async function withHiddenDefinitions(
+  found: CodeNavLocation[],
+  runtime: CodeNavRuntime,
+  request: CodeNavRequest,
+  cwd: string,
+  timeoutMs: number,
+): Promise<CodeNavLocation[] | null> {
+  const perFile = new Map<string, CodeNavLocation[]>();
+  for (const loc of found) {
+    const rows = perFile.get(loc.filePath);
+    if (rows) rows.push(loc);
+    else perFile.set(loc.filePath, [loc]);
+  }
+  // Files rg stopped reading before it saw a definition in them.
+  const cutOff = [...perFile]
+    .filter(
+      ([, rows]) =>
+        rows.length >= RG_MAX_COUNT && rows.every((l) => l.kind === "reference"),
+    )
+    .map(([filePath]) => filePath);
+  if (!cutOff.includes(request.filePath)) return null;
+
+  const hidden = await findDefinitionsIn(cutOff, runtime, request, cwd, timeoutMs);
+  if (!hidden) return null;
+  const all = [...hidden, ...found];
+  return all.some((l) => l.kind === "definition" && canBeMeant(l, request))
+    ? all
+    : null;
+}
+
 export async function resolveCodeNav(
   runtime: CodeNavRuntime,
   request: CodeNavRequest,
@@ -622,6 +901,24 @@ export async function resolveCodeNav(
   options?: { timeoutMs?: number },
 ): Promise<CodeNavResponse> {
   const start = Date.now();
+  const timeoutMs = options?.timeoutMs ?? 5000;
+
+  const external = await resolveExternal(
+    request,
+    cwd,
+    changedFiles,
+    Math.min(EXTERNAL_TIMEOUT_MS, timeoutMs),
+  );
+  if (external) {
+    return {
+      backend: "external",
+      complete: external.complete,
+      definitions: external.definitions,
+      references: external.references,
+      searchScope: "head",
+      stats: { elapsedMs: Date.now() - start, capped: external.capped },
+    };
+  }
 
   if (rgAvailable === null) {
     const check = await runtime.runCommand("rg", ["--version"], {
@@ -644,10 +941,8 @@ export async function resolveCodeNav(
 
   const args = buildRgArgs(request.symbol, request.language, request.filePath);
 
-  const result = await runtime.runCommand("rg", args, {
-    cwd,
-    timeoutMs: options?.timeoutMs ?? 5000,
-  });
+  const searchStart = Date.now();
+  const result = await runtime.runCommand("rg", args, { cwd, timeoutMs });
 
   // Exit code 1 = no matches (normal), exit code 2 = error
   if (result.exitCode === 2) {
@@ -661,17 +956,33 @@ export async function resolveCodeNav(
     };
   }
 
-  const locations = parseRgJsonOutput(
+  const parsed = parseRgJsonOutput(
     result.stdout,
     request.symbol,
     request.language,
     request.filePath,
-  ).filter((loc) => isCodeNavPathAllowed(loc.filePath, request.filePath));
+  );
+  const found = parsed.filter((loc) =>
+    isCodeNavPathAllowed(loc.filePath, request.filePath),
+  );
 
-  const ranked = rankLocations(locations, {
+  // Only a search that saw every match can tell which definitions there are.
+  const complete = result.exitCode === 0 && parsed.length < PARSE_CAP;
+  const withHidden = complete
+    ? await withHiddenDefinitions(
+        found,
+        runtime,
+        request,
+        cwd,
+        timeoutMs - (Date.now() - searchStart),
+      )
+    : null;
+
+  const ranked = rankLocations(withHidden ?? found, {
     sourceFilePath: request.filePath,
     changedFiles,
     isTestFile: isTestFile(request.filePath),
+    keepDefinitions: withHidden !== null,
   });
 
   return {
@@ -937,12 +1248,7 @@ async function readDefinitionFile(
   filePath: string,
   cwd: string,
 ): Promise<string[] | null> {
-  if (!runtime.readFile) return null;
-  try {
-    validateFilePath(filePath);
-  } catch {
-    return null;
-  }
+  if (!runtime.readFile || !isSafeFilePath(filePath)) return null;
   let content: string | null = null;
   try {
     content = await runtime.readFile(filePath, { cwd });
@@ -1027,7 +1333,7 @@ export async function resolveCodeNavHover(
 
   return {
     ...base,
-    backend: "search",
+    backend: resolved.backend,
     definition,
     // Exactly two candidates: name the runner-up. Three or more and the top
     // match is too weak to name a second, so the extras stay in the panel.

@@ -1,0 +1,47 @@
+/* New message's "Starts in" beside Send, its menu, and a running session's "Runs in …" (packages/inbox/compose/StartsIn.tsx;
+   approval "new-message-starts-in"). Quiet words like the model button: muted, the runtime's name in the text colour. */
+.pn-inbox .ib-cp-sinfoot { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; height: 34px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: pointer; }
+.pn-inbox .ib-cp-sinfoot:hover { color: var(--foreground); }
+.pn-inbox .ib-cp-sinfoot[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); }
+:root.light .pn-inbox .ib-cp-sinfoot[aria-expanded="true"] { background: var(--muted); }
+.pn-inbox .ib-cp-sinfoot:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-cp-sinbtn > svg { flex: none; }
+.ib-cp-sinbtn > .ib-cp-sinq { flex: none; }
+.ib-cp-sinbtn > .ib-cp-sinn { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--foreground); }
+.ib-cp-sinbtn > .ib-cp-sinlogo { width: 15px; height: 15px; color: var(--foreground); }
+/* Room beside Send: Delete draft gives way first (the foot never wraps). */
+.ib-cp-foot:has(> .ib-cp-sinbtn, > .ib-cp-runsin) > .ib-cp-del { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A running session's place, where the button would be: plain words, no control. */
+.ib-cp-runsin { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
+/* While the mic's line is up, the foot is the mic's. */
+.ib-cp-foot:has(.ib-vline) > :is(.ib-cp-sinbtn, .ib-cp-runsin) { display: none; }
+
+/* The menu opens under the dialog, its right edge at Send's; over the foot when the window has no room under it. */
+.ib-cp-picker.ib-cp-sin:not([data-phone]) { top: calc(100% + 8px); bottom: auto; left: auto; right: 12px; width: min(500px, calc(100% - 24px)); }
+.ib-cp-picker.ib-cp-sin:not([data-phone])[data-up] { top: auto; bottom: 64px; }
+.ib-cp-sin .ib-cp-lchcols { grid-template-columns: minmax(0, 1fr); grid-auto-columns: minmax(0, 1fr); }
+.ib-cp-list.ib-cp-lchcol[data-compose-starts-in-runs] { grid-template-columns: 18px minmax(0, 1fr) 16px; }
+.ib-cp-sinmark { display: inline-flex; align-items: center; color: var(--foreground); }
+.ib-cp-sinmark > :is(svg, img) { width: 15px; height: 15px; }
+.ib-cp-sinbtn > img.ib-cp-sinlogo { flex: none; border-radius: 3px; }
+.pn-inbox .ib-cp-opt.ib-cp-sinopt[aria-disabled="true"] { cursor: default; }
+.ib-cp-sin .ib-cp-opt.ib-cp-fnotice { align-items: flex-start; padding-top: 8px; padding-bottom: 8px; }
+.ib-cp-sin .ib-cp-fnotice > svg.ib-ic { margin-top: 2px; }
+.ib-cp-sin .ib-cp-fnotice > .ib-spin { flex: none; margin: 3px 2px 0 1px; }
+
+/* The runtime's own places (StartsInPlaces.tsx; approval "starts-in-places", variant B): the place column is the wider
+   one; under the default place, "Choose …" with its arrow opens the list in the same column, a "Find a …" field over it. */
+.ib-cp-picker.ib-cp-sin:not([data-phone]) { width: min(600px, calc(100% - 24px)); }
+.ib-cp-sin:not([data-phone]) .ib-cp-lchcols { grid-template-columns: minmax(0, 1fr); grid-auto-columns: minmax(0, 1.9fr); }
+.ib-cp-sinplaces { display: contents; }
+.ib-cp-sinchoose > svg.ib-ic { justify-self: end; color: var(--muted-foreground); }
+.ib-cp-sin .ib-cp-lchfilter { margin-bottom: 4px; }
+.ib-cp-sin .ib-cp-cap.ib-cp-sincap2 { margin: 4px -6px 0; padding-left: 14px; padding-right: 14px; border-top: 1px solid var(--ib-line); }
+
+/* A phone: the button sits in the start line under To, as the model button does; the menu is the picker's sheet. */
+.ib-cp-startline:has(> .ib-cp-sinbtn) { flex-wrap: wrap; row-gap: 0; }
+.ib-cp-startlineb.ib-cp-sinbtn { flex: none; max-width: 100%; background: transparent; color: var(--muted-foreground); font-weight: 400; }
+.ib-cp-picker[data-phone] .ib-cp-opt.ib-cp-sinopt { justify-content: flex-start; gap: 8px; }
+/* The logo slot keeps its width when empty (the background), so every name starts at the same place. */
+.ib-cp-picker[data-phone] .ib-cp-sinmark { flex: none; width: 18px; }
+.ib-cp-picker[data-phone] .ib-cp-sinopt > .ib-cp-check { margin-left: auto; }

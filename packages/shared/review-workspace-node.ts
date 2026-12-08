@@ -9,6 +9,7 @@ import {
   parseDiffMetadataPathLines,
   parseDiffMetadataPathToken,
   parsePatchPathToken,
+  splitPatchFiles,
 } from "./diff-paths";
 import { validateFilePath } from "./review-core";
 import { getFileBrowserMaxFiles } from "./resolve-file";
@@ -100,6 +101,10 @@ function rewritePatchLine(line: string, label: string): string {
 
 function rewritePatchChunk(chunk: string, label: string): string {
   const lines = chunk.split("\n");
+  // Paths are rewritten only in the file's header, before its first hunk: in
+  // a hunk, `--- a/x` is a removed line `-- a/x` and `+++ b/x` an added one.
+  const firstHunk = lines.findIndex((line) => line.startsWith("@@"));
+  const headerEnd = firstHunk === -1 ? lines.length : firstHunk;
   const fromFileLines = parseDiffFilePathLines(lines);
   const fromMetadata = parseDiffMetadataPathLines(lines);
   const fromHeader = parseDiffGitHeader(lines[0] ?? "");
@@ -114,21 +119,26 @@ function rewritePatchChunk(chunk: string, label: string): string {
     lines[0] = `diff --git ${formatPatchPathToken("a", prefixedOld)} ${formatPatchPathToken("b", prefixedNew)}`;
   }
 
-  return lines.map((line, index) => index === 0 ? line : rewritePatchLine(line, label)).join("\n");
+  return lines.map((line, index) => index === 0 || index >= headerEnd ? line : rewritePatchLine(line, label)).join("\n");
 }
 
+/**
+ * Files start only at a `diff --git ` that opens the patch or follows a `\n`
+ * (`splitPatchFiles`): a changed line holding a lone `\r`, U+2028 or U+2029
+ * before `diff --git a/x b/y` is content, not a chunk whose text gets
+ * prefixed as if it were a path.
+ */
 export function prefixWorkspacePatchPaths(rawPatch: string, label: string): string {
   if (!rawPatch.trim()) return rawPatch;
-  if (!rawPatch.includes("diff --git ")) {
+  const { prefix, files } = splitPatchFiles(rawPatch);
+  if (files.length === 0) {
     return rawPatch
       .split("\n")
       .map((line) => rewritePatchLine(line, label))
       .join("\n");
   }
 
-  const chunks = rawPatch.split(/^diff --git /m);
-  const prefix = chunks.shift() ?? "";
-  return prefix + chunks.map((chunk) => rewritePatchChunk(`diff --git ${chunk}`, label)).join("");
+  return prefix + files.map((file) => rewritePatchChunk(file, label)).join("");
 }
 
 export function resolveWorkspaceFilePath<T extends WorkspacePathEntry>(

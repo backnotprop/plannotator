@@ -17,6 +17,12 @@
  * does waits on a file. Each id is saved on the entry as it comes (`sent_files`); once all are there the write takes
  * its place in the queue and carries those ids in `args.attachments` (`sendWithFiles`), under its own key: the other
  * computer's door and store answer it once.
+ *
+ * The person's files go the same way. New message uploads its files to this Inbox whatever its To says, so a new
+ * message (or a launch) to another computer, and compose's "Send to that thread" into a thread there, name this
+ * Inbox's pending uploads in `uploads` (`windowOutboxFiles`). The forward holds them on the entry like an agent's, and
+ * the write goes with each one's id there in its place in `uploads`. An id this Inbox does not hold (a thread's reply
+ * box uploads straight to that computer) is left as it is.
  */
 
 import { readdirSync, statSync } from "node:fs";
@@ -24,7 +30,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { inboxAttachmentNameRefusal, INBOX_UPLOAD_MAX_BYTES, type InboxAttachment } from "@plannotator/core/inbox-types";
 import { JsonLines } from "@plannotator/shared/inbox/devices";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
-import { inboxUploadFromAttachment, inboxUploadNameRefusal } from "@plannotator/shared/inbox/uploads";
+import { inboxUploadFromAttachment, inboxUploadNameRefusal, readInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { classifyAnswer, INBOX_OUTBOX_DIR, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 
 /** One held file: this Inbox's pending upload and the name it goes under. */
@@ -109,8 +115,34 @@ export function outboxHeldUploadsOnDisk(dataDir: string): string[] {
   return outboxHeldUploads(entries.values());
 }
 
-/** The write as it is sent, its files named by their ids there. */
-function withAttachments(body: Record<string, unknown>, ids: readonly string[]): Record<string, unknown> {
+/** The window's writes whose `uploads` names the person's files: a new message (a launch too) and a reply. */
+const UPLOADS_ROUTE = /^messages(\/[^/]+\/reply)?$/;
+
+/**
+ * The files a window's write to another computer names that are this Inbox's own pending uploads, each once, in their
+ * order. None for any other route, and none for an id this Inbox does not hold (that computer's own).
+ */
+export function windowOutboxFiles(storeDir: string, route: string, body: Record<string, unknown>): OutboxFile[] {
+  if (!UPLOADS_ROUTE.test(route) || !Array.isArray(body.uploads)) return [];
+  const files: OutboxFile[] = [];
+  for (const id of body.uploads) {
+    if (files.some((file) => file.upload === id)) continue;
+    const held = readInboxUpload(storeDir, id);
+    if (held) files.push({ upload: held.upload_id, name: held.name });
+  }
+  return files;
+}
+
+/**
+ * The write as it is sent, its files named by their ids there: the person's in place of this Inbox's ids in `uploads`
+ * (order and that computer's own ids kept), an agent's answer's in `args.attachments`.
+ */
+function withAttachments(entry: OutboxEntry, ids: readonly string[]): Record<string, unknown> {
+  const { body } = entry;
+  if (UPLOADS_ROUTE.test(entry.route) && Array.isArray(body.uploads)) {
+    const there = new Map((entry.files ?? []).map((file, index) => [file.upload, ids[index]] as const));
+    return { ...body, uploads: body.uploads.map((id) => there.get(id) ?? id) };
+  }
   const args = body.args && typeof body.args === "object" ? (body.args as Record<string, unknown>) : {};
   return { ...body, args: { ...args, attachments: [...ids] } };
 }
@@ -118,12 +150,13 @@ function withAttachments(body: Record<string, unknown>, ids: readonly string[]):
 /**
  * Whether that computer refused the write for its files' ids, not for anything else (the thread deleted there, a
  * step it refuses): its send_message names an attachment it has no upload for (`attachments[i]`, as after its upload
- * sweep took them while it was away a day), or says an upload is gone.
+ * sweep took them while it was away a day), a message names an upload it does not hold (`uploads[i]`), or it says an
+ * upload is gone.
  */
 export function refusedForFiles(answer: OutboxAnswer): boolean {
   if (!answer || classifyAnswer(answer) !== "refused") return false;
   const body = answer.body && typeof answer.body === "object" ? (answer.body as { field?: unknown; code?: unknown }) : {};
-  return (typeof body.field === "string" && /^attachments(\[\d+\])?$/.test(body.field)) || body.code === "upload_not_found";
+  return (typeof body.field === "string" && /^(attachments|uploads)(\[\d+\])?$/.test(body.field)) || body.code === "upload_not_found";
 }
 
 /**
@@ -135,13 +168,13 @@ export function refusedForFiles(answer: OutboxAnswer): boolean {
 export const outboxFileKey = (entry: OutboxEntry, attempt: number, index: number) => `${entry.key}:files${attempt}:${index}`;
 
 /**
- * The write queue's try of an entry: its body, and for a held answer its files' ids there (all up by now: the queue
- * passes it by until they are). Refused for those ids (that computer forgot them), its files go again once
+ * The write queue's try of an entry: its body, and for a write held with files their ids there (all up by now: the
+ * queue passes it by until they are). Refused for those ids (that computer forgot them), its files go again once
  * (`forgot` true): the entry waits for them again and is not settled by this answer.
  */
 export async function sendWithFiles(entry: OutboxEntry, deps: { post: (body: Record<string, unknown>) => Promise<OutboxAnswer>; forgot: () => boolean }): Promise<OutboxAnswer> {
   if (!entry.files || entry.files.length === 0) return deps.post(entry.body);
-  const answer = await deps.post(withAttachments(entry.body, entry.sent_files ?? []));
+  const answer = await deps.post(withAttachments(entry, entry.sent_files ?? []));
   if (refusedForFiles(answer)) deps.forgot();
   return answer;
 }

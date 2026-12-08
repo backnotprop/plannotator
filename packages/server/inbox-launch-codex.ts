@@ -36,13 +36,15 @@ import { basename, dirname, join, resolve } from "node:path";
 import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
-import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME, readCodexEntry } from "./inbox-agents";
+import { readAgentFile } from "./agent-files";
+import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
+import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -65,6 +67,8 @@ const STOP_MS = 5_000;
 const NOTE_TITLE_MAX = 80;
 /** The longest line the app-server may write (a turn's whole command output can be one line): past it, the process is ended. */
 const LINE_MAX = 64 * 1024 * 1024;
+/** Maximum byte size read for a project `.codex/config.toml` layer (matches Claude's project cap). */
+export const CODEX_PROJECT_CONFIG_MAX_BYTES = 256 * 1024;
 
 // ── Pure helpers (unit-tested) ──
 
@@ -105,8 +109,26 @@ export function codexLoginStatusSignedOut(result: { exitCode: number; stdout: st
   return result.exitCode === 1 && /\bnot logged in\b/i.test(`${result.stderr}\n${result.stdout}`);
 }
 
-/** The thread note for a turn that failed: Codex's own words, one line. */
-export const codexTurnErrorNote = (error: string): string => launchTurnErrorNote("Codex", error);
+/** The `codex` a process ran, as the host's `available()` check found it: its resolved path and `--version`. */
+export interface CodexRan {
+  path: string;
+  version: string | null;
+}
+
+/** The server's refusal of a model the running Codex does not support ("The '<model>' model is not supported when …"). */
+const CODEX_MODEL_REFUSED = /\bmodel is not supported\b/i;
+
+/**
+ * The thread note for a turn that failed: Codex's own words, one line. A model refusal says which Codex the Inbox ran
+ * (a newer one may support that model), after the quoted words and whole, only when both its path and version are known.
+ */
+export function codexTurnErrorNote(error: string, ran: CodexRan | null = null): string {
+  const note = launchTurnErrorNote("Codex", error);
+  if (!ran?.version || !CODEX_MODEL_REFUSED.test(error) || [...ran.path].length > LAUNCH_TURN_ERROR_MAX) return note;
+  const path = launchNoteText(ran.path, LAUNCH_TURN_ERROR_MAX);
+  if (!path) return note;
+  return `${note}${/[.!?…]$/.test(note) ? "" : "."} The Inbox ran Codex ${ran.version} from ${path}; a newer Codex may support this model.`;
+}
 
 /** The thread note for a question the Inbox answered Cancel. */
 export function codexQuestionNote(title: unknown): string {
@@ -190,14 +212,9 @@ function gitdirOf(dotGit: string): string | null {
   return target ? resolve(dirname(dotGit), target) : null;
 }
 
-/**
- * The folder Codex keys a folder's trust by after the folder itself (codex git-utils `resolve_root_git_project_for_trust`):
- * the nearest folder with a `.git`; for a linked worktree, its main checkout, once the worktree's and the main
- * checkout's git metadata agree. Null when there is none, or for a `.git` file that is not a linked worktree.
- */
-export function codexTrustRoot(folder: string): string | null {
+/** Nearest directory with a real git boundary above `folder`, or null when outside a repository. */
+function nearestGitBoundary(folder: string): string | null {
   let base = isDir(folder) ? folder : dirname(folder);
-  let root: string | null = null;
   for (;;) {
     let dir = base;
     let candidate: string | null = null;
@@ -210,13 +227,20 @@ export function codexTrustRoot(folder: string): string | null {
       dir = dirname(dir);
     }
     const dotGit = join(candidate, ".git");
-    if (!isDir(dotGit) || existsSync(join(dotGit, "HEAD"))) {
-      root = candidate;
-      break;
-    }
+    if (!isDir(dotGit) || existsSync(join(dotGit, "HEAD"))) return candidate;
     if (dirname(candidate) === candidate) return null;
     base = dirname(candidate);
   }
+}
+
+/**
+ * The folder Codex keys a folder's trust by after the folder itself (codex git-utils `resolve_root_git_project_for_trust`):
+ * the nearest folder with a `.git`; for a linked worktree, its main checkout, once the worktree's and the main
+ * checkout's git metadata agree. Null when there is none, or for a `.git` file that is not a linked worktree.
+ */
+export function codexTrustRoot(folder: string): string | null {
+  const root = nearestGitBoundary(folder);
+  if (!root) return null;
   const dotGit = join(root, ".git");
   if (isDir(dotGit)) return root;
   const gitDir = gitdirOf(dotGit);
@@ -243,6 +267,172 @@ export function codexTrustRoot(folder: string): string | null {
   }
 }
 
+type TomlTable = Record<string, unknown>;
+const isTable = (value: unknown): value is TomlTable => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** A Codex config.toml's text parsed, once per check. Null: none, empty, or not valid TOML. */
+export function parseCodexConfig(text: string | null): TomlTable | null {
+  if (!text) return null;
+  try {
+    const parsed = Bun.TOML.parse(text) as unknown;
+    return isTable(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** ASCII letters folded, as Rust's `to_ascii_lowercase` / `eq_ignore_ascii_case` fold them. */
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/**
+ * The trust level `[projects."<key>"]` records, looked up as Codex looks it up (codex-rs/config/src/loader/mod.rs,
+ * `normalized_project_trust_keys` and `project_trust_for_lookup_key`): only entries with a `trust_level` count; on
+ * Windows the path loses a `\\?\` prefix and is ASCII-folded, then matches a key exactly or ignoring ASCII case (the
+ * smallest such key). Separators are never rewritten: Codex does not match `C:/repo` to `C:\repo`.
+ */
+function codexTrustLevelAt(projects: TomlTable, key: string, platform: NodeJS.Platform): string | undefined {
+  const levelOf = (k: string) => {
+    const entry = projects[k];
+    return isTable(entry) && typeof entry.trust_level === "string" ? entry.trust_level : undefined;
+  };
+  if (platform !== "win32") return Object.hasOwn(projects, key) ? levelOf(key) : undefined;
+  const lookup = asciiLower(key.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, ""));
+  if (Object.hasOwn(projects, lookup) && levelOf(lookup) !== undefined) return levelOf(lookup);
+  const match = Object.keys(projects)
+    .filter((k) => asciiLower(k) === lookup && levelOf(k) !== undefined)
+    .sort()[0];
+  return match === undefined ? undefined : levelOf(match);
+}
+
+/** Codex's decision for one folder: the first of `keys` (its own, its project root's, its trust root's) with a level. */
+function codexDirTrusted(projects: TomlTable | null, keys: readonly string[], platform: NodeJS.Platform): boolean {
+  if (!projects) return false;
+  for (const key of keys) {
+    const level = codexTrustLevelAt(projects, key, platform);
+    if (level !== undefined) return level === "trusted";
+  }
+  return false;
+}
+
+/** Codex's project root markers: `project_root_markers` in `CODEX_HOME/config.toml`, else `.git` (an empty list: no root). */
+function codexRootMarkers(config: TomlTable | null): readonly string[] {
+  const markers = config?.project_root_markers;
+  return Array.isArray(markers) && markers.every((m) => typeof m === "string") ? (markers as string[]) : [".git"];
+}
+
+/** The nearest folder from `folder` up holding a marker (a `.git` folder only with a `HEAD`), as Codex's `discover_project_root`. */
+function codexProjectRoot(folder: string, markers: readonly string[]): string | null {
+  if (markers.length === 0) return null;
+  for (let dir = folder; ; dir = dirname(dir)) {
+    for (const marker of markers) {
+      const at = join(dir, marker);
+      if (!existsSync(at) || (marker === ".git" && isDir(at) && !existsSync(join(at, "HEAD")))) continue;
+      return dir;
+    }
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+/** The project root's and trust root's keys, which every layer folder falls back to after its own. */
+const codexRootKeys = (root: string | null, trustRoot: string | null) => [...(root ? [root] : []), ...(trustRoot ? [realPathOr(trustRoot), trustRoot] : [])];
+
+/** From the project root (or `realFolder` alone when there is none) down to `realFolder`: lowest precedence first. */
+function codexLayerDirs(realFolder: string, root: string | null): string[] {
+  const dirs = [realFolder];
+  if (root) for (let dir = realFolder; dir !== root && dirname(dir) !== dir; ) dirs.push((dir = dirname(dir)));
+  return dirs.reverse();
+}
+
+/** Folders whose `.codex/config.toml` Codex layers for `folder`, root to leaf (codex-rs/config/src/loader/mod.rs `discover_project_layers`). */
+export function codexProjectConfigDirs(folder: string, markers: readonly string[] = [".git"]): string[] {
+  const realFolder = realPathOr(folder);
+  return codexLayerDirs(realFolder, codexProjectRoot(realFolder, markers));
+}
+
+/** Whether Codex trusts `folder`'s own `.codex/` layer (decided per folder: a parent can be trusted while a child is not). */
+export function codexFolderTrusted(config: TomlTable | null, folder: string, platform: NodeJS.Platform = process.platform): boolean {
+  const realFolder = realPathOr(folder);
+  const projects = config && isTable(config.projects) ? config.projects : null;
+  const keys = [realFolder, folder, ...codexRootKeys(codexProjectRoot(realFolder, codexRootMarkers(config)), codexTrustRoot(realFolder))];
+  return codexDirTrusted(projects, keys, platform);
+}
+
+/**
+ * A trusted folder's `.codex/config.toml`, read only. A link (a dotfiles repo) is followed to its target as Codex
+ * follows it, bounded: the target must be a regular file (never a FIFO or device a read would block on), UTF-8, and at
+ * most CODEX_PROJECT_CONFIG_MAX_BYTES. Null: none, or one this check cannot read (that layer is skipped; the folder's
+ * other layers still count). A `.codex` that is CODEX_HOME is the person's own config, not a project layer (Codex skips it too).
+ */
+function readCodexProjectConfig(dir: string, codexHomeReal: string | null): TomlTable | null {
+  const dotCodex = join(dir, ".codex");
+  if (!isDir(dotCodex) || (codexHomeReal !== null && realPathOr(dotCodex) === codexHomeReal)) return null;
+  const read = readAgentFile(join(dotCodex, "config.toml"), CODEX_PROJECT_CONFIG_MAX_BYTES);
+  return read.kind === "file" ? parseCodexConfig(read.text) : null;
+}
+
+const inboxEntryOf = (config: TomlTable | null): unknown => {
+  const servers = config?.mcp_servers;
+  return isTable(servers) ? servers[INBOX_MCP_SERVER_NAME] : undefined;
+};
+
+/** Keys Codex refuses beside `command` (stdio) and beside `url` (streamable HTTP): codex-rs/config/src/mcp_types.rs. */
+const CODEX_STDIO_REFUSES = ["url", "bearer_token_env_var", "bearer_token", "http_headers_helper", "http_headers", "env_http_headers", "oauth", "oauth_resource", "auth"];
+const CODEX_HTTP_REFUSES = ["args", "env", "env_vars", "cwd", "bearer_token"];
+
+/**
+ * Whether Codex would start this merged `mcp_servers.plannotator-inbox` entry: not `enabled = false`, and a string
+ * `command` with none of the HTTP keys, or else a string `url` with none of the stdio keys. A repo root's `command`
+ * under a subfolder's `url` merges into one entry with both, which Codex refuses ("url is not supported for stdio").
+ */
+function codexMcpEntryUsable(entry: unknown): boolean {
+  if (!isTable(entry) || entry.enabled === false) return false;
+  const table: TomlTable = entry;
+  const set = (key: string) => table[key] !== undefined;
+  const text = (key: string) => typeof table[key] === "string" && (table[key] as string).trim().length > 0;
+  if (set("command")) return text("command") && !CODEX_STDIO_REFUSES.some(set);
+  return text("url") && !CODEX_HTTP_REFUSES.some(set);
+}
+
+/**
+ * Whether Codex started in `folder` gets the Inbox tool. A global entry always counts, as it always has here and in
+ * Settings → Agents, whatever a project says: project layers only add. Without one, Codex merges each trusted
+ * `.codex/config.toml` from the project root down to the folder, key by key, the closest winning (merge_toml_values;
+ * each folder's trust decided on its own), and the merged entry must be one Codex starts.
+ */
+function codexFolderHasInboxTool(config: TomlTable | null, folder: string, platform: NodeJS.Platform, codexHomeReal: string | null): boolean {
+  if (inboxEntryOf(config) !== undefined) return true;
+  const projects = config && isTable(config.projects) ? config.projects : null;
+  if (!projects) return false;
+  const realFolder = realPathOr(folder);
+  const root = codexProjectRoot(realFolder, codexRootMarkers(config));
+  const rootKeys = codexRootKeys(root, codexTrustRoot(realFolder));
+  let merged: unknown;
+  for (const dir of codexLayerDirs(realFolder, root)) {
+    if (!codexDirTrusted(projects, [...(dir === realFolder ? [realFolder, folder] : [dir]), ...rootKeys], platform)) continue;
+    const layer = inboxEntryOf(readCodexProjectConfig(dir, codexHomeReal));
+    if (layer === undefined) continue;
+    merged = isTable(layer) && isTable(merged) ? { ...merged, ...layer } : layer;
+  }
+  return codexMcpEntryUsable(merged);
+}
+
+/**
+ * Whether Codex has Plannotator's Inbox tool: with no `folders`, `CODEX_HOME/config.toml` has the entry; with
+ * `folders`, Codex started in at least one of them gets it (codexFolderHasInboxTool). `config` is the global file
+ * parsed once by the caller. The reads are synchronous: per folder a few stats up to its project root, and only a
+ * trusted folder's `.codex/config.toml` is read (at most CODEX_PROJECT_CONFIG_MAX_BYTES each).
+ */
+export function codexInboxMcpConfigured(
+  config: TomlTable | null,
+  folders: readonly string[] = [],
+  platform: NodeJS.Platform = process.platform,
+  codexHomeDir: string | null = null,
+): boolean {
+  if (folders.length === 0) return inboxEntryOf(config) !== undefined;
+  const codexHomeReal = codexHomeDir === null ? null : realPathOr(codexHomeDir);
+  return folders.some((folder) => codexFolderHasInboxTool(config, folder, platform, codexHomeReal));
+}
+
 export async function listCodexModels(codex: string, env: Readonly<Record<string, string>>, cwd: string, ms: number): Promise<LaunchChoiceLists | null> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
@@ -250,11 +440,9 @@ export async function listCodexModels(codex: string, env: Readonly<Record<string
   } catch {
     return null;
   }
-  const stdin = proc.stdin as { write(text: string): void; flush?(): void; end(): void };
-  const send = (message: Rpc) => {
-    stdin.write(`${JSON.stringify(message)}\n`);
-    stdin.flush?.();
-  };
+  const stdin = proc.stdin as ChildInput;
+  // A Codex gone before it answers ends its stdout, and the listing answers null.
+  const send = (message: Rpc) => void writeToChild(stdin, `${JSON.stringify(message)}\n`);
   const timer = setTimeout(() => proc.kill("SIGKILL"), ms);
   const data: unknown[] = [];
   try {
@@ -288,9 +476,7 @@ export async function listCodexModels(codex: string, env: Readonly<Record<string
     return null;
   } finally {
     clearTimeout(timer);
-    try {
-      stdin.end();
-    } catch {}
+    closeChildInput(stdin);
     setTimeout(() => proc.kill("SIGKILL"), 2_000).unref?.();
   }
 }
@@ -318,6 +504,18 @@ interface CodexProcess {
   ended: Promise<number>;
   /** An `error` notification's text for the running turn, kept for its `turn/completed`. */
   turnError: string | null;
+  /** The last turn's failure (its note is in the thread), by its turn id: null once a turn starts or one ends well. */
+  failed?: LaunchTurnError | null;
+  /** The item each turn not yet ended was handed for (`deliver`'s `item`), by turn id: what its failure's Try again sends. */
+  items?: Map<string, string | null>;
+  /** The last turn that ended, by id: a `turn/start` answer read after that turn's `turn/completed` keeps nothing in `items`. */
+  endedTurn?: string | null;
+  /**
+   * The `codex` this process runs: its resolved path, and the version the `available()` check found there when it
+   * spawned (null: no check of that path). Kept from the spawn, so an upgrade in place later never names the new
+   * version for this older process.
+   */
+  ran?: CodexRan;
 }
 
 /** A restart under way (`resume`): what cancelled it, and when it is over. */
@@ -336,9 +534,13 @@ class RpcError extends Error {
 }
 
 /** Codex as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
-export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs?: number; requestMs?: number } = {}) {
+export function createCodexLaunchHost(
+  ctx: LaunchHostContext,
+  options: { readyMs?: number; requestMs?: number; parseConfig?: (text: string | null) => TomlTable | null } = {},
+) {
   const readyMs = options.readyMs ?? READY_MS;
   const requestMs = options.requestMs ?? REQUEST_MS;
+  const parseConfig = options.parseConfig ?? parseCodexConfig;
   /** The person's Codex home: their login shell's `CODEX_HOME`, else the Inbox's, else `~/.codex` (as Codex finds it). */
   const homeEnv = () => ctx.shell()?.CODEX_HOME ?? ctx.ownEnv().CODEX_HOME;
   const codexHomeDir = () => codexHome(createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env: { HOME: ctx.homeDir, ...(homeEnv() ? { CODEX_HOME: homeEnv() } : {}) } }));
@@ -369,17 +571,12 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
     return p && !p.exited ? p : null;
   };
 
-  const write = (p: CodexProcess, message: Rpc): boolean => {
-    try {
-      const stdin = p.proc.stdin as { write(text: string): void; flush?(): void };
-      stdin.write(`${JSON.stringify(message)}\n`);
-      stdin.flush?.();
-      return true;
-    } catch {
-      // Gone: its exit is recorded by `ended`.
-      return false;
-    }
-  };
+  /**
+   * False when the write failed at once; `onGone` runs when it fails, at once or later (Codex gone: its exit is
+   * recorded by `ended`).
+   */
+  const write = (p: CodexProcess, message: Rpc, onGone?: () => void): boolean =>
+    writeToChild(p.proc.stdin as ChildInput, `${JSON.stringify(message)}\n`, onGone);
   const request = (p: CodexProcess, method: string, params: Rpc, ms = requestMs): Promise<Rpc> =>
     new Promise((resolveRpc, rejectRpc) => {
       if (p.exited) return rejectRpc(new RpcError("Codex is not running"));
@@ -398,11 +595,11 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
           rejectRpc(error);
         },
       });
-      if (!write(p, { id, method, params })) {
+      write(p, { id, method, params }, () => {
         clearTimeout(timer);
         p.waiters.delete(id);
         rejectRpc(new RpcError("Codex is not running"));
-      }
+      });
     });
 
   /** One note from the thread in the launch's thread (a failed turn, a question answered Cancel). */
@@ -447,6 +644,7 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
         const id = params.turn?.id;
         if (typeof id === "string") p.turn = { id, since: p.turn?.id === id ? p.turn.since : Date.now() };
         p.turnError = null;
+        p.failed = null;
         threads?.onChange();
         return;
       }
@@ -454,11 +652,21 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
         const turn = params.turn ?? {};
         if (!p.turn || p.turn.id === turn.id) p.turn = null;
         permissions?.turnEnded(p.thread);
+        p.failed = null;
+        // A turn not begun through `deliver` (none recorded) was for nothing Try again may send.
+        const item = typeof turn.id === "string" ? (p.items?.get(turn.id) ?? null) : null;
+        if (typeof turn.id === "string") p.items?.delete(turn.id);
+        p.endedTurn = typeof turn.id === "string" ? turn.id : null;
         if (turn.status === "failed") {
           const text = typeof turn.error?.message === "string" ? turn.error.message : (p.turnError ?? "");
           if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `codex ${p.thread}: the turn ended with an error: ${text.slice(0, 2000)}`);
-          ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error: ${text.slice(0, 200)}`);
-          note(p.launchId, p.thread, codexTurnErrorNote(text), `codex-error-${p.launchId}-${String(turn.id ?? "")}-${++notes}`, true);
+          // The `codex` this process was spawned from, as the check knew it then.
+          const ran: CodexRan | null = p.ran ?? null;
+          ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error (codex ${ran?.version ?? "of unknown version"} at ${ran?.path ?? "an unknown path"}): ${text.slice(0, 200)}`);
+          const key = `${String(turn.id ?? "")}-${++notes}`;
+          note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
+          // The run line's "couldn't answer" (`turnError`), until the next turn starts.
+          p.failed = { key, text, at: Date.now(), noted: true, item };
         }
         p.turnError = null;
         threads?.onChange();
@@ -510,7 +718,7 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null };
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null, ran: { path, version: checked?.path === path ? checked.version : null } };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -563,9 +771,7 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = p.exited;
       if (!p.exited) {
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         p.proc.kill("SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
@@ -619,9 +825,7 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
         ctx.startLog(p.launchId, `turn/interrupt: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
-    try {
-      (p.proc.stdin as { end(): void }).end();
-    } catch {}
+    closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
     p.proc.kill("SIGTERM");
@@ -642,6 +846,8 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
   };
 
   let choiceKey: string | null = null;
+  /** The `codex` the last passing `available()` check found, and its version: what a model refusal's note names. */
+  let checked: CodexRan | null = null;
   const choiceLists = launchChoiceCache(async () => {
     const e = await ctx.environment();
     const path = e.which("codex");
@@ -661,40 +867,25 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
     shellNames: ["CODEX_HOME"],
 
     /**
-     * `codex` on the plain env's PATH and new enough, the person's Codex has Plannotator's Inbox MCP entry (it is
-     * how a Codex session answers in the Inbox), and Codex has a login or a provider that requires no OpenAI account.
+     * `codex` on the plain env's PATH and new enough, the person's Codex has Plannotator's Inbox MCP entry (in
+     * `CODEX_HOME/config.toml`, or in a trusted project's `.codex/config.toml` layers when `folders` are checked),
+     * and Codex has a login or a provider that requires no OpenAI account.
      */
     async available(folders: readonly string[] = []): Promise<LaunchAvailability> {
       const e = await ctx.environment();
       const path = e.which("codex");
       if (!path) return { ok: false, missing: true, reason: "codex is not on the Inbox's PATH", code: "missing" };
-      const entry = readCodexEntry(join(codexHomeDir(), "config.toml"));
-      let connected = entry.kind === "ours" || entry.kind === "other";
-      if (!connected) {
-        try {
-          const config = Bun.TOML.parse(configText() ?? "") as { projects?: Record<string, { trust_level?: string }> };
-          connected = folders.some((folder) => {
-            const real = realPathOr(folder);
-            const root = codexTrustRoot(real);
-            const trust = [real, folder, ...(root ? [realPathOr(root), root] : [])]
-              .map((path) => config.projects?.[path])
-              .find((project) => project !== undefined);
-            if (trust?.trust_level !== "trusted") return false;
-            const projectPath = join(folder, ".codex", "config.toml");
-            const projectEntry = readCodexEntry(projectPath);
-            if (projectEntry.kind !== "ours" && projectEntry.kind !== "other") return false;
-            const projectConfig = Bun.TOML.parse(readFileSync(projectPath, "utf8")) as { mcp_servers?: Record<string, { enabled?: boolean }> };
-            return projectConfig.mcp_servers?.[INBOX_MCP_SERVER_NAME]?.enabled !== false;
-          });
-        } catch {
-          // Codex cannot read an invalid configuration either.
-        }
+      const codexDir = codexHomeDir();
+      const globalRead = readAgentFile(join(codexDir, "config.toml"));
+      const config = parseConfig(globalRead.kind === "file" ? globalRead.text : null);
+      if (!codexInboxMcpConfigured(config, folders, ctx.platform, codexDir)) {
+        return { ok: false, missing: false, reason: "Plannotator's Inbox is not connected to Codex (Settings → Agents)", code: "tool_off" };
       }
-      if (!connected) return { ok: false, missing: false, reason: "Plannotator's Inbox is not connected to Codex (Settings → Agents)", code: "tool_off" };
       const version = parseCodexCliVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
       const shown = version?.join(".") ?? null;
       if (!shown || !versionAtLeast(shown, CODEX_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `Codex ${shown ?? "?"} is older than ${CODEX_LAUNCH_MIN_VERSION}`, code: "too_old" };
       choiceKey = `${path}@${shown}`;
+      checked = { path, version: shown };
       const home = homeEnv();
       const status = await e.run([path, "login", "status"], { timeoutMs: 10_000, ...(home ? { env: { CODEX_HOME: home } } : {}) });
       if (codexLoginStatusSignedOut(status)) {
@@ -747,6 +938,11 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
       return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
     },
 
+    /** The failure its last turn's `turn/completed` said (its note is already in the thread), on this Inbox's process. */
+    turnError(_launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
+      return running(session)?.failed ?? null;
+    },
+
     /** A new app-server on the thread (`thread/resume`): the waiting reply then goes in as a turn (`deliver`). */
     async resume(launch: InboxLaunchRecord): Promise<ResumeResult> {
       const thread = launch.session_ref!;
@@ -780,7 +976,7 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
      * second turn, `turn/steer` into the running one. A restart under way is waited for. No answer in time: it may
      * have gone, and is never sent again (`uncertain`).
      */
-    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal): Promise<LaunchDelivery> {
+    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal, item?: string): Promise<LaunchDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
       const under = spawning.get(thread);
@@ -789,10 +985,19 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
       if (!p?.ready) return { failed: "Codex is not running" };
       if (signal.aborted) return { failed: "stopped" };
       const input = [{ type: "text", text, text_elements: [] }];
+      // The turn's item, for its failure's Try again (a steered one: the turn's latest).
+      // A turn whose `turn/completed` was read first (the same stdout chunk) is over: nothing is kept for it, and the
+      // failure it ended in, if any, is the item's.
+      const forTurn = (id: unknown) => {
+        if (typeof id !== "string") return;
+        if (id !== p.endedTurn) (p.items ??= new Map()).set(id, item ?? null);
+        else if (p.failed?.item === null) p.failed = { ...p.failed, item: item ?? null };
+      };
       try {
         const started = await request(p, "turn/start", { threadId: thread, input });
         const id = started.turn?.id;
-        if (typeof id === "string" && !p.turn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) p.turn = { id, since: Date.now() };
+        forTurn(id);
+        if (typeof id === "string" && id !== p.endedTurn && !p.turn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) p.turn = { id, since: Date.now() };
         threads?.onChange();
         return "delivered";
       } catch (error) {
@@ -800,7 +1005,9 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
         if (error instanceof RpcError && error.timedOut) return { uncertain: message };
         if (p.turn && !p.exited && !signal.aborted) {
           try {
-            await request(p, "turn/steer", { threadId: thread, expectedTurnId: p.turn.id, input });
+            const steered = p.turn.id;
+            await request(p, "turn/steer", { threadId: thread, expectedTurnId: steered, input });
+            if (p.turn?.id === steered) forTurn(steered);
             return "delivered";
           } catch (steer) {
             if (steer instanceof RpcError && steer.timedOut) return { uncertain: steer.message };
@@ -887,9 +1094,7 @@ export function createCodexLaunchHost(ctx: LaunchHostContext, options: { readyMs
       for (const p of procs.values()) {
         if (p.exited) continue;
         p.ending ??= "close";
-        try {
-          (p.proc.stdin as { end(): void }).end();
-        } catch {}
+        closeChildInput(p.proc.stdin as ChildInput);
         const timer = setTimeout(() => {
           if (!p.exited) p.proc.kill("SIGTERM");
         }, 2_000);

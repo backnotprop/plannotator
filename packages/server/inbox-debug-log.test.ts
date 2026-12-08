@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_DEBUG_BATCH_RECORDS, INBOX_DEBUG_BODY_BYTES, INBOX_DEBUG_ID_HEADER, INBOX_DEBUG_ON_HEADER, INBOX_DEBUG_PATH } from "@plannotator/shared/inbox/debug-log";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createInboxDebugLog, flushInboxDebugLogs, INBOX_DEBUG_PENDING_MAX_BYTES } from "./inbox-debug-log";
 
@@ -365,7 +366,7 @@ process.exit(143);
     );
     for (const mode of ["stop", "exit"]) {
       const logDir = join(dir, mode);
-      const run = Bun.spawnSync([process.execPath, script, mode, logDir], { env: { PATH: process.env.PATH ?? "", HOME: dir, PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLANNOTATOR_DATA_DIR: join(dir, "data"), NO_BROWSER: "1", PLANNOTATOR_TEST_SANDBOX: "1" }, stdout: "pipe", stderr: "pipe" });
+      const run = Bun.spawnSync([process.execPath, script, mode, logDir], { env: { PATH: process.env.PATH ?? "", HOME: dir, PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLANNOTATOR_DATA_DIR: join(dir, "data"), NO_BROWSER: "1", PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_TEST_SANDBOX: "1" }, stdout: "pipe", stderr: "pipe" });
       expect({ mode, code: run.exitCode }).toEqual({ mode, code: 143 });
       expect({ mode, seqs: seqs(join(logDir, "debug.log")) }).toEqual({ mode, seqs: Array.from({ length: 58 }, (_, i) => i) });
     }

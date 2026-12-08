@@ -11,6 +11,7 @@ import {
   inboxHashtags,
   inboxThreadNameKey,
   isInboxCardSeenOnlyChange,
+  isInboxCardPriorityOnlyChange,
   readInboxCard,
   type InboxCard,
   type InboxMessage,
@@ -46,6 +47,22 @@ export function personRenamesHere(prev: InboxMessage | undefined, next: InboxMes
 }
 
 /**
+ * The root's name came from an agent's `rename_thread` (`renameThreadByAgent`): its `named_by` names the root itself,
+ * where a reply's naming (`sendMessage`) names that reply.
+ */
+export function agentToolNamed(message: InboxMessage): boolean {
+  return message.named_by?.kind === "agent" && message.named_by.message_id === message.id;
+}
+
+/**
+ * An agent renamed a thread at this line (`renameThreadByAgent`, `rename_thread` tool): a later root line whose name
+ * an agent changed from what it had before. Never a reply's naming (`agentNamesHere`).
+ */
+export function agentRenamesHere(prev: InboxMessage | undefined, next: InboxMessage): boolean {
+  return !!prev && next.thread_id === next.id && !!next.thread_name && agentToolNamed(next) && prev.thread_name !== next.thread_name;
+}
+
+/**
  * The name a root's FIRST line gives it, or null: an agent's thread routes by it; a thread the person started
  * only keeps another open thread from taking it (`routes: false`).
  */
@@ -72,7 +89,7 @@ export function firstLineTagKeys(first: InboxMessage): string[] {
 
 /**
  * A card line as the Board reads it, given the card it read before (`prev`): old shapes in today's columns, a card
- * in Done holding every PR it links, `done_prs` and `initiative` kept from before when an older Inbox left them
+ * in Done holding every PR it links, `done_prs`, `initiative` and `priority` kept from before when an older Inbox left them
  * out. `heard`: the line is a real change (a drop's seen mark is not), so the card's unread seq moves to it.
  */
 export function cardAfter(prev: InboxCard | undefined, raw: InboxCard): { card: InboxCard; heard: boolean } {
@@ -80,7 +97,8 @@ export function cardAfter(prev: InboxCard | undefined, raw: InboxCard): { card: 
   if (card.column === "done") card = { ...card, done_prs: inboxCardDonePrs(card, card.done_prs ?? prev?.done_prs) };
   else if (card.done_prs === undefined && prev?.done_prs) card = { ...card, done_prs: prev.done_prs };
   if (raw.initiative === undefined && prev?.initiative) card = { ...card, initiative: prev.initiative };
-  return { card, heard: !prev || !isInboxCardSeenOnlyChange(prev, card) };
+  if (raw.priority === undefined && prev?.priority) card = { ...card, priority: prev.priority };
+  return { card, heard: !prev || !(isInboxCardSeenOnlyChange(prev, card) || isInboxCardPriorityOnlyChange(prev, card)) };
 }
 
 /** The PR event a thread-pull line is (an add, a remove, a re-add), or null for a state line, which is no event. */

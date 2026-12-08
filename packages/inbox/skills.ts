@@ -80,7 +80,7 @@ export function setReviewSkillsDiagrams(on: boolean): void {
 
 /**
  * A Plannotator skill's instructions (root `plannotator`: the review skills the
- * Inbox lists while Code review is on, `/create-routine` while Routines are on, `/picture-it` always, and `/canvas`
+ * Inbox lists while Code review is on, `/create-routine` while Routines are on, `/picture-it`, `/bro` and `/show-me` always, and `/canvas`
  * where the thread's canvas is), from the window's own text, never read from disk. Undefined for any other skill. A
  * review skill's chapter diagram lines ride `diagrams` (Chapter diagrams); `/canvas`'s text names `threadId`.
  */

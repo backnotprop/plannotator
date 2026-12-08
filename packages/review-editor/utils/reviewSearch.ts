@@ -1,18 +1,6 @@
-export type ReviewSearchSide = 'addition' | 'deletion' | 'context';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 
-const DIFF_METADATA_PREFIXES = [
-  'diff ',
-  'index ',
-  '--- ',
-  '+++ ',
-  'new file mode ',
-  'deleted file mode ',
-  'similarity index ',
-  'rename from ',
-  'rename to ',
-  'old mode ',
-  'new mode ',
-] as const;
+export type ReviewSearchSide = 'addition' | 'deletion' | 'context';
 
 const SNIPPET_CONTEXT = 28;
 
@@ -51,28 +39,31 @@ export interface SearchableLine {
   normalizedText: string;
 }
 
-function isDiffMetadataLine(line: string): boolean {
-  return DIFF_METADATA_PREFIXES.some(prefix => line.startsWith(prefix));
-}
-
 function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): SearchableLine[] {
-  const lines = file.patch.split('\n');
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  const lines = withBlankContextPrefixes(file.patch).split('\n');
   const searchableLines: SearchableLine[] = [];
 
   let oldLine = 0;
   let newLine = 0;
+  let inHunk = false;
 
   for (const line of lines) {
     const hunkMatch = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
     if (hunkMatch) {
       oldLine = parseInt(hunkMatch[1], 10) - 1;
       newLine = parseInt(hunkMatch[2], 10) - 1;
+      inHunk = true;
       continue;
     }
 
-    if (isDiffMetadataLine(line)) {
+    // File headers stand outside the hunks. Inside one, `--- x` is a removed
+    // line such as a SQL `-- x` comment and `+++ x` an added one.
+    if (line.startsWith('diff ')) {
+      inHunk = false;
       continue;
     }
+    if (!inHunk) continue;
 
     const prefix = line[0];
     const text = line.slice(1);

@@ -1,0 +1,165 @@
+/**
+ * The `coordinator` experimental switch's record (docs/agent-guides/inbox-coordinator.md): off by default, this
+ * computer only. Kept in one small file, `inbox/coordinators.json` (packages/server/inbox-coordinators.ts), never in
+ * the store's records, so nothing of it streams to a linked computer. Fields are only ever added.
+ */
+
+import type { CoordinatorNotRunning } from "./coordinator-wake";
+
+/**
+ * The Inbox's last wake of a coordinator whose session had ended (coordinator-wake.ts): when, and what it was for (the
+ * held threads with urgent news, and how many reminders). Kept until its session took the note or ran again.
+ */
+export interface CoordinatorWoke {
+  at: string;
+  threads: string[];
+  reminders: number;
+}
+
+/**
+ * The Inbox's wakes of a coordinator in a row that each ended again with no word from the person in its chat
+ * (coordinator-wake.ts, `COORDINATOR_WAKE_CAP`): how many, and when the first went. Gone once they Restart it or write there.
+ */
+export interface CoordinatorWakeStreak {
+  count: number;
+  since: string;
+}
+
+/** One thread a coordinator holds. Live while it has neither `done_at` nor `released_at` and its coordinator has not ended. */
+export interface InboxCoordinatorThread {
+  thread_id: string;
+  /** `started`: a new agent it started; `sent`: a new thread it opened to an agent already running; `adopted`: an existing thread it took on. */
+  how: "started" | "sent" | "adopted";
+  /** The coordinator's message this thread hangs under, when there is one. */
+  from_message_id: string | null;
+  added_at: string;
+  done_at?: string | null;
+  released_at?: string | null;
+  /**
+   * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state
+   * (`CoordinatorWatchState`) and what made it that state (`key`: the newest question still waiting, what says it is
+   * finished, the failure; kept as a short hash, `coordinatorWatchHash`), so the same state is told once and a new one
+   * is told again; `person`: the person's newest message there it was told of; `seen`: what the last note showed of it
+   * (coordinator-watch.ts `fingerprint`: the state, then each field hashed); `finished`: the hash of the last finish told,
+   * so a later turn that ends on the same reason is not told again; `ended`: when the watch first saw the thread's
+   * current stop or finish (`key`: `coordinatorEndKey`), which dates its `stopped` or `finished` event.
+   */
+  told?: { state: string; at: string; key?: string; person?: string; seen?: string; finished?: string; ended?: { key: string; at: string } } | null;
+  /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
+  status_line?: { text: string; at: string } | null;
+  /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
+  flagged?: InboxCoordinatorFlag[];
+}
+
+/** A question in a held thread the coordinator flagged: it proposes; the person decides. */
+export interface InboxCoordinatorFlag {
+  question_id: string;
+  /** Why it may no longer matter, in the coordinator's words. */
+  why: string;
+  /** The question's words as the coordinator quoted them, when it did. */
+  question?: string | null;
+  /** The chat message it hangs under, when there is one. */
+  from_message_id?: string | null;
+  at: string;
+  /** The person's answer: dismissed (it no longer matters) or kept (it still matters). */
+  decision?: "dismissed" | "kept" | null;
+  decided_at?: string | null;
+}
+
+/** A summary line the person cleared: its cleaned text, and when. */
+export interface InboxCoordinatorCleared {
+  text: string;
+  at: string;
+}
+
+/** How a coordinator runs: the person's, from its page. */
+export interface InboxCoordinatorSettings {
+  /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
+  starts_with: string | null;
+  /** At most this many of its started threads open at once. */
+  max_open: number;
+  /** Every project, or these project ids. */
+  looks_after: "all" | string[];
+}
+
+export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted";
+
+/** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */
+export interface InboxCoordinatorActivity {
+  kind: InboxCoordinatorActivityKind;
+  thread_id: string | null;
+  text: string;
+  at: string;
+}
+
+export interface InboxCoordinator {
+  /** `coo_<ulid>`. */
+  id: string;
+  /** The chat: a thread on this computer the person started with an agent the Inbox launched. */
+  thread_id: string;
+  /** The person's name for it; null reads as the chat's thread name. */
+  name: string | null;
+  managed: InboxCoordinatorThread[];
+  created_at: string;
+  ended_at?: string | null;
+  /** The coordinator's "since you were last here" lines, and when it wrote them. */
+  summary?: { text: string; at: string } | null;
+  /** The summary lines the person cleared, newest last: not drawn, now or when written again (coordinator-cleared.ts). */
+  cleared?: InboxCoordinatorCleared[];
+  /** The person's own instructions for it, kept in the Inbox (never in an agent's files), and when they were saved. */
+  instructions?: { text: string; at: string } | null;
+  /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */
+  settings?: InboxCoordinatorSettings;
+  /** Newest last. */
+  activity?: InboxCoordinatorActivity[];
+  /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
+  pointed?: { thread_id: string; at: string } | null;
+  /**
+   * Its last pass over the threads it holds: when it began, how many threads it looks at, and when it ended (null while
+   * it runs). The screen says "checking N threads" only while a pass runs (begun in the last `COORDINATOR_PASS_STALE_MS`
+   * and not ended), and "up to date" with the age of the last one that ended. `last_ended_at`: when the pass before
+   * this one ended (kept when a new one begins), so a pass that never ends reads as the last look that did.
+   */
+  pass?: { started_at: string; threads: number; ended_at: string | null; last_ended_at?: string | null } | null;
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): the held threads whose agent is stopped now (the launch
+   * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
+   */
+  stopped_threads?: string[];
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): its own session is not running and urgent news waits for it
+   * that the Inbox could not wake it for (coordinator-wake.ts). Absent: running, or nothing needs it, or an older Inbox.
+   */
+  not_running?: CoordinatorNotRunning;
+  /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
+  reminders?: InboxCoordinatorReminder[];
+  /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the 15-minute gap holds and a digest says since when). */
+  watched?: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
+}
+
+/** Events a reminder or a `wait` can be for (coordinator-events.ts). */
+export const COORDINATOR_EVENTS = ["asked", "answered", "person_wrote", "pr_opened", "pr_merged", "checks_done", "released", "failed", "stopped", "finished", "quiet"] as const;
+export type CoordinatorEvent = (typeof COORDINATOR_EVENTS)[number];
+
+/** A reminder the Inbox keeps for a coordinator: at a time, on an event in one of its threads, or after a thread is quiet. */
+export interface InboxCoordinatorReminder {
+  /** `rem_<ulid>`. */
+  id: string;
+  /** `at`: fires at `at`. `event`: once `thread_id` has `on` after `created_at`. `quiet`: once nothing moved there for `quiet_ms`. */
+  kind: "at" | "event" | "quiet";
+  at?: string | null;
+  thread_id?: string | null;
+  on?: CoordinatorEvent | null;
+  quiet_ms?: number | null;
+  note: string | null;
+  created_at: string;
+}
+
+/** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */
+export type InboxCoordinatorThreadState = "released" | "done" | "failed" | "ended" | "needs_you" | "stale" | "quiet" | "moving";
+
+/** `GET /api/inbox/coordinators`. */
+export interface InboxCoordinatorsWire {
+  serverSession: string;
+  coordinators: InboxCoordinator[];
+}

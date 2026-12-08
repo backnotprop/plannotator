@@ -10,10 +10,12 @@
  *   inbox-launch-codex.ts              Codex (`codex app-server`, one process per thread, owned by the Inbox)
  *   inbox-launch-codex-permission.ts   Codex's approval requests on the permission card
  *   inbox-launch-opencode.ts           OpenCode 2 (`opencode2 serve`, one per session, owned by the Inbox)
+ *   inbox-launch-vibe.ts               Mistral Vibe (`vibe-acp`, one process per session, owned by the Inbox)
+ *   inbox-launch-vibe-permission.ts    Mistral Vibe's approval requests on the permission card
  *   inbox-launch-t3.ts                 Any of them started in T3 Code instead (`t3 thread start`, a thread T3 owns)
  *
- * The engine holds `{ "claude-code": claude, pi, codex, opencode }`, and T3 Code's apart: it is no agent of
- * its own, it runs a launch that asked for T3 Code ("Start new agents in"). Adding an agent is one host
+ * The engine holds `{ "claude-code": claude, pi, codex, opencode, "mistral-vibe": vibe }`, and T3 Code's apart: it is
+ * no agent of its own, it runs a launch that asked for T3 Code ("Start new agents in"). Adding an agent is one host
  * file and its entry there. No host reads another host's state, and nothing
  * outside a host names its CLI.
  */
@@ -112,6 +114,29 @@ export interface LaunchTurnError {
   key: string;
   text: string;
   at: number;
+  /**
+   * The host wrote this turn's note in the thread itself when the turn ended (Codex, Pi, Oh My Pi, OpenCode, the ACP
+   * agents: their own words, author and key): the engine writes no second one, and only the run line follows it.
+   */
+  noted?: boolean;
+  /**
+   * The Inbox item the host handed the agent for this turn (its id), so Try again sends that one again; null when it
+   * handed none Try again may send (a turn the Inbox began with its own words, a refusal or a limit that would only
+   * repeat, an item it can't name): then the line offers no Try again. Absent: the host can't tell (Claude Code), and
+   * Try again sends the person's latest message the session took, as before.
+   */
+  item?: string | null;
+}
+
+/**
+ * The item a plugin-fed host's turn that just ended was for (Pi, Oh My Pi, OpenCode: their plugin hands the session
+ * its items and says which with `delivered`): the last one the session took, when it took it at or after `since` (when
+ * this process started, then when its turn before ended); null when it took none since (a turn no item began, or one
+ * that failed before its `delivered` came: the item the session took before is an answered one, never sent again).
+ */
+export function launchTurnItem(live: LaunchLive | null, since: number): string | null {
+  if (!live?.tookId || typeof live.tookAt !== "number") return null;
+  return live.tookAt >= since ? live.tookId : null;
 }
 
 /**
@@ -194,6 +219,10 @@ export interface LaunchLive {
   idleSince?: number | null;
   /** How many items it took as a turn: a new value is a turn that began, even one too short to be said busy. */
   taken?: number;
+  /** The id of the last item it took as a turn (its connection's `delivered`), when it took one. */
+  tookId?: string | null;
+  /** When it took that item (ms): the item kept across a restart of its process is not the new process's turn's. */
+  tookAt?: number | null;
 }
 
 /** One read of every session the host knows: a session's state by its `session_ref`, `absent` when not listed. */
@@ -234,6 +263,8 @@ export interface LaunchHostContext {
    * still takes its own launch's, whose agent may have written in that launch's thread already.
    */
   sessionElsewhere?: (session: string, launchId: string) => boolean;
+  /** Whether the folder has the local branch `branch` now (git, nothing reached); null when git can't say. */
+  branchThere?: (folder: string, branch: string) => Promise<boolean | null>;
   /** Whether another launch than `launchId` (deleted or not) holds `session` as its own: no two launches on one session. */
   sessionHeld?: (session: string, launchId: string) => boolean;
   /**
@@ -286,6 +317,8 @@ export interface LaunchHost {
   readonly agent: InboxLaunchAgent | typeof INBOX_T3_HOST | typeof INBOX_ORCA_HOST;
   /** "Claude Code": To's row, a refusal, the questions' author. */
   readonly name: string;
+  /** The host its sessions poll as, when not `agent` (Oh My Pi's are `pi`): the launched root's `to.host`. */
+  readonly sessionHost?: string;
   /** What of Plannotator's connects a session, in the line's words: "plugin" (the default), Pi's "extension". */
   readonly connector?: string;
   /** The login-shell names it keeps from each read (the rest of the env is held only by a host with `loginRead`). */
@@ -298,6 +331,12 @@ export interface LaunchHost {
    * session sees (a key exported in the shell rc) without running the shell again. Never written, never logged.
    */
   loginRead?(login: Readonly<LaunchEnv>): void;
+  /**
+   * Whether a new start may name it at all (absent: always). One that is not is, for every person's and agent's
+   * lookup (To, a Send, routines, the refusals that list the agents), as if it had no host; a session it already
+   * started keeps its host (`hostOf`): woken, resumed and stopped as before. Read at each lookup, never cached.
+   */
+  offered?(): boolean;
   /**
    * Whether To may offer it. The engine caches it 30 s. `folders`: whether it can start in at least one of these
    * (already checked) folders, by their own settings where the host reads any (Claude Code's project plugin
@@ -349,11 +388,11 @@ export interface LaunchHost {
    * Make the session for a launch, with the person's login env. No first turn: the root is moved to the
    * session (`settleLaunch`) and its own channel delivers it (but see `startsWithTurn`). It writes its own start.log entries.
    * `wrote`: the agent of an earlier, cut-short start already wrote in the launch's thread (T3 Code): take that session,
-   * never start a second.
+   * never start a second. `message`: the launched message's id (Orca: a Codex chat's first prompt names it).
    */
   start(
     launch: InboxLaunchRecord,
-    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean },
+    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean; message?: string },
   ): Promise<{ ok: true; session: string; ref: string; inner?: InboxLaunchInner; declined?: string; declined_effort?: string } | ({ ok: false; away?: LaunchStartAway; why?: LaunchStartWhy; declined?: string; declined_effort?: string } & LaunchStartFailure)>;
   /**
    * Start in Rex (Settings → Agents' "Start new agents in"): the agent's ordinary interactive command, for a Rex tab
@@ -390,8 +429,11 @@ export interface LaunchHost {
    * No member: a session the Inbox did not start is never resumed by it.
    */
   adopts?(session: string): boolean;
-  /** Start a session that is not live again (a reply to it, Try again). `failure` when it did not take. */
-  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null }>;
+  /**
+   * Start a session that is not live again (a reply to it, Try again). `failure` when it did not take. `session`: it
+   * goes on under that id now (Oh My Pi resumed a newer copy of the conversation), and the thread moves to it.
+   */
+  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; session?: string }>;
   stop(ref: string): Promise<LaunchHostResult>;
   /** Delete, after stop: the host forgets the session. */
   remove(ref: string): Promise<LaunchHostResult>;
@@ -420,13 +462,14 @@ export interface LaunchHost {
    * Only a host whose sessions the Inbox wakes itself (Codex: inbox-codex-wake.ts, no plugin poll): the wake text of
    * a person's item for a launched session goes in as that session's turn. Without it, the wake's own way. `signal`:
    * the person pressed Stop or Delete meanwhile (the engine waits for this call before it stops the session): start
-   * no turn after it.
+   * no turn after it. `item`: the id of the item the text is for, kept with the turn (`LaunchTurnError.item`).
    */
-  deliver?(launch: InboxLaunchRecord, text: string, signal: AbortSignal): Promise<LaunchDelivery>;
+  deliver?(launch: InboxLaunchRecord, text: string, signal: AbortSignal, item?: string): Promise<LaunchDelivery>;
   /**
-   * Only a host whose session writes its failed turns down where the Inbox can read them (Claude Code's transcript)
-   * and says nothing to the Inbox itself: the error the session's last turn ended in, or null (it ended well, a new
-   * turn began, nothing could be read). The engine asks only for a session this Inbox launched, while it is idle.
+   * The error the session's last turn ended in, or null (it ended well, a new turn began, nothing could be read):
+   * Claude Code's transcript, or what a host that runs the session itself saw end its last turn (`noted`: it wrote the
+   * note then). The engine asks only for a session this Inbox launched, while it is idle: the run line's "couldn't
+   * answer", with Try again.
    */
   turnError?(launch: InboxLaunchRecord, session: string): LaunchTurnError | null;
   /** The Inbox stops: let go of what this host holds (a connection, the processes it owns). No `close`: it holds nothing. */

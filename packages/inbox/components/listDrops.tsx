@@ -332,7 +332,8 @@ function registerCombine(live: { current: ListDropsProps }, setLabel: (box: Labe
     if (scrollStep(list, point.x, point.y) !== 0) return null;
     return el;
   };
-  /** The words go over the row's end: its preview line on a three-line row, its right columns on a wide one. */
+  /** The words go over the row's end: its preview line on a three-line row, line 2's end on a two-line one, its right
+   *  columns on a wide one. */
   const showLabel = (el: HTMLElement) => {
     // The list column: the edges' and these words' box (the body's parent, where ListDrops draws).
     const column = live.current.body.current?.parentElement;
@@ -344,6 +345,15 @@ function registerCombine(live: { current: ListDropsProps }, setLabel: (box: Labe
     const line = el.querySelector<HTMLElement>(':scope > .ib-l3')?.getBoundingClientRect();
     if (line && line.height > 0) {
       setLabel({ left: line.left - from.left, top: line.top - from.top, width: Math.max(0, at.right - line.left - 12), height: line.height });
+      return;
+    }
+    // A two-line row (no preview): over line 2's right end, where its marks were (rowTwoLines.css holds that room
+    // while the row takes the drop), not across both lines.
+    const end = el.querySelector<HTMLElement>(':scope > .ib-l2 > .ib-lend');
+    const two = end?.parentElement?.getBoundingClientRect();
+    const room = end?.getBoundingClientRect();
+    if (two && room && two.height > 0) {
+      setLabel({ left: room.left - from.left, top: two.top - from.top, width: room.width, height: two.height, end: true });
       return;
     }
     const left = Math.max(at.left + 12, at.right - 12 - COMBINE_LABEL_MIN);

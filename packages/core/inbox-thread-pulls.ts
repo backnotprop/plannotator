@@ -15,7 +15,7 @@
  * Pure: no runtime APIs, so the window, the server and the tools share it.
  */
 
-import { forgePullRefText, forgePullUrl, forgeRefKey, forgeRefLabel, parseForgePullRef, type ForgeRef } from "./forge-ref-card";
+import { forgePullRefText, forgePullUrl, forgeRefKey, forgeRefLabel, ownPathOffGithub, parseForgePullRef, parseForgeRefUrl, type ForgeProjectRemote, type ForgeRef } from "./forge-ref-card";
 import { inboxPullStacks, type InboxPull } from "./inbox-pulls";
 import type { Problem } from "./problem";
 
@@ -111,6 +111,11 @@ export interface InboxThreadPullsSummaryItem {
   added_at: string;
   read_at: string | null;
   checks: InboxThreadPullChecks | null;
+  /**
+   * When this Inbox saw the checks change (a run started or ended), to within minutes (additive; Grid round 4's
+   * movement). Absent when it did not see the change happen: no read close enough before it.
+   */
+  checks_at?: string;
   review: InboxThreadPullReview | null;
 }
 
@@ -127,16 +132,29 @@ export function inboxThreadPullRefError(text: string): string {
   return `'${shown}' is not a full PR ref. Write owner/repo#123, group/project!45 or the PR's URL; nothing was changed.`;
 }
 
-/** One ref as an agent or the person writes it, or its refusal. `projectHost`: the thread's project's remote host (`parseForgePullRef`). */
-export function parseInboxThreadPullRef(value: unknown, projectHost?: string | null): InboxThreadPullRef | { error: string } {
+/** One ref as an agent or the person writes it, or its refusal. `projectHost`: the thread's project's remote host, or host and path (`parseForgePullRef`). */
+export function parseInboxThreadPullRef(value: unknown, projectHost?: ForgeProjectRemote | null): InboxThreadPullRef | { error: string } {
   if (typeof value !== "string" || value.trim() === "") return { error: inboxThreadPullRefError(typeof value === "string" ? value : String(value)) };
   const ref = value.length > 600 ? null : parseForgePullRef(value, projectHost);
   if (!ref) return { error: inboxThreadPullRefError(value.trim()) };
   return { key: forgeRefKey(ref), url: forgePullUrl(ref), ref };
 }
 
+/**
+ * Whether a stored github.com row is its project's own path while the project's remote is on another forge (#4700):
+ * a row an older Inbox stored from a short `owner/repo#123` that is refused now. It is never read from or posted to
+ * github.com (inbox-thread-pulls.ts, inbox-decision-post.ts), and is never rewritten. A record keeps no text it was
+ * added by, so only the project's own path is told apart: a row for another repository, from a short ref or a URL,
+ * is read as before.
+ */
+export function ownGithubRowOffGithub(pull: Pick<InboxThreadPull, "project_id" | "url">, remoteOf: ((projectId: string) => ForgeProjectRemote | null) | undefined): boolean {
+  if (!remoteOf) return false;
+  const ref = parseForgeRefUrl(pull.url);
+  return ref?.platform === "github" && ref.host === "github.com" && ownPathOffGithub(ref.owner, ref.repo, remoteOf(pull.project_id));
+}
+
 /** Every ref of a list read, each once, or the first refusal (then nothing is changed). */
-export function parseInboxThreadPullRefs(values: unknown, field: string, projectHost?: string | null): { refs: InboxThreadPullRef[] } | { error: string; field: string } {
+export function parseInboxThreadPullRefs(values: unknown, field: string, projectHost?: ForgeProjectRemote | null):{ refs: InboxThreadPullRef[] } | { error: string; field: string } {
   if (!Array.isArray(values)) return { error: `${field}: a list of PRs, e.g. ["owner/repo#123"].`, field };
   const refs: InboxThreadPullRef[] = [];
   for (const [index, value] of values.entries()) {
@@ -260,7 +278,7 @@ export function inboxThreadPullHeadline<T extends Pick<InboxThreadPull, "pull" |
 /** A row's summary of its thread's live PRs, or undefined when it has none. */
 export function inboxThreadPullsSummary(
   pulls: readonly InboxThreadPull[],
-  live?: (key: string) => { checks?: InboxThreadPullChecks | null; review?: InboxThreadPullReview | null } | undefined,
+  live?: (key: string) => { checks?: InboxThreadPullChecks | null; review?: InboxThreadPullReview | null; checks_at?: string } | undefined,
 ): InboxThreadPullsSummary | undefined {
   const headline = inboxThreadPullHeadline(pulls, inboxThreadPullGroups(pulls));
   if (!headline) return undefined;
@@ -268,7 +286,7 @@ export function inboxThreadPullsSummary(
   if (!live) return summary;
   const items = pulls.map((pull) => {
     const now = live(pull.pull);
-    return { key: pull.pull, state: pull.state, added_at: pull.added_at, read_at: pull.read_at, checks: now?.checks ?? null, review: now?.review ?? null };
+    return { key: pull.pull, state: pull.state, added_at: pull.added_at, read_at: pull.read_at, checks: now?.checks ?? null, ...(now?.checks_at ? { checks_at: now.checks_at } : {}), review: now?.review ?? null };
   });
   return { ...summary, items };
 }

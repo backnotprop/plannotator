@@ -1,0 +1,208 @@
+/**
+ * Google Antigravity as a `LaunchHost` (inbox-launch-host.ts): "New Antigravity session" in compose's To.
+ *
+ * The ACP host Vibe uses (inbox-launch-acp.ts), with Antigravity's terms: one `agy acp` per launched session, in its
+ * folder, with the person's own login env through the launch filter (their own agy sign-in, settings and MCP
+ * servers). `initialize`, `session/new { cwd, mcpServers: [the Inbox's own MCP server] }`; the root and every reply
+ * go in as `session/prompt` through the wake (inbox-vibe-wake.ts); Stop is `session/cancel`, then stdin closes; a
+ * reply after it ended (or after an Inbox restart) starts a new `agy acp` that `session/load`s it.
+ *
+ * Identity: a check against the real agy found it does NOT run the MCP server passed in `session/new`; it runs the
+ * person's own `plannotator-inbox` entry from its own config. That entry is told nothing, so its answers never reached
+ * the thread. So the session's identity goes in the `agy acp` process's own env (`antigravitySpawnEnv`: the Inbox's
+ * id for the session and the Inbox's data dir), which the MCP servers agy starts inherit, the person's own entry
+ * included; the passed server still carries the same two, so whichever one runs, its calls are filed the same.
+ *
+ * A session the Inbox did NOT start (the App, the IDE, an agy the person ran) keeps the existing way in: the
+ * agentapi wake and its hand-over (inbox-antigravity-wake.ts). The two never meet: a started session's MCP server
+ * carries INBOX_ANTIGRAVITY_SESSION_ENV, and the shim drops Antigravity's `_meta` conversation keys from its calls.
+ *
+ * macOS and Linux only for now: To never offers it on Windows.
+ *
+ * What is not known without a real install is kept in one small function each, below: (a) the conversation id a
+ * session's id names, (b) a refused `mcpServers`, (e) the signed-out error, (f) the oldest agy, and the title update.
+ * (c), a prompt during a turn, is not sent: as for Vibe, it waits for the turn to end. (d) is in
+ * inbox-launch-antigravity-permission.ts.
+ */
+
+import { isAbsolute, resolve } from "node:path";
+import { findCli } from "@plannotator/shared/cli-lookup";
+import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION, INBOX_ANTIGRAVITY_NAME, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_MUSE_SESSION_ENV, INBOX_QWEN_SESSION_ENV, INBOX_T3_THREAD_ENV } from "@plannotator/core/inbox-types";
+import { envPathOf, pathFoldersOf } from "./env-path";
+import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
+import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
+import { ANTIGRAVITY_PERMISSION_AGENT } from "./inbox-launch-antigravity-permission";
+import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
+import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
+import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
+import { createVibePermissions } from "./inbox-launch-vibe-permission";
+
+/**
+ * The testing switch (docs/agent-guides/environment.md): a new start may name Antigravity only while the Inbox server
+ * runs with this set to `1` (`offered`). Temporary, until a start is checked against a real install; no setting in the UI.
+ */
+export const INBOX_ANTIGRAVITY_LAUNCH_ENV = "PLANNOTATOR_ANTIGRAVITY_LAUNCH";
+export const antigravityLaunchOn = (env: Readonly<Record<string, string | undefined>> = process.env): boolean => env[INBOX_ANTIGRAVITY_LAUNCH_ENV] === "1";
+
+/** The run line's cause when agy has no sign-in (Vibe's VIBE_SIGNED_OUT, the agent and its command changed). */
+export const ANTIGRAVITY_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
+/** The run line's cause when agy is too old for a start from the Inbox (the not-ready line's words, inbox-launch-ready.ts). */
+export const ANTIGRAVITY_TOO_OLD = "Antigravity is too old to start from the Inbox. Update Antigravity, then try again.";
+/** The stopped line's words (`stoppedNote`) when this Inbox never ran the session's process (Vibe's, the name changed). */
+export const ANTIGRAVITY_STOPPED_NOTE = "The Inbox restarted, which ended it. Your reply continues it.";
+
+// ── The unknowns, one function each ──
+
+/**
+ * UNKNOWN (e): agy's error for no credentials. Its ACP page: requests fail with "Authentication required" (code
+ * -32000). Both the code and words about sign-in are needed: -32000 is JSON-RPC's generic server error.
+ */
+export function antigravitySignedOut(code: number | null, message: string): boolean {
+  return code === -32000 && /auth|credential|sign.?in|log.?in/i.test(message);
+}
+
+/**
+ * UNKNOWN (b): whether `session/new` takes `mcpServers`. ASSUMPTION: an agy that refuses the parameter answers
+ * "invalid params" (-32602) naming `mcpServers`: "too old", as the Inbox's tools would not be there, and no
+ * per-workspace `.agents/mcp_config.json` is written instead. Any other error, one of the person's own MCP servers
+ * failing included, is the engine's own words on the "didn't start" line.
+ */
+export function antigravityRefusedStart(code: number | null, message: string): boolean {
+  return code === -32602 && /mcp_?servers/i.test(message);
+}
+
+/**
+ * UNKNOWN (f): the oldest agy. ASSUMPTION: `initialize` may name its version (`agentInfo.version`, as ACP defines
+ * it); older than INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION is too old. No version named: taken (never `agy --version`).
+ */
+export function antigravityTooOld(initialized: AcpRpc): boolean {
+  const version = typeof initialized.agentInfo?.version === "string" ? /\d+\.\d+(?:\.\d+)?/.exec(initialized.agentInfo.version)?.[0] : undefined;
+  return !!version && !versionAtLeast(version, INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION);
+}
+
+/**
+ * UNKNOWN (a): the conversation id an ACP session id names, for `agy --conversation`. ASSUMPTION: the same id. The
+ * Inbox's own identity does not hang on it: a started session's calls are filed under the Inbox's id
+ * (INBOX_ANTIGRAVITY_SESSION_ENV), whatever conversation id their `_meta` names.
+ */
+export function antigravityConversationOf(sessionId: string): string {
+  return sessionId;
+}
+
+/**
+ * The session's own title, from an ACP `session_info_update` (Antigravity: "Conversation titles update automatically
+ * as the session progresses"), or null. ASSUMPTION: agy sends ACP's update with `title`.
+ */
+export function antigravityTitleOf(update: AcpRpc): string | null {
+  if (update.sessionUpdate !== "session_info_update") return null;
+  const title = typeof update.title === "string" ? update.title.replace(/\s+/g, " ").trim() : "";
+  return title ? title.slice(0, 200) : null;
+}
+
+// ── Pure helpers ──
+
+/** `agy`'s absolute path on `env`'s PATH (never in `folder`), as Vibe's lookup; null on Windows (not offered there). */
+export function findAgy(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string): string | null {
+  if (platform === "win32") return null;
+  const project = folder && isAbsolute(folder) ? resolve(folder) : null;
+  const pathValue = pathFoldersOf(envPathOf(env, platform), platform)
+    .filter((entry) => !project || !isAbsolute(entry) || resolve(entry) !== project)
+    .join(":");
+  return findCli("agy", { platform, pathValue, loginFolders: [], folders: [] })?.file ?? null;
+}
+
+/** The Inbox MCP server a started session runs (ACP `McpServerStdio`), named for `session`, with the data dir. */
+export function antigravityInboxMcpServer(selfCommand: readonly string[], session: string, dataDir: string) {
+  const [command = "plannotator", ...args] = selfCommand;
+  return {
+    name: INBOX_MCP_SERVER_NAME,
+    command,
+    args: [...args, "inbox", "mcp"],
+    env: [
+      { name: INBOX_ANTIGRAVITY_SESSION_ENV, value: session },
+      { name: "PLANNOTATOR_DATA_DIR", value: dataDir },
+    ],
+  };
+}
+
+/**
+ * The `agy acp` process env: the login env through the launch filter (which drops every `PLANNOTATOR_*` name), then
+ * the session's identity (INBOX_ANTIGRAVITY_SESSION_ENV) and the Inbox's data dir, so the MCP servers agy starts from
+ * the person's own config (it ignores the one passed in `session/new`) inherit them. Set on every process, a resume's
+ * `session/load` included. The other hosts' markers the shim reads before this one (`inboxHostSessionFromEnv`: T3
+ * Code's, Qwen Code's, Muse's) go, so an Inbox started from such a session's shell never files agy's calls as that
+ * session. Only here: the launch filter keeps them for the other agents.
+ */
+export function antigravitySpawnEnv(login: Readonly<LaunchEnv>, _model: string | undefined, identity: { session: string; dataDir: string }): LaunchEnv {
+  const env = launchSpawnEnv(login);
+  for (const name of OUTRANKING_MARKERS) delete env[name];
+  return { ...env, [INBOX_ANTIGRAVITY_SESSION_ENV]: identity.session, PLANNOTATOR_DATA_DIR: identity.dataDir };
+}
+const OUTRANKING_MARKERS = [INBOX_T3_THREAD_ENV, INBOX_QWEN_SESSION_ENV, INBOX_MUSE_SESSION_ENV] as const;
+
+/** What Copy attach command copies: the conversation, in agy, in its folder. */
+export function antigravityAttachCommand(folder: string, ref: string): string {
+  return `cd ${shellQuote(folder)} && agy --conversation ${shellQuote(antigravityConversationOf(ref))}`;
+}
+
+/** Open in Terminal while the Inbox's `agy acp` `pid` runs: it waits for that process to end. */
+export function antigravityHandoffCommand(folder: string, ref: string, pid: number): string {
+  return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; agy --conversation ${shellQuote(antigravityConversationOf(ref))}`)}`;
+}
+
+/** A turn's stop reason the person should hear about (Vibe's words, the name changed). */
+export function antigravityStopNote(stopReason: unknown): string | null {
+  if (stopReason === "refusal") return launchTurnErrorNote(INBOX_ANTIGRAVITY_NAME, "the model refused to answer");
+  if (stopReason === "max_tokens") return launchTurnErrorNote(INBOX_ANTIGRAVITY_NAME, "it reached its token limit");
+  if (stopReason === "max_turn_requests") return launchTurnErrorNote(INBOX_ANTIGRAVITY_NAME, "it reached its turn limit");
+  return null;
+}
+
+/** Antigravity as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
+export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTitle?: (session: string, title: string) => void }, options: { readyMs?: number; requestMs?: number; interruptMs?: number } = {}) {
+  const spec: AcpAgentSpec = {
+    agent: INBOX_ANTIGRAVITY_HOST,
+    name: INBOX_ANTIGRAVITY_NAME,
+    program: "agy acp",
+    notePrefix: "antigravity",
+    shellNames: [],
+    find: findAgy,
+    argv: (path) => [path, "acp"],
+    spawnEnv: antigravitySpawnEnv,
+    mcpServer: antigravityInboxMcpServer,
+    initialized: (result) => (antigravityTooOld(result) ? ANTIGRAVITY_TOO_OLD : null),
+    startFailure: (code, message) => (antigravitySignedOut(code, message) ? ANTIGRAVITY_SIGNED_OUT : antigravityRefusedStart(code, message) ? ANTIGRAVITY_TOO_OLD : null),
+    closeSession: false,
+    stopNote: antigravityStopNote,
+    onUpdate: (p, update) => {
+      const title = antigravityTitleOf(update);
+      if (title) ctx.sessionTitle?.(p.session, title);
+    },
+    attachCommand: antigravityAttachCommand,
+    handoffCommand: antigravityHandoffCommand,
+    freshCommand: (folder) => `cd ${shellQuote(folder)} && agy`,
+    stopped: {
+      itself: (code) => `Antigravity ended on its own (exit ${code ?? "unknown"}). Your reply continues it.`,
+      handoff: "It was opened in Terminal. Your reply continues it here once Antigravity there has quit.",
+      restarted: ANTIGRAVITY_STOPPED_NOTE,
+    },
+    permissions: (context) => createVibePermissions(context, ANTIGRAVITY_PERMISSION_AGENT),
+  };
+  const host = createAcpLaunchHost(ctx, spec, options);
+  return {
+    ...host,
+    /** Named by a new start only with the testing switch on (`antigravityLaunchOn`, the server's own env). */
+    offered: () => antigravityLaunchOn(),
+    /**
+     * `agy` on the plain env's PATH, on macOS or Linux; whatever the switch says, so a session started while it was on
+     * reads as before. Its version is read at start (`initialize`), never by running it here.
+     */
+    async available(): Promise<LaunchAvailability> {
+      if (ctx.platform === "win32") return { ok: false, missing: true, reason: "Antigravity starts from the Inbox on macOS and Linux only", code: "missing" };
+      const e = await ctx.environment();
+      const path = findAgy(e.platform, e.env);
+      if (!path) return { ok: false, missing: true, reason: "agy is not on the Inbox's PATH", code: "missing" };
+      return { ok: true, version: "" };
+    },
+  } satisfies LaunchHost;
+}

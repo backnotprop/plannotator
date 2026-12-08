@@ -30,6 +30,8 @@ export interface FakeCodexLaunchState {
   turnMs?: number;
   /** Every turn fails with this error message. */
   failTurn?: string | null;
+  /** With `failTurn`: a turn fails as it starts, `turn/start`'s answer and `turn/completed` in one stdout chunk. */
+  failAtOnce?: boolean;
   /** `turn/start` during a turn is refused (as an older Codex might), so the text must be steered in. */
   refuseSecondTurn?: boolean;
   /** `thread/resume` is refused as another Codex holding the thread. */
@@ -170,6 +172,15 @@ function handle(msg) {
       const turn = { id: "turn-" + (++seq), text: textOf(p.input) };
       if (active && now.refuseSecondTurn) return fail("a turn is already running");
       if (active) { waiting.push(turn); return reply({ turn: { id: turn.id, status: "inProgress", startedAt: null } }); }
+      // failAtOnce with failTurn: the turn fails as it starts, its answer and its end in one stdout write (one chunk).
+      if (now.failTurn && now.failAtOnce) {
+        const lines = [
+          { id: msg.id, result: { turn: { id: turn.id, status: "inProgress", startedAt: Math.floor(Date.now() / 1000) } } },
+          { method: "turn/started", params: { threadId: thread, turn: { id: turn.id, status: "inProgress" } } },
+          { method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status: "failed", error: { message: now.failTurn } } } },
+        ];
+        return process.stdout.write(lines.map((line) => JSON.stringify(line) + "\n").join(""));
+      }
       reply({ turn: { id: turn.id, status: "inProgress", startedAt: Math.floor(Date.now() / 1000) } });
       return runTurn(turn);
     }

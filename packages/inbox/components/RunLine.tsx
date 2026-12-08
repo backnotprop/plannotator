@@ -366,7 +366,8 @@ export function RunLine({
             {kept}
           </>
         );
-        actions = retry('Try again');
+        // A turn for nothing Try again may send again (a Ship note, another thread's item, a refusal): no button.
+        actions = run.no_retry ? null : retry('Try again');
         break;
       }
       // E10: a cloned repo that brings hooks, MCP servers or settings starts once the person trusts it (decision 4a).

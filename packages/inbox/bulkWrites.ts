@@ -10,7 +10,8 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { InboxListRow, InboxListSection, InboxPriorityBefore } from '@plannotator/core/inbox-types';
 import { plural } from '@plannotator/core/inbox-format';
 import { inboxSnoozeRunning, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
-import { InboxHeldError, inboxApi, type ListModel } from './api';
+import { InboxHeldError, inboxApi, type ListModel, type OutboxView } from './api';
+import { markUnreadWrite, takeLookBack, undoMarkUnread } from './undoMarkUnread';
 import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } from './held';
 import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
@@ -26,6 +27,7 @@ import type { InboxToastModel } from './components/Toast';
 import type { BulkAction } from './rowPicks';
 import type { CombinesTracker } from './components/useCombines';
 import { hideThreadsWithUndo } from './pulls/hiddenPulls';
+import { nudgeWriter, type NudgeItem, type NudgeSent } from './nudgeWrites';
 
 /** How many threads' writes are on their way at once. */
 const AT_ONCE = 6;
@@ -52,14 +54,17 @@ export interface BulkHost {
   closeThread: () => void;
   /** A Combine's new thread, from its toast (useCombines.ts). */
   openThread: (threadId: string) => void;
+  /** The writes this Inbox holds for other machines: a thread with a nudge held there takes no other (nudgeWrites.ts). */
+  outbox?: ReadonlyMap<string, OutboxView>;
 }
 
-/** One thread's write: made, held for its machine (named), or refused (why). */
-type Outcome<T> = { row: InboxListRow; ok: true; value: T; held: string | null } | { row: InboxListRow; ok: false; cause: unknown };
+/** One thread's write: made, held for its machine (named), or refused (why). `R`: what was written to (a row, a nudge). */
+type Outcome<T, R = InboxListRow> = { row: R; ok: true; value: T; held: string | null } | { row: R; ok: false; cause: unknown };
+type Made<R> = Extract<Outcome<unknown, R>, { ok: true }>;
 
 /** Each row's write, AT_ONCE at a time, in the rows' order. */
-export async function eachRow<T>(rows: readonly InboxListRow[], write: (row: InboxListRow) => Promise<T>): Promise<Outcome<T>[]> {
-  const out: Outcome<T>[] = new Array(rows.length);
+export async function eachRow<T, R = InboxListRow>(rows: readonly R[], write: (row: R) => Promise<T>): Promise<Outcome<T, R>[]> {
+  const out: Outcome<T, R>[] = new Array(rows.length);
   let next = 0;
   const lane = async () => {
     while (next < rows.length) {
@@ -87,16 +92,17 @@ const WORDS: Record<BulkAction, (n: string) => string> = {
   'priority-add': (n) => `Added ${n} to Priority`,
   'priority-remove': (n) => `Removed ${n} from Priority`,
   'hide-pulls': (n) => `Hid the pull requests of ${n}`,
+  nudge: (n) => `Nudged ${n}`,
 };
 
 /**
  * The toast for a bulk action: "Archived 3 threads", "Archived 2 of 3 threads" when some were refused (the first
  * refusal's words after it), and how many wait for a machine that is away. Null when nothing was made.
  */
-export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown>[], detail?: string): Pick<InboxToastModel, 'icon' | 'lead' | 'phoneLead' | 'detail' | 'wrap'> | null {
+export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], detail?: string): Pick<InboxToastModel, 'icon' | 'lead' | 'phoneLead' | 'detail' | 'wrap'> | null {
   const made = outcomes.filter((o) => o.ok);
   if (made.length === 0) return null;
-  const refused = outcomes.filter((o): o is Extract<Outcome<unknown>, { ok: false }> => !o.ok);
+  const refused = outcomes.filter((o): o is Extract<Outcome<unknown, unknown>, { ok: false }> => !o.ok);
   const held = made.filter((o) => o.ok && o.held);
   const total = outcomes.length;
   const count = refused.length > 0 ? `${made.length} of ${plural(total, 'thread')}` : plural(made.length, 'thread');
@@ -148,17 +154,17 @@ export function tagsToast(outcomes: readonly Outcome<unknown>[], tag: string, on
 
 export function bulkWrites(host: BulkHost) {
   const { rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, dismissToast, say } = host;
-  const ids = (outcomes: readonly Outcome<unknown>[]) => outcomes.filter((o) => o.ok).map((o) => o.row.thread_id);
+  const ids = <R extends { thread_id: string }>(outcomes: readonly Outcome<unknown, R>[]) => outcomes.filter((o) => o.ok).map((o) => o.row.thread_id);
   /** Every row refused: the window's error toast, as a single action's. */
-  const allRefused = (outcomes: readonly Outcome<unknown>[]) => {
+  const allRefused = (outcomes: readonly Outcome<unknown, unknown>[]) => {
     const first = outcomes.find((o) => !o.ok);
     if (first && !first.ok) showToast(errorToast(first.cause, 'The threads did not change.'));
   };
   /** Undo: each made write taken back, then "Moved back." */
-  const undoWith = (outcomes: readonly Outcome<unknown>[], back: (o: Extract<Outcome<unknown>, { ok: true }>) => Promise<unknown>, after?: (written: string[]) => void) => () => {
+  const undoWith = <R extends { thread_id: string } = InboxListRow>(outcomes: readonly Outcome<unknown, R>[], back: (o: Made<R>) => Promise<unknown>, after?: (written: string[]) => void) => () => {
     dismissToast();
     void (async () => {
-      const made = outcomes.filter((o): o is Extract<Outcome<unknown>, { ok: true }> => o.ok);
+      const made = outcomes.filter((o): o is Made<R> => o.ok);
       const undone = await eachRow(
         made.map((o) => o.row),
         (row) => back(made.find((o) => o.row.thread_id === row.thread_id)!),
@@ -170,8 +176,8 @@ export function bulkWrites(host: BulkHost) {
       else say('Moved back.');
     })();
   };
-  const finish = (action: BulkAction, outcomes: readonly Outcome<unknown>[], onUndo: () => void, detail?: string, all = false) => {
-    const copy = all && (action === 'read' || action === 'archive') ? batchAllToast(action, outcomes) : bulkToast(action, outcomes, detail);
+  const finish = (action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], onUndo: () => void, detail?: string, all = false) => {
+    const copy = all && (action === 'read' || action === 'archive') ? batchAllToast(action, outcomes as readonly Outcome<unknown>[]) : bulkToast(action, outcomes, detail);
     if (!copy) return allRefused(outcomes);
     showToast({ ...copy, onUndo });
   };
@@ -282,14 +288,14 @@ export function bulkWrites(host: BulkHost) {
       if (before) setShown((current) => (current ? replaceHeldRow(current, before) : current));
     });
     void afterWrite(ids(outcomes)).finally(() => drawings.forEach((drawing) => drawing.done()));
-    // Mark read ended a snooze: its Undo puts that back too. A thread the person had read before (a read stamp, then
-    // Mark unread) goes back by Mark unread, as the project menu's Undo does (project-batch.ts `looked`): a full move
-    // back would leave it more unread than it was.
+    // Mark read ended a snooze: its Undo puts that back too. A thread whose Mark read stood (its look taken back) only
+    // got its look back: Undo takes the look again, as the project menu's Undo does (project-batch.ts `looked`); a
+    // full move back would leave it more unread than it was.
     finish(
       'read',
       outcomes,
       undoWith(outcomes, async ({ row }) => {
-        if ((row.read_at ?? null) !== null) await inboxApi.markUnread(row.thread_id);
+        if ((row.read_at ?? null) !== null) await takeLookBack(row.thread_id);
         else await inboxApi.markRead(row.thread_id, false);
         await host.restoreSnooze(row.thread_id, row.snoozed);
       }),
@@ -342,13 +348,15 @@ export function bulkWrites(host: BulkHost) {
   };
 
   const markUnread = async (rows: readonly InboxListRow[]) => {
-    const outcomes = await eachRow(rows, (row) => inboxApi.markUnread(row.thread_id));
+    // A Mark read of one of these still on its way goes first (App.tsx `markUnread`).
+    await Promise.all(rows.map((row) => rowWrites.pendingRead(row.thread_id)));
+    const outcomes = await eachRow(rows, (row) => markUnreadWrite(row.thread_id, (row.read_at ?? null) !== null));
     await afterWrite(ids(outcomes));
     // The open thread closes, as its own Mark unread does: left open, its next look would read it again.
     if (routeRef.current.thread && ids(outcomes).includes(routeRef.current.thread)) host.closeThread();
     finish('unread', outcomes, undoWith(outcomes, (o) => {
       const written = o.value as Awaited<ReturnType<typeof inboxApi.markUnread>> | undefined;
-      return written?.wrote ? inboxApi.seen(o.row.thread_id, written.through_seq) : Promise.resolve();
+      return written?.wrote ? undoMarkUnread(o.row.thread_id, written.through_seq, (o.row.read_at ?? null) !== null) : Promise.resolve();
     }));
   };
 
@@ -383,8 +391,21 @@ export function bulkWrites(host: BulkHost) {
     if (await hideThreadsWithUndo(ids, (toast) => showToast(toast))) await afterWrite(ids);
   };
 
+  /**
+   * Nudge (nudgeWrites.ts): each thread's nudge, six at a time, one toast ("Nudged 3 threads", held ones "1 when Studio is
+   * back") and one Undo, which takes back the nudges that still can be and cancels the held ones. `undone`: the threads
+   * Undo took back (Grid lets its "Nudged just now" go). The outcomes, for Grid's lines.
+   */
+  const nudge = async (items: readonly NudgeItem[], undone?: (threads: string[]) => void) => {
+    const writer = nudgeWriter();
+    const outcomes = await eachRow(items, writer.write);
+    void afterWrite(ids(outcomes));
+    finish('nudge', outcomes, undoWith(outcomes, (o) => writer.back(o.row, o.value as NudgeSent | undefined), undone));
+    return outcomes;
+  };
+
   // The window's toasts, live region and writes for the picks' other actions (Combine's tracker, useCombines.ts).
-  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, priority, hidePulls, host };
+  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, priority, hidePulls, nudge, host };
 }
 
 /** With the Combines the window follows (useCombines.ts), which the picks' Combine… starts. */

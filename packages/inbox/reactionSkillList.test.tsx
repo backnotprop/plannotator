@@ -269,6 +269,15 @@ test.skipIf(!hasDom)('the list is drawn in the tray\'s layer, outside its clippi
   expect(menu()!.parentElement!.classList.contains('ib-skanchor')).toBe(true);
 });
 
+test.skipIf(!hasDom)('a namespaced plugin skill is not offered: a saved emoji\'s skill name has no ":"', async () => {
+  catalogMod.resetSkillCatalogCache();
+  catalogMod.setSkillCatalogTransport(async () => [...SKILLS, { ...SKILLS[0]!, name: 'browser:check' }]);
+  await typedInTray('/br', { inPane: true });
+  expect(menu() !== null).toBe(true);
+  expect($('[data-skill-item="browser:check"]') === null).toBe(true);
+  expect(menu()!.querySelectorAll('[data-skill-item]').length).toBe(SKILLS.length);
+});
+
 test.skipIf(!hasDom)('a whole mouse press on a row writes the pick and keeps the field open', async () => {
   const field = await typedInTray('/br', { inPane: true });
   expect(menu() !== null).toBe(true);

@@ -3,58 +3,32 @@ import {
 	isCodeFilePath,
 	isCodeFilePathStrict,
 } from "./code-file";
+import { codeFenceCloseIndex } from "./markdown-structure";
 
 /**
- * The text without its fenced code blocks: from an opening line (an indent of
- * spaces and tabs, then ``` or ~~~) up to and including the same indent and
- * fence at the start of a later line; an unclosed fence is kept. Each block
- * starts with the line break before it, if any.
+ * The text without its fenced code blocks, each taken out where the document
+ * renderer (`parseMarkdownToBlocks`) takes it: a line that starts, after any
+ * indent, with ``` opens a fence, and the fence runs to the line
+ * `codeFenceCloseIndex` closes it at (a run of at least as many backticks),
+ * that line included, or to the end of the text when nothing closes it.
+ * `~~~` is ordinary text there, so it is here too. The lines left are joined
+ * with line breaks.
  *
- * One forward scan: time grows with the text's length. Each line start that
- * could close a fence is filed once under its indent and fence, and each
- * opener takes the next one filed under its own.
+ * One forward walk: each line is read once by the walk or once by the close
+ * search, so time grows with the text's length.
  */
 function withoutFencedCode(text: string): string {
-	const fenceAt = (lineStart: number): { key: string; end: number } | null => {
-		let i = lineStart;
-		while (text[i] === " " || text[i] === "\t") i++;
-		const fence = text.slice(i, i + 3);
-		if (fence !== "```" && fence !== "~~~") return null;
-		return { key: text.slice(lineStart, i + 3), end: i + 3 };
-	};
-	const starts = [0];
-	for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
-	// Closers: the line starts (after a line break) under each indent and fence, in order.
-	const closers = new Map<string, number[]>();
-	for (const start of starts) {
-		const fence = start > 0 ? fenceAt(start) : null;
-		if (!fence) continue;
-		const list = closers.get(fence.key);
-		if (list) list.push(start);
-		else closers.set(fence.key, [start]);
+	const lines = text.split("\n");
+	const kept: string[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		if (lines[i]!.trim().startsWith("```")) i = codeFenceCloseIndex(lines, i);
+		else kept.push(lines[i]!);
 	}
-	const next = new Map<string, number>();
-	let out = "";
-	let kept = 0;
-	for (let s = 0; s < starts.length; s++) {
-		const start = starts[s]!;
-		const fence = fenceAt(start);
-		if (!fence) continue;
-		const list = closers.get(fence.key) ?? [];
-		let k = next.get(fence.key) ?? 0;
-		while (k < list.length && list[k]! - 1 < fence.end) k++;
-		next.set(fence.key, k);
-		if (k === list.length) continue;
-		const closeEnd = list[k]! + fence.key.length;
-		out += text.slice(kept, start > 0 ? start - 1 : 0);
-		kept = closeEnd;
-		while (s + 1 < starts.length && starts[s + 1]! - 1 < closeEnd) s++;
-	}
-	return out + text.slice(kept);
+	return kept.join("\n");
 }
 
 /** The text without its closed `<!-- … -->` comments, each ending at its first `-->`. One forward scan. */
-function withoutHtmlComments(text: string): string {
+function withoutHtmlComments(text: string, separator = ""): string {
 	let out = "";
 	let kept = 0;
 	for (;;) {
@@ -63,7 +37,7 @@ function withoutHtmlComments(text: string): string {
 		const close = text.indexOf("-->", open + 4);
 		// No closer after this opener means none after any later one either.
 		if (close < 0) break;
-		out += text.slice(kept, open);
+		out += text.slice(kept, open) + separator;
 		kept = close + 3;
 	}
 	return out + text.slice(kept);
@@ -93,7 +67,8 @@ const BACKTICK_SPAN = /`([^`\n]+)`/g;
  * `cleanPath` transform. Returns deduped candidate strings.
  */
 export function extractCandidateCodePaths(markdown: string): string[] {
-	const stripped = withoutCodeBlocksAndComments(markdown);
+	// InlineMarkdown scans each side separately, so a path must not span a comment.
+	const stripped = withoutHtmlComments(withoutFencedCode(markdown), "\n");
 
 	const candidates = new Set<string>();
 
