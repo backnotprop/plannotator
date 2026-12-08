@@ -3,8 +3,8 @@
  * (inbox-launch-vibe-permission.ts, `createVibePermissions`) with Antigravity's terms.
  *
  * UNKNOWN (d), not checked on a real install: Antigravity's ACP page says only that a request has "Allow and Deny
- * options". So a request is read by ACP's own fields (the tool call's `kind`, `title`, `rawInput`, `locations`), never
- * by an Antigravity tool name. Allow once picks only an option of ACP's `allow_once` kind: a request with none is
+ * options". So a request is read by ACP's own fields (the tool call's `kind`, `title`, `rawInput`, `locations`), plus
+ * agy's own `mcp_<server>_<tool>` name for an MCP call, which names that card. Allow once picks only an option of ACP's `allow_once` kind: a request with none is
  * declined at once, with the thread's note. Deny picks a reject kind, else an option named Deny or Reject. An option of
  * a kind or name not known here is never picked. No "for this session" choice: none is documented.
  */

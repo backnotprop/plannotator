@@ -21,11 +21,13 @@
 import { INBOX_TOOL_ACTIONS, INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import type { AcpCall } from "./inbox-launch-acp-call";
+import { INBOX_HELP_TOOL } from "./inbox-mcp-help";
 
 /** How an agent names the Inbox's tools in a permission request. */
 export type AcpInboxToolNames = "vibe" | "antigravity";
 
-const ACTIONS: ReadonlySet<string> = new Set(INBOX_TOOL_ACTIONS);
+/** The Inbox MCP server's own tools: its actions, and its read-only help (the instructions send agents to it). */
+const ACTIONS: ReadonlySet<string> = new Set([...INBOX_TOOL_ACTIONS, INBOX_HELP_TOOL]);
 const SERVER = INBOX_MCP_SERVER_NAME;
 const SERVER_UNDERSCORED = SERVER.replace(/-/g, "_");
 const VIBE_PREFIXES = [`${SERVER}_`, `${SERVER_UNDERSCORED}_`];
@@ -54,7 +56,7 @@ function agyMcpCall(call: AcpCall): { tool: string; server: string } {
 }
 
 /** agy's tool names for the Inbox's own MCP tools when the Inbox passes the server: `mcp_plannotator-inbox_<action>`. */
-const AGY_TOOL_NAMES: ReadonlyMap<string, string> = new Map(INBOX_TOOL_ACTIONS.map((action) => [`mcp_${SERVER}_${action}`, action] as const));
+const AGY_TOOL_NAMES: ReadonlyMap<string, string> = new Map([...ACTIONS].map((action) => [`mcp_${SERVER}_${action}`, action] as const));
 
 /** The Inbox's own server as agy names it: `plannotator-inbox`, or `plannotator-inbox_<suffix>` for a second one. */
 const isInboxServer = (server: string): boolean => server === SERVER || server.startsWith(`${SERVER}_`);
@@ -71,8 +73,8 @@ export function acpInboxToolAction(agent: AcpInboxToolNames, call: AcpCall | und
     if (!metaName) return null;
     return metaName === INBOX_TOOL_NAME ? INBOX_TOOL_NAME : prefixed(metaName, VIBE_PREFIXES);
   }
-  const named = typeof call.name === "string" ? AGY_TOOL_NAMES.get(call.name) : undefined;
-  if (named) return named;
+  // A call agy names `mcp_…` is decided by that name alone: another server's tool never reaches the input check below.
+  if (typeof call.name === "string" && call.name.startsWith("mcp_")) return AGY_TOOL_NAMES.get(call.name) ?? null;
   const { tool, server } = agyMcpCall(call);
   if (!ACTIONS.has(tool)) return null;
   if (isInboxServer(server)) return tool;

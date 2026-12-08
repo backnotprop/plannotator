@@ -508,6 +508,12 @@ describe("Antigravity's other MCP shape (the server passed in session/new only):
     // The kind is not read: agy's other MCP shape sends `execute`, and a version may send none.
     expect(acpInboxToolAction("antigravity", agyNamedCall("mcp_plannotator-inbox_read_thread", {}, { kind: "execute" }))).toBe("read_thread");
     expect(acpInboxToolAction("antigravity", agyNamedCall("mcp_plannotator-inbox_read_thread", {}, { kind: undefined }))).toBe("read_thread");
+    // The Inbox's own read-only help is one of its tools too, in both shapes and for Vibe.
+    expect(acpInboxToolAction("antigravity", agyNamedCall("mcp_plannotator-inbox_inbox_help"))).toBe("inbox_help");
+    expect(acpInboxToolAction("antigravity", agyMcpCall({ Arguments: {}, ServerName: "plannotator-inbox", ToolName: "inbox_help" }))).toBe("inbox_help");
+    expect(acpInboxToolAction("vibe", { toolCallId: "c", kind: "other", _meta: { tool_name: "plannotator-inbox_inbox_help" } })).toBe("inbox_help");
+    // Another server's `mcp_` tool is decided by its name alone, even when its own arguments look like agy's generic call.
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "other", name: "mcp_github_x", rawInput: { Arguments: {}, ServerName: "plannotator-inbox", ToolName: "read_thread" } })).toBeNull();
   });
 
   test("only that exact name: a longer or look-alike server, an action not in the list, any other spelling, or a title alone is never the Inbox's", () => {

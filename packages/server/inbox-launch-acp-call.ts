@@ -7,8 +7,8 @@
  *   runs (`acpOneCommand`); otherwise the card shows the whole input, never a part of it.
  * - That command's card is in the tool call's own folder when its input names one the card's "in" line shows whole; every
  *   other card is in the launch folder.
- * - A tool the card does not draw in its own way is named by ACP's `kind` and the agent's title (`acpCardName`), never
- *   by a name the card treats specially.
+ * - A tool the card does not draw in its own way is named by ACP's `kind` and the agent's title (`acpCardName`), or for
+ *   an Antigravity MCP call by agy's own `mcp_<server>_<tool>` name; never by a name the card treats specially.
  */
 
 import { isAbsolute, resolve } from "node:path";
