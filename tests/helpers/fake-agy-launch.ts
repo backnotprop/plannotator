@@ -8,8 +8,10 @@
  * for the answer; one holding `SLOW` runs until cancelled. Both calls have the shapes agy 1.5.26 was seen to send:
  * a command `{ title: <the command line>, kind: "execute", name: "run_command", _meta: null, rawInput: { CommandLine,
  * WaitMsBeforeAsync, toolSummary } }`, an MCP call `{ title: "MCP Tool <tool>", kind: "execute", name: "call_mcp_tool",
- * _meta: null, rawInput: { Arguments, ServerName, ToolName }, args: <rawInput> }`. `session/load` replays `replay`
- * (earlier tool calls, completed, with their own ids) before it answers, as agy does on a resume.
+ * _meta: null, rawInput: { Arguments, ServerName, ToolName }, args: <rawInput> }`; or, with `inboxTool.named`, the MCP
+ * call agy 1.5.25 was seen to send when the server is passed in `session/new` only `{ name: "mcp_<server>_<tool>", kind:
+ * "other", title: "Run <name>", rawInput: { ...arguments, toolSummary }, args: <rawInput> }` (no `_meta`). `session/load`
+ * replays `replay` (earlier tool calls, completed or `failed`, with their own ids) before it answers, as agy does on a resume.
  * Every start, call, answer and stop goes to `calls.jsonl`. The real agy is never run. For a code review turn
  * (packages/server/acp-review.ts) its state also sets the session's config options, the reply, permission requests by
  * ACP tool kind, the stop reason, a failed prompt and an `initialize` that never answers.
@@ -52,12 +54,17 @@ export interface FakeAgyLaunchState {
   ownMcpServers?: { name: string; command: string; args?: string[]; env?: Record<string, string> }[];
   /** The MCP servers passed in `session/new` and `session/load` are never run. */
   ignorePassedMcp?: boolean;
-  /** An `INBOXTOOL` turn's MCP call: its `ServerName` (default `plannotator-inbox`), `ToolName` (default `send_message`) and `Arguments`. */
-  inboxTool?: { server?: string; tool?: string; args?: Record<string, unknown> };
+  /**
+   * An `INBOXTOOL` turn's MCP call: its `ServerName` (default `plannotator-inbox`), `ToolName` (default `send_message`) and
+   * `Arguments`. `named`: agy 1.5.25's shape instead (the server passed in `session/new` only), `name:
+   * "mcp_<server>_<tool>"`, `kind: "other"`, `title: "Run <name>"`, no `_meta`, `rawInput` and `args` the arguments plus
+   * `toolSummary` (`summary`, default "Read inbox threads").
+   */
+  inboxTool?: { server?: string; tool?: string; args?: Record<string, unknown>; named?: boolean; summary?: string };
   /** An `APPROVE` turn's command line (default `touch approved.txt`). */
   command?: string;
-  /** The tool calls `session/load` replays, as `tool_call` with status `completed` (agy's history on a resume). */
-  replay?: { toolCallId: string; title: string; kind?: string; rawInput?: Record<string, unknown> }[];
+  /** The tool calls `session/load` replays, as `tool_call` with status `completed` or `status` (agy's history on a resume; agy 1.5.25 replays `failed`), with agy's `name` when given. */
+  replay?: { toolCallId: string; title: string; kind?: string; rawInput?: Record<string, unknown>; name?: string; status?: string }[];
   // ── A review turn (packages/server/acp-review.ts) ──
   /** `session/new`'s `configOptions` (a model select, an effort select); `session/set_config_option` changes them. */
   configOptions?: { id: string; name: string; category?: string; type: "select"; currentValue: string; options: { value: string; name: string }[] }[];
@@ -90,7 +97,8 @@ export type FakeAgyLaunchCall =
   | { event: "mcp"; pid: number; source: "own" | "passed"; name: string; command: string; args: string[]; env: Record<string, string> }
   | { event: "start"; pid: number; cwd: string; argv: string[]; env: Record<string, string> }
   | { event: "call"; pid: number; method: string; params: Record<string, any> }
-  | { event: "answer"; pid: number; method: string; result: unknown }
+  /** `method` null: a reply to no request of that process (`id` its JSON-RPC id). */
+  | { event: "answer"; pid: number; method: string | null; id?: unknown; result: unknown }
   | { event: "stop"; pid: number; why: string };
 
 const SCRIPT = String.raw`
@@ -175,12 +183,23 @@ async function runTurn(turn) {
   }
   if (turn.text.includes("INBOXTOOL")) {
     // agy's MCP call: the server and the bare tool name in the input, a copy of it in args.
-    const toolCallId = "call-" + hex(8);
     const t = s.inboxTool || {};
-    const rawInput = { Arguments: t.args || { body: "Done." }, ServerName: t.server || "plannotator-inbox", ToolName: t.tool || "send_message" };
-    const call = { toolCallId, title: "MCP Tool " + rawInput.ToolName, kind: "execute", name: "call_mcp_tool", _meta: null, rawInput, args: rawInput };
-    update({ sessionUpdate: "tool_call", status: "pending", ...call });
-    const result = await ask("session/request_permission", { sessionId: session, toolCall: call, options: allowDeny });
+    let toolCallId, call, status;
+    if (t.named) {
+      // agy 1.5.25, the server passed in session/new only: the tool by name, the input its arguments and agy's summary.
+      toolCallId = "call_" + String(Math.floor(Math.random() * 1e18));
+      const name = "mcp_" + (t.server || "plannotator-inbox") + "_" + (t.tool || "read_thread");
+      const rawInput = { ...(t.args || {}), toolSummary: t.summary || "Read inbox threads" };
+      call = { sessionUpdate: "tool_call", toolCallId, name, args: rawInput, kind: "other", title: "Run " + name, rawInput };
+      status = "in_progress";
+    } else {
+      toolCallId = "call-" + hex(8);
+      const rawInput = { Arguments: t.args || { body: "Done." }, ServerName: t.server || "plannotator-inbox", ToolName: t.tool || "send_message" };
+      call = { toolCallId, title: "MCP Tool " + rawInput.ToolName, kind: "execute", name: "call_mcp_tool", _meta: null, rawInput, args: rawInput };
+      status = "pending";
+    }
+    update({ sessionUpdate: "tool_call", ...call, status });
+    const result = await ask("session/request_permission", { sessionId: session, toolCall: t.named ? { ...call, status: "pending" } : call, options: allowDeny });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
     update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId === "allow" ? "completed" : "failed" });
   }
@@ -200,6 +219,8 @@ function handle(msg) {
   if (msg.method === undefined && msg.id !== undefined) {
     const pending = asked.get(msg.id);
     if (pending) { asked.delete(msg.id); log({ event: "answer", method: pending.method, result: msg.result ?? { error: msg.error } }); pending.resolve(msg.result); }
+    // A reply to no request of this process (method null), logged so a test sees it.
+    else log({ event: "answer", method: null, id: msg.id, result: msg.result ?? { error: msg.error } });
     return;
   }
   if (msg.method !== "initialize") logStart();
@@ -245,7 +266,7 @@ function handle(msg) {
       session = p.sessionId;
       runMcp(now, p.mcpServers);
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "(history)" } });
-      for (const r of now.replay || []) update({ sessionUpdate: "tool_call", toolCallId: r.toolCallId, title: r.title, kind: r.kind || "execute", status: "completed", _meta: null, rawInput: r.rawInput });
+      for (const r of now.replay || []) update({ sessionUpdate: "tool_call", toolCallId: r.toolCallId, title: r.title, kind: r.kind || "execute", status: r.status || "completed", _meta: null, rawInput: r.rawInput, ...(r.name ? { name: r.name, args: r.rawInput } : {}) });
       return reply({});
     case "session/prompt": {
       if (active) return fail("a prompt is already running");

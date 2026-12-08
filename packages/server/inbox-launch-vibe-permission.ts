@@ -61,6 +61,8 @@ export interface VibeToolCall {
   title?: unknown;
   kind?: unknown;
   rawInput?: unknown;
+  /** Antigravity's own tool name (inbox-launch-acp-call.ts's `AcpCall`); Vibe sends none. */
+  name?: unknown;
   _meta?: { tool_name?: unknown };
 }
 
