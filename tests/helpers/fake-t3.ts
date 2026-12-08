@@ -287,8 +287,7 @@ else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
   fs.appendFileSync(${JSON.stringify(join(dir, "revoked.log"))}, args[3] + "\\n");
   process.stdout.write("Revoked session " + args[3] + ".\\n");
 } else if (args[0] === "project" && args[1] === "add") {
-  // T3's cli/project.ts: adds the folder as a project, or says it has one there already, its error's tag first as a
-  // real T3 0.1.15 printed it (issue #4750).
+  // T3's cli/project.ts: adds the folder as a project, or says it has one there already, tag first as T3 0.1.15 prints it.
   if (fs.existsSync(${JSON.stringify(join(dir, "project-add-refused"))})) say("Something went wrong.", 1);
   const root = fs.realpathSync(args[2]);
   if (projects.includes(root)) say("ProjectAlreadyExistsError: An active project already exists for '" + root + "'.", 1);

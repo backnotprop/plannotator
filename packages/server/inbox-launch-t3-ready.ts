@@ -8,8 +8,8 @@
  */
 
 /**
- * The tag of T3's error, when its CLI prints one before its words ("ProjectAlreadyExistsError: An active project …",
- * seen on a real T3 0.1.15, issue #4750). Older T3s printed the words alone; both are read.
+ * The tag T3 0.1.15 prints before its words ("ProjectAlreadyExistsError: An active project …"); older T3s printed
+ * the words alone.
  */
 const T3_ERROR_TAG = "(?:[A-Z][A-Za-z0-9]*Error: ?)?";
 
