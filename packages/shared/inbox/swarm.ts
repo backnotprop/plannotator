@@ -344,7 +344,11 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     ...stateOf(m),
     doing: m.doing ?? null,
   }));
-  const waiting = addressed(store, threadId).filter((a) => !swarm.members.some((m) => m.session === a.session) && !removed.has(a.session));
+  // Made from a thread an agent started (Make this a swarm): that agent owns the message the swarm's text came in, so no
+  // person tag names it; it is listed as the others are until it joins.
+  const root = swarm.converted ? store.message(threadId) : null;
+  const owner = root?.author.kind === "agent" && root.author.session ? [{ session: root.author.session, host: root.author.host, name: root.author.name || inboxAgentName({ kind: "agent", host: root.author.host, name: null }), machine: root.author.machine ?? null }] : [];
+  const waiting = [...owner, ...addressed(store, threadId).filter((a) => a.session !== owner[0]?.session)].filter((a) => !swarm.members.some((m) => m.session === a.session) && !removed.has(a.session));
   const seen = swarm.person_seen_at ?? "";
   const unread = swarm.ghost_id ? store.ghostMessages(swarm.ghost_id).filter((m) => m.author.kind === "agent" && m.created_at > seen).length : 0;
   return {

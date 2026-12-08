@@ -114,6 +114,8 @@ test("a thread an agent started: that agent owns the message and is not tagged t
   // Claude Code gets it once, as its owner; Codex by its tag, with no second "You added".
   expect(store.recipientsOf(sent).map((r) => r.session).sort()).toEqual(["ses_claude", "ses_codex"]);
   expect((sent.tags ?? []).map((t) => [t.session, t.joined ?? false])).toEqual([["ses_codex", false]]);
+  // The swarm lists both until they join, its owner too (no person tag names it).
+  expect(swarmWire(store, root.id, () => null)!.members.map((m) => [m.session, m.joined])).toEqual([["ses_claude", false], ["ses_codex", false]]);
   expect(command(store, sent).body.endsWith(swarmJoinLine(root.id))).toBe(true);
 });
 
