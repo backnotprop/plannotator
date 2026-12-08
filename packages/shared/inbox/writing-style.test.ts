@@ -110,3 +110,20 @@ describe("cleaning", () => {
     expect(cleanInboxWritingStyle(" \n\t\u{200B}\u{FEFF}\u{3164} ")).toBe("");
   });
 });
+
+describe("the text read from config.json's own text (a stopped Inbox)", () => {
+  const BOM = String.fromCharCode(0xfeff);
+
+  test("a file saved with a byte-order mark reads the same as without: cleared stays off, Bro mode off stays off", async () => {
+    const { inboxWritingStyleOfConfigText } = await import("./connection");
+    expect(inboxWritingStyleOfConfigText(`${BOM}{"inboxWritingStyle":""}`)).toBe("");
+    expect(inboxWritingStyleOfConfigText(`${BOM}{"inboxBro":false}`)).toBe("");
+    expect(inboxWritingStyleOfConfigText(`${BOM}{"inboxWritingStyle":"Lead with the answer."}`)).toBe("Lead with the answer.");
+    expect(inboxWritingStyleOfConfigText(`{"inboxWritingStyle":""}`)).toBe("");
+  });
+
+  test("no file, an empty file or one that does not parse: the default", async () => {
+    const { inboxWritingStyleOfConfigText } = await import("./connection");
+    for (const text of [null, undefined, "", "{", "[]"]) expect(inboxWritingStyleOfConfigText(text)).toBe(INBOX_BRO_LINE);
+  });
+});

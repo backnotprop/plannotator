@@ -817,7 +817,8 @@ export function inboxWritingStyleOf(config: { inboxWritingStyle?: unknown; inbox
 export function inboxWritingStyleOfConfigText(text: string | null | undefined): string {
   let config: unknown = null
   try {
-    config = text ? JSON.parse(text) : null
+    // As the real loader does (config.ts): a file saved "UTF-8 with BOM" must read the same stopped as running.
+    config = text ? JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) : null
   } catch {
     config = null
   }
