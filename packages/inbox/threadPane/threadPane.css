@@ -21,9 +21,13 @@
 .ib-seg.ib-tp-tabs { flex: none; display: flex; flex-wrap: nowrap; margin: 12px 16px 4px; }
 .ib-tp-tabs .ib-seg-o { flex: 1 1 0; justify-content: center; padding: 0 6px; white-space: nowrap; }
 .ib-tp-tabs .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-/* A label is as wide as it is when chosen (heavier), so choosing a tab never moves the tabs. */
+/* A label is as wide as the wider of its two drawings (plain, and heavier when chosen), so choosing a tab never
+   moves the tabs. Both are reserved: with a hinted fallback font the plain words can be the wider ones (Linux without
+   Inter: 71 px plain, 70 px chosen). */
 .ib-tp-l { display: inline-flex; flex-direction: column; align-items: center; }
-.ib-tp-l::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; font-weight: 550; pointer-events: none; user-select: none; }
+.ib-tp-l::before, .ib-tp-l::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; pointer-events: none; user-select: none; }
+.ib-tp-l::before { font-weight: 400; }
+.ib-tp-l::after { font-weight: 550; }
 .ib-tp-n { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--muted-foreground); }
 /* A phone: each tab is its words' width plus an equal share of the rest, so every label has the same room on either
    side. Equal thirds cannot hold the words there: "Waiting on you 2" is 123 px at 15 px, a third of a 390 px phone's

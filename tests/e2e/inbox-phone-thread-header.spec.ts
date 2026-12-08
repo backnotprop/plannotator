@@ -262,7 +262,8 @@ for (const width of [320, 390]) {
       // Choosing another tab (its label drawn heavier) moves no tab: each label keeps its width (it reserves its heavier
       // width), and no pill moves by a pixel a person could see. The pills get 1 px, not less: the Linux runner once
       // put 0.67 px between two of these layouts that macOS Chrome draws identical to 1/64 px; a label that stopped
-      // reserving its width is caught by the label check (it grows 1.3 px or more when chosen).
+      // reserving its width is caught by the label check (it grows 1.3 px or more when chosen; and on Linux without
+      // Inter the plain words are the wider ones, 71 px against 70, so both drawings are reserved).
       for (const id of [...ids.filter((other) => other !== 'waiting'), 'waiting']) {
         await sheet.locator(`[data-thread-pane-tab="${id}"]`).tap();
         await expect(sheet.locator(`[data-thread-pane-tab="${id}"]`)).toHaveAttribute('aria-selected', 'true');
