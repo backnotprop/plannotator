@@ -1699,7 +1699,6 @@ describe('register', () => {
         return
       }
       expect(wake).not.toContain('the release plan')
-      // The command waits for its turn to end.
       await $.turn.start({ turnId: 'turn-1', text: `The plannotator plugin sent a message: ${wake}` })
       expect(ran).toEqual([])
       await $.turn.complete({ turnId: 'turn-1', answer: 'It starts.', isAborted: false })

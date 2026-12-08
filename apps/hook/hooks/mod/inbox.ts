@@ -2441,7 +2441,6 @@ export class InboxLink {
     this.submitting = command.id
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
-    // The person's slash command (inbox-commands.ts): a note in place of the words, the command run after its turn.
     const { command: delivered, run } = await this.withSlashCommand(command)
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null

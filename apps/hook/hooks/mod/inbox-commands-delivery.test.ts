@@ -41,7 +41,7 @@ async function until(what: string, check: () => unknown | Promise<unknown>, ms =
   }
 }
 
-/** The session asked in the Inbox; the person can reply to it. `host` shapes the session's engine. */
+/** The session asked in the Inbox; the person can reply to it. `runs: false`: an engine without `$.command.run`. */
 async function world(options: { runs?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-mod-commands-')))
   roots.push(root)
