@@ -82,13 +82,24 @@ export interface AcpCommand {
   folder: string | null;
 }
 
-/** Keys beside the command and folder that never change what runs: a numeric timeout and a text description. */
-const quiet = (key: string, value: unknown) => (key === "timeout" && typeof value === "number") || (key === "description" && typeof value === "string");
+/** The input keys whose text says what a command is for (the card's "Purpose:"), the first one set winning. */
+const PURPOSE_KEYS: readonly string[] = ["description", "toolSummary"];
+
+/**
+ * Keys beside the command and folder that never change what runs: a numeric timeout, a text description, and
+ * Antigravity's own (agy 1.5.26 sends `{ CommandLine, WaitMsBeforeAsync, toolSummary }` on every command): a numeric
+ * `WaitMsBeforeAsync` (how long agy waits before it goes on), a text `toolSummary`, and a boolean `SafeToAutoRun`.
+ */
+const quiet = (key: string, value: unknown) =>
+  ((key === "timeout" || key === "WaitMsBeforeAsync") && typeof value === "number") ||
+  (PURPOSE_KEYS.includes(key) && typeof value === "string") ||
+  (key === "SafeToAutoRun" && typeof value === "boolean");
 
 /**
  * The command, when the input is one command and nothing else that changes what runs: exactly one command key (a
- * string that is not blank), a folder the card's "in" line shows whole, a timeout and a description. A key whose value
+ * string that is not blank), a folder the card's "in" line shows whole, and the quiet keys above. A key whose value
  * is null or missing is unset and changes nothing. Null otherwise: the card shows the whole input, in the launch folder.
+ * The purpose is the first of `description`, `toolSummary` that is not blank.
  */
 export function acpOneCommand(input: Record<string, unknown>, cwd: string | null): AcpCommand | null {
   const set = Object.entries(input).filter(([, value]) => given(value));
@@ -98,7 +109,8 @@ export function acpOneCommand(input: Record<string, unknown>, cwd: string | null
   if (typeof command !== "string" || !command.trim()) return null;
   const folder = callFolder(set.filter(([key]) => ACP_FOLDER_KEYS.includes(key)).map(([, value]) => value), cwd);
   if (folder === undefined) return null;
-  return { command, description: typeof input.description === "string" ? input.description : null, folder };
+  const purpose = PURPOSE_KEYS.map((key) => input[key]).find((value): value is string => typeof value === "string" && value.trim() !== "");
+  return { command, description: purpose ?? null, folder };
 }
 
 /**
