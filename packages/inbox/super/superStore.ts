@@ -94,7 +94,12 @@ export function superCountsFrame(data: string): void {
   }
   if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return;
   const changed = Object.entries(counts as Record<string, unknown>).filter((entry): entry is [string, InboxSuperCountEntry] => !!entry[1] && typeof entry[1] === 'object');
-  if (changed.length > 0) emit({ counts: { ...snap.counts, ...Object.fromEntries(changed) } });
+  if (changed.length === 0) return;
+  // A check that started or stopped failing changes what the connection line should say: read it again, once the
+  // connection was ever read (a window that never showed it asks nothing).
+  const turned = changed.some(([id, entry]) => (entry.last_error_code ?? null) !== (snap.counts[id]?.last_error_code ?? null));
+  emit({ counts: { ...snap.counts, ...Object.fromEntries(changed) } });
+  if (turned && snap.github !== null) void readGitHubStatus();
 }
 
 /**

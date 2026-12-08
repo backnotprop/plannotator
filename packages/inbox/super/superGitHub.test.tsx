@@ -19,7 +19,7 @@ const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typ
 const { useSuperLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeof import('./SuperTopLine');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
-const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
+const { resetSuperStoreForTests, superCountsFrame } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { superErrorWords } = (hasDom ? await import('./superInput') : {}) as typeof import('./superInput');
 const { clockTime } = (hasDom ? await import('./githubWords') : {}) as typeof import('./githubWords');
 const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof import('./words');
@@ -311,6 +311,22 @@ test.skipIf(!hasDom)('a sign-in failure points to the settings; a wait has no ac
   const waiting = document.querySelector(`[data-super-top="${HARBOR}"]`)!;
   expect(waiting.textContent).toContain(W.ghWait(clockTime(inTenMinutes)));
   expect(waiting.querySelectorAll('button').length).toBe(0);
+});
+
+test.skipIf(!hasDom)('a check that starts failing while the settings are open changes the connection line, with no reload', async () => {
+  adoptSuperOn(true);
+  await draw(<SuperDialogHost />);
+  await openEdit();
+  expect(document.querySelector('[data-super-github="ok"]')).not.toBeNull();
+  const before = superCalls().filter((c) => c.path.endsWith('/sources/github/status')).length;
+  github = { connected: false, state: 'signed_out', via: null };
+  await act(async () => superCountsFrame(JSON.stringify({ counts: { [HARBOR]: counts('signed_out') } })));
+  await settle(50);
+  expect(document.querySelector('[data-super-github="signed_out"]')?.textContent).toContain(W.ghSignedOut);
+  // The same failure heard again asks nothing more.
+  await act(async () => superCountsFrame(JSON.stringify({ counts: { [HARBOR]: counts('signed_out') } })));
+  await settle(50);
+  expect(superCalls().filter((c) => c.path.endsWith('/sources/github/status')).length).toBe(before + 1);
 });
 
 test.skipIf(!hasDom)('the held bar: a super event says the new-thread form, or the count when its title is its own name; off, as before', async () => {
