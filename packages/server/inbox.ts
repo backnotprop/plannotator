@@ -4267,7 +4267,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       voice: voiceIntroOpen(),
       snooze: snoozeIntroDue(snooze, now, snoozeIntroRelease),
       // Every undecided owner (the owner: "the board we just show every user"), also someone who saw the first-visit
-      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). The Checklist's dialog
+      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). Unreachable while
+      // `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers can return by flipping it. The Checklist's dialog
       // (approval "inbox-checklist-reveal") is retired: the Checklist is on for everybody (2026-12-04).
       // The offers are read below, once the line's stamps are known.
     };
@@ -4337,6 +4338,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * draws the dialog. `key` (the page's own, kept with the stamp): the same page's retry after a lost answer gets
    * `show: true` again, without a write, while the feature is still undecided; any other key, window or device does not.
    * `agent_note`: the agent note (a setup dialog), the owner's on any of their devices: the line's gap, not an offer's Not now.
+   * The Board's and Routines' claims are unreachable while `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers
+   * can return by flipping it.
    */
   const claimReveal = (
     id: RevealId | "agent_note",

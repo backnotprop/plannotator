@@ -130,6 +130,18 @@ async function world(): Promise<World> {
 const config = (w: World) => savedConfig(w.dataDir);
 
 /**
+ * The moment reached and refused, not only no dialog: the line the page reads (`GET /api/inbox/settings` `reveal`)
+ * never names the Board, and the Inbox never started its wait (config.json `inboxReveals.waitingSince.board`).
+ */
+async function expectBoardNotOffered(page: Page, w: World) {
+  const reveal = await page.evaluate(async () => (await (await fetch('/api/inbox/settings')).json()).reveal as { next: string | null; ahead?: string[] } | undefined);
+  expect(reveal, 'the settings carry the line').toBeDefined();
+  expect(reveal!.next).not.toBe('board');
+  expect(reveal!.ahead ?? []).not.toContain('board');
+  expect(config(w).inboxReveals?.waitingSince?.board).toBeUndefined();
+}
+
+/**
  * This spec proves the leave moment ("back on the list"), so the page is never idle (idleClock.ts: 20 s without input
  * is also the moment, and Playwright tells every page it is focused): a pointer move every 3 s, from the first paint.
  */
@@ -222,6 +234,7 @@ test('desktop: never on load, and the calm moment that used to offer the Board o
   expect(saved.inboxBoard).toBeUndefined();
   expect(saved.inboxReveals?.board).toBeUndefined();
   expect(saved.inboxBoardIntro).toBeUndefined();
+  await expectBoardNotOffered(a, w);
   await expect(a.locator('[data-board-nav]')).toHaveCount(0);
   await a.mouse.move(4, 4);
   await shots(a, 'desktop-{s}-after');
@@ -264,6 +277,7 @@ test('a 390 px phone: the moment opens nothing; Settings → Capabilities turns 
   await expect(page.locator(DIALOG)).toHaveCount(0);
   expect(config(w).inboxBoard).toBeUndefined();
   expect(config(w).inboxReveals?.board).toBeUndefined();
+  await expectBoardNotOffered(page, w);
   // The one way on: Settings → Capabilities' switch.
   await page.goto(`${w.url.replace(/#.*$/, '')}#settings/capabilities`);
   const toggle = page.locator('[data-settings-board] [role="switch"]');
