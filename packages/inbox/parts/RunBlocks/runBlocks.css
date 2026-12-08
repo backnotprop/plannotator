@@ -68,7 +68,9 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-btn.ib-sm.ib-acr-run { height: 34px; padding: 0 10px; font-size: var(--ib-fs-13, 13px); }
   .pn-inbox .ib-chk-run-top .ib-btn.ib-sm.ib-acr-run { height: 44px; }
-  .pn-inbox .ib-chk-why [data-code-tools] + pre > code { padding-right: 150px; }
+  /* As the item's Command box on a phone: Run and Copy on the block's top line, the command below them across the
+     block's whole width, so a short command never breaks mid-word beside the tools. */
+  .pn-inbox .ib-chk-why [data-code-tools] + pre > code { padding-top: 50px; padding-right: 1rem; }
   .pn-inbox .ib-chk-run-top > .ib-tipwrap { margin-left: auto; }
   .pn-inbox .ib-rb { padding: 12px 12px 14px; }
   .pn-inbox .ib-rb-acts .ib-btn, .pn-inbox .ib-sec-form .ib-btn { height: 44px; }

@@ -119,7 +119,8 @@ export function ActionCommandRun({
       <button
         ref={mainRef}
         type="button"
-        className={`ib-btn ib-sm ib-acr-run ${stopping || waiting ? '' : 'ib-pri'}`}
+        // Run is the block's one filled button; Run again is quiet, so the item's Done stays the primary.
+        className={`ib-btn ib-sm ib-acr-run ${stopping || waiting ? '' : run ? 'ib-ghost' : 'ib-pri'}`}
         disabled={!view || (!stopping && view.folder_missing)}
         aria-disabled={unavailable || undefined}
         aria-label={`${label}: ${command.command.split('\n')[0]}`}
