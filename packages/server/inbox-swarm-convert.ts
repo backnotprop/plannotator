@@ -33,19 +33,30 @@ export function swarmConvertBody(): string {
   return ["/swarm", block].filter((part) => part !== "").join("\n\n");
 }
 
+/** One agent of the thread: `member`, it wrote in it or the person added it before (no second "You added" for it). */
+interface ThreadAgent {
+  session: string;
+  host: string | null;
+  machine: string | null;
+  member: boolean;
+}
+
 /** Every agent the thread holds, the first to write first: its agents' messages, its `to`s and its person tags. */
-export function threadAgentsOf(store: InboxStore, threadId: string): { session: string; host: string | null; machine: string | null }[] {
-  const out = new Map<string, { session: string; host: string | null; machine: string | null }>();
-  const add = (session: string | null | undefined, host: string | null | undefined, machine: string | null | undefined) => {
-    if (session && !out.has(session)) out.set(session, { session, host: host ?? null, machine: machine ?? null });
+export function threadAgentsOf(store: InboxStore, threadId: string): ThreadAgent[] {
+  const out = new Map<string, ThreadAgent>();
+  const add = (session: string | null | undefined, host: string | null | undefined, machine: string | null | undefined, member: boolean) => {
+    if (!session) return;
+    const known = out.get(session);
+    if (known) known.member ||= member;
+    else out.set(session, { session, host: host ?? null, machine: machine ?? null, member });
   };
   for (const id of store.threadMessageIds(threadId)) {
     const message = store.message(id);
     if (!message) continue;
-    if (message.author.kind === "agent") add(message.author.session, message.author.host, message.author.machine);
+    if (message.author.kind === "agent") add(message.author.session, message.author.host, message.author.machine, true);
     if (message.author.kind !== "person") continue;
-    if (message.to) add(message.to.session, message.to.host, message.to.machine);
-    for (const tag of message.tags ?? []) add(tag.session, tag.host, tag.machine);
+    if (message.to) add(message.to.session, message.to.host, message.to.machine, true);
+    for (const tag of message.tags ?? []) add(tag.session, tag.host, tag.machine, tag.joined === true);
   }
   const removed = store.swarmRemoved(threadId);
   return [...out.values()].filter((agent) => !removed.has(agent.session));
@@ -60,17 +71,23 @@ export async function convertToSwarm(ctx: SwarmRouteContext, threadId: string, b
   if (!key || key.length > 200) throw new InboxError("validation_error", "idempotency_key: required.");
   if (store.replyByKey(threadId, key) || store.swarmOf(threadId)) return;
   if (!ctx.tagOf) throw new InboxError("too_few_agents", SWARM_CONVERT_TOO_FEW);
-  const tags: InboxTag[] = [];
+  const reached: { tag: InboxTag; member: boolean }[] = [];
   for (const agent of threadAgentsOf(store, threadId)) {
     try {
       const tag = (await ctx.tagOf([{ session: agent.session, ...(agent.host ? { host: agent.host } : {}), ...(agent.machine ? { machine: agent.machine } : {}) }]))[0];
-      if (tag && !tags.some((t) => t.session === tag.session)) tags.push(tag);
+      if (tag && !reached.some((r) => r.tag.session === tag.session)) reached.push({ tag, member: agent.member });
     } catch (error) {
       if (!GONE.has(String((error as { code?: unknown })?.code))) throw error;
     }
   }
-  if (tags.length < 2) throw new InboxError("too_few_agents", SWARM_CONVERT_TOO_FEW);
+  if (reached.length < 2) throw new InboxError("too_few_agents", SWARM_CONVERT_TOO_FEW);
+  // The message answers the thread's first message: an agent's root makes that agent its owner, handed it as the
+  // person's reply, so it is not tagged as well (it would be handed it twice). Every other agent is tagged; one not in
+  // the thread yet (only asked before) is added, as Add an agent adds it.
+  const root = store.message(threadId);
+  const owner = root?.author.kind === "agent" ? root.author.session : null;
+  const tags = reached.filter((r) => r.tag.session !== owner).map(({ tag, member }) => ({ ...tag, ...(tag.wakes && tag.host && !member ? { joined: true } : {}) }));
   // The swarm first, so the message's own wake already carries the join line (its swarm is on).
   startSwarm(store, threadId, { converted: true });
-  store.writeSwarmAdd(threadId, tags.map((tag) => ({ ...tag, ...(tag.wakes && tag.host ? { joined: true } : {}) })), swarmConvertBody(), key);
+  store.writeSwarmAdd(threadId, tags, swarmConvertBody(), key);
 }

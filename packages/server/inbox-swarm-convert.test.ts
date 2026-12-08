@@ -93,10 +93,28 @@ test("every agent still in the thread is handed one message with the swarm text 
   expect(sent.body).toContain(SWARM_CONVERT_BODY);
   expect(sent.body).not.toContain(SWARM_SKILL.body);
   expect((sent.tags ?? []).map((t) => t.session)).toEqual(["ses_claude", "ses_codex"]);
+  // The person's own first message has no owner to answer: every agent is tagged. Claude Code, its `to`, is in the
+  // thread already; Codex, only asked before, is added now.
+  expect((sent.tags ?? []).map((t) => t.joined ?? false)).toEqual([false, true]);
   for (const session of ["ses_claude", "ses_codex"]) expect(store.isFor(sent, session)).toBe(true);
   for (const session of ["ses_old", "ses_qwen"]) expect(store.isFor(sent, session)).toBe(false);
   // Its wake ends with the join line: the swarm was on before the message was written.
   expect(command(store, sent).body.endsWith(swarmJoinLine(thread))).toBe(true);
+});
+
+test("a thread an agent started: that agent owns the message and is not tagged too; agents already in are not added again", async () => {
+  const { store, ctx } = world();
+  const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
+  const root = store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CLAUDE, name: "Claude Code" }, body: "I drafted the 2.4 release notes.", subject: "Release notes for 2.4" }).message;
+  const asked = store.sendReply(root.id, { words: "@Codex the migration steps, please.", idempotency_key: "r1", tags: [{ host: "codex", session: "ses_codex", wakes: true }] }).reply!;
+  store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CODEX, name: "Codex" }, reply_to: asked.id, body: "On it." });
+  expect((await start(ctx, root.id)).status).toBe(200);
+  const sent = latest(store, root.id);
+  expect(inboxMessageStartsSwarm(sent)).toBe(true);
+  // Claude Code gets it once, as its owner; Codex by its tag, with no second "You added".
+  expect(store.recipientsOf(sent).map((r) => r.session).sort()).toEqual(["ses_claude", "ses_codex"]);
+  expect((sent.tags ?? []).map((t) => [t.session, t.joined ?? false])).toEqual([["ses_codex", false]]);
+  expect(command(store, sent).body.endsWith(swarmJoinLine(root.id))).toBe(true);
 });
 
 test("no plan step: no plan message is written, and join asks for no proposal", async () => {
