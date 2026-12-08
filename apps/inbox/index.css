@@ -92,6 +92,8 @@
 @import "../../packages/inbox/swarm/swarmPlan.css";
 /* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
 @import "../../packages/inbox/threadPane/threadPane.css";
+/* The one-time offer of Work and decisions (threadPane/WorkDecisionsIntro.tsx). */
+@import "../../packages/inbox/threadPane/workDecisionsIntro.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
 /* `:::run` and `:::secret` cards (packages/inbox/parts/RunBlocks/). */

@@ -4178,6 +4178,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agent_rules: agentRulesUnset,
     personal_agents: noPersonalAgent,
     priority: priorityIntroIsOpen,
+    // Work and decisions (reveals.ts `thread_pane`): open while the person never set the switch, read live (config.json
+    // `experimental.threadPane`; a flip on a linked computer is saved here too, inbox-capability-set.ts, so it closes),
+    // and while no PLANNOTATOR_EXPERIMENTAL decides it. The page brings the moment: a thread that would fill the pane.
+    thread_pane: () => parseExperimentalEnv("thread-pane") === undefined && typeof savedExperimental(loadConfig(), "thread-pane") !== "boolean",
     // Bro mode's offer is off (`BRO_OFFER_SHOWN`: the writing style, on for everyone, replaced it, 2026-12-08), so the
     // queue's guard (`revealShown`) never opens or claims it. Listed only so an older page's claim answers `show: false`
     // rather than 422; there is no switch left to be undecided. Its old `inboxReveals.bro` stamps still parse.
