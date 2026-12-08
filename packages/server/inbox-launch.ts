@@ -138,10 +138,15 @@ const HOST_TTL_MS = 10_000;
  */
 export const OFFER_RECHECK_MS = 5_000;
 /**
- * The first sessions read after the Inbox starts has no answer to say: it waits this long at most for the first
- * ones (all agents and `ps` together). Unanswered, an agent is left out (as one not installed) until the next read.
+ * An agent's first answer is waited on, as every read waited before, so New message never shows a To list that silently
+ * lacks an agent whose first check still runs (four places act on the first list they get). Bounded only by this, an
+ * agent's own command time-out (`--version`, its sign-in read): past it the read says "could not check", as a failed
+ * check always did, and the answer, when it lands, is kept and told (`onChange`). The checks start when the first window
+ * watches (`warmOffers`), so a first read rarely waits at all.
  */
-export const OFFER_FIRST_WAIT_MS = 2_000;
+export const OFFER_FIRST_CAP_MS = 10_000;
+/** What a read says for an agent whose check failed or has not answered by `OFFER_FIRST_CAP_MS` (as a failed check always said). */
+const COULD_NOT_CHECK: LaunchAvailability = { ok: false, missing: false, reason: "could not check" };
 /** A `ps` that could not run (or hung) is tried again by New message's read after this long, not on every read. */
 export const LISTING_RETRY_MS = 10_000;
 
@@ -310,7 +315,7 @@ interface HostState {
   /** The last answer, without waiting (null before the first). */
   lastAvailable: LaunchAvailability | null;
   /** New message's answer (`OFFER_RECHECK_MS`): `available`, or for a plugin on only in a project, `availableIn` the projects named. */
-  offer: KeptAnswer<() => readonly string[], LaunchAvailability>;
+  offer: KeptAnswer<void, LaunchAvailability>;
   view: { at: number; sessions: LaunchSessions | null } | null;
   fetching: Promise<void> | null;
   permissions: LaunchHostPermissions;
@@ -388,8 +393,8 @@ export function createInboxLaunch(options: {
   rexStatus?: (session: string) => InboxRexStatus | null;
   /** Every process's command line (`ps`), for whether a Rex tab still runs a session (inbox-rex-resume.ts); tests stand in. */
   processListing?: () => Promise<string | null>;
-  /** The first sessions read's wait for the first answers (`OFFER_FIRST_WAIT_MS`; tests shorten it). */
-  offerFirstWaitMs?: number;
+  /** The longest a sessions read waits for an agent's first answer (`OFFER_FIRST_CAP_MS`; tests shorten it). */
+  offerFirstCapMs?: number;
   /** Ends one process (SIGTERM): Stop of an agent in a Rex pane the Inbox did not open; tests stand in. */
   endProcess?: (pid: number) => boolean;
   now?: () => number;
@@ -746,7 +751,8 @@ export function createInboxLaunch(options: {
     states.set(host, {
       availability: null,
       lastAvailable: null,
-      offer: createKeptAnswer((projects: () => readonly string[]) => offerCheck(host, projects), { now, dueAfter: (value) => (value.ok ? AVAILABLE_TTL_MS : OFFER_RECHECK_MS) }),
+      // An answer that changed (the background re-check found it installed, signed out…): windows hear it at once.
+      offer: createKeptAnswer(() => offerCheck(host), { now, dueAfter: (value) => (value.ok ? AVAILABLE_TTL_MS : OFFER_RECHECK_MS), changed: () => options.onChange() }),
       view: null,
       fetching: null,
       permissions: host.permissions({
@@ -775,19 +781,60 @@ export function createInboxLaunch(options: {
   /** Whether it can start in at least one of these folders, by their own settings (never cached: a Send's folder, To's projects). */
   const availableIn = (host: LaunchHost, folders: readonly string[]): Promise<LaunchAvailability> =>
     host.available(folders).catch(() => ({ ok: false, missing: false, reason: "could not check" }) as LaunchAvailability);
-  /** New message's check of `host` (kept in `offer`, never waited on past the first read): `projects`, the folders of this computer's projects. */
-  const offerCheck = async (host: LaunchHost, projects: () => readonly string[]): Promise<LaunchAvailability> => {
+  /** The folders of this computer's projects that are there, in home, not on a network drive: where To's check looks for a plugin turned on. */
+  const offerProjects = async (): Promise<string[]> => {
+    const mounted = options.platform === "win32" ? [] : await drives.list();
+    return store
+      .listProjects()
+      .filter((p) => !outsideHome(options.homeDir, p.root) && !onNetworkDrive(p.root, mounted) && isFolder(p.root))
+      .map((p) => p.root);
+  };
+  /** New message's check of `host` (kept in `offer`: waited on only for its first answer). */
+  const offerCheck = async (host: LaunchHost): Promise<LaunchAvailability> => {
     const state = stateOf(host);
-    // Not available last time: look again (the person may have just installed or updated it).
-    let ok = await available(host, state.lastAvailable !== null && !state.lastAvailable.ok);
+    // Not available last time: look again (the person may have just installed or updated it). Available: a shared check
+    // only when it started in the last `OFFER_RECHECK_MS`, so the kept answer (30 s) never sits on a 30 s-old check
+    // (up to a minute stale).
+    const recent = state.availability !== null && now() - state.availability.at < OFFER_RECHECK_MS;
+    let ok = await available(host, (state.lastAvailable !== null && !state.lastAvailable.ok) || !recent);
     // Its plugin (or Codex's Inbox tool) is off for the machine but maybe on in a project's own settings: offered when
     // one of the projects turns it on (Send checks the folder picked). A project on another drive is never read here.
     if (!ok.ok && (ok.code === "plugin_off" || (ok.code === "tool_off" && host.agent === "codex"))) {
-      const local = projects();
+      const local = await offerProjects();
       if (local.length > 0) ok = await availableIn(host, local);
     }
     state.lastAvailable = ok;
     return ok;
+  };
+  /**
+   * A Send's or a respawn's fresh answer goes into To's kept answer too, so To stops offering an agent a Send just found
+   * down (and offers one it found up). Only an answer that holds for the whole computer: a plugin off (or Codex's tool
+   * off) may be on in a project's settings, and "could not check" in one folder says nothing of the others.
+   */
+  const keepOfferAnswer = (host: LaunchHost, ok: LaunchAvailability) => {
+    if (ok.ok || ok.code === "missing" || ok.code === "too_old" || ok.code === "signed_out") stateOf(host).offer.put(ok);
+  };
+  /** An agent's answer for New message's read: the kept one (only its first waited on), or with `fresh` a check now. */
+  const offerAnswer = (host: LaunchHost, fresh: boolean): Promise<LaunchAvailability> =>
+    fresh ? stateOf(host).offer.read().catch(() => COULD_NOT_CHECK) : stateOf(host).offer.first(undefined, options.offerFirstCapMs ?? OFFER_FIRST_CAP_MS, COULD_NOT_CHECK);
+  /**
+   * The checks started ahead, once, when the first window watches (mirrors `warmLogin`; never at Inbox start, which
+   * hooks do often): the login shell first, whose PATH finds an agent installed only there, then every agent's check
+   * and `ps`, so New message's first read finds the answers there.
+   */
+  let offersWarmed = false;
+  const warmOffers = () => {
+    if (offersWarmed || !enabled()) return;
+    offersWarmed = true;
+    warmLogin();
+    void (reading ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        if (closed) return;
+        const named = offeredHosts();
+        for (const host of named) stateOf(host).offer.peek();
+        if (named.some((h) => h.adopts)) listing.peek();
+      });
   };
 
   // ── The host's view: one `sessions` read per host, shared, at most every 10 s, only while something needs it ──
@@ -1219,6 +1266,8 @@ export function createInboxLaunch(options: {
    * view fresh where a line could change. An agent with no host is skipped.
    */
   const sweep = (watched: boolean) => {
+    // A window watches: New message's checks start ahead, once.
+    if (watched) warmOffers();
     // The switch off governs new starts only: an agent already started keeps its line, its questions and its respawn.
     const all = roots().filter((root) => !root.launch!.deleted_at && hostOf(root.launch!));
     if (all.length === 0) return;
@@ -1349,11 +1398,12 @@ export function createInboxLaunch(options: {
   const resumeRefusedText = (host: LaunchHost) => `${host.name} can't resume that session from the Inbox.`;
   /**
    * Whether a process list can be read here (`ps`): only then is a session known not to run elsewhere. Once read, kept.
-   * New message's read takes the last answer (`listing.first`), and asks a `ps` that failed again after `LISTING_RETRY_MS`.
+   * New message's read waits for the first answer (`listing.first`, a `ps` is killed after 5 s) and then takes the last
+   * one, and asks a `ps` that failed again after `LISTING_RETRY_MS`.
    */
   const listing = createKeptAnswer(async (_: void) => (await (options.processListing ?? inboxProcessListing)()) !== null, { now, dueAfter: (readable) => (readable ? Infinity : LISTING_RETRY_MS) });
   /** A Send's Resume: a readable list kept, else `ps` now (or the one already running), never a failure kept. */
-  const listingHere = async (): Promise<boolean> => listing.last() === true || (await listing.read());
+  const listingHere = async (): Promise<boolean> => listing.last() === true || (await listing.read().catch(() => false));
   /** The saved line's Resume still stands for `root`: its launch `launchId` is on it, and it is still only saved (not moved, taken back or delivered elsewhere). */
   const savedResumeStands = (rootId: string, launchId: string): boolean => {
     const now = store.message(rootId);
@@ -1766,7 +1816,9 @@ ${result.text}`);
         attempt.failed = result.failure.text;
         // The agent may check trust before a restart too (a scratch folder that became its own repository needs its own).
         attempt.untrusted = result.failure.code === "untrusted";
-        stateOf(host).lastAvailable = await available(host, true);
+        const fresh = await available(host, true);
+        stateOf(host).lastAvailable = fresh;
+        keepOfferAnswer(host, fresh);
       })
       .finally(() => {
         options.onChange();
@@ -2843,6 +2895,7 @@ ${result.text}`);
       if (shell === null) await readLogin();
       const ok = startsIn ? await availableIn(host, [startsIn]) : await available(host, true);
       stateOf(host).lastAvailable = ok;
+      keepOfferAnswer(host, ok);
       if (!ok.ok) {
         // An Inbox started over SSH reads "signed out" for any start, a routine's included: the SSH cause, said wherever
         // the thread is read, so with this machine's name when it has one. Sent from another machine: that name, as
@@ -3028,8 +3081,9 @@ ${result.text}`);
      * `owner`: the owner's window asks, so each agent says which folders it would Trust and start. That read is
      * cheap (the host's cached `trusts`); only `owner.pick`, the folder picked in To, has its files read (Trust and
      * start's facts, and OpenCode's project config for its default's name). Null (another site, the device door): none.
+     * `fresh`: every agent checked now (an automatic start acts on the answer), never a kept one.
      */
-    async composeBlock(owner: { pick: { agent: string; project: string } | null } | null = null): Promise<InboxComposeLaunch | undefined> {
+    async composeBlock(owner: { pick: { agent: string; project: string } | null } | null = null, read: { fresh?: boolean } = {}): Promise<InboxComposeLaunch | undefined> {
       if (!enabled()) return undefined;
       // New message is open: the first time, the login shell read ahead of a Send.
       warmLogin();
@@ -3064,17 +3118,15 @@ ${result.text}`);
       };
       // The saved line's Resume only where a session is known not to run elsewhere (a process list here).
       const named = offeredHosts();
-      // Each agent's last answer and `ps`'s, never waited on (`OFFER_RECHECK_MS`): only the first read waits, a little.
-      const local = () => projects.filter((p) => p.exists && !outsideHome(options.homeDir, p.root)).map((p) => p.root);
-      const firstWait = options.offerFirstWaitMs ?? OFFER_FIRST_WAIT_MS;
-      const [answers, listed] = await Promise.all([Promise.all(named.map((host) => stateOf(host).offer.first(local, firstWait))), named.some((h) => h.adopts) ? listing.first(undefined, firstWait) : false]);
+      // Each agent's kept answer and `ps`'s (re-checked in the background, `OFFER_RECHECK_MS`): only a first answer is waited on.
+      const cap = options.offerFirstCapMs ?? OFFER_FIRST_CAP_MS;
+      const [answers, listed] = await Promise.all([Promise.all(named.map((host) => offerAnswer(host, read.fresh === true))), named.some((h) => h.adopts) ? listing.first(undefined, cap, false) : false]);
       const adoptable = listed === true;
       const offered = await Promise.all(
         named.map(async (host, i) => {
-          const ok = answers[i];
+          const ok = answers[i]!;
           // `scratch_trusted`: whether it starts in the scratch root without a trust prompt (the trust-once row).
-          // No answer yet (its first check is still running): left out until a read has one.
-          if (!ok?.ok) return [];
+          if (!ok.ok) return [];
           // Its default model is named for the folder picked in To, for the owner's own window only (`owner.pick`, as
           // Trust and start's facts): a project here (in home, there, not on a network drive, whose config files are
           // read as data) or the scratch pick (the home folder: the scratch folder is not made yet). Any other folder,
