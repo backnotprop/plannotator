@@ -2,7 +2,7 @@ import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useState } from 'react';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
-import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
+import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableAttachment, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
 import { useCodeFilesWarm } from '../fileStage';
 import { useInboxFileSource } from '../fileSource';
@@ -17,6 +17,7 @@ import { ReuseButton } from '../reuse';
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
   if (inboxViewKind(attachment.kind, attachment.name) === 'excalidraw') return 'diagram';
+  if (inboxViewKind(attachment.kind, attachment.name) === 'spreadsheet') return 'table';
   switch (readInboxAttachmentKind(attachment.kind)) {
     case 'html':
     case 'code':
@@ -49,6 +50,7 @@ function sizeParts(attachment: InboxAttachmentState): { words: string; size: str
   if (kind === 'image' && attachment.width && attachment.height) return { words: `${attachment.width} × ${attachment.height}`, size: `, ${size}` };
   // A drawing (`inboxViewKind`) is named as a diagram is.
   const drawing = inboxViewKind(attachment.kind, attachment.name) === 'excalidraw';
+  if (inboxViewKind(attachment.kind, attachment.name) === 'spreadsheet') return { words: 'Spreadsheet', size: `, ${size}` };
   return { words: inboxAttachmentKindLabel(drawing ? 'plannotator-diagram' : attachment.kind, attachment.name, attachment.media_type), size: `, ${size}` };
 }
 
@@ -87,8 +89,8 @@ export function changedLine(attachment: InboxAttachmentState, short = false): st
 }
 
 /** Whether the window opens this attachment in its pane (every viewer kind), or offers it as a download (a PDF, any other file, and a kind it does not know). */
-export function opensInWindow(attachment: Pick<InboxAttachmentState, 'kind'>): boolean {
-  return isInboxAnnotatableKind(attachment.kind);
+export function opensInWindow(attachment: Pick<InboxAttachmentState, 'kind' | 'name'>): boolean {
+  return isInboxAnnotatableAttachment(attachment.kind, attachment.name);
 }
 
 /**

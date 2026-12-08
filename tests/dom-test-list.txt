@@ -1304,3 +1304,4 @@ packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/ui/components/sheet/SheetViewer.test.tsx
+packages/inbox/spreadsheetPane.dom.test.tsx

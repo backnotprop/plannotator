@@ -6,7 +6,6 @@ import { commentsEmptyHint } from './commentsEmptyHint';
 import { useFileQuestions } from '../ask/useFileQuestions';
 import {
   formatInboxVideoTime,
-  inboxAttachmentKindLabel,
   inboxVideoMeta,
   isInboxTextKind,
   readInboxVideoTime,
@@ -52,7 +51,7 @@ import {
   inboxViewKind,
   relocateCodeRange,
 } from '../attachments';
-import { whenTime, formatBytes } from '../format';
+import { whenTime } from '../format';
 export { relocateCodeRange };
 import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
@@ -66,6 +65,8 @@ import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, ty
 import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
+import { DownloadCard } from './DownloadCard';
+import { SheetAttachmentView, useSheetAttachment } from './SheetAttachment';
 import type { RowSave } from '../heldRowComment';
 import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
@@ -410,6 +411,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // A changed file on disk (a new hash) reads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, stage]);
+
+  // A spreadsheet reads its bytes from the download route (SheetAttachment.tsx); a refusal is the Download card.
+  const workbook = useSheetAttachment(kind === 'spreadsheet' ? source.downloadUrl(attachment, effectiveVersion) : null, attachment, setError);
 
   useEffect(() => setSelectedId(props.focusId), [props.focusId, attachment.id]);
 
@@ -851,7 +855,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const bodyRef = useRef<HTMLDivElement>(null);
   /** The controls a drag down fades (the dock, the caption, the size bar, the comment box), found once when it starts. */
   const dismissFades = useRef<HTMLElement[]>([]);
-  const swipeMode = fileSwipeMode(kind, tooLarge);
+  const swipeMode = fileSwipeMode(kind, tooLarge || workbook.refusal !== null);
   // An image (approval "inbox-image-swipe"): a zoomed image or a panorama pans to its edge first, the next image
   // peeks in beside it, and a drag down closes, even with one file.
   const imageEdges = useRef<ImageSwipeEdges | null>(null);
@@ -1361,7 +1365,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const isVideo = kind === 'video' || kind === 'audio';
   const videoRef = useRef<VideoAttachmentViewHandle>(null);
   // A PDF, any other file, and a kind this window does not know: offered as a download.
-  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
+  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge || workbook.refusal !== null;
   const fileRecords = useMemo(
     () => props.records.filter((r) => r.path === attachment.path && r.version === annotationVersion),
     [props.records, attachment.path, annotationVersion],
@@ -2640,27 +2644,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onNotice={props.onToast}
             />
           )}
-          {isDownload && (
-            <div className="ib-docscroll" data-download-card="">
-              <div className="ib-att-t ib-dlcard">
-                <span className="ib-fi">
-                  <Icon name={kind === 'pdf' ? 'doc' : 'cube'} size={18} />
-                </span>
-                <span className="ib-att-text">
-                  <FileName name={attachment.name} className="ib-nm" wrap />
-                  <span className="ib-kd">
-                    {inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type)}, {formatBytes(attachment.current?.size ?? attachment.size)}. {tooLarge ? 'It is too large to show here; download it to open it.' : 'Plannotator does not show this kind of file; download it to open it.'}
-                  </span>
-                </span>
-                {source.writes && (
-                  <a className="ib-btn ib-pri" href={source.downloadUrl(attachment, effectiveVersion)} download={attachment.name}>
-                    <Icon name="download" size={14} />
-                    Download
-                  </a>
-                )}
-              </div>
-            </div>
+          {workbook.bytes && !workbook.refusal && (
+            <SheetAttachmentView bytes={workbook.bytes} annotations={annotations} selectedId={selectedId} onSelect={setSelectedId} onAdd={save} onRestoreReport={reportUnanchored} readOnly={props.readOnly} onRefused={workbook.refuse} />
           )}
+          {isDownload && <DownloadCard attachment={attachment} pdf={kind === 'pdf'} tooLarge={tooLarge} sheetRefusal={workbook.refusal} href={source.writes ? source.downloadUrl(attachment, effectiveVersion) : null} />}
           {view && isCode && (
             <div className="ib-codeview" data-code-view="">
               {/* The code's top row: Copy file first (approval "inbox-copy-file"), then how to comment. */}

@@ -35,6 +35,7 @@
 
 import { diagramRenderKindForPath, isAnnotatableDocPath, isDotenvFileName } from "./annotatable";
 import { CODE_FILE_REGEX } from "./code-file";
+import { isSpreadsheetName } from "./spreadsheet-file";
 import { ulid } from "./inbox-types";
 
 /**
@@ -74,6 +75,19 @@ export function isInboxTimedKind(kind: unknown): boolean {
 export function isInboxAnnotatableKind(kind: unknown): boolean {
   const k = readInboxAttachmentKind(kind);
   return k !== "pdf" && k !== "file";
+}
+
+/**
+ * Whether the person can comment on this attachment: every viewer kind, and a spreadsheet (`.xlsx`, `.xlsm`), which
+ * is stored as a plain `file` but shown as its sheets and commented on by cell (`sheetAnchor`).
+ */
+export function isInboxAnnotatableAttachment(kind: unknown, name: string): boolean {
+  return isInboxAnnotatableKind(kind) || isInboxSpreadsheetAttachment(kind, name);
+}
+
+/** A plain `file` the window shows as a spreadsheet: an `.xlsx` or `.xlsm` name. */
+export function isInboxSpreadsheetAttachment(kind: unknown, name: string): boolean {
+  return readInboxAttachmentKind(kind) === "file" && isSpreadsheetName(name.trim());
 }
 
 /** A root ID names a logical drawing, independently of its current title or filename. */
