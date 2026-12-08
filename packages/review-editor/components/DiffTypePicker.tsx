@@ -121,7 +121,7 @@ export const DiffTypePicker: React.FC<DiffTypePickerProps> = ({
               <Menu.Item
                 key={opt.id}
                 onClick={() => onSelect(opt.id)}
-                className={`flex items-center gap-2 mx-1 px-2 py-1.5 text-xs rounded cursor-pointer outline-none data-[highlighted]:bg-muted ${
+                className={`flex items-center gap-2 mx-1 px-2 py-1.5 text-xs rounded cursor-pointer outline-none data-[highlighted]:bg-foreground/8 ${
                   isActive ? 'text-foreground font-medium' : 'text-foreground/80'
                 }`}
               >

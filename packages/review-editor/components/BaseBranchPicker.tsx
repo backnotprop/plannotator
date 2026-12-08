@@ -241,7 +241,7 @@ export const BaseBranchPicker: React.FC<BaseBranchPickerProps> = ({
               <button
                 type="button"
                 onClick={() => handleSelect(trimmedQuery)}
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-muted focus:outline-none focus:bg-muted text-foreground"
+                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 text-foreground"
               >
                 <span className="flex-1 truncate">
                   Use <span className="font-mono">{trimmedQuery}</span> as base
@@ -330,7 +330,7 @@ const BranchGroup: React.FC<BranchGroupProps> = ({
           key={branch}
           type="button"
           onClick={() => onSelect(branch)}
-          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-muted focus:outline-none focus:bg-muted ${
+          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 ${
             isSelected ? 'text-foreground font-medium' : 'text-foreground/80'
           }`}
         >
@@ -369,7 +369,7 @@ const CommitList: React.FC<CommitListProps> = ({ commits, selectedBase, onSelect
           type="button"
           onClick={() => onSelect(c.sha)}
           title={`${c.sha}\n${c.subject}\n${c.relativeDate} · ${c.author}`}
-          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-muted focus:outline-none focus:bg-muted ${
+          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 ${
             isSelected ? 'text-foreground font-medium' : 'text-foreground/80'
           }`}
         >
