@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { countUsage, readUsage, resetUsageCountsForTests, saveUsage } from './usageApi';
+import { firstUseToday, resetUsageMarksForTests } from './usageMarks';
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
 
@@ -19,6 +20,7 @@ let state = { on: true, off: null as string | null };
 
 beforeEach(() => {
   resetUsageCountsForTests(null);
+  resetUsageMarksForTests();
   timers = [];
   calls = [];
   state = { on: true, off: null };
@@ -99,4 +101,36 @@ test('Settings → About reading the state teaches the window too, so its batche
   countUsage('inbox.filters.project');
   expect(timers).toEqual([]);
   expect({ reads: reads(), posts: posts() }).toEqual({ reads: 1, posts: 0 });
+});
+
+test('turned on mid-day: a control used while off counts at its next use today; read again while on, nothing resets', async () => {
+  await saveUsage(false);
+  // Used while off: the day remembers it, and the count it made went nowhere.
+  expect(firstUseToday('ui.head.close')).toBe(true);
+  expect(firstUseToday('ui.head.close')).toBe(false);
+  await saveUsage(true);
+  expect(firstUseToday('ui.head.close')).toBe(true);
+  // On, and on again (Settings reading the state): still once a day.
+  await readUsage();
+  expect(firstUseToday('ui.head.close')).toBe(false);
+});
+
+test('a page that hides before it learned the state posts its counts once, with no read, and nothing after', async () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { value: { visibilityState: 'hidden' }, configurable: true, writable: true });
+  try {
+    countUsage('inbox.filters.project');
+    countUsage('ui.nav.inbox', 'later');
+    // The batch goes while the page is hidden (as its hiding sends it): at once, keepalive, no GET first.
+    flushBatch();
+    await settle();
+    expect({ reads: reads(), posts: posts() }).toEqual({ reads: 0, posts: 1 });
+    // Nothing waits to go again: the ten-minute timer went with it, and a second send has nothing.
+    for (const t of timers.filter((t) => !t.cleared)) t.fn();
+    await settle();
+    expect({ reads: reads(), posts: posts() }).toEqual({ reads: 0, posts: 1 });
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'document', had);
+    else delete (globalThis as { document?: unknown }).document;
+  }
 });

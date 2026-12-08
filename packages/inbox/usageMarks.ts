@@ -2,7 +2,7 @@
  * The anonymous usage totals' `ui` group (packages/core/usage-metrics.ts USAGE_USE_FACTS): which of the Inbox's buttons
  * and menu items a window used at least once today. One capture-phase click listener on the document reads a fixed
  * table of controls (USE_MARKS), each found by the `data-*` attribute it carries (inert ones only where two controls
- * share one: the reaction tray's `data-tray-for`, the 👍's `data-held`). Only "used today" goes out, once a UTC day per
+ * share one: the reaction tray's `data-tray-for`, the 👍's and Reply's `data-held`). Only "used today" goes out, once a UTC day per
  * fact per page: never how often, never which thread, project, agent or tag (no text, id or attribute value is read
  * beyond matching the fixed selectors).
  *
@@ -131,7 +131,8 @@ export const USE_MARKS: readonly (readonly [UsageUseFact, string])[] = [
   // Re-ask, at the foot of the open questions' list.
   ['ui.ask.reask', '[data-reask]'],
   // A thread's foot.
-  ['ui.foot.reply', '[data-reply-button]'],
+  // Not the click that ends a phone's hold on Reply, which opens the tray (holdPress.ts `data-held`).
+  ['ui.foot.reply', '[data-reply-button]:not([data-held])'],
   // The one-click 👍 (not the click that ends a hold, which opens the tray: `data-held`), or the 👍 in the foot's tray.
   ['ui.foot.looks_good', '[data-ack]:not([data-held]), [data-tray-for="foot"] [data-reaction="looks-good"]'],
   // Any other cell of the foot's tray (it opens by resting on or holding the 👍, so its opening is no press).
@@ -188,6 +189,22 @@ export interface UsageMarksOptions {
   trusted?: (event: Event) => boolean;
   /** The clock (tests). */
   now?: () => number;
+  /** Called on a new UTC day, before that day's first facts are counted: the page sends what waits from the day before. */
+  newDay?: () => void;
+}
+
+/** The installed listeners' own day marks, so `forgetUsedToday` can make each read the window again. */
+const windowDays = new Set<{ day: string }>();
+
+/**
+ * Forget what this page counted today, and the day its window facts were read: usage was off and is on again, so what
+ * was used while it was off (and counted nothing) counts at its next use, and the window's facts at its next press or
+ * showing (usageApi.ts `learn`).
+ */
+export function forgetUsedToday(): void {
+  usedDay = '';
+  usedToday.clear();
+  for (const mark of windowDays) mark.day = '';
 }
 
 /**
@@ -203,11 +220,14 @@ export function installUsageMarks(doc: Document, count: (fact: UsageWindowFact) 
     if (firstUseToday(fact, at)) count(fact);
   };
   /** The window's own facts, read once a UTC day: as the page starts, then on its first showing or press of a new day. */
-  let windowDay = '';
+  const windowDay = { day: '' };
+  windowDays.add(windowDay);
   const markWindow = (at: number) => {
     const day = new Date(at).toISOString().slice(0, 10);
-    if (day === windowDay) return;
-    windowDay = day;
+    if (day === windowDay.day) return;
+    // Yesterday's counts in no hurry go now, on their own, not in one batch with today's.
+    if (windowDay.day !== '') options.newDay?.();
+    windowDay.day = day;
     mark('inbox.window.opened', at);
     if (isPhone()) mark('inbox.window.phone', at);
     if (storage.getItem(SIDEBAR_OPEN_COOKIE) === 'false') mark('inbox.look.sidebar_collapsed', at);
@@ -254,6 +274,7 @@ export function installUsageMarks(doc: Document, count: (fact: UsageWindowFact) 
     // Never.
   }
   return () => {
+    windowDays.delete(windowDay);
     doc.removeEventListener('click', onClick, true);
     doc.removeEventListener('keydown', onKey, true);
     doc.removeEventListener('visibilitychange', onShown);

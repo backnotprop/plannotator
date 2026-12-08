@@ -16,6 +16,14 @@ export function useHoldPress(enabled: boolean, onHold: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const held = useRef(false);
+  /** The button a hold is on: while a hold has fired it carries an inert `data-held` (as ReactionTray's 👍 does), so
+   * the click that ends the hold is not counted as a tap (usageMarks.ts reads it before the click clears it). */
+  const button = useRef<Element | null>(null);
+  const setHeld = (on: boolean) => {
+    held.current = on;
+    if (on) button.current?.setAttribute('data-held', '');
+    else button.current?.removeAttribute('data-held');
+  };
   const latest = useRef(onHold);
   latest.current = onHold;
   const stop = () => {
@@ -33,7 +41,8 @@ export function useHoldPress(enabled: boolean, onHold: () => void) {
     props: enabled
       ? {
           onPointerDown: (e: ReactPointerEvent) => {
-            held.current = false;
+            setHeld(false);
+            button.current = e.currentTarget;
             if (e.pointerType === 'mouse' || e.button !== 0) return;
             stop();
             start.current = { x: e.clientX, y: e.clientY };
@@ -41,7 +50,7 @@ export function useHoldPress(enabled: boolean, onHold: () => void) {
             timer.current = setTimeout(() => {
               timer.current = null;
               start.current = null;
-              held.current = true;
+              setHeld(true);
               setHolding(false);
               navigator.vibrate?.(8);
               latest.current();
@@ -61,7 +70,7 @@ export function useHoldPress(enabled: boolean, onHold: () => void) {
     /** True once for the click that ends a hold: the caller skips its tap action. */
     swallowClick: (): boolean => {
       if (!held.current) return false;
-      held.current = false;
+      setHeld(false);
       return true;
     },
   };

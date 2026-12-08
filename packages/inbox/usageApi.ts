@@ -11,7 +11,7 @@
 import { USAGE_MAX_BATCH_KEYS, type UsageWindowFact } from '@plannotator/core/usage-metrics';
 import { get, post } from './api';
 import { inboxUrl } from './inboxUrl';
-import { installUsageMarks } from './usageMarks';
+import { forgetUsedToday, installUsageMarks } from './usageMarks';
 
 /** The facts a window may count: core's one list (the server accepts exactly these). */
 export type { UsageWindowFact };
@@ -45,8 +45,11 @@ export interface UsageShown extends UsageState {
 let counting: boolean | null = null;
 let learning: Promise<boolean | null> | null = null;
 function learn<T extends UsageState>(state: T): T {
+  const was = counting;
   counting = state?.off === null;
   if (!counting) dropCounts();
+  // Off, then on (the Settings switch): what was used while off counted nothing, so it counts at its next use today.
+  else if (was === false) forgetUsedToday();
   return state;
 }
 
@@ -147,7 +150,8 @@ if (typeof document !== 'undefined') {
       if (document.visibilityState === 'hidden') send();
     });
     // Which buttons and menu items this window used today, once each, in no hurry (usageMarks.ts).
-    installUsageMarks(document, (fact) => countUsage(fact, 'later'));
+    // A new UTC day sends what waits first, so yesterday's counts in no hurry never ride in today's batch.
+    installUsageMarks(document, (fact) => countUsage(fact, 'later'), { newDay: send });
   } catch {
     // Never.
   }

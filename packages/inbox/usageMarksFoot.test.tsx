@@ -8,7 +8,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. happy-dom has no `isTrusted`, so the
  * listener is given its own `trusted` (usageMarks.test.tsx checks the page's own).
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
@@ -19,6 +19,7 @@ const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 const { ReactionTray } = (hasDom ? await import('./components/ReactionTray') : {}) as typeof import('./components/ReactionTray');
 const marks = (hasDom ? await import('./usageMarks') : {}) as typeof import('./usageMarks');
+const { HOLD_MS } = await import('./holdPress');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-10-20T09:00:00.000Z' };
 const AGENT: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Claude Code' };
@@ -187,6 +188,42 @@ test.skipIf(!hasDom)("a question waits: the open questions button counts, and th
   counted = [];
   await press(document.querySelector('[data-reply-plus-item="attach"]')!);
   expect(counted).toEqual(['ui.compose.attach']);
+});
+
+const touch = (type: string) => new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerType: 'touch', clientX: 20, clientY: 20 });
+
+/** A finger on `selector` for `ms` (fake time), lifted where it went down: the browser's click follows. */
+function finger(selector: string, ms: number) {
+  const el = document.querySelector<HTMLElement>(selector)!;
+  act(() => void el.dispatchEvent(touch('pointerdown')));
+  act(() => void jest.advanceTimersByTime(ms));
+  act(() => {
+    el.dispatchEvent(touch('pointerup'));
+    el.click();
+  });
+  act(() => void jest.advanceTimersByTime(60));
+}
+
+test.skipIf(!hasDom)("a phone: a hold on the 👍 or on Reply opens the tray and counts nothing; a tap on each counts", async () => {
+  await mount(
+    <ThreadPane thread={thread('Done: the tables are in.')} sent={null} phone onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} row={ROW} drawn="quiet" onAck={() => {}} onArtifacts={() => {}} />,
+    '.ib-pfoot [data-reply-hold]',
+  );
+  jest.useFakeTimers();
+  try {
+    finger('.ib-pfoot [data-ack]', HOLD_MS + 50);
+    expect(document.querySelector('[data-reaction-tray]')).not.toBeNull();
+    finger('.ib-pfoot [data-reply-button]', HOLD_MS + 50);
+    expect(document.querySelector('.ib-rbox')).toBeNull();
+    expect(counted).toEqual([]);
+    // Taps: each is its own fact.
+    finger('.ib-pfoot [data-ack]', 30);
+    expect(counted).toEqual(['ui.foot.looks_good']);
+    finger('.ib-pfoot [data-reply-button]', 30);
+    expect(counted).toEqual(['ui.foot.looks_good', 'ui.foot.reply']);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 function MessageTray() {

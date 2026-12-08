@@ -30,8 +30,11 @@ afterEach(() => {
   if (hasDom) document.body.innerHTML = '';
 });
 
+/** How many facts had been counted each time the listener said a new day began. */
+let newDays: number[] = [];
 const listen = (now?: () => number) => {
-  stop = marks.installUsageMarks(document, (f) => counted.push(f), { trusted: () => true, now });
+  newDays = [];
+  stop = marks.installUsageMarks(document, (f) => counted.push(f), { trusted: () => true, now, newDay: () => newDays.push(counted.length) });
 };
 const press = (id: string) => document.getElementById(id)!.click();
 
@@ -50,12 +53,17 @@ test.skipIf(!hasDom)('controls sharing an attribute count as what they are', () 
       <div role="menuitem" data-copy-item="message-link" id="msg-copy-link">Copy link to message</div>
     </div>
     <div role="menu"><div role="menuitem" data-bulk-action="snooze" id="picked-snooze">Snooze</div></div>
-    <div data-open-questions-list=""><div role="menuitem" data-reask="" id="reask">Re-ask</div></div>`;
+    <div data-open-questions-list=""><div role="menuitem" data-reask="" id="reask">Re-ask</div></div>
+    <div role="menu" data-tag-menu="tag_1">
+      <div role="menuitem" data-tag-action="open" id="tag-open">Show threads</div>
+      <div role="menuitem" data-tag-action="rename" id="tag-rename">Rename</div>
+    </div>`;
   press('art-back');
   press('dl-item');
   expect(counted).toEqual([]);
-  for (const id of ['back', 'dl', 'msg-copy-thread', 'msg-copy-link', 'picked-snooze', 'reask']) press(id);
-  expect(counted).toEqual(['ui.head.back', 'ui.msg.download', 'ui.tmenu.copy_thread', 'ui.msg.copy', 'ui.picks.snooze', 'ui.ask.reask']);
+  for (const id of ['back', 'dl', 'msg-copy-thread', 'msg-copy-link', 'picked-snooze', 'reask', 'tag-open', 'tag-rename']) press(id);
+  // The tag menu's Show threads opens the tag (as a press on its row does), not the menu; its other items are the menu.
+  expect(counted).toEqual(['ui.head.back', 'ui.msg.download', 'ui.tmenu.copy_thread', 'ui.msg.copy', 'ui.picks.snooze', 'ui.ask.reask', 'ui.nav.tag', 'ui.nav.tag_menu']);
 });
 
 test.skipIf(!hasDom)("the foot's and a message's reaction trays: the 👍, the tray's cells and a hold count apart", () => {
@@ -68,9 +76,11 @@ test.skipIf(!hasDom)("the foot's and a message's reaction trays: the 👍, the t
       <div role="menuitem" data-reaction="saved-0" id="foot-saved">🎉</div>
       <div role="menuitem" data-reaction="looks-good" id="foot-thumb">👍</div>
     </div>
-    <button data-ack="" id="ack">Looks good</button>`;
-  // The click that ends a hold opens the tray: it is not Looks good.
+    <button data-ack="" id="ack">Looks good</button>
+    <button data-reply-button="" data-held="" id="reply-held">Reply</button>`;
+  // The click that ends a hold opens the tray: it is not Looks good, nor (a phone's hold on Reply) a reply.
   press('held');
+  press('reply-held');
   expect(counted).toEqual([]);
   press('msg-thumb');
   press('foot-saved');
@@ -98,6 +108,21 @@ test.skipIf(!hasDom)("nothing under the tour counts (the window's root carries d
   expect(counted).toEqual(['ui.head.artifacts']);
 });
 
+test.skipIf(!hasDom)('usage turned on again mid-day: what was used while it was off counts at its next use', () => {
+  listen();
+  counted = [];
+  document.body.innerHTML = '<button data-thread-close="" id="close">Close</button>';
+  // Used while off: the page's count dropped it, but the day remembers it was used.
+  press('close');
+  counted = [];
+  press('close');
+  expect(counted).toEqual([]);
+  // On again (usageApi.ts `learn`): the window's facts and the press count again today.
+  marks.forgetUsedToday();
+  press('close');
+  expect(counted).toEqual(['inbox.window.opened', 'ui.head.close']);
+});
+
 test.skipIf(!hasDom)('a window left open for days says so each day: when it is shown again, or on its first press of the day', () => {
   const realMatch = window.matchMedia;
   const kept = new Map<string, string>([['plannotator-inbox-sidebar-open', 'false']]);
@@ -121,6 +146,8 @@ test.skipIf(!hasDom)('a window left open for days says so each day: when it is s
     document.body.innerHTML = '<button data-thread-close="" id="close">Close</button>';
     press('close');
     expect(counted).toEqual([...WINDOW, ...WINDOW, ...WINDOW, 'ui.head.close']);
+    // Each new day first sent what waited (the page's flush), before that day's first fact; the first day had none.
+    expect(newDays).toEqual([3, 6]);
   } finally {
     window.matchMedia = realMatch;
     resetStorageBackend();
