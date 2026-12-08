@@ -161,7 +161,16 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   // Words the coordinator wrote are never passed off as the person's: all of them its, its first line and heading;
   // mixed, the person's, with each of its items marked by its notice.
   const coordinator = input.items.length > 0 && input.items.every((item) => item.coordinator && !item.relayed);
-  lines.push(coordinator ? `Plannotator Inbox: the person's coordinator wrote to you (${input.name}).` : `Plannotator Inbox: the person wrote to you (${input.name}).`);
+  // All of them passed on by the person's assistant: never "the person wrote" (DRAFT words, the owner approves them).
+  const relayed = input.items.length > 0 && input.items.every((item) => item.relayed);
+  const n = input.items.length;
+  lines.push(
+    coordinator
+      ? `Plannotator Inbox: the person's coordinator wrote to you (${input.name}).`
+      : relayed
+        ? `Plannotator Inbox: the person's assistant passed on ${n === 1 ? "a message" : `${n} messages`} for you (${input.name}).`
+        : `Plannotator Inbox: the person wrote to you (${input.name}).`,
+  );
   lines.push(`Thread: ${input.thread.subject.replace(/\s+/g, " ").trim() || "(no subject)"}`);
   lines.push(`Thread id: ${input.thread.id}`);
   lines.push(`Thread link (opens only on the person's computer): ${input.thread.url}`);
@@ -171,7 +180,7 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
   lines.push("");
-  const whose = coordinator ? "The coordinator's" : "Their";
+  const whose = coordinator ? "The coordinator's" : relayed ? "The assistant's" : "Their";
   lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
   input.items.forEach((item, index) => {
     if (index > 0) lines.push("", "---");

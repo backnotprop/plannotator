@@ -46,6 +46,7 @@ import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { INBOX_ACTIONS_HEADING } from "@plannotator/core/inbox-actions";
 import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
 import { inboxAckReaction } from "@plannotator/shared/inbox/connection";
+import { assistantRelayAuthor } from "@plannotator/shared/inbox/coordinator-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxSearchBodyText, inboxSearchReplyText } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -322,7 +323,9 @@ export function clip(text: string, max: number): string {
   return `${(space > max * 0.6 ? head.slice(0, space) : head).trimEnd()}…`;
 }
 
-export function agentAuthor(author: InboxMessageWire["author"], caller: string | null = null): AgentAuthor {
+export function agentAuthor(author: InboxMessageWire["author"], caller: string | null = null, note?: InboxMessageWire["coordinator_note"]): AgentAuthor {
+  // The person's assistant's words passed on (inbox-assistant-relay.ts): stored in the person's place, never read as theirs.
+  if (author.kind === "person" && note?.kind === "assistant") return { kind: "agent", name: assistantRelayAuthor(note.name) };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;
   return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
@@ -514,7 +517,7 @@ export function agentMessage(message: InboxMessageWire, form: AgentMessageForm =
   const ack = message.ack && typeof message.ack === "object" ? message.ack : null;
   return {
     id: message.id,
-    author: agentAuthor(message.author, caller),
+    author: agentAuthor(message.author, caller, message.coordinator_note),
     created_at: message.created_at,
     reply_to: message.reply_to,
     body,
@@ -568,7 +571,7 @@ export function agentMessageLine(message: InboxMessageWire, caller: string | nul
   const n = numbering(message.questions ?? []);
   return {
     id: message.id,
-    author: agentAuthor(message.author, caller),
+    author: agentAuthor(message.author, caller, message.coordinator_note),
     created_at: message.created_at,
     reply_to: message.reply_to,
     words: firstWords(message),
@@ -753,7 +756,7 @@ export function windowedThread(
   const participants = new Map<string, { kind: "person" | "agent"; name: string; messages: number; you?: true }>();
   for (const message of all) {
     if (message.author.kind === "agent" && isInboxPermissionSession(message.author.session)) continue;
-    const author = agentAuthor(message.author, caller);
+    const author = agentAuthor(message.author, caller, message.coordinator_note);
     const name = authorName(author);
     const you = author.kind === "agent" && author.you === true;
     const entry = participants.get(`${author.kind}:${name}`) ?? { kind: author.kind, name: author.kind === "agent" ? author.name : name, messages: 0, ...(you ? { you: true as const } : {}) };
