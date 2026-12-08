@@ -371,6 +371,7 @@ import {
   revealStampNotNow,
   revealWaitStarts,
   revealsWithCodeReviewOffer,
+  revealsWithShown,
   type RevealId,
   type RevealState,
 } from "@plannotator/shared/inbox/reveals";
@@ -749,6 +750,11 @@ export interface InboxServerOptions {
    * `CODE_REVIEW_OFFER_SHOWN`), so either state can be tested whichever way the release has it. Absent: the entry decides.
    */
   codeReviewOffer?: boolean;
+  /**
+   * Tests: entries of the line shown or not, over their `enabled` (packages/shared/inbox/reveals.ts `revealsWithShown`):
+   * the Board's and Routines' offers, off since 2026-12-08 (`BOARD_ROUTINES_OFFERS_SHOWN`), as the line's examples. Absent: the entries decide.
+   */
+  revealShown?: Partial<Record<RevealId, boolean>>;
   /** Tests: when this Inbox counts as started (`Date.now()` ms; the "Update Claude Code" dialog's start grace). Absent: now. */
   startedAtMs?: number;
   /** Branch reviews, decided here instead of config.json `inboxBranchReviews` (tests). Absent: config.json decides on every request. Only with Code review on. */
@@ -4130,9 +4136,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return INBOX_PROMPT_HOSTS.every((host) => inboxReminderRulesText(config, host) === null);
   };
   // Code review's one-time offer shown at all (`CODE_REVIEW_OFFER_SHOWN`, off since 0.29.6; a test may decide it), and
-  // the line's queue with the offer as that says: every reveal rule below reads this queue.
+  // the line's queue with the offer as that says (and a test's `revealShown`): every reveal rule below reads this queue.
   const codeReviewOfferShown = options.codeReviewOffer ?? CODE_REVIEW_OFFER_SHOWN;
-  const revealTable = revealsWithCodeReviewOffer(codeReviewOfferShown);
+  const revealTable = revealsWithShown(options.revealShown ?? {}, revealsWithCodeReviewOffer(codeReviewOfferShown));
+  /** The entry is on in this Inbox's queue: an entry off (the Board's and Routines' offers) is never open, next or claimed. */
+  const revealShown = (id: RevealId) => revealTable.some((entry) => entry.id === id && entry.enabled);
   // Who Code review's offer is for, decided at the first release start that shows it, as the tab icon's is
   // (inbox-code-review-offer.ts): someone who used an earlier Inbox is marked due; a fresh install never sees it.
   if (codeReviewOfferShown && normalizeStableVersion(version) !== null) {
@@ -4269,7 +4277,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       voice: voiceIntroOpen(),
       snooze: snoozeIntroDue(snooze, now, snoozeIntroRelease),
       // Every undecided owner (the owner: "the board we just show every user"), also someone who saw the first-visit
-      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). The Checklist's dialog
+      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). Unreachable while
+      // `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers can return by flipping it. The Checklist's dialog
       // (approval "inbox-checklist-reveal") is retired: the Checklist is on for everybody (2026-12-04).
       // The offers are read below, once the line's stamps are known.
     };
@@ -4296,8 +4305,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launchDue: launchQueue.holdsLine(),
     };
     // The offers, each one's "undecided" while unshown. They read the state above (Routines' walk waits while the line
-    // would refuse it anyway), so they come after it.
-    for (const [id, undecided] of Object.entries(lineOffers)) open[id as RevealId] = !lineOfferSaved(id as RevealId)?.shownAt && undecided!(state, now);
+    // would refuse it anyway), so they come after it. An entry off in the queue is not read (Routines' walk of the store).
+    for (const [id, undecided] of Object.entries(lineOffers)) open[id as RevealId] = revealShown(id as RevealId) && !lineOfferSaved(id as RevealId)?.shownAt && undecided!(state, now);
     // Code review only (inboxAgentWords): no dialog offers a full-Inbox feature (each stays open for the full Inbox).
     const words = reviewOnly.words();
     for (const id of Object.keys(open) as RevealId[]) if (open[id] && !words.reveal(id)) open[id] = false;
@@ -4339,6 +4348,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * draws the dialog. `key` (the page's own, kept with the stamp): the same page's retry after a lost answer gets
    * `show: true` again, without a write, while the feature is still undecided; any other key, window or device does not.
    * `agent_note`: the agent note (a setup dialog), the owner's on any of their devices: the line's gap, not an offer's Not now.
+   * The Board's and Routines' claims are unreachable while `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers
+   * can return by flipping it.
    */
   const claimReveal = (
     id: RevealId | "agent_note",
@@ -4350,7 +4361,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (id === "agent_note") return claimAgentNote(load, agents);
     if (id === "snooze") return claimSnoozeIntro(load);
     const undecided = lineOffers[id];
-    if (!undecided || !snoozeIntroRelease) return false;
+    // An entry off in the queue is never claimed, not even by the page whose key an earlier claim kept.
+    if (!undecided || !snoozeIntroRelease || !revealShown(id)) return false;
     if (key && lineOfferSaved(id)?.key === key) return undecided();
     const now = new Date();
     // A theme picked elsewhere (plan review, code review) since the last look: marked now, so the claim is refused for good.
