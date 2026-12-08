@@ -232,7 +232,8 @@ for (const width of [320, 390]) {
             const w = words.getBoundingClientRect();
             const hitTop = document.elementFromPoint(r.left + r.width / 2, r.top - 1.9)?.closest('[data-thread-pane-tab]') === tab;
             const hitBottom = document.elementFromPoint(r.left + r.width / 2, r.bottom + 1.9)?.closest('[data-thread-pane-tab]') === tab;
-            return { tab: tab.dataset.threadPaneTab!, left: r.left, right: r.right, width: r.width, height: r.height, padL: w.left - r.left, padR: r.right - w.right, top: r.top, inside: r.left >= inner.left - 0.5 && r.right <= inner.right + 0.5, hit: hitTop && hitBottom };
+            const label = tab.querySelector('.ib-tp-l')!.getBoundingClientRect().width;
+            return { tab: tab.dataset.threadPaneTab!, label, left: r.left, right: r.right, width: r.width, height: r.height, padL: w.left - r.left, padR: r.right - w.right, top: r.top, inside: r.left >= inner.left - 0.5 && r.right <= inner.right + 0.5, hit: hitTop && hitBottom };
           });
         });
       const first = await measure();
@@ -253,12 +254,18 @@ for (const width of [320, 390]) {
         expect(t.height).toBeGreaterThanOrEqual(39.5);
         expect(t.hit, `${t.tab} takes a tap 2 px above and below it`).toBe(true);
       }
-      // Choosing another tab (its label drawn heavier) moves no tab.
+      // Choosing another tab (its label drawn heavier) moves no tab: each label keeps its width (it reserves its heavier
+      // width), and no pill moves by a pixel a person could see. The pills get 1 px, not less: the Linux runner once
+      // put 0.67 px between two of these layouts that macOS Chrome draws identical to 1/64 px; a label that stopped
+      // reserving its width is caught by the label check (it grows 1.3 px or more when chosen).
       for (const id of [...ids.filter((other) => other !== 'waiting'), 'waiting']) {
         await sheet.locator(`[data-thread-pane-tab="${id}"]`).tap();
         await expect(sheet.locator(`[data-thread-pane-tab="${id}"]`)).toHaveAttribute('aria-selected', 'true');
         const now = await measure();
-        for (const [i, t] of now.entries()) expect(Math.abs(t.width - first[i]!.width), `${t.tab} with ${id} chosen`).toBeLessThanOrEqual(0.5);
+        for (const [i, t] of now.entries()) {
+          expect(Math.abs(t.width - first[i]!.width), `${t.tab} with ${id} chosen`).toBeLessThanOrEqual(1);
+          expect(Math.abs(t.label - first[i]!.label), `${t.tab}'s label with ${id} chosen`).toBeLessThanOrEqual(0.25);
+        }
       }
       await page.screenshot({ path: join(proofDir, `${width}-pane-tabs.png`) });
     } finally {
