@@ -1,0 +1,175 @@
+/**
+ * One environment pairing for many cloud sessions: each session that calls through it is its own agent, and a reply
+ * wakes that one session. `claude` is a stub runner here, and every call stays on this computer.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type { InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
+import { decodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
+import { doorCleanups, doorWorld, until } from "../../tests/helpers/inbox-agent-door-world";
+import { createClaudeCodeSessionWaker, type ClaudeCloudRun } from "./inbox-claude-cloud-session";
+
+const cleanups = doorCleanups();
+afterEach(() => cleanups.run());
+
+const ALPHA = { kind: "claude-code", id: "cse_01Alpha000001", repo: "acme/api", branch: "fix-login" };
+const BETA = { kind: "claude-code", id: "cse_01Beta0000002" };
+
+type Answer = Awaited<ReturnType<ClaudeCloudRun>>;
+
+/** `claude` as a stub that records each run's arguments and stdin. */
+function stubClaude(onPath = true) {
+  const runs: { args: string[]; stdin: string }[] = [];
+  const answers: Answer[] = [];
+  const run: ClaudeCloudRun = async (args, stdin) => {
+    runs.push({ args, stdin });
+    return answers.shift() ?? { kind: "exited", code: 0, stdout: JSON.stringify({ ok: true, session_id: args[2], url: "https://claude.ai/code/session_01Run" }) };
+  };
+  return { runs, answers, waker: createClaudeCodeSessionWaker({ run, onPath: () => onPath }) };
+}
+
+async function environment(claude = stubClaude(), options: { retryMs?: number } = {}) {
+  const w = await doorWorld(cleanups, { sessionWakers: { "claude-code": claude.waker }, ...options });
+  const paired = await w.call("/api/inbox/cloud-agents", { preset: "claude-environment" });
+  expect(paired.status).toBe(200);
+  const pairing = decodeInboxAgentPairing(paired.json.pairing)!;
+  const agents = async () => ((await w.call("/api/inbox/cloud-agents")).json.agents as InboxCloudAgentView[]);
+  const as = (session: Record<string, unknown> | undefined) => (tool: string, args: Record<string, unknown> = {}) => w.door(pairing.token, tool, args, {}, session);
+  return { w, claude, parent: paired.json.agent as InboxCloudAgentView, pairing, agents, as, alpha: as(ALPHA), beta: as(BETA), none: as(undefined) };
+}
+
+describe("an environment pairing", () => {
+  test("asks for no name, and two sessions through it are two agents, each with its own threads; the same session again is the same agent", async () => {
+    const e = await environment();
+    expect(e.parent).toMatchObject({ name: "Claude Code cloud", preset: "claude-environment", sessions: 0 });
+    expect((await e.w.call("/api/inbox/cloud-agents", { preset: "claude-environment" })).json.agent.name).toBe("Claude Code cloud 2");
+
+    const a = await e.alpha("send_message", { body: "Login fix is ready.", subject: "Login fix", idempotency_key: "a1" });
+    const b = await e.beta("send_message", { body: "Docs pass done.", subject: "Docs pass", idempotency_key: "b1" });
+    const [threadA, threadB] = [a.result!.structuredContent!.thread_id as string, b.result!.structuredContent!.thread_id as string];
+    const authorA = (await e.w.thread(threadA)).messages[0]!.author;
+    const authorB = (await e.w.thread(threadB)).messages[0]!.author;
+    expect(authorA).toMatchObject({ kind: "agent", host: "cloud-claude-session", name: "acme/api · fix-login" });
+    expect(authorB.session).not.toBe(authorA.session);
+
+    const listA = (await e.alpha("read_thread")).result!.content[0]!.text;
+    expect(listA).toContain("Login fix");
+    expect(listA).not.toContain("Docs pass");
+
+    await e.alpha("send_message", { body: "Pushed.", reply_to: threadA, idempotency_key: "a2" });
+    const children = (await e.agents()).filter((agent) => agent.parent === e.parent.session);
+    expect(children.map((agent) => agent.name).sort()).toEqual(["Docs pass", "acme/api · fix-login"]);
+    expect((await e.agents()).find((agent) => agent.session === e.parent.session)?.sessions).toBe(2);
+
+    const live = async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string; host: string; label?: string }[] }[]).flatMap((group) => group.sessions);
+    await until(async () => (await live()).some((entry) => entry.session === authorB.session));
+    const shown = await live();
+    expect(shown).toContainEqual(expect.objectContaining({ session: authorA.session, host: "cloud-claude-session", label: "acme/api · fix-login" }));
+    expect(shown.map((entry) => entry.session)).not.toContain(e.parent.session);
+
+    const who = await e.alpha("whoami");
+    expect(who.result!.content[0]!.text).toContain("You are acme/api · fix-login");
+    expect(who.result!.content[0]!.text).toContain("one of many");
+  });
+
+  test("a call that names no session is refused with what to set, an identity is still refused, and another kind's pairing ignores a session", async () => {
+    const e = await environment();
+    const none = await e.none("whoami");
+    expect(none.error).toStartWith("cloud_session_needed:");
+    expect(none.error).toContain("CLAUDE_CODE_REMOTE_SESSION_ID");
+    expect((await e.w.door(e.pairing.token, "whoami", {}, {}, { kind: "claude-code", id: "not a session" })).error).toStartWith("cloud_session_needed:");
+    expect((await e.alpha("send_message", { body: "x", agent_session: "ses-other" })).error).toStartWith("identity_forced:");
+
+    // A routine runs in a cloud session too: its pairing is one agent, whatever session it names.
+    const routine = await e.w.pair("grok-bot", "Nightly fixer");
+    const who = await e.w.door(routine.pairing.token, "whoami", {}, {}, ALPHA);
+    expect(who.result!.content[0]!.text).toStartWith("You are Nightly fixer,");
+  });
+
+  test("a reply to a session wakes it through claude --cloud with the wake text on stdin, and the thread shows the run", async () => {
+    const e = await environment();
+    const sent = await e.alpha("send_message", { body: "Merge it?", subject: "Login fix", idempotency_key: "a1" });
+    const threadId = sent.result!.structuredContent!.thread_id as string;
+    const first = (await e.w.thread(threadId)).messages[0]!;
+    await e.w.call(`/api/inbox/messages/${first.id}/reply`, { words: "Yes, merge it.", idempotency_key: "r1" });
+    await until(() => e.claude.runs.length === 1);
+    expect(e.claude.runs[0]!.args).toEqual(["-p", "--cloud", ALPHA.id, "--output-format", "json"]);
+    expect(e.claude.runs[0]!.stdin).toContain("Yes, merge it.");
+    expect(e.claude.runs[0]!.stdin).toContain(`Thread id: ${threadId}`);
+    await until(async () => (await e.w.thread(threadId)).messages.some((m) => m.cloud_wake?.state === "started" && m.cloud_wake.run_url === "https://claude.ai/code/session_01Run"));
+  });
+
+  test.each<{ name: string; answer: Answer; state: string; ended: boolean }>([
+    { name: "an archived session reads ended", answer: { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "session not found" }) }, state: "unpaired", ended: true },
+    { name: "no answer in time is uncertain and never sent again", answer: { kind: "timeout" }, state: "uncertain", ended: false },
+    { name: "a failure that queued nothing is tried again later", answer: { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "not logged in" }) }, state: "retrying", ended: false },
+  ])("$name", async ({ answer, state, ended }) => {
+    const e = await environment();
+    e.claude.answers.push(answer);
+    const sent = await e.alpha("send_message", { body: "Merge it?", idempotency_key: "a1" });
+    const threadId = sent.result!.structuredContent!.thread_id as string;
+    const first = (await e.w.thread(threadId)).messages[0]!;
+    await e.w.call(`/api/inbox/messages/${first.id}/reply`, { words: "Yes.", idempotency_key: "r1" });
+    await until(async () => (await e.w.thread(threadId)).messages.some((m) => m.cloud_wake?.state === state));
+    await Bun.sleep(200);
+    expect(e.claude.runs).toHaveLength(1);
+    const child = (await e.agents()).find((agent) => agent.parent === e.parent.session)!;
+    expect(!!child.ended_at).toBe(ended);
+  });
+
+  test("a failed wake is sent again, and the session starts once it goes through", async () => {
+    const e = await environment(stubClaude(), { retryMs: 100 });
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "not logged in" }) });
+    const sent = await e.alpha("send_message", { body: "Merge it?", idempotency_key: "a1" });
+    const threadId = sent.result!.structuredContent!.thread_id as string;
+    const first = (await e.w.thread(threadId)).messages[0]!;
+    await e.w.call(`/api/inbox/messages/${first.id}/reply`, { words: "Yes.", idempotency_key: "r1" });
+    await until(async () => (await e.w.thread(threadId)).messages.some((m) => m.cloud_wake?.state === "started"));
+    expect(e.claude.runs.map((run) => [run.args[2], run.stdin.includes("Yes.")])).toEqual([
+      [ALPHA.id, true],
+      [ALPHA.id, true],
+    ]);
+  });
+
+  test("each call updates the session's repository, branch and automatic name; a call from outside the checkout keeps them", async () => {
+    const e = await environment();
+    await e.alpha("whoami");
+    const child = async () => (await e.agents()).find((agent) => agent.parent === e.parent.session)!;
+    expect((await child()).name).toBe("acme/api · fix-login");
+    await e.as({ ...ALPHA, branch: "fix-login-redirect" })("whoami");
+    expect((await child()).name).toBe("acme/api · fix-login-redirect");
+    const live = async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { label?: string }[] }[]).flatMap((group) => group.sessions);
+    await until(async () => (await live()).some((entry) => entry.label === "acme/api · fix-login-redirect"));
+    await e.as({ kind: ALPHA.kind, id: ALPHA.id })("whoami");
+    expect((await child()).name).toBe("acme/api · fix-login-redirect");
+    expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
+  });
+
+  test("with no claude on this computer nothing runs", async () => {
+    const e = await environment(stubClaude(false));
+    const sent = await e.alpha("send_message", { body: "Merge it?", idempotency_key: "a1" });
+    const threadId = sent.result!.structuredContent!.thread_id as string;
+    const first = (await e.w.thread(threadId)).messages[0]!;
+    expect((await e.agents()).find((agent) => agent.parent === e.parent.session)!.wake).toBe(false);
+    await e.w.call(`/api/inbox/messages/${first.id}/reply`, { words: "Yes.", idempotency_key: "r1" });
+    await Bun.sleep(300);
+    expect(e.claude.runs).toEqual([]);
+  });
+
+  test("Send a test goes to the session that called last", async () => {
+    const e = await environment();
+    await e.alpha("whoami");
+    await e.beta("whoami");
+    const tested = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/test`, {});
+    expect(tested.json.test).toMatchObject({ started: true });
+    expect(e.claude.runs.map((run) => run.args[2])).toEqual([BETA.id]);
+  });
+
+  test("Remove ends every session paired through it", async () => {
+    const e = await environment();
+    await e.alpha("whoami");
+    await e.beta("whoami");
+    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/remove`, {});
+    expect(await e.agents()).toEqual([]);
+    expect((await e.alpha("whoami")).code).toBe("device_revoked");
+  });
+});

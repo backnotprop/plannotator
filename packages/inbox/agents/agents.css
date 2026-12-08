@@ -261,3 +261,17 @@
   .ib-rws-ctl [data-rows-control="agents"] .ib-seg { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; width: 100%; }
   .ib-rws-ctl [data-rows-control="agents"] .ib-seg-o { justify-content: flex-start; padding: 0 10px; gap: 8px; }
 }
+
+/* Cloud sessions: an environment's header folds its sessions, which sit a step in under their repository's caption. */
+.pn-inbox .ib-cloudenv-head { height: 32px; gap: 7px; padding-left: 9px; padding-right: 10px; }
+.pn-inbox .ib-cloudenv-head:has(.ib-cloudenv-m) { height: auto; min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
+.pn-inbox .ib-cloudenv-t { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.pn-inbox .ib-cloudenv-t .ib-name, .pn-inbox .ib-cloudenv-m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-cloudenv-m { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.pn-inbox .ib-cloudenv-chev { flex: none; display: grid; place-items: center; width: 12px; color: var(--muted-foreground); transform: rotate(90deg); transition: transform 120ms ease-out; }
+.pn-inbox .ib-cloudenv[data-closed] .ib-cloudenv-chev { transform: none; }
+.pn-inbox .ib-cloudenv-n { flex: none; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-cloudenv + .ib-cloudenv { margin-top: 2px; }
+.pn-inbox .ib-cloudrepo-cap { padding: 6px 10px 2px 28px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-cloudenv .ib-sbagent .ib-proj, .pn-inbox .ib-agents-body[data-flat] .ib-cloudenv .ib-sbagent .ib-proj { height: 32px; padding-left: 28px; }
+.pn-inbox .ib-cloudenv .ib-sbagent .am-btn, .pn-inbox .ib-agents-body[data-flat] .ib-cloudenv .ib-sbagent .am-btn { left: 26px; }

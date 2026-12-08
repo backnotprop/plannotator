@@ -2572,6 +2572,7 @@
         "preset": {
           "type": "string",
           "enum": [
+            "claude-environment",
             "claude-routine",
             "grok-bot",
             "hermes",

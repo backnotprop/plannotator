@@ -5,6 +5,8 @@ import { inboxLaunchStops, type InboxAgent, type InboxListRow } from '@plannotat
 import { agentAsListed, agentIsNamed, useInboxAgents } from '../agentsList';
 import { ProjectNameField } from '../components/ProjectRow';
 import { Icon } from '../icons';
+import { cloudEnvironmentGroups, cloudEnvironmentMachine } from '../cloud/cloudSessionGroups';
+import { useCloudEnvironmentFolds } from '../cloud/cloudEnvironmentFolds';
 import { awayLine, isAway, machineNotice, machineTakes, type MachinesModel } from '../machines';
 import type { MachineView } from '../api';
 import { MachineSidebarWord } from '../components/MachineUpdate';
@@ -401,6 +403,59 @@ function RexShowNote({ session }: { session: string }) {
   ) : null;
 }
 
+/**
+ * Draws each environment's sessions under a header that folds them away, by repository, each session named by its
+ * branch. Every other cloud agent follows as its own row.
+ */
+function CloudGroupRows({ entries, machines, drawRow }: { entries: readonly AgentEntry[]; machines: MachinesModel; drawRow: (entry: AgentEntry) => ReactNode }) {
+  const { environments, others } = cloudEnvironmentGroups(entries);
+  const machineName = (id: string) => machines.all.find((view) => view.id === id)?.name ?? null;
+  const folds = useCloudEnvironmentFolds();
+  return (
+    <>
+      {environments.map((env) => {
+        const open = !folds.closed(env.id);
+        const machine = cloudEnvironmentMachine(env, environments, machines.self, machineName);
+        return (
+          <div key={`${env.machine ?? ''}/${env.id}`} className="ib-cloudenv" data-cloud-env={env.id} data-closed={open ? undefined : ''}>
+            <button type="button" className="ib-proj ib-cloudenv-head" aria-expanded={open} title={machine ? `${env.name} · ${machine}` : undefined} onClick={() => folds.toggle(env.id)}>
+              <span className="ib-cloudenv-chev" aria-hidden="true">
+                <Icon name="chevR" size={12} />
+              </span>
+              <span className="ib-cloudenv-t">
+                <span className="ib-name" dir="auto">
+                  {env.name}
+                </span>
+                {machine && (
+                  <span className="ib-cloudenv-m" dir="auto">
+                    <span className="ib-sr">, on </span>
+                    {machine}
+                  </span>
+                )}
+              </span>
+              <span className="ib-cloudenv-n" aria-label={`${env.count} sessions`}>
+                {env.count}
+              </span>
+            </button>
+            {open &&
+              env.repos.map((group) => (
+                <div key={group.repo ?? ''} className="ib-cloudrepo" role="group" aria-label={group.repo ?? undefined}>
+                  {group.repo && (
+                    <div className="ib-cloudrepo-cap" dir="auto">
+                      {group.repo}
+                    </div>
+                  )}
+                  {group.entries.map(({ entry, name }) => drawRow(name === entry.name ? entry : { ...entry, name }))}
+                </div>
+              ))}
+          </div>
+        );
+      })}
+      {others.map(drawRow)}
+    </>
+  );
+}
+
 export function AgentsSection(props: AgentsSectionProps) {
   const groupsRead = useInboxAgents();
   const statusOn = useAgentStatusOn();
@@ -493,6 +548,35 @@ export function AgentsSection(props: AgentsSectionProps) {
           const notice = machine && props.onMachineUpdate ? machineNotice(machine) : null;
           // Each row as its machine has it: the group's, else (the cloud agents') the machine it is paired to.
           const rowMachine = (entry: AgentEntry) => (group.cloud ? (props.machines.all.find((view) => view.id === entry.machine) ?? null) : machine);
+          const drawRow = (entry: AgentEntry) => {
+                const machine = rowMachine(entry);
+                const away = machine ? isAway(machine) : false;
+                // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
+                // offer them only once its list says it takes them, and never an uploaded picture, which stays here.
+                const linked = machine && !machine.self ? { machine: machine.id } : null;
+                const names = !linked || machineTakes(linked, props.machines, 'agent-name');
+                const picks: AgentMarkPicks = !linked ? 'all' : machineTakes(linked, props.machines, 'agent-face') ? 'shared' : 'none';
+                return [
+                  <AgentRow
+                    key={entry.agent.id}
+                    entry={entry}
+                    machine={machine}
+                    on={agentOn(entry)}
+                    away={away}
+                    opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
+                    onOpen={onOpen}
+                    phone={props.phone === true}
+                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
+                    onRename={names ? onRename : undefined}
+                    onStop={onStop}
+                    onDelete={onDelete}
+                    onShowInRex={linked && away ? undefined : onShowInRex}
+                    picks={picks}
+                    announce={props.announce}
+                  />,
+                  <RexShowNote key={`${entry.agent.id}:rex`} session={entry.agent.session} />,
+                ];
+          };
           return (
             <div key={agentsGroupKey(group)} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
               {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by). */}
@@ -523,35 +607,11 @@ export function AgentsSection(props: AgentsSectionProps) {
                   {notice && <MachineSidebarWord notice={notice} name={machine.name} onPress={props.pick(() => props.onMachineUpdate?.(machine.id))} />}
                 </div>
               )}
-              {rows.map((entry) => {
-                const machine = rowMachine(entry);
-                const away = machine ? isAway(machine) : false;
-                // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
-                // offer them only once its list says it takes them, and never an uploaded picture, which stays here.
-                const linked = machine && !machine.self ? { machine: machine.id } : null;
-                const names = !linked || machineTakes(linked, props.machines, 'agent-name');
-                const picks: AgentMarkPicks = !linked ? 'all' : machineTakes(linked, props.machines, 'agent-face') ? 'shared' : 'none';
-                return [
-                  <AgentRow
-                    key={entry.agent.id}
-                    entry={entry}
-                    machine={machine}
-                    on={agentOn(entry)}
-                    away={away}
-                    opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
-                    onOpen={onOpen}
-                    phone={props.phone === true}
-                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
-                    onRename={names ? onRename : undefined}
-                    onStop={onStop}
-                    onDelete={onDelete}
-                    onShowInRex={linked && away ? undefined : onShowInRex}
-                    picks={picks}
-                    announce={props.announce}
-                  />,
-                  <RexShowNote key={`${entry.agent.id}:rex`} session={entry.agent.session} />,
-                ];
-              })}
+              {group.cloud ? (
+                <CloudGroupRows entries={rows} machines={props.machines} drawRow={drawRow} />
+              ) : (
+                rows.map(drawRow)
+              )}
             </div>
           );
         })}

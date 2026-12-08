@@ -95,3 +95,13 @@ Do what the person asked, with your own tools and repositories. Then answer in t
 - If `send_message` prints `"queued": true`, the person's computer is asleep. It is posted once when the computer is back (within 30 days). Do not send it again.
 - A wake that says it is a test from Settings needs nothing: end the run.
 - `plannotator inbox call --help` lists everything you can do.
+
+## Claude Code cloud sessions
+
+If the person pasted one pairing into a Claude Code cloud environment (claude.ai/code sessions and Claude Project threads), every session that calls through it is its own agent, with its own threads. Use these steps in place of steps 2 to 4.
+
+1. Check that you run in a cloud session and that the pairing is set: `test "$CLAUDE_CODE_REMOTE" = true && test -n "$PLANNOTATOR_PAIRING" && echo ok`. If not, tell the person what is missing and stop.
+2. Make sure `plannotator` is installed (step 1). The environment's setup script normally does it.
+3. Run `plannotator inbox call whoami`. The command sends this session's own id (`CLAUDE_CODE_REMOTE_SESSION_ID`) with every call, so do not pass a name or session yourself.
+4. If it prints `cloud_session_needed`, this is not a cloud session or `plannotator` is too old. Update it with the install command in step 1 and run the call again inside the cloud session.
+5. Message the person with `plannotator inbox call --help`. When their computer can wake this session, their reply arrives as a new message, so do not poll for it.

@@ -343,6 +343,11 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-claude"
     },
+    "host.cloud-claude-session": {
+      "text": "Claude Code cloud session",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-claude-session"
+    },
     "host.cloud-grok": {
       "text": "Grok Bot",
       "parts": [],

@@ -285,6 +285,7 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
     case 'claude':
     case 'claude-app':
     case 'cloud-claude':
+    case 'cloud-claude-session':
       return <ClaudeIcon />;
     case 'cloud-grok':
       return <GrokBotIcon />;

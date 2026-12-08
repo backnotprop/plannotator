@@ -58,6 +58,8 @@ import { hasHelpFlag, INBOX_CALL_ACTIONS, INBOX_CALL_USAGE, INBOX_PAIRED_CALL_US
 import { fetchPairedFile, type PairedCall } from "./inbox-call-fetch";
 import { fetchFarFile } from "./inbox-call-far-fetch";
 import { pairedAttachments } from "./inbox-call-pieces";
+import { inboxCallCloudSession, type GitRead } from "./inbox-call-cloud-session";
+import type { InboxCloudSessionIdentity } from "@plannotator/core/inbox-cloud";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
 
@@ -233,7 +235,9 @@ export interface CallCommandDeps {
   /** Print the tool's lines of text instead of its structured result (`plannotator routine` without --json). */
   text?: boolean;
   /** Tests: a paired call's one request (the relay or the door), so it runs with no relay and no Inbox. */
-  pairedTransport?: (tool: string, body: Record<string, unknown>, waitMs?: number) => Promise<InboxAgentRelayOutcome>;
+  pairedTransport?: (tool: string, body: Record<string, unknown>, waitMs?: number, cloudSession?: InboxCloudSessionIdentity | null) => Promise<InboxAgentRelayOutcome>;
+  /** Tests: git in the working folder, for a cloud session's repository and branch labels. */
+  git?: GitRead;
 }
 
 /** Run `plannotator inbox call …`; resolves to the exit code. */
@@ -318,7 +322,7 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
 
 type CallResult = { content?: { text?: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
 
-type PairedDeps = Pick<CallCommandDeps, "env" | "timeoutMs" | "pairedTransport">;
+type PairedDeps = Pick<CallCommandDeps, "env" | "timeoutMs" | "pairedTransport" | "git"> & { cwd?: string };
 type PairedLink = {
   ok: true;
   relayed: (InboxAgentPairing & { relay: NonNullable<InboxAgentPairing["relay"]> }) | null;
@@ -352,14 +356,16 @@ function pairedLink(deps: PairedDeps): PairedLink | { ok: false; code: string; m
     return { ok: false, exit: 1, code: "pairing_without_relay", message: "This pairing string was made before the person's Inbox could reach its relay, so it works only on their computer. Ask the person to remove this agent and pair it again." };
   }
   const relayed = !door && pairing.relay ? { ...pairing, relay: pairing.relay } : null;
+  // In a cloud session, every call names it: an environment pairing makes each session its own agent. Any other pairing ignores it.
+  const cloudSession = inboxCallCloudSession(deps.env, deps.cwd ?? process.cwd(), deps.git);
   const transport = async (tool: string, body: Record<string, unknown>, waitMs?: number): Promise<InboxAgentRelayOutcome> => {
-    if (deps.pairedTransport) return deps.pairedTransport(tool, body, waitMs);
-    if (relayed) return callInboxThroughRelay(relayed, tool, body, waitMs ? { readWaitMs: waitMs } : {});
+    if (deps.pairedTransport) return deps.pairedTransport(tool, body, waitMs, cloudSession);
+    if (relayed) return callInboxThroughRelay(relayed, tool, body, { ...(waitMs ? { readWaitMs: waitMs } : {}), ...(cloudSession ? { cloudSession: { ...cloudSession } } : {}) });
     try {
       const response = await fetch(`${door}/api/inbox/agent/call`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${pairing.token}` },
-        body: JSON.stringify({ tool, arguments: body }),
+        body: JSON.stringify({ tool, arguments: body, ...(cloudSession ? { cloud_session: cloudSession } : {}) }),
         signal: AbortSignal.timeout(deps.timeoutMs ?? REQUEST_TIMEOUT_MS),
       });
       return { kind: "answer", status: response.status, body: await response.text() };

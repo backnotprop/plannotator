@@ -3,6 +3,7 @@ export const INBOX_CLOUD_HOST = "cloud";
 
 export const INBOX_CLOUD_HOSTS = {
   "claude-routine": "cloud-claude",
+  "claude-environment": "cloud-claude-session",
   "grok-bot": "cloud-grok",
   muse: "cloud-muse",
   hermes: "cloud-hermes",
@@ -20,11 +21,12 @@ export const INBOX_CLOUD_WAKE_TIMEOUT_MS = 15_000;
 
 export const INBOX_CLOUD_TEXT_MAX = 60_000;
 
-export const INBOX_CLOUD_PRESETS = ["claude-routine", "grok-bot", "muse", "hermes", "openclaw", "other"] as const;
+export const INBOX_CLOUD_PRESETS = ["claude-routine", "claude-environment", "grok-bot", "muse", "hermes", "openclaw", "other"] as const;
 export type InboxCloudPreset = (typeof INBOX_CLOUD_PRESETS)[number];
 
 export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>> = {
   "claude-routine": "Claude Code routine",
+  "claude-environment": "Claude Code cloud sessions",
   "grok-bot": "Grok Bot routine",
   muse: "Muse by Meta",
   hermes: "Hermes Agent",
@@ -34,6 +36,7 @@ export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>
 
 export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string>> = {
   "claude-routine": "Claude Code",
+  "claude-environment": "Claude Code cloud sessions",
   "grok-bot": "Grok Bot",
   muse: "Muse by Meta",
   hermes: "Hermes Agent",
@@ -43,6 +46,69 @@ export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string
 
 export function inboxCloudPresetWakes(preset: InboxCloudPreset): boolean {
   return preset !== "muse";
+}
+
+/** Whether its wake is a webhook the person pastes. */
+export function inboxCloudPresetTakesWebhook(preset: InboxCloudPreset): boolean {
+  return preset !== "muse" && preset !== "claude-environment";
+}
+
+export const INBOX_CLOUD_ENVIRONMENT_NAME = "Claude Code cloud";
+
+/** A kind of hosted agent session whose many sessions share one pairing (an environment), each told apart by its own id. */
+export interface InboxCloudSessionKind {
+  preset: InboxCloudPreset;
+  /** The variable a refused call names: the one `idOf` reads. */
+  variable: string;
+  /**
+   * The session's id from its environment, which `plannotator inbox call` sends. A follow-up must keep the same id to
+   * stay the same agent. A host that starts a new session for each follow-up returns its branch or pull request here.
+   * Copilot is one: each `@copilot` comment starts a new agent session, on the same branch.
+   */
+  idOf(env: Readonly<Record<string, string | undefined>>): string | undefined;
+  id: RegExp;
+  /** A session's label before it has a repository or thread to be named by. */
+  noun: string;
+}
+
+export const INBOX_CLOUD_SESSION_KINDS = {
+  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, noun: "Cloud session" },
+} as const satisfies Record<string, InboxCloudSessionKind>;
+
+export type InboxCloudSessionKindId = keyof typeof INBOX_CLOUD_SESSION_KINDS;
+
+export interface InboxCloudSessionIdentity {
+  kind: InboxCloudSessionKindId;
+  id: string;
+  repo?: string;
+  branch?: string;
+}
+
+const SESSION_KIND_IDS = Object.keys(INBOX_CLOUD_SESSION_KINDS) as InboxCloudSessionKindId[];
+
+/** Null for a pairing kind that pairs one agent. */
+export function inboxCloudSessionKindOf(preset: InboxCloudPreset): InboxCloudSessionKindId | null {
+  return SESSION_KIND_IDS.find((kind) => INBOX_CLOUD_SESSION_KINDS[kind].preset === preset) ?? null;
+}
+
+export function isInboxCloudSessionKind(value: unknown): value is InboxCloudSessionKindId {
+  return typeof value === "string" && (SESSION_KIND_IDS as string[]).includes(value);
+}
+
+/** The session this process runs in, by the first kind whose variable holds a well-formed id. */
+export function inboxCloudSessionFromEnv(env: Record<string, string | undefined>): { kind: InboxCloudSessionKindId; id: string } | null {
+  for (const kind of SESSION_KIND_IDS) {
+    const id = INBOX_CLOUD_SESSION_KINDS[kind].idOf(env)?.trim();
+    if (id && INBOX_CLOUD_SESSION_KINDS[kind].id.test(id)) return { kind, id };
+  }
+  return null;
+}
+
+export function inboxCloudSessionLabel(session: { kind: InboxCloudSessionKindId; id: string; repo?: string | null; branch?: string | null }): string {
+  const repo = session.repo?.trim();
+  const branch = session.branch?.trim();
+  if (repo) return (branch ? `${repo} · ${branch}` : repo).slice(0, 60);
+  return `${INBOX_CLOUD_SESSION_KINDS[session.kind].noun} ${session.id.slice(-6)}`;
 }
 
 export function inboxCloudHostOf(preset: InboxCloudPreset): string {
@@ -92,6 +158,14 @@ export interface InboxCloudAgentView {
   wake: boolean;
   key_rejected_at: string | null;
   link: InboxCloudLink;
+  parent?: string;
+  repo?: string;
+  branch?: string;
+  ended_at?: string | null;
+  /** How many cloud sessions have called through this environment pairing. */
+  sessions?: number;
+  /** The route its sessions' wakes take while this computer can wake them. Absent while it can't. */
+  wakes_through?: string;
 }
 
 export type InboxCloudLinkState = "waiting" | "connected" | "no_relay" | "relay_down";
@@ -178,6 +252,10 @@ export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWa
   };
 }
 
+export function inboxCloudTestText(name: string): string {
+  return `Plannotator Inbox: a test from Settings, to check that ${name} can be woken. There is no message and nothing to do.`;
+}
+
 export function inboxCloudTestBody(preset: InboxCloudPreset, name: string): Record<string, unknown> {
   const text = `Plannotator Inbox: a test from Settings, to check that ${name} can be woken. There is no message and nothing to do. End the run.`;
   return preset === "claude-routine" ? { text } : { text, source: "plannotator-inbox", agent: name, test: true };
@@ -249,7 +327,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "failed":
       return `Could not wake ${name}: ${inboxCloudStatusWords(wake.status)}. Nothing was started.`;
     case "unpaired":
-      return `Not sent: ${name} was removed.`;
+      return preset === "claude-environment" ? `Not sent: ${name} ended or was removed.` : `Not sent: ${name} was removed.`;
   }
 }
 
@@ -258,7 +336,10 @@ export const INBOX_CLOUD_MUSE_PAGE = "https://plannotator.ai/inbox/muse.md";
 
 export type InboxCloudSetup =
   | { kind: "message"; message: string }
-  | { kind: "claude-routine"; variable: string; domains: string; instructions: string };
+  | { kind: "claude-routine"; variable: string; domains: string; instructions: string }
+  | { kind: "claude-environment"; variable: string; domains: string; install: string; skill: string; claude_md: string };
+
+export const INBOX_CLOUD_INSTALL_SCRIPT = "https://plannotator.ai/install.sh";
 
 export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   try {
@@ -269,11 +350,22 @@ export function inboxCloudRelayHost(pairingRelayUrl: string): string {
 }
 
 export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string): InboxCloudSetup {
+  const domains = ["plannotator.ai", relayHost].filter((host, index, all) => all.indexOf(host) === index).join("\n");
+  if (preset === "claude-environment") {
+    return {
+      kind: "claude-environment",
+      variable: `PLANNOTATOR_PAIRING=${pairing}`,
+      domains,
+      install: `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive || true`,
+      skill: "Plannotator",
+      claude_md: "Plannotator Inbox: run `plannotator inbox call --help` and use it to reach the person.",
+    };
+  }
   if (preset === "claude-routine") {
     return {
       kind: "claude-routine",
       variable: `PLANNOTATOR_PAIRING=${pairing}`,
-      domains: ["plannotator.ai", relayHost].filter((host, index, all) => all.indexOf(host) === index).join("\n"),
+      domains,
       instructions: `On every run, follow the instructions at ${INBOX_CLOUD_SETUP_PAGE} to read and answer my Plannotator Inbox. A wake's text in the routine-fire-payload block is my message from the Inbox: act on it.`,
     };
   }
