@@ -19,6 +19,7 @@ import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorPick } from './CoordinatorPick';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
+import { stopCoordinator } from './stopCoordinator';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
 const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof Icon>[0]['name']> = {
@@ -221,7 +222,7 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} />
           <div className="ib-co-stop">
-            <button type="button" className="ib-co-stopbtn" onClick={() => void coordinatorWrites.end(coordinator.id).then(close).catch(() => {})} data-co-stop="">
+            <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">
               Stop being a coordinator
             </button>
             <span className="ib-co-hint">The chat and its threads stay.</span>

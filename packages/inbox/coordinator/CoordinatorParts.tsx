@@ -28,6 +28,7 @@ import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
 import { coordinatorFaceOf } from './CoordinatorPeek';
+import { CoordinatorNavMore } from './CoordinatorNavMore';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { useCoordinatorLines } from './useCoordinatorLines';
@@ -129,8 +130,12 @@ export function CoordinatorSide({ coordinator, thread, phone, open }: Coordinato
   return phone ? null : <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} face={coordinatorFaceOf(thread)} />;
 }
 
-/** `plus`: the one coordinator there is, its entry carrying New coordinator's "+" (NewCoordinatorPlus). */
+/**
+ * Its entry and, beside it, its "…" (CoordinatorNavMore.tsx). `plus`: the one coordinator there is, its entry carrying
+ * New coordinator's "+" too, before the "…", as a project row's "+" sits before its ⋯.
+ */
 function NavEntry({ coordinator, current, wrap, plus = false }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void; plus?: boolean }) {
+  const [menu, setMenu] = useState(false);
   const lines = useCoordinatorLines(coordinator);
   const list = useListModel(useQueryClient());
   const sections = list?.sections ?? null;
@@ -160,12 +165,12 @@ function NavEntry({ coordinator, current, wrap, plus = false }: { coordinator: I
       {waiting > 0 && <span className="ib-n ib-co-navn">{formatCount(waiting)}</span>}
     </button>
   );
-  return plus ? (
-    <NewCoordinatorPlus wrap={wrap} place="entry">
+  return (
+    <div className="ib-co-plusrow ib-co-navrow" data-plus={plus ? '' : undefined} data-menu={menu ? '' : undefined}>
       {entry}
-    </NewCoordinatorPlus>
-  ) : (
-    entry
+      {plus && <NewCoordinatorPlusButton wrap={wrap} place="entry" />}
+      <CoordinatorNavMore coordinator={coordinator} name={label} open={menu} onOpenChange={setMenu} />
+    </div>
   );
 }
 
@@ -192,19 +197,25 @@ export function CoordinatorNavEntries({ live, current, wrap, group = false }: { 
 }
 
 /**
- * New coordinator's "+" at the end of the row it wraps (the "Coordinators" heading, or the one coordinator's entry), as
- * a project row's "+": shown while the row is pointed at or focused, always on a screen that cannot hover. The row
- * itself is drawn as it is without it.
+ * New coordinator's "+" at the end of the row it wraps (the "Coordinators" heading), as a project row's "+": shown
+ * while the row is pointed at or focused, always on a screen that cannot hover. The row itself is drawn as it is
+ * without it. The one coordinator's entry draws the same "+" before its "…" (NavEntry).
  */
 function NewCoordinatorPlus({ wrap, place, children }: { wrap: (fn: () => void) => () => void; place: 'group' | 'entry'; children: ReactNode }) {
   return (
     <div className="ib-co-plusrow">
       {children}
-      <Tip content={NEW_COORDINATOR}>
-        <button type="button" className="ib-pplus ib-co-plus" aria-label={NEW_COORDINATOR} aria-haspopup="dialog" data-coordinator-new={place} onClick={wrap(openNewCoordinator)}>
-          <Icon name="plus" size={16} />
-        </button>
-      </Tip>
+      <NewCoordinatorPlusButton wrap={wrap} place={place} />
     </div>
+  );
+}
+
+function NewCoordinatorPlusButton({ wrap, place }: { wrap: (fn: () => void) => () => void; place: 'group' | 'entry' }) {
+  return (
+    <Tip content={NEW_COORDINATOR}>
+      <button type="button" className="ib-pplus ib-co-plus" aria-label={NEW_COORDINATOR} aria-haspopup="dialog" data-coordinator-new={place} onClick={wrap(openNewCoordinator)}>
+        <Icon name="plus" size={16} />
+      </button>
+    </Tip>
   );
 }
