@@ -112,10 +112,11 @@ describe("POST /usage", () => {
     ]);
     expect([...usage.values()]).toEqual([
       { day: YESTERDAY, fact: "inbox.caps.board", value: "1", n: 1 },
-      // Added in version 2: older releases do not send them, so their zero is stored (below).
+      // Added after version 1: older releases do not send them, so their zero is stored (below).
       { day: YESTERDAY, fact: "inbox.caps.swarm", value: "0", n: 1 },
       { day: YESTERDAY, fact: "inbox.caps.coordinator", value: "0", n: 1 },
       { day: YESTERDAY, fact: "inbox.caps.thread_pane", value: "0", n: 1 },
+      { day: YESTERDAY, fact: "inbox.caps.super", value: "0", n: 1 },
       { day: YESTERDAY, fact: "inbox.agents.codex", value: "1", n: 1 },
       { day: YESTERDAY, fact: "inbox.sessions", value: "6-20", n: 1 },
       { day: YESTERDAY, fact: "plan.thumbs_up", value: "1", n: 1 },
@@ -168,10 +169,12 @@ describe("POST /usage", () => {
       "{}",
       JSON.stringify({ v: 1, day: YESTERDAY }),
       variant((r) => delete r.v),
-      variant((r) => (r.v = 1)), // an Inbox group with version 2's facts said as version 1
-      variant((r) => (r.v = 3)),
-      variant((r) => (r.v = "2")),
-      variant((r) => delete r.inbox.caps.swarm), // version 2 without a version-2 fact
+      variant((r) => (r.v = 1)), // an Inbox group with newer facts said as version 1
+      variant((r) => (r.v = 2)), // an Inbox group with version 3's facts said as version 2
+      variant((r) => (r.v = 4)),
+      variant((r) => (r.v = "3")),
+      variant((r) => delete r.inbox.caps.swarm), // version 3 without a version-2 fact
+      variant((r) => delete r.inbox.caps.super), // version 3 without a version-3 fact
       variant((r) => delete r.day),
       variant((r) => (r.day = "2026-12-01")), // today: not a complete day
       variant((r) => (r.day = "2026-12-02")),
@@ -236,8 +239,9 @@ describe("POST /usage", () => {
     expect(rows("inbox.caps.swarm")).toEqual([["1", 1]]);
     expect(rows("inbox.caps.coordinator")).toEqual([["0", 1]]);
     expect(rows("inbox.caps.thread_pane")).toEqual([["0", 1]]);
-    // Only the facts version 2 added store a zero.
-    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
+    expect(rows("inbox.caps.super")).toEqual([["0", 1]]);
+    // Only the facts added after version 1 store a zero.
+    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane", "inbox.caps.super"]);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

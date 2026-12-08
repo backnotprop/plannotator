@@ -63,7 +63,7 @@ export async function superThreadsRoute(
     return json({ error: "Not found.", code: "not_found" }, 404);
   }
 
-  if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
+  if (req.method !== "POST") return json({ error: "Use GET or POST.", code: "method_not_allowed" }, 405);
   const body = await deps.readBody(req);
   if (checkServerSession(body, deps.serverSession) === "mismatch") {
     return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
@@ -90,12 +90,16 @@ export async function superThreadsRoute(
     case "poll":
       return json(await superThreads.pollNow(id));
     case "test":
-      return json(superThreads.sendTestEvent(id, {
-        ...(typeof body.title === "string" ? { title: body.title } : {}),
-        ...(typeof body.body === "string" ? { body: body.body } : {}),
-        ...(typeof body.external_key === "string" ? { external_key: body.external_key } : {}),
-        ...(typeof body.url === "string" ? { url: body.url } : {}),
-      }));
+      if (body.dry_run === true) {
+        return json(await superThreads.dryRun(id));
+      }
+      return json(
+        superThreads.sendTestEvent(id, {
+          ...(typeof body.title === "string" ? { title: body.title } : {}),
+          ...(typeof body.external_key === "string" ? { external_key: body.external_key } : {}),
+          ...(typeof body.url === "string" ? { url: body.url } : {}),
+        }),
+      );
     default:
       return json({ error: "Not found.", code: "not_found" }, 404);
   }
