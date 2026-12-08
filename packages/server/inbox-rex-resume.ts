@@ -24,12 +24,21 @@ export const INBOX_REX_RESUME_AFTER_BOOT_MS = INBOX_RETRY_MS.max + INBOX_SESSION
 /** Why a Rex session gets no new tab now: it may still run (this Inbox just started), or a process still runs it. */
 export type InboxRexHeld = "may_run" | "still_runs";
 
-/** Every process's pid, parent and whole command line, or null when ps could not run. */
-export async function inboxProcessListing(): Promise<string | null> {
+/** The longest `ps -A` may take: a hung one is killed and reads as "could not run" (a session may still run). */
+export const INBOX_PROCESS_LISTING_TIMEOUT_MS = 5_000;
+
+/** Every process's pid, parent and whole command line, or null when ps could not run (or took past `timeoutMs`). */
+export async function inboxProcessListing(timeoutMs: number = INBOX_PROCESS_LISTING_TIMEOUT_MS, command: readonly string[] = ["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,command="]): Promise<string | null> {
   try {
-    const ps = Bun.spawn(["/bin/ps", "-A", "-ww", "-o", "pid=,ppid=,command="], { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
-    const [text, code] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
-    return code === 0 ? text : null;
+    const ps = Bun.spawn([...command], { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    let late = false;
+    const timer = setTimeout(() => ((late = true), ps.kill("SIGKILL")), timeoutMs);
+    try {
+      const [text, code] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
+      return code === 0 && !late ? text : null;
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     return null;
   }

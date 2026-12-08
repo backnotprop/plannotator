@@ -73,6 +73,8 @@ export interface InboxSwarmRecord {
   on_seq?: number | null;
   /** The plan (`swarm propose`); absent until an agent proposes one. */
   plan?: InboxSwarmPlan | null;
+  /** The person turned a thread already under way into this swarm (Make this a swarm): no plan step, so `swarm join` asks for none. */
+  converted?: boolean;
   started_at: string;
   updated_at: string;
 }

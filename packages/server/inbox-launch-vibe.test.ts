@@ -6,7 +6,8 @@
  * and puts the root in as its first turn; a reply during a turn waits for it and is not recorded delivered until it
  * goes in (never a second prompt at once, never lost to a Stop); Stop cancels the turn and ends the process, and the
  * next reply loads the session again with the same identity; the model pick rides the process env, never a config write; no API key is a clear line; a failed turn
- * is a note; an approval is the permission card. No Inbox server is started.
+ * is a note; an approval is the permission card, but the Inbox's own tool, and every approval of a launch with full
+ * permissions, is allowed once with no card. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -37,7 +38,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean } = {}) {
+function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-vibe-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -45,7 +46,7 @@ function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean } = {}
   const folder = join(root, "project");
   const vibeHome = join(home, ".vibe");
   for (const dir of [home, dataDir, folder, vibeHome]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.fullPermissions !== undefined ? { fullPermissions: options.fullPermissions } : {}) } }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -394,6 +395,38 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     await Bun.sleep(300);
     expect(t.fake.calls().some((call) => call.event === "answer" && call.pid === second)).toBe(false);
   }, 30_000);
+
+  const permissionAnswers = (t: ReturnType<typeof setup>) => t.fake.calls().flatMap((call) => (call.event === "answer" && call.method === "session/request_permission" ? [call.result] : []));
+
+  test("the Inbox's own tool (plannotator-inbox_send_message) is allowed once with no card; another server's tool of that name is a card", async () => {
+    const t = setup();
+    const root = await t.send("Report back INBOXTOOL.");
+    expect(await until("Vibe got an answer", () => permissionAnswers(t)[0])).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+    expect(cardsOf(t, root.id)).toEqual([]);
+
+    const other = setup({ state: { inboxToolName: "other-server_send_message" } });
+    const second = await other.send("Report back INBOXTOOL.");
+    await until("the card", () => cardsOf(other, second.id)[0]);
+    expect(permissionAnswers(other)).toEqual([]);
+  });
+
+  test("full permissions on: the launch is recorded full and every approval is allowed once with no card", async () => {
+    const t = setup({ fullPermissions: true });
+    const root = await t.send("Please APPROVE this.");
+    expect(await until("Vibe got an answer", () => permissionAnswers(t)[0])).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    expect(cardsOf(t, root.id)).toEqual([]);
+  });
+
+  test("full permissions off or never set: the launch is not full and an approval is the card", async () => {
+    for (const fullPermissions of [false, undefined]) {
+      const t = setup({ fullPermissions });
+      const root = await t.send("Please APPROVE this.");
+      await until("the card", () => cardsOf(t, root.id)[0]);
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+      expect(permissionAnswers(t)).toEqual([]);
+    }
+  });
 });
 
 describe("Mistral Vibe host pieces", () => {
