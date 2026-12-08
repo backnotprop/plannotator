@@ -72,6 +72,11 @@ describe("the window's writes", () => {
     // Server-side facts (drafts sent, searches) are not the window's to count.
     expect(USAGE_WINDOW_FACTS.has("inbox.drafts.sent")).toBe(false);
     expect(USAGE_WINDOW_FACTS.has("inbox.search.uses")).toBe(false);
+    // The list view a window showed is the window's (a browser cookie); how the Inbox looks is the server's, read from config.
+    await send(usage, "/api/inbox/usage/count", { counts: { "inbox.view.agents": 1, "inbox.view.list": 2, "inbox.look.theme": 1, "inbox.rows.compact": 1, "inbox.messages.agent": 1 } });
+    await flushUsage(dataDir);
+    const counted = Object.fromEntries((await readUsageDay(dataDir, today())).counts);
+    expect([counted["inbox.view.agents"], counted["inbox.view.list"], counted["inbox.look.theme"], counted["inbox.rows.compact"], counted["inbox.messages.agent"]]).toEqual([1, 2, undefined, undefined, undefined]);
     // Junk never fails the route.
     const junk = await usage.handle(new Request("http://127.0.0.1:1/api/inbox/usage/count", { method: "POST", body: "{not json" }), new URL("http://127.0.0.1:1/api/inbox/usage/count"));
     expect(junk!.status).toBe(204);

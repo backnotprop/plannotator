@@ -17,12 +17,14 @@
  * whole list again, newest first. A row that joins a group (it settled there alone, or is new) takes its place by
  * its time.
  *
- * This file holds no routes or server calls, so another host can share the rule.
+ * This file holds no routes or server calls, so another host can share the rule. The view shown is counted for the
+ * anonymous usage totals (listViewUsage.ts, the window's usage batch).
  */
 import { useSyncExternalStore } from 'react';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { storage } from '@plannotator/ui/utils/storage';
+import { noteListViewShown } from './listViewUsage';
 
 export type ListView = 'grouped' | 'list' | 'agents';
 
@@ -52,7 +54,13 @@ export function readListView(): ListView {
 const listeners = new Set<() => void>();
 /** The choice on this page: read from the cookie once, then each pick (a page with no cookies keeps its own). */
 let current: ListView | null = null;
-const read = (): ListView => (current ??= readListView());
+const read = (): ListView => {
+  if (current === null) {
+    current = readListView();
+    noteListViewShown(current);
+  }
+  return current;
+};
 
 /** Remember the choice for every list on the page; Grouped removes the cookie. */
 export function writeListView(view: ListView): void {
@@ -62,6 +70,7 @@ export function writeListView(view: ListView): void {
   } catch {
     // A page with no cookies: the choice holds until it reloads.
   }
+  noteListViewShown(view);
   if (current === view) return;
   current = view;
   for (const listener of [...listeners]) listener();

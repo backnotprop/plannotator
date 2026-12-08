@@ -58,7 +58,7 @@ describe("usageReportBody", () => {
   });
 
   test("every report it can build, for every set of groups and any values, passes the Worker's validator and holds only fixed values", () => {
-    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS]);
+    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS, ...USAGE_FACTS.flatMap((f) => (f.kind === "choice" ? f.values! : []))]);
     let seed = 7;
     const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
     for (let mask = 1; mask < 2 ** USAGE_GROUPS.length; mask++) {
@@ -66,7 +66,7 @@ describe("usageReportBody", () => {
       const facts: UsageFacts = {};
       for (const def of USAGE_FACTS) {
         if (!groups.includes(usageFactGroup(def.path))) continue;
-        facts[def.path] = def.kind === "switch" ? ([0, 1] as const)[rand(2)] : USAGE_BUCKETS[rand(USAGE_BUCKETS.length)];
+        facts[def.path] = def.kind === "switch" ? ([0, 1] as const)[rand(2)] : def.kind === "choice" ? def.values![rand(def.values!.length)] : USAGE_BUCKETS[rand(USAGE_BUCKETS.length)];
       }
       const text = JSON.stringify(usageReportBody("2026-11-30", groups, facts));
       const parsed = parseUsageReport(text, "2026-12-01");
@@ -109,10 +109,30 @@ describe("report versions (a release from before a fact list change keeps counti
     expect(parseUsageReport(JSON.stringify({ ...v1, v: USAGE_SCHEMA_VERSION + 1 }), "2026-12-01")).toBeNull();
   });
 
-  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 2", () => {
+  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 3", () => {
     for (const g of ["plan", "annotate", "review"] as const) expect(usageReportBody("2026-11-30", [g], {}).v).toBe(1);
-    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(2);
-    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(2);
+    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(3);
+    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(3);
+  });
+
+  test("a version-2 report, exactly as releases before version 3 send it, is still accepted with version 2's facts only; version 3 without a look fact is refused", () => {
+    const V2 = join(import.meta.dir, "..", "..", "apps", "telemetry", "test", "fixtures", "usage-report-v2.json");
+    const parsed = parseUsageReport(readFileSync(V2, "utf-8"), "2026-12-01");
+    expect(parsed?.v).toBe(2);
+    expect(parsed!.facts.length).toBe(USAGE_FACTS.filter((f) => f.since <= 2).length);
+    expect(parsed!.facts.map(([p]) => p)).not.toContain("inbox.look.theme");
+    const v3 = usageReportBody("2026-11-30", ["inbox"], { "inbox.look.theme": "light" }) as Record<string, any>;
+    expect(parseUsageReport(JSON.stringify(v3), "2026-12-01")?.facts).toContainEqual(["inbox.look.theme", "light"]);
+    delete v3.inbox.rows.hide_pulls;
+    expect(parseUsageReport(JSON.stringify(v3), "2026-12-01")).toBeNull();
+  });
+
+  test("a choice holds only its own values, and a missing one is sent as its fallback, never as a count", () => {
+    expect(() => usageReportBody("2026-11-30", ["inbox"], { "inbox.look.theme": "blue" })).toThrow();
+    expect(() => usageReportBody("2026-11-30", ["inbox"], { "inbox.look.text_size": "2-5" })).toThrow();
+    expect(() => usageReportBody("2026-11-30", ["inbox"], { "inbox.look.theme": 1 })).toThrow();
+    const body = usageReportBody("2026-11-30", ["inbox"], {}) as Record<string, any>;
+    expect([body.inbox.look.theme, body.inbox.look.text_size]).toEqual(["unset", "default"]);
   });
 
   test("every fact's version is one the Worker accepts, and the newest accepted version is the current one", () => {

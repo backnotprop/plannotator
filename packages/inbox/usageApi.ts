@@ -3,7 +3,7 @@
  *
  *  - `readUsage` / `saveUsage`: Settings → About → Privacy's switch and "See what's sent".
  *  - `countUsage(fact)`: a counter only the window sees (Grid opened, an artifact
- *    opened, a draft thrown away, a list filter used). Added up in memory and sent
+ *    opened, a draft thrown away, a list filter used, the list view shown). Added up in memory and sent
  *    as one small batch a few seconds later (or when the page hides), fire and
  *    forget: never awaited, never retried, never an error a person sees.
  */
@@ -21,7 +21,10 @@ export type UsageWindowFact =
   | 'inbox.filters.not_seen'
   | 'inbox.filters.routines'
   | 'inbox.filters.pulls'
-  | 'inbox.filters.board_view';
+  | 'inbox.filters.board_view'
+  | 'inbox.view.grouped'
+  | 'inbox.view.list'
+  | 'inbox.view.agents';
 
 /** One report: its day and its body. */
 export interface UsageShownReport {

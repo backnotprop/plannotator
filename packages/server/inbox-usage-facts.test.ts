@@ -58,6 +58,8 @@ function seeded(threads: number, perThread: number) {
         body: SECRETS.join(" "),
         author: agent ? { kind: "agent", host: i % 4 === 1 ? "claude-code" : SECRETS[i % SECRETS.length], session: `sess-${t}-${i % 3}`, name: SECRETS[1] } : { kind: "person" },
         attachments: i === 3 ? [{ kind: "markdown", name: SECRETS[2] }, { kind: "mermaid" }] : undefined,
+        // Pictures its body shows, as the store captured them: two pictures and a video (not a picture).
+        inline_images: i === 1 ? [{ kind: "image", ref: SECRETS[2], name: SECRETS[0] }, { kind: "image", ref: "b.png" }, { kind: "video", ref: "c.mp4" }] : i === 5 ? [] : undefined,
         // A Grid nudge (i 4; thread 10's is taken back) and a list-picks nudge (i 2, `from: "list"`, not Grid's).
         nudge: i === 4 ? { quiet_from: "x" } : i === 2 ? { quiet_from: "x", from: "list" } : undefined,
         taken_back_at: i === 4 && t === 10 ? `${DAY}T12:00:00Z` : undefined,
@@ -112,6 +114,10 @@ describe("inboxUsageFacts", () => {
     expect(facts["inbox.agents.codex"]).toBeUndefined();
     expect(facts["inbox.sessions"]).toBe(6); // 3 per active thread
     expect([facts["inbox.artifacts.made_doc"], facts["inbox.artifacts.made_diagram"]]).toEqual([2, 2]);
+    // Agent messages that day (i 1, 3, 5 of threads 0 and 10); the i 1 ones show two pictures each (their video is not one).
+    expect([facts["inbox.messages.agent"], facts["inbox.messages.with_picture"], facts["inbox.artifacts.inline_images"]]).toEqual([6, 2, 4]);
+    // Pictures in bodies are not attachments: the attached-image count is unchanged by them.
+    expect(facts["inbox.artifacts.made_image"]).toBeUndefined();
     // Grid's nudges only: thread 0's (thread 10's was taken back; the list-picks nudges are not Grid's).
     expect(facts["inbox.grid.nudges"]).toBe(1);
     // Thread 0's question was answered that day, thread 10's skipped; both asked that day.
