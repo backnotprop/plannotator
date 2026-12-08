@@ -190,10 +190,12 @@ test.skipIf(!hasDom)('keyboard focus on the greyed Uncommitted shows its Tip, un
   await pickBranch('ref:feat/tide-alerts');
   const uncommitted = el<HTMLInputElement>('[data-review-choice="uncommitted"]');
   expect(has('[data-pn-tooltip]')).toBe(false);
-  // Reached from the keyboard: the radio is the Tip's trigger, so its focus opens it as a hover does.
+  // Reached from the keyboard: the radio is the Tip's trigger, so its focus opens it as a hover does. An arrow key
+  // moving onto a radio also clicks it: that click must not cancel the Tip's opening.
   await act(async () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     uncommitted.focus();
+    uncommitted.click();
   });
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 900)));
   expectFocusOn(uncommitted, 'the greyed Uncommitted');

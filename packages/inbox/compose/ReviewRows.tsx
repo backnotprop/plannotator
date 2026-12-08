@@ -18,8 +18,8 @@ function Choices<T extends string>({ label, value, options, onChange, name, off 
         // A choice this work can't have (a branch not checked out has no Uncommitted) stays focusable and says why: to a
         // screen reader through its description (outside the label, read once), on hover and keyboard focus in its Tip
         // (the radio covers its label, so it is the Tip's trigger; under the row, off the Branch row), on a phone in a
-        // line under the row. Pressing it does nothing.
-        const radio = <input type="radio" name={group} checked={id === value} aria-disabled={why ? true : undefined} aria-describedby={why ? whyId : undefined} onClick={why ? (event) => event.preventDefault() : undefined} onChange={() => !why && onChange(id)} data-review-choice={id} />;
+        // line under the row. Pressing it does nothing, and the click an arrow key sends never cancels its Tip's opening.
+        const radio = <input type="radio" name={group} checked={id === value} aria-disabled={why ? true : undefined} aria-describedby={why ? whyId : undefined} onClick={why ? (event) => (event.preventDefault(), (event as unknown as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.()) : undefined} onChange={() => !why && onChange(id)} data-review-choice={id} />;
         return (
           <Fragment key={id}>
             <label className="ib-cp-choice" data-on={id === value ? '' : undefined} data-off={why ? '' : undefined}>
