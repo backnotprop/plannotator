@@ -413,6 +413,8 @@ export interface LaunchHost {
    * the session (inbox-rex-resume.ts reads it).
    */
   runsSession?(session: string, listing: string): boolean;
+  /** Start in Rex: its connection reports the Rex pane it runs in, so a live session that reports none runs outside the Inbox's tab. */
+  reportsPlace?: true;
   /**
    * The processes in `listing` that run `session` (the same check as `runsSession`, as pids), for Stop of an agent in
    * a Rex pane the Inbox did not open: only ones it is sure are that agent now (a signal goes to each). No member: its

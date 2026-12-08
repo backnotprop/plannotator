@@ -6,6 +6,7 @@ import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
+import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -87,6 +88,8 @@ test("one pending-replies pass per sweep, signature, agents and list read; a rep
   clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
   const reply = store.sendReply(answers[0]!, { words: "One more thing.", idempotency_key: "reply-1" }).reply;
   launch = engine();
+  // Past the wait after a restart: a copy the person resumed by hand may still run until then.
+  clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
   store.setDeliveryPresence({ connection: () => null, askerLive: () => false, launchResumes: (threadId, session) => launch.resumes(threadId, session), onePass: (read) => launch.onePass(read) });
 
   const walks = { each: 0, onePass: 0 };

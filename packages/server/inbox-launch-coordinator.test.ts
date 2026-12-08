@@ -25,6 +25,7 @@ import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createInboxLaunch } from "./inbox-launch";
+import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -189,7 +190,9 @@ test("the person's Stop outlives an Inbox restart: still theirs, a coordinator s
   expect(after.host.calls.filter((call) => call.startsWith("resume") || call.startsWith("start"))).toEqual([]);
 
   // Their own next reply starts it again (the held one along), and the kept Stop is gone from the record.
-  clock.now += 1_000;
+  // Past the wait after a restart: a copy the person resumed by hand may still run until then.
+  clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
+
   store.sendReply(thread.id, { words: "Go on.", idempotency_key: "reply-go" });
   await until(() => after.host.calls.includes("resume f1"));
   expect(store.message(thread.id)!.launch!.stopped_by_person_at).toBeUndefined();
@@ -351,7 +354,9 @@ test("a coordinator's Stop outlives an Inbox restart, as not the person's: the r
   expect(startsOf(after.host.calls)).toEqual([]);
 
   // The person's next reply starts it again (the held one along), and the kept Stop is gone from the record.
-  clock.now += 1_000;
+  // Past the wait after a restart: a copy the person resumed by hand may still run until then.
+  clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
+
   store.sendReply(thread.id, { words: "Go on.", idempotency_key: "reply-go" });
   await until(() => after.host.calls.includes("resume f1"));
   expect(store.message(thread.id)!.launch!.stopped_by_coordinator_at).toBeUndefined();

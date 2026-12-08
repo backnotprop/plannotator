@@ -211,6 +211,8 @@ interface Memo {
   rexCheck?: { at: number; held: InboxRexHeld | null; pending: boolean };
   /** In Rex, a reply waiting on a session that still reads live: the last look at whether its own pane closed. */
   paneCheck?: { at: number; pending: boolean };
+  /** In the background, a reply waiting after this Inbox started on a session it hasn't heard from: the line says it may still run. */
+  bootHeld?: boolean;
   /** Rex said its own pane closed since the latest start: no start grace to wait out (its program ended with it). */
   paneClosed?: boolean;
   /** The session read live (a poll past `quietPolls`) since the latest start. */
@@ -1060,6 +1062,7 @@ export function createInboxLaunch(options: {
       turnErrorNoRetry: memo.turnError?.item === null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
+      heldAfterBoot: !inRex && memo.bootHeld === true,
       // In Orca the chat's agent reaches the Inbox as it does from the background (a Codex through its Inbox MCP server).
       connector: host === orca && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]!.connector : host.connector,
       restartable: !isAppOwned(launch),
@@ -1763,15 +1766,12 @@ ${result.text}`);
   const INBOX_REX_UNCONNECTED_MS = 15 * 60_000;
   /** How often a reply waiting on a Rex session whose old process may still run is looked at again. */
   const REX_HELD_RECHECK_MS = 5_000;
-  /** This Inbox heard from or started the session since it booted, or a Stop on record ended its process. */
-  const heardSinceBoot = (memo: Memo) => memo.seenLive === true || memo.startedAt >= bootAt || memo.stoppedAt !== null;
+  /** This Inbox heard from, started or stopped the session since it booted. */
+  const heardSinceBoot = (memo: Memo) => memo.seenLive === true || memo.startedAt >= bootAt || (memo.stoppedAt ?? Number.NEGATIVE_INFINITY) >= bootAt;
   /** Why a Rex session must not get a new tab now (its old process may still run), or null (inbox-rex-resume.ts). */
   const rexHeld = async (launch: InboxLaunchRecord): Promise<InboxRexHeld | null> => {
     const host = hostOf(launch);
-    // Rex says its pane is gone and this Inbox heard from or started the session since it booted, or stopped it: no wait
-    // for a connection from before the boot (the process list still has the last word). A session this Inbox has not
-    // heard from waits even with its pane gone, as the person may have resumed it in another pane from Claude Code's
-    // resume list, whose `ps` line is `claude --resume` alone, so its next poll is the one sign that it runs.
+    // A hand-resumed `claude --resume` has no id in `ps`, so only a session heard from since boot skips the boot wait.
     const pane = heardSinceBoot(memoOf(launch)) ? ownPaneOf(launch) : null;
     const gone = pane && options.rex ? await options.rex.paneGone(pane).catch(() => null) : null;
     return inboxRexResumeHeld({ session: launch.session ?? launch.session_ref, now: now(), bootAt: gone === true ? Number.NEGATIVE_INFINITY : bootAt, listing: options.processListing, runs: host?.runsSession ? (listing, session) => host.runsSession!(session, listing) : undefined });
@@ -1820,6 +1820,11 @@ ${result.text}`);
   const runsElsewhere = (session: string | null | undefined, own: InboxPlace): boolean => {
     const reported = session ? (options.placeOf?.(session) ?? null) : null;
     return !!reported && (reported.session !== own.session || reported.block !== own.block);
+  };
+  /** The live session's connection places it in `own`, or its host's connections never say where they run. */
+  const placedIn = (host: LaunchHost, session: string | null | undefined, own: InboxPlace): boolean => {
+    const reported = session ? (options.placeOf?.(session) ?? null) : null;
+    return reported ? reported.session === own.session && reported.block === own.block : !host.reportsPlace;
   };
   /**
    * Stop of a launch in Rex. In its own pane (the one the Inbox had Rex make, `ownPaneOf`): Rex closes that pane, which
@@ -1899,8 +1904,9 @@ ${result.text}`);
     const memo = memoOf(launch);
     const waiting = () => {
       // Nothing waits on a Rex session any more (it came back, or the reply went): its line says so no longer.
-      if (memo.rexCheck && !memo.rexCheck.pending) {
+      if ((memo.rexCheck && !memo.rexCheck.pending) || memo.bootHeld) {
         memo.rexCheck = undefined;
+        memo.bootHeld = undefined;
         options.onChange();
       }
     };
@@ -1912,10 +1918,10 @@ ${result.text}`);
       // In Rex, its own pane closed (by the person, or Rex's API): the program went with it, while its last polls
       // still read live, or its start's grace runs, for up to a minute. A reply waiting on it asks Rex every few
       // seconds, so it starts again at once.
-      // One that reports another pane runs there: its own pane closing ends nothing.
+      // A live one that reports another pane, or none, runs there: its own pane closing ends nothing.
       const own = inboxLaunchInRex(launch) ? ownPaneOf(launch) : null;
       const check = memo.paneCheck;
-      if (own && !runsElsewhere(root.to.session, own) && options.rex && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
+      if (own && (live ? placedIn(host, root.to.session, own) : !runsElsewhere(root.to.session, own)) && options.rex && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
         const polls = live?.polls ?? null;
         memo.paneCheck = { at: now(), pending: true };
         void options.rex
@@ -1936,11 +1942,15 @@ ${result.text}`);
     }
     // Once per reply: one that did not take waits for Try again or the person's next reply.
     if (!newest || memo.respawn?.for === newest.id || memo.heldReply === newest.id) return waiting();
-    // In the background: right after this Inbox started, a session it hasn't heard from may still run in Claude's own
-    // supervisor or in a copy the person resumed by hand (`claude --resume` picked from the list, with no id in `ps`).
-    // The reply waits for its connection to come back, and the sweep looks again every few seconds. A host that owns
-    // the process knows it ended.
-    if (!inboxLaunchInRex(launch) && !heardSinceBoot(memo) && now() - bootAt < INBOX_REX_RESUME_AFTER_BOOT_MS && host.processEnded?.(launch.session_ref) !== true) return waiting();
+    // A hand-resumed `claude --resume` has no id in `ps`, so after a boot the reply waits for the session's connection.
+    if (!inboxLaunchInRex(launch) && !heardSinceBoot(memo) && now() - bootAt < INBOX_REX_RESUME_AFTER_BOOT_MS && host.processEnded?.(launch.session_ref) !== true) {
+      if (!memo.bootHeld) {
+        memo.bootHeld = true;
+        options.onChange();
+      }
+      return;
+    }
+    memo.bootHeld = undefined;
     // In Rex: never a second process on the session. Not before its connection could have come back since this Inbox
     // started, and never while a process still runs it (its tab's): the reply waits for it, looked at every few
     // seconds without blocking the server, and its line says why meanwhile.
