@@ -7,12 +7,21 @@
  * The Inbox never opens T3 Code: T3 Code not running, the agent starts in the background and its line says why.
  */
 
+/**
+ * The tag of T3's error, when its CLI prints one before its words ("ProjectAlreadyExistsError: An active project …",
+ * seen on a real T3 0.1.15, issue #4750). Older T3s printed the words alone; both are read.
+ */
+const T3_ERROR_TAG = "(?:[A-Z][A-Za-z0-9]*Error: ?)?";
+
 /** T3's words for a folder in no project it knows (cli/thread.ts `ThreadProjectNotFoundError`). */
-export const T3_NO_PROJECT = /^No T3 Code project matches /;
+export const T3_NO_PROJECT = new RegExp(`^${T3_ERROR_TAG}No T3 Code project matches `);
 /** T3's words when its app is not running: no server for this home, or a runtime file whose server does not answer. */
-export const T3_NOT_RUNNING = /^(No running T3 Code server uses |Could not reach the T3 Code server)/;
-/** T3's words when the folder is already one of its projects (cli/project.ts `ProjectAlreadyExistsError`). */
-const T3_PROJECT_EXISTS = /^An active project already exists for /;
+export const T3_NOT_RUNNING = new RegExp(`^${T3_ERROR_TAG}(No running T3 Code server uses |Could not reach the T3 Code server)`);
+/**
+ * T3 saying the folder is already one of its projects (cli/project.ts `ProjectAlreadyExistsError`): its tag, the most
+ * stable part across versions, or its words.
+ */
+const T3_PROJECT_EXISTS = new RegExp(`^(ProjectAlreadyExistsError\\b|${T3_ERROR_TAG}An active project already exists for )`);
 
 /** The last non-empty line of what T3 printed, spaces folded. */
 export const t3LastLine = (text: string): string => text.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean).pop() ?? "";

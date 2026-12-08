@@ -42,9 +42,16 @@ test("T3's words: a folder in no project, T3 not running, and what counts as add
   expect(T3_NOT_RUNNING.test(t3LastLine("No running T3 Code server uses /Users/someone/.t3. Start T3 Code, then retry."))).toBe(true);
   expect(T3_NOT_RUNNING.test(t3LastLine("noise\nCould not reach the T3 Code server at http://127.0.0.1:9. connect ECONNREFUSED\n"))).toBe(true);
   expect(T3_NO_PROJECT.test(t3LastLine("No T3 Code project matches '.'. Pass a project id or a path inside a project."))).toBe(true);
+  // T3 0.1.15 prints its error's tag before its words (issue #4750): the words still read the same.
+  expect(T3_NOT_RUNNING.test(t3LastLine("SomeServerError: No running T3 Code server uses /Users/someone/.t3. Start T3 Code, then retry."))).toBe(true);
+  expect(T3_NO_PROJECT.test(t3LastLine("ThreadProjectNotFoundError: No T3 Code project matches '.'. Pass a project id or a path inside a project."))).toBe(true);
   expect(T3_NOT_RUNNING.test(t3LastLine("Model 'retired' is not available for provider instance 'codex'."))).toBe(false);
   expect(t3ProjectAdded({ exitCode: 0, stdout: "Added project p (shop) at /x/shop.", stderr: "" })).toBe(true);
   expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "An active project already exists for '/x/shop'." })).toBe(true);
+  // T3 0.1.15 prints its error's tag first (issue #4750).
+  expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "ProjectAlreadyExistsError: An active project already exists for '/x/shop'." })).toBe(true);
+  expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "ProjectAlreadyExistsError\n" })).toBe(true);
+  expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "ProjectCreateError: Could not add '/x/shop'." })).toBe(false);
   expect(t3ProjectAdded({ exitCode: 1, stdout: "", stderr: "Something went wrong." })).toBe(false);
   expect(t3ProjectAdded({ exitCode: null, timedOut: true, stdout: "", stderr: "" })).toBe(false);
 });
