@@ -21,7 +21,13 @@ export interface ListedCommand {
   source: string
 }
 
-export type ResolvedCommand = { command: string } | { ambiguous: string[] } | null
+/** A command to run, with its arguments: what `$.command.run` takes. */
+export interface CommandRun {
+  command: string
+  args: string
+}
+
+export type ResolvedCommand ={ command: string } | { ambiguous: string[] } | null
 
 /** The command the words start with: `/name` first, everything after it (later lines included) its arguments. */
 export function parseSlashLine(words: string): SlashLine | null {
@@ -61,7 +67,7 @@ export function ambiguousCommandNote(name: string, candidates: readonly string[]
  * without the skill that runs); `ambiguous` for a short name several
  * commands end in; null when the words are not a command this session runs.
  */
-export type InboxSlash = { kind: 'run'; command: string; args: string; rest: string } | { kind: 'ambiguous'; name: string; candidates: string[] }
+export type InboxSlash = ({ kind: 'run'; rest: string } & CommandRun) |{ kind: 'ambiguous'; name: string; candidates: string[] }
 
 export function inboxSlashOf(words: string, listed: readonly ListedCommand[]): InboxSlash | null {
   // The composer's block goes after the words (Skill references, inbox-compose.md): never part of the arguments.
@@ -71,8 +77,9 @@ export function inboxSlashOf(words: string, listed: readonly ListedCommand[]): I
   const resolved = resolveCommand(slash.name, listed)
   if (!resolved) return null
   if ('ambiguous' in resolved) return { kind: 'ambiguous', name: slash.name, candidates: resolved.ambiguous }
-  const ran = new Set([slash.name, resolved.command])
-  return { kind: 'run', command: resolved.command, args: slash.args, rest: split ? blockWithout(split.block, ran) : '' }
+  // The block names the skill in full; the person may have typed its short name.
+  const namesToDrop = new Set([slash.name, resolved.command])
+  return { kind: 'run', command: resolved.command, args: slash.args, rest: split ? blockWithout(split.block, namesToDrop) : '' }
 }
 
 /**

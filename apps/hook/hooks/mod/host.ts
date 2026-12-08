@@ -6,6 +6,8 @@
  * also what `claude plugin validate` needs to follow `$`.
  */
 
+import type { ListedCommand } from './inbox-commands'
+
 export interface ProcessResult {
   exitCode: number
   stdout: string
@@ -133,7 +135,7 @@ export interface Host {
    * `$.command.list()`: the session's commands with their source (`plugin`,
    * `user`, `builtin`, `mcp`, ...). Optional, with `runCommand`.
    */
-  listCommands?(): Promise<{ name: string; source: string }[]>
+  listCommands?(): Promise<ListedCommand[]>
   /**
    * `$.command.run({ command, args })`, for a slash command the person sent
    * through the Inbox (inbox-commands.ts): run once the session is idle, as if

@@ -2612,9 +2612,15 @@ export const INBOX_COMMANDS_DEFAULT = true;
  * Env values as PLANNOTATOR_AUTO_RELOAD's.
  */
 export function resolveInboxCommands(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseInboxCommandsEnv(env) ?? parseConfigBoolean(config.inboxCommands) ?? INBOX_COMMANDS_DEFAULT;
+}
+
+/** The PLANNOTATOR_INBOX_COMMANDS override, or undefined when it does not decide. */
+export function parseInboxCommandsEnv(env: NodeJS.ProcessEnv = process.env): boolean | undefined {
   const v = env.PLANNOTATOR_INBOX_COMMANDS?.trim().toLowerCase();
-  const fromEnv = v === "1" || v === "true" || v === "on" ? true : v === "0" || v === "false" || v === "off" || v === "disabled" ? false : undefined;
-  return fromEnv ?? parseConfigBoolean(config.inboxCommands) ?? INBOX_COMMANDS_DEFAULT;
+  if (v === "1" || v === "true" || v === "on") return true;
+  if (v === "0" || v === "false" || v === "off" || v === "disabled") return false;
+  return undefined;
 }
 
 /** The PLANNOTATOR_AUTO_RELOAD override, or undefined when it does not decide. */

@@ -113,7 +113,7 @@ import {
   type InboxToolInfo,
 } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
-import { ambiguousCommandNote, commandStartsNote, inboxSlashOf } from './inbox-commands'
+import { ambiguousCommandNote, commandStartsNote, inboxSlashOf, type CommandRun } from './inbox-commands'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 
@@ -1693,7 +1693,7 @@ export class InboxLink {
    * The person's slash command whose note turn went in (inbox-commands.ts),
    * run when that turn ends: `marker` finds the turn as it starts.
    */
-  private commandRun: { command: string; args: string; marker: string; turnId: string | null } | null = null
+  private commandRun: (CommandRun & { marker: string; turnId: string | null }) | null = null
   /** The engine refused a row once (an engine without `$.session.append`): stop offering Send now. */
   private steerRefused = false
   /** What this process loaded, read once (`loadedNow`). */
@@ -2137,7 +2137,7 @@ export class InboxLink {
    * if typed (the engine queues it for idle). Not awaited: this runs inside
    * `turn.complete`, and the command's own turn must not wait on that hook.
    */
-  private runCommand(run: { command: string; args: string }, aborted: boolean): void {
+  private runCommand(run: CommandRun, aborted: boolean): void {
     if (aborted) {
       this.host.toast(`Plannotator Inbox: /${run.command} did not run, because its turn was stopped. Send it again from the Inbox, or type it.`)
       return
@@ -2157,7 +2157,7 @@ export class InboxLink {
    * commands end in keeps the words, with a note to ask which. Anything else,
    * or a session that cannot run commands: the command as it came.
    */
-  private async withSlashCommand(command: InboxReplyCommand): Promise<{ command: InboxReplyCommand; run: { command: string; args: string } | null }> {
+  private async withSlashCommand(command: InboxReplyCommand): Promise<{ command: InboxReplyCommand; run: CommandRun | null }> {
     const unchanged = { command, run: null }
     // `words_length`: the Inbox says where the person's words end (an older Inbox does not, and nothing runs).
     if (!this.host.runCommand || !this.host.listCommands || typeof command.words_length !== 'number' || command.reask || command.handoff) return unchanged
