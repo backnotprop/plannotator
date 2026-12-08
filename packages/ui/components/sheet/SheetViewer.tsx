@@ -6,7 +6,11 @@
  * each cell's display text (a formula's cached value, never calculated), the
  * formula on hover, a hyperlink's target as text, merged cells, one tab per
  * sheet with hidden sheets marked, and a "Contains macros (not run)" badge.
- * Only the rows and columns in view are drawn (fixed row height).
+ * It looks as Excel draws it, from the reader's plain style model: column widths and row heights, hidden rows and
+ * columns left out (a thin mark in the headings), frozen panes that stay while the rest scrolls, gridlines unless the
+ * sheet turns them off, each cell's font, fill, borders and alignment (Excel's defaults: numbers right, text left),
+ * and text that runs over into empty neighbours. Conditional formatting is not evaluated. Only the rows and columns
+ * in view are drawn.
  *
  * Click a cell, or drag over a range, and the composer opens beside it; a
  * comment becomes an `Annotation` with `sheetAnchor` (`@plannotator/core/sheet-anchor`),
@@ -41,7 +45,8 @@ import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlight
 import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import { loadSheetParser, sheetsOn } from '../../utils/sheet';
 import { Button } from '../ui/button';
-import type { SheetCell, SheetData, SheetFallbackReason, SheetMerge, SheetParseResult } from './sheetModel';
+import { cellCss, SheetAxis, textCss } from './sheetGrid';
+import type { SheetCell, SheetData, SheetFallbackReason, SheetMerge, SheetParseResult, SheetStyle } from './sheetModel';
 
 export interface SheetViewerProps {
   /** The file's bytes. Never detached: the reader gets a copy. */
@@ -60,14 +65,20 @@ export interface SheetViewerProps {
   className?: string;
 }
 
-const ROW_H = 24;
-const COL_W = 104;
-const HEAD_H = 24;
+const HEAD_H = 20;
 const ROW_HEAD_W = 52;
 const OVERSCAN = 4;
 /** The most rows the grid scrolls through: past this a browser cannot size the page. */
 const MAX_GRID_ROWS = 500_000;
 const FALLBACK_VIEW = { width: 960, height: 480 };
+/** Excel's look: white paper, light grey gridlines and headings, whatever the app's theme. */
+const PAPER = '#FFFFFF';
+const GRIDLINE = '1px solid #D4D4D4';
+const HEADING_BG = '#F3F3F3';
+const HEADING_TEXT = '#595959';
+const FREEZE_LINE = '#9E9E9E';
+/** The most columns a cell's text runs over into empty neighbours. */
+const SPILL_MAX = 32;
 
 const REASON_WORDS: Record<SheetFallbackReason, string> = {
   'too-large': 'The file is larger than 16 MB.',
@@ -89,6 +100,10 @@ interface IndexedSheet {
   readonly target: SheetAnchorTarget;
   readonly rows: number;
   readonly cols: number;
+  readonly rowAxis: SheetAxis;
+  readonly colAxis: SheetAxis;
+  readonly freezeRows: number;
+  readonly freezeCols: number;
 }
 
 const keyOf = (r: number, c: number) => (r - 1) * 16_384 + (c - 1);
@@ -98,13 +113,20 @@ function indexSheet(data: SheetData): IndexedSheet {
   for (const cell of data.cells) cells.set(keyOf(cell.r, cell.c), cell);
   const mergeAt = new Map<number, SheetMerge>();
   for (const m of data.merges) mergeAt.set(keyOf(m.top, m.left), m);
+  const rows = Math.min(Math.max(data.rows, 1), MAX_GRID_ROWS);
+  const cols = Math.max(data.cols, 1);
+  const layout = data.layout;
   return {
     data,
     cells,
     mergeAt,
     target: { name: data.name, rows: data.rows, cols: data.cols, text: (r, c) => cells.get(keyOf(r, c))?.text ?? '' },
-    rows: Math.min(Math.max(data.rows, 1), MAX_GRID_ROWS),
-    cols: Math.max(data.cols, 1),
+    rows,
+    cols,
+    rowAxis: new SheetAxis(rows, layout.rowPx, layout.rowSizes),
+    colAxis: new SheetAxis(cols, layout.colPx, layout.colSizes),
+    freezeRows: Math.min(layout.freezeRows, rows),
+    freezeCols: Math.min(layout.freezeCols, cols),
   };
 }
 
@@ -173,12 +195,16 @@ function newAnnotationId(): string {
   return `ann-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function boxOf(range: SheetRange): { left: number; top: number; width: number; height: number } {
+type View = { top: number; left: number; width: number; height: number };
+
+/** Where a range is drawn, in the grid's scrolled content: frozen rows and columns move with the view. */
+function boxOf(sheet: IndexedSheet, range: SheetRange, view: View): { left: number; top: number; width: number; height: number } {
+  const { rowAxis, colAxis } = sheet;
   return {
-    left: ROW_HEAD_W + (range.left - 1) * COL_W,
-    top: HEAD_H + (range.top - 1) * ROW_H,
-    width: (range.right - range.left + 1) * COL_W,
-    height: (range.bottom - range.top + 1) * ROW_H,
+    left: ROW_HEAD_W + colAxis.start(range.left) + (range.left <= sheet.freezeCols ? view.left : 0),
+    top: HEAD_H + rowAxis.start(range.top) + (range.top <= sheet.freezeRows ? view.top : 0),
+    width: colAxis.start(range.right + 1) - colAxis.start(range.left),
+    height: rowAxis.start(range.bottom + 1) - rowAxis.start(range.top),
   };
 }
 
@@ -196,7 +222,7 @@ function cellTitle(cell: SheetCell | undefined): string | undefined {
 function cellContent(cell: SheetCell | undefined): ReactNode {
   if (cell?.noResult && cell.formula) {
     return (
-      <span className="italic text-muted-foreground" data-sheet-no-result="">
+      <span className="italic" style={{ color: '#808080' }} data-sheet-no-result="">
         {cell.formula}
       </span>
     );
@@ -413,7 +439,8 @@ export function SheetViewer({
     const index = sheets.findIndex((s) => s.data.name === hit.anchor!.sheet);
     if (index === -1) return;
     const bounds = rangeBounds(hit.anchor.range);
-    const to = bounds === null ? null : { top: Math.max(0, (bounds.top - 3) * ROW_H), left: Math.max(0, (bounds.left - 2) * COL_W) };
+    const at = sheets[index]!;
+    const to = bounds === null ? null : { top: at.rowAxis.start(Math.max(1, bounds.top - 3)), left: at.colAxis.start(Math.max(1, bounds.left - 2)) };
     const el = scrollerRef.current;
     if (index !== active) {
       // The sheet changes first; its cells are scrolled to once it is drawn.
@@ -441,80 +468,206 @@ export function SheetViewer({
     );
   }
 
-  const firstRow = Math.max(1, Math.floor(view.top / ROW_H) + 1 - OVERSCAN);
-  const lastRow = Math.min(sheet.rows, Math.ceil((view.top + view.height) / ROW_H) + OVERSCAN);
-  const firstCol = Math.max(1, Math.floor(view.left / COL_W) + 1 - OVERSCAN);
-  const lastCol = Math.min(sheet.cols, Math.ceil((view.left + view.width) / COL_W) + OVERSCAN);
+  const { rowAxis, colAxis, freezeRows, freezeCols } = sheet;
+  const { styles, base } = result.model;
+  const gridLines = sheet.data.layout.gridLines;
+  const frozenH = rowAxis.start(freezeRows + 1);
+  const frozenW = colAxis.start(freezeCols + 1);
+  // Frozen rows and columns always; then the ones scrolled into the rest of the view.
+  const rowList: number[] = [];
+  for (let r = 1; r <= freezeRows; r += 1) rowList.push(r);
+  const firstRow = Math.max(freezeRows + 1, rowAxis.indexAt(view.top + frozenH) - OVERSCAN);
+  const lastRow = Math.min(sheet.rows, rowAxis.indexAt(view.top + view.height) + OVERSCAN);
+  for (let r = firstRow; r <= lastRow; r += 1) rowList.push(r);
+  const colList: number[] = [];
+  for (let c = 1; c <= freezeCols; c += 1) colList.push(c);
+  const firstCol = Math.max(freezeCols + 1, colAxis.indexAt(view.left + frozenW) - OVERSCAN);
+  const lastCol = Math.min(sheet.cols, colAxis.indexAt(view.left + view.width) + OVERSCAN);
+  for (let c = firstCol; c <= lastCol; c += 1) colList.push(c);
+  const minRow = rowList[0] ?? 1;
+  const maxRow = rowList[rowList.length - 1] ?? 1;
+  const minCol = colList[0] ?? 1;
+  const maxCol = colList[colList.length - 1] ?? 1;
+  const box = (range: SheetRange) => boxOf(sheet, range, view);
+  const styleOf = (cell: SheetCell | undefined): SheetStyle | undefined => (cell?.s !== undefined ? styles[cell.s] : undefined);
+  const layer = (r: number, c: number) => (r <= freezeRows && c <= freezeCols ? 4 : r <= freezeRows || c <= freezeCols ? 3 : undefined);
 
   // Merged ranges in view are drawn once, over the cells they cover.
-  const merges = sheet.data.merges.filter((m) => m.top <= lastRow && m.bottom >= firstRow && m.left <= lastCol && m.right >= firstCol);
+  const merges = sheet.data.merges.filter((m) => m.top <= maxRow && m.bottom >= minRow && m.left <= maxCol && m.right >= minCol);
   const covered = new Set<number>();
   for (const m of merges) {
-    for (let r = Math.max(m.top, firstRow); r <= Math.min(m.bottom, lastRow); r += 1) {
-      for (let c = Math.max(m.left, firstCol); c <= Math.min(m.right, lastCol); c += 1) covered.add(keyOf(r, c));
+    for (const r of rowList) {
+      if (r < m.top || r > m.bottom) continue;
+      for (const c of colList) if (c >= m.left && c <= m.right) covered.add(keyOf(r, c));
     }
   }
+
+  // Text that is not wrapped runs over into empty neighbours, as far as it is estimated to reach; the gridlines it
+  // crosses are not drawn.
+  const isEmpty = (r: number, c: number) => {
+    const cell = sheet.cells.get(keyOf(r, c));
+    return (cell === undefined || (cell.text === '' && !cell.noResult)) && !covered.has(keyOf(r, c)) && sheet.mergeAt.get(keyOf(r, c)) === undefined;
+  };
+  const spills = new Map<number, { left: number; right: number }>();
+  const noRightLine = new Set<number>();
+  for (const r of rowList) {
+    if (rowAxis.hidden(r)) continue;
+    for (const c of colList) {
+      const cell = sheet.cells.get(keyOf(r, c));
+      if (cell === undefined || cell.text === '' || cell.kind === 'n' || covered.has(keyOf(r, c))) continue;
+      const style = styleOf(cell);
+      if (style?.align?.wrap || style?.align?.shrink || style?.align?.rotation !== undefined) continue;
+      const h = cellCss(cell, style, base).textAlign;
+      const sizePx = style?.font?.sizePx ?? base.sizePx;
+      const need = cell.text.length * sizePx * 0.55 + 2 * 3 - colAxis.size(c);
+      if (need <= 0) continue;
+      const toRight = h === 'left' ? need : h === 'center' ? need / 2 : 0;
+      const toLeft = h === 'right' ? need : h === 'center' ? need / 2 : 0;
+      let right = 0;
+      for (let n = c + 1, got = 0; got < toRight && n <= Math.min(sheet.cols, c + SPILL_MAX) && isEmpty(r, n); n += 1) {
+        got += colAxis.size(n);
+        right += colAxis.size(n);
+        noRightLine.add(keyOf(r, n - 1));
+      }
+      let left = 0;
+      for (let n = c - 1, got = 0; got < toLeft && n >= Math.max(1, c - SPILL_MAX) && isEmpty(r, n); n -= 1) {
+        got += colAxis.size(n);
+        left += colAxis.size(n);
+        noRightLine.add(keyOf(r, n));
+      }
+      if (left > 0 || right > 0) spills.set(keyOf(r, c), { left, right });
+    }
+  }
+
+  const drawCell = (r: number, c: number, range: SheetRange | null, key: string) => {
+    const cell = sheet.cells.get(keyOf(r, c));
+    const style = styleOf(cell);
+    const at = box(range ?? { top: r, left: c, bottom: r, right: c });
+    const css = cellCss(cell, style, base);
+    const spill = range === null ? spills.get(keyOf(r, c)) : undefined;
+    const z = spill ? (layer(r, c) ?? 1) : layer(r, c);
+    const lineRight = gridLines && !noRightLine.has(keyOf(r, c)) ? GRIDLINE : undefined;
+    const lineBottom = gridLines ? GRIDLINE : undefined;
+    const content = cellContent(cell);
+    const turned = textCss(style, at.width, cell?.text ?? '', style?.font?.sizePx ?? base.sizePx);
+    const text = turned ? <span style={turned}>{content}</span> : content;
+    return (
+      <div
+        key={key}
+        data-sheet-r={r}
+        data-sheet-c={c}
+        data-sheet-cell={range === null ? cellName(r, c) : formatRange(range)}
+        {...(range !== null ? { 'data-sheet-merged': '' } : {})}
+        title={cellTitle(cell)}
+        className={cn('absolute box-border', spill ? 'overflow-visible' : 'overflow-hidden', cell?.link && 'underline decoration-dotted')}
+        style={{
+          borderRight: lineRight,
+          borderBottom: lineBottom,
+          ...css,
+          ...(z !== undefined && css.backgroundColor === undefined ? { backgroundColor: PAPER } : {}),
+          ...(range !== null && css.backgroundColor === undefined ? { backgroundColor: PAPER } : {}),
+          position: 'absolute',
+          ...at,
+          zIndex: z,
+        }}
+      >
+        {spill ? (
+          <span
+            className="pointer-events-none absolute overflow-hidden"
+            style={{
+              top: 0,
+              bottom: 0,
+              left: -spill.left,
+              right: -spill.right,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: css.justifyContent,
+              paddingLeft: css.paddingLeft,
+              paddingRight: css.paddingRight,
+            }}
+            data-sheet-spill=""
+          >
+            {text}
+          </span>
+        ) : (
+          text
+        )}
+      </div>
+    );
+  };
 
   const cellNodes: ReactNode[] = [];
-  for (let r = firstRow; r <= lastRow; r += 1) {
-    for (let c = firstCol; c <= lastCol; c += 1) {
-      if (covered.has(keyOf(r, c))) continue;
-      const cell = sheet.cells.get(keyOf(r, c));
-      cellNodes.push(
-        <div
-          key={`${r}:${c}`}
-          data-sheet-r={r}
-          data-sheet-c={c}
-          data-sheet-cell={cellName(r, c)}
-          title={cellTitle(cell)}
-          className={cn('absolute overflow-hidden whitespace-nowrap border-b border-r border-border/60 px-1.5 text-xs leading-6', cell?.link && 'underline decoration-dotted')}
-          style={{ left: ROW_HEAD_W + (c - 1) * COL_W, top: HEAD_H + (r - 1) * ROW_H, width: COL_W, height: ROW_H }}
-        >
-          {cellContent(cell)}
-        </div>,
-      );
+  for (const r of rowList) {
+    if (rowAxis.hidden(r)) continue;
+    for (const c of colList) {
+      if (colAxis.hidden(c) || covered.has(keyOf(r, c))) continue;
+      cellNodes.push(drawCell(r, c, null, `${r}:${c}`));
     }
   }
-  for (const m of merges) {
-    const cell = sheet.cells.get(keyOf(m.top, m.left));
-    const box = boxOf(m);
-    cellNodes.push(
-      <div
-        key={`m${m.top}:${m.left}`}
-        data-sheet-r={m.top}
-        data-sheet-c={m.left}
-        data-sheet-cell={formatRange(m)}
-        data-sheet-merged=""
-        title={cellTitle(cell)}
-        className="absolute flex items-center justify-center overflow-hidden whitespace-nowrap border-b border-r border-border/60 bg-background px-1.5 text-xs"
-        style={box}
-      >
-        {cellContent(cell)}
-      </div>,
-    );
-  }
+  for (const m of merges) cellNodes.push(drawCell(m.top, m.left, m, `m${m.top}:${m.left}`));
 
+  const heading = { backgroundColor: HEADING_BG, color: HEADING_TEXT, borderRight: '1px solid #D4D4D4', borderBottom: '1px solid #D4D4D4' } as const;
   const headers: ReactNode[] = [];
-  for (let c = firstCol; c <= lastCol; c += 1) {
+  for (const c of colList) {
+    const letter = cellName(1, c).replace(/\d+$/u, '');
+    const left = ROW_HEAD_W + colAxis.start(c) + (c <= freezeCols ? view.left : 0);
+    if (colAxis.hidden(c)) {
+      // A hidden column: a thin double line where it would be, as Excel draws it.
+      headers.push(
+        <div
+          key={`hc${c}`}
+          data-sheet-hidden-col={letter}
+          title={`Column ${letter} is hidden`}
+          className="absolute box-border"
+          style={{ left: left - 2, top: view.top, width: 4, height: HEAD_H, borderLeft: '1px solid #7F7F7F', borderRight: '1px solid #7F7F7F', backgroundColor: HEADING_BG, zIndex: 6 }}
+        />,
+      );
+      continue;
+    }
     headers.push(
       <div
         key={`h${c}`}
-        className="absolute border-b border-r border-border bg-muted text-center text-[11px] leading-6 text-muted-foreground"
-        style={{ left: ROW_HEAD_W + (c - 1) * COL_W, top: view.top, width: COL_W, height: HEAD_H }}
+        data-sheet-col-head={letter}
+        className="absolute box-border text-center text-[11px]"
+        style={{ ...heading, left, top: view.top, width: colAxis.size(c), height: HEAD_H, lineHeight: `${HEAD_H - 1}px`, zIndex: 5 }}
       >
-        {cellName(1, c).replace(/\d+$/u, '')}
+        {letter}
       </div>,
     );
   }
-  for (let r = firstRow; r <= lastRow; r += 1) {
+  for (const r of rowList) {
+    const top = HEAD_H + rowAxis.start(r) + (r <= freezeRows ? view.top : 0);
+    if (rowAxis.hidden(r)) {
+      headers.push(
+        <div
+          key={`hr${r}`}
+          data-sheet-hidden-row={r}
+          title={`Row ${r} is hidden`}
+          className="absolute box-border"
+          style={{ left: view.left, top: top - 2, width: ROW_HEAD_W, height: 4, borderTop: '1px solid #7F7F7F', borderBottom: '1px solid #7F7F7F', backgroundColor: HEADING_BG, zIndex: 6 }}
+        />,
+      );
+      continue;
+    }
     headers.push(
       <div
         key={`r${r}`}
-        className="absolute border-b border-r border-border bg-muted pr-1.5 text-right text-[11px] leading-6 text-muted-foreground"
-        style={{ left: view.left, top: HEAD_H + (r - 1) * ROW_H, width: ROW_HEAD_W, height: ROW_H }}
+        data-sheet-row-head={r}
+        className="absolute box-border flex items-center justify-end pr-1.5 text-[11px]"
+        style={{ ...heading, left: view.left, top, width: ROW_HEAD_W, height: rowAxis.size(r), zIndex: 5 }}
       >
         {r}
       </div>,
+    );
+  }
+  if (freezeRows > 0) {
+    headers.push(
+      <div key="fr" data-sheet-freeze-line="rows" className="pointer-events-none absolute" style={{ left: view.left, top: view.top + HEAD_H + frozenH - 1, width: Math.max(view.width, ROW_HEAD_W + colAxis.total), height: 1, backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
+    );
+  }
+  if (freezeCols > 0) {
+    headers.push(
+      <div key="fc" data-sheet-freeze-line="cols" className="pointer-events-none absolute" style={{ left: view.left + ROW_HEAD_W + frozenW - 1, top: view.top, width: 1, height: Math.max(view.height, HEAD_H + rowAxis.total), backgroundColor: FREEZE_LINE, zIndex: 5 }} />,
     );
   }
 
@@ -537,17 +690,17 @@ export function SheetViewer({
       <div ref={scrollerRef} className="relative min-h-0 flex-1 overflow-auto" onScroll={measure}>
         <div
           className="relative select-none"
-          style={{ width: ROW_HEAD_W + sheet.cols * COL_W, height: HEAD_H + sheet.rows * ROW_H }}
+          style={{ width: ROW_HEAD_W + colAxis.total, height: HEAD_H + rowAxis.total, backgroundColor: PAPER }}
           onMouseDown={onMouseDown}
           onMouseOver={onMouseOver}
         >
           {cellNodes}
           {onSheet.map(({ ann, anchor, number }) => {
             const bounds = rangeBounds(anchor!.range)!;
-            const box = boxOf(bounds);
+            const mark = box(bounds);
             const selected = ann.id === selectedAnnotationId;
             return (
-              <div key={ann.id} className="pointer-events-none absolute" style={box}>
+              <div key={ann.id} className="pointer-events-none absolute" style={{ ...mark, zIndex: 4 }}>
                 <div className={cn('absolute inset-0 border-2', selected ? 'border-primary' : 'border-primary/40')} />
                 <button
                   type="button"
@@ -565,13 +718,13 @@ export function SheetViewer({
               </div>
             );
           })}
-          {range !== null && <div className="pointer-events-none absolute border-2 border-primary bg-primary/10" style={boxOf(range)} data-sheet-selection="" />}
+          {range !== null && <div className="pointer-events-none absolute border-2 border-primary bg-primary/10" style={{ ...box(range), zIndex: 4 }} data-sheet-selection="" />}
           {headers}
-          <div className="absolute border-b border-r border-border bg-muted" style={{ left: view.left, top: view.top, width: ROW_HEAD_W, height: HEAD_H }} />
+          <div className="absolute box-border" style={{ ...heading, left: view.left, top: view.top, width: ROW_HEAD_W, height: HEAD_H, zIndex: 7 }} />
           {composing && range !== null && (
             <div
               className="absolute z-10 rounded-md border border-border bg-popover p-2 text-popover-foreground shadow-lg"
-              style={composerPlace(boxOf(range), view)}
+              style={composerPlace(box(range), view)}
               data-sheet-composer=""
               onMouseDown={(event) => event.stopPropagation()}
             >

@@ -7,7 +7,10 @@
  * - a drag selects the wrong range;
  * - a comment whose sheet was renamed, or whose cell's text changed, is not reported unanchored (the "Unanchored"
  *   chip), or one that still lands is;
- * - a hyperlink renders as a link, hidden sheets are not marked, or an `.xlsm` shows no macro badge.
+ * - a hyperlink renders as a link, hidden sheets are not marked, or an `.xlsm` shows no macro badge;
+ * - the grid does not look as Excel draws it: a frozen header scrolls away, a hidden column is drawn (or leaves no
+ *   mark), widths and heights are not the file's, a cell's font, fill, `[Red]` colour or alignment is lost, or long
+ *   text does not run over its empty neighbours.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -17,7 +20,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../../types';
 import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlighter';
 import { setSheetParser } from '../../utils/sheet';
-import { revenueWorkbook } from '../../test-setup/sheetWorkbook';
+import { revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook';
 import { parseSheetWorkbook } from './sheetModel';
 import { makeFormula } from '@office-kit/xlsx/cell';
 import { setCell } from '@office-kit/xlsx/worksheet';
@@ -115,14 +118,14 @@ describe.if(hasDom)('SheetViewer', () => {
   });
 
   test('the comment box on a right-hand column stays inside the grid', async () => {
-    const bytes = await revenueWorkbook((wb) => setCell(wb.sheets[0]!.sheet as Parameters<typeof setCell>[0], 2, 8, 'far right'));
+    const bytes = await revenueWorkbook((wb) => setCell(wb.sheets[0]!.sheet as Parameters<typeof setCell>[0], 2, 15, 'far right'));
     const host = await mount(<SheetViewer data={bytes} onAddAnnotation={() => {}} />);
-    await select(host, 'H2', 'H2');
+    await select(host, 'O2', 'O2');
     const composer = host.querySelector<HTMLElement>('[data-sheet-composer]')!;
-    // happy-dom has no layout: the view is the fallback 960 px; H starts at 52 + 7 * 104 = 780 px.
+    // happy-dom has no layout: the view is the fallback 960 px; O starts at 52 + 14 * 64 = 948 px (Excel's default width).
     const left = parseFloat(composer.style.left);
     const width = parseFloat(composer.style.width);
-    expect(left).toBeLessThan(780);
+    expect(left).toBeLessThan(948);
     expect(left + width).toBeLessThanOrEqual(960);
     expect(left).toBeGreaterThanOrEqual(0);
   });
@@ -171,5 +174,47 @@ describe.if(hasDom)('SheetViewer', () => {
     expect(host.querySelector('[data-sheet-tab="Config"]')!.textContent).toBe('Config (very hidden)');
     expect(host.querySelector('[data-sheet-macros]')!.textContent).toBe('Contains macros (not run)');
     expect(host.querySelector('[data-sheet-merged]')!.textContent).toBe('Merged note');
+  });
+
+  test('frozen panes stay, hidden rows and columns are left out and marked, cells look as in Excel', async () => {
+    const host = await mount(<SheetViewer data={await styledWorkbook()} />);
+    const scroller = host.querySelector<HTMLElement>('[data-sheet-viewer] .overflow-auto')!;
+    const a1 = cell(host, 'A1');
+    // Column A is 30 characters (210 px), row 2 is 45 pt (60 px); the default row is 15 pt (20 px).
+    expect(a1.style.width).toBe('210px');
+    expect(cell(host, 'A2').style.height).toBe('60px');
+    expect(cell(host, 'A2').style.top).toBe(`${20 + 20}px`);
+    // Row 3 and column D are hidden: never drawn, and marked in the headings.
+    expect(host.querySelector('[data-sheet-cell="A3"]')).toBeNull();
+    expect(host.querySelector('[data-sheet-cell="D4"]')).toBeNull();
+    expect(host.querySelector('[data-sheet-hidden-col="D"]')).not.toBeNull();
+    expect(host.querySelector('[data-sheet-hidden-row="3"]')).not.toBeNull();
+    // Row 4 follows row 2 directly; addresses stay the file's.
+    expect(cell(host, 'A4').style.top).toBe(`${20 + 20 + 60}px`);
+    // The header's look, the theme colour with its tint, the [Red] negative, Excel's default alignment.
+    expect(a1.style.fontWeight).toBe('700');
+    expect(a1.style.backgroundColor).toMatch(/#ffff00|rgb\(255, 255, 0\)/iu);
+    expect(a1.style.borderTop).toContain('solid');
+    expect(cell(host, 'B1').style.backgroundColor).toMatch(/#c55a11|rgb\(197, 90, 17\)/iu);
+    expect(cell(host, 'A4').style.color).toMatch(/#ff0000|rgb\(255, 0, 0\)/iu);
+    expect(cell(host, 'A4').style.textAlign).toBe('right');
+    expect(cell(host, 'A5').style.textAlign).toBe('center');
+    expect(cell(host, 'B5').style.textAlign).toBe('left');
+    expect(cell(host, 'A2').style.whiteSpace).toBe('pre-wrap');
+    // Long text runs over its empty neighbour.
+    expect(cell(host, 'B5').querySelector('[data-sheet-spill]')).not.toBeNull();
+
+    // Scrolled down and right: row 1 and column A (frozen at B2) stay in view.
+    await act(async () => {
+      scroller.scrollTop = 800;
+      scroller.scrollLeft = 300;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(cell(host, 'A1').style.top).toBe(`${20 + 800}px`);
+    expect(cell(host, 'A1').style.left).toBe(`${52 + 300}px`);
+    expect(cell(host, 'B1').style.top).toBe(`${20 + 800}px`);
+    expect(cell(host, 'A50').style.left).toBe(`${52 + 300}px`);
+    expect(host.querySelector('[data-sheet-hidden-col="D"]')).not.toBeNull();
+    expect(host.querySelector('[data-sheet-cell="D4"]')).toBeNull();
   });
 });
