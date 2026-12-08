@@ -334,6 +334,7 @@ import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
 import { priorityIntroOpen, priorityIntroUnused, priorityIntroUsed } from "./inbox-priority-intro";
 import { createInboxThreadTags } from "./inbox-thread-tags";
+import { createInboxTagsUsed, inboxTagsUsedIn, isInboxTagUse } from "./inbox-tags-used";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
@@ -1330,6 +1331,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   sweepStaleInboxSendTemps(store.dir);
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
+  /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
+  const tagsUsed = createInboxTagsUsed({ loadConfig: () => loadConfig({ quiet: true }), saveConfig });
   const serverSession = createServerSessionNonce();
   // The requests the device door hands in, in-process, after it checked the device's token (inbox-devices.ts
   // `toWindow`), with the device that asked: a paired phone answers a permission prompt as a window does; a linked
@@ -2456,6 +2459,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // running agent stays listed in its own state, and its waiting count, "Waiting on you" and rank come from the
     // threads still listed.
     const ownAgents = agentsOf(allOwn, now, own.length === allOwn.length ? undefined : new Set(own.map((row) => row.thread_id)));
+    const projects = merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own);
+    const listTags = machineTags ? machineTags.tags : ownTags;
     return {
       serverSession,
       version,
@@ -2476,7 +2481,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       /** Checking for updates has failed for hours: the sidebar's quiet "Can't check for updates". Additive. */
       update_check_failing: updates.checkFailing(),
       notice: portChanged ? "The Inbox moved to a new port: allow notifications again on this page." : null,
-      projects: merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own),
+      projects,
       project: projectFilter,
       // `?archived=exclude` (the window): archived threads leave every section,
       // Quiet included, and Settings lists them (GET /api/inbox/threads/archived).
@@ -2506,7 +2511,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * The live tags, oldest first (approval "inbox-thread-tags"): the sidebar's Tags and the Add tag list. Additive.
        * Merged: one per name across the machines, each with `machines`, its id on every machine that holds it.
        */
-      tags: machineTags ? machineTags.tags : ownTags,
+      tags: listTags,
+      /**
+       * The person has used tags (inbox-tags-used.ts): marked once, by their tag write or the first read that finds
+       * their tags (`tagsOf`: every thread in a live tag, archived ones included), so the window's Add tag stays after the last tag goes. Additive.
+       */
+      tags_used: tagsUsed.seen(() => tagsOf.size > 0 || inboxTagsUsedIn(listTags, rows, projects)),
       /** "Show tag colors" and the person's own colours (inbox-tag-colours.ts); merged: over every machine that takes them. Additive. */
       tag_colours: merged ? inboxTagColoursOf([store.tagColours(), ...machines.tagColourLists()]) : store.tagColours(),
       ...(merged ? { self: machines.selfId, machines: machines.machinesView() } : {}),
@@ -9953,8 +9963,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // through, the one-time Snooze announcement never shows (approval "inbox-snooze-announce"). snoozes.json cannot say
   // so: it deletes itself with the last snooze.
   const handleMarkingSnoozes = async (req: Request, via: RequestVia): Promise<Response> => {
-    const ask = req.method === "POST" && INBOX_SNOOZE_WRITE.test(new URL(req.url, "http://127.0.0.1").pathname) ? req.clone() : null;
+    const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    const ask = req.method === "POST" && INBOX_SNOOZE_WRITE.test(pathname) ? req.clone() : null;
+    // The same for tags, by the same routes (inbox-tags-used.ts): the person's first tag write marks them used.
+    const tagUse = isInboxTagUse(req.method, pathname);
     const response = await handle(req, via);
+    if (tagUse && response.ok) tagsUsed.mark();
     if (ask && response.ok) {
       const body = (await ask.json().catch(() => null)) as { until?: unknown } | null;
       if (typeof body?.until === "string") markSnoozeUsed();
@@ -10378,15 +10392,16 @@ function seenFields(body: Record<string, unknown>): { reportAt?: string | null; 
 }
 
 /**
- * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`. Its rows
- * take their colours from each tag's `look` on its next list read, and "Show tag colors" off takes the looks away.
+ * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`, no
+ * `tags_used` (phones do not tag). Its rows take their colours from each tag's `look` on its next list read, and
+ * "Show tag colors" off takes the looks away.
  */
-function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean } }>(list: T): Omit<T, "tag_colours"> {
-  const { tag_colours, ...rest } = list;
+function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean }>(list: T): Omit<T, "tag_colours" | "tags_used"> {
+  const { tag_colours, tags_used: _tagsUsed, ...rest } = list;
   if (tag_colours.show) return rest;
   const tags = list.tags.map((tag) => {
     const { look: _look, ...plain } = tag as { look?: unknown };
     return plain;
   });
-  return { ...rest, tags } as Omit<T, "tag_colours">;
+  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used">;
 }
