@@ -8542,7 +8542,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await swarmRoute(req, url, swarmCtx, readBody, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
-      if ((path.endsWith("/swarm") || path.endsWith("/swarm/add")) && path.startsWith("/api/inbox/threads/")) {
+      if ((path.endsWith("/swarm") || path.endsWith("/swarm/add") || path.endsWith("/swarm/start")) && path.startsWith("/api/inbox/threads/")) {
         const answer = await swarmWindowRoute(req, url, swarmCtx, readBody);
         if (answer) return answer;
       }

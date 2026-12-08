@@ -9508,15 +9508,16 @@ export class InboxStore {
    * Swarm's Add an agent: the person's message in the swarm's own thread to one more agent, `tag` (joined: the agent works
    * on the thread with the others), whose body carries the `/swarm` skill. It answers the thread's first message and is
    * addressed to nobody else, so only that agent is handed it; a removed agent is back, as any message of the person's
-   * to it brings it back. Written once per `key`.
+   * to it brings it back. Written once per `key`. Make this a swarm writes the same message to every agent of the thread
+   * at once (`tag` a list), addressed (`to`) to one of them when the thread's own agent cannot own it.
    */
-  writeSwarmAdd(threadId: string, tag: InboxTag, body: string, key: string): InboxMessage {
+  writeSwarmAdd(threadId: string, tag: InboxTag | readonly InboxTag[], body: string, key: string, to?: InboxAddressee): InboxMessage {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId || this.ghostParents.has(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const again = this.replyByKey(threadId, key);
     if (again) return again;
     const at = this.stamp();
-    const message: InboxMessage = { id: inboxId("msg"), project_id: root.project_id, thread_id: threadId, reply_to: threadId, author: { kind: "person" }, subject: null, body, created_at: at, resolved_at: null, idempotency_key: key, tags: [tag] };
+    const message: InboxMessage = { id: inboxId("msg"), project_id: root.project_id, thread_id: threadId, reply_to: threadId, author: { kind: "person" }, subject: null, body, created_at: at, resolved_at: null, idempotency_key: key, tags: Array.isArray(tag) ? [...tag] : [tag as InboxTag], ...(to ? { to } : {}) };
     this.appendMessage(message, at);
     this.endSnooze(threadId);
     return message;
