@@ -1780,6 +1780,8 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
       expect(merged("inboxThemeChooser", { notNeededAt: "2026-11-02T00:00:00.000Z" }, { dueAt: "2026-11-01T00:00:00.000Z" }))
         .toEqual({ dueAt: "2026-11-01T00:00:00.000Z", notNeededAt: "2026-11-02T00:00:00.000Z" });
       expect(merged("inboxPriorityIntro", { usedAt: "2026-11-02T00:00:00.000Z" }, {})).toEqual({ usedAt: "2026-11-02T00:00:00.000Z" });
+      // Tags used on a machine that still writes config.json stay used here (the window never hides Add tag again).
+      expect(merged("inboxTagsUsed", { usedAt: "2026-12-08T00:00:00.000Z" }, {})).toEqual({ usedAt: "2026-12-08T00:00:00.000Z" });
     });
 
     test("inboxSound: an old dialogShownFor in config.json never hides a dialog that is due; a newer one does", () => {
