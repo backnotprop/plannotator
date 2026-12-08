@@ -131,9 +131,15 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
     for (const a of actions) placeIn(a, 'action');
     return places;
   }, []);
-  /** What the phone's bar is fitted for (headFit.ts): the switch, pressed or not, and its count (`count`, the switch's). */
-  const sig = (count: number) => `${offered}|${on}|${offered ? count : 0}`;
-  return { on, offered, set, intercept, land, leave, measure, viewRef, sig };
+  /**
+   * Whether the bar has the switch (`count`, the switch's: what waits): only while something waits (the owner,
+   * 2026-12-08), or while the view is on, so answering the last one there never strands the person in it (the switch
+   * stays, pressed, to turn it off; once off it is gone until something opens again).
+   */
+  const shown = (count: number) => on || (offered && count > 0);
+  /** What the phone's bar is fitted for (headFit.ts): the switch there or not, pressed or not, and its count. */
+  const sig = (count: number) => `${shown(count)}|${on}|${shown(count) ? count : 0}`;
+  return { on, offered, shown, set, intercept, land, leave, measure, viewRef, sig };
 }
 export type QuestionsOnlyState = ReturnType<typeof useQuestionsOnly>;
 
@@ -143,7 +149,7 @@ export type QuestionsOnlyState = ReturnType<typeof useQuestionsOnly>;
  * thread/QuestionsOnlyMenuItem.tsx); it stays here, hidden, and the sheet's item presses it.
  */
 export function QuestionsOnlySwitch({ state, count }: { state: QuestionsOnlyState; count: number }) {
-  if (!state.offered) return null;
+  if (!state.shown(count)) return null;
   const tip = state.on ? 'Back to the whole thread' : 'Only the questions: every question in this thread, without the messages around them';
   return (
     <Tip content={tip}>
@@ -152,7 +158,15 @@ export function QuestionsOnlySwitch({ state, count }: { state: QuestionsOnlyStat
         className="ib-iconbtn ib-artbtn ib-qo-switch"
         aria-pressed={state.on}
         aria-label={count > 0 ? `Only questions, ${formatCount(count)} open` : 'Only questions'}
-        onClick={() => state.set(!state.on)}
+        onClick={(event) => {
+          if (!state.on || count > 0) return state.set(!state.on);
+          // Off with nothing open: the switch leaves the bar, so focus goes to the bar's next control (or the one before).
+          const bar = [...(event.currentTarget.closest('.ib-phead')?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [])].filter((b) => b.getClientRects().length > 0 || b === event.currentTarget);
+          const at = bar.indexOf(event.currentTarget);
+          const next = bar[at + 1] ?? bar[at - 1] ?? null;
+          state.set(false);
+          next?.focus();
+        }}
         data-questions-only-switch=""
       >
         <Icon name="questionBubble" size={17} />

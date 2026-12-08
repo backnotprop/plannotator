@@ -172,7 +172,7 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await expect(page.locator('.ib-listcol')).toBeVisible();
   await shot(page, '1-desktop', ['light', 'dark']);
   // Work and decisions (threadPane/; its question waits, so the thread offers it), then the questions view's switch
-  // (an agent asked here; thread/QuestionsOnly.tsx), left of Artifacts.
+  // (its question waits; thread/QuestionsOnly.tsx), left of Artifacts.
   expect(await headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'expand', 'more', 'close']);
   // The title leads the bar, up to Artifacts. A named thread shows its name (the list's rule, the owner's 2026-11-02
   // call) with its subject after it, the thread's only heading (2026-11-15: none in the body); the meta line has no
