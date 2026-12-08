@@ -164,6 +164,38 @@ describe("sending", () => {
     expect([facts["inbox.caps.board"], facts["inbox.sessions"], facts["inbox.grid.opened"]]).toEqual(["1", "2-5", "2-5"]);
   });
 
+  test("the controls a window used go in their own ui report (switches, version 3), not in the Inbox's; the window's own facts stay in the Inbox's", async () => {
+    const dataDir = dir();
+    noteUsageGroup("inbox", base(dataDir));
+    noteUsageGroup("ui", base(dataDir));
+    countUsage("ui.tmenu.copy_link", 3, base(dataDir));
+    countUsage("ui.ask.skip", 1, base(dataDir));
+    countUsage("inbox.window.opened", 2, base(dataDir));
+    countUsage("inbox.window.thread_opened", 1, base(dataDir));
+    await flushUsage(dataDir);
+    const sent = recorder();
+    await checkUsageReport(base(dataDir, { now: TOMORROW, fetch: sent.fetch, inboxFacts: () => ({ "inbox.projects.count": 7 }) }));
+    expect(sent.bodies.map((b) => groupsOf(b))).toEqual([["inbox"], ["ui"]]);
+    const [inbox, ui] = sent.bodies.map((b) => Object.fromEntries(parseUsageReport(b, "2026-12-01")!.facts));
+    expect(JSON.parse(sent.bodies[1]!).v).toBe(3);
+    expect([ui!["ui.tmenu.copy_link"], ui!["ui.ask.skip"], ui!["ui.nav.project"]]).toEqual(["1", "1", "0"]);
+    expect([inbox!["inbox.window.opened"], inbox!["inbox.window.thread_opened"], inbox!["inbox.window.phone"], inbox!["inbox.projects.count"]]).toEqual(["1", "1", "0", "6-20"]);
+    expect(Object.keys(inbox!).some((k) => k.startsWith("ui."))).toBe(false);
+    // A tool process sends the ui group too (it is built from the counts alone); once sent, never again.
+    const tools = recorder();
+    await checkUsageReport(base(dataDir, { now: TOMORROW, fetch: tools.fetch }));
+    expect(tools.bodies).toEqual([]);
+  });
+
+  test("a day no window reported has no ui report", async () => {
+    const dataDir = dir();
+    noteUsageGroup("inbox", base(dataDir));
+    await flushUsage(dataDir);
+    const sent = recorder();
+    await checkUsageReport(base(dataDir, { now: TOMORROW, fetch: sent.fetch, inboxFacts: () => ({}) }));
+    expect(sent.bodies.map((b) => groupsOf(b))).toEqual([["inbox"]]);
+  });
+
   test("an Inbox report is version 3 with its look: a choice goes as given, a choice outside its values (or a count of one) goes as its fallback, and the window's view count is a switch", async () => {
     const dataDir = dir();
     noteUsageGroup("inbox", base(dataDir));

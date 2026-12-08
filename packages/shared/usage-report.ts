@@ -60,6 +60,7 @@ import { join } from "node:path";
 import {
   USAGE_FACTS,
   USAGE_GROUPS,
+  USAGE_MAX_BATCH_KEYS,
   USAGE_MAX_DAYS_BACK,
   USAGE_TOOL_ACTIONS,
   type UsageFacts,
@@ -440,8 +441,8 @@ async function writeCounts(dataDir: string, counts: Map<string, Map<string, numb
 /** The review tools' counter route (plan review, annotate, code review; both server runtimes). */
 export const USAGE_TOOL_COUNT_PATH = "/api/usage-count";
 
-/** The most keys one counter batch may carry; the rest are dropped. */
-export const USAGE_MAX_BATCH_KEYS = 32;
+/** The most keys one counter batch may carry; the rest are dropped (core's, so the Inbox window splits its batches at it). */
+export { USAGE_MAX_BATCH_KEYS };
 
 /**
  * A review tool's batch of toolbar counts, `{ counts: { "<action>": n } }`:

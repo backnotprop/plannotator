@@ -45,6 +45,8 @@ export interface UsageFactsStore {
   artifactPins(): readonly unknown[];
   threadIds(): string[];
   replyDraft(threadId: string): unknown;
+  /** The projects a person sees in the sidebar (only how many is read). */
+  listProjects(): readonly unknown[];
 }
 
 export interface UsageFactsDeps {
@@ -212,6 +214,7 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
 
   out["inbox.routines.on"] = deps.store.scheduledThreads().filter((s) => s.enabled !== false).length;
   out["inbox.artifacts.pinned"] = deps.store.artifactPins().length;
+  out["inbox.projects.count"] = deps.store.listProjects().length;
 
   out["inbox.devices.computers"] = deps.links().length;
   const phones = deps.devices().filter((d) => d.platform === "ios" && !d.revoked_at);

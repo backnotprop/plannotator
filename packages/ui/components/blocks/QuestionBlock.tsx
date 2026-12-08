@@ -1368,6 +1368,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               type="button"
               onClick={toggleNote}
               aria-expanded={noteOpen}
+              data-question-note=""
               className={cx(
                 FOOT_BUTTON,
                 'rounded-[5px] px-[7px] py-[3px] text-xs hover:bg-muted hover:text-foreground',
@@ -1383,6 +1384,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               type="button"
               onClick={toggleSkip}
               aria-pressed={skipped}
+              data-question-skip=""
               className={cx(
                 FOOT_BUTTON,
                 'rounded-[5px] px-[7px] py-[3px] text-xs hover:bg-muted hover:text-foreground',
@@ -1399,6 +1401,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               <button
                 type="button"
                 onClick={acceptRecommended}
+                data-question-accept=""
                 className={cx(FOOT_BUTTON, FOOT_FIT, FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
               >
                 Accept recommended
@@ -1410,6 +1413,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 <button
                   type="button"
                   onClick={acceptRecommended}
+                  data-question-accept=""
                   className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
                 >
                   Accept recommended

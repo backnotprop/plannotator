@@ -15,11 +15,15 @@ import {
   USAGE_GROUPS,
   USAGE_SCHEMA_VERSION,
   USAGE_SCHEMA_VERSIONS,
+  USAGE_USE_FACTS,
+  USAGE_WINDOW_FACTS,
   type UsageFacts,
   type UsageGroup,
   usageBucket,
+  usageFact,
   usageFactGroup,
   usageReportBody,
+  usageZeroStored,
 } from "./usage-metrics";
 
 describe("usageBucket", () => {
@@ -92,7 +96,7 @@ describe("report versions (a release from before a fact list change keeps counti
   test("a version-1 report, exactly as released clients send it, is still accepted, and parses to version 1's facts only", () => {
     const parsed = parseUsageReport(v1Text(), "2026-12-01");
     expect(parsed?.v).toBe(1);
-    expect(parsed?.groups).toEqual([...USAGE_GROUPS]);
+    expect(parsed?.groups).toEqual(USAGE_GROUPS.filter((g) => g !== "ui"));
     const paths = parsed!.facts.map(([p]) => p);
     expect(paths).not.toContain("inbox.caps.swarm");
     expect(paths.length).toBe(USAGE_FACTS.filter((f) => f.since === 1).length);
@@ -133,6 +137,37 @@ describe("report versions (a release from before a fact list change keeps counti
     expect(() => usageReportBody("2026-11-30", ["inbox"], { "inbox.look.theme": 1 })).toThrow();
     const body = usageReportBody("2026-11-30", ["inbox"], {}) as Record<string, any>;
     expect([body.inbox.look.theme, body.inbox.look.text_size]).toEqual(["unset", "default"]);
+  });
+
+  test("the ui group came with version 3: a ui report is version 3, an older version carrying it is refused, and an unknown ui fact is refused", () => {
+    const ui = usageReportBody("2026-11-30", ["ui"], { "ui.tmenu.copy_link": 1 }) as Record<string, any>;
+    expect(ui.v).toBe(3);
+    expect(parseUsageReport(JSON.stringify(ui), "2026-12-01")?.facts).toContainEqual(["ui.tmenu.copy_link", "1"]);
+    expect(parseUsageReport(JSON.stringify({ ...ui, v: 2 }), "2026-12-01")).toBeNull();
+    expect(parseUsageReport(JSON.stringify({ ...ui, ui: { ...ui.ui, nav: { ...ui.ui.nav, grid: 1 } } }), "2026-12-01")).toBeNull();
+    expect(() => usageReportBody("2026-11-30", ["ui"], { "ui.nav.grid": 1 } as UsageFacts)).toThrow();
+  });
+
+  test("a ui fact's 0 is not stored (it is the ui reports minus its 1s); a fact added to an older group stores its 0; a version-1 fact does not", () => {
+    for (const u of USAGE_USE_FACTS) expect(usageZeroStored(u.path)).toBe(false);
+    expect(usageZeroStored("inbox.window.opened")).toBe(true);
+    expect(usageZeroStored("inbox.projects.count")).toBe(true);
+    expect(usageZeroStored("inbox.caps.swarm")).toBe(true);
+    expect(usageZeroStored("inbox.caps.board")).toBe(false);
+    expect(usageZeroStored("plan.comment")).toBe(false);
+    expect(usageZeroStored("ui.nav.nope")).toBe(false);
+  });
+
+  test("the window's facts are one list: every one is a listed fact, and every ui fact is one the window may count", () => {
+    for (const f of USAGE_WINDOW_FACTS) expect(usageFact(f)).toBeDefined();
+    const uiFacts = USAGE_FACTS.filter((f) => usageFactGroup(f.path) === "ui").map((f) => f.path);
+    expect(uiFacts).toEqual(USAGE_USE_FACTS.map((u) => u.path));
+    for (const p of uiFacts) expect(USAGE_WINDOW_FACTS as readonly string[]).toContain(p);
+    for (const p of uiFacts) expect(usageFact(p)?.kind).toBe("switch");
+  });
+
+  test("no ui fact names a hidden or experimental feature", () => {
+    for (const u of USAGE_USE_FACTS) expect(u.path + u.label).not.toMatch(/grid|swarm|plans?\b|coordinator|pane|canvas|sketch/i);
   });
 
   test("every fact's version is one the Worker accepts, and the newest accepted version is the current one", () => {

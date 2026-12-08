@@ -4,6 +4,7 @@
  * Before this, every page load sent a usage request five seconds in.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { USAGE_MAX_BATCH_KEYS, USAGE_USE_FACTS, USAGE_WINDOW_FACTS } from '@plannotator/core/usage-metrics';
 import { countUsage, resetUsageCountsForTests } from './usageApi';
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
@@ -56,6 +57,19 @@ test('the next ordinary count takes it along in one request, and the ten-minute 
   expect(bodies.length).toBe(1);
   expect(JSON.parse(bodies[0]!).counts).toEqual({ 'inbox.view.list': 1, 'inbox.filters.project': 1 });
   expect(live()).toEqual([]);
+});
+
+test('a batch over the 32 keys the server reads goes as several posts: nothing is dropped, and only listed facts leave', () => {
+  const facts = USAGE_USE_FACTS.map((u) => u.path).slice(0, 70);
+  for (const f of facts) countUsage(f, 'later');
+  countUsage('inbox.window.opened');
+  live().find((t) => t.ms === 5_000)!.fn();
+  const batches = bodies.map((b) => JSON.parse(b).counts as Record<string, number>);
+  expect(batches.map((c) => Object.keys(c).length)).toEqual([32, 32, 7]);
+  const sent = batches.flatMap((c) => Object.keys(c));
+  expect(sent.sort()).toEqual([...facts, 'inbox.window.opened'].sort());
+  for (const key of sent) expect(USAGE_WINDOW_FACTS as readonly string[]).toContain(key);
+  expect(USAGE_MAX_BATCH_KEYS).toBe(32);
 });
 
 test('alone, it goes by itself when the ten minutes are up', () => {

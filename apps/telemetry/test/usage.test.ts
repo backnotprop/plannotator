@@ -133,10 +133,10 @@ describe("POST /usage", () => {
 
   test("every write holds the day and at most one fact: never two facts, never anything from the request but the report", async () => {
     const { db, calls } = fakeDb();
-    await handleRequest(post(report(["inbox", "plan", "annotate", "review"], busy(["inbox", "plan", "annotate", "review"]))), { DB: db }, NOW);
+    await handleRequest(post(report(["inbox", "ui", "plan", "annotate", "review"], busy(["inbox", "ui", "plan", "annotate", "review"]))), { DB: db }, NOW);
     expect(calls.length).toBeGreaterThan(100);
     for (const c of calls) {
-      if (c.sql === USAGE_REPORTS_UPSERT_SQL) expect(c.values).toEqual([YESTERDAY, expect.stringMatching(/^(inbox|plan|annotate|review)$/)]);
+      if (c.sql === USAGE_REPORTS_UPSERT_SQL) expect(c.values).toEqual([YESTERDAY, expect.stringMatching(/^(inbox|ui|plan|annotate|review)$/)]);
       else {
         expect(c.sql).toBe(USAGE_UPSERT_SQL);
         expect(c.values.length).toBe(3);
@@ -256,8 +256,8 @@ describe("POST /usage", () => {
     expect(rows("inbox.caps.swarm")).toEqual([["1", 1]]);
     expect(rows("inbox.caps.coordinator")).toEqual([["0", 1]]);
     expect(rows("inbox.caps.thread_pane")).toEqual([["0", 1]]);
-    // Only the facts added after version 1 store a zero.
-    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(USAGE_FACTS.filter((f) => f.since > 1).map((f) => f.path));
+    // Only the facts added after their group store a zero: the ui group came with version 3, so none of its facts do.
+    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(USAGE_FACTS.filter((f) => f.since > 1 && usageFactGroup(f.path) !== "ui").map((f) => f.path));
     expect(USAGE_FACTS.filter((f) => f.since === 2).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
   });
 
@@ -281,7 +281,32 @@ describe("POST /usage", () => {
     expect(rows("inbox.view.agents")).toEqual([["1", 1]]);
     expect(rows("inbox.view.list")).toEqual([["0", 1]]);
     expect([rows("inbox.messages.agent"), rows("inbox.messages.with_picture"), rows("inbox.artifacts.inline_images")]).toEqual([[["6-20", 1]], [["1", 1]], [["2-5", 1]]]);
-    for (const f of USAGE_FACTS.filter((d) => d.since === 3)) expect({ fact: f.path, n: rows(f.path).reduce((sum, [, n]) => sum + (n as number), 0) }).toEqual({ fact: f.path, n: 1 });
+    for (const f of USAGE_FACTS.filter((d) => d.since === 3 && usageFactGroup(d.path) === "inbox")) expect({ fact: f.path, n: rows(f.path).reduce((sum, [, n]) => sum + (n as number), 0) }).toEqual({ fact: f.path, n: 1 });
+  });
+
+  test("a ui report writes its group's count and only its 1s: a 0 is the ui reports minus the 1s; an unknown or hidden control is refused", async () => {
+    const { db, batches, usage, reports } = fakeDb();
+    const one = report(["ui"], { "ui.tmenu.copy_link": 1, "ui.nav.project": 1 });
+    const other = report(["ui"], { "ui.tmenu.copy_link": 1 });
+    for (const body of [one, other]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|ui`)?.n).toBe(2);
+    expect(batches.map((b) => b.length)).toEqual([3, 2]);
+    expect([...usage.values()]).toEqual([
+      { day: YESTERDAY, fact: "ui.nav.project", value: "1", n: 1 },
+      { day: YESTERDAY, fact: "ui.tmenu.copy_link", value: "1", n: 2 },
+    ]);
+    // Skip on a question was used by no report: 2 reports minus 0 ones.
+    expect(usage.get(`${YESTERDAY}|ui.ask.skip|0`)).toBeUndefined();
+    const before = batches.length;
+    const body = JSON.parse(one);
+    for (const bad of [
+      { ...body, ui: { ...body.ui, nav: { ...body.ui.nav, grid: 1 } } },
+      { ...body, ui: { ...body.ui, nav: { ...body.ui.nav, project: 2 } } },
+      { ...body, v: 2 },
+      { ...body, ui: { ...body.ui, head: { ...body.ui.head, thread: "msg_123" } } },
+    ])
+      expect((await handleRequest(post(JSON.stringify(bad)), { DB: db }, NOW)).status).toBe(400);
+    expect(batches.length).toBe(before);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

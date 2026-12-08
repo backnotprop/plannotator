@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { usageReportBody } from "@plannotator/core/usage-metrics";
+import { USAGE_MAX_BATCH_KEYS, USAGE_USE_FACTS, USAGE_WINDOW_FACTS as USAGE_WINDOW_FACT_LIST } from "@plannotator/core/usage-metrics";
 import { flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
 import { createInboxUsage, INBOX_USAGE_MAX_BODY_BYTES, USAGE_WINDOW_FACTS } from "./inbox-usage";
 
@@ -82,6 +83,28 @@ describe("the window's writes", () => {
     expect(junk!.status).toBe(204);
   });
 
+  test("the buttons and menu items a window used: listed ones count and note the day's ui report; an unknown or hidden one does not, and a batch with nothing counted notes nothing", async () => {
+    const { usage, dataDir } = make();
+    await send(usage, "/api/inbox/usage/count", { counts: { "ui.nav.grid": 1, "ui.nav.harbor": 1, "inbox.look.theme": 1 }, serverSession: SESSION });
+    await flushUsage(dataDir);
+    expect((await readUsageDay(dataDir, today())).groups.has("ui")).toBe(false);
+    await send(usage, "/api/inbox/usage/count", { counts: { "ui.tmenu.copy_link": 1, "ui.nav.project": 1, "inbox.window.opened": 1, "ui.nav.grid": 1 }, serverSession: SESSION });
+    await flushUsage(dataDir);
+    const day = await readUsageDay(dataDir, today());
+    expect(day.groups.has("ui")).toBe(true);
+    expect(Object.fromEntries(day.counts)).toEqual({ "ui.tmenu.copy_link": 1, "ui.nav.project": 1, "inbox.window.opened": 1 });
+    // Every fact the window may send is one this route accepts (core's one list).
+    for (const f of USAGE_WINDOW_FACT_LIST) expect(USAGE_WINDOW_FACTS.has(f)).toBe(true);
+  });
+
+  test("the route reads the first 32 keys of a batch (the window splits a bigger one)", async () => {
+    const { usage, dataDir } = make();
+    const uiFacts = USAGE_USE_FACTS.map((u) => u.path).slice(0, 40);
+    await send(usage, "/api/inbox/usage/count", { counts: Object.fromEntries(uiFacts.map((f) => [f, 1])), serverSession: SESSION });
+    await flushUsage(dataDir);
+    expect((await readUsageDay(dataDir, today())).counts.size).toBe(USAGE_MAX_BATCH_KEYS);
+  });
+
   test("GET ?show=1 answers { on, off, next, last } even when the store throws", async () => {
     const { usage } = make();
     const res = await get(usage, "/api/inbox/usage?show=1");
@@ -123,6 +146,7 @@ function countingStore(clock: { t: number }) {
     artifactPins: () => [],
     threadIds: () => [],
     replyDraft: () => null,
+    listProjects: () => [],
   };
   return { store, reads };
 }

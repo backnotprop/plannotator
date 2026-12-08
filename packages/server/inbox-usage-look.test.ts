@@ -30,6 +30,7 @@ const emptyStore: UsageFactsStore = {
   artifactPins: () => [],
   threadIds: () => [],
   replyDraft: () => null,
+  listProjects: () => [],
 };
 
 /** The report the Worker would read for this config, as (fact, value) pairs. */

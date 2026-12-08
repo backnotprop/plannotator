@@ -16,9 +16,10 @@
  *    local counts at once (`clearUsageCounts`).
  *  - `POST /api/inbox/usage/count` `{ counts: { "<fact>": n } }`: the window's
  *    batch of counters it alone can see (Grid opens, artifact opens, drafts
- *    thrown away, list filters, the list view it showed). Only the facts in USAGE_WINDOW_FACTS, n a whole
- *    number (at most USAGE_MAX_ADD a batch, USAGE_DAY_CAP a day); anything else
- *    is dropped. 204: a count is never worth an error in a person's window.
+ *    thrown away, list filters, the list view it showed, the window opened, which buttons and menu items it used).
+ *    Only the facts in USAGE_WINDOW_FACTS, n a whole number (at most USAGE_MAX_ADD a batch, USAGE_DAY_CAP a day),
+ *    the first USAGE_MAX_BATCH_KEYS keys (the window sends no more in one batch); anything else is dropped. A batch
+ *    with a counted fact notes the day's `ui` group. 204: a count is never worth an error in a person's window.
  *  Both POSTs come only from this Inbox's window: the server's same-origin
  *  check for every POST runs before this, and a body whose `serverSession` is
  *  another server's gets the usual 409 and changes nothing.
@@ -29,6 +30,7 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { clearUsageCounts, countUsage, noteUsageGroup, resetUsageGate, scheduleUsageReport, USAGE_MAX_BATCH_KEYS, usageOff, usageReportsView, type UsageRawFacts } from "@plannotator/shared/usage-report";
+import { USAGE_WINDOW_FACTS as USAGE_WINDOW_FACT_LIST } from "@plannotator/core/usage-metrics";
 import { readCappedText } from "./capped-body";
 import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, type UsageFactsDeps } from "./inbox-usage-facts";
 
@@ -37,24 +39,8 @@ export const INBOX_USAGE_COUNT_PATH = "/api/inbox/usage/count";
 /** The largest body either route reads: a batch or a switch is a few hundred bytes; past this nothing is read or counted. */
 export const INBOX_USAGE_MAX_BODY_BYTES = 4096;
 
-/** The facts the window may count (what only the window sees). */
-export const USAGE_WINDOW_FACTS: ReadonlySet<string> = new Set([
-  "inbox.grid.opened",
-  "inbox.artifacts.opened",
-  "inbox.drafts.discarded",
-  "inbox.filters.project",
-  "inbox.filters.agent",
-  "inbox.filters.tag",
-  "inbox.filters.updated",
-  "inbox.filters.not_seen",
-  "inbox.filters.routines",
-  "inbox.filters.pulls",
-  "inbox.filters.board_view",
-  // The list view a window showed (each browser's cookie, never on the server).
-  "inbox.view.grouped",
-  "inbox.view.list",
-  "inbox.view.agents",
-]);
+/** The facts the window may count (what only the window sees): core's one list, which the window's type is too. */
+export const USAGE_WINDOW_FACTS: ReadonlySet<string> = new Set(USAGE_WINDOW_FACT_LIST);
 
 export interface InboxUsage {
   tick(): void;
@@ -125,9 +111,15 @@ export function createInboxUsage(deps: {
           if (refused) return refused;
           const counts = body?.counts;
           if (counts && typeof counts === "object" && !Array.isArray(counts)) {
+            let counted = false;
             for (const [path, n] of Object.entries(counts).slice(0, USAGE_MAX_BATCH_KEYS)) {
-              if (USAGE_WINDOW_FACTS.has(path) && Number.isInteger(n) && (n as number) >= 1) countUsage(path, n as number, opts);
+              if (USAGE_WINDOW_FACTS.has(path) && Number.isInteger(n) && (n as number) >= 1) {
+                countUsage(path, n as number, opts);
+                counted = true;
+              }
             }
+            // A window reported today: today gets a `ui` report (its count of reports is the denominator of the `ui` switches).
+            if (counted) noteUsageGroup("ui", opts);
           }
           return new Response(null, { status: 204 });
         }

@@ -84,6 +84,7 @@ function seeded(threads: number, perThread: number) {
     artifactPins: () => [{ key: SECRETS[2] }],
     threadIds: () => messages.filter((m) => m.reply_to === null).map((m) => m.id),
     replyDraft: (id: string) => (id === "msg_t3" ? { words: SECRETS[3] } : null),
+    listProjects: () => [{ name: SECRETS[0] }, { name: SECRETS[1] }, { name: SECRETS[2] }],
   };
   return {
     store,
@@ -127,6 +128,8 @@ describe("inboxUsageFacts", () => {
     expect([facts["inbox.tags.defined"], facts["inbox.tags.marked"]]).toEqual([1, 1]);
     expect(facts["inbox.drafts.open"]).toBe(1);
     expect(facts["inbox.artifacts.pinned"]).toBe(1);
+    // How many projects the sidebar lists, never their names.
+    expect(facts["inbox.projects.count"]).toBe(3);
     expect([facts["inbox.devices.computers"], facts["inbox.devices.phones"], facts["inbox.devices.phone_used"]]).toEqual([1, 1, 1]);
   });
 

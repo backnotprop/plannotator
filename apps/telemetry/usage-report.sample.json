@@ -18,8 +18,23 @@
     "search": {"uses": "2-5"},
     "devices": {"computers": "1", "phones": "1", "phone_used": 1},
     "rows": {"highlight": 0, "compact": 1, "hide_agents": 0, "small_names": 1, "hide_project": 0, "hide_preview": 0, "roomy": 0, "unread_dot": 0, "preview_two": 0, "relative_time": 1, "title_first": 0, "marks_threads": 0, "marks_projects": 0, "mark_inline": 0, "mark_dot": 0, "repo_logo": 0, "github_pictures": 0, "time_below": 0, "dividers": 0, "status_mark": 0, "bold_names": 0, "hide_pulls": 0, "agent_project_icons": 0, "hide_machine_names": 0, "custom": 1},
-    "look": {"text_size": "default", "theme": "dark", "sidebar_custom": 0},
-    "view": {"grouped": 1, "list": 0, "agents": 0}
+    "look": {"text_size": "default", "theme": "dark", "sidebar_custom": 0, "sidebar_collapsed": 0},
+    "view": {"grouped": 1, "list": 0, "agents": 0},
+    "window": {"opened": 1, "thread_opened": 1, "phone": 0},
+    "projects": {"count": "2-5"}
+  },
+  "ui": {
+    "nav": {"search": 1, "compose": 0, "inbox": 1, "board": 0, "routines": 0, "reviews": 0, "artifacts": 0, "drafts": 0, "settings": 1, "help": 0, "help_tour": 0, "help_feedback": 0, "theme": 0, "pinned": 1, "agent": 0, "agent_add": 0, "agent_rename": 0, "agent_stop": 0, "agent_delete": 0, "project": 1, "project_page": 1, "project_new": 0, "project_rename": 0, "project_icon": 0, "project_read_all": 0, "project_archive_all": 0, "project_combine": 0, "tag": 0, "tag_menu": 0, "tag_new": 0, "fold": 1, "collapse": 0, "customize": 0},
+    "list": {"filter_open": 1, "more": 0, "select": 0, "mark_all_read": 0, "show_archived": 0, "refresh": 0, "tidy": 0, "section_fold": 1, "section_menu": 0, "new_pill": 0},
+    "row": {"hover_archive": 1, "hover_read": 0, "hover_snooze": 0, "menu_pin": 0, "menu_copy": 1, "menu_priority": 0, "menu_rename": 0, "menu_read": 0, "menu_snooze": 0, "menu_archive": 0, "menu_open_beside": 0},
+    "picks": {"archive": 0, "read": 0, "snooze": 0, "tag": 0, "combine": 0},
+    "head": {"back": 0, "artifacts": 1, "questions": 0, "expand": 0, "close": 1, "more": 1},
+    "tmenu": {"rename": 0, "copy_thread": 0, "copy_link": 1, "copy_id": 0, "star": 0, "priority": 0, "mark_read": 0, "mark_unread": 0, "snooze": 0, "archive": 1, "export": 0, "guide": 0, "add_pull": 0, "tag": 0},
+    "msg": {"more": 0, "copy": 0, "reply": 1, "react": 0, "fold": 1, "download": 0},
+    "ask": {"other": 0, "note": 0, "skip": 1, "accept": 1, "action_done": 0, "action_cant": 0},
+    "foot": {"reply": 1, "looks_good": 1, "tray": 0, "open_questions": 1, "reask": 0, "steps": 0},
+    "compose": {"voice": 0, "attach": 0, "send_elsewhere": 0, "start_new": 0, "machine": 0, "starts_in": 0},
+    "settings": {"prompts": 0, "cloud_agents": 0, "accounts": 0, "activity": 0, "archived": 0, "storage": 0}
   },
   "plan": {
     "comment": "2-5",

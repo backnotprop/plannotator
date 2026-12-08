@@ -3,28 +3,18 @@
  *
  *  - `readUsage` / `saveUsage`: Settings → About → Privacy's switch and "See what's sent".
  *  - `countUsage(fact)`: a counter only the window sees (Grid opened, an artifact
- *    opened, a draft thrown away, a list filter used, the list view shown). Added up in memory and sent
- *    as one small batch a few seconds later (or when the page hides), fire and
- *    forget: never awaited, never retried, never an error a person sees.
+ *    opened, a draft thrown away, a list filter used, the list view shown, the buttons and menu items used:
+ *    usageMarks.ts, routeUsage.ts). Added up in memory and sent as small batches (at most USAGE_MAX_BATCH_KEYS
+ *    facts a post) a few seconds later (or when the page hides), fire and forget: never awaited, never retried,
+ *    never an error a person sees.
  */
+import { USAGE_MAX_BATCH_KEYS, type UsageWindowFact } from '@plannotator/core/usage-metrics';
 import { get, post } from './api';
 import { inboxUrl } from './inboxUrl';
+import { installUsageMarks } from './usageMarks';
 
-export type UsageWindowFact =
-  | 'inbox.grid.opened'
-  | 'inbox.artifacts.opened'
-  | 'inbox.drafts.discarded'
-  | 'inbox.filters.project'
-  | 'inbox.filters.agent'
-  | 'inbox.filters.tag'
-  | 'inbox.filters.updated'
-  | 'inbox.filters.not_seen'
-  | 'inbox.filters.routines'
-  | 'inbox.filters.pulls'
-  | 'inbox.filters.board_view'
-  | 'inbox.view.grouped'
-  | 'inbox.view.list'
-  | 'inbox.view.agents';
+/** The facts a window may count: core's one list (the server accepts exactly these). */
+export type { UsageWindowFact };
 
 /** One report: its day and its body. */
 export interface UsageShownReport {
@@ -62,14 +52,16 @@ function send(): void {
   timer = null;
   if (laterTimer) clearTimeout(laterTimer);
   laterTimer = null;
-  const counts = batch;
+  const entries = Object.entries(batch);
   batch = {};
-  if (Object.keys(counts).length === 0) return;
-  try {
-    // keepalive: still sent if the page is closing. The answer (204) is never read.
-    void post(inboxUrl('/usage/count'), { counts }, { keepalive: true }).catch(() => {});
-  } catch {
-    // A count is never worth an error.
+  // The server reads at most USAGE_MAX_BATCH_KEYS keys of one batch: more go in further posts, never dropped.
+  for (let at = 0; at < entries.length; at += USAGE_MAX_BATCH_KEYS) {
+    try {
+      // keepalive: still sent if the page is closing. The answer (204) is never read.
+      void post(inboxUrl('/usage/count'), { counts: Object.fromEntries(entries.slice(at, at + USAGE_MAX_BATCH_KEYS)) }, { keepalive: true }).catch(() => {});
+    } catch {
+      // A count is never worth an error.
+    }
   }
 }
 
@@ -118,6 +110,8 @@ if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') send();
     });
+    // Which buttons and menu items this window used today, once each, in no hurry (usageMarks.ts).
+    installUsageMarks(document, (fact) => countUsage(fact, 'later'));
   } catch {
     // Never.
   }
