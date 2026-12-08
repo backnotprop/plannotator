@@ -303,6 +303,8 @@ if (broOfferMode) {
       inboxTool: { openclaw: true },
       // Priority (after Snooze in the line): settled by a thread once added to Priority.
       inboxPriorityIntro: { usedAt: settled },
+      // Work and decisions' offer (after Priority in the line): settled by the switch already set.
+      experimental: { threadPane: false },
     }),
   );
   let clock = new Date();

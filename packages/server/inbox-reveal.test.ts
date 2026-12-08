@@ -125,7 +125,7 @@ interface Options {
   /**
    * The line's entries shown or not (the Inbox's `revealShown` test option). Default: the Board's and Routines' offers
    * shown, as before 2026-12-08, so these cases keep them as the line's examples; `{}` is the release's own line, where
-   * both are off ("the Board's and Routines' offers are off" below).
+   * both are off ("the Board's and Routines' offers are off" below). Work and decisions' offer is off unless named.
    */
   revealShown?: Partial<Record<RevealId, boolean>>;
   /**
@@ -246,7 +246,8 @@ async function world(options: Options = {}) {
     version: options.version ?? RELEASE,
     ...(options.codeReviewOffer === undefined ? {} : { codeReviewOffer: options.codeReviewOffer }),
     ...(options.gridNotice === undefined ? {} : { gridNotice: options.gridNotice }),
-    revealShown: options.revealShown ?? { board: true, routines: true },
+    // Work and decisions' offer (`thread_pane`, `ahead`) off unless a case asks for it: these worlds' cases are about the others.
+    revealShown: { thread_pane: false, ...(options.revealShown ?? { board: true, routines: true }) },
     ...(options.tailnet ? { tailscale: fakeTailscale(options.tailnet === "tagged") } : {}),
     ...(options.upMs === undefined ? {} : { startedAtMs: Date.now() - options.upMs }),
     agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: agentEnv }),
@@ -834,6 +835,54 @@ describe("the Board's offer is off (the owner, 2026-12-08: \"Stop showing the in
     expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: true });
     expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: false });
   });
+});
+
+describe("Work and decisions' offer (reveals.ts `thread_pane`)", () => {
+  const offer = { revealShown: { thread_pane: true } };
+
+  test("never set, no environment variable: next at day 4; the claim stamps it and turns nothing on; Not now holds the next offer", async () => {
+    const w = await world(offer);
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.claim("thread_pane", "wd-key-0001")).show).toBe(true);
+    expect(w.saved().inboxReveals.thread_pane.shownAt).toBeString();
+    expect(w.saved().experimental).toBeUndefined();
+    expect((await w.settings()).experimental.thread_pane).toEqual({ on: false, env: null });
+    expect((await w.claim("thread_pane", "other-tab-key")).show).toBe(false);
+    expect((await w.post("/api/inbox/reveal", { id: "thread_pane", answer: "not_now" })).ok).toBe(true);
+    expect(w.saved().inboxReveals.notNowAt).toBeString();
+    expect(w.saved().experimental).toBeUndefined();
+  });
+
+  for (const [name, saved] of [
+    ["the person turned it on", true],
+    ["the person turned it off", false],
+  ] as const) {
+    test(`closed once ${name} (config.json, as Settings or a linked computer's flip writes it)`, async () => {
+      const w = await world({ ...offer, config: { experimental: { threadPane: saved } } });
+      expect(await w.next()).toBeNull();
+      expect((await w.settings()).reveal.ahead ?? []).not.toContain("thread_pane");
+      expect((await w.claim("thread_pane")).show).toBe(false);
+      expect(w.saved().inboxReveals?.thread_pane).toBeUndefined();
+    });
+  }
+
+  test("closed as soon as the switch is set in Settings, before its moment came", async () => {
+    const w = await world(offer);
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.post("/api/inbox/settings", { experimental: { thread_pane: false } })).ok).toBe(true);
+    expect(await w.next()).toBeNull();
+    expect((await w.claim("thread_pane")).show).toBe(false);
+  });
+
+  for (const value of ["thread-pane", "-thread-pane"]) {
+    test(`closed while PLANNOTATOR_EXPERIMENTAL=${value} decides it`, async () => {
+      const w = await world(offer);
+      setEnv("PLANNOTATOR_EXPERIMENTAL", value);
+      expect(await w.next()).toBeNull();
+      expect((await w.claim("thread_pane")).show).toBe(false);
+      expect(w.saved().inboxReveals?.thread_pane).toBeUndefined();
+    });
+  }
 });
 
 describe("over the tailnet", () => {
