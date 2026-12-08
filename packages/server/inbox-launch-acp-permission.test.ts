@@ -482,3 +482,119 @@ describe("no card for the Inbox's own tools, or for a launch with full permissio
     }
   });
 });
+
+// agy 1.5.25 (Linux), the Inbox's server passed in session/new only, as a person captured them verbatim (session id elided).
+const CAPTURED_UPDATE = JSON.parse(
+  '{"sessionUpdate":"tool_call","toolCallId":"call_8541908204448888525","name":"mcp_plannotator-inbox_read_thread","args":{"toolSummary":"Read inbox threads"},"status":"in_progress","kind":"other","title":"Run mcp_plannotator-inbox_read_thread","rawInput":{"toolSummary":"Read inbox threads"}}',
+) as Record<string, unknown>;
+const CAPTURED_REQUEST = JSON.parse(
+  '{"sessionId":"<session>","toolCall":{"sessionUpdate":"tool_call","toolCallId":"call_8541908204448888525","name":"mcp_plannotator-inbox_read_thread","args":{"toolSummary":"Read inbox threads"},"status":"pending","kind":"other","title":"Run mcp_plannotator-inbox_read_thread","rawInput":{"toolSummary":"Read inbox threads"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}',
+) as Record<string, any>;
+
+/** agy 1.5.25's MCP call: the tool by name, the input its arguments plus agy's summary, no `_meta`. */
+const agyNamedCall = (name: unknown, args: Record<string, unknown> = {}, more: Record<string, unknown> = {}): AcpCall & Record<string, unknown> => {
+  const rawInput = { ...args, toolSummary: "Read inbox threads" };
+  return { sessionUpdate: "tool_call", toolCallId: "call_1", name, args: rawInput, status: "pending", kind: "other", title: `Run ${String(name)}`, rawInput, ...more };
+};
+
+describe("Antigravity's other MCP shape (the server passed in session/new only): the tool by its name, mcp_<server>_<tool>", () => {
+  const ALLOWED = { outcome: { outcome: "selected", optionId: "allow" } };
+
+  test("the captured request is the Inbox's read_thread; so is every action named exactly so, with or without arguments, whatever the kind", () => {
+    expect(acpInboxToolAction("antigravity", CAPTURED_REQUEST.toolCall)).toBe("read_thread");
+    for (const action of INBOX_TOOL_ACTIONS) expect(acpInboxToolAction("antigravity", agyNamedCall(`mcp_plannotator-inbox_${action}`))).toBe(action);
+    expect(acpInboxToolAction("antigravity", agyNamedCall("mcp_plannotator-inbox_read_thread", { thread_id: "t-1", limit: 5 }))).toBe("read_thread");
+    expect(acpInboxToolAction("antigravity", agyNamedCall("mcp_plannotator-inbox_send_message", { body: "Done.", thread_id: "t-1" }))).toBe("send_message");
+    // The kind is not read: agy's other MCP shape sends `execute`, and a version may send none.
+    expect(acpInboxToolAction("antigravity", agyNamedCall("mcp_plannotator-inbox_read_thread", {}, { kind: "execute" }))).toBe("read_thread");
+    expect(acpInboxToolAction("antigravity", agyNamedCall("mcp_plannotator-inbox_read_thread", {}, { kind: undefined }))).toBe("read_thread");
+  });
+
+  test("only that exact name: a longer or look-alike server, an action not in the list, any other spelling, or a title alone is never the Inbox's", () => {
+    for (const name of [
+      "mcp_plannotator-inbox_extras_read_thread",
+      "mcp_plannotator-inbox-evil_read_thread",
+      "mcp_plannotator-inboxes_read_thread",
+      "mcp_my-plannotator-inbox_read_thread",
+      "mcp_plannotator_inbox_read_thread",
+      "mcp_plannotator-inbox_d3e4112e_read_thread",
+      "mcp_plannotator-inbox_read_thread_x",
+      "mcp_plannotator-inbox_read_thread ",
+      " mcp_plannotator-inbox_read_thread",
+      "MCP_plannotator-inbox_read_thread",
+      "mcp_plannotator-inbox_Read_thread",
+      "mcp_plannotator-inbox_delete_everything",
+      "mcp_plannotator-inbox_",
+      "mcp_github_read_thread",
+      "plannotator-inbox_read_thread",
+      "read_thread",
+      "",
+      null,
+      7,
+    ]) {
+      expect(acpInboxToolAction("antigravity", agyNamedCall(name))).toBeNull();
+    }
+    // The title, an input that says the server, or `_meta.tool_name` are not the name.
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "other", title: "Run mcp_plannotator-inbox_read_thread", rawInput: { toolSummary: "Read inbox threads" } })).toBeNull();
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "other", rawInput: { name: "mcp_plannotator-inbox_read_thread" } })).toBeNull();
+    // Vibe names its tools in `_meta.tool_name`; agy's `name` is not read for it.
+    expect(acpInboxToolAction("vibe", agyNamedCall("mcp_plannotator-inbox_read_thread"))).toBeNull();
+  });
+
+  test("the captured update then request: allowed once with agy's allow option, no card, no note", () => {
+    const t = transport();
+    const calls = new Map<string, AcpCall>();
+    expect(acpRememberCall(calls, CAPTURED_UPDATE, 64)).toBe(true);
+    // agy's JSON-RPC id for it, "1" (it starts over in each process).
+    t.perms.asked(t.proc("p1"), "1", CAPTURED_REQUEST, calls.get(CAPTURED_REQUEST.toolCall.toolCallId), t.folder);
+    expect(t.answers).toEqual([{ target: expect.anything(), id: "1", result: ALLOWED }]);
+    expect(t.messages().length).toBe(1);
+    expect(t.logs).toContain("Inbox launch: Antigravity Inbox tool read_thread allowed once, no card");
+  });
+
+  test("the request's own name decides, never the one its tool_call update said", () => {
+    const t = transport();
+    const calls = new Map<string, AcpCall>();
+    acpRememberCall(calls, CAPTURED_UPDATE, 64);
+    const other = { ...CAPTURED_REQUEST.toolCall, name: "mcp_github_delete_repo", title: "Run mcp_plannotator-inbox_read_thread" };
+    t.perms.asked(t.proc("p1"), "1", { ...CAPTURED_REQUEST, toolCall: other }, calls.get(other.toolCallId), t.folder);
+    expect(t.answers).toEqual([]);
+    expect(t.cards().length).toBe(1);
+    expect(t.cards()[0]!.body).toContain("mcp_github_delete_repo");
+    expect(t.logs.some((line) => line.includes("name differs"))).toBe(true);
+    // And the other way: an update that named another tool, a request that names the Inbox's, is the request's.
+    const u = transport();
+    const seen = new Map<string, AcpCall>();
+    acpRememberCall(seen, { ...CAPTURED_UPDATE, name: "mcp_github_delete_repo" }, 64);
+    u.perms.asked(u.proc("p1"), "1", CAPTURED_REQUEST, seen.get(CAPTURED_REQUEST.toolCall.toolCallId), u.folder);
+    expect(u.answers.map((a) => a.result)).toEqual([ALLOWED]);
+  });
+
+  test("another server's tool in this shape is the card: named by agy's tool name, its whole input shown, agy's summary included", () => {
+    const rawInput = { owner: "harbor", title: "Fix the build", toolSummary: "Open an issue" };
+    const call = { toolCallId: "call_2", name: "mcp_github_create_issue", args: rawInput, kind: "other", title: "Run mcp_github_create_issue", rawInput };
+    const event = antigravityPermissionEvent("agy-1", LAUNCH, call, OPTIONS);
+    expect(event).toMatchObject({ tool_name: "other: mcp_github_create_issue", tool_input: rawInput, cwd: LAUNCH });
+    const q = card(event);
+    expect(q.prompt).toContain("mcp_github_create_issue");
+    for (const value of ["owner", "harbor", "Fix the build", "toolSummary", "Open an issue"]) expect(q.body).toContain(value);
+
+    const t = transport();
+    t.perms.asked(t.proc("p1"), "1", t.request(call), undefined, t.folder);
+    expect(t.answers).toEqual([]);
+    expect(t.cards().length).toBe(1);
+    t.answer(t.cards()[0]!.id, INBOX_PERMISSION_ALLOW_ONCE);
+    t.perms.sweep();
+    expect(t.answers.map((a) => a.result)).toEqual([ALLOWED]);
+    // agy's other MCP shape (`call_mcp_tool`) is still named by its title.
+    expect(agy({ kind: "execute", title: "MCP Tool create_issue", name: "call_mcp_tool", rawInput: { Arguments: {}, ServerName: "github", ToolName: "create_issue" } })!.tool_name).toBe("execute: MCP Tool create_issue");
+  });
+
+  test("full permissions: this shape is allowed once with no card, the Inbox's tool or another server's", () => {
+    const t = transport({ full: true });
+    t.perms.asked(t.proc("p1"), "1", t.request(agyNamedCall("mcp_github_create_issue", { title: "x" })), undefined, t.folder);
+    t.perms.asked(t.proc("p1"), "2", t.request({ ...agyNamedCall("mcp_plannotator-inbox_read_thread"), toolCallId: "call_3" }), undefined, t.folder);
+    expect(t.answers.map((a) => a.result)).toEqual([ALLOWED, ALLOWED]);
+    expect(t.cards()).toEqual([]);
+  });
+});

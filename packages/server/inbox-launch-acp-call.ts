@@ -23,6 +23,8 @@ export interface AcpCall {
   kind?: unknown;
   rawInput?: unknown;
   locations?: unknown;
+  /** Not ACP's: Antigravity's own tool name (`mcp_<server>_<tool>` for an MCP tool, `call_mcp_tool`, `run_command`). */
+  name?: unknown;
   _meta?: { tool_name?: unknown };
 }
 
@@ -49,8 +51,8 @@ function canonical(value: unknown): string {
 
 const given = (value: unknown) => value !== undefined && value !== null;
 
-/** The fields of a tool call that say what it does. */
-const FIELDS = ["kind", "title", "rawInput", "locations"] as const;
+/** The fields of a tool call that say what it does (`name`: Antigravity's tool name, which names an MCP tool). */
+const FIELDS = ["kind", "title", "rawInput", "locations", "name"] as const;
 
 /**
  * The tool call a request is for: the request's own `toolCall` laid over the updates seen before it (`cached`), so the

@@ -35,8 +35,9 @@ function pathOf(call: VibeToolCall & { locations?: unknown }, input: Record<stri
  * A request as the card's event, by ACP's tool `kind`; null (declined, with the thread's note) when its tool call is
  * unknown (no kind and no title) or it offers no `allow_once` option, the only one Allow once may pick. An `execute`
  * call is a command line when its input is one command (`acpOneCommand`, in the call's own folder when it names one).
- * Every other call but a `read` of one path is drawn as its whole input, whatever it is (`acpShownInput`), named by
- * kind and title (`acpCardName`), in the launch folder.
+ * Every other call but a `read` of one path is drawn as its whole input, whatever it is (`acpShownInput`, agy's
+ * `toolSummary` included), named by kind and title (`acpCardName`), or by kind and agy's tool name for an MCP tool
+ * (`name: "mcp_<server>_<tool>"`, agy 1.5.25's shape), in the launch folder.
  */
 export function antigravityPermissionEvent(session: string, cwd: string | null, call: (VibeToolCall & { locations?: unknown }) | undefined, options: readonly VibePermissionOption[]): InboxPermissionEvent | null {
   if (!call || !options.some((o) => o.kind === "allow_once")) return null;
@@ -47,9 +48,11 @@ export function antigravityPermissionEvent(session: string, cwd: string | null, 
   if (one) return { ...base, cwd: one.folder ?? cwd, tool_name: "Bash", tool_input: acpCommandInput(one) };
   const path = pathOf(call, input);
   if (kind === "read" && path) return { ...base, tool_name: "Read", tool_input: { file_path: path } };
-  if (!kind && !str(call.title)) return null;
+  // An MCP tool is named by agy's own tool name (`mcp_<server>_<tool>`), which says what runs; else by the title.
+  const mcpName = typeof call.name === "string" && call.name.startsWith("mcp_") ? call.name : null;
+  if (!kind && !str(call.title) && !mcpName) return null;
   const shown = acpShownInput(call.rawInput);
-  return { ...base, tool_name: acpCardName(kind, call.title), tool_input: path && Object.keys(shown).length === 0 ? { file_path: path } : shown };
+  return { ...base, tool_name: acpCardName(kind, mcpName ?? call.title), tool_input: path && Object.keys(shown).length === 0 ? { file_path: path } : shown };
 }
 
 /** Allow: only the `allow_once` kind, never by name (an "Allow always" with no kind must not pass for once). Deny: a reject kind, else by name. */
