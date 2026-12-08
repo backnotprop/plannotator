@@ -51,7 +51,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { InboxLaunchNotReady, InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import type { InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { piSessionClaimFileOf, readPiSessionClaims, type PiSessionClaim } from "@plannotator/shared/inbox/pi-session-claim";
@@ -62,7 +62,7 @@ import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchHostPermissions, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 export const PI = "pi" as const;
 export const PI_NAME = "Pi";
@@ -150,6 +150,28 @@ export interface PiLaunchFlavor {
    * process of a launch recorded with full permissions (`full`) or not; null for any other dialog (answered Cancel).
    */
   approval?(event: Record<string, unknown>, full: boolean): string | null;
+  /**
+   * Only an agent that asks before it acts (Oh My Pi): its other approval prompts as cards in the launch's thread
+   * (inbox-launch-omp-permission.ts), answered with `respond` (a label, or null: Cancel). Without it they are Cancel.
+   */
+  cards?<T extends PiCardTarget>(context: LaunchPermissionContext, respond: (target: T, requestId: string, value: string | null) => boolean): PiApprovalCards<T>;
+}
+
+/** The process a carded prompt came from. */
+export interface PiCardTarget {
+  readonly launchId: string;
+  readonly session: string;
+  readonly exited: boolean;
+  readonly proc: { readonly pid: number };
+}
+
+/** A flavor's approval cards (`PiLaunchFlavor.cards`). */
+export interface PiApprovalCards<T extends PiCardTarget> extends LaunchHostPermissions {
+  /** True when the dialog is carded (the host sends nothing now); false: the host answers it as before. */
+  asked(target: T, event: Record<string, unknown>): boolean;
+  /** The agent closed the dialog itself (`extension_ui_request` `cancel` with its `targetId`). */
+  cancelled(target: T, requestId: string): void;
+  processEnded(target: T): void;
 }
 
 /** Pi's own settings file under its agent dir, or null. */
@@ -441,6 +463,8 @@ interface PiProcess {
   later?: (() => void)[];
   /** Its launch is recorded with full permissions: every approval prompt it sends is approved (`flavor.approval`). */
   full: boolean;
+  /** It answered `get_state` (up as its session): an approval prompt from now on may wait on a card (`flavor.cards`). */
+  ready?: true;
 }
 
 /** A restart under way (`resume`): what cancelled it, if anything, and when it is over. */
@@ -510,6 +534,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   const handedBack = new Set<string>();
   /** The engine's permission context, for the thread notes (set once by `permissions`). */
   let threads: LaunchPermissionContext | null = null;
+  /** The flavor's approval cards (Oh My Pi), set with `threads`. */
+  let cards: PiApprovalCards<PiProcess> | null = null;
   let rpcIds = 0;
   let errorNotes = 0;
 
@@ -642,13 +668,18 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     writeLaunchNote(threads, root, { author: { host: PI, session, name: NAME }, body, key, turnError }, ctx.log);
   };
 
-  /** A dialog no one here can show: Cancel at once, and one note in the launch's thread saying so. */
+  /** A dialog: approved for the agent (`flavor.approval`), carded (`flavor.cards`), else Cancel at once with one note in the launch's thread. */
   const dialog = (p: PiProcess, event: Record<string, unknown>) => {
     // Oh My Pi asking leave for one call it may make here (the Inbox's own tool; any, on a full launch): approved once.
     const approve = flavor.approval?.(event, p.full) ?? null;
     if (approve !== null) {
       send(p, { type: "extension_ui_response", id: event.id, value: approve });
       ctx.startLog(p.launchId, `${BIN} approval answered ${approve}: ${String(event.title ?? "").split("\n", 1)[0]!.slice(0, 200)}`);
+      return;
+    }
+    // Any other approval prompt once it is up (never one that holds its start): a card in the thread, answered from there.
+    if (p.ready && cards?.asked(p, event)) {
+      ctx.startLog(p.launchId, `${BIN} approval ${String(event.id)} asked in the thread: ${String(event.title ?? "").split("\n", 1)[0]!.slice(0, 200)}`);
       return;
     }
     send(p, { type: "extension_ui_response", id: event.id, cancelled: true });
@@ -682,6 +713,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.failed = null;
     } else if (event.type === "agent_settled" || (event.type === "agent_end" && event.willRetry !== true)) p.busy = false;
     else if (event.type === "extension_ui_request" && DIALOGS.has(String(event.method))) dialog(p, event);
+    // Oh My Pi closed a dialog itself (aborted, timed out): its card goes.
+    else if (event.type === "extension_ui_request" && event.method === "cancel" && typeof event.targetId === "string") cards?.cancelled(p, event.targetId);
     if (event.type === "agent_end" && event.willRetry !== true) {
       const error = piTurnError(event.messages);
       holdError(p, error === undefined ? null : error);
@@ -775,6 +808,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.busy = false;
       p.pollsAtExit = ctx.bridge.runStateOf(p.session)?.polls ?? 0;
       noteWritten(launch.id);
+      cards?.processEnded(p);
       // A hand-off waiting for this process counts the bridge's polls from now: any later one is the Terminal's Pi.
       if (handoffs.get(p.session)?.pid === proc.pid) handingOff(p.session);
       // Never into a launch folder a Delete removed meanwhile.
@@ -842,6 +876,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
     }
     if (state?.success === true && got) {
+      p.ready = true;
       const id = got.id;
       if (id !== p.session) {
         procs.delete(p.session);
@@ -1285,14 +1320,30 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       return !running(ref) && !spawning.has(ref);
     },
 
-    /** No prompts to carry: the context is kept for the thread notes; each sweep moves the hand-offs on. */
+    /**
+     * The context is kept for the thread notes; each sweep moves the hand-offs on. Pi asks nothing; Oh My Pi's approval
+     * prompts are its flavor's cards (`flavor.cards`), answered over RPC here.
+     */
     permissions(context: LaunchPermissionContext) {
       threads = context;
+      cards =
+        flavor.cards?.<PiProcess>(context, (p, requestId, value) => {
+          if (p.exited) return false;
+          send(p, value === null ? { type: "extension_ui_response", id: requestId, cancelled: true } : { type: "extension_ui_response", id: requestId, value });
+          if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${BIN} approval ${requestId} answered ${value ?? "cancelled"} from the Inbox`);
+          return true;
+        }) ?? null;
       return {
         sweep() {
           for (const session of [...handoffs.keys()]) handingOff(session);
+          cards?.sweep();
         },
-        withdrawAll() {},
+        withdrawAll(root: InboxMessage) {
+          cards?.withdrawAll(root);
+        },
+        forget(launchId: string) {
+          cards?.forget?.(launchId);
+        },
       };
     },
 

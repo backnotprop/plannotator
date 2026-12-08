@@ -16,6 +16,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxLaunchNotReadyWords } from "@plannotator/core/inbox-launch-ready";
 import { resolveInboxLaunch } from "@plannotator/shared/config";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -25,6 +26,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import type { LaunchHostContext, LaunchLive } from "./inbox-launch-host";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { createOhMyPiLaunchHost, ompAgentDir, ompApprovalAnswer, ompPluginInstalled, ompPluginsDirs, ompSessionDirOf, ompSessionsRoot, OMP_STOPPED_NOTE } from "./inbox-launch-omp";
+import { ompPermissionEvent } from "./inbox-launch-omp-permission";
 import { piSessionContinues, piSessionProcesses } from "./inbox-launch-pi";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -102,7 +104,7 @@ function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConn
   const project = store.ensureProject({ name: "harbor", root: folder });
   const roots = new Map<string, InboxMessage>();
   const host = createOhMyPiLaunchHost(ctx);
-  host.permissions({
+  const perms = host.permissions({
     store,
     launchDir: ctx.launchDir,
     rootOf: (id) => roots.get(id) ?? null,
@@ -155,7 +157,7 @@ function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConn
   };
   /** The launch's config overlay (`--config`), as every start and resume passes it. */
   const overlay = (launch: InboxLaunchRecord) => ["--config", join(ctx.launchDir(launch.id), "omp.yml")];
-  return { root, home, folder, fake, host, store, env, bridge, started, agentNotes, names, rpc, restarted, saved, overlay };
+  return { root, home, folder, fake, host, perms, store, env, bridge, started, agentNotes, names, rpc, restarted, saved, overlay };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -378,12 +380,98 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
     expect(agentNotes(root)).toEqual([]);
   });
 
-  test("another tool's approval on a launch without full permissions is still answered Cancel, with the note", async () => {
+  test("another tool's approval while Oh My Pi is still coming up (it would hold the start) is answered Cancel, with the note", async () => {
     const { fake, started, agentNotes } = setup({ noConnect: true, dialogOnStart: true, dialog: approval("bash", WITH_GRANTS) });
     const { root } = await started();
     expect((await until("the dialog answered", () => fake.dialogs()[0])).response).toMatchObject({ cancelled: true });
     expect((await until("the note in the thread", () => agentNotes(root)[0])).body).toContain("answered Cancel");
   });
+
+  /** The permission card in the thread: its message and its one question. */
+  const cardOf = (store: InboxStore, root: InboxMessage) => {
+    for (const id of store.threadMessageIds(root.thread_id)) {
+      const message = store.message(id)!;
+      const q = store.questionsOf(id)[0];
+      if (message.author.kind === "agent" && isInboxPermissionSession(message.author.session) && q) return { id, message, q };
+    }
+    return null;
+  };
+  const answerCard = (store: InboxStore, card: NonNullable<ReturnType<typeof cardOf>>, label: string) => {
+    const picked = { v: 1 as const, key: card.q.key, kind: "single" as const, prompt: card.q.prompt, selected: [label] };
+    const saved = store.savePicks(card.id, [{ key: card.q.key, revision: card.q.revision, answer: picked }], { unsentOnly: true, confirmFull: false });
+    store.sendReply(card.id, { idempotency_key: `answer-${card.id}`, questions: [{ key: card.q.key, revision: saved[0]!.revision }] });
+  };
+  /** A turn once the session is up, whose first step is this dialog (Oh My Pi asking mid-turn). */
+  const midTurn = (dialog: Record<string, unknown>) => ({ noConnect: true, turnOnStart: true, turnOnStartMs: 1_200, dialog: dialog as never });
+
+  test("another tool's approval mid-turn on a launch without full permissions is a card: Allow once answers its approve-this-call-only choice", async () => {
+    const { fake, started, store, perms } = setup(midTurn(approval("bash", WITH_GRANTS)));
+    const { root } = await started();
+    const card = await until("the card", () => cardOf(store, root));
+    // The command card, with the command Oh My Pi showed; Allow once and Deny, nothing that remembers.
+    expect(card.q.prompt).toBe("Oh My Pi wants to run a command");
+    expect(card.message.body).toContain("rm -rf build");
+    expect(card.q.choices.map((c) => c.label)).toEqual(["Allow once", "Deny"]);
+    expect(fake.dialogs()).toEqual([]);
+    answerCard(store, card, "Allow once");
+    // "Approve Once", never "Approve" (with grants offered, that is the target grant).
+    expect((await until("the dialog answered", () => (perms.sweep(), fake.dialogs()[0]))).response).toMatchObject({ type: "extension_ui_response", value: "Approve Once" });
+  }, 20_000);
+
+  test("an approval the command card can't show whole is the tool's card with every line of Oh My Pi's prompt; Deny answers Deny", async () => {
+    const title = "Allow tool: write\nPath: /harbor/notes.md\nReason: outside the project";
+    const { fake, started, store, perms } = setup(midTurn({ method: "select", title, options: ["Approve", "Approve write for this session", "Deny"] }));
+    const { root } = await started();
+    const card = await until("the card", () => cardOf(store, root));
+    expect(card.q.prompt).toBe("Oh My Pi wants to use `write`");
+    for (const line of title.split("\n")) expect(card.message.body).toContain(line);
+    expect(card.q.choices.map((c) => c.label)).toEqual(["Allow once", "Deny"]);
+    answerCard(store, card, "Deny");
+    expect((await until("the dialog answered", () => (perms.sweep(), fake.dialogs()[0]))).response).toMatchObject({ type: "extension_ui_response", value: "Deny" });
+  }, 20_000);
+
+  test("the command card only for one whole command line; a cut, compound or annotated prompt is shown whole as the tool's card", () => {
+    const event = (title: string) => ompPermissionEvent({ tool: "bash", title }, "s1", "/harbor");
+    expect(event("Allow tool: bash\nCommand: ls -la")).toMatchObject({ tool_name: "Bash", tool_input: { command: "ls -la" } });
+    for (const title of ["Allow tool: bash\nCommand: npm i[…120ch elided…]", "Allow tool: bash\nCommand:\n  ? rm -rf a (requires approval)", "Allow tool: bash\nReason: x\nCommand: ls", "Allow tool: bash\nCommand: ls\nFolder: /harbor"]) {
+      expect(event(title)).toMatchObject({ tool_name: "bash", tool_input: { prompt: title.split("\n") } });
+    }
+    // A tool name the card would draw in a built-in way (from a title) never is one.
+    expect(ompPermissionEvent({ tool: "Bash", title: "Allow tool: Bash\nCommand: ls" }, "s1", null).tool_name).toBe("tool: Bash");
+  });
+
+  test("Oh My Pi closing the dialog itself withdraws the card", async () => {
+    const { fake, started, store, perms } = setup(midTurn({ ...approval("bash", ["Approve", "Deny"]), cancelAfterMs: 1_000 }));
+    const { root } = await started();
+    const card = await until("the card", () => cardOf(store, root));
+    expect((await until("the agent closed it", () => fake.dialogs()[0])).response).toEqual({ closedByAgent: true });
+    await until("the card withdrawn", () => store.questionsOf(card.id)[0]!.state === "superseded");
+    expect(store.message(store.threadMessageIds(root.thread_id).at(-1)!)!.body).toBe("No longer waiting.");
+  }, 20_000);
+
+  test("the process ending withdraws the card; Stop or Delete (withdrawAll) withdraws it too", async () => {
+    const one = setup(midTurn({ ...approval("bash", ["Approve", "Deny"]), waitMs: 30_000 }));
+    const first = await one.started();
+    const card = await until("the card", () => cardOf(one.store, first.root));
+    await one.host.stop(first.session);
+    await until("the card withdrawn", () => one.store.questionsOf(card.id)[0]!.state === "superseded");
+
+    const two = setup(midTurn({ ...approval("bash", ["Approve", "Deny"]), waitMs: 30_000 }));
+    const second = await two.started();
+    const open = await until("the card", () => cardOf(two.store, second.root));
+    two.perms.withdrawAll(two.store.message(second.root.id)!);
+    expect(two.store.questionsOf(open.id)[0]!.state).toBe("superseded");
+  }, 30_000);
+
+  test("a select that only looks like an approval is never carded: Cancel and the note, as before", async () => {
+    for (const options of [["Yes", "No"], ["Approve", "Deny", "Maybe"], ["Approve Once", "Deny"]]) {
+      const { fake, started, store, agentNotes } = setup(midTurn(approval("bash", options)));
+      const { root } = await started();
+      expect((await until("the dialog answered", () => fake.dialogs()[0])).response).toMatchObject({ cancelled: true });
+      expect((await until("the note", () => agentNotes(root)[0])).body).toContain("answered Cancel");
+      expect(cardOf(store, root)).toBeNull();
+    }
+  }, 30_000);
 
   test("on a launch recorded with full permissions every approval is approved once (never a choice that remembers)", async () => {
     const { fake, started, agentNotes } = setup({ noConnect: true, dialogOnStart: true, dialog: approval("bash", WITH_GRANTS) });
@@ -402,8 +490,16 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
 
   test("which approvals are answered, and with which choice", () => {
     const of = (tool: string, options: string[]) => approval(tool, options);
-    // The Inbox MCP server's tools as Oh My Pi names them count as its own.
-    expect(ompApprovalAnswer(of("mcp__plannotator_inbox_plannotator_inbox", ["Approve", "Deny"]), false)).toBe("Approve");
+    // The Inbox MCP server's tools as Oh My Pi names them count as its own: exactly those names.
+    expect(ompApprovalAnswer(of("mcp__plannotator_inbox_send_message", ["Approve", "Deny"]), false)).toBe("Approve");
+    expect(ompApprovalAnswer(of("mcp__plannotator_inbox_inbox_help", ["Approve", "Deny"]), false)).toBe("Approve");
+    // With grants offered, its approve-this-call-only choice ("Approve" is then a grant that remembers).
+    expect(ompApprovalAnswer(of("mcp__plannotator_inbox_read_thread", WITH_GRANTS), false)).toBe("Approve Once");
+    expect(ompApprovalAnswer(of("plannotator_inbox", WITH_GRANTS), false)).toBe("Approve Once");
+    // Another server whose name only starts the same (`Plannotator Inbox Extras`, or `plannotator` with a tool
+    // `inbox_x`): not the Inbox's, never approved on a launch without full permissions.
+    expect(ompApprovalAnswer(of("mcp__plannotator_inbox_extras_send_message", ["Approve", "Deny"]), false)).toBeNull();
+    expect(ompApprovalAnswer(of("mcp__plannotator_inbox_x", ["Approve", "Deny"]), false)).toBeNull();
     expect(ompApprovalAnswer(of("mcp__other_tool", ["Approve", "Deny"]), false)).toBeNull();
     // No approve-once choice offered: nothing is picked for the person.
     expect(ompApprovalAnswer(of("bash", ["Always Approve", "Deny"]), true)).toBeNull();

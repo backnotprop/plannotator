@@ -830,7 +830,7 @@ export function AgentsSettings({
       v={!launchState.full_permissions ? 'Asks first' : launchState.follows ? 'Claude Code only' : 'Full permissions'}
       sub={
         <>
-          Agents you start from New message work without asking first. Any check an agent still makes, such as before deleting files, comes to you here. Applies to the next session you start.
+          Agents you start from New message work without asking first. Applies to the next session you start.
           {!launchState.full_permissions && (
             <span className="block" data-launch-claude-mode={launchState.own_mode ? 'own' : 'auto'}>
               {launchState.own_mode ? 'Claude Code: starts in your default mode.' : 'Claude Code: starts in auto mode.'}

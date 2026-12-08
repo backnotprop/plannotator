@@ -29,7 +29,8 @@
  *   full permissions (`ompLaunchArgs`). An Oh My Pi that ends at once with them is started again without them.
  *   What it still asks (the person's own `tools.approval` rules, restricted folders; everything, when it was started
  *   without the flags) comes as an approval `select` (`ompApprovalAnswer`): the Inbox approves that one call when it
- *   is for the Inbox's own tool, and every such call of a launch recorded with full permissions.
+ *   is for the Inbox's own tool, and every such call of a launch recorded with full permissions. Any other approval,
+ *   on a launch without them, is a card in the thread the person answers (inbox-launch-omp-permission.ts).
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,6 +38,10 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { INBOX_OMP_EXTENSION_INSTALL } from "@plannotator/core/inbox-launch-ready";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
+import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
+import { INBOX_MCP_TOOLS } from "./inbox-mcp-tool-names";
+import { INBOX_HELP_TOOL } from "./inbox-mcp-help";
+import { createOmpApprovalCards } from "./inbox-launch-omp-permission";
 import { createPiLaunchHost, piExtensionListed, piStoppedNote, type PiLaunchFlavor } from "./inbox-launch-pi";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 
@@ -218,6 +223,7 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
   choices: false,
   launchArgs: ompLaunchArgs,
   approval: ompApprovalAnswer,
+  cards: (context, respond) => createOmpApprovalCards({ ...context, agent: OMP, name: OMP_NAME, respond }),
 };
 
 /**
@@ -229,12 +235,35 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
 const OMP_APPROVAL_TITLE = /^Allow tool: (\S+)$/;
 /** The approve-this-call-only choices, the first one offered wins: "Approve" is a remembering choice when "Approve Once" is there. */
 const OMP_ONCE = ["Approve Once", "Approve"] as const;
-/** The Inbox MCP server's tools as Oh My Pi names them (`mcp__<server>_<tool>`, the server's name sanitized). */
-const OMP_INBOX_MCP_PREFIX = "mcp__plannotator_inbox_";
+/**
+ * An MCP tool's name as Oh My Pi gives it (mcp/tool-bridge.ts `createMCPToolName`): `mcp__<server>_<tool>`, each half
+ * lowercased with every run of other characters than `a-z0-9_` one `_` (trimmed), and the server's name dropped from
+ * the tool's front when it starts with it. Every name here is short of its 64-character cap.
+ */
+export function ompMcpToolName(server: string, tool: string): string {
+  const part = (value: string) => value.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  const s = part(server);
+  const t = part(tool);
+  return `mcp__${s}_${t.startsWith(`${s}_`) ? t.slice(s.length + 1) : t}`;
+}
 
-/** Whether Oh My Pi's tool `name` is the Inbox's own: its extension's tool, or a tool of the Inbox's MCP server. */
+let inboxMcpNames: Set<string> | null = null;
+
+/**
+ * The Inbox MCP server's tools as Oh My Pi names them: each tool it can serve (`INBOX_MCP_TOOLS`, and `inbox_help`)
+ * under its server name (`INBOX_MCP_SERVER_NAME`). Made when first asked.
+ */
+function ompInboxMcpNames(): Set<string> {
+  inboxMcpNames ??= new Set([...INBOX_MCP_TOOLS, INBOX_HELP_TOOL].map((tool) => ompMcpToolName(INBOX_MCP_SERVER_NAME, tool)));
+  return inboxMcpNames;
+}
+
+/**
+ * Whether Oh My Pi's tool `name` is the Inbox's own: its extension's tool, or exactly one of the Inbox MCP server's
+ * tools (another server whose name merely starts the same is not).
+ */
 export function ompInboxTool(name: string): boolean {
-  return name === INBOX_TOOL_NAME || name.startsWith(OMP_INBOX_MCP_PREFIX);
+  return name === INBOX_TOOL_NAME || ompInboxMcpNames().has(name);
 }
 
 /**

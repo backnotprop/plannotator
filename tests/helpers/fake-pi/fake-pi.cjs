@@ -379,7 +379,12 @@ async function askDialog() {
   // Oh My Pi's `form` (its `ask` tool in RPC mode) has no title: the whole form as HTML.
   const method = spec.method || "select";
   out({ type: "extension_ui_request", id, method, ...(method === "form" ? { html: spec.html ?? `<form><h1>${spec.title}</h1></form>` } : { title: spec.title }), ...(spec.options ? { options: spec.options } : {}) });
-  const answered = await Promise.race([got, sleep(10_000).then(() => null)]);
+  // `cancelAfterMs`: Oh My Pi closes the dialog itself (the turn aborted, its timeout), telling the client to drop it.
+  const closed = spec.cancelAfterMs === undefined ? new Promise(() => {}) : sleep(spec.cancelAfterMs).then(() => {
+    out({ type: "extension_ui_request", id: crypto.randomUUID(), method: "cancel", targetId: id });
+    return { closedByAgent: true };
+  });
+  const answered = await Promise.race([got, closed, sleep(spec.waitMs ?? 10_000).then(() => null)]);
   append("dialogs.jsonl", { sessionId, title: spec.title, response: answered });
   return { answered };
 }
@@ -594,4 +599,4 @@ if (held) {
   });
 }
 // A turn as the session starts (config `turnOnStart`), as an extension's own prompt would run one.
-if (!terminal && config().turnOnStart) setTimeout(() => void localTurn(), 200);
+if (!terminal && config().turnOnStart) setTimeout(() => void localTurn(), config().turnOnStartMs ?? 200);

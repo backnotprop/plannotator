@@ -530,27 +530,46 @@ describe("Codex through the launch engine, against the fake codex", () => {
     const root = await t.send("Tidy the readme.");
     const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
     const starts = t.fake.rpc("thread/start");
-    expect(starts).toHaveLength(2);
-    expect(starts[0]!.params.approvalPolicy).toBe("never");
-    // Again without the Inbox's additions: Codex's own approvals and sandbox.
-    expect(starts[1]!.params.approvalPolicy).toBeUndefined();
-    expect(starts[1]!.params.sandbox).toBeUndefined();
+    const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
+    // Full permissions with the tools' approval, then full permissions alone, then the tools' approval alone.
+    expect(starts.map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
+      ["never", "approve"],
+      ["never", null],
+      [null, "approve"],
+    ]);
+    // The start that went: Codex's own approvals and sandbox.
+    expect(starts[2]!.params.sandbox).toBeUndefined();
     expect(t.store.message(root.id)!.to).toEqual({ host: "codex", session: thread });
     expect(t.store.message(root.id)!.launch!.error ?? null).toBeNull();
     expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
     expect(notesOf(t, root)).toEqual(["Codex didn't accept full permissions here (“approval policy never is not allowed here”), so it started with your own Codex settings."]);
     await until("the root went in as a turn", () => t.fake.turnTexts().some((text) => text.includes("Tidy the readme.")));
-    // Only full permissions were dropped: the Inbox's own tools still need no approval.
-    expect(starts[1]!.params.config["mcp_servers.plannotator-inbox.default_tools_approval_mode"]).toBe("approve");
   });
 
-  test("a Codex that refuses full permissions and the Inbox tools' approval: full permissions dropped first, then the tools' approval too", async () => {
+  test("a Codex that refuses only the Inbox tools' approval still starts with full permissions: no note, recorded full", async () => {
+    const t = setup({ full: true, state: { refuseToolsApproval: true } });
+    const root = await t.send("Tidy the readme.");
+    await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
+    const starts = t.fake.rpc("thread/start");
+    expect(starts.map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
+      ["never", "approve"],
+      ["never", null],
+    ]);
+    expect(starts[1]!.params.sandbox).toBe("danger-full-access");
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    await until("the root went in as a turn", () => t.fake.turnTexts().some((text) => text.includes("Tidy the readme.")));
+    expect(notesOf(t, root)).toEqual([]);
+  });
+
+  test("a Codex that refuses full permissions and the Inbox tools' approval: the tools' approval dropped first, then full permissions, then both", async () => {
     const t = setup({ full: true, state: { refuseNever: true, refuseToolsApproval: true } });
     const root = await t.send("Tidy the readme.");
     await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
     const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
     expect(t.fake.rpc("thread/start").map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
       ["never", "approve"],
+      ["never", null],
       [null, "approve"],
       [null, null],
     ]);
@@ -577,8 +596,8 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("recorded not full", () => t.store.message(root.id)!.launch!.full_permissions === undefined);
     await resumeOnce(2);
     const resumes = t.fake.rpc("thread/resume").filter((call) => call.params.threadId === thread);
-    // The first resume asked for full permissions and then without; the second never asked again.
-    expect(resumes.map((call) => call.params.approvalPolicy ?? null)).toEqual(["never", null, null]);
+    // The first resume asked for full permissions (with the tools' approval, then alone) and then without; the second never asked again.
+    expect(resumes.map((call) => call.params.approvalPolicy ?? null)).toEqual(["never", "never", null, null]);
     expect(notesOf(t, root).filter((body) => body.startsWith("Codex didn't accept full permissions"))).toHaveLength(1);
     expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
   }, 40_000);

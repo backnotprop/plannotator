@@ -345,7 +345,8 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(cards(t, root)).toEqual([]);
     expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
     await until("the first turn over", () => t.fake.turns().length === 1);
-    t.store.sendReply(root.id, { words: "Then APPROVE:github_create_issue it.", idempotency_key: "reply-1" });
+    // A tool whose id only starts like the Inbox's (an MCP server `plannotator` with a tool `inbox_extras`): a card.
+    t.store.sendReply(root.id, { words: "Then APPROVE:plannotator_inbox_extras it.", idempotency_key: "reply-1" });
     await until("the other tool's card", () => cards(t, root).length === 1);
     expect(replies(t)).toEqual(["once"]);
   }, 20_000);

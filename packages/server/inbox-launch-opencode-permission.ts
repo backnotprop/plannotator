@@ -36,6 +36,11 @@ export function openCodePermissionEvent(asked: OpenCodePermissionAsked, cwd: str
  * Asks the Inbox allows itself, never as a card: the session's own Inbox tool (`plannotator_inbox`, its action as
  * OpenCode names a tool's permission), and any ask of a launch with full permissions. Always `once`, never `always`
  * (that would save a rule past the session).
+ *
+ * The action must be exactly that name. The ask carries nothing else that tells which plugin or MCP server the tool
+ * is from (its id, session, action, resources and save; the SDK's own type adds metadata and the call's message and
+ * call ids, no server), so an MCP server `plannotator` with a tool `inbox`, which OpenCode names the same, can't be
+ * told apart here.
  */
 export function openCodeAllowsAtOnce(root: Pick<InboxMessage, "launch">, asked: Pick<OpenCodePermissionAsked, "action">): boolean {
   return asked.action === INBOX_TOOL_NAME || root.launch?.full_permissions === true;

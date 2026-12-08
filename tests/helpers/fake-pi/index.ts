@@ -40,8 +40,11 @@ export interface FakePiConfig {
   noConnect?: boolean;
   /** The RPC process answers its first `get_state` this much later (ms): a Pi slow to come up. */
   readyDelayMs?: number;
-  /** Each turn first asks this extension dialog over RPC, and waits for the answer (10 s at most). */
-  dialog?: { method?: "select" | "confirm" | "input" | "editor" | "form"; title: string; options?: string[]; html?: string } | null;
+  /**
+   * Each turn first asks this extension dialog over RPC, and waits for the answer (`waitMs`, default 10 s, at most).
+   * `cancelAfterMs`: Oh My Pi closes it itself then (an RPC `cancel` naming it), as when the turn is aborted.
+   */
+  dialog?: { method?: "select" | "confirm" | "input" | "editor" | "form"; title: string; options?: string[]; html?: string; cancelAfterMs?: number; waitMs?: number } | null;
   /** Ask `dialog` once as the session starts, before any turn (an extension's session_start). */
   dialogOnStart?: boolean;
   /** How long a turn works before it answers (ms, default 600). */
@@ -60,6 +63,8 @@ export interface FakePiConfig {
   settles?: boolean;
   /** One turn of the RPC process's own as the session starts (no Inbox message). */
   turnOnStart?: boolean;
+  /** When that turn starts (ms after the process, default 200). */
+  turnOnStartMs?: number;
   /** Oh My Pi only: a start with no `--resume` reopens the newest session in its folder (its Auto Resume setting). */
   autoResume?: boolean;
   /** Oh My Pi only: RPC `new_session` is refused (an extension cancelled it); the session stays. */
@@ -98,7 +103,7 @@ export interface FakePi {
   /** The terminal Pis it ran (`pi --session-id` without `--mode rpc`). */
   terminals(): FakePiCall[];
   delivered(): string[];
-  dialogs(): { sessionId: string; title: string; response: { cancelled?: boolean; value?: string; confirmed?: boolean } | null }[];
+  dialogs(): { sessionId: string; title: string; response: { cancelled?: boolean; value?: string; confirmed?: boolean; closedByAgent?: boolean } | null }[];
   exits(): { sessionId: string; pid: number; why: string; aborted?: boolean; terminal?: boolean; at: number }[];
   /** Oh My Pi only: the commands whose turn `new_session` cancelled (delivered, never answered). */
   cancelled(): { id: string; sessionId: string; at: number }[];

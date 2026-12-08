@@ -712,8 +712,8 @@ export function createCodexLaunchHost(
     return Object.keys(config).length > 0 ? config : null;
   };
 
-  /** What of the Inbox's own a thread opens with: full permissions and its tools' approval, only the tools' approval, or neither. */
-  type CodexAdditions = "full" | "tools" | "none";
+  /** What of the Inbox's own a thread opens with: full permissions (`full`), its tools needing no approval (`tools`). */
+  type CodexAdditions = { full: boolean; tools: boolean };
   /** `refusedFull`: the launch wanted full permissions, Codex refused them, and the thread runs in the person's own settings. */
   type SpawnResult = { ok: true; thread: string; refusedFull?: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
   /**
@@ -803,15 +803,20 @@ export function createCodexLaunchHost(
       if (account && codexSignedOut(account)) return await fail(CODEX_SIGNED_OUT);
       const model = codexThreadChoice(launch).model;
       // The Inbox's additions: full permissions when the launch has them, and its own tools needing no approval. A
-      // Codex that refuses them gets the thread again with less, full permissions dropped first, then the tools'
-      // approval too: they never cost a start.
+      // Codex that refuses them gets the thread again with less: the tools' approval dropped first (an older Codex may
+      // not know its key, and full permissions alone still start full), then full permissions, then both. They never
+      // cost a start; the launch counts as refused full permissions only when full permissions alone were refused.
       const chosen = (adds: CodexAdditions) => {
-        const config = threadConfig(launch, adds !== "none");
-        return { ...(model ? { model } : {}), ...(adds === "full" ? codexFullParams(launch) : {}), ...(config ? { config } : {}) };
+        const config = threadConfig(launch, adds.tools);
+        return { ...(model ? { model } : {}), ...(adds.full ? codexFullParams(launch) : {}), ...(config ? { config } : {}) };
       };
       const open = (adds: CodexAdditions) =>
         thread ? request(p, "thread/resume", { threadId: thread, ...chosen(adds) }, readyMs) : request(p, "thread/start", { cwd: launch.folder, ...chosen(adds) }, readyMs);
-      const tries: CodexAdditions[] = launch.full_permissions === true ? ["full", "tools", "none"] : ["tools", "none"];
+      const tries: CodexAdditions[] = [
+        ...(launch.full_permissions === true ? [{ full: true, tools: true }, { full: true, tools: false }] : []),
+        { full: false, tools: true },
+        { full: false, tools: false },
+      ];
       let refusedFull: string | undefined;
       let opened: Rpc | undefined;
       for (const [at, adds] of tries.entries()) {
@@ -821,8 +826,10 @@ export function createCodexLaunchHost(
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           if (!(error instanceof RpcError) || error.timedOut || p.exited || /active writer/i.test(message) || at === tries.length - 1) throw error;
-          ctx.startLog(launch.id, `${thread ? "thread/resume" : "thread/start"} refused (${message.slice(0, 500)}); again without ${adds === "full" ? "full permissions" : "the Inbox tools' approval"}`);
-          if (adds === "full") refusedFull = message;
+          const next = tries[at + 1]!;
+          const keeps = [...(next.full ? ["full permissions"] : []), ...(next.tools ? ["the Inbox tools' approval"] : [])].join(" and ") || "neither";
+          ctx.startLog(launch.id, `${thread ? "thread/resume" : "thread/start"} refused (${message.slice(0, 500)}); again with ${keeps}`);
+          if (adds.full && !adds.tools) refusedFull = message;
         }
       }
       if (refusedFull !== undefined) ctx.log(`Inbox launch ${launch.id}: Codex refused full permissions; it runs with the person's own Codex settings`);
