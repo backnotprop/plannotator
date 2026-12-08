@@ -69,10 +69,17 @@
 .sp-more { width: 30px; height: 30px; flex: none; }
 .sp-conn { margin: -4px 0 0; display: flex; align-items: center; gap: 6px; min-height: 28px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
 .sp-conn > svg.ib-ic { flex: none; }
+/* Words that wrap keep the mark and the action on their first line: every part sits on a 28px first line. */
+.sp-conn { align-items: flex-start; }
+.sp-conn > span:not(.ib-tipwrap) { padding: 4px 0; line-height: 20px; }
+.sp-conn > svg.ib-ic { margin-top: 7px; }
+.sp-conn > :is(.sp-act, .ib-tipwrap) { margin-top: -2px; }
 .sp-conn:not([data-super-github="ok"]) { color: var(--muted-foreground); }
 .sp-conn[data-super-github="ok"] > svg.ib-ic { color: var(--success, oklch(0.6 0.15 150)); }
 /* The one action on a line (the connection, a failed top line): quiet, at the line's end. */
 .sp-act { height: 26px; padding: 0 8px; margin-left: auto; flex: none; }
+/* A Tip wraps the action in a span, so the span is the line's flex item: it takes the push to the end. */
+.ib-tipwrap:has(> .sp-act) { margin-left: auto; }
 .sp-tried { margin: -6px 0 0 20px; display: flex; flex-direction: column; gap: 0; }
 p.sp-tried { margin-top: -6px; }
 .sp-tried .sp-recent { padding-top: 4px; }
@@ -105,4 +112,11 @@ p.sp-tried { margin-top: -6px; }
   .sp-sources, .sp-starters { grid-template-columns: minmax(0, 1fr); }
   .sp-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .sp-k { padding-top: 8px; }
+  /* One row of choices on a phone: each label wraps inside its own segment rather than the control wrapping. */
+  .sp-dlg .ib-seg { display: flex; flex-wrap: nowrap; width: 100%; }
+  .sp-dlg .ib-seg-o { flex: 1 1 auto; min-width: 0; justify-content: center; text-align: center; height: auto; min-height: 28px; padding-block: 5px; white-space: normal; line-height: 1.35; }
+  /* Back, Cancel and the main button fit inside the dialog. */
+  .sp-foot { gap: 6px; }
+  .sp-foot > .ib-btn { padding-inline: 10px; }
+  .sp-foot > .ib-btn.ib-ghost { padding-inline: 8px; margin-left: -8px; }
 }
