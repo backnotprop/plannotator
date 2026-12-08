@@ -14,13 +14,17 @@ function Choices<T extends string>({ label, value, options, onChange, name, off 
     <div className="ib-cp-choices" role="radiogroup" aria-label={label} data-review-choices={name}>
       {options.map(([id, words]) => {
         const why = off?.find((o) => o.id === id)?.why;
+        const whyId = `${group}-${id}-why`;
+        // A choice this work can't have (a branch not checked out has no Uncommitted) stays focusable and says why: to a
+        // screen reader and the keyboard through its description, on hover in its Tip, on a phone in a line under the row.
+        // Pressing it does nothing.
         const choice = (
           <label key={id} className="ib-cp-choice" data-on={id === value ? '' : undefined} data-off={why ? '' : undefined}>
-            <input type="radio" name={group} checked={id === value} disabled={!!why} onChange={() => onChange(id)} data-review-choice={id} />
+            <input type="radio" name={group} checked={id === value} aria-disabled={why ? true : undefined} aria-describedby={why ? whyId : undefined} onClick={why ? (event) => event.preventDefault() : undefined} onChange={() => !why && onChange(id)} data-review-choice={id} />
             {words}
+            {why && <span id={whyId} className="ib-cp-srwhy">{why}</span>}
           </label>
         );
-        // A choice this work can't have (a branch not checked out has no Uncommitted) says why on hover and on focus.
         return why ? <Tip key={id} content={why}>{choice}</Tip> : choice;
       })}
     </div>
@@ -30,7 +34,8 @@ function Choices<T extends string>({ label, value, options, onChange, name, off 
 /** No visible label: each control says what it asks. */
 const Row = ({ children }: { children: ReactNode }) => <div className="ib-cp-to ib-cp-rvrow">{children}</div>;
 
-function SummaryLine({ summary }: { summary: ReviewSummary }) {
+function SummaryLine({ summary, failed }: { summary: ReviewSummary; failed?: string | null }) {
+  if (failed) return <span className="ib-cp-rvsize" data-review-size="" data-review-size-failed="">{failed}</span>;
   if (!summary) return null;
   if (!summary.git) return <span className="ib-cp-rvsize" data-review-size="">Not a git repository</span>;
   if (summary.files === 0) return <span className="ib-cp-rvsize" data-review-size="">No changes</span>;
@@ -219,6 +224,10 @@ export function ReviewRows(props: {
   where?: ReactNode;
   baseWord?: ReactNode;
   changesOff?: readonly { id: string; why: string }[];
+  /** Quiet lines under the Changes row (ReviewWhere.tsx): why a choice is greyed on a phone; To can't be in the worktree. */
+  note?: ReactNode;
+  /** The summary's read was refused: the server's words in the size's place. */
+  summaryFailed?: string | null;
 }) {
   const { kind, pick, menu, onMenu, linkRead: read, linkChosen } = props;
   const linkPull = linkChosen && read?.ok ? read : null;
@@ -234,9 +243,10 @@ export function ReviewRows(props: {
         <Row>
           <Choices label="Changes" name="changes" value={props.changes} onChange={props.onChanges} off={props.changesOff} options={[['uncommitted', 'Uncommitted'], ['last', 'Last commit'], ['branch', 'Whole branch']]} />
           {props.baseWord}
-          <SummaryLine summary={props.summary} />
+          <SummaryLine summary={props.summary} failed={props.summaryFailed} />
         </Row>
       ) : null}
+      {kind === 'local' && props.note}
       {kind === 'local' && !!props.yourReview && (
         <Row>
           <span className="ib-cp-rvmine" data-review-yours={props.yourReview}>

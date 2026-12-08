@@ -182,10 +182,13 @@ export function localReviewAsk(input: { ask?: ReviewBoxRequest['ask']; words: st
  * The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here.
  * `folder`: a worktree New review's Branch row picked (not the project's own checkout), named after the branch.
  */
-export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; folder?: string | null; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
+export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; folder?: string | null; notOut?: boolean; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
   const where = input.project ? ` in ${input.project}` : '';
-  const inFolder = input.folder ? `, in ${input.folder}` : '';
-  const on = input.branch ? (input.changes === 'branch' && input.base ? ` (${input.branch}, against ${input.base}${inFolder})` : ` (on ${input.branch}${inFolder})`) : input.folder ? ` (in ${input.folder})` : '';
+  // A worktree on no branch (its summary names `HEAD`): "no branch", never a branch called HEAD. A branch that is not
+  // checked out says so, so an agent never reviews its own checkout in its place.
+  const branch = input.folder && input.branch === 'HEAD' ? 'no branch' : input.branch;
+  const tail = input.folder ? `, in ${input.folder}` : input.notOut ? ', not checked out' : '';
+  const on = branch ? (input.changes === 'branch' && input.base ? ` (${branch}, against ${input.base}${tail})` : branch === 'no branch' ? ` (no branch${tail})` : ` (on ${branch}${tail})`) : input.folder ? ` (in ${input.folder})` : '';
   const words = input.words.trim();
   // The person's own comments from the review page come last, as a review's feedback does after its words.
   const feedback = input.feedback?.trim() ?? '';

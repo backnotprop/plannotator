@@ -10,7 +10,10 @@
  *  - the summary's numbers not the page's: the summary's Whole branch read two dots (`main..HEAD`, which counts what
  *    main gained since) where the page reads three (from the merge base), or a worktree's, a branch's last commit or a
  *    base picked read anywhere but where the page reads them;
- *  - the refs answer without the project's own checkout and its branch.
+ *  - the refs answer without the project's own checkout and its branch, without whether the default branch is a local
+ *    one, or naming a worktree as startable that the launch would refuse;
+ *  - a branch's first commit (no parent) failing as its Last commit;
+ *  - a worktree path holding a newline read as two entries (`git worktree list` without `-z`).
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -145,5 +148,52 @@ describe("New review's Branch row: what the server takes", () => {
     // Whole branch on a checked-out branch: from the merge base, so what main gained since it left is not counted.
     const whole = await readInboxReviewChanges(h.notes, "branch");
     expect([whole.files, whole.base, whole.branch]).toEqual([1, "main", "release/0.9"]);
+    // The project's own checkout on a branch of its own: its Whole branch (the box reads its HEAD, the page its branch by ref).
+    git(h.repo, ["checkout", "--quiet", "-b", "feat/own-berths", "main"]);
+    commit(h.repo, "berths.ts", "export const own = 1;\n");
+    const ownWhole = await readInboxReviewChanges(h.repo, "branch");
+    const ownPage = await work.diff(p, "feat/own-berths");
+    expect([ownWhole.branch, ownWhole.base, ownWhole.files > 0]).toEqual(["feat/own-berths", "main", true]);
+    expect({ files: ownWhole.files, additions: ownWhole.additions, deletions: ownWhole.deletions }).toEqual(size(ownPage!.patch));
+  });
+
+  test("a branch whose only commit has no parent: its last commit is read against the empty tree, the box's and the page's alike", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "review-where-root-")));
+    const repo = join(root, "quill-docs");
+    mkdirSync(repo);
+    git(repo, ["init", "--quiet", "-b", "main"]);
+    commit(repo, "readme.md", "# quill\n");
+    git(repo, ["checkout", "--quiet", "--orphan", "fresh-start"]);
+    git(repo, ["rm", "--quiet", "-r", "--cached", "."]);
+    commit(repo, "start.md", "a first line\nand a second\n");
+    git(repo, ["checkout", "--quiet", "-f", "main"]);
+    const { p, work } = services(repo);
+    const summary = await readInboxReviewChanges(repo, "last", "fresh-start");
+    const page = await work.diff(p, "fresh-start", true);
+    expect([summary.files, summary.additions]).toEqual([1, 2]);
+    expect(page!.patch).toContain("+a first line");
+    expect(inboxReviewPatchSize(page!.patch)).toEqual({ files: summary.files, additions: summary.additions, deletions: summary.deletions });
+  });
+
+  test("the refs answer: the default branch read by ref only when local; a worktree a session may start in, by the launch's own rule", async () => {
+    const h = harbor();
+    const p = project(h.repo);
+    const asked: string[] = [];
+    const refs = createInboxLocalRefs({ runtime, projects: () => [p], project: () => p, skip: () => false, pickedFolder: async (folder) => (asked.push(folder), folder === h.notes ? folder : null) });
+    const answer = await refs.refs(p);
+    expect(answer!.base_local).toBe(true);
+    expect(answer!.startable).toEqual([h.notes]);
+    expect(asked.sort()).toEqual([h.notes, h.uploader, h.detached].sort());
+  });
+
+  test("a worktree whose folder name holds a newline is one entry, never a forged second one", async () => {
+    const h = harbor();
+    const odd = join(h.root, "harbor\nworktree /etc");
+    git(h.repo, ["worktree", "add", "--quiet", "--detach", odd, "main"]);
+    const { p, refs } = services(h.repo);
+    const folders = (await refs.refs(p))!.folders.map((row) => row.folder);
+    expect(folders).toContain(odd);
+    expect(folders).not.toContain("/etc");
+    expect(await refs.where(p, { folder: "/etc", branch: null, base: null })).toEqual({ refused: REVIEW_WHERE_FOLDER_REFUSED });
   });
 });

@@ -26,19 +26,32 @@ export interface LocalReviewWork {
   changes: InboxReviewChanges;
   branch: string | null;
   folder?: string | null;
+  /** Whole branch only: a base New review's "since" picked, when it is not the default branch (none: the default). */
+  base?: string | null;
 }
 
 /** The work a row's address names (not a folder's: New review has no folder to review). */
 export function localReviewWorkOf(open: LocalOpen): LocalReviewWork {
-  if (open.folder && open.changes) return { project: open.project, changes: open.changes, branch: null, folder: open.folder };
-  if (open.branch) return { project: open.project, changes: open.changes === 'last' ? 'last' : 'branch', branch: open.branch };
+  if (open.folder && open.changes) return { project: open.project, changes: open.changes, branch: null, folder: open.folder, ...(open.changes === 'branch' && open.base ? { base: open.base } : {}) };
+  if (open.branch) return { project: open.project, changes: open.changes === 'last' ? 'last' : 'branch', branch: open.branch, ...(open.changes !== 'last' && open.base ? { base: open.base } : {}) };
   return { project: open.project, changes: open.changes === 'last' ? 'last' : 'uncommitted', branch: null };
 }
 
-/** A work's own name, as the server keys it: the same work in two windows is one, a worktree's never the checkout's. */
-export const localReviewWorkKey = (work: LocalReviewWork) => `${work.project}:${work.changes}:${work.branch ?? ''}${work.folder ? `:${work.folder}` : ''}`;
+/**
+ * What names the work on the wire, the ONE place both the read's query and the write's body come from, so a write can
+ * never land on other work than the read (a worktree's on the checkout's). The default base names none.
+ */
+export function localReviewWorkFields(work: LocalReviewWork): Record<string, string> {
+  return { project: work.project, changes: work.changes, ...(work.branch ? { branch: work.branch } : {}), ...(work.folder ? { folder: work.folder } : {}), ...(work.base && work.changes === 'branch' ? { base: work.base } : {}) };
+}
 
-const workQuery = (work: LocalReviewWork) => `project=${encodeURIComponent(work.project)}&changes=${work.changes}${work.branch ? `&branch=${encodeURIComponent(work.branch)}` : ''}${work.folder ? `&folder=${encodeURIComponent(work.folder)}` : ''}`;
+/**
+ * A work's own name, as the server keys it (inbox-local-review.ts `localReviewKey`): the same work in two windows is
+ * one, a worktree's never the checkout's, a base picked never the default's. Work on the default base keys as before.
+ */
+export const localReviewWorkKey = (work: LocalReviewWork) => `${work.project}:${work.changes}:${work.branch ?? ''}${work.base && work.changes === 'branch' ? `@${work.base}` : ''}${work.folder ? `:${work.folder}` : ''}`;
+
+const workQuery = (work: LocalReviewWork) => new URLSearchParams(localReviewWorkFields(work)).toString();
 
 /** The comments kept for the work, and the revision a write on them names. */
 export interface LocalReviewKept {
@@ -56,7 +69,7 @@ export async function readLocalReviewComments(work: LocalReviewWork, signal?: Ab
  * window's write since: refused (`local_review_stale`), nothing written.
  */
 export async function keepLocalReviewComments(work: LocalReviewWork, comments: readonly CodeAnnotation[], rev: number): Promise<{ rev: number }> {
-  const answer = await post<{ rev?: unknown }>(inboxUrl('/reviews/local/comments'), { project: work.project, changes: work.changes, ...(work.branch ? { branch: work.branch } : {}), rev, comments });
+  const answer = await post<{ rev?: unknown }>(inboxUrl('/reviews/local/comments'), { ...localReviewWorkFields(work), rev, comments });
   return { rev: typeof answer.rev === 'number' ? answer.rev : 0 };
 }
 

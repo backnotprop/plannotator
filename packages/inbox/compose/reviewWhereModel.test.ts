@@ -10,8 +10,9 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { InboxLocalRefsAnswer } from '@plannotator/core/inbox-types';
-import { localReviewWorkKey, localReviewWorkOf } from '../pulls/localReviewComments';
-import { reviewBoxOfOpen, reviewBranchItems, reviewBranchTitle, reviewBranchWhere, reviewWhereOpen } from './reviewWhereModel';
+import { localReviewWorkFields, localReviewWorkKey, localReviewWorkOf } from '../pulls/localReviewComments';
+import { localReviewMessage } from './reviewBox';
+import { reviewBases, reviewBoxOfOpen, reviewBranchItems, reviewBranchTitle, reviewBranchWhere, reviewFolderBranch, reviewToInFolder, reviewWhereOpen } from './reviewWhereModel';
 
 const NOTES = '/work/harbor-release-notes';
 const comments = { work: { project: 'prj_h', changes: 'uncommitted' as const, branch: null }, count: 2, feedback: 'Two comments.', onSent: () => {} };
@@ -26,6 +27,20 @@ describe('the review page: which work its comments are on', () => {
     const refWhole = localReviewWorkKey(localReviewWorkOf({ project: 'prj_h', branch: 'feat/tide-alerts' }));
     expect([own, ownLast, refWhole]).toEqual(['prj_h:uncommitted:', 'prj_h:last:', 'prj_h:branch:feat/tide-alerts']);
     expect(new Set([own, ownLast, tree, treeLast, refLast, refWhole]).size).toBe(6);
+  });
+
+  test('a base picked is its own work; the default base (named by none) keys exactly as before', () => {
+    const whole = localReviewWorkOf({ project: 'prj_h', branch: 'feat/tide-alerts' });
+    const since = localReviewWorkOf({ project: 'prj_h', branch: 'feat/tide-alerts', base: 'release/0.9' });
+    const treeSince = localReviewWorkOf({ project: 'prj_h', branch: null, folder: NOTES, changes: 'branch', base: 'release/0.9' });
+    expect(localReviewWorkKey(whole)).toBe('prj_h:branch:feat/tide-alerts');
+    expect(localReviewWorkKey(since)).toBe('prj_h:branch:feat/tide-alerts@release/0.9');
+    expect(localReviewWorkKey(treeSince)).toBe(`prj_h:branch:@release/0.9:${NOTES}`);
+    // What names the work on the wire: the base only when picked, so the default base's read and write are as before.
+    expect(localReviewWorkFields(whole)).toEqual({ project: 'prj_h', changes: 'branch', branch: 'feat/tide-alerts' });
+    expect(localReviewWorkFields(since)).toEqual({ project: 'prj_h', changes: 'branch', branch: 'feat/tide-alerts', base: 'release/0.9' });
+    // A branch's last commit never carries a base.
+    expect(localReviewWorkOf({ project: 'prj_h', branch: 'feat/tide-alerts', changes: 'last', base: 'release/0.9' }).base).toBeUndefined();
   });
 });
 
@@ -43,6 +58,7 @@ describe('the Branch menu', () => {
     ({
       project_id: 'prj_h',
       base: 'main',
+      base_local: true,
       own: { folder: '/work/harbor', branch: own },
       folders: folders.map((f) => ({ project_id: 'prj_h', kind: 'folder', branch: f.branch, base: 'main', at: '2026-12-08T09:00:00.000Z', ahead: null, folder: f.folder })),
       branches: branches.map((branch) => ({ project_id: 'prj_h', kind: 'branch', branch, base: 'main', at: '2026-12-08T09:00:00.000Z', ahead: 1 })),
@@ -61,5 +77,47 @@ describe('the Branch menu', () => {
 
   test('an older Inbox (no own checkout in its answer): no row', () => {
     expect(reviewBranchItems({ ...answer('main', [], []), own: undefined })).toEqual([]);
+  });
+
+  test("a branch the server refuses is absent, as is the default branch when it is only a remote one", () => {
+    const long = `feat/${'x'.repeat(250)}`;
+    const refused = ['feat/émoji', 'fix space', long, 'trailing/', '-dash'];
+    const items = reviewBranchItems(answer('feat/own', [{ branch: 'bad name', folder: '/work/harbor-odd' }, { branch: 'fix/uploader', folder: '/work/harbor-uploader' }], [...refused, 'feat/tide-alerts']));
+    expect(items.map((i) => i.key)).toEqual(['own', 'dir:/work/harbor-uploader', 'ref:main', 'ref:feat/tide-alerts']);
+    // The bases offered pass the same rule.
+    expect(reviewBases(items, 'main', 'feat/own')).toEqual(['main', 'fix/uploader', 'feat/tide-alerts']);
+    // Only `origin/main` here: no local branch to read by ref, so not offered.
+    expect(reviewBranchItems({ ...answer('feat/own', [], ['feat/tide-alerts']), base_local: false }).map((i) => i.key)).toEqual(['own', 'ref:feat/tide-alerts']);
+  });
+});
+
+describe('Review with an agent in a worktree', () => {
+  const target = (session: string, root: string, id = 'prj_h') => ({ session, project: { id, root } });
+  const tree = { path: '/tmp/harbor-notes', real: '/private/tmp/harbor-notes', startable: true };
+  test('an agent working in it is matched by its real path, never another checkout of the project', () => {
+    const targets = [target('ses_main', '/work/harbor'), target('ses_other', '/private/tmp/harbor-notes-2'), target('ses_notes', '/private/tmp/harbor-notes/')];
+    expect(reviewToInFolder(targets, 'claude-code', 'prj_h', tree, '/tmp/harbor-notes', null)).toEqual({ session: 'ses_notes' });
+    expect(reviewToInFolder(targets.slice(0, 2), 'claude-code', 'prj_h', tree, '/tmp/harbor-notes', null)).toMatchObject({ agent: 'claude-code', folder: { path: '/tmp/harbor-notes' } });
+  });
+  test('a worktree no session may start in: no new session there; To stays as for the project', () => {
+    expect(reviewToInFolder([target('ses_main', '/work/harbor')], 'claude-code', 'prj_h', { ...tree, startable: false }, '/tmp/harbor-notes', null)).toBeNull();
+  });
+});
+
+describe("the agent's words for a pick", () => {
+  const base = { changes: 'uncommitted' as const, project: 'harbor', base: 'main', words: '' };
+  const first = (input: Parameters<typeof localReviewMessage>[0]) => localReviewMessage(input).split('\n')[0];
+  test('the default pick reads exactly as before', () => {
+    expect(first({ ...base, branch: 'main' })).toBe('Please send me a guided review of the uncommitted changes in harbor (on main), using /review-curate.');
+    expect(first({ ...base, changes: 'branch', branch: 'feat/own' })).toBe('Please send me a guided review of the whole branch in harbor (feat/own, against main), using /review-curate.');
+  });
+  test('a worktree on no branch says "no branch", and its review names no branch', () => {
+    expect(first({ ...base, branch: 'HEAD', folder: NOTES })).toBe(`Please send me a guided review of the uncommitted changes in harbor (no branch, in ${NOTES}), using /review-curate.`);
+    expect(first({ ...base, changes: 'branch', branch: 'HEAD', folder: NOTES })).toBe(`Please send me a guided review of the whole branch in harbor (no branch, against main, in ${NOTES}), using /review-curate.`);
+    expect([reviewFolderBranch('HEAD', NOTES), reviewFolderBranch('release/0.9', NOTES), reviewFolderBranch('HEAD', null)]).toEqual([null, 'release/0.9', 'HEAD']);
+  });
+  test('a branch not checked out says so', () => {
+    expect(first({ ...base, changes: 'last', branch: 'feat/tide-alerts', notOut: true })).toBe('Please send me a guided review of the last commit in harbor (on feat/tide-alerts, not checked out), using /review-curate.');
+    expect(first({ ...base, changes: 'branch', branch: 'feat/tide-alerts', notOut: true })).toBe('Please send me a guided review of the whole branch in harbor (feat/tide-alerts, against main, not checked out), using /review-curate.');
   });
 });

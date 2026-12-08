@@ -17,7 +17,8 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { StartThreadInput } from '../api';
-import { forgetUnsentReview } from './reviewBox';
+import { forgetUnsentReview, type ReviewBoxRequest } from './reviewBox';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./ComposeDialog') : {}) as typeof import('./ComposeDialog');
@@ -44,9 +45,14 @@ const transport = (started: StartThreadInput[]) => ({
   uploads: false,
 });
 const row = (branch: string | null, folder: string | null, at: string) => ({ project_id: 'prj_h', kind: folder ? 'folder' : 'branch', branch, base: 'main', at, ahead: 2, ...(folder ? { folder } : {}) });
+const UPLOADER = '/home/charlie/harbor-uploader-fix';
+let refused: string | null = null;
+let refsNow: Record<string, unknown> | null = null;
 const refs = {
   project_id: 'prj_h',
   base: 'main',
+  base_local: true,
+  startable: [] as string[],
   own: { folder: '/home/charlie/harbor', branch: 'main' },
   folders: [row('fix/uploader', '/home/charlie/harbor-uploader-fix', '2026-12-08T09:00:00.000Z'), row('release/0.9', NOTES, '2026-12-08T08:00:00.000Z')],
   branches: [row('chore/bump-deps', null, '2026-12-07T08:00:00.000Z'), row('feat/tide-alerts', null, '2026-12-06T08:00:00.000Z')],
@@ -57,13 +63,16 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   reads = [];
   git = true;
+  refused = null;
+  refsNow = null;
   window.localStorage.clear();
   window.history.replaceState(null, '', '/#');
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://127.0.0.1');
-    if (url.pathname.endsWith('/reviews/local/refs')) return git ? Response.json({ serverSession: 's', ...refs }) : Response.json({ error: 'not git', code: 'not_git' }, { status: 404 });
+    if (url.pathname.endsWith('/reviews/local/refs')) return git ? Response.json({ serverSession: 's', ...(refsNow ?? refs) }) : Response.json({ error: 'not git', code: 'not_git' }, { status: 404 });
     if (url.pathname.endsWith('/reviews/changes')) {
       reads.push(url.searchParams);
+      if (refused) return Response.json({ error: refused, code: 'git_failed' }, { status: 500 });
       const named = url.searchParams.get('branch') ?? (url.searchParams.get('folder') === NOTES ? 'release/0.9' : 'main');
       return Response.json({ git, files: 3, additions: 7, deletions: 2, branch: git ? named : null, base: git ? (url.searchParams.get('base') ?? 'main') : null });
     }
@@ -89,7 +98,7 @@ async function settle() {
   }
 }
 
-function open(started: StartThreadInput[]) {
+function open(started: StartThreadInput[], options: { phone?: boolean; review?: ReviewBoxRequest } = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -97,7 +106,7 @@ function open(started: StartThreadInput[]) {
     root.render(
       <SidebarProvider>
         <div className="pn-inbox">
-          <ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_h', root: '/home/charlie/harbor', name: 'harbor' }} lastSent="ses_fern" home="/home/charlie" transport={transport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />
+          <ComposeDialog request={{ review: options.review ?? {} }} phone={!!options.phone} current={{ id: 'prj_h', root: '/home/charlie/harbor', name: 'harbor' }} lastSent="ses_fern" home="/home/charlie" transport={transport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />
         </div>
       </SidebarProvider>,
     );
@@ -148,8 +157,19 @@ test.skipIf(!hasDom)("a branch that isn't checked out: Uncommitted greyed with i
   await pickBranch('ref:feat/tide-alerts');
   expect(words(el('[data-review-where="branch"]'))).toBe('feat/tide-alerts not checked out');
   const uncommitted = el<HTMLInputElement>('[data-review-choice="uncommitted"]');
-  expect([uncommitted.disabled, el<HTMLInputElement>('[data-review-choice="branch"]').checked]).toEqual([true, true]);
+  const why = "feat/tide-alerts isn't checked out anywhere, so it has no uncommitted changes.";
+  // Focusable, said to be unavailable, and why, for the keyboard and a screen reader; never `disabled` (no focus, no reason).
+  expect([uncommitted.disabled, uncommitted.getAttribute('aria-disabled'), el<HTMLInputElement>('[data-review-choice="branch"]').checked]).toEqual([false, 'true', true]);
+  expect(document.getElementById(uncommitted.getAttribute('aria-describedby')!)?.textContent).toBe(why);
+  act(() => uncommitted.focus());
+  expectFocusOn(uncommitted, 'the greyed Uncommitted');
   expect(lastRead()).toEqual({ project: 'prj_h', changes: 'branch', branch: 'feat/tide-alerts' });
+  // Pressing it does nothing: Whole branch stays, nothing more is read.
+  const readsBefore = reads.length;
+  await click('[data-review-choice="uncommitted"]');
+  expect([uncommitted.checked, el<HTMLInputElement>('[data-review-choice="branch"]').checked, reads.length]).toEqual([false, true, readsBefore]);
+  // No line under the row on a desktop: the Tip shows it on hover.
+  expect(has('[data-review-off-why]')).toBe(false);
   const label = uncommitted.closest('label')!;
   await act(async () => {
     label.dispatchEvent(new MouseEvent('mouseenter'));
@@ -231,7 +251,82 @@ test.skipIf(!hasDom)("Review with an agent on a branch that isn't checked out: i
   await click('[data-review-with-agent]');
   expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_harbor');
   await click('[data-compose-send]');
-  expect(started[0]!.body.split('\n')[0]).toBe('Please send me a guided review of the last commit in harbor (on feat/tide-alerts), using /review-curate.');
+  expect(started[0]!.body.split('\n')[0]).toBe('Please send me a guided review of the last commit in harbor (on feat/tide-alerts, not checked out), using /review-curate.');
   expect(started[0]!.review).toMatchObject({ kind: 'local', changes: 'last', branch: 'feat/tide-alerts' });
   expect(started[0]!.review).not.toHaveProperty('folder');
+});
+
+test.skipIf(!hasDom)("the default pick's words and review are as before the Branch row", async () => {
+  const started: StartThreadInput[] = [];
+  open(started);
+  await settle();
+  await click('[data-review-with-agent]');
+  await click('[data-compose-send]');
+  expect(started[0]!.body.split('\n')[0]).toBe('Please send me a guided review of the uncommitted changes in harbor (on main), using /review-curate.');
+  expect(started[0]!.review).toEqual({ kind: 'local', changes: 'uncommitted', branch: 'main', base: 'main', ask: 'guide' });
+});
+
+test.skipIf(!hasDom)('a phone says why Uncommitted is greyed in a line under the row', async () => {
+  open([], { phone: true });
+  await settle();
+  expect(has('[data-review-off-why]')).toBe(false);
+  await pickBranch('ref:feat/tide-alerts');
+  expect(el('[data-review-off-why]').textContent).toBe("feat/tide-alerts isn't checked out anywhere, so it has no uncommitted changes.");
+});
+
+test.skipIf(!hasDom)('the menus: focus goes back to their button; a press outside closes them; the highlighted option is the active descendant', async () => {
+  open([]);
+  await settle();
+  const button = el('[data-review-where="branch"]');
+  await click('[data-review-where="branch"]');
+  const input = el<HTMLInputElement>('[data-review-where-menu] input');
+  expect(document.getElementById(input.getAttribute('aria-activedescendant')!)?.getAttribute('data-review-where-option')).toBe('own');
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  expect(document.getElementById(input.getAttribute('aria-activedescendant')!)?.getAttribute('data-review-where-option')).toBe('dir:/home/charlie/harbor-uploader-fix');
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(has('[data-review-where-menu]')).toBe(false);
+  expectFocusOn(button, 'the Branch button after Escape');
+  await click('[data-review-where="branch"]');
+  await click(`[data-review-where-option="dir:${NOTES}"]`);
+  expectFocusOn(el('[data-review-where="branch"]'), 'the Branch button after a pick');
+  await click('[data-review-where="branch"]');
+  await act(async () => el('[data-review-choices="kind"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  expect(has('[data-review-where-menu]')).toBe(false);
+});
+
+test.skipIf(!hasDom)('"since <base>" with no other base to pick is plain words, never a menu of nothing', async () => {
+  refsNow = { ...refs, folders: [], branches: [] };
+  open([]);
+  await settle();
+  await click('[data-review-choice="branch"]');
+  expect([el('[data-review-base]').textContent, has('[data-review-base] button')]).toEqual(['since main', false]);
+});
+
+test.skipIf(!hasDom)("a summary the server refuses: its words in the size's place, and Open the diff off", async () => {
+  refused = "git couldn't read the branch's diff.";
+  open([]);
+  await settle();
+  await pickBranch('ref:feat/tide-alerts');
+  expect(el('[data-review-size]').textContent).toBe("git couldn't read the branch's diff.");
+  expect(el('[data-review-open-diff]').getAttribute('aria-disabled')).toBe('true');
+  await click('[data-review-open-diff]');
+  expect(window.location.hash).toBe('');
+});
+
+test.skipIf(!hasDom)("Send to an agent from a worktree's review page: To is an agent in that worktree, or the project's with a line saying so", async () => {
+  const started: StartThreadInput[] = [];
+  open(started, { review: { project: 'prj_h', changes: 'uncommitted', where: { folder: NOTES } } });
+  await settle();
+  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_notes');
+  expect(has('[data-review-from-afar]')).toBe(false);
+  await click('[data-compose-send]');
+  expect(started[0]!.body.split('\n')[0]).toBe(`Please send me a guided review of the uncommitted changes in harbor (on release/0.9, in ${NOTES}), using /review-curate.`);
+  expect(started[0]!.review).toMatchObject({ folder: NOTES });
+  act(() => root!.unmount());
+  root = null;
+  // No agent works in the uploader's worktree and none may start there: the project's own agent, told where to look.
+  open([], { review: { project: 'prj_h', changes: 'uncommitted', where: { folder: UPLOADER } } });
+  await settle();
+  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_harbor');
+  expect(el('[data-review-from-afar]').textContent).toBe('The agent will be asked to review harbor-uploader-fix from where it is.');
 });

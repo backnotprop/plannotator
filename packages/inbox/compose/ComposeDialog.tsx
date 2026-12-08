@@ -492,22 +492,22 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   // New review's first step (ReviewFirst.tsx): the folder picked stands for To's project until an agent is chosen.
   const first = useReviewFirst(box, typed, reviewKind, model, current, { dialog: dialogRef, words: textRef });
+  const reviewProject = target?.project ?? start?.project ?? first.project;
+  const where = useReviewWhere(first.holdsTo ? first.folder : null, box, reviewProject?.id, reviewChanges, setReviewChanges, phone); // New review's Branch row (ReviewWhere.tsx), or the review page's `box.where`.
   // New review opens with To filled in (a plain New message never does): the choice above it already says what it is for.
   // `toFilled`: To is the box's own choice, not the person's, so it may move to an agent with changes to review (below).
   const [toFilled, setToFilled] = useState(false);
   useEffect(() => {
-    if (!box || !model || chosen || startPick || first.holdsTo) return; // Asked first: To is in the folder picked (Review with an agent).
+    if (!box || !model || chosen || startPick || first.holdsTo || where.toPending) return; // Asked first: To is in the folder picked (Review with an agent). A worktree's page: once its refs are read.
     const to = where.toIn(composeTargets(projects), launch?.agents[0]?.agent ?? null, lastSent, home) ?? reviewDefaultTo(composeTargets(projects), launch, box.branch?.projectId ?? box.project ?? current?.id ?? null, lastSent, linkScratch && launch?.scratch ? SCRATCH_PICK : undefined);
     if (!to) return;
     setToFilled(true);
     if ('session' in to) setChosen(to.session);
     else setStartPick({ ...to, machine: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box, model, chosen, startPick, projects, launch, first.holdsTo]);
+  }, [box, model, chosen, startPick, projects, launch, first.holdsTo, where.toPending]);
   // What it reviews changed: To follows, since a PR is reviewed from its own project.
   const toFollowsReview = () => (setChosen(null), setStartPick(null), setError(null));
-  const reviewProject = target?.project ?? start?.project ?? first.project;
-  const where = useReviewWhere(first.holdsTo ? first.folder : null, box, reviewProject?.id, reviewChanges, setReviewChanges, phone); // New review's Branch row (ReviewWhere.tsx), or the review page's `box.where`.
   // What a pasted link is, a moment after the typing stops.
   useEffect(() => {
     setLinkRead(null);
@@ -532,7 +532,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     setReviewSummary(null);
     if (!box || reviewKind !== 'local' || !reviewProject?.id) return;
     const read = new AbortController();
-    inboxApi.reviewChanges(reviewProject.id, reviewChanges, read.signal, where.read).then(setReviewSummary, () => setReviewSummary(null));
+    inboxApi.reviewChanges(reviewProject.id, reviewChanges, read.signal, where.read).then(setReviewSummary, (cause: unknown) => (setReviewSummary(null), where.failedRead(cause)));
     return () => read.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!box, reviewKind, reviewProject?.id, reviewChanges, where.readKey]);
@@ -837,7 +837,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           ? walkthroughMessage(body)
           : boxPull || linkOnly
           ? pullHandoffMessage(boxPull?.stack ?? reviewLinkStack(linkOnly!.pull), reviewBoxPullAsk(box.ask, body))
-          : localReviewMessage({ changes: reviewChanges, project: reviewProject?.name ?? null, branch: reviewWork.branch, base: reviewWork.base, folder: where.where?.folder, words: body, ask: box.ask, feedback: reviewWork.comments?.feedback });
+          : localReviewMessage({ changes: reviewChanges, project: reviewProject?.name ?? null, branch: reviewWork.branch, base: reviewWork.base, folder: where.where?.folder, notOut: !!where.where?.ref, words: body, ask: box.ask, feedback: reviewWork.comments?.feedback });
       // Checked first: a PR the Inbox can't keep for that agent is never sent to it.
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
       const skills = transport ? null : await inboxSkillsBlock([words], INBOX_MESSAGE_SKILL_AUDIENCE);
@@ -867,7 +867,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         idempotency_key: sendKey.current,
         ...(linkOnly ? { review: { kind: 'link' as const, url: linkOnly.pull.url, title: linkOnly.pull.title, mine: linkOnly.pull.mine, ask: box?.ask === 'picture_it' ? ('picture_it' as const) : body.trim() ? ('custom' as const) : ('guide' as const) } } : {}),
         ...(box && reviewKind === 'walkthrough' ? { review: { kind: 'walkthrough' as const } } : {}),
-        ...(box && reviewKind === 'local' ? { review: { kind: 'local' as const, changes: reviewChanges, branch: reviewWork.branch, base: reviewWork.base, ...(where.where?.folder ? { folder: where.where.folder } : {}), ask: localReviewAsk({ ask: box.ask, words: body, feedback: reviewWork.comments?.feedback }) } } : {}),
+        ...(box && reviewKind === 'local' ? { review: { kind: 'local' as const, changes: reviewChanges, branch: where.branchOf(reviewWork.branch), base: reviewWork.base, ...(where.where?.folder ? { folder: where.where.folder } : {}), ask: localReviewAsk({ ask: box.ask, words: body, feedback: reviewWork.comments?.feedback }) } } : {}),
         uploads: uploadIds,
         ...named,
         // A second review of the same changes is named too: "… (2)" rather than the request's first line.
@@ -1383,7 +1383,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       }}
       changes={reviewChanges}
       onChanges={setReviewChanges}
-      summary={reviewSummary} yourReview={reviewWork.comments?.count} folderOnly={first.asking && first.folder?.kind === 'folder'} folder={first.asking && <ReviewFolderRow projects={first.projects} folder={first.folder} home={home} phone={phone} onPick={first.pick} />} where={first.asking ? where.rows : null} baseWord={first.asking ? where.baseWord : null} changesOff={first.asking ? where.off : undefined}
+      summary={reviewSummary} yourReview={reviewWork.comments?.count} folderOnly={first.asking && first.folder?.kind === 'folder'} folder={first.asking && <ReviewFolderRow projects={first.projects} folder={first.folder} home={home} phone={phone} onPick={first.pick} />} where={first.asking ? where.rows : null} baseWord={first.asking ? where.baseWord : null} changesOff={first.asking ? where.off : undefined} note={<>{first.asking && where.offLine}{where.noteFor(composeTargets(projects))}</>} summaryFailed={where.failed}
       pulls={props.reviewPulls ?? []}
       pullsRead={props.reviewPullsRead ?? 'read'}
       pick={reviewPick}
@@ -1437,7 +1437,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // The words, what is wrong with them, and the row with Send.
   const firstOpen = first.asking ? (where.open !== undefined ? where.open : reviewOpenOf(first.folder, reviewChanges, reviewSummary)) : null;
   // Asked first: Local's two ways forward in place of the words and Send. Review with an agent puts To in the folder picked.
-  const composer = first.asking ? <ReviewFirstFoot phone={phone} withAgent={reviewWithAgentFor(first.folder)} canOpen={!!firstOpen && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
+  const composer = first.asking ? <ReviewFirstFoot phone={phone} withAgent={reviewWithAgentFor(first.folder)} canOpen={!!firstOpen && !where.failed && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
     const to = first.folder?.kind === 'project' ? (where.toIn(composeTargets(projects), launch?.agents[0]?.agent ?? null, lastSent, home) ?? reviewToIn(composeTargets(projects), launch, first.folder, lastSent)) : null;
     if (to) ('session' in to ? setChosen(to.session) : setStartPick({ ...to, machine: null }));
     first.toAgent(); // Focus moves to the words as the step goes (useReviewFirst).

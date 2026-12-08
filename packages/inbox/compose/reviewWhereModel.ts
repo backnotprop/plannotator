@@ -11,7 +11,7 @@
  * - Whole branch is against the default branch, or a base picked from the local branches ("since main").
  * Reads `GET /api/inbox/reviews/local/refs?project=`; the summary, the page and the agent's words all name the same.
  */
-import { inboxLocalFolderName, type InboxLocalRefsAnswer, type InboxReviewChanges } from '@plannotator/core/inbox-types';
+import { inboxLocalBranchOk, inboxLocalFolderName, type InboxLocalRefsAnswer, type InboxReviewChanges } from '@plannotator/core/inbox-types';
 import type { LocalOpen } from '../pulls/localRoute';
 import type { ReviewBoxComments, ReviewBoxRequest } from './reviewBox';
 
@@ -33,20 +33,28 @@ export interface ReviewBranchItem {
   folder: string | null;
   folderName: string | null;
   checkout: boolean;
+  /** A worktree's real path (symlinks resolved), the one an agent working in it is known by. */
+  real?: string | null;
+  /** A worktree a new session may start in (the server's folder opener rules). */
+  startable?: boolean;
 }
 
 const OWN = 'own';
 
-/** The menu's entries, the project's own checkout first. Empty until the refs are read (or for an older Inbox). */
+/**
+ * The menu's entries, the project's own checkout first. Empty until the refs are read (or for an older Inbox). A branch
+ * the server would refuse (`inboxLocalBranchOk`), and the default branch when it is only a remote one, are absent.
+ */
 export function reviewBranchItems(answer: InboxLocalRefsAnswer | null): ReviewBranchItem[] {
   if (!answer?.own) return [];
+  const startable = new Set(answer.startable ?? []);
   const checkouts: ReviewBranchItem[] = [
     { key: OWN, branch: answer.own.branch, folder: null, folderName: inboxLocalFolderName(answer.own.folder), checkout: true },
-    ...answer.folders.flatMap((row) => (row.folder ? [{ key: `dir:${row.folder}`, branch: row.branch, folder: row.folder, folderName: inboxLocalFolderName(row.folder), checkout: true }] : [])),
+    ...answer.folders.flatMap((row) => (row.folder && (row.branch === null || inboxLocalBranchOk(row.branch)) ? [{ key: `dir:${row.folder}`, branch: row.branch, folder: row.folder, folderName: inboxLocalFolderName(row.folder), checkout: true, real: row.folder_real ?? null, startable: startable.has(row.folder) }] : [])),
   ];
   const out = new Set(checkouts.flatMap((item) => (item.branch ? [item.branch] : [])));
-  const others = [...(out.has(answer.base) ? [] : [answer.base]), ...answer.branches.flatMap((row) => (row.branch && !out.has(row.branch) && row.branch !== answer.base ? [row.branch] : []))];
-  return [...checkouts, ...[...new Set(others)].map((branch) => ({ key: `ref:${branch}`, branch, folder: null, folderName: null, checkout: false }))];
+  const others = [...(out.has(answer.base) || answer.base_local !== true ? [] : [answer.base]), ...answer.branches.flatMap((row) => (row.branch && !out.has(row.branch) && row.branch !== answer.base ? [row.branch] : []))];
+  return [...checkouts, ...[...new Set(others)].filter(inboxLocalBranchOk).map((branch) => ({ key: `ref:${branch}`, branch, folder: null, folderName: null, checkout: false }))];
 }
 
 /** The words beside a branch: where it is checked out. */
@@ -60,7 +68,8 @@ export const reviewNotCheckedOutWhy = (branch: string): string => `${branch} isn
 
 /** The bases Whole branch can be against: the default branch first, then the other local branches; never its own. */
 export function reviewBases(items: readonly ReviewBranchItem[], defaultBase: string, own: string | null): string[] {
-  return [...new Set([defaultBase, ...items.flatMap((item) => (item.branch ? [item.branch] : []))])].filter((name) => name !== own);
+  // The default branch is read as the server's own default, never sent by name; any other must be one the server takes.
+  return [...new Set([defaultBase, ...items.flatMap((item) => (inboxLocalBranchOk(item.branch) ? [item.branch] : []))])].filter((name) => name !== own);
 }
 
 /** What the pick is, as the box's read, its page and its words take it: none for the project's own checkout on its default base. */
@@ -112,20 +121,47 @@ export function reviewBoxOfOpen(open: LocalOpen, comments: ReviewBoxComments | n
 /** The `review` field's and the words' folder: a worktree's, never the project's own checkout. */
 export const reviewWhereFolder = (where: ReviewWhere | null | undefined): string | null => where?.folder ?? null;
 
+/** A worktree as To looks for it: the path the refs name, its real path, and whether a new session may start in it. */
+export interface ReviewToFolder {
+  path: string;
+  real?: string | null;
+  startable: boolean;
+}
+
+type ReviewToTarget = { session: string; project: { id: string | null; root?: string | null } };
+
+const pathKey = (path: string) => path.replace(/[\\/]+$/, '') || path;
+
+/**
+ * The project's live agents working in the worktree, matched by real path: an agent's folder is its real path
+ * (agent-link.ts), the worktree's as git lists it may be another spelling of it (`/tmp/…` for `/private/tmp/…`).
+ */
+export function reviewLiveInFolder(targets: readonly ReviewToTarget[], projectId: string, folder: ReviewToFolder): ReviewToTarget[] {
+  const names = new Set([pathKey(folder.path), ...(folder.real ? [pathKey(folder.real)] : [])]);
+  return targets.filter((t) => t.project.id === projectId && !!t.project.root && names.has(pathKey(t.project.root)));
+}
+
 /**
  * Review with an agent, for a worktree: To in that folder. A live agent of the project working in it (the one last
- * sent to first), else a new session started in it; null: as for the project (`reviewToIn`).
+ * sent to first), else a new session started in it when one may start there; null: as for the project (`reviewToIn`),
+ * the agent then asked to review the folder from where it is (`reviewFolderFromAfar`).
  */
 export function reviewToInFolder(
-  targets: readonly { session: string; project: { id: string | null; root?: string | null } }[],
+  targets: readonly ReviewToTarget[],
   agent: string | null,
   projectId: string,
-  folder: string,
+  folder: ReviewToFolder,
   folderPath: string,
   lastSent: string | null,
 ): { session: string } | { agent: string; projectId: string; folder: { path: string; name: string } } | null {
-  const here = targets.filter((t) => t.project.id === projectId && t.project.root === folder);
+  const here = reviewLiveInFolder(targets, projectId, folder);
   const live = here.find((t) => t.session === lastSent) ?? here[0];
   if (live) return { session: live.session };
-  return agent ? { agent, projectId: `folder:${folderPath}`, folder: { path: folderPath, name: inboxLocalFolderName(folder) } } : null;
+  return agent && folder.startable ? { agent, projectId: `folder:${folderPath}`, folder: { path: folderPath, name: inboxLocalFolderName(folder.path) } } : null;
 }
+
+/** The quiet line when no agent works in the worktree and none may start there: To stays the project's. */
+export const reviewFolderFromAfar = (folder: string): string => `The agent will be asked to review ${inboxLocalFolderName(folder)} from where it is.`;
+
+/** The words' branch for a worktree: none when it is on no branch (the summary names that `HEAD`). */
+export const reviewFolderBranch = (branch: string | null, folder: string | null | undefined): string | null => (folder && branch === 'HEAD' ? null : branch);

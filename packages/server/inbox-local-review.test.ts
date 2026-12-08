@@ -147,12 +147,15 @@ describe("local review comments", () => {
   });
 
   test("what a request may name and write", () => {
-    expect(localReviewWorkOf("prj_harbor", "uncommitted", null)).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: null });
-    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths")).toEqual({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", folder: null });
+    expect(localReviewWorkOf("prj_harbor", "uncommitted", null)).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: null, base: null });
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths")).toEqual({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", folder: null, base: null });
     expect(localReviewWorkOf("prj_harbor", "branch", null)).toBeNull();
-    // New review's Branch row: a branch's last commit by ref; a worktree's own changes by its folder.
-    expect(localReviewWorkOf("prj_harbor", "last", "feat/tide-alerts")).toEqual({ project: "prj_harbor", changes: "last", branch: "feat/tide-alerts", folder: null });
-    expect(localReviewWorkOf("prj_harbor", "uncommitted", null, "/work/harbor-release-notes")).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: "/work/harbor-release-notes" });
+    // New review's Branch row: a branch's last commit by ref; a worktree's own changes by its folder; a base picked.
+    expect(localReviewWorkOf("prj_harbor", "last", "feat/tide-alerts")).toEqual({ project: "prj_harbor", changes: "last", branch: "feat/tide-alerts", folder: null, base: null });
+    expect(localReviewWorkOf("prj_harbor", "uncommitted", null, "/work/harbor-release-notes")).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: "/work/harbor-release-notes", base: null });
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, "release/0.9")?.base).toBe("release/0.9");
+    expect(localReviewWorkOf("prj_harbor", "last", "charlie/berths", null, "release/0.9")).toBeNull();
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, 42)).toBeNull();
     expect(localReviewWorkOf("prj_harbor", "branch", null, "/work/harbor-detached")?.folder).toBe("/work/harbor-detached");
     for (const [changes, branch, folder] of [
       ["uncommitted", "main", null],
@@ -188,5 +191,18 @@ describe("local review comments", () => {
     expect(texts(route({ project: "prj_harbor", changes: "uncommitted", folder: "/work/harbor-uploader-fix" }).body as { comments: Record<string, unknown>[] })).toEqual([]);
     // A branch's last commit by ref is not the checked-out one's.
     expect(texts(route({ project: "prj_harbor", changes: "last", branch: "feat/tide-alerts" }).body as { comments: Record<string, unknown>[] })).toEqual([]);
+  });
+
+  test("a whole branch since a base picked is its own work; on the default base (no base named) its key is as before", () => {
+    const store = createInboxLocalReviews(dataDir());
+    expect(localReviewKey("prj_harbor", "branch", "feat/tide-alerts", null, null)).toBe("prj_harbor:branch:feat/tide-alerts");
+    expect(localReviewKey("prj_harbor", "branch", "feat/tide-alerts", null, "release/0.9")).toBe("prj_harbor:branch:feat/tide-alerts@release/0.9");
+    expect(localReviewKey("prj_harbor", "branch", null, "/work/harbor-bisect", "release/0.9")).toBe("prj_harbor:branch:@release/0.9:/work/harbor-bisect");
+    const route = (asked: Record<string, unknown>, write = false) => localReviewCommentsRoute(store, asked, write, () => true, (name) => !name.startsWith("-"));
+    const list = (asked: Record<string, unknown>) => texts(route(asked).body as { comments: Record<string, unknown>[] });
+    expect(route({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", rev: 0, comments: [comment("m", "Since main.")] }, true).status).toBe(200);
+    expect(route({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", base: "release/0.9", rev: 0, comments: [comment("r", "Since release.")] }, true).status).toBe(200);
+    expect([list({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts" }), list({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", base: "release/0.9" })]).toEqual([["Since main."], ["Since release."]]);
+    expect(route({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", base: "--output=/tmp/x" }).status).toBe(400);
   });
 });

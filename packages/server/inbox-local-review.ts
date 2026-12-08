@@ -34,20 +34,30 @@ export type LocalReviewChanges = "uncommitted" | "last" | "branch";
 /**
  * The key of one piece of work: its project, its kind, the branch (a branch's whole diff, or a branch's last commit
  * read by ref) and, for a worktree's own changes (New review's Branch row), its folder. The project's own checkout
- * names no folder, so its keys are as they always were.
+ * names no folder, so its keys are as they always were. `base`: a whole branch's base New review's "since" picked, only
+ * when it is not the default branch (the window names none then), so work on the default base keys as it always did.
+ * A branch and a base never hold `@` or `:` (`inboxPullSafeBranch`), so no two works share a key.
  */
-export function localReviewKey(project: string, changes: LocalReviewChanges, branch: string | null, folder: string | null = null): string {
-  const key = `${project}:${changes}:${changes !== "uncommitted" ? (branch ?? "") : ""}`;
+export function localReviewKey(project: string, changes: LocalReviewChanges, branch: string | null, folder: string | null = null, base: string | null = null): string {
+  const key = `${project}:${changes}:${changes !== "uncommitted" ? (branch ?? "") : ""}${changes === "branch" && base ? `@${base}` : ""}`;
   return folder ? `${key}:${folder}` : key;
 }
 
-type LocalReviewWorkAsked = { project: string; changes: LocalReviewChanges; branch: string | null; folder: string | null };
+type LocalReviewWorkAsked = { project: string; changes: LocalReviewChanges; branch: string | null; folder: string | null; base: string | null };
 
 /**
  * What a request names: a project id, a kind, a branch (with `branch` and `last` only) or a worktree folder (a full
- * path, no `.` or `..`). A whole branch names one or the other. Null when it is not that.
+ * path, no `.` or `..`), and with a whole branch a base other than the default. A whole branch names a branch or a
+ * folder. Null when it is not that.
  */
-export function localReviewWorkOf(project: unknown, changes: unknown, branch: unknown, folder: unknown = null): LocalReviewWorkAsked | null {
+export function localReviewWorkOf(project: unknown, changes: unknown, branch: unknown, folder: unknown = null, base: unknown = null): LocalReviewWorkAsked | null {
+  const since = typeof base === "string" && base ? base : null;
+  if ((base !== null && base !== undefined && base !== "" && !since) || (since && (since.length > 255 || changes !== "branch"))) return null;
+  const work = localReviewWorkOn(project, changes, branch, folder);
+  return work ? { ...work, base: since } : null;
+}
+
+function localReviewWorkOn(project: unknown, changes: unknown, branch: unknown, folder: unknown): Omit<LocalReviewWorkAsked, "base"> | null {
   if (typeof project !== "string" || !project || project.length > 200) return null;
   if (changes !== "uncommitted" && changes !== "last" && changes !== "branch") return null;
   const named = typeof branch === "string" && branch ? branch : null;
@@ -164,9 +174,9 @@ export function localReviewCommentsRoute(
   known: (project: string) => boolean,
   safeBranch: (branch: string) => boolean,
 ): { status: number; body: Record<string, unknown> } {
-  const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null, asked.folder ?? null);
-  if (!work || !known(work.project) || (work.branch !== null && !safeBranch(work.branch))) return { status: 400, body: { error: "A project, which changes, and a branch only for a branch.", code: "validation_error" } };
-  const key = localReviewKey(work.project, work.changes, work.branch, work.folder);
+  const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null, asked.folder ?? null, asked.base ?? null);
+  if (!work || !known(work.project) || (work.branch !== null && !safeBranch(work.branch)) || (work.base !== null && !safeBranch(work.base))) return { status: 400, body: { error: "A project, which changes, and a branch only for a branch.", code: "validation_error" } };
+  const key = localReviewKey(work.project, work.changes, work.branch, work.folder, work.base);
   if (!write) return { status: 200, body: store.read(key) };
   if (typeof asked.rev !== "number") return { status: 400, body: { error: "rev: the revision the comments were read at.", code: "validation_error", field: "rev" } };
   try {

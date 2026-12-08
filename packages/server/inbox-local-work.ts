@@ -41,7 +41,7 @@ import { inboxPullIsOpen, inboxPullRepoKey, type InboxPull } from "@plannotator/
 import { runGitDiff, type GitCommandOptions, type ReviewGitRuntime } from "@plannotator/shared/review-core";
 import { INBOX_UNREPORTED_BRANCHES_MAX } from "@plannotator/core/inbox-branch-reports";
 import { BRANCH_DIFF_MAX_BYTES, BranchDiffTooLarge, offlineGit, OFFLINE_GIT_TOO_OLD, readBranchDiffFrom, readDefaultBranch, readUnreportedBranches, UNREPORTED_SCAN_MAX } from "./inbox-branch-reports";
-import { reviewBaseName } from "./inbox-review-where";
+import { readBranchLastCommit, reviewBaseName } from "./inbox-review-where";
 
 /** A branch diff past its cap (the route says so with a 413). */
 export { BranchDiffTooLarge };
@@ -295,7 +295,7 @@ export function createInboxLocalWork(options: InboxLocalWorkOptions) {
       if (!repo) return null;
       // New review's Branch row: a branch's last commit, by ref, checked out or not.
       if (branch && last) {
-        const patch = await readBranchDiffFrom(git, repo.top, `refs/heads/${branch}~1`, `refs/heads/${branch}`);
+        const patch = await readBranchLastCommit(git, repo.top, branch);
         return { project_id: project.id, kind: "last", branch, base: `${branch}~1`, patch, ahead: null };
       }
       if (branch) {

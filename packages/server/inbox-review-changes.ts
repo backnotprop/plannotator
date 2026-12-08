@@ -13,7 +13,7 @@
 import { inboxReviewPatchSize, type InboxReviewChanges, type InboxReviewChangesAnswer } from "@plannotator/core/inbox-types";
 import { getCurrentBranch, getDefaultBranch, runGitDiff, type DiffType } from "@plannotator/shared/review-core";
 import { readBranchDiffFrom, readDefaultBranch } from "./inbox-branch-reports";
-import { reviewBaseName } from "./inbox-review-where";
+import { readBranchLastCommit, reviewBaseName } from "./inbox-review-where";
 import { runtime as bunRuntime } from "./git";
 
 const DIFF_OF: Record<InboxReviewChanges, DiffType> = { uncommitted: "uncommitted", last: "last-commit", branch: "branch" };
@@ -22,7 +22,7 @@ export async function readInboxReviewChanges(root: string, changes: InboxReviewC
   const inside = await runtime.runGit(["rev-parse", "--is-inside-work-tree"], { cwd: root });
   if (inside.exitCode !== 0) return { git: false, files: 0, additions: 0, deletions: 0, branch: null, base: null };
   if (branch && changes === "last") {
-    const patch = await readBranchDiffFrom(runtime, root, `refs/heads/${branch}~1`, `refs/heads/${branch}`);
+    const patch = await readBranchLastCommit(runtime, root, branch);
     return { git: true, ...inboxReviewPatchSize(patch), branch, base: null };
   }
   if (changes === "branch") {

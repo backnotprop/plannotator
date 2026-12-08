@@ -288,7 +288,12 @@ export function createInboxLocalRefs(options: InboxLocalRefsOptions) {
         // New review's Branch row: the project's own checkout, which the folders leave out, and the branch in it.
         const ownNamed = await git.runGit(["symbolic-ref", "-q", "--short", "HEAD"], { cwd: place.top });
         const own = { folder: place.top, branch: ownNamed.exitCode === 0 ? ownNamed.stdout.trim() || null : null };
-        return { project_id: project.id, base: branchBaseName(place.defaultRef), folders, branches, own };
+        // Offered by ref only when the default branch is a local one (not only `origin/<name>`): the server reads no other.
+        const baseLocal = (await localBranchRef(git, place.top, base)) !== null;
+        // Where Review with an agent may start a new session: by the very rule a launch is refused by (the folder opener's).
+        const startable: string[] = [];
+        await inTurn(place.trees.map((tree) => async () => void ((await options.pickedFolder?.(tree.path)) && startable.push(tree.path))));
+        return { project_id: project.id, base, folders, branches, own, base_local: baseLocal, startable };
       });
     },
 

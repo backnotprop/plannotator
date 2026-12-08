@@ -9,6 +9,7 @@
  * worktree folders (`GET /api/inbox/reviews/local/refs`; packages/server/inbox-local-refs.ts), or any folder through
  * New message's folder opener ("Another folder…"); what the person opens stays in the group (`kept`).
  */
+import { inboxPullSafeBranch } from "./inbox-pulls";
 
 /**
  * One row: a branch's work, a folder's uncommitted changes, or a worktree folder's whole work (its commits not on the
@@ -106,7 +107,17 @@ export interface InboxLocalRefsAnswer {
   branches: InboxLocalWork[];
   /** New review's Branch row: the project's own checkout and the branch in it (null: no branch). Absent from an older Inbox. */
   own?: { folder: string; branch: string | null };
+  /** New review's Branch row: the default branch is a local branch here (`refs/heads/<base>`), so it can be read by ref. */
+  base_local?: boolean;
+  /** New review's Branch row: the worktree folders (as `folders[].folder`) a new session may start in (the folder opener's rules). */
+  startable?: string[];
 }
+
+/**
+ * A local branch name New review's Branch row may name (the server reads it as `refs/heads/<name>`): a safe name
+ * (`inboxPullSafeBranch`: letters, digits and `._/-`, at most 250) not ending in `/`. Any other is never offered.
+ */
+export const inboxLocalBranchOk = (name: string | null | undefined): name is string => !!name && inboxPullSafeBranch(name) && !name.endsWith("/");
 
 /** What the group keeps of what the person opened, newest first. */
 export const INBOX_LOCAL_KEPT_MAX = 20;
