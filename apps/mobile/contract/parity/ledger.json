@@ -26121,6 +26121,20 @@
       }
     },
     {
+      "id": "undecided-field-listmodel-tags-used",
+      "title": "field:ListModel.tags_used",
+      "surface": [
+        "field:ListModel.tags_used"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-08",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-window-api-inbox-control-antigravity-link",
       "title": "window:/api/inbox/control/antigravity-link",
       "surface": [
@@ -26128,7 +26142,7 @@
       ],
       "flows": [],
       "mobile": "undecided",
-      "why": "",
+      "why": "`plannotator inbox antigravity` on this computer tells its own Inbox a new agy conversation id so it is listed at once; no person calls it, and the phone sees the result in the agents list.",
       "since": "2026-12-08",
       "ios": {
         "state": "not-started"

@@ -12308,12 +12308,13 @@ public struct ListModel: Codable, Hashable, Sendable {
   public var agents: [InboxAgentsGroup]?
   public var tags: [ListModelTagsItem]?
   public var tagColours: InboxTagColours?
+  public var tagsUsed: Bool?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["self", "machines", "serverSession", "version", "cursor", "update", "updated", "whats_new_seen", "restart_claude_code", "restart_agents", "update_check_failing", "notice", "projects", "project", "sections", "snoozed", "pins", "list_version", "session_labels", "session_titles", "agents", "tags", "tag_colours"]
+  static let knownKeys: Set<String> = ["self", "machines", "serverSession", "version", "cursor", "update", "updated", "whats_new_seen", "restart_claude_code", "restart_agents", "update_check_failing", "notice", "projects", "project", "sections", "snoozed", "pins", "list_version", "session_labels", "session_titles", "agents", "tags", "tag_colours", "tags_used"]
 
-  public init(selfValue: String? = nil, machines: [MachineView]? = nil, serverSession: String, version: String, cursor: Int64, update: InboxUpdate? = nil, updated: String? = nil, whatsNewSeen: String? = nil, restartClaudeCode: Double? = nil, restartAgents: InboxRestartAgents? = nil, updateCheckFailing: UpdateCheckFailing? = nil, notice: String? = nil, projects: [ProjectFolder], project: String? = nil, sections: [InboxListSection], snoozed: [InboxListRow]? = nil, pins: [InboxListRow]? = nil, listVersion: String? = nil, sessionLabels: [String: String]? = nil, sessionTitles: [String: String]? = nil, agents: [InboxAgentsGroup]? = nil, tags: [ListModelTagsItem]? = nil, tagColours: InboxTagColours? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(selfValue: String? = nil, machines: [MachineView]? = nil, serverSession: String, version: String, cursor: Int64, update: InboxUpdate? = nil, updated: String? = nil, whatsNewSeen: String? = nil, restartClaudeCode: Double? = nil, restartAgents: InboxRestartAgents? = nil, updateCheckFailing: UpdateCheckFailing? = nil, notice: String? = nil, projects: [ProjectFolder], project: String? = nil, sections: [InboxListSection], snoozed: [InboxListRow]? = nil, pins: [InboxListRow]? = nil, listVersion: String? = nil, sessionLabels: [String: String]? = nil, sessionTitles: [String: String]? = nil, agents: [InboxAgentsGroup]? = nil, tags: [ListModelTagsItem]? = nil, tagColours: InboxTagColours? = nil, tagsUsed: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.selfValue = selfValue
     self.machines = machines
     self.serverSession = serverSession
@@ -12337,6 +12338,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     self.agents = agents
     self.tags = tags
     self.tagColours = tagColours
+    self.tagsUsed = tagsUsed
     self.unknownFields = unknownFields
   }
 
@@ -12365,6 +12367,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     self.agents = try c.decodeIfPresent([InboxAgentsGroup].self, forKey: WireKey("agents"))
     self.tags = try c.decodeIfPresent([ListModelTagsItem].self, forKey: WireKey("tags"))
     self.tagColours = try c.decodeIfPresent(InboxTagColours.self, forKey: WireKey("tag_colours"))
+    self.tagsUsed = try c.decodeIfPresent(Bool.self, forKey: WireKey("tags_used"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -12393,6 +12396,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.agents, forKey: WireKey("agents"))
     try c.encodeIfPresent(self.tags, forKey: WireKey("tags"))
     try c.encodeIfPresent(self.tagColours, forKey: WireKey("tag_colours"))
+    try c.encodeIfPresent(self.tagsUsed, forKey: WireKey("tags_used"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
