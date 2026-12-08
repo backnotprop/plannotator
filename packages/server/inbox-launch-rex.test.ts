@@ -66,7 +66,8 @@ function setup(options: { startIn?: "inbox" | "rex"; reportsPlace?: boolean; ans
   const opens: OpenRequest[] = [];
   const statuses = new Map<string, InboxRexStatus>();
   // This computer's processes as `ps` lists them (a Rex tab's agent shows up here while it runs).
-  const processes = { listing: "  1     0 /sbin/launchd\n" as string | null };
+  // Some agent runs here (this one's `ps` line doesn't name a session), so right after a restart a reply waits.
+  const processes = { listing: "  1     0 /sbin/launchd\n  700     1 claude\n" as string | null };
   // How often Rex was asked whether its app is attached (each ask is a connection to the person's Rex).
   const asked = { attached: 0 };
   // Rex's word on a pane (null: no answer), whether it closes one, and the panes it was asked about or to close.
@@ -523,19 +524,19 @@ describe("Start in Rex", () => {
   });
 
   /**
-   * Started in `where`, connected and answered, then ended (`ended`) or stopped in the Inbox (`stopped`), its Rex tab
+   * Started in `where`, connected and answered, then ended (`ended`) or stopped by a coordinator (`stopped`), its Rex tab
    * gone either way. Days later the person resumed it in a shell of theirs, picked from Claude Code's resume list, so
    * its `ps` line is `claude --resume` alone. The Inbox has just restarted and hasn't heard from it yet.
    */
   async function resumedByHand(where: "rex" | "inbox", before: "ended" | "stopped") {
     const s = setup({ startIn: where, reportsPlace: true });
-    const { clock, fake, store, panes, processes, send, post } = s;
-    const { root, id } = await send();
+    const { clock, fake, store, panes, processes, send } = s;
+    const { root } = await send();
     const session = store.message(root.id)!.to!.session;
     fake.poll(session, false, clock.now);
     store.recordDelivery(root.id, { host: FAKE, session });
     const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session, name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer-picker" }).message;
-    if (before === "stopped") expect((await post(id, "stop"))!.status).toBe(200);
+    if (before === "stopped") await s.launch.stopThread(root.id);
     fake.ended(session);
     panes.gone = true;
     processes.listing = "  1     0 /sbin/launchd\n 91040     1 claude --resume\n";
@@ -551,7 +552,7 @@ describe("Start in Rex", () => {
     { where: "inbox", before: "ended", reports: "another pane" },
     { where: "rex", before: "stopped", reports: "no pane" },
     { where: "inbox", before: "stopped", reports: "no pane" },
-  ])("started $where, $before, then resumed by hand (`claude --resume`, no id in `ps`) where its connection reports $reports: a reply right after an Inbox restart starts no second process", async ({ where, before, reports }) => {
+  ])("started $where, $before (by a coordinator when stopped), then resumed by hand (`claude --resume`, no id in `ps`) where its connection reports $reports: a reply right after an Inbox restart starts no second process", async ({ where, before, reports }) => {
     const { clock, fake, store, places, session, answer, resumes } = await resumedByHand(where, before);
     store.sendReply(answer.id, { words: "Yes, go ahead.", idempotency_key: "reply-picker-1" });
     await Bun.sleep(30);
@@ -577,6 +578,36 @@ describe("Start in Rex", () => {
     await Bun.sleep(30);
     expect(resumes()).toBe(1);
     expect((await launch.runOf(root.thread_id))?.held).toBeUndefined();
+  });
+
+  test.each<{ where: "rex" | "inbox" }>([{ where: "rex" }, { where: "inbox" }])("started $where and ended, then right after an Inbox restart no agent runs on this computer at all: a reply starts it again at once", async ({ where }) => {
+    const { store, processes, answer, resumes } = await resumedByHand(where, "ended");
+    processes.listing = "  1     0 /sbin/launchd\n";
+    store.sendReply(answer.id, { words: "Yes, go ahead.", idempotency_key: "reply-none-running" });
+    await until(() => resumes() > 0);
+    expect(resumes()).toBe(1);
+  });
+
+  test.each<{ where: "rex" | "inbox" }>([{ where: "rex" }, { where: "inbox" }])("started $where, stopped by the person, then right after an Inbox restart: the line keeps their Stop, and their reply starts it again at once", async ({ where }) => {
+    const s = setup({ startIn: where, reportsPlace: true });
+    const { clock, fake, store, panes, processes, send, post } = s;
+    const { root, id } = await send();
+    const session = store.message(root.id)!.to!.session;
+    fake.poll(session, false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session });
+    const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session, name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer-stopped" }).message;
+    expect((await post(id, "stop"))!.status).toBe(200);
+    fake.ended(session);
+    panes.gone = true;
+    processes.listing = "  1     0 /sbin/launchd\n 91040     1 claude --resume\n";
+    clock.now += 60 * 60_000;
+    const launch = s.restart();
+    clock.now += 6_000;
+    store.sendReply(answer.id, { words: "Go on.", idempotency_key: "reply-stopped" });
+    await until(() => fake.calls.some((call) => call === "rexCommand resume" || call === "rexCommand fresh" || call.startsWith("resume ")));
+    const run = await launch.runOf(root.thread_id);
+    expect(run?.held).toBeUndefined();
+    expect(run?.rex?.held).toBeUndefined();
   });
 
   test("Claude Code's tab closed, and the person resumed it in a terminal outside Rex, whose connection reports no pane: a reply starts no second process", async () => {

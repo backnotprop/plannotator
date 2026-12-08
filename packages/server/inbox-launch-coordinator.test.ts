@@ -190,8 +190,7 @@ test("the person's Stop outlives an Inbox restart: still theirs, a coordinator s
   expect(after.host.calls.filter((call) => call.startsWith("resume") || call.startsWith("start"))).toEqual([]);
 
   // Their own next reply starts it again (the held one along), and the kept Stop is gone from the record.
-  // Past the wait after a restart: a copy the person resumed by hand may still run until then.
-  clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
+  clock.now += 1_000;
 
   store.sendReply(thread.id, { words: "Go on.", idempotency_key: "reply-go" });
   await until(() => after.host.calls.includes("resume f1"));
