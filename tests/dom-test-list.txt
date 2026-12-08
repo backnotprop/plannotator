@@ -222,6 +222,7 @@ packages/inbox/notifyHook.test.tsx
 packages/inbox/notificationStates.test.tsx
 packages/inbox/notificationTurnOn.test.tsx
 packages/inbox/attachmentStepping.test.tsx
+packages/inbox/fileStageStepping.test.tsx
 packages/inbox/imageZoom.test.tsx
 packages/inbox/fullView.test.tsx
 packages/inbox/htmlOpensInInteract.test.tsx
