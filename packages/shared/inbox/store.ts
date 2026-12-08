@@ -8921,7 +8921,7 @@ export class InboxStore {
   settleLaunch(
     messageId: string,
     outcome:
-      | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; full_permissions?: false }
+      | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
       | { clone: InboxLaunchClone; made_inode?: string | null }
@@ -8959,19 +8959,17 @@ export class InboxStore {
    * while it started was addressed to the placeholder: it moves too (one snapshot each), so the T3 wake sends it like
    * any later reply. Other starts leave such a reply where it is, as before (their session takes its placeholder's).
    */
-  private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; full_permissions?: false }): InboxMessage {
+  private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner }): InboxMessage {
     const placeholder = message.to?.session ?? null;
     const at = this.stamp();
     const to = { host: outcome.to.host, session: outcome.to.session };
     const { t3_wait: _t3Wait, ...kept } = message;
-    // `full_permissions: false`: the agent started without the full permissions the record asked for.
-    const { full_permissions: _full, ...notFull } = message.launch!;
     const delivered = outcome.delivered === true && !message.delivery;
     const next: InboxMessage = {
       ...(delivered ? kept : message),
       to,
       // Started in T3 Code: what T3 runs it on (`inner`). Fell back to the background: why (`t3`).
-      launch: { ...(outcome.full_permissions === false ? notFull : message.launch!), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
+      launch: { ...message.launch!, session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);

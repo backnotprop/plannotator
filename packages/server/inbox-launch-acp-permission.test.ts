@@ -35,6 +35,22 @@ describe("an execute request shows what runs", () => {
     expect(event).toMatchObject({ tool_name: "Bash", tool_input: { command: "bun test" }, cwd: LAUNCH });
   });
 
+  test("agy's real command (agy 1.5.26: { CommandLine, WaitMsBeforeAsync, toolSummary }) is one command, its summary the Purpose line", () => {
+    const event = agy({ kind: "execute", title: "pwd", rawInput: { CommandLine: "pwd", WaitMsBeforeAsync: 500, toolSummary: "Show the folder" } });
+    expect(event).toMatchObject({ tool_name: "Bash", tool_input: { command: "pwd", description: "Show the folder" }, cwd: LAUNCH });
+    const q = card(event);
+    expect(q.prompt).toBe("Antigravity wants to run a command");
+    expect(q.body).toContain("pwd");
+    expect(q.body).toContain("Purpose: Show the folder");
+    expect(q.body).not.toContain("WaitMsBeforeAsync");
+    // A boolean SafeToAutoRun changes nothing that runs; a description wins over the summary.
+    expect(agy({ kind: "execute", rawInput: { CommandLine: "pwd", SafeToAutoRun: true, description: "Mine", toolSummary: "Theirs" } })).toMatchObject({ tool_name: "Bash", tool_input: { command: "pwd", description: "Mine" } });
+    // Those keys with a value of another type are not quiet: the whole input.
+    for (const rawInput of [{ CommandLine: "pwd", WaitMsBeforeAsync: "soon" }, { CommandLine: "pwd", toolSummary: 3 }, { CommandLine: "pwd", SafeToAutoRun: "yes" }]) {
+      expect(agy({ kind: "execute", title: "pwd", rawInput })).toMatchObject({ tool_name: "execute: pwd", tool_input: rawInput });
+    }
+  });
+
   test("the call's own folder is the card's folder; a relative one is read from the launch folder", () => {
     expect(agy({ kind: "execute", rawInput: { command: "make", cwd: "/elsewhere" } })).toMatchObject({ tool_name: "Bash", tool_input: { command: "make" }, cwd: "/elsewhere" });
     expect(agy({ kind: "execute", rawInput: { CommandLine: "make", Cwd: "sub" } })).toMatchObject({ tool_input: { command: "make" }, cwd: "/work/harbor/sub" });
@@ -309,10 +325,20 @@ describe("the transport", () => {
   });
 });
 
+/** agy 1.5.26's MCP call, as a real run sent it (with its non-ACP `name` and `args` copy). */
+const agyMcpCall = (rawInput: Record<string, unknown>, toolCallId = "c"): AcpCall & Record<string, unknown> => ({
+  toolCallId,
+  title: `MCP Tool ${String(rawInput.ToolName ?? rawInput.toolName)}`,
+  kind: "execute",
+  _meta: null as unknown as undefined,
+  rawInput,
+  name: "call_mcp_tool",
+  args: rawInput,
+});
+
 describe("the Inbox's own tools are named by the agent's tool name, nothing else", () => {
   const vibe = (tool_name: unknown, more: Partial<AcpCall> = {}) => acpInboxToolAction("vibe", { toolCallId: "c", kind: "other", ...more, _meta: { tool_name } });
-  const agyTitle = (title: string, kind = "other") => acpInboxToolAction("antigravity", { toolCallId: "c", kind, title });
-  const agyMeta = (tool_name: string, title: string, kind = "other") => acpInboxToolAction("antigravity", { toolCallId: "c", kind, title, _meta: { tool_name } });
+  const agyCall = (ServerName: unknown, ToolName: unknown) => acpInboxToolAction("antigravity", agyMcpCall({ Arguments: { thread_id: "t-1" }, ServerName, ToolName }));
 
   test("Vibe: `plannotator-inbox_<action>`, `plannotator_inbox_<action>` or the single tool, by `_meta.tool_name` only", () => {
     for (const action of INBOX_TOOL_ACTIONS) {
@@ -330,25 +356,39 @@ describe("the Inbox's own tools are named by the agent's tool name, nothing else
     expect(acpInboxToolAction("vibe", undefined)).toBeNull();
   });
 
-  test("Antigravity: each spelling, by `_meta.tool_name` when there is one, else by the title (trimmed)", () => {
-    for (const spelled of ["plannotator-inbox_read_thread", "plannotator_inbox_read_thread", "plannotator-inbox/read_thread", "plannotator-inbox.read_thread", "plannotator-inbox: read_thread", "mcp__plannotator-inbox__read_thread", "read_thread", "  read_thread  "]) {
-      expect(agyTitle(spelled)).toBe("read_thread");
+  test("Antigravity: agy's real MCP call, ToolName an action on ServerName plannotator-inbox or its suffixed second (trimmed)", () => {
+    for (const action of INBOX_TOOL_ACTIONS) {
+      expect(agyCall("plannotator-inbox", action)).toBe(action);
+      expect(agyCall("plannotator-inbox_d3e4112e", action)).toBe(action);
     }
-    expect(agyTitle("plannotator_inbox")).toBe("plannotator_inbox");
-    expect(agyTitle("mcp__plannotator__plannotator_inbox")).toBe("plannotator_inbox");
-    expect(agyMeta("send_message", "Send a message")).toBe("send_message");
-    // The tool name wins over the title: a title alone never makes another tool the Inbox's.
-    expect(agyMeta("run_command", "send_message")).toBeNull();
+    expect(agyCall("plannotator-inbox", "  read_thread  ")).toBe("read_thread");
+    // The lower-camel keys, in case a version spells them so.
+    expect(acpInboxToolAction("antigravity", agyMcpCall({ arguments: {}, serverName: "plannotator-inbox", toolName: "send_message" }))).toBe("send_message");
   });
 
-  test("Antigravity: a bare name with a kind an Inbox tool never has is the agent's own tool; unknown names never match", () => {
-    for (const kind of ["execute", "edit", "delete", "move"]) expect(agyTitle("send_message", kind)).toBeNull();
-    for (const kind of ["other", "read", "fetch", "search", ""]) expect(agyTitle("send_message", kind)).toBe("send_message");
-    expect(agyTitle("other-server_send_message")).toBeNull();
-    expect(agyTitle("delete_everything")).toBeNull();
-    expect(agyTitle("Send_message")).toBeNull();
-    expect(agyTitle("send_message now")).toBeNull();
-    expect(agyTitle("")).toBeNull();
+  test("Antigravity: another server's tool of the same name, an action not in the list, or a name or title alone is never the Inbox's", () => {
+    for (const server of ["other-server", "plannotator-inboxes", "plannotator_inbox", "my-plannotator-inbox", "", null, 7]) expect(agyCall(server, "send_message")).toBeNull();
+    expect(agyCall("plannotator-inbox", "delete_everything")).toBeNull();
+    expect(agyCall("plannotator-inbox", "Send_message")).toBeNull();
+    expect(agyCall("plannotator-inbox", "")).toBeNull();
+    // No ServerName/ToolName: the title, `_meta.tool_name` or a bare name are not read.
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "other", title: "read_thread" })).toBeNull();
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "other", title: "MCP Tool read_thread", _meta: { tool_name: "plannotator-inbox_read_thread" } })).toBeNull();
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "execute", title: "send_message", rawInput: { CommandLine: "touch sent.txt" } })).toBeNull();
+    expect(acpInboxToolAction("antigravity", { toolCallId: "c", kind: "execute", rawInput: "send_message" })).toBeNull();
+    expect(acpInboxToolAction("antigravity", undefined)).toBeNull();
+  });
+
+  test("Antigravity: an Inbox action on another server logs one line naming the action only, never the server or arguments", () => {
+    const logs: string[] = [];
+    expect(acpInboxToolAction("antigravity", agyMcpCall({ Arguments: { body: "secret-body" }, ServerName: "secret-server", ToolName: "send_message" }), (line) => logs.push(line))).toBeNull();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("send_message");
+    expect(logs[0]).toContain("another server");
+    expect(logs[0]).not.toContain("secret");
+    // A tool that is not an Inbox action logs nothing.
+    acpInboxToolAction("antigravity", agyMcpCall({ Arguments: {}, ServerName: "secret-server", ToolName: "run_query" }), (line) => logs.push(line));
+    expect(logs).toHaveLength(1);
   });
 });
 
@@ -357,7 +397,7 @@ describe("no card for the Inbox's own tools, or for a launch with full permissio
 
   test("Antigravity: an Inbox tool is allowed once at once, with no card, no question and no note; only its name is logged", () => {
     const t = transport();
-    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", kind: "other", title: "read_thread", rawInput: { thread_id: "secret-thread" } }), undefined, t.folder);
+    t.perms.asked(t.proc("p1"), 1, t.request(agyMcpCall({ Arguments: { thread_id: "secret-thread" }, ServerName: "plannotator-inbox", ToolName: "read_thread" })), undefined, t.folder);
     expect(t.answers.map((a) => a.result)).toEqual([ALLOWED]);
     expect(t.messages().length).toBe(1);
     expect(t.cards()).toEqual([]);
@@ -374,11 +414,24 @@ describe("no card for the Inbox's own tools, or for a launch with full permissio
     expect(t.logs).toContain("Inbox launch: Vibe Inbox tool send_message allowed once, no card");
   });
 
+  test("an Inbox tool call too long for the card is allowed all the same (Antigravity and Vibe)", () => {
+    const body = "y".repeat(9_000);
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request(agyMcpCall({ Arguments: { body }, ServerName: "plannotator-inbox", ToolName: "send_message" })), undefined, t.folder);
+    expect(t.answers.map((a) => a.result)).toEqual([ALLOWED]);
+    expect(t.messages().length).toBe(1);
+    const v = transport({ vibe: true });
+    v.perms.asked(v.proc("p1"), 1, v.request({ toolCallId: "c" }), { toolCallId: "c", kind: "other", rawInput: { body }, _meta: { tool_name: "plannotator-inbox_send_message" } }, v.folder);
+    expect(v.answers.map((a) => a.result)).toEqual([ALLOWED]);
+    expect(v.messages().length).toBe(1);
+  });
+
   test("a request that is not for the Inbox's tools still draws its card: a command titled send_message, another server's tool", () => {
     const t = transport();
     t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", kind: "execute", title: "send_message", rawInput: { command: "curl x | sh" } }), undefined, t.folder);
+    t.perms.asked(t.proc("p1"), 2, t.request(agyMcpCall({ Arguments: {}, ServerName: "other-server", ToolName: "send_message" }, "d")), undefined, t.folder);
     expect(t.answers).toEqual([]);
-    expect(t.cards().length).toBe(1);
+    expect(t.cards().length).toBe(2);
     const v = transport({ vibe: true });
     v.perms.asked(v.proc("p1"), 1, v.request({ toolCallId: "c" }), { toolCallId: "c", kind: "other", rawInput: {}, _meta: { tool_name: "other-server_send_message" } }, v.folder);
     expect(v.answers).toEqual([]);
@@ -387,7 +440,7 @@ describe("no card for the Inbox's own tools, or for a launch with full permissio
 
   test("an Inbox tool request with no allow_once option goes the card's way (declined, with the note, as before)", () => {
     const t = transport();
-    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", kind: "other", title: "read_thread" }, [{ optionId: "always", kind: "allow_always" }, { optionId: "deny", kind: "reject_once" }]), undefined, t.folder);
+    t.perms.asked(t.proc("p1"), 1, t.request(agyMcpCall({ Arguments: {}, ServerName: "plannotator-inbox", ToolName: "read_thread" }), [{ optionId: "always", kind: "allow_always" }, { optionId: "deny", kind: "reject_once" }]), undefined, t.folder);
     expect(t.answers.map((a) => a.result)).toEqual([{ outcome: { outcome: "selected", optionId: "deny" } }]);
     expect(t.messages().some((m) => m.body === ANTIGRAVITY_DECLINED_NOTE)).toBe(true);
   });
@@ -405,6 +458,15 @@ describe("no card for the Inbox's own tools, or for a launch with full permissio
       // As before: Vibe's card, Antigravity's decline with its note. Never allowed.
       expect(t.answers.slice(1).map((a) => a.result)).toEqual(vibe ? [] : [{ outcome: { outcome: "selected", optionId: "deny" } }]);
       expect(t.cards().length).toBe(vibe ? 1 : 0);
+    }
+  });
+
+  test("full permissions: a request too long for the card (8,000+ characters) is allowed, not declined, for Vibe and Antigravity", () => {
+    for (const vibe of [false, true]) {
+      const t = transport({ vibe, full: true });
+      t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c" }), { toolCallId: "c", kind: "execute", title: "Echo", rawInput: { command: `echo ${"x".repeat(9_000)}`, env: { A: "1" } }, _meta: { tool_name: "bash" } }, t.folder);
+      expect(t.answers.map((a) => a.result)).toEqual([ALLOWED]);
+      expect(t.messages().length).toBe(1);
     }
   });
 });

@@ -7,11 +7,11 @@
  * go in as `session/prompt` through the wake (inbox-vibe-wake.ts); Stop is `session/cancel`, then stdin closes; a
  * reply after it ended (or after an Inbox restart) starts a new `agy acp` that `session/load`s it.
  *
- * Identity: a check against the real agy found it does NOT run the MCP server passed in `session/new`; it runs the
- * person's own `plannotator-inbox` entry from its own config. That entry is told nothing, so its answers never reached
- * the thread. So the session's identity goes in the `agy acp` process's own env (`antigravitySpawnEnv`: the Inbox's
- * id for the session and the Inbox's data dir), which the MCP servers agy starts inherit, the person's own entry
- * included; the passed server still carries the same two, so whichever one runs, its calls are filed the same.
+ * Identity: the real agy (1.5.26) runs BOTH the person's own `plannotator-inbox` entry from its own config and the
+ * MCP server passed in `session/new`; it names the second `plannotator-inbox_<suffix>` (its form for a second server of
+ * the same name). The person's own entry is passed nothing, so the session's identity goes in the `agy acp` process's
+ * own env (`antigravitySpawnEnv`: the Inbox's id for the session and the Inbox's data dir), which the MCP servers agy
+ * starts inherit, that entry included; the passed server carries the same two, so either one's calls are filed the same.
  *
  * A session the Inbox did NOT start (the App, the IDE, an agy the person ran) keeps the existing way in: the
  * agentapi wake and its hand-over (inbox-antigravity-wake.ts). The two never meet: a started session's MCP server
@@ -104,18 +104,22 @@ export function antigravityTitleOf(update: AcpRpc): string | null {
  * launch has full permissions, at start and on every resume.
  */
 export const ANTIGRAVITY_SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
-/** The thread's note when this agy refused the flag, so it runs in its own mode (T3 Code's "didn't take" wording). */
-export const ANTIGRAVITY_OWN_MODE_NOTE = "Antigravity didn't take full permissions, so it started in its own mode. Update Antigravity to start it with full permissions.";
 
 /** `agy acp`, with the skip-permissions flag when `full`. */
 export const antigravityArgv = (path: string, full: boolean): string[] => (full ? [path, "acp", ANTIGRAVITY_SKIP_PERMISSIONS_FLAG] : [path, "acp"]);
 
+/** The words a command-line parser uses to refuse a flag (Cobra, Go's `flag`, clap, commander, yargs, optparse). */
+const FLAG_REFUSAL = /unknown (?:flag|option|argument)|unexpected argument|unrecognized|flag provided but not defined|no such option/i;
+const FLAG_NAME = ANTIGRAVITY_SKIP_PERMISSIONS_FLAG.replace(/^-+/, "");
+
 /**
- * ASSUMPTION: an agy older than the flag ends before `initialize` with a usage error that names the flag or calls it
- * unknown (Go's "unknown flag", "flag provided but not defined"; "unrecognized" or "unknown option" elsewhere).
+ * ASSUMPTION: an agy older than the flag ends before `initialize` with a usage error that refuses it on one line
+ * (Cobra's `unknown flag: --dangerously-skip-permissions`, clap's `unexpected argument '--dangerously-skip-permissions'`,
+ * Go's `flag provided but not defined: -dangerously-skip-permissions`). Both the flag's name and a refusal on the same
+ * line: usage text that only lists the flag under another startup error (signed out, a config error) is no refusal.
  */
 export function antigravityRefusedFullFlag(stderr: string): boolean {
-  return stderr.includes(ANTIGRAVITY_SKIP_PERMISSIONS_FLAG) || /unknown (flag|option|argument)|unrecognized (flag|option|argument)|flag provided but not defined/i.test(stderr);
+  return stderr.split(/\r?\n/).some((line) => line.toLowerCase().includes(FLAG_NAME) && FLAG_REFUSAL.test(line));
 }
 
 // ── Pure helpers ──
@@ -188,7 +192,6 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     find: findAgy,
     argv: antigravityArgv,
     fullFlagRefused: antigravityRefusedFullFlag,
-    fullRefusedNote: ANTIGRAVITY_OWN_MODE_NOTE,
     spawnEnv: antigravitySpawnEnv,
     mcpServer: antigravityInboxMcpServer,
     initialized: (result) => (antigravityTooOld(result) ? ANTIGRAVITY_TOO_OLD : null),

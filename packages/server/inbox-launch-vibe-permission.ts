@@ -218,7 +218,7 @@ export function createVibePermissions(
       // The Inbox's own tools, and every request of a launch started with full permissions: allowed once, no card.
       // Never an "always" option (it may outlive the session); a request with no `allow_once` goes the card's way.
       const once = offered.find((o) => o.kind === "allow_once");
-      const inboxTool = root && once ? acpInboxToolAction(agent.inboxTools, call) : null;
+      const inboxTool = root && once ? acpInboxToolAction(agent.inboxTools, call, log) : null;
       if (root && once && (inboxTool || inboxLaunchFullPermissions(root.launch!))) {
         if (options.respond(target, id, { outcome: { outcome: "selected", optionId: once.optionId } })) log(`Inbox launch: ${INBOX_VIBE_NAME} ${inboxTool ? `Inbox tool ${inboxTool}` : "approval (full permissions)"} allowed once, no card`);
         return;

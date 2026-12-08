@@ -14,10 +14,10 @@
  * - Identity: the agent's MCP servers are not told which session they serve, so every `session/new` and
  *   `session/load` passes Plannotator's own Inbox MCP server (named as the person's `plannotator-inbox` entry) with
  *   the Inbox's id for the session (`session`, a UUID) in its env, while the agent's own id is the launch's
- *   `session_ref`. Whether the passed entry replaces the person's own is the agent's choice: Vibe runs it, the real
- *   agy was seen to ignore it and run the person's own entry instead. So a spec may also put the identity in the
- *   process's own env (`spawnEnv`'s `identity`, on every process: a resume's too), which MCP servers the agent starts
- *   from its own config inherit when it passes its env on.
+ *   `session_ref`. What the agent does with the passed entry is its own: Vibe runs it; the real agy (1.5.26) runs
+ *   both the person's own `plannotator-inbox` entry and the passed one (the second named `plannotator-inbox_<suffix>`).
+ *   So a spec may also put the identity in the process's own env (`spawnEnv`'s `identity`, on every process: a
+ *   resume's too), which MCP servers the agent starts from its own config inherit when it passes its env on.
  * - Turns: the wake's text goes in as `session/prompt`, which answers when the turn ends. One prompt at a time: a
  *   delivery during a turn waits for it to end before it counts as delivered, so a Stop, a hand-off or an exit
  *   meanwhile leaves the item waiting in the Inbox, never recorded as delivered and dropped.
@@ -27,7 +27,8 @@
  *   launch with full permissions, allowed at once. Other agent requests (file and terminal access, which this client
  *   never offers) are refused.
  * - Full permissions: on when Settings → Agents' switch is (`startOf`). An agent with a flag for it gets the flag on
- *   argv (start and resume); one that refuses the flag is started again without it and recorded not full.
+ *   argv (start and resume); one that refuses the flag is started again without it and stays recorded full, so the
+ *   host answers its approvals `allow_once` itself, as for an agent with no such flag (Vibe).
  * - A turn that fails (an error answer to `session/prompt`, a refusal or a token limit) answers nothing through the
  *   Inbox, so the host posts the agent's own words as one note in the thread.
  */
@@ -150,8 +151,6 @@ export interface AcpAgentSpec {
    * answered `initialize` refused the flag (an older agent, by its stderr). It is then started again once without it.
    */
   fullFlagRefused?(stderr: string): boolean;
-  /** The thread's note when a start had to drop that flag. */
-  fullRefusedNote?: string;
   /**
    * The process env: the login env through the launch filter, and the picked model. `identity`: the Inbox's id for
    * the session this process runs and the Inbox's data dir, for an agent whose own MCP servers must find them there.
@@ -373,19 +372,18 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   /** The Inbox MCP server for `session/new` and `session/load`. */
   const mcpServers = (session: string) => [spec.mcpServer(ctx.selfCommand, session, ctx.dataDir)];
 
-  type SpawnResult = { ok: true; ref: string; fullRefused?: true } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; flagRefused?: true };
+  type SpawnResult = { ok: true; ref: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; flagRefused?: true };
   /**
    * One process for a launch's session, as `spawnOnce`, with full permissions when the launch has them. A process that
-   * refused the full-permissions flag (`fullFlagRefused`) is started again once without it (`fullRefused`).
+   * refused the full-permissions flag (`fullFlagRefused`) is started again once without it; the launch stays full, so
+   * the host answers its approvals itself (the spec's `permissions`), as for an agent with no flag.
    */
   const spawnAgent = async (launch: InboxLaunchRecord, session: string, ref: string | null, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
     const full = inboxLaunchFullPermissions(launch);
     const first = await spawnOnce(launch, session, ref, login, cancelled, full);
     if (first.ok || !first.flagRefused) return first;
-    ctx.startLog(launch.id, `${program} refused its full-permissions flag: started again without it\n${first.output}`);
-    ctx.log(`Inbox launch ${launch.id}: ${name} refused its full-permissions flag; started in its own mode`);
-    const again = await spawnOnce(launch, session, ref, login, cancelled, false);
-    return again.ok ? { ...again, fullRefused: true } : again;
+    ctx.log(`Inbox launch ${launch.id}: ${name} refused its full-permissions flag; started again without it, its approvals answered by the host`);
+    return spawnOnce(launch, session, ref, login, cancelled, false);
   };
   /**
    * One process for a launch's session (`ref`: load it; null: make a new one), in the launch's folder; resolves once
@@ -557,11 +555,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         ctx.startLog(launch.id, result.output);
         return { ok: false as const, code: result.missing ? ("missing" as const) : ("failed" as const), text: result.text };
       }
-      if (!result.fullRefused) return { ok: true as const, session, ref: result.ref };
-      // Started again without the full-permissions flag: the record is not full, and the thread says so once.
-      const p = procs.get(result.ref);
-      if (p && spec.fullRefusedNote) note(p, spec.fullRefusedNote, `${spec.notePrefix}-own-mode-${launch.id}`);
-      return { ok: true as const, session, ref: result.ref, fullRefused: true as const };
+      return { ok: true as const, session, ref: result.ref };
     },
 
     /** What this Inbox's processes say: running (busy or idle), stopped once one ended, absent when none ran here. */
