@@ -285,9 +285,11 @@ function isBareBlankRow(rows: readonly string[], i: number): boolean {
  * inside a hunk, for the diff renderer only: its parser skips a row that does
  * not start with ` `, `+`, `-` or `\`, so the hunk comes up a row short on
  * both sides and every later line number is one off. Only rows a hunk header
- * still counts are touched, so rows outside hunks, the final split row and a
- * hunk whose rows do not fit its header stay as they are. A patch with no
- * bare row comes back as the same string; nothing else changes a byte.
+ * still counts are touched, so rows outside hunks and the final split row stay
+ * as they are. When a hunk's rows stop fitting its header, the bare rows before
+ * that point keep their new space and the rest of that hunk is left as it is.
+ * A patch with no bare row comes back as the same string; nothing else changes
+ * a byte.
  */
 export function withBlankContextPrefixes(patch: string): string {
   const rows = patch.split("\n");

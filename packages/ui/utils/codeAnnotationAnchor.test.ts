@@ -74,6 +74,13 @@ describe('readPatchLines', () => {
     expect(readPatchLines(a.patch, 'new', 13, 20)).toBeNull();
     expect(readPatchLines(a.patch, 'new', 1, 1)).toBeNull();
   });
+
+  test('a bare blank context row in a CRLF patch is a line, so the lines after it still read', () => {
+    const bare = patch('src/pier.ts', '@@ -1,5 +1,5 @@', [' export const PIER = "north";', '', '-export const DEPTH = 7;', '+export const DEPTH = 8;', ' export const LIGHTS = 4;', ' export const CRANES = 2;']).split('\n').join('\r\n');
+    expect(readPatchLines(bare, 'new', 2, 3)).toBe('\r\nexport const DEPTH = 8;\r');
+    expect(readPatchLines(bare, 'new', 5, 5)).toBe('export const CRANES = 2;\r');
+    expect(readPatchLines(bare, 'old', 3, 3)).toBe('export const DEPTH = 7;\r');
+  });
 });
 
 describe('restoring a PR draft against a changed patch', () => {

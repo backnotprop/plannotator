@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as stock from '@pierre/diffs';
 import * as sem from '@pierre/diffs-sem';
 import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+import { extractLinesFromPatch } from './patchParser';
 
 const HEAD = ['diff --git a/src/pier.ts b/src/pier.ts', 'index 1111111..2222222 100644', '--- a/src/pier.ts', '+++ b/src/pier.ts', '@@ -1,5 +1,5 @@'];
 const BODY = [' export const PIER = "north";', '', '-export const DEPTH = 7;', '+export const DEPTH = 8;', ' export const LIGHTS = 4;', ' export const CRANES = 2;', ''];
@@ -59,6 +60,30 @@ describe.each([['@pierre/diffs', stock], ['@pierre/diffs-sem', sem]] as const)('
     const diff = lib.processFile(withBlankContextPrefixes(BARE_CRLF), { oldFile: { name: 'src/pier.ts', contents: lines(7) }, newFile: { name: 'src/pier.ts', contents: lines(8) } });
     expect(diff && rowsOf(diff)).toEqual(['context 1/1', 'context 2/2', 'del 3', 'add 3', 'context 4/4', 'context 5/5']);
     expect(errors).toEqual([]);
+  });
+
+  test('the code quoted for a line number is the line the renderer draws at that number', () => {
+    const diff = lib.getSingularPatch(withBlankContextPrefixes(BARE_CRLF));
+    const drawn: [side: 'old' | 'new', line: number, text: string][] = [];
+    for (const hunk of diff.hunks) {
+      let oldLine = hunk.deletionStart;
+      let newLine = hunk.additionStart;
+      for (const part of hunk.hunkContent) {
+        if (part.type === 'context') {
+          for (let i = 0; i < part.lines; i += 1) {
+            drawn.push(['old', oldLine++, diff.deletionLines[part.deletionLineIndex + i]]);
+            drawn.push(['new', newLine++, diff.additionLines[part.additionLineIndex + i]]);
+          }
+        } else {
+          for (let i = 0; i < part.deletions; i += 1) drawn.push(['old', oldLine++, diff.deletionLines[part.deletionLineIndex + i]]);
+          for (let i = 0; i < part.additions; i += 1) drawn.push(['new', newLine++, diff.additionLines[part.additionLineIndex + i]]);
+        }
+      }
+    }
+    expect(drawn).toHaveLength(10);
+    for (const [side, line, text] of drawn) {
+      expect([side, line, extractLinesFromPatch(BARE_CRLF, line, line, side)]).toEqual([side, line, text.replace(/\n$/, '')]);
+    }
   });
 
   test('an LF patch whose blank row has its space reads the same as before', () => {

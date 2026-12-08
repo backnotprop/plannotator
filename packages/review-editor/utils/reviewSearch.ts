@@ -1,3 +1,5 @@
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+
 export type ReviewSearchSide = 'addition' | 'deletion' | 'context';
 
 const DIFF_METADATA_PREFIXES = [
@@ -56,7 +58,8 @@ function isDiffMetadataLine(line: string): boolean {
 }
 
 function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): SearchableLine[] {
-  const lines = file.patch.split('\n');
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  const lines = withBlankContextPrefixes(file.patch).split('\n');
   const searchableLines: SearchableLine[] = [];
 
   let oldLine = 0;
