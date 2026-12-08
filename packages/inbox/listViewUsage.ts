@@ -1,8 +1,9 @@
 /**
  * The anonymous usage totals' list view facts (`inbox.view.grouped`, `.list`, `.agents`; usageApi.ts): which views a
- * window showed on a day. The view is each browser's cookie (listView.ts), so only the window can count it. Counted
- * at most once a UTC day per view on this page: when the page first reads its view, at each pick, and when the page
- * is shown again (an Inbox tab stays open for days).
+ * window had chosen on a day, whether or not the list was on screen. The view is each browser's cookie (listView.ts),
+ * so only the window can count it. Counted at most once a UTC day per view on this page: noted each time the page
+ * reads its view (every render of the list), at each pick, and when the page is shown again, so a tab left open for
+ * days counts each day.
  */
 import { countUsage } from './usageApi';
 

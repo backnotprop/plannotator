@@ -54,13 +54,16 @@ export function readListView(): ListView {
 const listeners = new Set<() => void>();
 /** The choice on this page: read from the cookie once, then each pick (a page with no cookies keeps its own). */
 let current: ListView | null = null;
-const read = (): ListView => {
-  if (current === null) {
-    current = readListView();
-    noteListViewShown(current);
-  }
+/**
+ * The view on this page, read by the list on each render. Noted for the usage totals on every read (a map lookup), so
+ * a window left open and visible across UTC midnight counts the new day too.
+ */
+export const readCurrentListView = (): ListView => {
+  current ??= readListView();
+  noteListViewShown(current);
   return current;
 };
+const read = readCurrentListView;
 
 /** Remember the choice for every list on the page; Grouped removes the cookie. */
 export function writeListView(view: ListView): void {

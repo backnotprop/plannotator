@@ -1,7 +1,7 @@
 /**
  * The list view a window showed, for the anonymous usage totals (listViewUsage.ts, `inbox.view.*`). Guards: a view is
- * counted once a UTC day per view on a page (an Inbox tab stays open for days, so the next day counts again), a pick
- * counts the view picked, and nothing but the three view facts is ever counted.
+ * counted once a UTC day per view on a page (an Inbox tab stays open for days, so the next day counts again, even with
+ * no pick and no visibility change), a pick counts the view picked, and nothing but the three view facts is ever counted.
  */
 import { afterAll, afterEach, describe, expect, mock, setSystemTime, test } from 'bun:test';
 
@@ -12,7 +12,7 @@ mock.module('./usageApi', () => ({ ...real, countUsage: (fact: string) => counte
 afterAll(() => mock.module('./usageApi', () => real));
 
 const { noteListViewShown, resetListViewUsageForTests } = await import('./listViewUsage');
-const { writeListView, resetListViewForTests } = await import('./listView');
+const { readCurrentListView, writeListView, resetListViewForTests } = await import('./listView');
 
 afterEach(() => {
   setSystemTime();
@@ -31,6 +31,18 @@ describe('the list view shown', () => {
     setSystemTime(new Date('2026-12-02T00:01:00Z'));
     noteListViewShown('grouped');
     expect(counted).toEqual(['inbox.view.grouped', 'inbox.view.agents', 'inbox.view.grouped']);
+  });
+
+  test('a window left open and visible across UTC midnight counts the new day on its next render, with no pick and no visibility change', () => {
+    setSystemTime(new Date('2026-12-01T23:59:00Z'));
+    resetListViewForTests();
+    readCurrentListView();
+    readCurrentListView();
+    expect(counted).toEqual(['inbox.view.grouped']);
+    setSystemTime(new Date('2026-12-02T00:00:30Z'));
+    readCurrentListView();
+    readCurrentListView();
+    expect(counted).toEqual(['inbox.view.grouped', 'inbox.view.grouped']);
   });
 
   test("a pick in the ⋮ menu counts the view picked", () => {

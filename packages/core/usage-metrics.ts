@@ -38,8 +38,8 @@
  *  - 1: the first list.
  *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
  *  - 3: how the Inbox looks (each row option, rows changed from the default, text size, theme, sidebar customized,
- *    which list views were shown) and the pictures in agents' messages (agent messages, those showing a picture,
- *    pictures shown in message bodies).
+ *    which list views a window had chosen) and the pictures from the computer in agents' messages (agent messages,
+ *    those showing such a picture, such pictures shown in message bodies).
  */
 export const USAGE_SCHEMA_VERSION = 3;
 /** Every version the Worker accepts, oldest first. */
@@ -140,7 +140,10 @@ export type UsageRowOption = (typeof USAGE_ROW_OPTIONS)[number];
 export const USAGE_TEXT_SIZES = ["default", "smaller", "larger"] as const;
 /** The theme mode (config.json `theme.mode`): `unset` when never chosen (the browser's cookie, else the OS, decides). The first is the fallback. */
 export const USAGE_THEME_MODES = ["unset", "light", "dark", "system"] as const;
-/** The list views a window can show (the ⋮ menu's View: Smart groups, Simple list, Agents), counted when a window showed one that day. */
+/**
+ * The list views a window can choose (the ⋮ menu's View: Smart groups, Simple list, Agents), counted when a window had
+ * one chosen that day (whether or not the list was on screen).
+ */
 export const USAGE_LIST_VIEWS = ["grouped", "list", "agents"] as const;
 export type UsageListView = (typeof USAGE_LIST_VIEWS)[number];
 
@@ -335,9 +338,9 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   fact("inbox.grid.opened", "bucket", "Times Grid was opened"),
   fact("inbox.grid.nudges", "bucket", "Nudges sent from Grid"),
   ...USAGE_ARTIFACT_KINDS.map((k) => fact(`inbox.artifacts.made_${k}`, "bucket", `Artifacts made: ${ARTIFACT_LABELS[k]}`)),
-  fact("inbox.artifacts.inline_images", "bucket", "Pictures shown in agents' message bodies", LOOK_SINCE),
+  fact("inbox.artifacts.inline_images", "bucket", "Pictures from the computer shown in agents' message bodies", LOOK_SINCE),
   fact("inbox.messages.agent", "bucket", "Agent messages", LOOK_SINCE),
-  fact("inbox.messages.with_picture", "bucket", "Agent messages that show at least one picture in their body", LOOK_SINCE),
+  fact("inbox.messages.with_picture", "bucket", "Agent messages that show at least one picture from the computer in their body", LOOK_SINCE),
   fact("inbox.artifacts.opened", "bucket", "Times an artifact was opened"),
   fact("inbox.artifacts.pinned", "bucket", "Pinned artifacts (at report time)"),
   fact("inbox.questions.asked", "bucket", "Questions asked"),
@@ -353,7 +356,7 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   choice("inbox.look.text_size", USAGE_TEXT_SIZES, "Text size: default, smaller or larger", LOOK_SINCE),
   choice("inbox.look.theme", USAGE_THEME_MODES, "Theme mode: light, dark, system, or never chosen", LOOK_SINCE),
   fact("inbox.look.sidebar_custom", "switch", "The sidebar was customized", LOOK_SINCE),
-  ...USAGE_LIST_VIEWS.map((v) => fact(`inbox.view.${v}`, "switch", `A window showed the list as ${LIST_VIEW_NAMES[v]}`, LOOK_SINCE)),
+  ...USAGE_LIST_VIEWS.map((v) => fact(`inbox.view.${v}`, "switch", `A window had chosen the list view ${LIST_VIEW_NAMES[v]}`, LOOK_SINCE)),
   ...USAGE_TOOL_GROUPS.flatMap((g) => USAGE_TOOL_ACTIONS[g].map((a) => fact(`${g}.${a}`, "bucket", `${TOOL_NAMES[g]}: ${ACTION_LABELS[a]}`))),
 ];
 

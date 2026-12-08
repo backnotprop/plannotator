@@ -4,11 +4,12 @@
  * Only switches and choices come out: never a theme's or font's name, a colour, or a sidebar item's name.
  *
  * What it does not say, because the server does not know it: the list view (each browser's cookie: the window counts
- * the view it shows, `inbox.view.*`), whether the sidebar is collapsed (each browser's), and whether the rows were ever
+ * the view it has chosen, `inbox.view.*`), whether the sidebar is collapsed (each browser's), and whether the rows were ever
  * changed (a window also saves the look when it adopts its browser's old cookies, so a save is not a person's change):
  * `inbox.rows.custom` says the rows differ from the default now.
  */
 import { INBOX_ROWS_DEFAULT, INBOX_ROWS_OPTIONS, inboxRowsRead, inboxRowsSaved, isInboxTextSize, INBOX_TEXT_SIZE_DEFAULT, type InboxRowsOption } from "@plannotator/core/inbox-types";
+import { inboxSidebarReadStored } from "@plannotator/core/inbox-sidebar";
 import { USAGE_ROW_OPTIONS, type UsageRowOption } from "@plannotator/core/usage-metrics";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { sidebarCustomizedByPerson } from "./inbox-connect-pill-off";
@@ -34,7 +35,23 @@ export function usageInboxLook(config: PlannotatorConfig): Record<string, number
   const mode = config.theme && typeof config.theme === "object" ? config.theme.mode : undefined;
   out["inbox.look.theme"] = mode === "light" || mode === "dark" || mode === "system" ? mode : "unset";
 
-  const rev = config.inboxSidebarRev;
-  out["inbox.look.sidebar_custom"] = sidebarCustomizedByPerson(config, typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0 ? rev : 0) ? 1 : 0;
+  out["inbox.look.sidebar_custom"] = sidebarCustom(config) ? 1 : 0;
   return out;
+}
+
+/** The sidebar as the windows read it: a layout they cannot read (`null`, text, a list) is the shipped one. Never throws. */
+function sidebarCustom(config: PlannotatorConfig): boolean {
+  try {
+    const rev = config.inboxSidebarRev;
+    const off = config.inboxSidebarConnectOff;
+    return sidebarCustomizedByPerson(
+      {
+        inboxSidebar: inboxSidebarReadStored(config.inboxSidebar) ? config.inboxSidebar : undefined,
+        inboxSidebarConnectOff: off && typeof off === "object" ? off : undefined,
+      },
+      typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0 ? rev : 0,
+    );
+  } catch {
+    return false;
+  }
 }

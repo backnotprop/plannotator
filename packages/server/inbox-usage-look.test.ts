@@ -83,6 +83,32 @@ describe("usageInboxLook", () => {
     expect(custom({ inboxSidebar: { hidden: ["copy-prompt", "drafts"], v: 2 }, inboxSidebarRev: 2, inboxSidebarConnectOff: { first: true, rev: 1 } })).toBe(1);
   });
 
+  test("a malformed look in config.json reads as the default and never throws", () => {
+    const defaults = { "inbox.rows.custom": 0, "inbox.look.text_size": "default", "inbox.look.theme": "unset", "inbox.look.sidebar_custom": 0 };
+    const broken: unknown[] = [
+      { inboxRows: null },
+      { inboxRows: "compact" },
+      { inboxRows: 7 },
+      { inboxRows: { compact: true } },
+      { inboxRows: [null, 3, { name: "compact" }] },
+      { inboxRows: ["smallNames"], inboxRowsDefaults: "2" },
+      { inboxSidebar: null },
+      { inboxSidebar: "custom" },
+      { inboxSidebar: 4 },
+      { inboxSidebar: [] },
+      { inboxSidebarRev: "3" },
+      { inboxSidebarRev: -1 },
+      { inboxSidebarRev: 1.5 },
+      { inboxSidebarConnectOff: "yes" },
+      { inboxSidebarConnectOff: null, inboxSidebarRev: null },
+      { theme: null, inboxTextSize: null },
+    ];
+    for (const config of broken) {
+      expect(rowsOn(config as PlannotatorConfig)).toEqual(["small_names"]);
+      expect(usageInboxLook(config as PlannotatorConfig)).toMatchObject(defaults);
+    }
+  });
+
   test("the look reaches a report the Worker accepts, and no name, colour or item the config holds reaches it", () => {
     const config = {
       inboxRows: ["compact", "boldNames", "marksProjects", "githubPictures"],
