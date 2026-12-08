@@ -139,10 +139,12 @@ test.skipIf(!hasDom)("a list with a session label and a long name keeps the name
   expect([list.hasAttribute('data-session-names'), list.hasAttribute('data-session-labels')]).toEqual([true, true]);
   // The owner's report (2026-12-08, "I can't see the full names"): a 28ch cap with a zero minimum, beside a folder
   // column that kept min(10ch, 24%), cut every name first. The names' column now grows to its longest name, up to 60%
-  // of the list, so one very long name cannot push every row's agent, project and time out of a wide list.
+  // of the list, so one very long name cannot push every row's agent, project and time out of a wide list. A plain
+  // row's folder keeps a small floor (min(8ch, 18%)) so a long name never shrinks it to nothing.
   const columns = getComputedStyle(list).gridTemplateColumns.replace(/\s+/g, ' ');
-  expect(columns).toStartWith('auto fit-content(60%) minmax(0, max-content) minmax(0, 1fr) ');
-  expect(columns).not.toContain('ch');
+  expect(columns).toStartWith('auto fit-content(60%) minmax(0, max-content) minmax(min(8ch, 18%), 1fr) ');
+  // No cap on the names' column in `ch` (it was fit-content(28ch)).
+  expect(columns.split(' ').slice(0, 2).join(' ')).not.toContain('ch');
 });
 
 test.skipIf(!hasDom)("a named row's name wins: its agent and project, then its time, share one cell after it; the agent gives way first and the time shows whole or not at all", () => {

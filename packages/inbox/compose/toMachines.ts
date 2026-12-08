@@ -41,8 +41,11 @@ export type ToItem =
   | { type: 'missing'; key: string; agent: string; name: string; machine: ToMachine }
   | { type: 'notice'; key: string; words: string };
 
+/** A machine whose running agents can be picked now (an asleep one's are shown, never picked). */
+export const agentsPickable = (machine: ToMachine): boolean => !machine.asleep;
+
 /** The items ↓ ↑ and Enter walk: a running agent that can take a message now, a start row. */
-export const pickable = (item: ToItem): boolean => (item.type === 'session' && !item.machine.asleep) || item.type === 'start';
+export const pickable = (item: ToItem): boolean => (item.type === 'session' && agentsPickable(item.machine)) || item.type === 'start';
 
 /** Whether a row is the one To names: a session by its id; a start row by its key, or (browsing) by its machine and agent, whatever folder To moved it to. */
 export function toItemOn(item: ToItem, selected: string | null, typing: boolean): boolean {

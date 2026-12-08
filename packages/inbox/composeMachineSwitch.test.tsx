@@ -232,6 +232,28 @@ test.skipIf(!hasDom)('an asleep machine: a moon and no count, since when, its ag
   expect(inDialog('[data-compose-start="claude-code"]')!.textContent).toContain("starts when it's back");
 });
 
+test.skipIf(!hasDom)("Swarm on, the other agents only on an asleep machine: Add an agent is disabled and says why (it would open a list with nothing to pick)", async () => {
+  const { adoptSwarmOn } = await import('./swarm/swarmOn');
+  adoptSwarmOn(true);
+  restore.push(() => adoptSwarmOn(false));
+  machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
+  await open();
+  await until(atlasRead, "Atlas's read");
+  click(inDialog('button[data-compose-to]'));
+  await until(() => inDialog('[data-compose-session="ses_colour"]') !== null, "this computer's agent");
+  click(inDialog('[data-compose-session="ses_colour"]'));
+  const add = () => inDialog('[data-compose-add-agent]');
+  // Atlas awake: its agents can be added.
+  expect(add()!.getAttribute('aria-disabled')).toBeNull();
+  machines = [SELF_VIEW, view(ATLAS, 'Atlas', { state: 'offline' })];
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await until(() => add()?.getAttribute('aria-disabled') === 'true', 'Add an agent disabled');
+  expect(add()!.getAttribute('aria-label')).toBe('Add an agent. No other agent is running.');
+});
+
 test.skipIf(!hasDom)('eight running on a machine: all eight listed straight away, no "N more running" to press', async () => {
   const many = Array.from({ length: 6 }, (_, i) => live(`ses_m${i}`, 'claude-code', `Task ${i + 1}`, false));
   ATLAS_LIVE.push({ project: { id: 'prj_tp', name: 'tidepool', root: '/Users/atlas/tidepool' }, sessions: many });

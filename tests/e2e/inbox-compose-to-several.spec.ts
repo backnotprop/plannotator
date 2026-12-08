@@ -28,6 +28,7 @@ import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { timesShown } from './picker-time-shown';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -244,7 +245,7 @@ function readRow(page: Page): Promise<RowRead> {
       words: stack?.querySelector('[data-swarm-to-count]')?.textContent ?? '',
       // An agent's mark anywhere in the row but the stack (a chip per agent).
       chips: [...row.querySelectorAll('.ib-mk')].filter((mark) => !stack?.contains(mark)).length,
-      adds: [...row.querySelectorAll<HTMLButtonElement>('[data-compose-add-agent]')].filter((add) => !add.disabled && add.offsetWidth > 0).length,
+      adds: [...row.querySelectorAll<HTMLButtonElement>('[data-compose-add-agent]')].filter((add) => add.getAttribute('aria-disabled') !== 'true' && !add.disabled && add.offsetWidth > 0).length,
     };
   });
 }
@@ -295,20 +296,12 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
           after: option.querySelector('.ib-cp-om')?.textContent ?? '',
           checked: !!option.querySelector('.ib-cp-check svg'),
           cut: (['.ib-cp-oa', '.ib-cp-om', '.ib-cp-os'] as const).filter((part) => !whole(option.querySelector<HTMLElement>(part))),
-          // The time shows whole or not at all (it wraps out of its one-line box), never clipped mid-glyph ("· 7:").
-          time: (() => {
-            const box = option.querySelector<HTMLElement>('.ib-cp-os')!;
-            const range = document.createRange();
-            range.selectNodeContents(box);
-            const words = range.getBoundingClientRect();
-            const shown = box.getBoundingClientRect();
-            if (words.width === 0 || words.top >= shown.bottom - 0.5) return 'hidden';
-            return words.left >= shown.left - 0.5 && words.right <= shown.right + 0.5 ? 'whole' : 'clipped';
-          })(),
         };
       }),
     };
   }, SESSIONS);
+  // The time shows whole or not at all (it wraps out of its one-line box), never clipped mid-glyph ("· 7:").
+  const times = await timesShown(dialog.locator('[role="option"][data-compose-session]'));
   expect(rows.under, "the list opens under To's line").toBe(true);
   for (const row of rows.rows) {
     expect(row.lead, `${row.session} leads with its name`).toBe(labelOf(row.session));
@@ -317,7 +310,7 @@ async function expectListNamesFirst(page: Page, dialog: Locator, picked: readonl
     // Names to 20 characters ("Nightly sync retries"), so nothing is cut: the name's column is its longest name (the
     // owner, 2026-12-08: "I can't see the full names"), and "Claude Code · harbor" has the room up to the time.
     expect(row.cut, `${row.session}: its name, agent and project, and time are whole`).toEqual([]);
-    expect(row.time, `${row.session}: its time whole`).toBe('whole');
+    expect(times[row.session], `${row.session}: its time whole`).toBe('whole');
   }
   await page.keyboard.press('Escape');
   await expect(dialog.locator('[data-compose-picker]')).toBeHidden();
@@ -384,15 +377,25 @@ function fourThenEight(width: number, height: number): void {
     await page.mouse.move(0, 0);
     await expectListNamesFirst(page, dialog, SESSIONS.slice(0, 4));
 
-    // Eight, the rest added with the `+` (Swarm on): still one line, five marks, the count says the rest.
-    for (const session of SESSIONS.slice(4)) {
+    // Eight (Swarm on): the fifth from the stack's own list, the rest with the `+`, which stays pressable while another
+    // agent is running. Still one line, five marks, the count says the rest.
+    await stack.click();
+    await dialog.locator(`[data-compose-session="${SESSIONS[4]}"]`).click();
+    await expect(stack.locator('[data-swarm-to-count]')).toHaveText('5 agents');
+    for (const session of SESSIONS.slice(5)) {
+      expect((await readRow(page)).adds, `the + pressable before ${session}`).toBe(1);
       await dialog.locator('[data-compose-add-agent]').click();
       await dialog.locator(`[data-compose-session="${session}"]`).click();
     }
     await expect(stack.locator('[data-swarm-to-count]')).toHaveText('8 agents');
     const eight = await readRow(page);
     expectOneLine(eight, 'eight');
-    expect([eight.toButtons, eight.marks, eight.words, eight.chips, eight.adds]).toEqual([1, 5, '8 agents', 0, 1]);
+    // Every running agent is in To: the `+` stays beside it, disabled (focusable, `aria-disabled`), and says why.
+    expect([eight.toButtons, eight.marks, eight.words, eight.chips, eight.adds]).toEqual([1, 5, '8 agents', 0, 0]);
+    const add = dialog.locator('[data-compose-add-agent]');
+    await expect(add).toBeVisible();
+    await expect(add).toHaveAttribute('aria-disabled', 'true');
+    await expect(add).toHaveAccessibleName('Add an agent. No other agent is running.');
     await expectListNamesFirst(page, dialog, SESSIONS);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

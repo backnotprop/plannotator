@@ -6,7 +6,7 @@ import { AgentPill } from '../components/AgentPill';
 import { Tip } from '../components/Tip';
 import { ToPicker } from '../compose/ToPicker';
 import { PhoneToSheet } from '../compose/PhoneToSheet';
-import type { ToMachine } from '../compose/toMachines';
+import { agentsPickable, type ToMachine } from '../compose/toMachines';
 import type { StartThreadInput } from '../api';
 import { SwarmBadge } from './SwarmBadge';
 import { SWARM_TO_MARKS_DESK, SwarmToButton } from './SwarmToButton';
@@ -107,6 +107,8 @@ export function useSwarmPicks(input: {
   const checked = useMemo(() => new Set(picks.map((p) => p.target.session)), [picks]);
   // The sessions running now: To's first taken out, the next one still running is To (one that ended can't be).
   const live = useMemo(() => new Set(input.machines.flatMap((m) => m.groups.flatMap((g) => g.sessions.map((s) => s.session)))), [input.machines]);
+  // The ones the list lets a person pick now: an asleep computer's agents are shown there, never picked.
+  const ready = useMemo(() => new Set(input.machines.filter(agentsPickable).flatMap((m) => m.groups.flatMap((g) => g.sessions.map((s) => s.session)))), [input.machines]);
   /** To's first taken out: the first other agent still running is To, and the ended ones leave (none can take words). */
   const promote = () => {
     const next = picks.find((p) => live.has(p.target.session));
@@ -115,6 +117,8 @@ export function useSwarmPicks(input: {
     input.to.pick(next.target);
   };
   const stackRef = useRef<HTMLButtonElement | null>(null);
+  /** The button that opened the list (the `+` or the stack): Escape gives focus back to it. */
+  const openedBy = useRef<HTMLElement | null>(null);
 
   /** Adds the agent beside To, or takes it out; To's own first is never one of them. */
   const flip = (target: ComposeTarget, machine: string | null) => {
@@ -143,8 +147,10 @@ export function useSwarmPicks(input: {
 
   // Add an agent stays beside To however many are in it (the owner, 2026-12-08: "I just always want the ability to add
   // agents. Especially when I start swarming, the plus button goes away"): it was drawn only while To had one agent.
-  // With no other agent running it stays, disabled, and its Tip says why.
-  const others = [...live].some((session) => session !== firstSession && !checked.has(session));
+  // With no other agent to pick it stays, disabled, and its Tip says why. Disabled by `aria-disabled`, never `disabled`:
+  // it keeps focus, so a keyboard or a screen reader reaches it and hears why; a press does nothing.
+  const others = [...ready].some((session) => session !== firstSession && !checked.has(session));
+  const off = !others && !open;
   const add = (
     <Tip content={others ? null : 'No other agent is running.'}>
       <button
@@ -154,8 +160,12 @@ export function useSwarmPicks(input: {
         aria-label={others ? 'Add an agent' : 'Add an agent. No other agent is running.'}
         aria-haspopup="listbox"
         aria-expanded={open}
-        disabled={!others && !open}
-        onClick={() => setOpen((was) => !was)}
+        aria-disabled={off ? 'true' : undefined}
+        onClick={(e) => {
+          if (off) return;
+          openedBy.current = e.currentTarget;
+          setOpen((was) => !was);
+        }}
       >
         <Icon name="plus" size={16} />
       </button>
@@ -251,7 +261,10 @@ export function useSwarmPicks(input: {
         cap={SWARM_TO_MARKS_DESK}
         tip={tipNames}
         popup="listbox"
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => {
+          openedBy.current = stackRef.current;
+          setOpen((was) => !was);
+        }}
         buttonRef={(el) => {
           stackRef.current = el;
           // To's control while it names them all; a new session's To is its name field's arrow (StartName.tsx).
@@ -270,10 +283,11 @@ export function useSwarmPicks(input: {
       </>
     );
   };
-  /** The stack's list closed (Escape, Back or a press outside): focus back on the stack, as To's own list does. */
+  /** The list closed (Escape, Back or a press outside): focus back on what opened it (the `+` or the stack), as To's own list does. */
   const closeStack = () => {
     setOpen(false);
-    stackRef.current?.focus();
+    const back = openedBy.current?.isConnected ? openedBy.current : stackRef.current;
+    back?.focus();
   };
   const opensOn = input.first?.machineKey ?? input.starting?.machineKey ?? machines[0]?.key;
   const picker: ReactNode = input.phone ? (
