@@ -1444,30 +1444,41 @@ diffs-container {
   background: oklch(from var(--primary) l c h / 0.3);
 }
 
-/* Suppress all color transitions until the app has mounted and the theme
-   is stable. Without this, the global * transition below fires on initial
-   load — className reassignments during React mount trigger a 150ms
-   transition from browser-default black to themed white, causing a visible
-   flash. ThemeProvider adds .transitions-ready after mount. */
+/* No transition runs until the app has mounted and the theme is stable:
+   className reassignments during React mount would otherwise fade a part's
+   own colour transition from browser-default black to the theme's colours.
+   ThemeProvider adds .transitions-ready after mount. */
 html:not(.transitions-ready) * {
   transition-duration: 0s !important;
 }
 
-/* Smooth transitions for theme switching and hover states.
-   Only color properties — transform/opacity are handled per-component
-   to avoid interfering with scroll compositing. */
+/* A hover lands in the frame it happens. Nothing fades or moves on its own:
+   the fill a row, button, tab or menu item takes under the pointer, a
+   selection and a focus ring show at once (people point at these all day; a
+   fade there reads as lag). This rule is unlayered, so it outranks Tailwind's
+   transition utilities (@layer utilities): `transition-colors`, `transition`,
+   `transition-all` and a `transition-opacity` that reveals a row's actions on
+   hover run no transition. A part's own class rule or inline style still sets
+   its own (it out-specifies `*`).
+   A surface that says how it enters and leaves (a menu, popover, tooltip,
+   picker, dialog, backdrop or sheet carrying `data-starting-style:` /
+   `data-[ending-style]:` variants) keeps the motion its utilities give it:
+   revert-layer hands the property back to them. Reduced motion: see the
+   `prefers-reduced-motion` block for those surfaces near the end of this file. */
 * {
-  transition-property: color, background-color, border-color, box-shadow;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 150ms;
+  transition-property: none;
+}
+[class*="starting-style"],
+[class*="ending-style"] {
+  transition-property: revert-layer;
 }
 
 /* A theme switch lands in one frame. ThemeProvider holds .pn-theme-switching
    on <html> from the moment it swaps the theme classes until two frames after
-   the redraw commits. Without it, the rule above starts a colour transition on
-   every element at once, which froze the page before it faded. Only timing
+   the redraw commits. Without it, every part with its own colour transition
+   would fade at once, which froze the page before it faded. Only timing
    changes here: a transition already running (a sheet sliding, a menu fading)
-   keeps going, and hover fades come back with the class gone. */
+   keeps going. */
 html.pn-theme-switching,
 html.pn-theme-switching *,
 html.pn-theme-switching *::before,
@@ -2152,8 +2163,13 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
    open/close instant without touching any other transition in the app. Base UI
    detects the absence of a running transition and unmounts immediately.
    The doubled .popover-enter selector out-specifies the app-level keyframe
-   rule without !important. */
+   rule without !important. A surface opening (the transition runs after
+   data-starting-style is gone) only fades in: no scale, no slide. */
 @media (prefers-reduced-motion: reduce) {
+  [class*="starting-style"],
+  [class*="ending-style"] {
+    transition-property: opacity;
+  }
   [data-starting-style],
   [data-ending-style] {
     transition: none;
