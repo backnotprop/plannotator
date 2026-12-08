@@ -98,6 +98,7 @@ import {
   inboxHealthPeeks,
   inboxSessionThreadsParams,
   inboxSessionThreadsText,
+  inboxWakeCommand,
   inboxWakeText,
   mcpAnswerOfResponse,
   parseInboxAskWaits,
@@ -112,6 +113,7 @@ import {
   type InboxToolInfo,
 } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
+import { ambiguousCommandNote, commandStartsNote, inboxSlashOf } from './inbox-commands'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 
@@ -1685,8 +1687,13 @@ export class InboxLink {
   private lastBlocked: InboxBlockedKind | null = null
   /** When `lastBlocked` last changed (this host's clock; INBOX_BLOCKED_AT_FIELD): null until the first tick that read it. */
   private blockedAt: number | null = null
-  /** Send now could not go into the running turn (the engine refused the row): these wait for idle, as before. */
+  /** Send now could not go into the running turn (the engine refused the row, or it is a slash command): these wait for idle. */
   private noSteer = new Set<string>()
+  /**
+   * The person's slash command whose note turn went in (inbox-commands.ts),
+   * run when that turn ends: `marker` finds the turn as it starts.
+   */
+  private commandRun: { command: string; args: string; marker: string; turnId: string | null } | null = null
   /** The engine refused a row once (an engine without `$.session.append`): stop offering Send now. */
   private steerRefused = false
   /** What this process loaded, read once (`loadedNow`). */
@@ -2100,8 +2107,9 @@ export class InboxLink {
   }
 
   /** A main-loop turn started: whatever held this session's input has let go. */
-  onMainTurnStart(): void {
+  onMainTurnStart(turnId: string, text: string): void {
     this.heldForInput = false
+    if (this.commandRun && this.commandRun.turnId === null && text.includes(this.commandRun.marker)) this.commandRun.turnId = turnId
   }
 
   /** A main-loop model request of `turnId` is going out: the replies put into that turn are in it. */
@@ -2114,11 +2122,60 @@ export class InboxLink {
    * carried (the turn was making its last request when the row landed) has
    * not been read: a short turn of its own points Claude at it.
    */
-  onMainTurnComplete(turnId: string): void {
+  onMainTurnComplete(turnId: string, aborted = false): void {
     const ended = this.sentNow.filter((entry) => entry.turnId === turnId)
     this.sentNow = this.sentNow.filter((entry) => entry.turnId !== turnId)
+    const run = this.commandRun?.turnId === turnId ? this.commandRun : null
+    if (run) this.commandRun = null
     if (this.disposed) return
     for (const entry of ended) if (!entry.stepped) this.followUp(entry.command)
+    if (run) this.runCommand(run, aborted)
+  }
+
+  /**
+   * The person's slash command, once the turn that announced it ended: run as
+   * if typed (the engine queues it for idle). Not awaited: this runs inside
+   * `turn.complete`, and the command's own turn must not wait on that hook.
+   */
+  private runCommand(run: { command: string; args: string }, aborted: boolean): void {
+    if (aborted) {
+      this.host.toast(`Plannotator Inbox: /${run.command} did not run, because its turn was stopped. Send it again from the Inbox, or type it.`)
+      return
+    }
+    if (!this.host.runCommand) return
+    this.host.debug(`inbox: running /${run.command}`)
+    void this.host.runCommand(run.command, run.args).catch((error) => {
+      this.host.toast(`Plannotator Inbox: /${run.command} could not start (${error instanceof Error ? error.message : String(error)}).`)
+    })
+  }
+
+  /**
+   * The command as it goes in, and the slash command it starts (inbox-commands.ts):
+   * the person's words start with `/name` and `name` is one of this session's
+   * skills or plugin or user commands. Then the words make way for a one-line
+   * note, and the command runs when that turn ends. A short name several
+   * commands end in keeps the words, with a note to ask which. Anything else,
+   * or a session that cannot run commands: the command as it came.
+   */
+  private async withSlashCommand(command: InboxReplyCommand): Promise<{ command: InboxReplyCommand; run: { command: string; args: string } | null }> {
+    const unchanged = { command, run: null }
+    // `words_length`: the Inbox says where the person's words end (an older Inbox does not, and nothing runs).
+    if (!this.host.runCommand || !this.host.listCommands || typeof command.words_length !== 'number' || command.reask || command.handoff) return unchanged
+    // The still-open sentence the store wrote among the words goes, as the wake takes it out anyway.
+    const wake = inboxWakeCommand(command)
+    const end = command.words_length - (command.body.length - wake.body.length)
+    if (end <= 0) return unchanged
+    const words = wake.body.slice(0, end)
+    const after = wake.body.slice(end).replace(/^\n+/, '')
+    const slash = inboxSlashOf(words, await this.host.listCommands().catch(() => []))
+    if (!slash) return unchanged
+    if (slash.kind === 'ambiguous') {
+      return { command: { ...wake, body: [words, ambiguousCommandNote(slash.name, slash.candidates), after].filter(Boolean).join('\n\n') }, run: null }
+    }
+    return {
+      command: { ...wake, body: [commandStartsNote(slash.command), slash.rest, after].filter(Boolean).join('\n\n') },
+      run: { command: slash.command, args: slash.args },
+    }
   }
 
   /** One short turn pointing Claude at a reply that went into the conversation but no request carried. */
@@ -2384,22 +2441,28 @@ export class InboxLink {
     this.submitting = command.id
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+    // The person's slash command (inbox-commands.ts): a note in place of the words, the command run after its turn.
+    const { command: delivered, run } = await this.withSlashCommand(command)
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
     const owed = this.options.owedSentence?.() ?? null
-    const words = reminder ? `${inboxWakeText(command)}\n\n${reminder.text}` : inboxWakeText(command)
+    const words = reminder ? `${inboxWakeText(delivered)}\n\n${reminder.text}` : inboxWakeText(delivered)
     const wake = owed ? `${owed.text}\n\n${words}` : words
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
-    const turn = urgent && (await this.canAppend()) ? this.steerableTurn() : null
+    // A slash command never goes into a running turn: there it would be words, never a command.
+    const turn = urgent && !run && (await this.canAppend()) ? this.steerableTurn() : null
     if (!turn && this.options.isBusy()) {
       // Nothing went in: give the claim back, so the process the person works in delivers it (this one
       // may lose the lease while the turn runs, and a claim it kept would leave the reply with nobody).
       this.submitting = null
+      // A slash command's Send now waits for idle, not tried again at every tick of the turn.
+      if (run) this.noSteer.add(command.id)
       await this.release(command.id)
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
+    if (run) this.commandRun = { ...run, marker: `(${command.id})`, turnId: null }
     this.host.debug(`inbox: delivering ${command.type} ${command.id}${turn ? ` into the running turn ${turn}` : ''}`)
     try {
       if (turn) {
@@ -2433,6 +2496,8 @@ export class InboxLink {
       await owed?.entered().catch(() => undefined)
     } catch (error) {
       this.submitting = null
+      // No turn went in: nothing to run after it (a dropped reply is delivered again, and decided again then).
+      if (run) this.commandRun = null
       if (error instanceof PromptDropped) {
         // Claude Code refused the turn (the person stopped the session and has not typed since): nothing went
         // in, so the claim is given back and the reply stays pending, to go in at the idle after their input.

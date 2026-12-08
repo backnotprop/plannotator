@@ -2035,7 +2035,7 @@ export class PlannotatorMod {
     // Auto reload does not wait for subagents either.
     if (agentId) return
     this.host.debug(`turn.start ${turnId}: ${JSON.stringify(text.slice(0, 160))}`)
-    this.inbox?.onMainTurnStart()
+    this.inbox?.onMainTurnStart(turnId, text)
     this.autoReload?.onInputMoved()
     this.inputMoved()
     const drop = this.turns.onTurnStart(turnId, text)
@@ -2047,7 +2047,7 @@ export class PlannotatorMod {
     this.host.debug(`turn.complete ${turnId}${aborted ? ' (aborted)' : ''}: ${answer.length} chars`)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
-    this.inbox?.onMainTurnComplete(turnId)
+    this.inbox?.onMainTurnComplete(turnId, aborted)
     this.pushBridgeStatus()
   }
 

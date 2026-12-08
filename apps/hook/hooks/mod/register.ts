@@ -107,6 +107,7 @@ import {
   type SessionKind,
   resolveAgentToolEnabled,
   resolveAutoReloadEnabled,
+  resolveInboxCommandsEnabled,
   resolveClaudeModEnabled,
   resolveInboxReminderCustom,
   resolveInboxReminderEnabled,
@@ -326,6 +327,12 @@ function hostOf($: Engine, debugPath: string | null): Host {
     },
     // From the Inbox tick's timer only (auto-reload.ts): never from a hook a turn waits on, never --force.
     runReload: () => $.command.run({ command: AUTO_RELOAD_COMMAND, args: AUTO_RELOAD_ARGS }),
+    listCommands: async () => {
+      const listed = await $.command.list()
+      return (Array.isArray(listed) ? listed : []).filter((c: { name?: unknown; source?: unknown }) => typeof c?.name === 'string' && typeof c?.source === 'string')
+    },
+    // The person's slash command from the Inbox, at the end of the turn that announced it (inbox.ts runCommand).
+    runCommand: (command, args) => $.command.run({ command, args }),
     suggest: async (text) => {
       await $.prompt.suggest({ text })
     },
@@ -381,6 +388,8 @@ interface Allowed {
   inboxTool: boolean
   /** Reload Plannotator by itself after an update (`autoReload`, on by default). Off: the manual notice. */
   autoReload: boolean
+  /** Run a slash command the person sends through the Inbox (`inboxCommands`, on by default). Off: the words go in as words. */
+  inboxCommands: boolean
   /** With the Inbox tool: the one-line reminder at the start of each conversation (`inboxReminder`, on by default). */
   inboxReminder: boolean
   /** The person's own reminder text (config.json `prompts.inbox`), or null: the built-in line. */
@@ -767,6 +776,11 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     const host = hostOf($, settings.debugPath)
     // Auto reload off (`autoReload`): a host that cannot run the reload never reloads itself.
     if (!settings.autoReload) delete host.runReload
+    // Inbox slash commands off (`inboxCommands`): the person's words go in as words.
+    if (!settings.inboxCommands) {
+      delete host.runCommand
+      delete host.listCommands
+    }
     const title = sessionTitleOf($, host, String(sessionId))
     // A branched conversation (a new session id) says which session it continues: the Inbox hands it that one's replies.
     const forkedFrom = new TranscriptForkedFrom(host, String(sessionId), transcriptCandidatesOf($, String(sessionId)))
@@ -1152,6 +1166,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     planReview: features.planReview && !host.hostPlanMode && resolvePlanReviewEnabled(planSwitch === 'clear' ? undefined : planSwitchValue, configText),
     inboxTool: inboxOn,
     autoReload: resolveAutoReloadEnabled(await $.env.get('PLANNOTATOR_AUTO_RELOAD'), configText),
+    inboxCommands: resolveInboxCommandsEnabled(await $.env.get('PLANNOTATOR_INBOX_COMMANDS'), configText),
     inboxReminder: features.reminder && inboxOn && resolveInboxReminderEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText),
     inboxReminderCustom: resolveInboxReminderCustom(configText),
     inboxRulesSet: resolveInboxReminderRules(configText),

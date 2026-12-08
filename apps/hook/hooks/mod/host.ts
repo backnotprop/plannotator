@@ -129,6 +129,20 @@ export interface Host {
    * turn waits on. Optional: without it Plannotator never reloads itself.
    */
   runReload?(): Promise<unknown>
+  /**
+   * `$.command.list()`: the session's commands with their source (`plugin`,
+   * `user`, `builtin`, `mcp`, ...). Optional, with `runCommand`.
+   */
+  listCommands?(): Promise<{ name: string; source: string }[]>
+  /**
+   * `$.command.run({ command, args })`, for a slash command the person sent
+   * through the Inbox (inbox-commands.ts): run once the session is idle, as if
+   * typed. Rejects when the engine refused it. Called at the end of the turn
+   * that announced it, never inside `prompt.submit` (the engine refuses it
+   * there). Optional: without it (or with `inboxCommands` off) the words go in
+   * as words.
+   */
+  runCommand?(command: string, args: string): Promise<unknown>
   /** Claude Code's own version (`$.session.version()`'s `base`); null when unknown. Optional. */
   engineVersion?(): Promise<string | null>
   /** `$.session.append` of a notice the transcript shows and the model never reads. */

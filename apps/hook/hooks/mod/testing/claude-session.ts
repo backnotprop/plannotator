@@ -55,6 +55,12 @@ export interface RealHost extends Host {
   onRun: (argv: readonly string[]) => void
   /** Called before every `$.fs.stat`; a throw is the engine refusing to look. */
   onStat: (path: string) => void
+  /** What `$.command.list()` answers. */
+  commands: { name: string; source: string }[]
+  /** The commands `$.command.run` was asked to run, in order. */
+  ran: { command: string; args: string }[]
+  /** What `$.command.run` resolves with (a throw: the engine refused it). */
+  onRunCommand: (command: string, args: string) => Promise<unknown>
 }
 
 /** `$.fs.stat(path, { resolve: true })` as Claude Code answers it: a rejection that ends in `failed: <code>` when nothing is there. */
@@ -82,6 +88,14 @@ export function realHost(options: RealHostOptions): RealHost {
     onAppend: async () => undefined,
     onRun: () => undefined,
     onStat: () => undefined,
+    commands: [],
+    ran: [],
+    onRunCommand: async () => undefined,
+    listCommands: async () => host.commands,
+    runCommand: async (command, args) => {
+      host.ran.push({ command, args })
+      return host.onRunCommand(command, args)
+    },
     now: async () => Date.now(),
     sleep: (ms, signal) =>
       new Promise((resolve, reject) => {

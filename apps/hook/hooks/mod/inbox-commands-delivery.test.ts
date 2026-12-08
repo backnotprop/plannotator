@@ -1,0 +1,239 @@
+/**
+ * The person sends `/name args` from the Inbox and the session runs it as if typed (inbox-commands.ts): a real
+ * Inbox in process, a `ClaudeSession` whose host lists and runs commands, the person's reply through the window's
+ * own route. The note turn goes in first and is delivered; the command runs when that turn ends.
+ */
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { startInboxServer, type InboxServer } from '../../../../packages/server/inbox'
+import { INBOX_WAKES_META_KEY } from '../../../../packages/shared/inbox/connection'
+import { INBOX_BRIDGE_POLL_PATH } from './inbox-contract'
+import { ClaudeSession } from './testing/claude-session'
+
+const SESSION = 'session-commands'
+const COMMANDS = [
+  { name: 'mattpocock-skills:grill-me', source: 'plugin' },
+  { name: 'mattpocock-skills:implement', source: 'plugin' },
+  { name: 'agentlake-skills:implement', source: 'plugin' },
+  { name: 'clear', source: 'builtin' },
+]
+
+const roots: string[] = []
+const servers: InboxServer[] = []
+const clients: Client[] = []
+const sessions: ClaudeSession[] = []
+
+afterEach(async () => {
+  for (const session of sessions.splice(0)) session.quit()
+  for (const client of clients.splice(0)) await client.close().catch(() => {})
+  for (const server of servers.splice(0)) server.stop()
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+async function until(what: string, check: () => unknown | Promise<unknown>, ms = 20_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(20)
+  }
+}
+
+/** The session asked in the Inbox; the person can reply to it. `host` shapes the session's engine. */
+async function world(options: { runs?: boolean } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-mod-commands-')))
+  roots.push(root)
+  const project = join(root, 'api')
+  const home = join(root, 'home')
+  mkdirSync(project, { recursive: true })
+  mkdirSync(home, { recursive: true })
+  const dataDir = join(root, 'data')
+  const server = await startInboxServer({ dataDir, binaryPath: null })
+  servers.push(server)
+  const client = new Client({ name: 'mod-commands-test', version: '1.0.0' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)))
+  clients.push(client)
+  const base = `http://127.0.0.1:${server.port}`
+  const asked = (
+    await client.callTool({
+      name: 'send_message',
+      arguments: { body: 'What next?', project_path: project, agent_session: SESSION, agent_host: 'claude-code', agent_name: 'Claude Code' },
+      _meta: { [INBOX_WAKES_META_KEY]: true },
+    })
+  ).structuredContent as { message_id: string; thread_id: string }
+  const reply = async (key: string, words: string) =>
+    (
+      (await (
+        await fetch(`${base}/api/inbox/messages/${asked.message_id}/reply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: key, words }),
+        })
+      ).json()) as { reply: { id: string } }
+    ).reply.id
+  const delivery = async (id: string) =>
+    ((await (await fetch(`${base}/api/inbox/threads/${asked.thread_id}`)).json()) as { thread: { messages: { id: string; delivery?: { session: string } | null }[] } }).thread.messages.find(
+      (message) => message.id === id,
+    )?.delivery ?? null
+  const sendNow = async (id: string) => {
+    const pressed = await fetch(`${base}/api/inbox/messages/${id}/send-now`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify({ serverSession: server.serverSession }),
+    })
+    expect(pressed.status).toBe(200)
+  }
+  const session = await ClaudeSession.start({
+    env: { PATH: process.env.PATH ?? '', HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir },
+    cwd: project,
+    store: new Map(),
+    sessionId: SESSION,
+    dataDir,
+  })
+  sessions.push(session)
+  session.host.commands = COMMANDS
+  if (options.runs === false) delete session.host.runCommand
+  await until('the session to poll', () => session.host.fetches.some((url) => url.includes(INBOX_BRIDGE_POLL_PATH)))
+  return { session, reply, delivery, sendNow, server, asked }
+}
+
+const wakeOf = async (session: ClaudeSession, id: string) => {
+  await until(`the wake of ${id}`, () => session.host.submits.some((text) => text.includes(`(${id})`)))
+  return session.host.submits.find((text) => text.includes(`(${id})`))!
+}
+
+describe('a slash command sent from the Inbox', () => {
+  // Catches: the command never run, run with the wrong arguments, run before its turn ended, or the reply left undelivered.
+  test('the wake carries a note in place of the words; the command runs with its arguments once that turn ends; the reply reads delivered', async () => {
+    const { session, reply, delivery } = await world()
+    session.holdPluginTurns = true
+    const id = await reply('k1', '/mattpocock-skills:grill-me the release plan\nfocus on rollback')
+    const wake = await wakeOf(session, id)
+    expect(wake.startsWith(`Plannotator Inbox: `)).toBe(true)
+    expect(wake).toContain(`(${id})`)
+    expect(wake).not.toContain('focus on rollback')
+    expect(wake).toContain('/mattpocock-skills:grill-me')
+    await until('the note turn', () => session.running !== null)
+    expect(session.host.ran).toEqual([])
+    session.endTurn('It starts.')
+    await until('the run', () => session.host.ran.length > 0)
+    expect(session.host.ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the release plan\nfocus on rollback' }])
+    await until('the delivery', async () => (await delivery(id)) !== null)
+    expect(session.host.toasts).toEqual([])
+  }, 40_000)
+
+  // Catches: a short name making the person type the plugin prefix.
+  test('a short name runs the one command it ends', async () => {
+    const { session, reply } = await world()
+    await reply('k1', '/grill-me now')
+    await until('the run', () => session.host.ran.length > 0)
+    expect(session.host.ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'now' }])
+  }, 40_000)
+
+  // Catches: a command started after the person stopped the turn that announced it.
+  test('the note turn is stopped: nothing runs, and a toast says so', async () => {
+    const { session, reply } = await world()
+    session.holdPluginTurns = true
+    const id = await reply('k1', '/grill-me now')
+    await wakeOf(session, id)
+    await until('the note turn', () => session.running !== null)
+    session.endTurn('', true)
+    await until('the toast', () => session.host.toasts.length > 0)
+    expect(session.host.toasts[0]).toContain('/mattpocock-skills:grill-me')
+    await Bun.sleep(300)
+    expect(session.host.ran).toEqual([])
+  }, 40_000)
+
+  // Catches: a refused command failing in silence.
+  test('Claude Code refuses the command: a toast says it did not start', async () => {
+    const { session, reply } = await world()
+    session.host.onRunCommand = async () => {
+      throw new Error('unknown command')
+    }
+    await reply('k1', '/grill-me now')
+    await until('the toast', () => session.host.toasts.length > 0)
+    expect(session.host.toasts[0]).toContain('/mattpocock-skills:grill-me')
+    expect(session.host.toasts[0]).toContain('unknown command')
+  }, 40_000)
+
+  // Catches: one of two same-named commands started on a guess, or the person's words lost.
+  test('an ambiguous short name runs nothing; the words go in with a note naming the candidates', async () => {
+    const { session, reply } = await world()
+    const id = await reply('k1', '/implement 55')
+    const wake = await wakeOf(session, id)
+    expect(wake).toContain('/implement 55')
+    expect(wake).toContain('/agentlake-skills:implement')
+    expect(wake).toContain('/mattpocock-skills:implement')
+    await Bun.sleep(500)
+    expect(session.host.ran).toEqual([])
+  }, 40_000)
+
+  // Catches: an Inbox message resetting or reconfiguring the session.
+  test('a built-in never runs: its words go in as words', async () => {
+    const { session, reply } = await world()
+    const id = await reply('k1', '/clear')
+    const wake = await wakeOf(session, id)
+    expect(wake).toContain('\n\n/clear\n\n')
+    await Bun.sleep(500)
+    expect(session.host.ran).toEqual([])
+  }, 40_000)
+
+  // Catches: the command landing inside a running turn as text, where it never runs as a command.
+  test('Send now with a command waits for the session to be idle, then goes in as a turn and runs', async () => {
+    const { session, reply, sendNow } = await world()
+    await session.startTurn('Refactor the handler.')
+    const id = await reply('k1', '/grill-me now')
+    await sendNow(id)
+    await Bun.sleep(2_500)
+    expect(session.host.appended).toEqual([])
+    expect(session.host.submits).toEqual([])
+    session.endTurn()
+    await wakeOf(session, id)
+    await until('the run', () => session.host.ran.length > 0)
+    expect(session.host.appended).toEqual([])
+  }, 40_000)
+
+  // Catches: a command sent from another of the person's computers not run, or run with the line the Inbox adds
+  // under a linked computer's words ("They sent this from their linked computer …") as part of its arguments.
+  test('sent from a linked computer: the same run, with the same arguments', async () => {
+    const { session, server, asked, delivery } = await world()
+    const farRoot = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-mod-commands-far-')))
+    roots.push(farRoot)
+    const far = await startInboxServer({ dataDir: join(farRoot, 'data'), binaryPath: null })
+    servers.push(far)
+    const bearer = (inbox: InboxServer) => ({ Authorization: `Bearer ${inbox.token}`, 'Content-Type': 'application/json' })
+    const offer = (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/control/machines/offer`, { method: 'POST', headers: bearer(server), body: '{}' })).json()) as { link: string }
+    const linked = await fetch(`http://127.0.0.1:${far.port}/api/inbox/control/machines/link`, {
+      method: 'POST',
+      headers: bearer(far),
+      body: JSON.stringify({ link: offer.link, address: `http://127.0.0.1:${server.port}`, one_way: true }),
+    })
+    expect(linked.status).toBe(201)
+    const machine = ((await linked.json()) as { machine: { id: string } }).machine.id
+    await until('the link online', async () => {
+      const { machines } = (await (await fetch(`http://127.0.0.1:${far.port}/api/inbox/machines`)).json()) as { machines: { id: string; state: string }[] }
+      return machines.find((m) => m.id === machine)?.state === 'online'
+    })
+    const origin = `http://127.0.0.1:${far.port}`
+    const sent = await fetch(`${origin}/api/inbox/m/${machine}/messages/${asked.message_id}/reply`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverSession: far.serverSession, seen_through_seq: Number.MAX_SAFE_INTEGER, idempotency_key: 'far-1', words: '/grill-me the release plan', questions: [] }),
+    })
+    expect(sent.status).toBe(200)
+    const id = ((await sent.json()) as { reply: { id: string } }).reply.id
+    await until('the run', () => session.host.ran.length > 0)
+    expect(session.host.ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the release plan' }])
+    await until('the delivery', async () => (await delivery(id)) !== null)
+  }, 60_000)
+
+  // Catches: an engine without `$.command.run` (or the switch off) losing the person's words.
+  test('a session that cannot run commands gets the words as before', async () => {
+    const { session, reply } = await world({ runs: false })
+    const id = await reply('k1', '/grill-me now')
+    const wake = await wakeOf(session, id)
+    expect(wake).toContain('\n\n/grill-me now\n\n')
+  }, 40_000)
+})

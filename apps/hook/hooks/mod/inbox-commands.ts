@@ -45,6 +45,16 @@ export function resolveCommand(name: string, listed: readonly ListedCommand[]): 
   return null
 }
 
+/** The note the wake turn carries in place of the person's command (clean-room tested: one line, no tool calls). */
+export function commandStartsNote(command: string): string {
+  return `[Plannotator Inbox: the person's /${command} runs as a slash command right after this turn, as if they typed it. Reply with one line saying it starts; no tool calls, no Inbox message now.]`
+}
+
+/** The note under the person's words when a short name fits several commands: none ran, Claude asks which. */
+export function ambiguousCommandNote(name: string, candidates: readonly string[]): string {
+  return `[Plannotator Inbox: /${name} matches several commands (${candidates.map((candidate) => `/${candidate}`).join(', ')}), so none ran. Ask the person in this Inbox thread which one they mean; they can send it again with the full name.]`
+}
+
 /**
  * The person's words as a command: `run` with its arguments and `rest`, what
  * of the words still goes in the wake turn (the composer's skills block

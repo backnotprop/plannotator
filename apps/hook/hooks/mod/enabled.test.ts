@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { AGENT_TOOL_DEFAULTS, AUTO_RELOAD_DEFAULT, INBOX_TOOL_DEFAULTS, resolveAgentTool, resolveAutoReload, resolveClaudeCodeMod, resolveInboxReminder, resolveInboxTool, resolvePlanReview } from '@plannotator/shared/config'
-import { AGENT_TOOL_DEFAULT, INBOX_TOOL_DEFAULT, resolveAgentToolEnabled, resolveAutoReloadEnabled, resolveClaudeModEnabled, resolveInboxReminderEnabled, resolveInboxToolEnabled, resolvePlanReviewEnabled } from './enabled'
+import { AGENT_TOOL_DEFAULTS, AUTO_RELOAD_DEFAULT, INBOX_TOOL_DEFAULTS, resolveAgentTool, resolveAutoReload, resolveClaudeCodeMod, resolveInboxCommands, resolveInboxReminder, resolveInboxTool, resolvePlanReview } from '@plannotator/shared/config'
+import { AGENT_TOOL_DEFAULT, INBOX_TOOL_DEFAULT, resolveAgentToolEnabled, resolveAutoReloadEnabled, resolveClaudeModEnabled, resolveInboxCommandsEnabled, resolveInboxReminderEnabled, resolveInboxToolEnabled, resolvePlanReviewEnabled } from './enabled'
 
 // The mod cannot import packages/shared, so it mirrors resolveClaudeCodeMod.
 // The failure this guards: the two drift, and the CLI docs/settings say the
@@ -106,6 +106,29 @@ describe('auto reload switch', () => {
       }
     }
     expect(resolveAutoReloadEnabled(undefined, null)).toBe(AUTO_RELOAD_DEFAULT)
+  })
+})
+
+// Same mirror for Inbox slash commands: the failure is the mod running a command from the Inbox for a user who
+// turned it off in config.json or the env (or never running one while it is on).
+describe('inbox commands switch', () => {
+  const envs = [undefined, '', '1', 'true', 'ON', '0', 'false', 'off', 'disabled', 'garbage']
+  const configs: unknown[] = [undefined, true, false, 'true', 'false', '1', '0', ' False ', 'yes', 1, 0, null, {}]
+
+  test('the mod and packages/shared resolve every combination the same way; on when nothing says', () => {
+    for (const env of envs) {
+      const processEnv = env === undefined ? {} : { PLANNOTATOR_INBOX_COMMANDS: env }
+      for (const value of configs) {
+        const config = value === undefined ? {} : { inboxCommands: value }
+        expect([env, value, resolveInboxCommandsEnabled(env, JSON.stringify(config))]).toEqual([env, value, resolveInboxCommands(config as never, processEnv)])
+      }
+      for (const text of [null, '', '{ not json']) {
+        expect([env, text, resolveInboxCommandsEnabled(env, text)]).toEqual([env, text, resolveInboxCommands({}, processEnv)])
+      }
+    }
+    expect(resolveInboxCommandsEnabled(undefined, null)).toBe(true)
+    expect(resolveInboxCommandsEnabled('0', JSON.stringify({ inboxCommands: true }))).toBe(false)
+    expect(resolveInboxCommandsEnabled(undefined, JSON.stringify({ inboxCommands: false }))).toBe(false)
   })
 })
 
