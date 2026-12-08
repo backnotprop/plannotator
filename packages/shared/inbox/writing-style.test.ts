@@ -52,7 +52,7 @@ describe("the text in effect", () => {
 
 describe("cleaning", () => {
   test("one paragraph: line breaks and tabs are spaces, runs of spaces one, trimmed", () => {
-    expect(cleanInboxWritingStyle("\n  Short.\r\n\tPlain words. Done.  \n")).toBe("Short. Plain words. Done.");
+    expect(cleanInboxWritingStyle("\n  Short.\r\n\tPlain words.\u{2028}Done. \t \n")).toBe("Short. Plain words. Done.");
   });
 
   test("no heading and no directive can start it, and no `:::` anywhere", () => {
@@ -63,11 +63,50 @@ describe("cleaning", () => {
     expect(cleanInboxWritingStyle("Time: 10:30. Ratio 3:1.")).toBe("Time: 10:30. Ratio 3:1.");
   });
 
-  test("control, zero-width, bidi and tag characters go", () => {
-    expect(cleanInboxWritingStyle("a\u0000b\u0007c\u001bd\u007fe​f‮g⁦h﻿i\u{E0041}j")).toBe("abcdefghij");
+  // Every character a person cannot see, between two letters: gone, with no space left where it was.
+  const HIDDEN: [name: string, codePoints: number[]][] = [
+    ["C0 controls", [0x00, 0x07, 0x08, 0x0e, 0x1b, 0x1f]],
+    ["DEL and C1 controls", [0x7f, 0x80, 0x85, 0x9f]],
+    ["soft hyphen", [0xad]],
+    ["combining grapheme joiner", [0x34f]],
+    ["Arabic letter mark", [0x61c]],
+    ["Hangul fillers", [0x115f, 0x1160, 0x3164, 0xffa0]],
+    ["Khmer inherent vowels", [0x17b4, 0x17b5]],
+    ["Mongolian free variation selectors and vowel separator", [0x180b, 0x180c, 0x180d, 0x180e, 0x180f]],
+    ["zero-width space, non-joiner, joiner", [0x200b, 0x200c, 0x200d]],
+    ["left-to-right and right-to-left marks", [0x200e, 0x200f]],
+    ["bidi embeddings and overrides", [0x202a, 0x202b, 0x202c, 0x202d, 0x202e]],
+    ["word joiner and invisible operators", [0x2060, 0x2061, 0x2062, 0x2063, 0x2064]],
+    ["bidi isolates", [0x2066, 0x2067, 0x2068, 0x2069]],
+    ["variation selectors", [0xfe00, 0xfe0e, 0xfe0f]],
+    ["byte-order mark", [0xfeff]],
+    ["interlinear annotation marks", [0xfff9, 0xfffa, 0xfffb]],
+    ["musical formatting", [0x1d173, 0x1d176, 0x1d17a]],
+    ["tag characters", [0xe0001, 0xe0020, 0xe0041, 0xe007f]],
+    ["variation selectors supplement", [0xe0100, 0xe0150, 0xe01ef]],
+  ];
+  for (const [name, codePoints] of HIDDEN) {
+    test(`${name} go`, () => {
+      for (const codePoint of codePoints) {
+        expect([codePoint.toString(16), cleanInboxWritingStyle(`a${String.fromCodePoint(codePoint)}b`)]).toEqual([codePoint.toString(16), "ab"]);
+      }
+    });
+  }
+
+  test("ordinary text a person writes stays: accents, other scripts, plain emoji, quotes", () => {
+    const text = "Caf\u{e9}, cafe\u{301}, \u{65e5}\u{672c}\u{8a9e}, \u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}, \u{1F44D} \u{201c}ok\u{201d} \u{2014} \u{bd}";
+    expect(cleanInboxWritingStyle(text)).toBe(text);
+  });
+
+  test("emoji sequences lose their joiner and presentation selector: their plain parts stay (a deliberate trade)", () => {
+    expect(cleanInboxWritingStyle("Family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}, heart \u{2764}\u{FE0F}")).toBe("Family \u{1F468}\u{1F469}\u{1F467}, heart \u{2764}");
+  });
+
+  test("a hidden character between spaces leaves one space; a no-break space is a space", () => {
+    expect(cleanInboxWritingStyle("a \u{200B} b\u{A0}c")).toBe("a b c");
   });
 
   test("text that is all space or hidden characters is off", () => {
-    expect(cleanInboxWritingStyle(" \n\t​ ")).toBe("");
+    expect(cleanInboxWritingStyle(" \n\t\u{200B}\u{FEFF}\u{3164} ")).toBe("");
   });
 });

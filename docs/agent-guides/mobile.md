@@ -126,7 +126,7 @@ The seed (2026-11-18) is the owner's scope inventory: 1,221 rows with their mark
 - `window-door-gap`: v1 features whose route the door does not have yet. This is F5a's work list: drafts, a guide marked viewed, the comment draft's delete, agent icons;
 - `window-only-<segment>` (`later`, `L-nodoor`);
 - `health` (`v1`), `agent-session-fields` (`v1`), `setting-switches` (`later`, `L-door`);
-- the Settings write's other keys, each marked by the SCOPE row for its setting: `setting-keys-look` (`rethink`: theme, text size, notifications, sound, the Mark read warning, rows, voice, the tour), `setting-keys-v1` (the rows' Undo, Show archived, saved emoji), `setting-keys-later` (update checks, the agent tools switch, Tailscale, prompts, the sidebar, diff options and style, chapter diagrams, Experimental, Bro mode, floating drafts), `setting-keys-web` (`never`: the tab icon, the browser's cookie host);
+- the Settings write's other keys, each marked by the SCOPE row for its setting: `setting-keys-look` (`rethink`: theme, text size, notifications, sound, the Mark read warning, rows, voice, the tour), `setting-keys-v1` (the rows' Undo, Show archived, saved emoji), `setting-keys-later` (update checks, the agent tools switch, Tailscale, prompts, the sidebar, diff options and style, chapter diagrams, Experimental, floating drafts), `setting-keys-web` (`never`: the tab icon, the browser's cookie host);
 - `capabilities` (`later`, `L-off`: the Plans library is hidden in the product today);
 - the flows, blocks, frames and door routes left over.
 

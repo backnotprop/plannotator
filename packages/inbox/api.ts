@@ -398,8 +398,6 @@ export interface SettingsModel {
   show_archived?: { on: boolean; rev: number };
   /** The Checklist shown in the window (config.json `inboxSteps`, approval "inbox-thread-steps"): on unless the person turned it off; agents keep steps either way. Absent from an older Inbox (no steps then). */
   steps?: { on: boolean };
-  /** Bro mode's old switch: sent only by an older Inbox; nothing shows it now (the writing style, Settings → Prompts, replaced it). */
-  bro?: { on: boolean };
   /** Floating reply drafts (config.json `inboxFloatDrafts`, approval "inbox-reply-floaters"): off unless the person turned it on. Absent from an older Inbox (off then). */
   float_drafts?: { on: boolean };
   /** The warning before a Mark read that sets questions aside (config.json `inboxMarkReadWarning`): on unless the person turned it off. Absent from an older Inbox (no warning then). */
@@ -1261,7 +1259,6 @@ export const inboxApi = {
   saveDecisionMode: (on: boolean) => post<{ decision_mode: { on: boolean; env?: false | null } }>(inboxUrl('/settings'), { decision_mode: { on } }),
   /** Thread steps on or off (Settings → Capabilities, approval "inbox-thread-steps"): every window hears `event: capabilities`. */
   saveSteps: (on: boolean) => post<{ steps: { on: boolean } }>(inboxUrl('/settings'), { steps: { on } }),
-  saveBro: (on: boolean) => post<{ bro: { on: boolean } }>(inboxUrl('/settings'), { bro: { on } }),
   /** Floating reply drafts on or off (Settings → Capabilities → Experimental): every window hears `event: capabilities`. */
   saveFloatDrafts: (on: boolean) => post<{ float_drafts: { on: boolean } }>(inboxUrl('/settings'), { float_drafts: { on } }),
   /** The Mark read warning's switch ("Don't show this again", and Settings to turn it back on). */

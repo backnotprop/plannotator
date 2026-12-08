@@ -31,7 +31,8 @@ try {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   });
   const answer = mcpAnswerOf(await response.text());
-  // The bundled list is the off words: only a running Inbox can say what the writing style is (on by default).
+  // The bundled list is the off words: the mod adds the writing style this computer's config.json says (on by default)
+  // when it uses the list (inboxToolsWithStyle in discoverInboxTools).
   const tools = inboxToolsWithoutStyle(parseInboxToolList(answer?.result));
   if (tools.length === 0) throw new Error("the Inbox listed no tools");
   const out = resolve(import.meta.dir, "../apps/hook/hooks/mod/inbox-default-tools.ts");

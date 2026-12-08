@@ -18,6 +18,7 @@ import {
   INBOX_WRITING_STYLE_META_KEY,
   inboxAgentTool,
   inboxBodyWithStyle,
+  inboxToolsWithoutStyle,
   parseInboxToolList,
   type InboxToolInfo,
 } from "./connection";
@@ -86,26 +87,67 @@ describe("a remembered tool list (the Inbox stopped)", () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** A data dir whose registry names a closed port, and the list a running Inbox left behind. */
-  function stopped(list: InboxToolInfo[]): string {
+  /**
+   * A data dir whose registry names a closed port, the list a running Inbox left behind, and config.json now
+   * (undefined: no file, the writing style never set).
+   */
+  function stopped(list: InboxToolInfo[], config?: Record<string, unknown>): string {
     const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-style-remembered-")));
     dirs.push(dataDir);
     mkdirSync(join(dataDir, "inbox"));
     writeFileSync(join(dataDir, "inbox", "inbox.json"), JSON.stringify({ v: 1, pid: 1, port: 1, token: "x".repeat(32), serverSession: "s", url: "http://127.0.0.1:1/" }));
     writeFileSync(join(dataDir, "inbox", "connection-tools.json"), JSON.stringify({ tools: list }));
+    if (config) writeFileSync(join(dataDir, "config.json"), JSON.stringify(config));
     return dataDir;
   }
 
-  test("kept from an Inbox with the default sentence (an older Inbox's Bro mode too): the off words, byte for byte", async () => {
-    expect(await discoverInboxTools(stopped(tools(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE), INBOX_BRO_LINE)))).toEqual(tools(SERVED_BODY));
-    expect(await discoverInboxTools(stopped(tools(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE))))).toEqual(tools(SERVED_BODY));
+  // What the list was kept with: the default sentence (also an older Inbox's Bro mode, with no `_meta`), the person's
+  // own text, or nothing. Only config.json now decides what the session gets.
+  const KEPT: [string, InboxToolInfo[]][] = [
+    ["the default sentence", tools(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE))],
+    ["custom text", tools(inboxBodyWithStyle(SERVED_BODY, CUSTOM), CUSTOM)],
+    ["nothing", tools(SERVED_BODY)],
+  ];
+
+  for (const [kept, list] of KEPT) {
+    test(`kept with ${kept}, never set here: the default sentence, as a running Inbox lists it (no \`_meta\`)`, async () => {
+      expect(await discoverInboxTools(stopped(list))).toEqual(tools(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE)));
+      expect(await discoverInboxTools(stopped(list, { inboxBro: true }))).toEqual(tools(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE)));
+    });
+
+    test(`kept with ${kept}, custom text set here: that text, named in \`_meta\`, and the agent tool carries it`, async () => {
+      const found = (await discoverInboxTools(stopped(list, { inboxWritingStyle: "Lead with the answer." })))!;
+      expect(found).toEqual(tools(inboxBodyWithStyle(SERVED_BODY, "Lead with the answer."), "Lead with the answer."));
+      expect(bodyOf(agentTool(found))).toContain("The message, markdown. Lead with the answer. ");
+    });
+
+    test(`kept with ${kept}, cleared or Bro mode turned off here: the off words, byte for byte`, async () => {
+      expect(await discoverInboxTools(stopped(list, { inboxWritingStyle: "" }))).toEqual(tools(SERVED_BODY));
+      expect(await discoverInboxTools(stopped(list, { inboxBro: false }))).toEqual(tools(SERVED_BODY));
+    });
+  }
+
+  test("a config.json that does not parse sets nothing: the default", async () => {
+    const dataDir = stopped(tools(SERVED_BODY));
+    writeFileSync(join(dataDir, "config.json"), "{ not json");
+    expect(await discoverInboxTools(dataDir)).toEqual(tools(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE)));
+  });
+});
+
+describe("what a running Inbox lists, read back (the default sentence has no `_meta`)", () => {
+  const served = {
+    default: tools(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE)),
+    custom: tools(inboxBodyWithStyle(SERVED_BODY, CUSTOM), CUSTOM),
+    cleared: tools(SERVED_BODY),
+  };
+
+  test("stripped to the off words in all three", () => {
+    for (const list of Object.values(served)) expect(inboxToolsWithoutStyle(parseInboxToolList({ tools: list }))).toEqual(tools(SERVED_BODY));
   });
 
-  test("kept with the person's own text: the off words, byte for byte", async () => {
-    expect(await discoverInboxTools(stopped(tools(inboxBodyWithStyle(SERVED_BODY, CUSTOM), CUSTOM)))).toEqual(tools(SERVED_BODY));
-  });
-
-  test("kept with it off: unchanged", async () => {
-    expect(await discoverInboxTools(stopped(tools(SERVED_BODY)))).toEqual(tools(SERVED_BODY));
+  test("kept by the agent tool: the sentence, the custom text, nothing", () => {
+    expect(bodyOf(agentTool(listed(inboxBodyWithStyle(SERVED_BODY, INBOX_BRO_LINE))))).toContain(`The message, markdown. ${INBOX_BRO_LINE} `);
+    expect(bodyOf(agentTool(listed(inboxBodyWithStyle(SERVED_BODY, CUSTOM), CUSTOM)))).toContain(`The message, markdown. ${CUSTOM} `);
+    expect(bodyOf(agentTool(listed(SERVED_BODY)))).not.toContain("jargon");
   });
 });

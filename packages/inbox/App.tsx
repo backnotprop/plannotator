@@ -3749,8 +3749,8 @@ function Inbox() {
     on: settings?.board?.on === true,
     onBoardOn: () => setSettings((current) => (current ? { ...current, board: { on: true } } : current)),
   });
-  // The Bro mode offer (approval "bro-mode"): unreachable since the writing style replaced Bro mode (reveals.ts `bro`
-  // is `enabled: false` and the server offers no `bro`, so `lineLatch.next` is never 'bro'). Kept as it was: its moment
+  // The Bro mode offer (approval "bro-mode"): unreachable since the writing style replaced Bro mode (the server's `bro`
+  // is never open, so `lineLatch.next` is never 'bro' and a claim shows nothing). Kept as it was: its moment
   // was back on the list from a thread whose last agent message has 150 words or more, after 20 s or more on it
   // (`broRevealLeaveCounts`); the claim only stamped it; BroIntro offered it.
   const broReveal = useLineReveal({
@@ -3761,7 +3761,7 @@ function Inbox() {
     idle: pageIdle,
     idleCounts: broRevealIdleCounts,
     mayClaim: () => true,
-    holds: () => settingsRef.current?.bro?.on !== true,
+    holds: () => true,
   });
   // The grill-me tip (shared/inbox/grill-me-tip.ts), beside the line (settings `reveal.aside`; reveals.ts `lastResort`:
   // only when the line has nothing else, so it moves no one): the Inbox gives it to someone who answered 3 question
@@ -5759,7 +5759,7 @@ function Inbox() {
             void inboxApi.revealNotNow('bro');
             broReveal.close();
           }}
-          onTurnOn={() => turnOnFromReveal('bro', broReveal.close)}
+          onTurnOn={broReveal.close /* Bro mode's switch is gone (the server refuses it): nothing to save. */}
         />
       )}
       {grillMeTipReveal.stage === 'open' && (

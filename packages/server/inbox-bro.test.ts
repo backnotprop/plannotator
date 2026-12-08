@@ -144,7 +144,7 @@ async function world(options: WorldOptions = {}) {
 }
 
 describe("the writing style (it replaced Bro mode)", () => {
-  test("never touched: the default sentence once in send_message's body and once in the agent tool's, named in `_meta`, nowhere else", async () => {
+  test("never touched: the default sentence once in send_message's body and once in the agent tool's, no `_meta`, nowhere else", async () => {
     const off = await (await world({ config: { inboxWritingStyle: "" } })).agent();
     expect(off.body).toBe(SEND_BODY_DESCRIPTION);
     expect(off.meta).toBeUndefined();
@@ -153,7 +153,8 @@ describe("the writing style (it replaced Bro mode)", () => {
     const unset = await (await world()).agent();
     expect(unset.body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, INBOX_BRO_LINE));
     expect(unset.toolBody.split(INBOX_BRO_LINE).length - 1).toBe(1);
-    expect(unset.meta).toEqual({ [INBOX_WRITING_STYLE_META_KEY]: INBOX_BRO_LINE });
+    // The default sentence is known by itself: a default install lists send_message as Bro mode on did, no `_meta`.
+    expect(unset.meta).toBeUndefined();
     // Once in the list's `body` and once in the agent tool's; with those two taken out the text is off's.
     expect(unset.text.split(INBOX_BRO_LINE).length - 1).toBe(2);
     expect(unset.text.replaceAll(`${INBOX_BRO_LINE} `, "")).toBe(off.text);
@@ -173,10 +174,15 @@ describe("the writing style (it replaced Bro mode)", () => {
     expect(custom.body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, "Lead with the answer. ## Then the details."));
     expect(custom.toolBody).toContain("The message, markdown. Lead with the answer. ## Then the details. ");
     expect(custom.text).not.toContain(INBOX_BRO_LINE);
+    expect(custom.meta).toEqual({ [INBOX_WRITING_STYLE_META_KEY]: "Lead with the answer. ## Then the details." });
     expect((await save("")).status).toBe(200);
-    expect((await w.agent()).body).toBe(SEND_BODY_DESCRIPTION);
+    const cleared = await w.agent();
+    expect(cleared.body).toBe(SEND_BODY_DESCRIPTION);
+    expect(cleared.meta).toBeUndefined();
     expect((await save(null)).status).toBe(200);
-    expect((await w.agent()).body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, INBOX_BRO_LINE));
+    const back = await w.agent();
+    expect(back.body).toBe(inboxBodyWithStyle(SEND_BODY_DESCRIPTION, INBOX_BRO_LINE));
+    expect(back.meta).toBeUndefined();
   });
 
   test("Bro mode's old switch is gone: no `bro` in the settings, a `bro` save refused, no capability", async () => {
@@ -197,7 +203,7 @@ describe("the offer", () => {
     expect((await dev.claim()).show).toBe(false);
   });
 
-  // Off since the writing style replaced Bro mode (reveals.ts `bro` is `enabled: false`; the server offers no `bro`).
+  // Off since the writing style replaced Bro mode (the server's `bro` is never open: inbox.ts `bro: () => false`).
   for (const [name, options] of [
     ["heavy use, Bro mode never decided", HEAVY],
     ["heavy use, Bro mode on", { ...HEAVY, config: { inboxBro: true } }],

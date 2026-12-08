@@ -17,25 +17,56 @@ const listWith = (body: string, style?: string): InboxToolInfo[] => [
   },
 ]
 
-/** No registry: the Inbox is stopped, and the store holds what it last answered. */
-const stopped = (list: InboxToolInfo[]) =>
+/**
+ * No registry: the Inbox is stopped, the store holds what it last answered (null: nothing, the bundled list goes), and
+ * `/data/config.json` holds `config` (undefined: no file).
+ */
+const stopped = (list: InboxToolInfo[] | null, config?: Record<string, unknown>) =>
   ({
     exists: async () => false,
-    storeGet: async (key: string) => (key === STORE_INBOX_TOOLS ? { tools: list } : null),
+    storeGet: async (key: string) => (key === STORE_INBOX_TOOLS && list ? { tools: list } : null),
+    readFile: async (path: string) => {
+      if (path === '/data/config.json' && config) return JSON.stringify(config)
+      throw new Error(`ENOENT: ${path}`)
+    },
   }) as unknown as Host
 
-describe('the tool list remembered for a stopped Inbox', () => {
-  test('kept with the default sentence (from this Inbox, or an older one with Bro mode on): the off words, byte for byte', async () => {
-    expect(await discoverInboxTools(stopped(listWith(inboxBodyWithStyle(SERVED, INBOX_BRO_LINE), INBOX_BRO_LINE)), '/nowhere')).toEqual(listWith(SERVED))
-    expect(await discoverInboxTools(stopped(listWith(inboxBodyWithStyle(SERVED, INBOX_BRO_LINE))), '/nowhere')).toEqual(listWith(SERVED))
+const sendBodyOf = (list: InboxToolInfo[]) => (list.find((tool) => tool.name === 'send_message')!.inputSchema.properties as Record<string, { description: string }>).body!.description
+
+describe('the tool list remembered for a stopped Inbox: what config.json says now, whatever it was kept with', () => {
+  const KEPT: [string, InboxToolInfo[]][] = [
+    ['the default sentence', listWith(inboxBodyWithStyle(SERVED, INBOX_BRO_LINE))],
+    ["the person's own text", listWith(inboxBodyWithStyle(SERVED, CUSTOM), CUSTOM)],
+    ['nothing', listWith(SERVED)],
+  ]
+  for (const [kept, list] of KEPT) {
+    test(`kept with ${kept}, never set here: the default sentence, no \`_meta\``, async () => {
+      expect(await discoverInboxTools(stopped(list), '/data')).toEqual(listWith(inboxBodyWithStyle(SERVED, INBOX_BRO_LINE)))
+    })
+
+    test(`kept with ${kept}, custom text set here: that text, named in \`_meta\``, async () => {
+      expect(await discoverInboxTools(stopped(list, { inboxWritingStyle: 'Short lines.' }), '/data')).toEqual(listWith(inboxBodyWithStyle(SERVED, 'Short lines.'), 'Short lines.'))
+    })
+
+    test(`kept with ${kept}, cleared or Bro mode turned off here: the off words, byte for byte`, async () => {
+      expect(await discoverInboxTools(stopped(list, { inboxWritingStyle: '' }), '/data')).toEqual(listWith(SERVED))
+      expect(await discoverInboxTools(stopped(list, { inboxBro: false }), '/data')).toEqual(listWith(SERVED))
+    })
+  }
+})
+
+describe('the bundled list (nothing remembered)', () => {
+  test('never set: the default sentence, once, right after the first words', async () => {
+    const body = sendBodyOf(await discoverInboxTools(stopped(null), '/data'))
+    expect(body.startsWith(`The message, markdown. ${INBOX_BRO_LINE} `)).toBe(true)
+    expect(body.split(INBOX_BRO_LINE).length - 1).toBe(1)
   })
 
-  test("kept with the person's own text: the off words, byte for byte", async () => {
-    expect(await discoverInboxTools(stopped(listWith(inboxBodyWithStyle(SERVED, CUSTOM), CUSTOM)), '/nowhere')).toEqual(listWith(SERVED))
-  })
-
-  test('kept with it off: unchanged', async () => {
-    expect(await discoverInboxTools(stopped(listWith(SERVED)), '/nowhere')).toEqual(listWith(SERVED))
+  test('custom text: that text; cleared: none', async () => {
+    expect(sendBodyOf(await discoverInboxTools(stopped(null, { inboxWritingStyle: CUSTOM }), '/data'))).toContain(`The message, markdown. ${CUSTOM} `)
+    const cleared = sendBodyOf(await discoverInboxTools(stopped(null, { inboxWritingStyle: '' }), '/data'))
+    expect(cleared).not.toContain(INBOX_BRO_LINE)
+    expect(cleared).not.toContain(CUSTOM)
   })
 })
 

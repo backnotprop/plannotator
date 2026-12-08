@@ -77,7 +77,7 @@ Write the file to the repo root as `RELEASE_NOTES_v<VERSION>.md`.
      - **New:** Start an agent in a new folder, or from a git URL
      - **New:** "+" on each project row starts a session there
      - **Changed:** New message offers the open thread's files
-     - **Off by default:** Bro mode: agents write to you in plain words
+     - **Off by default:** Float reply drafts: a draft you leave floats in the corner
 
      Starting an agent from New message now covers a new folder, …
      ```
