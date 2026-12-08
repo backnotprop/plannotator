@@ -9,7 +9,9 @@
  * being passed by an offer), or showing while the line is not free.
  */
 import { describe, expect, test } from "bun:test";
-import { INBOX_REVEALS, REVEAL_PATIENCE_MS, REVEAL_SPACING_MS, revealAsideNow, revealLastShown, revealMayClaim, revealNext, revealNotNowAllowed, type RevealId, type RevealState } from "./reveals";
+import { INBOX_REVEALS, REVEAL_PATIENCE_MS, REVEAL_SPACING_MS, revealLastShown, type RevealId, type RevealState } from "./reveals";
+// The Board's offer is off since 2026-12-08; it stays these rules' example, in the line as it was (reveals-off.test.ts guards the off).
+import { revealAsideNow, revealMayClaim, revealNext, revealNotNowAllowed } from "./reveals-as-before.fixtures";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;

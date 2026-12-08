@@ -9,18 +9,23 @@
  * launch, in its own shell. It writes `inbox/antigravity/links/<conversation
  * id>.json` in the Plannotator data folder (folder 0700, file 0600) and exits:
  * nothing keeps running in the conversation (packages/server/
- * inbox-antigravity-wake.ts reads the file).
+ * inbox-antigravity-wake.ts reads the file). The file also names the folder it
+ * ran in and, in a Rex pane, the pane (optional fields an older Inbox ignores),
+ * and the running Inbox is told to look at it, so the conversation is listed
+ * at once (packages/server/inbox-antigravity-handovers.ts).
  *
  * The token is a secret: it is written to that one file only, never printed.
  */
 
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { antigravityLoopbackAddress, INBOX_ANTIGRAVITY_DATA_DIRS, INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId, isAntigravityToken, type InboxAntigravityLink } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { pruneAntigravityLinks } from "@plannotator/shared/inbox/antigravity-links";
+import { inboxPlaceFromEnv } from "@plannotator/shared/inbox/connection";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
+import { notifyInboxOfAntigravityLink } from "./inbox-antigravity-notify";
 
 export const INBOX_ANTIGRAVITY_USAGE = [
   "Usage: plannotator inbox antigravity",
@@ -121,6 +126,10 @@ export async function runInboxAntigravityCommand(
     writeError?: (line: string) => void;
     /** The processes above this one, nearest first (tests pass them). */
     ancestors?: () => AgyAncestor[];
+    /** The folder the agent's shell runs in (default: this process's). */
+    cwd?: string;
+    /** Tells the running Inbox to look at the hand-over now (inbox-antigravity-notify.ts; tests pass a stand-in). */
+    notify?: (conversation: string) => Promise<unknown>;
   },
 ): Promise<number> {
   const write = options.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
@@ -159,12 +168,25 @@ export async function runInboxAntigravityCommand(
   // Hand-overs from agy launches that have ended hold tokens for servers that are gone: removed now.
   await pruneAntigravityLinks(dir, conversation);
   const pid = agyPidOf(above);
-  const link: InboxAntigravityLink = { conversation: conversation.toLowerCase(), address, token, at: new Date().toISOString(), ...(pid ? { pid } : {}) };
+  // Where it works and, in a Rex pane, where it lives: the Inbox lists the conversation there from this file alone.
+  const cwd = options.cwd ?? process.cwd();
+  const place = inboxPlaceFromEnv(env);
+  const link: InboxAntigravityLink = {
+    conversation: conversation.toLowerCase(),
+    address,
+    token,
+    at: new Date().toISOString(),
+    ...(pid ? { pid } : {}),
+    ...(isAbsolute(cwd) ? { cwd } : {}),
+    ...(place ? { place } : {}),
+  };
   const path = join(dir, `${conversation.toLowerCase()}.json`);
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(link)}\n`, { mode: 0o600 });
   chmodSync(temp, 0o600);
   renameSync(temp, path);
+  // The Inbox lists the conversation now; if it cannot be told, its own look at the folder finds the file.
+  await (options.notify ?? ((id: string) => notifyInboxOfAntigravityLink(options.dataDir, id)))(conversation.toLowerCase()).catch(() => {});
   write(INBOX_ANTIGRAVITY_LINKED_TEXT);
   return 0;
 }
