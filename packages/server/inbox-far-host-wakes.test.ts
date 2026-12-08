@@ -214,6 +214,51 @@ describe("a far tag for a Claude Code cloud session paired here", () => {
   });
 });
 
+describe("a far tag for an environment that starts sessions", () => {
+  test("starts one session from the pairing's folder with the far thread's words", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-cloud-start-")));
+    roots.push(root);
+    const store = InboxStore.open(join(root, "data"));
+    const farWakes = createInboxFarWakes({ dataDir: join(root, "data") });
+    const told: string[] = [];
+    const far = farWakeStore(store, farWakes, (wake, session) => told.push(`${wake.reply_id} ${session}`));
+    const parent = { session: CLOUD, name: "Claude Code cloud", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, launch: { environment: "ccpool_01Test", root } } as InboxCloudAgent;
+    const list = [parent];
+    const agents = {
+      list: () => list,
+      agent: (s: string) => list.find((a) => a.session === s) ?? null,
+      homeRoot: () => null,
+      markEnded: () => {},
+      reserve: (_parent: InboxCloudAgent, thread: string, folder: string, label: string) => {
+        const made = { ...parent, session: "cloud.bbbbbbbbbbbb", name: label, parent: CLOUD, remote: { kind: "claude-code", id: "" }, launched_for: thread, launch_root: folder, launch: undefined } as InboxCloudAgent;
+        list.push(made);
+        return made;
+      },
+      launched: (session: string, id: string) => Object.assign(list.find((a) => a.session === session)!, { remote: { kind: "claude-code", id } }),
+    } as unknown as InboxCloudAgents;
+    const runs: { args: string[]; stdin: string; cwd?: string }[] = [];
+    const waker = createClaudeCodeSessionWaker({
+      onPath: () => true,
+      run: async (args, stdin, _timeoutMs, cwd) => {
+        runs.push({ args, stdin, cwd });
+        return { kind: "exited", code: 0, stdout: JSON.stringify({ ok: true, session_id: "session_01Far00000001" }) };
+      },
+    });
+    const cloud = createInboxCloudWake({ store: far.store, agents, pin: () => {}, threadUrl: (threadId) => `http://laptop/#thread=${threadId}`, gapMs: 0, log: () => {}, sessionWakers: { "claude-code": waker } });
+    stops.push(() => cloud.stop());
+    farWakes.receive(
+      STUDIO,
+      { reply_id: MSG(6), thread_id: MSG(1), session: CLOUD, host: "cloud-claude-session", command: { type: "reply", id: MSG(6), thread_id: MSG(1), reply_to: MSG(1), subject: "Login fix", body: "Take the flaky test.", url: "http://studio/", tagged: { owner: "Claude Code" } } },
+      () => "http://laptop/#thread",
+    );
+    await until(() => told.length === 1);
+    expect(runs.map((run) => [run.args.slice(0, 3), run.cwd])).toEqual([[["-p", "--environment", "ccpool_01Test"], root]]);
+    expect(runs[0]!.stdin).toContain("Take the flaky test.");
+    await cloud.sweep();
+    expect(runs).toHaveLength(1);
+  });
+});
+
 describe("a Ship note to a session on a linked computer, with Swarm off", () => {
   const ship = { type: "reply", id: MSG(7), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: "PR #12: CI failed on lint.", url: "http://studio/", moved: true, notice: SHIP_NOTE_WAKE_INSTRUCTION };
   const wake = (command: Record<string, unknown>): FarWake =>
