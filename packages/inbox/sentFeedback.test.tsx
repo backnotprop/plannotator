@@ -6,7 +6,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
@@ -29,6 +29,7 @@ afterEach(() => {
   root = null;
   host = null;
   if (hasDom) window.matchMedia = realMatchMedia!;
+  setSystemTime();
 });
 
 const AT = '2026-12-07T10:53:00.000Z';
@@ -56,6 +57,8 @@ const text = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' '
 const click = async (el: Element) => act(async () => (el as HTMLElement).click());
 
 test.skipIf(!hasDom)('a group of seven shows five and "Show 2 more comments"; six show whole; the line opens the rest', async () => {
+  // "Now" is the moment the agent's message came, so its time reads without a date on any day and in any time zone.
+  setSystemTime(new Date(AT));
   const el = await draw(reply(`Patch it.\n\n${FEEDBACK}`), { sentComments: comments(7) });
   expect(el.querySelectorAll('[data-sent-row]').length).toBe(5);
   expect(text(el.querySelector('.ib-sf-title'))).toMatch(/^On Claude Code's message, \d/);
