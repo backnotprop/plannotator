@@ -89,7 +89,9 @@ import {
   type InboxPriorityBefore,
   type InboxSupersededBy,
   type InboxListRow,
+  type InboxListRowSuper,
   type InboxListSection,
+  type InboxSuperEventMeta,
   type InboxMovedTo,
   type InboxThread,
   type InboxThreadSummary,
@@ -1330,6 +1332,7 @@ export class InboxStore {
     // A scheduled run's divider is indexed by its routine (`placeScheduledLine`), only its newest run.
     if (record.launch !== undefined && (record.thread_id === record.id || !record.scheduled_run)) this.launchedRootIds.add(record.id);
     if (record.scheduled_run) this.placeScheduledLine(record);
+    if (record.super_event && record.idempotency_key) this.scheduledKeys.set(record.idempotency_key, record.id);
     if (!first) return;
     this.notePersonAct(record.thread_id, personActOfMessage(record));
     this.messageSeq.set(record.id, firstSeq);
@@ -2654,6 +2657,8 @@ export class InboxStore {
     let lastAgentAt: string | null = null;
     let lastAgent: InboxMessage | null = null;
     let waitingSince: string | null = null;
+    let superMeta: InboxSuperEventMeta | null = null;
+    let superEventCount = 0;
     // The last message with the Inbox's notes read past: rule 7 (Sent), "came back", and the row's delivery.
     const lastReal = lastNonNote(messages) ?? root;
     // A person's item is last: its delivery reads which session asked (`inboxAskingMessage`), from the
@@ -2661,6 +2666,10 @@ export class InboxStore {
     const askingStates = lastReal.author.kind === "person" ? new Map<string, InboxQuestionState[]>() : null;
     for (const message of messages) {
       if (message.author.kind === "agent") lastAgent = message;
+      if (message.super_event) {
+        superMeta = message.super_event;
+        superEventCount += Math.max(1, message.super_event.count ?? 1);
+      }
       // The person's reply is a look; the Inbox's own notes (Mark read's
       // set-aside note, a late Undo's reopened note) are not.
       // An action item's report (written by the Inbox after the Undo window) is not a look either, nor a routine's
@@ -2820,6 +2829,7 @@ export class InboxStore {
       ...(lastAgent?.author.kind === "agent" && (participants.length > 1 || inboxRuntimeNamed(lastAgent.author.host, lastAgent.author.name)) ? { last_agent: { host: lastAgent.author.host, ...(lastAgent.author.name ? { name: lastAgent.author.name } : {}) } } : {}),
       // What the Stopped / Holds up badge holds (approval "inbox-row-badges"): the window's hover card.
       ...(waits.length > 0 ? { waits } : {}),
+      ...(superMeta ? { super: this.superSummaryOf(superMeta, superEventCount) } : {}),
     };
     // An action item's report that lands after agent news the person has not looked at: the row shows the news
     // (New), not Sent; `sent` stays on the row for its delivery tick. So does a routine's run divider (its run starting,
@@ -9109,6 +9119,68 @@ export class InboxStore {
       scheduled_run: input.scheduled_run,
       ...(threadName ? { thread_name: threadName, named_by: { kind: "auto" as const, at } } : {}),
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments.map((attachment) => ({ ...attachment, sent_at: at })) } : {}),
+    };
+    this.appendMessage(message, at);
+    return { message, replayed: false };
+  }
+
+  /** Build the compact `super` row projection from surfaced message metadata + live record. */
+  private superSummaryOf(meta: InboxSuperEventMeta, eventCount: number): InboxListRowSuper {
+    const live = this.scheduledById.get(meta.super_id);
+    const icon = live?.icon ?? meta.icon;
+    const name = live?.name ?? meta.name;
+    return {
+      id: meta.super_id,
+      ...(name ? { name } : {}),
+      source: meta.source,
+      ...(icon ? { icon } : {}),
+      ...(meta.key ? { key: meta.key } : {}),
+      ...(meta.url ? { url: meta.url } : {}),
+      reach: live?.reach ?? "every",
+      event_count: Math.max(1, eventCount),
+    };
+  }
+
+  /**
+   * Write a surfaced Super Thread event into `InboxStore` (only after dedupe, pacing and any triage).
+   * Modeled on `writeScheduledLine`; idempotent on `key`, so retries or restarts never double-post.
+   */
+  writeSuperLine(input: {
+    project_id: string;
+    thread_id: string | null;
+    name: string;
+    subject: string;
+    body: string;
+    key: string;
+    super_event: InboxSuperEventMeta;
+    thread_name?: string | null;
+  }): { message: InboxMessage; replayed: boolean } {
+    const written = this.scheduledKeys.get(input.key);
+    if (written && this.messages.get(written)) return { message: this.messages.get(written)!, replayed: true };
+    const root = input.thread_id ? this.messages.get(input.thread_id) : undefined;
+    if (input.thread_id && !root) throw new InboxError("thread_not_found", `No thread ${input.thread_id}.`);
+    const project_id = root?.project_id ?? input.project_id;
+    if (!this.projectsById.has(project_id)) throw new InboxError("project_not_found", `No project ${project_id}.`);
+    const at = this.stamp();
+    const id = inboxId("msg");
+    const desiredName = input.thread_name ?? input.name;
+    const checked = checkInboxThreadName(desiredName);
+    const threadName = !root && checked.ok ? this.freeThreadName(project_id, checked.name, true, true) : null;
+    const message: InboxMessage = {
+      id,
+      project_id,
+      thread_id: root?.id ?? id,
+      reply_to: root ? (this.threadMessageIds(root.id).at(-1) ?? root.id) : null,
+      author: { kind: "agent", host: input.super_event.source, session: null, name: input.name },
+      wakes: false,
+      subject: root ? root.subject : input.subject.trim().replace(/\s+/g, " ").slice(0, 140) || input.name,
+      subject_question: null,
+      body: input.body,
+      created_at: at,
+      resolved_at: null,
+      idempotency_key: input.key,
+      super_event: input.super_event,
+      ...(threadName ? { thread_name: threadName, named_by: { kind: "auto" as const, at } } : {}),
     };
     this.appendMessage(message, at);
     return { message, replayed: false };
