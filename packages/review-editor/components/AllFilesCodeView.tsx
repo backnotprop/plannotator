@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { revealFirstChange } from '../utils/revealFirstChange';
 import { DEFAULT_CODE_VIEW_FILE_METRICS, getSingularPatch, hydratePartialDiff, processFile } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import type {
   CodeViewItem,
   CodeViewLineSelection,
@@ -708,7 +709,7 @@ function buildItemIdentity(
     // file (it remains reachable via the tree / single-file panel).
     let fileDiff: FileDiffMetadata;
     try {
-      fileDiff = getSingularPatch(file.patch);
+      fileDiff = getSingularPatch(withBlankContextPrefixes(file.patch));
     } catch (err) {
       console.warn(`AllFilesCodeView: skipping unparseable patch for ${file.path}`, err);
       continue;

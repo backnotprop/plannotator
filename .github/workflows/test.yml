@@ -274,6 +274,7 @@ jobs:
           packages/review-editor/components/DiffViewer.headerControls.test.tsx
           packages/review-editor/components/DiffViewer.markdownPreview.test.tsx
           packages/review-editor/components/DiffViewer.changeNavigation.test.tsx
+          packages/review-editor/components/DiffViewer.blankContextRows.test.tsx
           packages/review-editor/components/AllFilesCodeView.inlineAnnotation.test.tsx
 
       # The DOM list (tests/dom-test-list.txt) is hand-maintained, and every

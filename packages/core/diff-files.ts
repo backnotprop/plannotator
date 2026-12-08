@@ -247,10 +247,8 @@ function readHunk(header: RegExpExecArray, rows: readonly string[], from: number
     const row = rows[i];
     if (row === undefined) return null;
     if (row.startsWith("\\")) continue;
-    // Git's diff.suppressBlankEmpty omits the space on an empty context
-    // row; in a patch saved with CRLF that row is "\r" and keeps its CR as
-    // text, like its sibling rows. The final split row is not a row in the patch.
-    const bare = (row === "" || row === "\r") && i < rows.length - 1;
+    // A bare blank context row keeps its CR as text, like its sibling rows.
+    const bare = isBareBlankRow(rows, i);
     const text = bare ? row : row.slice(1);
     const contextRow = row.startsWith(" ") || bare;
     if (contextRow && oldLeft > 0 && newLeft > 0) {
@@ -269,6 +267,68 @@ function readHunk(header: RegExpExecArray, rows: readonly string[], from: number
   }
   while (rows[i]?.startsWith("\\")) i += 1;
   return { hunk, next: i };
+}
+
+/**
+ * True for an empty context row written without its leading space: Git's
+ * diff.suppressBlankEmpty drops it, and so do editors that trim trailing
+ * whitespace from a saved patch. In a CRLF patch that row is "\r". The final
+ * split row is not a row in the patch.
+ */
+function isBareBlankRow(rows: readonly string[], i: number): boolean {
+  const row = rows[i];
+  return (row === "" || row === "\r") && i < rows.length - 1;
+}
+
+/**
+ * The patch with a space put back in front of each bare blank context row
+ * inside a hunk, for the diff renderer only: its parser skips a row that does
+ * not start with ` `, `+`, `-` or `\`, so the hunk comes up a row short on
+ * both sides and every later line number is one off. Only rows a hunk header
+ * still counts are touched, so rows outside hunks and the final split row stay
+ * as they are. When a hunk's rows stop fitting its header, the bare rows before
+ * that point keep their new space and the rest of that hunk is left as it is.
+ * A patch with no bare row comes back as the same string; nothing else changes
+ * a byte.
+ */
+export function withBlankContextPrefixes(patch: string): string {
+  const rows = patch.split("\n");
+  let oldLeft = 0;
+  let newLeft = 0;
+  let changed = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (oldLeft > 0 || newLeft > 0) {
+      if (row.startsWith("\\")) continue;
+      const bare = isBareBlankRow(rows, i);
+      if ((row.startsWith(" ") || bare) && oldLeft > 0 && newLeft > 0) {
+        if (bare) {
+          rows[i] = ` ${row}`;
+          changed = true;
+        }
+        oldLeft -= 1;
+        newLeft -= 1;
+        continue;
+      }
+      if (row.startsWith("-") && oldLeft > 0) {
+        oldLeft -= 1;
+        continue;
+      }
+      if (row.startsWith("+") && newLeft > 0) {
+        newLeft -= 1;
+        continue;
+      }
+      // The rows do not fit the header: leave the rest of this hunk alone.
+      oldLeft = 0;
+      newLeft = 0;
+    }
+    const header = HUNK_HEADER.exec(row);
+    if (header) {
+      oldLeft = Number(header[2] ?? "1");
+      newLeft = Number(header[4] ?? "1");
+    }
+  }
+  return changed ? rows.join("\n") : patch;
 }
 
 /** Return true only when the complete source range is represented by one diff hunk. */

@@ -1,3 +1,5 @@
+import { withBlankContextPrefixes } from './diff-files';
+
 export type SideLines = ReadonlyMap<number, string>;
 
 function sideLines(patch: string, side: 'old' | 'new'): Map<number, string> {
@@ -5,7 +7,8 @@ function sideLines(patch: string, side: 'old' | 'new'): Map<number, string> {
   const skip = side === 'new' ? '-' : '+';
   let line = 0;
   let inHunk = false;
-  for (const raw of patch.split('\n')) {
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const raw of withBlankContextPrefixes(patch).split('\n')) {
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
     if (hunk) {
       line = Number(side === 'new' ? hunk[2] : hunk[1]);

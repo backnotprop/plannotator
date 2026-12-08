@@ -10,8 +10,20 @@ import {
   markdownPreviewImageUrl,
   markdownPreviewSides,
   markdownPreviewSourcePath,
+  patchAgreesWithContent,
   resolveReviewRelativePath,
 } from './markdownPreview';
+
+describe('patchAgreesWithContent', () => {
+  // A CRLF patch whose blank context row lost its leading space (the row is just "\r").
+  const patch = ['--- a/pier.md', '+++ b/pier.md', '@@ -1,5 +1,5 @@', ' # Pier', '', '-Depth 7', '+Depth 8', ' Lights 4', ' Cranes 2', ''].join('\r\n');
+  const file = (cranes: number) => ['# Pier', '', 'Depth 8', 'Lights 4', `Cranes ${cranes}`, ''].join('\r\n');
+
+  test('checks the lines after a bare blank row in a CRLF patch', () => {
+    expect(patchAgreesWithContent(patch, file(2), 'new')).toBe(true);
+    expect(patchAgreesWithContent(patch, file(3), 'new')).toBe(false);
+  });
+});
 
 describe('resolveReviewRelativePath', () => {
   test('resolves against the file\'s own folder', () => {
