@@ -11,7 +11,7 @@
 
 import type { InboxPermissionChoice, InboxPermissionEvent, InboxPermissionOptions } from "@plannotator/core/inbox-permission";
 import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_NAME } from "@plannotator/core/inbox-types";
-import { acpCallFolder, acpCardName, acpSingleCommand } from "./inbox-launch-acp-call";
+import { acpCardName, acpCommandInput, acpOneCommand, acpShownInput } from "./inbox-launch-acp-call";
 import type { AcpPermissionAgent, VibePermissionOption, VibeToolCall } from "./inbox-launch-vibe-permission";
 
 /** The thread note for a request the card cannot show, declined at once (Vibe's words, the agent's name changed). */
@@ -33,28 +33,23 @@ function pathOf(call: VibeToolCall & { locations?: unknown }, input: Record<stri
 
 /**
  * A request as the card's event, by ACP's tool `kind`; null (declined, with the thread's note) when its tool call is
- * unknown, its input is not an object, its folder cannot be read, or it offers no `allow_once` option, the only one
- * Allow once may pick. An `execute` call is a command line only when its input is one command (`acpSingleCommand`),
- * else the whole input; it is declined with no input at all. Any other kind but a `read` of one path is drawn as its
- * input, named by kind and title (`acpCardName`). The card's folder is the call's own when it names one.
+ * unknown (no kind and no title) or it offers no `allow_once` option, the only one Allow once may pick. An `execute`
+ * call is a command line when its input is one command (`acpOneCommand`, in the call's own folder when it names one).
+ * Every other call but a `read` of one path is drawn as its whole input, whatever it is (`acpShownInput`), named by
+ * kind and title (`acpCardName`), in the launch folder.
  */
 export function antigravityPermissionEvent(session: string, cwd: string | null, call: (VibeToolCall & { locations?: unknown }) | undefined, options: readonly VibePermissionOption[]): InboxPermissionEvent | null {
   if (!call || !options.some((o) => o.kind === "allow_once")) return null;
-  if (call.rawInput !== undefined && call.rawInput !== null && !isRecord(call.rawInput)) return null;
   const input = isRecord(call.rawInput) ? call.rawInput : {};
-  const folder = acpCallFolder(input, cwd);
-  if (folder === undefined) return null;
   const kind = str(call.kind);
-  const base = { session_id: session, cwd: folder ?? cwd, permission_mode: null, permission_suggestions: [] };
-  if (kind === "execute") {
-    if (Object.keys(input).length === 0) return null;
-    const command = acpSingleCommand(input);
-    return command !== null ? { ...base, tool_name: "Bash", tool_input: { command } } : { ...base, tool_name: acpCardName(kind, call.title), tool_input: input };
-  }
+  const base = { session_id: session, cwd, permission_mode: null, permission_suggestions: [] };
+  const one = kind === "execute" ? acpOneCommand(input, cwd) : null;
+  if (one) return { ...base, cwd: one.folder ?? cwd, tool_name: "Bash", tool_input: acpCommandInput(one) };
   const path = pathOf(call, input);
   if (kind === "read" && path) return { ...base, tool_name: "Read", tool_input: { file_path: path } };
   if (!kind && !str(call.title)) return null;
-  return { ...base, tool_name: acpCardName(kind, call.title), tool_input: path && Object.keys(input).length === 0 ? { file_path: path } : input };
+  const shown = acpShownInput(call.rawInput);
+  return { ...base, tool_name: acpCardName(kind, call.title), tool_input: path && Object.keys(shown).length === 0 ? { file_path: path } : shown };
 }
 
 /** Allow: only the `allow_once` kind, never by name (an "Allow always" with no kind must not pass for once). Deny: a reject kind, else by name. */

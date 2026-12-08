@@ -1,17 +1,18 @@
 /**
  * What an ACP agent's permission request is for, read so the card shows what runs (Vibe and Antigravity alike).
  *
- * - The request's own `toolCall` is laid over the `tool_call` updates the host saw for it (`acpRequestCall`). A field
- *   that decides the card, present in both with different values, is a conflict: the request is declined, never guessed.
- * - A command reads as one command line only when the input holds exactly one command field and nothing else that
- *   changes what runs (`acpSingleCommand`); otherwise the card shows the whole input.
- * - The card's folder is the tool call's own when its input names one (`acpCallFolder`), the launch folder otherwise.
+ * - The request's own `toolCall` is the newest word on the call: its fields are laid over the `tool_call` updates the
+ *   host saw for it (`acpRequestCall`), and the card shows what the request says.
+ * - A command reads as one command line only when the input holds one command field and nothing else that changes what
+ *   runs (`acpOneCommand`); otherwise the card shows the whole input, never a part of it.
+ * - That command's card is in the tool call's own folder when its input names one the card's "in" line shows whole; every
+ *   other card is in the launch folder.
  * - A tool the card does not draw in its own way is named by ACP's `kind` and the agent's title (`acpCardName`), never
  *   by a name the card treats specially.
  */
 
 import { isAbsolute, resolve } from "node:path";
-import { inboxPermissionDrawsAsBuiltIn } from "@plannotator/core/inbox-permission";
+import { inboxPermissionDrawsAsBuiltIn, inboxPermissionFolderShownWhole } from "@plannotator/core/inbox-permission";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -48,58 +49,78 @@ function canonical(value: unknown): string {
 
 const given = (value: unknown) => value !== undefined && value !== null;
 
-/** The fields that decide what the card shows. */
-const DECIDING = ["kind", "title", "rawInput", "locations"] as const;
+/** The fields of a tool call that say what it does. */
+const FIELDS = ["kind", "title", "rawInput", "locations"] as const;
 
 /**
- * The tool call a request is for: the request's own `toolCall` over the updates seen before it (`cached`), or
- * `conflict` when a deciding field (kind, title, input, locations, the agent's tool name) is in both and differs.
+ * The tool call a request is for: the request's own `toolCall` laid over the updates seen before it (`cached`), so the
+ * card shows what the request says. `differs` names a field both carry with different values (for the log only).
  */
-export function acpRequestCall(cached: AcpCall | undefined, own: unknown): { call: AcpCall | undefined } | { conflict: string } {
-  if (!isRecord(own)) return { call: cached };
-  if (cached) {
-    for (const field of DECIDING) if (given(cached[field]) && given(own[field]) && canonical(cached[field]) !== canonical(own[field])) return { conflict: field };
-    const ownMeta = isRecord(own._meta) ? own._meta : {};
-    if (given(cached._meta?.tool_name) && given(ownMeta.tool_name) && canonical(cached._meta!.tool_name) !== canonical(ownMeta.tool_name)) return { conflict: "_meta.tool_name" };
-  }
+export function acpRequestCall(cached: AcpCall | undefined, own: unknown): { call: AcpCall | undefined; differs: string | null } {
+  if (!isRecord(own)) return { call: cached, differs: null };
+  const ownMeta = isRecord(own._meta) ? own._meta : {};
+  const both = (a: unknown, b: unknown) => given(a) && given(b) && canonical(a) !== canonical(b);
+  const differs = !cached ? null : (FIELDS.find((field) => both(cached[field], own[field])) ?? (both(cached._meta?.tool_name, ownMeta.tool_name) ? "_meta.tool_name" : null));
   const id = typeof own.toolCallId === "string" ? own.toolCallId : cached?.toolCallId;
-  if (!id) return { call: cached };
+  if (!id) return { call: cached, differs };
   const merged: AcpCall = { ...(cached ?? {}), toolCallId: id };
-  for (const field of DECIDING) if (given(own[field])) merged[field] = own[field];
+  for (const field of FIELDS) if (given(own[field])) merged[field] = own[field];
   if (isRecord(own._meta)) merged._meta = { ...(cached?._meta ?? {}), ...own._meta };
-  return { call: merged };
+  return { call: merged, differs };
 }
 
 /** The input keys that hold a command line. */
 export const ACP_COMMAND_KEYS: readonly string[] = ["command", "commandLine", "CommandLine"];
 /** The input keys that name the folder a command runs in. */
 export const ACP_FOLDER_KEYS: readonly string[] = ["cwd", "Cwd", "workdir", "workingDirectory", "working_directory"];
-/** Keys that never change what runs. */
-const QUIET_KEYS: readonly string[] = ["timeout"];
+
+/** One command as the card's command line: what runs, what the agent says it is for (the card's "Purpose:"), and where. */
+export interface AcpCommand {
+  command: string;
+  description: string | null;
+  /** The tool call's own folder, or null when it names none (the launch folder). */
+  folder: string | null;
+}
+
+/** Keys beside the command and folder that never change what runs: a numeric timeout and a text description. */
+const quiet = (key: string, value: unknown) => (key === "timeout" && typeof value === "number") || (key === "description" && typeof value === "string");
 
 /**
- * The folder the tool call names (relative to `cwd`, the launch folder), null when it names none, or undefined when it
- * cannot be read truthfully: a folder key that is not a plain string, or two that differ.
+ * The command, when the input is one command and nothing else that changes what runs: exactly one command key (a
+ * string that is not blank), a folder the card's "in" line shows whole, a timeout and a description. A key whose value
+ * is null or missing is unset and changes nothing. Null otherwise: the card shows the whole input, in the launch folder.
  */
-export function acpCallFolder(input: Record<string, unknown>, cwd: string | null): string | null | undefined {
-  const named = ACP_FOLDER_KEYS.filter((key) => Object.hasOwn(input, key)).map((key) => input[key]);
-  if (named.length === 0) return null;
-  if (named.some((value) => typeof value !== "string" || !value.trim() || /[\u0000-\u001F\u007F]/.test(value))) return undefined;
-  const folders = new Set((named as string[]).map((value) => (isAbsolute(value) || !cwd ? value : resolve(cwd, value))));
-  return folders.size === 1 ? [...folders][0]! : undefined;
+export function acpOneCommand(input: Record<string, unknown>, cwd: string | null): AcpCommand | null {
+  const set = Object.entries(input).filter(([, value]) => given(value));
+  const commands = set.filter(([key]) => ACP_COMMAND_KEYS.includes(key)).map(([, value]) => value);
+  if (commands.length !== 1 || set.some(([key, value]) => !ACP_COMMAND_KEYS.includes(key) && !ACP_FOLDER_KEYS.includes(key) && !quiet(key, value))) return null;
+  const command = commands[0];
+  if (typeof command !== "string" || !command.trim()) return null;
+  const folder = callFolder(set.filter(([key]) => ACP_FOLDER_KEYS.includes(key)).map(([, value]) => value), cwd);
+  if (folder === undefined) return null;
+  return { command, description: typeof input.description === "string" ? input.description : null, folder };
 }
 
 /**
- * The command line, when the input is one command and nothing else that changes what runs: exactly one command key
- * (a string that is not blank), at most the folder (`acpCallFolder`, shown as the card's folder) and a timeout.
- * Null otherwise: the card shows the whole input.
+ * The one folder these values name (relative to `cwd`, the launch folder), null for none, or undefined when the card's
+ * "in" line could not show it as it is: not text, two that differ, or one the line would cut or change.
  */
-export function acpSingleCommand(input: Record<string, unknown>): string | null {
-  const rest = Object.keys(input).filter((key) => !ACP_FOLDER_KEYS.includes(key) && !(QUIET_KEYS.includes(key) && typeof input[key] === "number"));
-  if (rest.length !== 1 || !ACP_COMMAND_KEYS.includes(rest[0]!)) return null;
-  const command = input[rest[0]!];
-  return typeof command === "string" && command.trim() ? command : null;
+function callFolder(values: unknown[], cwd: string | null): string | null | undefined {
+  if (values.length === 0) return null;
+  if (values.some((value) => typeof value !== "string")) return undefined;
+  const folders = new Set((values as string[]).map((value) => (isAbsolute(value) || !cwd ? value : resolve(cwd, value))));
+  const [folder] = folders;
+  return folders.size === 1 && folder && inboxPermissionFolderShownWhole(folder) ? folder : undefined;
 }
+
+/** The Bash card's input for one command: the command, and its description when it has one. */
+export const acpCommandInput = (one: AcpCommand): Record<string, unknown> => ({ command: one.command, ...(one.description !== null ? { description: one.description } : {}) });
+
+/**
+ * A tool call's input as the card's JSON: an object as it is; any other value the agent sent (text, a number, a list)
+ * under `rawInput`, so it is shown too; nothing for none.
+ */
+export const acpShownInput = (raw: unknown): Record<string, unknown> => (isRecord(raw) ? raw : given(raw) ? { rawInput: raw } : {});
 
 /** ACP's tool kinds (the protocol's `ToolKind`). */
 const ACP_KINDS: ReadonlySet<string> = new Set(["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"]);

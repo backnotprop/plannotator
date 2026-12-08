@@ -4,8 +4,8 @@
  *
  * Vibe asks with `session/request_permission` on the session's `vibe-acp` (inbox-launch-vibe.ts). The request names
  * the tool call (`toolCall.toolCallId`); what the call does comes from the `tool_call` update Vibe sent just before it,
- * with any field the request carries itself laid over it (a field both carry and disagree on declines the request:
- * inbox-launch-acp-call.ts). Each request becomes one question from `{ mistral-vibe, perm:<Vibe session id>, "Mistral Vibe" }`,
+ * with any field the request carries itself laid over it (the request's is shown: inbox-launch-acp-call.ts). Each
+ * request becomes one question from `{ mistral-vibe, perm:<Vibe session id>, "Mistral Vibe" }`,
  * keyed per process and request, so a tool call id used again is asked again:
  *
  *   bash        a command (the card: "run a command"), when its input is one command; else its whole input
@@ -30,7 +30,7 @@ import {
   type InboxPermissionQuestion,
 } from "@plannotator/core/inbox-permission";
 import { INBOX_VIBE_HOST, INBOX_VIBE_NAME, type InboxMessage } from "@plannotator/core/inbox-types";
-import { acpCallFolder, acpCardName, acpRequestCall, acpSingleCommand } from "./inbox-launch-acp-call";
+import { acpCardName, acpCommandInput, acpOneCommand, acpRequestCall, acpShownInput } from "./inbox-launch-acp-call";
 import { writeLaunchNote, type LaunchHostPermissions, type LaunchPermissionContext } from "./inbox-launch-host";
 import { createLaunchQuestions, openPermissionQuestions } from "./inbox-launch-permission";
 
@@ -98,15 +98,13 @@ export function vibePermissionEvent(session: string, cwd: string | null, call: V
   const granted = sessionOption?._meta?.required_permissions ?? [];
   const rule = (toolName: string, ruleContent: string) => (sessionOption ? [{ type: "addRules", behavior: "allow", rules: [{ toolName, ruleContent }] }] : []);
   const base = { session_id: session, cwd, permission_mode: null };
-  if (call.rawInput !== undefined && call.rawInput !== null && !isRecord(call.rawInput)) return null;
   if (tool === "bash") {
-    // One command line only when the input is one command; else every key, with no session choice (its pattern would not name it all).
-    const folder = acpCallFolder(input, cwd);
-    if (folder === undefined || Object.keys(input).length === 0) return null;
-    const command = acpSingleCommand(input);
-    if (command === null) return { ...base, cwd: folder ?? cwd, tool_name: acpCardName(call.kind, tool), tool_input: input, permission_suggestions: [] };
+    // One command line when the input is one command (Vibe's own `{ command, timeout }` is); else every key, with no
+    // session choice (its pattern would not name it all).
+    const one = acpOneCommand(input, cwd);
+    if (!one) return { ...base, tool_name: acpCardName(call.kind, tool), tool_input: acpShownInput(call.rawInput), permission_suggestions: [] };
     const pattern = granted.length === 1 && granted[0]!.scope === "command_pattern" ? str(granted[0]!.session_pattern) : null;
-    return { ...base, cwd: folder ?? cwd, tool_name: "Bash", tool_input: { command }, permission_suggestions: pattern ? rule("Bash", pattern) : [] };
+    return { ...base, cwd: one.folder ?? cwd, tool_name: "Bash", tool_input: acpCommandInput(one), permission_suggestions: pattern ? rule("Bash", pattern) : [] };
   }
   const path = str(input.filePath);
   if (tool === "write_file" && path && typeof input.content === "string") {
@@ -123,7 +121,7 @@ export function vibePermissionEvent(session: string, cwd: string | null, call: V
   }
   // Vibe's own name, unless the card would draw that name in its own way.
   const name = inboxPermissionDrawsAsBuiltIn(tool) ? acpCardName(call.kind, tool) : tool;
-  return { ...base, tool_name: name, tool_input: input, permission_suggestions: granted.length === 0 ? rule(name, "") : [] };
+  return { ...base, tool_name: name, tool_input: acpShownInput(call.rawInput), permission_suggestions: granted.length === 0 ? rule(name, "") : [] };
 }
 
 /** The request's result for the person's choice: Vibe's own option, or cancelled when it offered none that fits. */
@@ -205,17 +203,17 @@ export function createVibePermissions(
     asked(target, id, params, cached, cwd) {
       const offered = (Array.isArray(params.options) ? params.options : []).filter((o: unknown): o is VibePermissionOption => isRecord(o) && typeof o.optionId === "string");
       const root = rootOf(target.ref);
-      // The request's own tool call over the updates seen for it; a deciding field the two disagree on is declined.
-      const read = acpRequestCall(cached, params.toolCall);
-      const call = "call" in read ? read.call : undefined;
-      const event = root && call ? vibePermissionEvent(target.ref, cwd, call, offered) : null;
+      // The request's own tool call is the newest word on the call: laid over the updates seen for it, it is what the card shows.
+      const { call, differs } = acpRequestCall(cached, params.toolCall);
+      if (differs) log(`Inbox launch: a ${INBOX_VIBE_NAME} approval request's ${differs} differs from its tool call's updates; the request's is shown`);
+      const event = root ? vibePermissionEvent(target.ref, cwd, call, offered) : null;
       const question = root && event ? questions.questionFor(root, event, terms) : null;
       const key = vibeApprovalKey(target, id, call?.toolCallId ?? String(params.toolCall?.toolCallId ?? id));
       const decline = () => options.respond(target, id, vibeDecision("deny", offered));
       // A request the card cannot show in full and exactly (an input past the card's limit) is declined the same way.
       if (!root || !event || !question?.askable) {
         decline();
-        log(`Inbox launch: a ${INBOX_VIBE_NAME} approval the card cannot show; declined${"conflict" in read ? ` (its ${read.conflict} differs from the tool call's)` : ""}`);
+        log(`Inbox launch: a ${INBOX_VIBE_NAME} approval the card cannot show; declined`);
         if (root) writeLaunchNote(options, root, { author: { host: INBOX_VIBE_HOST, session: root.launch!.session ?? target.ref, name: INBOX_VIBE_NAME }, body: VIBE_DECLINED_NOTE, key: `${agent.keyPrefix}-declined-${key}` }, log);
         return;
       }
