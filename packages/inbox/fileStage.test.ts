@@ -156,6 +156,19 @@ test('a file whose version changed is read again, never drawn as it was', async 
   expect(w.stage.ready(changed, 'current')?.text).toBe('# Plan v2');
 });
 
+test('a page is never read ahead or kept: it reads again as before', async () => {
+  const w = world();
+  const page = file('att_page', 'mock.html', 'html');
+  w.stage.open(notes, 'current', [at(page)]);
+  w.stage.shown();
+  await w.idleTime();
+  expect(w.requests).toHaveLength(0);
+  const read = w.stage.read(page, 'current');
+  w.requests[0]!.answer('<html></html>');
+  await read;
+  expect(w.stage.ready(page, 'current')).toBeNull();
+});
+
 test('the cache never holds more than its budget, and the least recently used goes first', () => {
   const dropped: string[] = [];
   const cache = new StageCache<string>(3, 100, (value) => dropped.push(value));

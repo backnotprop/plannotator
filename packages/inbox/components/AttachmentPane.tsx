@@ -603,7 +603,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const wheelHint = useRef<WheelHintGate>({ shown: false }).current;
   const remember = (id: string, patch: FileMemory) => memory.current.set(id, { ...memory.current.get(id), ...patch });
   const stepVersion = (file: InboxAttachmentState) => (file.unavailable !== null ? 'sent' : (memory.current.get(file.id)?.version ?? 'current'));
-  useStageNeighbours(stage, multi ? steps : [], index, { attachment, version: effectiveVersion }, readsText ? view !== null : kind !== 'image', stepVersion);
+  useStageNeighbours(stage, multi ? steps : [], index, { attachment, version: effectiveVersion }, readsText ? view?.attachment.id === attachment.id : kind !== 'image', stepVersion);
   /** How the last step was asked for, so focus lands in the right place once the next file is in. */
   const pendingStep = useRef<StepSource | null>(null);
   /** Which of the option card's arrows asked for the step in flight, so focus can go back to it. */

@@ -383,7 +383,10 @@ export class FileStage {
       entry.wake = null;
       await (this.deps.drawReady ?? drawReadyDefault)(attachment, view);
       if (abort?.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-      if (generation === this.generation) this.views.set(key, view, view.text.length * 2 + (view.html?.length ?? 0) * 2);
+      // Only text is kept: a page, a diagram or a drawing reads again as it always did.
+      if (generation === this.generation && TEXT_VIEW_KINDS.has(inboxViewKind(attachment.kind, attachment.name, view.text))) {
+        this.views.set(key, view, view.text.length * 2 + (view.html?.length ?? 0) * 2);
+      }
       return view;
     });
     entry.promise = promise;

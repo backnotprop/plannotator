@@ -19,7 +19,6 @@ const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane')
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 const realFetch = globalThis.fetch;
-
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
@@ -143,6 +142,11 @@ test.skipIf(!hasDom)('a step to the next file asks the Inbox nothing (it was rea
   expect(route.count(plan)).toBe(1);
 
   await step(']');
+  // Drawn from memory, but not inside the step's own task: the step's frame paints first.
+  expect(shows(plan)).toBe(false);
+  // Two waits: an update made inside act() renders when that act() ends, so the draw and the read ahead it lets
+  // start each get their own.
+  await settle();
   await settle();
   expect(pane().getAttribute('data-attachment-pane')).toBe(plan.id);
   expect(shows(plan)).toBe(true);
