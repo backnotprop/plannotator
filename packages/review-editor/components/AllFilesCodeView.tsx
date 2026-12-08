@@ -83,7 +83,7 @@ import type { DiffSelectionActions } from './SelectionChooser';
 import { FileHeader } from './FileHeader';
 import { createKeptWholeFiles, warmsUpAtRest, wholeFileLines, type WholeFileText } from '../utils/wholeFileText';
 import { loadReviewFileContents } from '../utils/loadReviewFileContents';
-import { collectHeaderHeightHints, headerHeightFor, type HeaderHeightHint } from '../utils/headerHeightHints';
+import { collectHeaderHeightHints, headerHeightFor, withItemsAt, type HeaderHeightHint } from '../utils/headerHeightHints';
 import { ReviewStateProvider, useReviewStateOptional, type ReviewState } from '../dock/ReviewStateContext';
 import { DiffBottomBar } from './DiffBottomBar';
 import { hasFirstCodePainted, markFirstCodePainted } from '../utils/firstCodePaint';
@@ -1549,13 +1549,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   provisionalHintPathsRef.current = provisionalHintPaths;
   // Items whose header slot reports its real height: image previews, Markdown
   // preview cards, and files with file comments (a screenshot makes one tall).
-  const measuredHeaderItemIds = useMemo(() => {
-    if (previewItemIds.size === 0 && hostFileNotesByPath.size === 0 && fileCommentsByPath.size === 0 && headerHeightHints.size === 0) return imagePreviewItemIds;
-    const ids = new Set([...imagePreviewItemIds, ...previewItemIds, ...headerHeightHints.keys()]);
-    for (const path of hostFileNotesByPath.keys()) for (const id of filePathToItemIds.get(path) ?? []) ids.add(id);
-    for (const path of fileCommentsByPath.keys()) for (const id of filePathToItemIds.get(path) ?? []) ids.add(id);
-    return ids;
-  }, [imagePreviewItemIds, previewItemIds, hostFileNotesByPath, fileCommentsByPath, filePathToItemIds, headerHeightHints]);
+  const measuredHeaderItemIds = useMemo(
+    () => withItemsAt(imagePreviewItemIds, [...previewItemIds, ...headerHeightHints.keys()], [...hostFileNotesByPath.keys(), ...fileCommentsByPath.keys()], filePathToItemIds),
+    [imagePreviewItemIds, previewItemIds, hostFileNotesByPath, fileCommentsByPath, filePathToItemIds, headerHeightHints],
+  );
   const imagePreviewItemIdsRef = useRef(measuredHeaderItemIds);
   imagePreviewItemIdsRef.current = measuredHeaderItemIds;
 
@@ -2322,7 +2319,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const prevMeasuredHeaderItemIdsRef = useRef(measuredHeaderItemIds);
   useEffect(() => {
     const prev = prevMeasuredHeaderItemIdsRef.current;
-    if (prev === measuredHeaderItemIds) return;
     prevMeasuredHeaderItemIdsRef.current = measuredHeaderItemIds;
     for (const id of prev) {
       if (measuredHeaderItemIds.has(id)) continue;
@@ -3475,7 +3471,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     }
   }, [hostLineNotes, annotations, aiMessages, filePathToItemIds, syncItemAnnotations, workerPoolReady]);
 
-  // The host's notes on whole files: only headers whose notes moved are drawn again.
+  // The host's notes on whole files: only headers whose notes moved are drawn again. A file left with none goes back to
+  // the fixed header height.
   const prevHostFileNotesRef = useRef(hostFileNotes);
   useEffect(() => {
     const handle = viewerRef.current;
@@ -3494,10 +3491,14 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     });
     for (const path of changedPaths) {
       for (const itemId of filePathToItemIds.get(path) ?? []) {
+        if (!nextSig.has(path) && !imagePreviewItemIdsRef.current.has(itemId)) {
+          measuredHeaderHeightsRef.current.delete(itemId);
+          syncHeaderMetrics(itemId);
+        }
         refreshItem(itemId);
       }
     }
-  }, [hostFileNotes, filePathToItemIds, refreshItem, workerPoolReady]);
+  }, [hostFileNotes, filePathToItemIds, refreshItem, syncHeaderMetrics, workerPoolReady]);
 
   // Context notes come and go on their own (a host's agent wrote one, a note moved): only the files whose notes
   // changed are republished. No notes before or after: nothing runs.

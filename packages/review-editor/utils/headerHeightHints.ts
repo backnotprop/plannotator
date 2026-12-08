@@ -32,3 +32,22 @@ export function headerHeightFor(
   if (sources.measuredOnce.has(itemId)) return sources.baseHeight;
   return sources.hints.get(itemId) ?? sources.baseHeight;
 }
+
+/**
+ * `ids` plus `extra` plus every item of a file at one of `paths`. Returns `ids` itself when that adds nothing, so a
+ * memo built on it keeps its identity.
+ */
+export function withItemsAt(
+  ids: ReadonlySet<string>,
+  extra: Iterable<string>,
+  paths: Iterable<string>,
+  filePathToItemIds: ReadonlyMap<string, readonly string[]>,
+): ReadonlySet<string> {
+  let out: Set<string> | undefined;
+  const add = (id: string) => {
+    if (!ids.has(id)) (out ??= new Set(ids)).add(id);
+  };
+  for (const id of extra) add(id);
+  for (const path of paths) for (const id of filePathToItemIds.get(path) ?? []) add(id);
+  return out ?? ids;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { collectHeaderHeightHints, headerHeightFor } from './headerHeightHints';
+import { collectHeaderHeightHints, headerHeightFor, withItemsAt } from './headerHeightHints';
 
 describe('header height hints: a hinted item is first laid out at the hinted height', () => {
   const hints = collectHeaderHeightHints(
@@ -34,5 +34,20 @@ describe('header height hints: a hinted item is first laid out at the hinted hei
 
   test('no hint function, no hints', () => {
     expect(collectHeaderHeightHints([['item-image', 'assets/logo.png']], undefined).size).toBe(0);
+  });
+});
+
+describe('withItemsAt: the items whose header is measured', () => {
+  const byPath = new Map([['a.ts', ['a.ts']], ['dup.ts', ['dup.ts', 'dup.ts:1']]]);
+
+  test('adds the extra ids and every item of a listed file, without losing the base ids', () => {
+    const base = new Set(['img.png']);
+    expect([...withItemsAt(base, ['readme.md'], ['dup.ts', 'gone.ts'], byPath)].sort()).toEqual(['dup.ts', 'dup.ts:1', 'img.png', 'readme.md']);
+    expect([...base]).toEqual(['img.png']);
+  });
+
+  test('nothing new: the base set itself comes back', () => {
+    const base = new Set(['a.ts']);
+    expect(withItemsAt(base, ['a.ts'], ['a.ts'], byPath)).toBe(base);
   });
 });
