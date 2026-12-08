@@ -113,11 +113,23 @@ export interface InboxSuperCountEntry {
   quiet: number;
   surfaced: number;
   deduped: number;
-  /** Surfaced events counted for the current UTC day. */
+  /** Surfaced events counted for the current local calendar day. */
   today: number;
   last_event_at: string | null;
   last_poll_at: string | null;
   last_error: string | null;
+  last_error_code?: string | null;
+}
+
+export type InboxSuperGitHubState = "ok" | "gh_missing" | "signed_out" | "token_rejected" | "rate_limited" | "error";
+
+/** Rich GitHub source connection status for Super Threads. */
+export interface InboxSuperGitHubStatus {
+  connected: boolean;
+  state: InboxSuperGitHubState;
+  via: "env" | "gh" | null;
+  retry_at?: string | null;
+  error?: string | null;
 }
 
 /** One row returned by `GET /api/inbox/super/:id/quiet?before=<cursor>`. */
@@ -149,5 +161,6 @@ export function emptySuperCounts(): InboxSuperCountEntry {
     last_event_at: null,
     last_poll_at: null,
     last_error: null,
+    last_error_code: null,
   };
 }

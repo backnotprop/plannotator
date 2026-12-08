@@ -67,6 +67,7 @@ A report's `v` is the version of the fact list it was built against. The Worker 
 
 - Version 1: the first list.
 - Version 2: adds the Inbox switches `swarm`, `coordinator` and `thread_pane`, so every experimental switch is reported. Only the `inbox` group changed: plan, annotate and code review reports are still version 1.
+- Version 3: adds the Inbox experimental switch `super` (Super Threads). Only the `inbox` group changed.
 
 A fact added after version 1 writes its `0` row too. Releases from before it send the same group without that fact, so its `0` count cannot be worked out from `daily_usage_reports`. With the zero stored, the sum of the fact's rows is the number of reports that carried it. No new table and no migration: rows are keyed by the fact's text.
 

@@ -98,8 +98,11 @@ describe("Super Threads per-thread EventLedger", () => {
     expect(reloaded.counts("sch_01")).toMatchObject({ quiet: 3, surfaced: 2, deduped: 42, today: 2 });
     expect(reloaded.sourceCursor("github:notifications").last_modified).toBe("Tue, 08 Dec 2026 12:00:00 GMT");
 
-    // UTC day rollover resets `today` while preserving lifetime totals.
-    clock = Date.parse("2026-12-09T01:00:00.000Z");
+    // Local calendar day rollover resets `today` while preserving lifetime totals.
+    const nextLocalDay = new Date(clock);
+    nextLocalDay.setDate(nextLocalDay.getDate() + 1);
+    nextLocalDay.setHours(1, 0, 0, 0);
+    clock = nextLocalDay.getTime();
     expect(reloaded.counts("sch_01")).toMatchObject({ quiet: 3, surfaced: 2, deduped: 42, today: 0 });
 
     // Retention pruning unlinks old per-thread day files.
@@ -126,9 +129,10 @@ describe("Super Threads pacer (2s global + 10s per-thread gap + burst digest + d
     });
     restore.push(() => pacer.stop());
 
-    const makeEvent = (n: number) => ({
+    const makeEvent = (n: number, version = "v1") => ({
       source: "github" as const,
       external_key: `gh:acme/web#${n}`,
+      version,
       title: `PR #${n}`,
       body: `Body #${n}`,
       occurred_at: "2026-12-08T12:00:00.000Z",
@@ -139,14 +143,16 @@ describe("Super Threads pacer (2s global + 10s per-thread gap + burst digest + d
     expect(emitted).toHaveLength(1);
     expect(persisted.get("sch_a")).toBe(0);
 
-    // Enqueue another item for sch_a + duplicate items for sch_b within 500ms.
+    // Enqueue another item for sch_a + two distinct versions for sch_b within 500ms.
     clock += 500;
-    pacer.enqueue("sch_a", makeEvent(2));
-    pacer.enqueue("sch_b", makeEvent(3));
-    expect(pacer.enqueue("sch_b", makeEvent(3))).toBe(true);
+    pacer.enqueue("sch_a", makeEvent(2, "v1"));
+    // Re-enqueuing the EXACT same version while pending must NOT double-count!
+    pacer.enqueue("sch_a", makeEvent(2, "v1"));
+    pacer.enqueue("sch_b", makeEvent(3, "v1"));
+    expect(pacer.enqueue("sch_b", makeEvent(3, "v2"))).toBe(true);
     expect(emitted).toHaveLength(1);
 
-    // At +2s: sch_a is STILL held back by its 10s per-thread gap, so sch_b emits instead!
+    // At +2s: sch_a is STILL held back by its 10s per-thread gap, so sch_b emits instead (count 2 from v1+v2).
     clock += 2_000;
     expect(pacer.tickNow()).toBe(true);
     expect(emitted).toHaveLength(2);
@@ -157,11 +163,11 @@ describe("Super Threads pacer (2s global + 10s per-thread gap + burst digest + d
     expect(pacer.tickNow()).toBe(false);
     expect(emitted).toHaveLength(2);
 
-    // At +10.5s since sch_a's first emit: sch_a is now ready.
+    // At +10.5s since sch_a's first emit: sch_a is now ready (count === 1, NOT double-counted!).
     clock += 6_000;
     expect(pacer.tickNow()).toBe(true);
     expect(emitted).toHaveLength(3);
-    expect(emitted[2]).toMatchObject({ kind: "single", super_thread_id: "sch_a" });
+    expect(emitted[2]).toMatchObject({ kind: "single", super_thread_id: "sch_a", count: 1 });
 
     // Burst of 6 items on sch_a collapses into ONE digest.
     pacer.enqueueBatch(
@@ -447,7 +453,10 @@ describe("GitHub poller safety (token cache/401, redirects, pagination, X-Poll-I
 describe("Super Threads Step 1 server integration (GitHub · Every event · No AI)", () => {
   async function startWorld(
     githubFetch: (url: string, init: RequestInit) => Promise<Response>,
-    githubToken?: () => Promise<{ token: string; via: "env" | "gh" } | null>,
+    opts: {
+      githubToken?: () => Promise<{ token: string; via: "env" | "gh" } | null>;
+      now?: () => number;
+    } = {},
   ) {
     const root = makeTempDir("plannotator-super-server-");
     const dataDir = join(root, "data");
@@ -468,10 +477,11 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
       phones: false,
       launchHosts: () => [fake.host],
       scheduledLogin: login,
-      superGithubToken: githubToken ?? (async () => ({ token: "gho_fake_test_token", via: "gh" })),
+      superGithubToken: opts.githubToken ?? (async () => ({ token: "gho_fake_test_token", via: "gh" })),
       superGithubFetch: githubFetch,
       superPaceMs: 0,
       superPerThreadGapMs: 0,
+      superNow: opts.now,
     });
     restore.push(() => server.stop());
     const base = `http://127.0.0.1:${server.port}`;
@@ -527,30 +537,34 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
       },
     ];
 
-    const world = await startWorld(async (url, init) => {
-      const headers = (init.headers ?? {}) as Record<string, string>;
-      requests.push({ url, ifModifiedSince: headers["If-Modified-Since"] ?? null });
-      pollStep += 1;
-      if (pollStep === 1) {
-        return new Response(JSON.stringify(sampleItems("2026-12-08T12:00:00Z")), {
+    let serverClock = Date.parse("2026-12-08T12:00:00.000Z");
+    const world = await startWorld(
+      async (url, init) => {
+        const headers = (init.headers ?? {}) as Record<string, string>;
+        requests.push({ url, ifModifiedSince: headers["If-Modified-Since"] ?? null });
+        pollStep += 1;
+        if (pollStep === 1) {
+          return new Response(JSON.stringify(sampleItems("2026-12-08T12:00:00Z")), {
+            status: 200,
+            headers: { "Content-Type": "application/json", "Last-Modified": "Tue, 08 Dec 2026 12:00:00 GMT", "X-Poll-Interval": "60" },
+          });
+        }
+        if (pollStep === 2) {
+          return new Response(null, { status: 304, headers: { "X-Poll-Interval": "60" } });
+        }
+        if (pollStep === 3) {
+          return new Response(JSON.stringify(sampleItems("2026-12-08T12:00:00Z")), {
+            status: 200,
+            headers: { "Content-Type": "application/json", "Last-Modified": "Tue, 08 Dec 2026 12:01:00 GMT" },
+          });
+        }
+        return new Response(JSON.stringify(sampleItems("2026-12-08T12:05:00Z")), {
           status: 200,
-          headers: { "Content-Type": "application/json", "Last-Modified": "Tue, 08 Dec 2026 12:00:00 GMT", "X-Poll-Interval": "60" },
+          headers: { "Content-Type": "application/json", "Last-Modified": "Tue, 08 Dec 2026 12:05:00 GMT" },
         });
-      }
-      if (pollStep === 2) {
-        return new Response(null, { status: 304, headers: { "X-Poll-Interval": "60" } });
-      }
-      if (pollStep === 3) {
-        return new Response(JSON.stringify(sampleItems("2026-12-08T12:00:00Z")), {
-          status: 200,
-          headers: { "Content-Type": "application/json", "Last-Modified": "Tue, 08 Dec 2026 12:01:00 GMT" },
-        });
-      }
-      return new Response(JSON.stringify(sampleItems("2026-12-08T12:05:00Z")), {
-        status: 200,
-        headers: { "Content-Type": "application/json", "Last-Modified": "Tue, 08 Dec 2026 12:05:00 GMT" },
-      });
-    });
+      },
+      { now: () => serverClock },
+    );
 
     // Off by default: 404 super_threads_off with clean wording (no Settings path).
     const offRes = await world.get("/api/inbox/super");
@@ -637,11 +651,15 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     // Unbound Super Threads NEVER create a `"scratch"` or `"Super threads"` entry under sidebar Projects!
     expect(threadsPayload.projects ?? []).toHaveLength(0);
 
-    // Per-item PR threads keep their own PR titles as subject with NO `thread_name` override (`"plannotator PRs (2)"` never happens!).
+    // Per-item PR threads keep their own PR titles as subject with NO `thread_name` override (`"plannotator PRs (2)"` never happens!)
+    // AND their hidden backing project reads as the real repo (NEVER `"super"`).
     const prRows = rowsAfter1.filter((r) => r.super?.id === super1Id);
     expect(prRows).toHaveLength(2);
     expect(prRows.map((r) => r.subject).sort()).toEqual(["Add sidebar filter", "Fix super thread pacing"]);
     expect(prRows.every((r) => !r.thread_name)).toBe(true);
+    expect(prRows.every((r) => r.project.name === "backnotprop/plannotator")).toBe(true);
+    const prDetail = (await (await world.get(`/api/inbox/threads/${prRows[0]!.thread_id}`)).json()) as { thread: { project: { name: string; hidden?: boolean } } };
+    expect(prDetail.thread.project).toMatchObject({ name: "backnotprop/plannotator", hidden: true });
     expect(prRows[0].super).toMatchObject({
       id: super1Id,
       name: "plannotator PRs",
@@ -657,16 +675,25 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     expect(harborRow?.super).toMatchObject({ id: super2Id, grouping: "rolling", event_count: 1 });
     expect(harborRow?.thread_name).toBe("harbor issues");
 
-    // Poll 2: sends If-Modified-Since and honors 304.
+    // Poll immediately again within GitHub's X-Poll-Interval (60s): respects cooldown without calling GitHub!
+    const throttledPoll = (await (await world.post(`/api/inbox/super/${super1Id}/poll`)).json()) as { polled: boolean; retry_at?: string };
+    expect(throttledPoll.polled).toBe(false);
+    expect(typeof throttledPoll.retry_at).toBe("string");
+    expect(requests).toHaveLength(1);
+
+    // Advance past X-Poll-Interval (60s) -> Poll 2 sends If-Modified-Since and honors 304.
+    serverClock += 61_000;
     const poll2 = (await (await world.post(`/api/inbox/super/${super1Id}/poll`)).json()) as { not_modified: boolean };
     expect(poll2.not_modified).toBe(true);
     expect(requests[1]!.ifModifiedSince).toBe("Tue, 08 Dec 2026 12:00:00 GMT");
 
     // Poll 3: unchanged updated_at -> deduped in state.json only, InboxStore threads untouched!
+    serverClock += 61_000;
     const poll3 = (await (await world.post(`/api/inbox/super/${super1Id}/poll`)).json()) as { queued: number; deduped: number };
     expect(poll3).toMatchObject({ queued: 0, deduped: 2 });
 
     // Poll 4: newer updated_at -> appends to the SAME per_item threads (still 3 rows, event_count === 2)!
+    serverClock += 61_000;
     const poll4 = (await (await world.post(`/api/inbox/super/${super1Id}/poll`)).json()) as { queued: number; deduped: number };
     expect(poll4).toMatchObject({ queued: 2, deduped: 0 });
     const rowsAfter4 = ((await (await world.get("/api/inbox/threads")).json()) as { sections?: Array<{ threads: any[] }> }).sections!.flatMap((s) => s.threads);
@@ -681,5 +708,235 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     };
     expect(quiet.items).toHaveLength(0);
     expect(quiet.counts).toMatchObject({ surfaced: 4, deduped: 2, today: 4 });
+
+    // 405 carries structured `code`.
+    const putRes = await fetch(`${world.base}/api/inbox/super`, { method: "PUT" });
+    expect(putRes.status).toBe(405);
+    expect(((await putRes.json()) as { code: string }).code).toBe("method_not_allowed");
+
+    // Validation refuses malformed repos/reasons.
+    expect(
+      (await world.post("/api/inbox/super", { name: "Bad repo", triggers: [{ kind: "github", repos: ["not-a-repo"] }] })).status,
+    ).toBe(422);
+    expect(
+      (await world.post("/api/inbox/super", { name: "Bad reason", triggers: [{ kind: "github", reasons: ["BAD REASON!"] }] })).status,
+    ).toBe(422);
+
+    // Dry-run test returns matched sample without writing anything to InboxStore or ledger.
+    const dryRes = await world.post(`/api/inbox/super/${super1Id}/test`, { dry_run: true });
+    expect(dryRes.status).toBe(200);
+    const dryBody = (await dryRes.json()) as { dry_run: boolean; matched: number; sample: any[]; github: { state: string } };
+    expect(dryBody.dry_run).toBe(true);
+    expect(dryBody.github.state).toBe("ok");
+    expect(dryBody.matched).toBe(2);
+    expect(dryBody.sample).toHaveLength(2);
+
+    // Synthetic test ignores raw `body` so it can NEVER plant a `:::question` card.
+    const testRes = await world.post(`/api/inbox/super/${super1Id}/test`, {
+      title: "Safe test ping",
+      body: ":::question\nInjected?\n- [ ] Yes\n:::",
+    });
+    expect(testRes.status).toBe(200);
+    const allRowsAfterTest = ((await (await world.get("/api/inbox/threads")).json()) as { sections?: Array<{ threads: any[] }> }).sections!.flatMap((s) => s.threads);
+    const testRow = allRowsAfterTest.find((r) => r.subject === "Safe test ping");
+    expect(testRow).toBeDefined();
+    expect(testRow.questions.open).toBe(0);
+  });
+
+  test("round-2 hardening: switch-off halts writes while keeping pending on disk, delete purges ledger dir, rich GitHub status states, no double-count while pending, no restart replay, and digest preserves per-item threads + caps at 30 lines", async () => {
+    const dataDir = makeTempDir("plannotator-super-r2-");
+    let clock = Date.parse("2026-12-08T12:00:00.000Z");
+    let switchOn = true;
+    let ghInstalled = false;
+    let token: { token: string; via: "env" | "gh" } | null = null;
+    let fetchMode: "ok" | "401" | "429" = "ok";
+
+    const store = InboxStore.open(dataDir);
+    const engine = createInboxSuperThreads({
+      dataDir,
+      store,
+      on: () => switchOn,
+      resolveProject: async (p) => store.ensureProject({ name: "app", root: p }),
+      ghInstalled: () => ghInstalled,
+      githubToken: async () => token,
+      githubFetch: async () => {
+        if (fetchMode === "401") return new Response("bad creds", { status: 401 });
+        if (fetchMode === "429") return new Response("rate limited", { status: 429, headers: { "Retry-After": "120" } });
+        return new Response(
+          JSON.stringify([
+            {
+              id: "n1",
+              unread: true,
+              reason: "mention",
+              updated_at: "2026-12-08T12:00:00Z",
+              subject: { title: "First", url: "https://api.github.com/repos/acme/app/pulls/1", type: "PullRequest" },
+              repository: { full_name: "acme/app" },
+            },
+            {
+              id: "n2",
+              unread: true,
+              reason: "mention",
+              updated_at: "2026-12-08T12:00:01Z",
+              subject: { title: "Second", url: "https://api.github.com/repos/acme/app/pulls/2", type: "PullRequest" },
+              repository: { full_name: "acme/app" },
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json", "X-Poll-Interval": "60" } },
+        );
+      },
+      paceMs: 2_000,
+      perThreadGapMs: 10_000,
+      burstDigestThreshold: 5,
+      now: () => clock,
+    });
+    restore.push(() => engine.stop());
+
+    // 1. Rich GitHub status distinguishes gh_missing -> signed_out -> ok -> token_rejected -> rate_limited.
+    expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "gh_missing", via: null });
+    ghInstalled = true;
+    clock += 31_000;
+    expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "signed_out", via: null });
+    token = { token: "gho_valid", via: "gh" };
+    clock += 31_000;
+    expect(await engine.githubStatus()).toMatchObject({ connected: true, state: "ok", via: "gh" });
+
+    const row = await engine.create({ name: "App PRs", triggers: [{ kind: "github" }], grouping: "per_item" });
+
+    // 401 sets token_rejected & last_error_code.
+    fetchMode = "401";
+    const p401 = await engine.pollNow(row.id);
+    expect(p401.error_code).toBe("token_rejected");
+    expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "token_rejected" });
+    expect(engine.ledger.counts(row.id).last_error_code).toBe("token_rejected");
+
+    // 429 sets rate_limited with retry_at.
+    clock += 65_000;
+    fetchMode = "429";
+    const p429 = await engine.pollNow(row.id);
+    expect(p429.error_code).toBe("rate_limited");
+    const rlStatus = await engine.githubStatus();
+    expect(rlStatus.state).toBe("rate_limited");
+    expect(typeof rlStatus.retry_at).toBe("string");
+
+    // 2. Poll succeeds -> n1 surfaces, n2 stays pending; polling again while n2 is pending does NOT double-count!
+    clock += 125_000;
+    fetchMode = "ok";
+    await engine.pollNow(row.id);
+    expect(store.listRows()).toHaveLength(1);
+    expect(engine.ledger.getPending(row.id)).toHaveLength(1);
+    // Re-ingest same n1 & n2 while n2 is still pending -> both deduped, n2 count stays 1!
+    const reIngest = engine.ingest(row.id, [
+      {
+        source: "github",
+        external_key: "gh:acme/app#1",
+        version: "2026-12-08T12:00:00Z",
+        title: "First",
+        body: "Body 1",
+        occurred_at: "2026-12-08T12:00:00Z",
+        repo: "acme/app",
+      },
+      {
+        source: "github",
+        external_key: "gh:acme/app#2",
+        version: "2026-12-08T12:00:01Z",
+        title: "Second",
+        body: "Body 2",
+        occurred_at: "2026-12-08T12:00:01Z",
+        repo: "acme/app",
+      },
+    ]);
+    expect(reIngest).toEqual({ queued: 0, deduped: 2 });
+
+    // 3. Turning switch OFF pauses draining immediately while preserving pending on disk.
+    switchOn = false;
+    engine.changed();
+    clock += 20_000;
+    expect(engine.pacer.tickNow()).toBe(false);
+    expect(store.listRows()).toHaveLength(1);
+    expect(engine.ledger.getPending(row.id)).toHaveLength(1);
+
+    // Turning switch back ON resumes n2 cleanly (count === 1, no "Collapsed 2 occurrences"!).
+    switchOn = true;
+    engine.changed();
+    expect(store.listRows()).toHaveLength(2);
+    const pr2Row = store.listRows().find((r) => r.subject === "Second")!;
+    expect(pr2Row.super?.event_count).toBe(1);
+    const pr2Thread = store.thread(pr2Row.thread_id)!;
+    expect(pr2Thread.messages[0]!.body).not.toContain("Collapsed");
+    expect(engine.ledger.counts(row.id).today).toBe(2);
+
+    // 4. Restart + re-poll of unchanged notifications NEVER re-surfaces or bumps counts.
+    engine.stop();
+    const storeRestarted = InboxStore.open(dataDir);
+    const engineRestarted = createInboxSuperThreads({
+      dataDir,
+      store: storeRestarted,
+      on: () => true,
+      resolveProject: async (p) => storeRestarted.ensureProject({ name: "app", root: p }),
+      githubToken: async () => ({ token: "gho_valid", via: "gh" }),
+      githubFetch: async () =>
+        new Response(
+          JSON.stringify([
+            {
+              id: "n1",
+              unread: true,
+              reason: "mention",
+              updated_at: "2026-12-08T12:00:00Z",
+              subject: { title: "First", url: "https://api.github.com/repos/acme/app/pulls/1", type: "PullRequest" },
+              repository: { full_name: "acme/app" },
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      paceMs: 0,
+      perThreadGapMs: 0,
+      burstDigestThreshold: 5,
+      now: () => clock,
+    });
+    restore.push(() => engineRestarted.stop());
+    const afterRestartPoll = await engineRestarted.pollNow(row.id);
+    expect(afterRestartPoll).toMatchObject({ polled: true, queued: 0, deduped: 1 });
+    expect(storeRestarted.listRows()).toHaveLength(2);
+    expect(engineRestarted.ledger.counts(row.id).surfaced).toBe(2);
+
+    // 5. Digest caps at 30 lines ("…and 5 more") and does NOT swallow per-item threads for subsequent updates!
+    const burst = Array.from({ length: 35 }, (_, i) => ({
+      source: "github" as const,
+      external_key: `gh:acme/app#${100 + i}`,
+      version: "2026-12-08T13:00:00Z",
+      title: `Burst PR #${100 + i}`,
+      body: `Body ${100 + i}`,
+      url: `https://github.com/acme/app/pull/${100 + i}`,
+      occurred_at: "2026-12-08T13:00:00Z",
+      repo: "acme/app",
+    }));
+    engineRestarted.ingest(row.id, burst);
+    const digestRow = storeRestarted.listRows().find((r) => r.subject?.includes("35 new events"))!;
+    expect(digestRow).toBeDefined();
+    const digestBody = storeRestarted.thread(digestRow.thread_id)!.messages[0]!.body;
+    expect(digestBody).toContain("…and 5 more");
+
+    // Later update to PR #100 opens its OWN per-item thread (NOT appended to the digest thread!).
+    engineRestarted.ingest(row.id, [
+      {
+        source: "github",
+        external_key: "gh:acme/app#100",
+        version: "2026-12-08T13:05:00Z",
+        title: "Burst PR #100",
+        body: "Follow-up comment",
+        url: "https://github.com/acme/app/pull/100",
+        occurred_at: "2026-12-08T13:05:00Z",
+        repo: "acme/app",
+      },
+    ]);
+    const pr100Row = storeRestarted.listRows().find((r) => r.subject === "Burst PR #100");
+    expect(pr100Row).toBeDefined();
+    expect(pr100Row!.thread_id).not.toBe(digestRow.thread_id);
+
+    // 6. Deleting the Super Thread purges its ledger directory completely.
+    const ledgerDir = join(dataDir, "inbox", "super", row.id);
+    expect(existsSync(ledgerDir)).toBe(true);
+    engineRestarted.remove(row.id);
+    expect(existsSync(ledgerDir)).toBe(false);
   });
 });

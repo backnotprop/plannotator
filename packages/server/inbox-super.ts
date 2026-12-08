@@ -7,13 +7,15 @@
  * - Strictly isolated from Routines: only records with `triggers.length > 0` belong here.
  * - Shares Routines' single 30s clock (`tick()` invoked by `inbox-scheduled.ts` — no duplicate timer).
  * - One shared GitHub `/notifications` fetch per tick fanned out across all enabled GitHub Super Threads,
- *   using async cached token resolution with 401 invalidation.
- * - Per-thread sidecar ledger (`<dataDir>/inbox/super/<id>/`) with zero disk spam on dedupes and
- *   durable `pending` queue persisted BEFORE advancing GitHub's `Last-Modified` cursor.
+ *   using async cached token resolution with `gh_missing`/`signed_out` probing and 401 invalidation.
+ * - Per-thread sidecar ledger (`<dataDir>/inbox/super/<id>/`) with zero disk spam on dedupes,
+ *   local-day `counts.today`, durable `pending` persisted BEFORE advancing `Last-Modified`, and
+ *   full folder cleanup on delete.
  * - Global write budget (`InboxSuperPacer`): max 1 `InboxStore` write / 2s globally + 10s gap per Super Thread,
- *   collapsing bursts of >= 5 into a single escaped digest line.
+ *   collapsing bursts of >= 5 into a single deterministic, capped (30 lines) escaped digest line.
  * - Quiet/surfaced/`today` count updates coalesce to at most once every 10s on `event: super-counts`.
  */
+import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import type { InboxScheduledFolder, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import {
@@ -21,6 +23,7 @@ import {
   type InboxMessage,
   type InboxProject,
   type InboxSuperCountEntry,
+  type InboxSuperGitHubStatus,
   type InboxSuperGoal,
   type InboxSuperGrouping,
   type InboxSuperIncomingEvent,
@@ -64,8 +67,40 @@ export interface InboxSuperRow extends InboxScheduledThread {
   counts: InboxSuperCountEntry;
 }
 
+export interface InboxSuperPollResult {
+  polled: boolean;
+  queued: number;
+  deduped: number;
+  not_modified: boolean;
+  error: string | null;
+  error_code: string | null;
+  retry_at?: string | null;
+}
+
+export interface InboxSuperDryRunResult {
+  dry_run: true;
+  github: InboxSuperGitHubStatus;
+  total_fetched: number;
+  matched: number;
+  sample: Array<{
+    key: string;
+    title: string;
+    reason: string;
+    url?: string;
+    repo?: string;
+    at: string;
+  }>;
+  error: string | null;
+  error_code: string | null;
+}
+
 const NAME_MAX = 80;
 const ICON_MAX = 40;
+const MAX_REPOS = 50;
+const MAX_REASONS = 20;
+const DIGEST_MAX_LINES = 30;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REASON_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
 const GITHUB_SOURCE_KEY = "github:notifications";
@@ -73,11 +108,12 @@ const GITHUB_SOURCE_KEY = "github:notifications";
 export function createInboxSuperThreads(deps: {
   dataDir: string;
   store: InboxStore;
-  /** Hidden experimental switch (`experimental.super` / `PLANNOTATOR_EXPERIMENTAL=super`): nothing polls while off. */
+  /** Hidden experimental switch (`experimental.super` / `PLANNOTATOR_EXPERIMENTAL=super`): nothing polls or writes while off. */
   on: () => boolean;
   resolveProject: (path: string) => Promise<InboxProject>;
   ledger?: InboxSuperEventLedger;
   githubToken?: GitHubTokenResolver;
+  ghInstalled?: () => boolean;
   githubFetch?: GitHubFetch;
   githubApiBase?: string;
   paceMs?: number;
@@ -92,11 +128,18 @@ export function createInboxSuperThreads(deps: {
   const log = deps.log ?? (() => {});
   const iso = () => new Date(now()).toISOString();
   const ledger = deps.ledger ?? createDayFileSuperLedger(deps.dataDir, { now });
-  const tokenCache = createCachedGitHubTokenResolver({ resolveRaw: deps.githubToken, now });
+  const tokenCache = createCachedGitHubTokenResolver({
+    resolveRaw: deps.githubToken,
+    ghInstalled: deps.ghInstalled,
+    now,
+  });
   const countThrottleMs = Math.max(0, deps.countThrottleMs ?? COUNT_EMIT_MIN_MS);
 
-  let githubPollInflight: Promise<Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null }>> | null = null;
+  let githubPollInflight: Promise<
+    Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }>
+  > | null = null;
   let githubNextPollAt = 0;
+  let githubRateLimitedUntil = 0;
   let lastPruneAt = 0;
   let pendingResumed = false;
 
@@ -143,7 +186,13 @@ export function createInboxSuperThreads(deps: {
     return record;
   };
 
-  const projectFor = (record: InboxScheduledThread): string => {
+  /**
+   * Resolve the project for a surfaced message:
+   * - Explicit project or folder bound on the Super Thread -> that real project.
+   * - Unbound Super Thread -> hidden backing project named for the real repo (or source),
+   *   so it never appears under sidebar Projects and never leaks `"in super"`.
+   */
+  const projectFor = (record: InboxScheduledThread, eventRepo?: string): string => {
     if ("project_id" in record.folder && store.project(record.folder.project_id)) return record.folder.project_id;
     if ("path" in record.folder) {
       const root = (record.folder as { path: string }).path;
@@ -151,10 +200,17 @@ export function createInboxSuperThreads(deps: {
       if (existing) return existing.id;
       return store.ensureProject({ name: basename(root) || root, root }).id;
     }
-    const existingThread = record.thread_id ? store.message(record.thread_id) : null;
-    if (existingThread && store.project(existingThread.project_id)) return existingThread.project_id;
-    // Hidden backing project so unbound Super Threads never create a `"scratch"` entry under sidebar Projects.
-    return store.ensureProject({ name: "Super threads", root: join(deps.dataDir, "inbox", "super"), hidden: true }).id;
+    const ghTrigger = githubTriggerOf(record);
+    const repoLabel =
+      (eventRepo && sanitizePlainText(eventRepo, 120)) ||
+      (ghTrigger?.repos && ghTrigger.repos.length === 1 ? ghTrigger.repos[0]! : null);
+    const label = repoLabel || "GitHub";
+    const slug = label.toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
+    return store.ensureProject({
+      name: label,
+      root: join(deps.dataDir, "inbox", "super", "_backing", slug),
+      hidden: true,
+    }).id;
   };
 
   const formatDigestBody = (
@@ -162,15 +218,18 @@ export function createInboxSuperThreads(deps: {
     events: Array<{ event: InboxSuperIncomingEvent; count: number }>,
     totalCount: number,
   ): string => {
+    const shown = events.slice(0, DIGEST_MAX_LINES);
+    const overflow = events.length - shown.length;
     const lines = [
       `**${totalCount} new events** from ${escapeMarkdownText(record.name, NAME_MAX)} (collapsed to keep your Inbox calm):`,
       "",
-      ...events.map(({ event, count }) => {
+      ...shown.map(({ event, count }) => {
         const suffix = count > 1 ? ` (×${count})` : "";
         const safeTitle = escapeMarkdownText(event.title, 160);
         return event.url ? `- [${safeTitle}](${safeGitHubUrl(event.url)})${suffix}` : `- ${safeTitle}${suffix}`;
       }),
     ];
+    if (overflow > 0) lines.push(`- _…and ${overflow} more_`);
     return lines.join("\n");
   };
 
@@ -179,16 +238,23 @@ export function createInboxSuperThreads(deps: {
 
   /** Surface one paced emission into `InboxStore` via `writeSuperLine` and record in the sidecar ledger. */
   const surfaceEmission = (emission: PacedSuperEmission): InboxMessage | null => {
+    if (!deps.on()) return null;
     const record = store.scheduledThread(emission.super_thread_id);
     if (!record || record.deleted_at || !hasTriggers(record)) return null;
-    const projectId = projectFor(record);
     const grouping: InboxSuperGrouping = record.grouping ?? (githubTriggerOf(record) ? "per_item" : "rolling");
 
     if (emission.kind === "digest") {
       const lead = emission.events[0]!.event;
-      const digestKey = `sup:digest:${record.id}:${now()}:${emission.events.length}`;
+      const digestSig = emission.events
+        .map(({ event }) => `${event.external_key}@${event.version ?? event.occurred_at}`)
+        .sort()
+        .join("\n");
+      const digestHash = createHash("sha256").update(digestSig).digest("hex").slice(0, 16);
+      const digestKey = `sup:digest:${record.id}:${digestHash}`;
+      const uniqueRepos = new Set(emission.events.map(({ event }) => event.repo).filter(Boolean));
+      const projectId = projectFor(record, uniqueRepos.size === 1 ? [...uniqueRepos][0] : undefined);
       const targetThreadId = record.thread_id && store.message(record.thread_id) ? record.thread_id : null;
-      const { message } = store.writeSuperLine({
+      const { message, replayed } = store.writeSuperLine({
         project_id: projectId,
         thread_id: targetThreadId,
         name: record.name,
@@ -210,25 +276,37 @@ export function createInboxSuperThreads(deps: {
       if (record.thread_id !== message.thread_id) {
         store.putScheduledThread({ ...record, thread_id: message.thread_id, updated_at: iso() });
       }
-      for (const item of emission.events) {
-        ledger.record({
-          super_thread_id: record.id,
-          source: item.event.source,
-          external_key: item.event.external_key,
-          version: item.event.version,
-          title: item.event.title,
-          url: item.event.url,
-          verdict: "digest",
-          count: item.count,
-          thread_id: message.thread_id,
-          message_id: message.id,
-          occurred_at: item.event.occurred_at,
-        });
+      if (!replayed) {
+        for (const item of emission.events) {
+          // `verdict: "digest"` preserves any existing per-item thread_id in the ledger so later
+          // updates to those PRs/issues still land in their own threads.
+          ledger.record({
+            super_thread_id: record.id,
+            source: item.event.source,
+            external_key: item.event.external_key,
+            version: item.event.version ?? item.event.occurred_at,
+            title: item.event.title,
+            url: item.event.url,
+            verdict: "digest",
+            count: item.count,
+            thread_id: message.thread_id,
+            message_id: message.id,
+            occurred_at: item.event.occurred_at,
+          });
+        }
       }
       return message;
     }
 
     const { event, count } = emission;
+    const version = event.version ?? event.occurred_at;
+    // Belt-and-suspenders guard: never re-surface an unchanged version if a race or restart re-enqueued it.
+    const existingItem = ledger.lookupKey(record.id, event.external_key);
+    if (existingItem && (existingItem.version ?? existingItem.last_at) === version) {
+      return existingItem.message_id ? store.message(existingItem.message_id) : null;
+    }
+
+    const projectId = projectFor(record, event.repo);
     const dayKey = `day:${event.occurred_at.slice(0, 10)}`;
     const lookupKey = grouping === "per_day" ? dayKey : event.external_key;
     const prevKey = ledger.lookupKey(record.id, lookupKey);
@@ -238,8 +316,8 @@ export function createInboxSuperThreads(deps: {
     } else if (prevKey?.thread_id && store.message(prevKey.thread_id)) {
       targetThreadId = prevKey.thread_id;
     }
-    const idempotencyKey = `sup:${record.id}:${event.external_key}:${event.version ?? event.occurred_at}`;
-    const { message } = store.writeSuperLine({
+    const idempotencyKey = `sup:${record.id}:${event.external_key}:${version}`;
+    const { message, replayed } = store.writeSuperLine({
       project_id: projectId,
       thread_id: targetThreadId,
       name: record.name,
@@ -264,25 +342,28 @@ export function createInboxSuperThreads(deps: {
     if (grouping === "per_day") {
       ledger.linkSurfaced(record.id, dayKey, message.thread_id, message.id);
     }
-    ledger.linkSurfaced(record.id, event.external_key, message.thread_id, message.id, event.version);
-    ledger.record({
-      super_thread_id: record.id,
-      source: event.source,
-      external_key: event.external_key,
-      version: event.version,
-      title: event.title,
-      url: event.url,
-      verdict: "surfaced",
-      count,
-      thread_id: message.thread_id,
-      message_id: message.id,
-      occurred_at: event.occurred_at,
-    });
+    ledger.linkSurfaced(record.id, event.external_key, message.thread_id, message.id, version);
+    if (!replayed) {
+      ledger.record({
+        super_thread_id: record.id,
+        source: event.source,
+        external_key: event.external_key,
+        version,
+        title: event.title,
+        url: event.url,
+        verdict: "surfaced",
+        count,
+        thread_id: message.thread_id,
+        message_id: message.id,
+        occurred_at: event.occurred_at,
+      });
+    }
     return message;
   };
 
   const pacer: InboxSuperPacer = createSuperPacer({
     emit: (emission) => {
+      if (!deps.on()) return;
       surfaceEmission(emission);
     },
     onPendingChange: (superThreadId, entries) => {
@@ -304,22 +385,42 @@ export function createInboxSuperThreads(deps: {
     if (v.kind !== "github") {
       throw new InboxError("validation_error", "triggers[].kind: currently supports 'github'.", { field: "triggers" });
     }
-    const repos =
-      v.repos === undefined
-        ? undefined
-        : Array.isArray(v.repos) && v.repos.every((r) => typeof r === "string")
-          ? v.repos.map((r) => r.trim()).filter(Boolean)
-          : (() => {
-              throw new InboxError("validation_error", "triggers[].repos: list of 'owner/repo' strings.", { field: "triggers" });
-            })();
-    const reasons =
-      v.reasons === undefined
-        ? undefined
-        : Array.isArray(v.reasons) && v.reasons.every((r) => typeof r === "string")
-          ? v.reasons.map((r) => r.trim()).filter(Boolean)
-          : (() => {
-              throw new InboxError("validation_error", "triggers[].reasons: list of reason strings.", { field: "triggers" });
-            })();
+    let repos: string[] | undefined;
+    if (v.repos !== undefined) {
+      if (!Array.isArray(v.repos) || !v.repos.every((r) => typeof r === "string")) {
+        throw new InboxError("validation_error", "triggers[].repos: list of 'owner/repo' strings.", { field: "triggers" });
+      }
+      const cleaned = [...new Set(v.repos.map((r) => r.trim()).filter(Boolean))];
+      if (cleaned.length > MAX_REPOS) {
+        throw new InboxError("validation_error", `triggers[].repos: at most ${MAX_REPOS} repositories.`, { field: "triggers" });
+      }
+      for (const repo of cleaned) {
+        if (!REPO_RE.test(repo)) {
+          throw new InboxError("validation_error", `triggers[].repos: invalid repository '${repo}' (expected 'owner/repo').`, {
+            field: "triggers",
+          });
+        }
+      }
+      repos = cleaned;
+    }
+
+    let reasons: string[] | undefined;
+    if (v.reasons !== undefined) {
+      if (!Array.isArray(v.reasons) || !v.reasons.every((r) => typeof r === "string")) {
+        throw new InboxError("validation_error", "triggers[].reasons: list of reason strings.", { field: "triggers" });
+      }
+      const cleaned = [...new Set(v.reasons.map((r) => r.trim().toLowerCase()).filter(Boolean))];
+      if (cleaned.length > MAX_REASONS) {
+        throw new InboxError("validation_error", `triggers[].reasons: at most ${MAX_REASONS} reasons.`, { field: "triggers" });
+      }
+      for (const reason of cleaned) {
+        if (!REASON_RE.test(reason)) {
+          throw new InboxError("validation_error", `triggers[].reasons: invalid reason '${reason}'.`, { field: "triggers" });
+        }
+      }
+      reasons = cleaned;
+    }
+
     const poll_seconds =
       v.poll_seconds === undefined
         ? undefined
@@ -405,16 +506,30 @@ export function createInboxSuperThreads(deps: {
 
   /**
    * Ingest normalized incoming events for one Super Thread:
-   * - Unchanged versions increment `state.json` `deduped` only (ZERO JSONL appends, ZERO `InboxStore` writes).
+   * - Unchanged versions (already surfaced OR already waiting in `pending`) increment `state.json`
+   *   `deduped` only (ZERO JSONL appends, ZERO double-counting, ZERO `InboxStore` writes).
    * - New/changed events enter the pacer (which persists `pending` to `state.json` before surfacing).
    */
   const ingest = (superThreadId: string, events: readonly InboxSuperIncomingEvent[]): { queued: number; deduped: number } => {
+    if (!deps.on()) return { queued: 0, deduped: 0 };
     const record = found(superThreadId);
     const fresh: InboxSuperIncomingEvent[] = [];
+    const batchSeen = new Set<string>();
     let deduped = 0;
     for (const event of events) {
+      const version = event.version ?? event.occurred_at;
+      const batchKey = `${event.external_key}\0${version}`;
+      if (batchSeen.has(batchKey)) {
+        deduped += 1;
+        continue;
+      }
+      batchSeen.add(batchKey);
       const seen = ledger.lookupKey(record.id, event.external_key);
-      if (seen && event.version && seen.version === event.version) {
+      if (seen && (seen.version ?? seen.last_at) === version) {
+        deduped += 1;
+        continue;
+      }
+      if (pacer.hasPending(record.id, event.external_key, version)) {
         deduped += 1;
         continue;
       }
@@ -437,48 +552,74 @@ export function createInboxSuperThreads(deps: {
    */
   const pollGitHubShared = (
     targets: readonly InboxScheduledThread[],
-  ): Promise<Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null }>> => {
+  ): Promise<
+    Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }>
+  > => {
     if (githubPollInflight) return githubPollInflight;
     const run = (async () => {
-      const outcomes = new Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null }>();
+      const outcomes = new Map<
+        string,
+        { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }
+      >();
+      if (!deps.on()) return outcomes;
       const ghTargets = targets.filter((r) => githubTriggerOf(r) !== null);
       if (ghTargets.length === 0) return outcomes;
 
       const requestedMin = Math.min(...ghTargets.map((r) => githubTriggerOf(r)!.poll_seconds ?? 60));
-      const tokenResult = await tokenCache.resolve();
+      const tokenProbe = await tokenCache.probe();
+      if (!deps.on()) return outcomes;
       const polledAt = iso();
-      if (!tokenResult) {
-        const error = "GitHub is not signed in. Run `gh auth login` or set GITHUB_TOKEN.";
+      if (!tokenProbe.ok) {
+        const errorCode = tokenProbe.reason;
+        const error =
+          errorCode === "gh_missing"
+            ? "GitHub CLI (gh) is not installed and GITHUB_TOKEN is not set."
+            : "GitHub is not signed in. Run `gh auth login` or set GITHUB_TOKEN.";
         const waitSec = computePollSeconds(requestedMin);
         githubNextPollAt = now() + waitSec * 1000;
-        ledger.saveSourceCursor(GITHUB_SOURCE_KEY, { poll_interval_s: waitSec, last_poll_at: polledAt, last_error: error });
+        ledger.saveSourceCursor(GITHUB_SOURCE_KEY, {
+          poll_interval_s: waitSec,
+          last_poll_at: polledAt,
+          last_error: error,
+          last_error_code: errorCode,
+          retry_at: null,
+        });
         for (const record of ghTargets) {
-          ledger.notePoll(record.id, polledAt, error);
-          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error });
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
         }
         return outcomes;
       }
 
       const cur = ledger.sourceCursor(GITHUB_SOURCE_KEY);
       const result = await fetchGitHubNotifications({
-        token: tokenResult.token,
+        token: tokenProbe.token,
         lastModified: cur.last_modified,
         requestedPollSeconds: requestedMin,
         fetchImpl: deps.githubFetch,
         apiBase: deps.githubApiBase,
       });
+      // Switch turned off while fetch was in flight: drop without ingesting or advancing cursor.
+      if (!deps.on()) return outcomes;
+
       if (result.unauthorized) tokenCache.invalidate();
-      githubNextPollAt = now() + result.pollIntervalSeconds * 1000;
+      const nextAt = now() + result.pollIntervalSeconds * 1000;
+      githubNextPollAt = nextAt;
+      if (result.rateLimited) githubRateLimitedUntil = nextAt;
+      const retryAtIso = result.rateLimited ? new Date(nextAt).toISOString() : null;
 
       if (result.error) {
+        const errorCode = result.errorCode ?? "poll_error";
         ledger.saveSourceCursor(GITHUB_SOURCE_KEY, {
           poll_interval_s: result.pollIntervalSeconds,
           last_poll_at: polledAt,
           last_error: result.error,
+          last_error_code: errorCode,
+          retry_at: retryAtIso,
         });
         for (const record of ghTargets) {
-          ledger.notePoll(record.id, polledAt, result.error);
-          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error: result.error });
+          ledger.notePoll(record.id, polledAt, result.error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error: result.error, error_code: errorCode });
         }
         return outcomes;
       }
@@ -489,10 +630,12 @@ export function createInboxSuperThreads(deps: {
           poll_interval_s: result.pollIntervalSeconds,
           last_poll_at: polledAt,
           last_error: null,
+          last_error_code: null,
+          retry_at: null,
         });
         for (const record of ghTargets) {
-          ledger.notePoll(record.id, polledAt, null);
-          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: true, error: null });
+          ledger.notePoll(record.id, polledAt, null, null);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: true, error: null, error_code: null });
         }
         return outcomes;
       }
@@ -502,14 +645,16 @@ export function createInboxSuperThreads(deps: {
         const trigger = githubTriggerOf(record)!;
         const filtered = filterGitHubEvents(result.items, trigger);
         const { queued, deduped } = ingest(record.id, filtered);
-        ledger.notePoll(record.id, polledAt, null);
-        outcomes.set(record.id, { queued, deduped, not_modified: false, error: null });
+        ledger.notePoll(record.id, polledAt, null, null);
+        outcomes.set(record.id, { queued, deduped, not_modified: false, error: null, error_code: null });
       }
       ledger.saveSourceCursor(GITHUB_SOURCE_KEY, {
         last_modified: result.lastModified,
         poll_interval_s: result.pollIntervalSeconds,
         last_poll_at: polledAt,
         last_error: null,
+        last_error_code: null,
+        retry_at: null,
       });
       return outcomes;
     })().finally(() => {
@@ -519,23 +664,141 @@ export function createInboxSuperThreads(deps: {
     return run;
   };
 
-  /** Poll on demand for one Super Thread (fans out to enabled siblings too so shared Last-Modified stays safe). */
-  const pollNow = async (
-    id: string,
-  ): Promise<{ polled: boolean; queued: number; deduped: number; not_modified: boolean; error: string | null }> => {
+  /** Poll on demand for one Super Thread (respecting GitHub's poll interval & fanning out to enabled siblings). */
+  const pollNow = async (id: string): Promise<InboxSuperPollResult> => {
     const target = found(id);
-    if (!githubTriggerOf(target)) return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null };
+    if (!githubTriggerOf(target)) {
+      return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
+    }
+    const currentNow = now();
+    if (currentNow < githubNextPollAt) {
+      return {
+        polled: false,
+        queued: 0,
+        deduped: 0,
+        not_modified: true,
+        error: null,
+        error_code: null,
+        retry_at: new Date(githubNextPollAt).toISOString(),
+      };
+    }
     const targetsById = new Map<string, InboxScheduledThread>([[target.id, target]]);
     for (const r of store.scheduledThreads()) {
       if (hasTriggers(r) && r.enabled && !r.deleted_at && githubTriggerOf(r)) targetsById.set(r.id, r);
     }
     const outcomes = await pollGitHubShared([...targetsById.values()]);
     const mine = outcomes.get(id);
-    if (!mine) return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null };
-    return { polled: true, ...mine };
+    if (!mine) return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
+    return {
+      polled: true,
+      ...mine,
+      ...(githubRateLimitedUntil > now() ? { retry_at: new Date(githubRateLimitedUntil).toISOString() } : {}),
+    };
   };
 
-  /** Re-enqueue any durable pending events left over from before a restart. */
+  const githubStatus = async (): Promise<InboxSuperGitHubStatus> => {
+    const probe = await tokenCache.probe();
+    if (!probe.ok) {
+      return {
+        connected: false,
+        state: probe.reason,
+        via: null,
+        retry_at: null,
+        error:
+          probe.reason === "gh_missing"
+            ? "GitHub CLI (gh) is not installed and GITHUB_TOKEN is not set."
+            : "GitHub CLI is not signed in. Run `gh auth login` or set GITHUB_TOKEN.",
+      };
+    }
+    const cur = ledger.sourceCursor(GITHUB_SOURCE_KEY);
+    if (cur.last_error_code === "token_rejected") {
+      return {
+        connected: false,
+        state: "token_rejected",
+        via: probe.via,
+        retry_at: null,
+        error: cur.last_error ?? "GitHub sign-in expired or token was rejected (401).",
+      };
+    }
+    if (cur.last_error_code === "rate_limited" && cur.retry_at && Date.parse(cur.retry_at) > now()) {
+      return {
+        connected: true,
+        state: "rate_limited",
+        via: probe.via,
+        retry_at: cur.retry_at,
+        error: cur.last_error ?? "GitHub rate limit reached.",
+      };
+    }
+    if (cur.last_error_code && cur.last_error) {
+      return {
+        connected: true,
+        state: "error",
+        via: probe.via,
+        retry_at: null,
+        error: cur.last_error,
+      };
+    }
+    return { connected: true, state: "ok", via: probe.via, retry_at: null, error: null };
+  };
+
+  /** Non-writing dry-run check of GitHub credentials + trigger filters (returns sample matched events). */
+  const dryRun = async (id: string): Promise<InboxSuperDryRunResult> => {
+    const record = found(id);
+    const ghTrigger = githubTriggerOf(record);
+    const probe = await tokenCache.probe();
+    if (!ghTrigger || !probe.ok) {
+      const gh = await githubStatus();
+      return {
+        dry_run: true,
+        github: gh,
+        total_fetched: 0,
+        matched: 0,
+        sample: [],
+        error: gh.error ?? null,
+        error_code: gh.state === "ok" ? null : gh.state,
+      };
+    }
+    const res = await fetchGitHubNotifications({
+      token: probe.token,
+      requestedPollSeconds: ghTrigger.poll_seconds,
+      fetchImpl: deps.githubFetch,
+      apiBase: deps.githubApiBase,
+      maxPages: 1,
+    });
+    if (res.unauthorized) tokenCache.invalidate();
+    if (res.error) {
+      const state = res.unauthorized ? "token_rejected" : res.rateLimited ? "rate_limited" : "error";
+      const retryAt = res.retryAfterSeconds ? new Date(now() + res.retryAfterSeconds * 1000).toISOString() : null;
+      return {
+        dry_run: true,
+        github: { connected: !res.unauthorized, state, via: probe.via, retry_at: retryAt, error: res.error },
+        total_fetched: 0,
+        matched: 0,
+        sample: [],
+        error: res.error,
+        error_code: res.errorCode ?? state,
+      };
+    }
+    const filtered = filterGitHubEvents(res.items, ghTrigger);
+    return {
+      dry_run: true,
+      github: { connected: true, state: "ok", via: probe.via, retry_at: null, error: null },
+      total_fetched: res.items.length,
+      matched: filtered.length,
+      sample: filtered.slice(-10).reverse().map((e) => ({
+        key: e.external_key,
+        title: e.title,
+        reason: e.reason ?? "notification",
+        ...(e.url ? { url: e.url } : {}),
+        ...(e.repo ? { repo: e.repo } : {}),
+        at: e.occurred_at,
+      })),
+      error: null,
+      error_code: null,
+    };
+  };
+
+  /** Re-enqueue any durable pending events left over from before a restart or pause. */
   const resumePending = (): number => {
     if (pendingResumed || !deps.on()) return 0;
     pendingResumed = true;
@@ -654,7 +917,7 @@ export function createInboxSuperThreads(deps: {
         approved_at: on ? (prev.approved_at ?? at) : prev.approved_at,
         updated_at: at,
       });
-      if (on) githubNextPollAt = 0;
+      if (on && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
       return rowOf(saved);
     },
 
@@ -662,29 +925,40 @@ export function createInboxSuperThreads(deps: {
       const prev = found(id);
       const at = iso();
       store.putScheduledThread({ ...prev, enabled: false, deleted_at: at, updated_at: at });
-      ledger.setPending(id, []);
+      pacer.drop(id);
+      ledger.purge(id);
     },
 
     ingest,
     pollNow,
+    dryRun,
     tick,
     resumePending,
 
-    /** Inject a synthetic test event through the real ledger + pacer + store pipeline (for UI/QA). */
-    sendTestEvent(id: string, overrides: Partial<InboxSuperIncomingEvent> = {}): { queued: number; deduped: number } {
+    /**
+     * Inject a safe synthetic test event through the real ledger + pacer + store pipeline.
+     * Never accepts raw unescaped `body` so caller input can never plant question/run blocks.
+     */
+    sendTestEvent(
+      id: string,
+      overrides: { title?: string; external_key?: string; url?: string; version?: string; occurred_at?: string; reason?: string } = {},
+    ): { queued: number; deduped: number } {
       const record = found(id);
       const at = iso();
       const source = record.triggers?.[0]?.kind ?? "github";
       const safeName = escapeMarkdownText(record.name, NAME_MAX);
+      const titlePlain = overrides.title ? sanitizePlainText(overrides.title, 160) : `${record.name}: Test notification`;
+      const titleEscaped = escapeMarkdownText(titlePlain, 160);
+      const url = overrides.url ? safeGitHubUrl(overrides.url) : "https://github.com/backnotprop/plannotator";
       const event: InboxSuperIncomingEvent = {
         source,
-        external_key: overrides.external_key ?? `gh:test/${record.id}#${Math.floor(now() / 1000)}`,
+        external_key: overrides.external_key ? sanitizePlainText(overrides.external_key, 120) : `gh:test/${record.id}#${Math.floor(now() / 1000)}`,
         version: overrides.version ?? at,
-        title: overrides.title ? sanitizePlainText(overrides.title, 160) : `${record.name}: Test notification`,
-        body: overrides.body ?? `**Test event** for **${safeName}**\n\nSent to verify Super Thread delivery, icons, and pacing.`,
-        url: overrides.url ? safeGitHubUrl(overrides.url) : "https://github.com/backnotprop/plannotator",
+        title: titlePlain,
+        body: `**Test event** for **${safeName}**\n\n[${titleEscaped}](${url})`,
+        url,
         occurred_at: overrides.occurred_at ?? at,
-        reason: overrides.reason ?? "mention",
+        reason: overrides.reason ? sanitizePlainText(overrides.reason, 40) : "mention",
       };
       return ingest(id, [event]);
     },
@@ -702,10 +976,7 @@ export function createInboxSuperThreads(deps: {
       return out;
     },
 
-    async githubStatus(): Promise<{ connected: boolean; via: "keychain" | "env" | "gh" | null }> {
-      const resolved = await tokenCache.resolve();
-      return resolved ? { connected: true, via: resolved.via } : { connected: false, via: null };
-    },
+    githubStatus,
 
     /** Throttled count subscription (at most once every 10s across all Super Threads). */
     subscribeCounts(listener: (counts: Record<string, InboxSuperCountEntry>) => void): () => void {
@@ -718,7 +989,13 @@ export function createInboxSuperThreads(deps: {
     flushCountsNow: flushCounts,
 
     changed(): void {
-      if (deps.on()) resumePending();
+      if (deps.on()) {
+        resumePending();
+      } else {
+        // Pause draining immediately without erasing durable pending items on disk.
+        pacer.pause();
+        pendingResumed = false;
+      }
     },
 
     stop(): void {

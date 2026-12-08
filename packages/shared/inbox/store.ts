@@ -1994,8 +1994,13 @@ export class InboxStore {
    * stays its folder key. The record on disk is unchanged.
    */
   private labeled(project: InboxProject): InboxProject {
+    // Hidden backing projects (e.g. unbound Super Threads) keep their explicit display name
+    // and never derive a folder basename ("super") or disambiguate real projects.
+    if (project.hidden) return project;
     // A combined project reads the name of the project it went into, and takes no part in the others' clashes.
-    this.projectLabels ??= inboxProjectLabels([...this.projectsById.values()].filter((p) => this.canonicalProjectId(p.id) === p.id));
+    this.projectLabels ??= inboxProjectLabels(
+      [...this.projectsById.values()].filter((p) => !p.hidden && this.canonicalProjectId(p.id) === p.id),
+    );
     const name = this.projectLabels.get(this.canonicalProjectId(project.id));
     return name && name !== project.name ? { ...project, name } : project;
   }

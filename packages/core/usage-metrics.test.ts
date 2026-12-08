@@ -109,10 +109,14 @@ describe("report versions (a release from before a fact list change keeps counti
     expect(parseUsageReport(JSON.stringify({ ...v1, v: USAGE_SCHEMA_VERSION + 1 }), "2026-12-01")).toBeNull();
   });
 
-  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 2", () => {
+  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 3", () => {
     for (const g of ["plan", "annotate", "review"] as const) expect(usageReportBody("2026-11-30", [g], {}).v).toBe(1);
-    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(2);
-    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(2);
+    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(3);
+    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(3);
+    const v2Text = readFileSync(join(import.meta.dir, "..", "..", "apps", "telemetry", "test", "fixtures", "usage-report-v2.json"), "utf-8");
+    const parsedV2 = parseUsageReport(v2Text, "2026-12-01");
+    expect(parsedV2?.v).toBe(2);
+    expect(parsedV2?.facts.map(([p]) => p)).not.toContain("inbox.caps.super");
   });
 
   test("every fact's version is one the Worker accepts, and the newest accepted version is the current one", () => {

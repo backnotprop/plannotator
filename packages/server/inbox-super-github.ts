@@ -35,8 +35,21 @@ export interface GitHubTokenResult {
   via: "env" | "gh";
 }
 
+export type GitHubTokenProbe =
+  | { ok: true; token: string; via: "env" | "gh" }
+  | { ok: false; reason: "gh_missing" | "signed_out" };
+
 export type GitHubTokenResolver = () => Promise<GitHubTokenResult | null>;
 export type GitHubFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export type GitHubFetchErrorCode =
+  | "token_rejected"
+  | "rate_limited"
+  | "redirect"
+  | "network"
+  | "bad_json"
+  | "bad_shape"
+  | "http_error";
 
 export interface GitHubFetchResult {
   notModified: boolean;
@@ -44,6 +57,9 @@ export interface GitHubFetchResult {
   lastModified?: string;
   pollIntervalSeconds: number;
   unauthorized?: boolean;
+  rateLimited?: boolean;
+  retryAfterSeconds?: number;
+  errorCode?: GitHubFetchErrorCode;
   error?: string;
 }
 
@@ -128,15 +144,18 @@ async function runAsyncGhAuthToken(env: NodeJS.ProcessEnv): Promise<string | nul
 
 export interface CachedGitHubTokenResolver {
   resolve: GitHubTokenResolver;
+  probe: () => Promise<GitHubTokenProbe>;
   invalidate: () => void;
 }
 
 /**
  * Cached, single-flight async GitHub token resolver (`GITHUB_TOKEN` -> async `gh auth token`).
- * Never blocks the event loop; concurrent callers share one resolution; invalidated on 401.
+ * Never blocks the event loop; concurrent callers share one resolution; distinguishes `gh_missing`
+ * from `signed_out`; invalidated on 401.
  */
 export function createCachedGitHubTokenResolver(options: {
   resolveRaw?: GitHubTokenResolver;
+  ghInstalled?: () => boolean;
   env?: NodeJS.ProcessEnv;
   ttlMs?: number;
   now?: () => number;
@@ -144,32 +163,43 @@ export function createCachedGitHubTokenResolver(options: {
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? TOKEN_CACHE_TTL_MS;
   const env = options.env ?? process.env;
-  const resolveRaw: GitHubTokenResolver =
-    options.resolveRaw ??
-    (async () => {
-      const fromEnv = env.GITHUB_TOKEN || env.GH_TOKEN;
-      if (fromEnv && fromEnv.trim()) return { token: fromEnv.trim(), via: "env" };
-      const ghToken = await runAsyncGhAuthToken(env);
-      return ghToken ? { token: ghToken, via: "gh" } : null;
-    });
+  const ghInstalled = options.ghInstalled ?? (() => Boolean(Bun.which("gh", { PATH: env.PATH })));
+  const probeRaw = async (): Promise<GitHubTokenProbe> => {
+    if (options.resolveRaw) {
+      const resolved = await options.resolveRaw();
+      if (resolved) return { ok: true, token: resolved.token, via: resolved.via };
+      return { ok: false, reason: ghInstalled() ? "signed_out" : "gh_missing" };
+    }
+    const fromEnv = env.GITHUB_TOKEN || env.GH_TOKEN;
+    if (fromEnv && fromEnv.trim()) return { ok: true, token: fromEnv.trim(), via: "env" };
+    if (!ghInstalled()) return { ok: false, reason: "gh_missing" };
+    const ghToken = await runAsyncGhAuthToken(env);
+    return ghToken ? { ok: true, token: ghToken, via: "gh" } : { ok: false, reason: "signed_out" };
+  };
 
-  let cached: { value: GitHubTokenResult | null; expiresAt: number } | null = null;
-  let inflight: Promise<GitHubTokenResult | null> | null = null;
+  let cached: { value: GitHubTokenProbe; expiresAt: number } | null = null;
+  let inflight: Promise<GitHubTokenProbe> | null = null;
+
+  const probe = async (): Promise<GitHubTokenProbe> => {
+    if (cached && now() < cached.expiresAt) return cached.value;
+    if (inflight) return inflight;
+    inflight = probeRaw()
+      .then((value) => {
+        cached = { value, expiresAt: now() + (value.ok ? ttlMs : Math.min(ttlMs, 30_000)) };
+        return value;
+      })
+      .catch(() => ({ ok: false as const, reason: ghInstalled() ? ("signed_out" as const) : ("gh_missing" as const) }))
+      .finally(() => {
+        inflight = null;
+      });
+    return inflight;
+  };
 
   return {
+    probe,
     async resolve() {
-      if (cached && now() < cached.expiresAt) return cached.value;
-      if (inflight) return inflight;
-      inflight = resolveRaw()
-        .then((value) => {
-          cached = { value, expiresAt: now() + (value ? ttlMs : Math.min(ttlMs, 30_000)) };
-          return value;
-        })
-        .catch(() => null)
-        .finally(() => {
-          inflight = null;
-        });
-      return inflight;
+      const res = await probe();
+      return res.ok ? { token: res.token, via: res.via } : null;
     },
     invalidate() {
       cached = null;
@@ -310,6 +340,7 @@ export async function fetchGitHubNotifications(params: {
         items: [],
         lastModified: params.lastModified,
         pollIntervalSeconds,
+        errorCode: "network",
         error: `GitHub request failed: ${error instanceof Error ? error.message : String(error)}`,
       };
     } finally {
@@ -332,17 +363,34 @@ export async function fetchGitHubNotifications(params: {
         items: [],
         lastModified: params.lastModified,
         pollIntervalSeconds,
+        errorCode: "redirect",
         error: `GitHub returned unexpected redirect (${res.status}).`,
       };
     }
     if (!res.ok) {
+      const rateLimited = res.status === 403 || res.status === 429;
+      const retryAfterRaw = res.headers.get("Retry-After");
+      const retryAfterParsed = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : NaN;
+      const retryAfterSeconds = rateLimited
+        ? Number.isFinite(retryAfterParsed) && retryAfterParsed > 0
+          ? retryAfterParsed
+          : Math.max(pollIntervalSeconds, 180)
+        : undefined;
       return {
         notModified: false,
         items: [],
         lastModified: params.lastModified,
-        pollIntervalSeconds: res.status === 403 || res.status === 429 ? Math.max(pollIntervalSeconds, 180) : pollIntervalSeconds,
+        pollIntervalSeconds: retryAfterSeconds ?? pollIntervalSeconds,
         unauthorized: res.status === 401,
-        error: res.status === 401 ? "GitHub sign-in expired or token was rejected (401)." : `GitHub returned HTTP ${res.status}.`,
+        rateLimited,
+        retryAfterSeconds,
+        errorCode: res.status === 401 ? "token_rejected" : rateLimited ? "rate_limited" : "http_error",
+        error:
+          res.status === 401
+            ? "GitHub sign-in expired or token was rejected (401)."
+            : rateLimited
+              ? `GitHub rate limit reached (${res.status}).`
+              : `GitHub returned HTTP ${res.status}.`,
       };
     }
 
@@ -355,6 +403,7 @@ export async function fetchGitHubNotifications(params: {
         items: [],
         lastModified: params.lastModified,
         pollIntervalSeconds,
+        errorCode: "bad_json",
         error: "GitHub returned unreadable JSON.",
       };
     }
@@ -364,6 +413,7 @@ export async function fetchGitHubNotifications(params: {
         items: [],
         lastModified: params.lastModified,
         pollIntervalSeconds,
+        errorCode: "bad_shape",
         error: "GitHub returned an unexpected notifications shape.",
       };
     }

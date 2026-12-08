@@ -36,10 +36,11 @@
  * version (apps/telemetry/README.md, "Report versions").
  *  - 1: the first list.
  *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
+ *  - 3: Inbox experimental switch super (Super Threads).
  */
-export const USAGE_SCHEMA_VERSION = 2;
+export const USAGE_SCHEMA_VERSION = 3;
 /** Every version the Worker accepts, oldest first. */
-export const USAGE_SCHEMA_VERSIONS = [1, 2] as const;
+export const USAGE_SCHEMA_VERSIONS = [1, 2, 3] as const;
 
 /** The count buckets, smallest first. */
 export const USAGE_BUCKETS = ["0", "1", "2-5", "6-20", "21+"] as const;
@@ -80,6 +81,7 @@ export const USAGE_INBOX_CAPS = [
   "swarm",
   "coordinator",
   "thread_pane",
+  "super",
   "canvas",
   "decision_mode",
   "bro",
@@ -97,7 +99,7 @@ export const USAGE_INBOX_CAPS = [
 export type UsageInboxCap = (typeof USAGE_INBOX_CAPS)[number];
 
 /** The report version each Inbox switch arrived in (absent: 1). */
-const CAP_SINCE: Partial<Record<UsageInboxCap, number>> = { swarm: 2, coordinator: 2, thread_pane: 2 };
+const CAP_SINCE: Partial<Record<UsageInboxCap, number>> = { swarm: 2, coordinator: 2, thread_pane: 2, super: 3 };
 
 /**
  * The agent kinds counted, a fixed list. A kind not listed here counts as
@@ -180,6 +182,7 @@ const CAP_LABELS: Record<UsageInboxCap, string> = {
   swarm: "Swarm is on",
   coordinator: "Coordinator is on",
   thread_pane: "Work and decisions (the thread pane) is on",
+  super: "Super threads are on",
   canvas: "Canvas is on",
   decision_mode: "Decision mode is on",
   bro: "How agents write to you has a text (the default included)",

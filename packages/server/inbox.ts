@@ -698,6 +698,7 @@ export interface InboxServerOptions {
   superPaceMs?: number;
   superPerThreadGapMs?: number;
   superBurstThreshold?: number;
+  superNow?: () => number;
   /** Tests: the store's clock (what it stamps on messages, cards and deliveries), so a test can write what reads as hours old. Default: the wall clock. */
   storeNow?: () => Date;
   /** A clock for the live sessions (their grace), for tests. */
@@ -6279,6 +6280,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     paceMs: options.superPaceMs,
     perThreadGapMs: options.superPerThreadGapMs,
     burstDigestThreshold: options.superBurstThreshold,
+    now: options.superNow,
     log: (line) => process.stderr.write(`${line}\n`),
   });
   superThreads.changed();

@@ -156,6 +156,14 @@ export function createSuperPacer(deps: {
   };
 
   return {
+    /** True when `(superThreadId, externalKey)` is already waiting in memory (optionally with the same version). */
+    hasPending(superThreadId: string, externalKey: string, version?: string): boolean {
+      const existing = buckets.get(superThreadId)?.get(externalKey);
+      if (!existing) return false;
+      if (version === undefined) return true;
+      return (existing.event.version ?? existing.event.occurred_at) === version;
+    },
+
     enqueue(superThreadId: string, event: InboxSuperIncomingEvent, count = 1): boolean {
       if (stopped) return false;
       let bucket = buckets.get(superThreadId);
@@ -166,9 +174,12 @@ export function createSuperPacer(deps: {
       }
       const existing = bucket.get(event.external_key);
       if (existing) {
-        existing.event = event;
-        existing.count += count;
-        notifyPending(superThreadId);
+        const sameVersion = (existing.event.version ?? existing.event.occurred_at) === (event.version ?? event.occurred_at);
+        if (!sameVersion) {
+          existing.event = event;
+          existing.count += count;
+          notifyPending(superThreadId);
+        }
         schedule();
         return true;
       }
@@ -197,17 +208,23 @@ export function createSuperPacer(deps: {
         rrOrder.push(superThreadId);
       }
       let coalesced = 0;
+      let mutated = false;
       for (const { event, count } of entries) {
         const existing = bucket.get(event.external_key);
         if (existing) {
-          existing.event = event;
-          existing.count += count;
+          const sameVersion = (existing.event.version ?? existing.event.occurred_at) === (event.version ?? event.occurred_at);
+          if (!sameVersion) {
+            existing.event = event;
+            existing.count += count;
+            mutated = true;
+          }
           coalesced += 1;
         } else {
           bucket.set(event.external_key, { event, count });
+          mutated = true;
         }
       }
-      notifyPending(superThreadId);
+      if (mutated) notifyPending(superThreadId);
       const currentNow = now();
       if (currentNow >= lastGlobalEmitAt + minIntervalMs && currentNow >= threadReadyAt(superThreadId)) {
         tick();
@@ -240,6 +257,21 @@ export function createSuperPacer(deps: {
     },
 
     pendingCount,
+
+    /** Pause draining (e.g. switch turned off) while leaving durable pending items intact on disk. */
+    pause(): void {
+      clearTimer();
+      buckets.clear();
+      rrOrder.length = 0;
+    },
+
+    /** Drop one deleted Super Thread from memory without touching disk. */
+    drop(superThreadId: string): void {
+      buckets.delete(superThreadId);
+      const idx = rrOrder.indexOf(superThreadId);
+      if (idx >= 0) rrOrder.splice(idx, 1);
+      lastThreadEmitAt.delete(superThreadId);
+    },
 
     stop(): void {
       stopped = true;

@@ -23,6 +23,7 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -43,6 +44,8 @@ export interface InboxSuperSourceCursor {
   poll_interval_s?: number;
   last_poll_at?: string;
   last_error?: string | null;
+  last_error_code?: string | null;
+  retry_at?: string | null;
 }
 
 export interface InboxSuperKeyState {
@@ -85,11 +88,13 @@ export interface InboxSuperEventLedger {
   record(input: InboxSuperRecordInput): InboxSuperActivityRecord;
   /** Increment dedupe count in state without appending any JSONL line. */
   noteDedupe(superThreadId: string, count?: number): void;
-  notePoll(superThreadId: string, at: string, error: string | null): void;
+  notePoll(superThreadId: string, at: string, error: string | null, errorCode?: string | null): void;
   lookupKey(superThreadId: string, externalKey: string): InboxSuperKeyState | null;
   linkSurfaced(superThreadId: string, externalKey: string, threadId: string, messageId: string, version?: string): void;
   getPending(superThreadId: string): InboxSuperPendingEntry[];
   setPending(superThreadId: string, entries: readonly InboxSuperPendingEntry[]): void;
+  /** Delete the entire per-thread ledger directory and in-memory state (on Super Thread delete). */
+  purge(superThreadId: string): void;
   listQuiet(
     superThreadId: string,
     opts?: { limit?: number; before?: string | null; verdicts?: readonly InboxSuperVerdict[] },
@@ -110,6 +115,15 @@ const TAIL_CHUNK_BYTES = 64 * 1024;
 
 function utcDayOf(iso: string): string {
   return iso.slice(0, 10);
+}
+
+/** Local calendar day (`YYYY-MM-DD`) so `counts.today` matches the person's own day. */
+function localDayOf(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 function dayMs(day: string): number {
@@ -187,7 +201,7 @@ export function createDayFileSuperLedger(
   const listeners = new Set<(superThreadId: string, counts: InboxSuperCountEntry) => void>();
   let sourcesLoaded = false;
 
-  const todayUtc = () => utcDayOf(new Date(now()).toISOString());
+  const todayLocal = () => localDayOf(now());
 
   const threadDir = (superThreadId: string): string => {
     if (!SAFE_ID.test(superThreadId)) throw new Error(`Invalid super thread id: ${superThreadId}`);
@@ -197,7 +211,7 @@ export function createDayFileSuperLedger(
   const statePathOf = (superThreadId: string): string => join(threadDir(superThreadId), "state.json");
 
   const rollToday = (state: PersistedThreadState): void => {
-    const day = todayUtc();
+    const day = todayLocal();
     if (state.today_day !== day) {
       state.today_day = day;
       state.counts.today = 0;
@@ -210,7 +224,7 @@ export function createDayFileSuperLedger(
       rollToday(existing);
       return existing;
     }
-    const day = todayUtc();
+    const day = todayLocal();
     const blank: PersistedThreadState = {
       counts: emptySuperCounts(),
       today_day: day,
@@ -232,6 +246,7 @@ export function createDayFileSuperLedger(
               last_event_at: typeof c.last_event_at === "string" ? c.last_event_at : null,
               last_poll_at: typeof c.last_poll_at === "string" ? c.last_poll_at : null,
               last_error: typeof c.last_error === "string" ? c.last_error : null,
+              last_error_code: typeof c.last_error_code === "string" ? c.last_error_code : null,
             };
           }
           if (typeof parsed.today_day === "string") blank.today_day = parsed.today_day;
@@ -330,18 +345,22 @@ export function createDayFileSuperLedger(
       if (rec.verdict === "quiet") state.counts.quiet += n;
       else if (rec.verdict === "surfaced" || rec.verdict === "digest") {
         state.counts.surfaced += n;
-        if (utcDayOf(recorded_at) === state.today_day) state.counts.today += n;
+        if (todayLocal() === state.today_day) state.counts.today += n;
       }
       if (!state.counts.last_event_at || rec.occurred_at > state.counts.last_event_at) {
         state.counts.last_event_at = rec.occurred_at;
       }
       const prev = state.keys[rec.external_key];
+      // A digest must never overwrite a per-item key's own thread_id, so later updates to that item
+      // still land in its own thread rather than getting swallowed into the digest thread.
+      const keepThreadId = rec.verdict === "digest" ? (prev?.thread_id ?? null) : (rec.thread_id ?? prev?.thread_id ?? null);
+      const keepMessageId = rec.verdict === "digest" ? (prev?.message_id ?? null) : (rec.message_id ?? prev?.message_id ?? null);
       setKey(state, rec.external_key, {
         version: input.version ?? prev?.version,
         count: (prev?.count ?? 0) + n,
         last_at: prev && prev.last_at > rec.occurred_at ? prev.last_at : rec.occurred_at,
-        thread_id: rec.thread_id ?? prev?.thread_id ?? null,
-        message_id: rec.message_id ?? prev?.message_id ?? null,
+        thread_id: keepThreadId,
+        message_id: keepMessageId,
       });
       persistState(input.super_thread_id, state);
       notify(input.super_thread_id);
@@ -356,10 +375,11 @@ export function createDayFileSuperLedger(
       notify(superThreadId);
     },
 
-    notePoll(superThreadId, at, error) {
+    notePoll(superThreadId, at, error, errorCode = null) {
       const state = loadState(superThreadId);
       state.counts.last_poll_at = at;
       state.counts.last_error = error;
+      state.counts.last_error_code = error ? (errorCode ?? "poll_error") : null;
       persistState(superThreadId, state);
       notify(superThreadId);
     },
@@ -391,6 +411,12 @@ export function createDayFileSuperLedger(
       const state = loadState(superThreadId);
       state.pending = entries.map((entry) => ({ event: entry.event, count: entry.count }));
       persistState(superThreadId, state);
+    },
+
+    purge(superThreadId) {
+      states.delete(superThreadId);
+      const dir = threadDir(superThreadId);
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
     },
 
     listQuiet(superThreadId, opts = {}) {
