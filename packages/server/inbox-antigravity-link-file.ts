@@ -18,7 +18,8 @@
  * These checks keep another user, a stale file and a link swapped in from steering a send. They are not a guard
  * against a process of this same user, which could write a valid file of its own.
  *
- * The token is returned to the wake only; nothing here logs.
+ * The token is returned to the wake only; nothing here logs. `checkAntigravityLinkFile` says why a file is refused,
+ * as one fixed word, for the hand-overs' debug-log line.
  */
 
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync, type Stats } from "node:fs";
@@ -47,20 +48,35 @@ export interface AntigravityLinkFileOptions {
   uid?: number | null;
 }
 
-/** The file's bytes and its descriptor's stat, opened without following a link; null when it cannot be. */
-function openPlain(path: string, platform: NodeJS.Platform): { text: string; stat: Stats } | null {
+/**
+ * Why a file is not a hand-over (the hand-overs' debug-log line says it; never what the file holds):
+ * `link` a symlink; `not_file` not a plain file, or too big; `folder` the folder is not this user's private one;
+ * `owner_mode` the file is another user's or others may read or write it; `invalid` its name, contents, address, token
+ * or pid are not a hand-over's, or it could not be read.
+ */
+export type AntigravityLinkFileRefusal = "link" | "not_file" | "folder" | "owner_mode" | "invalid";
+
+/** The file's bytes and its descriptor's stat, opened without following a link; why not when it cannot be. */
+function openPlain(path: string, platform: NodeJS.Platform): { text: string; stat: Stats } | AntigravityLinkFileRefusal {
   const noFollow = platform === "win32" ? undefined : (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW;
   const nonBlock = platform === "win32" ? 0 : ((fsConstants as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0);
   // No O_NOFOLLOW: the path is looked at first, and the open file must be that same file.
   const before = typeof noFollow === "number" ? null : lstatSync(path);
-  if (before && !before.isFile()) return null;
+  if (before && !before.isFile()) return before.isSymbolicLink() ? "link" : "not_file";
   let fd: number | null = null;
   try {
     // O_NONBLOCK: a FIFO put in its place is not waited on (fstat refuses it below).
-    fd = openSync(path, fsConstants.O_RDONLY | (noFollow ?? 0) | nonBlock);
+    try {
+      fd = openSync(path, fsConstants.O_RDONLY | (noFollow ?? 0) | nonBlock);
+    } catch (error) {
+      // O_NOFOLLOW on a link: ELOOP (Linux, macOS), EMLINK (FreeBSD).
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ELOOP" || code === "EMLINK") return "link";
+      throw error;
+    }
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_BYTES) return null;
-    if (before && (before.dev !== stat.dev || before.ino !== stat.ino)) return null;
+    if (!stat.isFile() || stat.size > MAX_BYTES) return "not_file";
+    if (before && (before.dev !== stat.dev || before.ino !== stat.ino)) return "not_file";
     const buffer = Buffer.alloc(MAX_BYTES + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -68,7 +84,7 @@ function openPlain(path: string, platform: NodeJS.Platform): { text: string; sta
       if (read <= 0) break;
       length += read;
     }
-    if (length > MAX_BYTES) return null;
+    if (length > MAX_BYTES) return "not_file";
     return { text: buffer.subarray(0, length).toString("utf8"), stat };
   } finally {
     if (fd !== null) closeSync(fd);
@@ -77,22 +93,28 @@ function openPlain(path: string, platform: NodeJS.Platform): { text: string; sta
 
 /** A hand-over file, checked as the module comment says, with its token; null when it is not one. */
 export function readAntigravityLinkFile(dir: string, name: string, options: AntigravityLinkFileOptions = {}): { handover: AntigravityHandover; token: string } | null {
+  const read = checkAntigravityLinkFile(dir, name, options);
+  return typeof read === "string" ? null : read;
+}
+
+/** `readAntigravityLinkFile`, saying why when the file is not a hand-over. */
+export function checkAntigravityLinkFile(dir: string, name: string, options: AntigravityLinkFileOptions = {}): { handover: AntigravityHandover; token: string } | AntigravityLinkFileRefusal {
   const conversation = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
-  if (!isAntigravityConversationId(conversation) || conversation !== conversation.toLowerCase()) return null;
+  if (!isAntigravityConversationId(conversation) || conversation !== conversation.toLowerCase()) return "invalid";
   const platform = options.platform ?? process.platform;
   const uid = options.uid !== undefined ? options.uid : typeof process.getuid === "function" ? process.getuid() : null;
   try {
     const folder = lstatSync(dir);
-    if (!folder.isDirectory()) return null;
-    if (platform !== "win32" && (uid === null || folder.uid !== uid || (folder.mode & 0o022) !== 0)) return null;
+    if (!folder.isDirectory()) return "folder";
+    if (platform !== "win32" && (uid === null || folder.uid !== uid || (folder.mode & 0o022) !== 0)) return "folder";
     const file = openPlain(join(dir, name), platform);
-    if (!file) return null;
-    if (platform !== "win32" && (file.stat.uid !== uid || (file.stat.mode & 0o077) !== 0)) return null;
+    if (typeof file === "string") return file;
+    if (platform !== "win32" && (file.stat.uid !== uid || (file.stat.mode & 0o077) !== 0)) return "owner_mode";
     const link = JSON.parse(file.text) as Record<string, unknown>;
-    if (!link || typeof link !== "object" || typeof link.conversation !== "string" || link.conversation.toLowerCase() !== conversation) return null;
+    if (!link || typeof link !== "object" || typeof link.conversation !== "string" || link.conversation.toLowerCase() !== conversation) return "invalid";
     const address = antigravityLoopbackAddress(link.address);
-    if (!address || !isAntigravityToken(link.token)) return null;
-    if (link.pid !== undefined && (typeof link.pid !== "number" || !Number.isInteger(link.pid) || link.pid <= 1)) return null;
+    if (!address || !isAntigravityToken(link.token)) return "invalid";
+    if (link.pid !== undefined && (typeof link.pid !== "number" || !Number.isInteger(link.pid) || link.pid <= 1)) return "invalid";
     const at = typeof link.at === "string" ? Date.parse(link.at) : Number.NaN;
     return {
       handover: {
@@ -106,6 +128,6 @@ export function readAntigravityLinkFile(dir: string, name: string, options: Anti
       token: link.token,
     };
   } catch {
-    return null;
+    return "invalid";
   }
 }
