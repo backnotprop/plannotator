@@ -342,6 +342,14 @@ const DRAWN_KEYS: Record<string, string[]> = {
 };
 
 /**
+ * Whether the card draws a tool of this name in its own way (a command, a file, a page, an MCP tool's server, or a tool
+ * the hook never answers). A name built from an agent's free text (a title) must never be one of these.
+ */
+export function inboxPermissionDrawsAsBuiltIn(name: string): boolean {
+  return Object.hasOwn(DRAWN_KEYS, name) || isPassThroughTool({ tool_name: name }) || /^mcp__(.+?)__(.+)$/.test(name);
+}
+
+/**
  * The rest of the input, when the card draws a tool's input in parts: every key it does not draw
  * (a MultiEdit edit it cannot show as a change, a notebook cell's id and mode, a WebSearch's domain
  * lists, anything a newer Claude Code adds), shown as JSON so nothing the person allows is hidden.
