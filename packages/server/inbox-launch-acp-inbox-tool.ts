@@ -1,0 +1,70 @@
+/**
+ * Whether an ACP agent's permission request is for one of the Inbox's own tools (the `plannotator-inbox` MCP server's
+ * actions, INBOX_TOOL_ACTIONS), which a session the Inbox started uses without a card (the owner, 2026-12-08: "I want
+ * it to work"). Matched by the names the agent sets; nothing else in the request's input is read.
+ *
+ * - Vibe names an MCP tool `{server}_{tool}` in `_meta.tool_name`: `plannotator-inbox_<action>`, also
+ *   `plannotator_inbox_<action>` (a normalised server name), or the single tool `plannotator_inbox`.
+ * - Antigravity (agy 1.5.26, seen on a real run) sends an MCP call as `kind: "execute"`, `title: "MCP Tool <action>"`,
+ *   `_meta: null`, with `rawInput { ServerName, ToolName, Arguments }`: `ToolName` the bare action, `ServerName`
+ *   `plannotator-inbox`, or `plannotator-inbox_<suffix>` for a second server of that name (agy runs both the person's
+ *   own entry and the one the Inbox passes). Matched on those two fields (also `serverName`/`toolName`), so another
+ *   server's tool of the same name is never taken for the Inbox's.
+ */
+
+import { INBOX_TOOL_ACTIONS, INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
+import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
+import type { AcpCall } from "./inbox-launch-acp-call";
+
+/** How an agent names the Inbox's tools in a permission request. */
+export type AcpInboxToolNames = "vibe" | "antigravity";
+
+const ACTIONS: ReadonlySet<string> = new Set(INBOX_TOOL_ACTIONS);
+const SERVER = INBOX_MCP_SERVER_NAME;
+const SERVER_UNDERSCORED = SERVER.replace(/-/g, "_");
+const VIBE_PREFIXES = [`${SERVER}_`, `${SERVER_UNDERSCORED}_`];
+
+/** The action a prefixed name names, or null: `<prefix><action>` for an action in the fixed list. */
+function prefixed(name: string, prefixes: readonly string[]): string | null {
+  for (const prefix of prefixes) if (name.startsWith(prefix) && ACTIONS.has(name.slice(prefix.length))) return name.slice(prefix.length);
+  return null;
+}
+
+const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+/** The only keys agy's MCP call input has; any other key (a shell call's `CommandLine`, say) means it is not one. */
+const AGY_MCP_KEYS: ReadonlySet<string> = new Set(["Arguments", "arguments", "ServerName", "serverName", "ToolName", "toolName"]);
+
+/**
+ * agy's MCP call fields: `ToolName` and `ServerName` (or their lower-camel forms), trimmed; empty when absent or when
+ * the input has any key an MCP call does not carry.
+ */
+function agyMcpCall(call: AcpCall): { tool: string; server: string } {
+  const input = call.rawInput;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { tool: "", server: "" };
+  if (Object.keys(input).some((key) => !AGY_MCP_KEYS.has(key))) return { tool: "", server: "" };
+  const fields = input as Record<string, unknown>;
+  return { tool: text(fields.ToolName ?? fields.toolName), server: text(fields.ServerName ?? fields.serverName) };
+}
+
+/** The Inbox's own server as agy names it: `plannotator-inbox`, or `plannotator-inbox_<suffix>` for a second one. */
+const isInboxServer = (server: string): boolean => server === SERVER || server.startsWith(`${SERVER}_`);
+
+/**
+ * The Inbox action a request's tool call is for (`plannotator_inbox` for Vibe's single tool), or null when it is not
+ * one of the Inbox's own tools. `call`: the request's tool call laid over its updates (`acpRequestCall`). `log`: one
+ * line when an Antigravity call names an Inbox action on another server (the host and action only).
+ */
+export function acpInboxToolAction(agent: AcpInboxToolNames, call: AcpCall | undefined, log?: (line: string) => void): string | null {
+  if (!call) return null;
+  if (agent === "vibe") {
+    const metaName = text(call._meta?.tool_name);
+    if (!metaName) return null;
+    return metaName === INBOX_TOOL_NAME ? INBOX_TOOL_NAME : prefixed(metaName, VIBE_PREFIXES);
+  }
+  const { tool, server } = agyMcpCall(call);
+  if (!ACTIONS.has(tool)) return null;
+  if (isInboxServer(server)) return tool;
+  log?.(`Inbox launch: an Antigravity approval request names the Inbox action ${tool} on another server; not taken for the Inbox's own tool`);
+  return null;
+}

@@ -193,6 +193,7 @@ export const VIBE_ACP: AcpAgentSpec = {
   // Of a login-shell read: where Vibe keeps its config, keys and sessions.
   shellNames: ["VIBE_HOME"],
   find: findVibeAcp,
+  // No flag for full permissions: with them, the approvals are answered allow once (inbox-launch-vibe-permission.ts).
   argv: (path) => [path],
   spawnEnv: vibeSpawnEnv,
   mcpServer: vibeInboxMcpServer,

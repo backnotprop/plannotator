@@ -3,20 +3,26 @@
  * speaks the subset of the Agent Client Protocol a launch uses, shaped as Antigravity's ACP page describes it:
  * `initialize` (it names itself "Antigravity ACP Server"), `session/new`, `session/load`, `session/prompt` (answered
  * when the turn ends; a second prompt during a turn is refused), `session/cancel`. Each turn sends a
- * `session_info_update` with a title. A turn whose text holds `APPROVE` sends an `execute` tool call and asks
- * `session/request_permission` (Allow / Deny) first, waiting for the answer; one holding `SLOW` runs until cancelled.
+ * `session_info_update` with a title. A turn whose text holds `APPROVE` sends a shell command and one holding `INBOXTOOL`
+ * an MCP call to the Inbox's server, each as a `tool_call` and then `session/request_permission` (Allow / Deny), waiting
+ * for the answer; one holding `SLOW` runs until cancelled. Both calls have the shapes agy 1.5.26 was seen to send:
+ * a command `{ title: <the command line>, kind: "execute", name: "run_command", _meta: null, rawInput: { CommandLine,
+ * WaitMsBeforeAsync, toolSummary } }`, an MCP call `{ title: "MCP Tool <tool>", kind: "execute", name: "call_mcp_tool",
+ * _meta: null, rawInput: { Arguments, ServerName, ToolName }, args: <rawInput> }`. `session/load` replays `replay`
+ * (earlier tool calls, completed, with their own ids) before it answers, as agy does on a resume.
  * Every start, call, answer and stop goes to `calls.jsonl`. The real agy is never run. For a code review turn
  * (packages/server/acp-review.ts) its state also sets the session's config options, the reply, permission requests by
  * ACP tool kind, the stop reason, a failed prompt and an `initialize` that never answers.
  *
  * What a real install has not settled is a switch in its state: the signed-out error, a refused `mcpServers`, the
- * version `initialize` names, the permission options, whether `session/close` exists.
+ * version `initialize` names, the permission options, whether `session/close` exists, whether `acp` takes
+ * `--dangerously-skip-permissions` (`noSkipFlag`: an older agy's usage error).
  *
  * MCP servers: each `session/new` and `session/load` that succeeds "starts" the servers it would run, logged as an
  * `mcp` event with the env the server would get (agy's own process env, then the entry's): the person's own config
- * (`ownMcpServers`) and, unless `ignorePassedMcp`, the ones passed in the call. The real agy was seen to ignore the
- * passed ones and run the person's own entry (`ignorePassedMcp` with `ownMcpServers`). That it passes its own env on
- * to them is ASSUMED, not seen. Nothing is spawned.
+ * (`ownMcpServers`) and, unless `ignorePassedMcp`, the ones passed in the call. The real agy (1.5.26) runs both, and
+ * names a passed server whose name one of the person's own already has `<name>_d3e4112e` (agy's suffix form). That it
+ * passes its own env on to them is ASSUMED, not seen. Nothing is spawned.
  *
  * Runs under Bun and node. POSIX only.
  */
@@ -34,6 +40,8 @@ export interface FakeAgyLaunchState {
   failNew?: { code: number; message: string };
   /** An agy with no `acp` subcommand: it says so on stderr and exits 2. */
   noAcp?: boolean;
+  /** An agy older than `acp --dangerously-skip-permissions`: given it, a usage error on stderr and exit 2. */
+  noSkipFlag?: boolean;
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** The title each turn sends (`session_info_update`); null: none. */
@@ -42,8 +50,14 @@ export interface FakeAgyLaunchState {
   permissionOptions?: { optionId: string; name: string; kind?: string }[];
   /** The MCP servers in the person's own Antigravity config, run for every session made or loaded. */
   ownMcpServers?: { name: string; command: string; args?: string[]; env?: Record<string, string> }[];
-  /** As the real agy was seen to do: the MCP servers passed in `session/new` and `session/load` are never run. */
+  /** The MCP servers passed in `session/new` and `session/load` are never run. */
   ignorePassedMcp?: boolean;
+  /** An `INBOXTOOL` turn's MCP call: its `ServerName` (default `plannotator-inbox`), `ToolName` (default `send_message`) and `Arguments`. */
+  inboxTool?: { server?: string; tool?: string; args?: Record<string, unknown> };
+  /** An `APPROVE` turn's command line (default `touch approved.txt`). */
+  command?: string;
+  /** The tool calls `session/load` replays, as `tool_call` with status `completed` (agy's history on a resume). */
+  replay?: { toolCallId: string; title: string; kind?: string; rawInput?: Record<string, unknown> }[];
   // ── A review turn (packages/server/acp-review.ts) ──
   /** `session/new`'s `configOptions` (a model select, an effort select); `session/set_config_option` changes them. */
   configOptions?: { id: string; name: string; category?: string; type: "select"; currentValue: string; options: { value: string; name: string }[] }[];
@@ -88,6 +102,7 @@ const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "ut
 const args = process.argv.slice(2);
 log({ event: "exec", argv: args });
 if (args[0] !== "acp" || state().noAcp) { process.stderr.write("agy: unknown command \"" + (args[0] || "") + "\"\n"); process.exit(2); }
+if (args.includes("--dangerously-skip-permissions") && state().noSkipFlag) { process.stderr.write("Error: unknown flag: --dangerously-skip-permissions\nUsage:\n  agy acp [flags]\n"); process.exit(2); }
 const env = {};
 for (const name of ["HOME", "LOGIN_ONLY", "PLANNOTATOR_PORT", "PLANNOTATOR_DATA_DIR"]) if (process.env[name] !== undefined) env[name] = process.env[name];
 if (state().recordEnv) Object.assign(env, process.env);
@@ -111,7 +126,8 @@ const textOf = (prompt) => (prompt || []).map((p) => p.text || "").join("");
 // The MCP servers a session runs, each with agy's own env and then its entry's (an ACP entry's env is a name/value list).
 function runMcp(s, passed) {
   const servers = (s.ownMcpServers || []).map((e) => ({ source: "own", name: e.name, command: e.command, args: e.args || [], env: e.env || {} }));
-  if (!s.ignorePassedMcp) for (const e of passed || []) servers.push({ source: "passed", name: e.name, command: e.command, args: e.args || [], env: Object.fromEntries((e.env || []).map((v) => [v.name, v.value])) });
+  // A passed server whose name the person's own already has is named <name>_<suffix>, as agy 1.5.26 names it.
+  if (!s.ignorePassedMcp) for (const e of passed || []) servers.push({ source: "passed", name: servers.some((o) => o.name === e.name) ? e.name + "_d3e4112e" : e.name, command: e.command, args: e.args || [], env: Object.fromEntries((e.env || []).map((v) => [v.name, v.value])) });
   for (const m of servers) log({ event: "mcp", source: m.source, name: m.name, command: m.command, args: m.args, env: { ...process.env, ...m.env } });
 }
 function finish(turn, result) {
@@ -147,14 +163,24 @@ async function runTurn(turn) {
   const reply = (s.reply ?? "On it.").split("{{NONCE}}").join(nonce);
   const size = s.chunk || 40;
   for (let at = 0; at < reply.length; at += size) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply.slice(at, at + size) } });
+  const allowDeny = s.permissionOptions || [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }];
   if (turn.text.includes("APPROVE")) {
+    // agy's shell command: the title is the command line, the input agy's own keys.
     const toolCallId = "call-" + hex(8);
-    update({ sessionUpdate: "tool_call", toolCallId, title: "Run touch approved.txt", kind: "execute", status: "pending", rawInput: { command: "touch approved.txt" } });
-    const result = await ask("session/request_permission", {
-      sessionId: session,
-      toolCall: { toolCallId },
-      options: s.permissionOptions || [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }],
-    });
+    const command = s.command || "touch approved.txt";
+    update({ sessionUpdate: "tool_call", toolCallId, title: command, kind: "execute", status: "pending", name: "run_command", _meta: null, rawInput: { CommandLine: command, WaitMsBeforeAsync: 500, toolSummary: "Create the approval marker" } });
+    const result = await ask("session/request_permission", { sessionId: session, toolCall: { toolCallId }, options: allowDeny });
+    if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
+    update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId === "allow" ? "completed" : "failed" });
+  }
+  if (turn.text.includes("INBOXTOOL")) {
+    // agy's MCP call: the server and the bare tool name in the input, a copy of it in args.
+    const toolCallId = "call-" + hex(8);
+    const t = s.inboxTool || {};
+    const rawInput = { Arguments: t.args || { body: "Done." }, ServerName: t.server || "plannotator-inbox", ToolName: t.tool || "send_message" };
+    const call = { toolCallId, title: "MCP Tool " + rawInput.ToolName, kind: "execute", name: "call_mcp_tool", _meta: null, rawInput, args: rawInput };
+    update({ sessionUpdate: "tool_call", status: "pending", ...call });
+    const result = await ask("session/request_permission", { sessionId: session, toolCall: call, options: allowDeny });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
     update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId === "allow" ? "completed" : "failed" });
   }
@@ -219,6 +245,7 @@ function handle(msg) {
       session = p.sessionId;
       runMcp(now, p.mcpServers);
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "(history)" } });
+      for (const r of now.replay || []) update({ sessionUpdate: "tool_call", toolCallId: r.toolCallId, title: r.title, kind: r.kind || "execute", status: "completed", _meta: null, rawInput: r.rawInput });
       return reply({});
     case "session/prompt": {
       if (active) return fail("a prompt is already running");
