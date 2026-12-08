@@ -289,6 +289,8 @@ import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect } from "./inbox-t3-wake";
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
+import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
+import { INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
@@ -5631,6 +5633,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
+    wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
     uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session)],
@@ -5762,6 +5766,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     startedHere: (session) => launchedAntigravity().has(session),
     onFound: (conversation) => void antigravityNames.refresh(conversation),
     ...options.antigravityWake,
+  });
+  // An agy CLI conversation is listed from its hand-over alone, before any Inbox call, while its agy runs
+  // (inbox-antigravity-handovers.ts): the command tells this Inbox, and the links folder is looked at besides.
+  const antigravityHandovers = createAntigravityHandovers({
+    linksDir: join(farHosts.store.dir, ...INBOX_ANTIGRAVITY_LINKS_FOLDER),
+    admit: antigravityHandoverAdmit({ wake: antigravityWake, live, names: antigravityNames }),
+    gone: (conversation) => antigravityWake.ended(conversation),
   });
 
   // The T3 Code wake: the person's items for a T3 thread go in as a T3 turn, through T3's `t3` command on this
@@ -7336,6 +7347,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const off = sessionsOff.refresh(body.session);
         if (!off) for (const wake of [codexWake, qwenWake, t3Wake, antigravityWake]) void wake.sweep();
         return json({ off });
+      }
+      // `plannotator inbox antigravity` wrote a hand-over: look at it now (inbox-antigravity-handovers.ts). Only the
+      // conversation id comes; the file is read here, and nothing about it is answered.
+      if (path === "/api/inbox/control/antigravity-link") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = (await req.json().catch(() => null)) as { conversation?: unknown } | null;
+        if (!isAntigravityConversationId(body?.conversation)) return json({ error: "Name the conversation." }, 400);
+        void antigravityHandovers.notice(body.conversation);
+        return json({ ok: true });
       }
       // `plannotator inbox link`: offer, link, unlink and list linked machines (inbox-machines.ts).
       if (path.startsWith("/api/inbox/control/machines")) {
@@ -10316,6 +10336,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     t3Wake.stop();
     t3Local.stop();
     antigravityWake.stop();
+    antigravityHandovers.stop();
     vibeWake.stop();
     antigravityStartedWake.stop();
     orcaWake.stop();

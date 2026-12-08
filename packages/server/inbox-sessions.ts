@@ -454,6 +454,12 @@ export function createInboxLiveSessions(options: {
    * session never "ends" for want of a poll: only `dead` ends it.
    */
   wakeOnlyStatus?: (session: string) => "alive" | "dead" | null;
+  /**
+   * A session the Inbox wakes itself that is known to be there now, however long since its last call (an agy CLI
+   * conversation whose hand-over is valid and whose agy runs: inbox-antigravity-handovers.ts): live past
+   * `INBOX_WAKE_ONLY_LIVE_MS`. Called per entry on each list read: in memory, no file read.
+   */
+  wakeOnlyHeld?: (session: string) => boolean;
   /** A session on another linked computer, live there as that computer last said (inbox-far-tags.ts). */
   farLive?: (session: string) => boolean;
   /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
@@ -795,7 +801,8 @@ export function createInboxLiveSessions(options: {
 
   const isLive = (entry: SeenSession) =>
     entry.wakeOnly !== undefined
-      ? (entry.pinned === true || now() - entry.lastSeen <= INBOX_WAKE_ONLY_LIVE_MS) && options.wakeOnlyStatus?.(entry.wakeOnly) !== "dead"
+      ? (entry.pinned === true || now() - entry.lastSeen <= INBOX_WAKE_ONLY_LIVE_MS || options.wakeOnlyHeld?.(entry.wakeOnly) === true) &&
+        options.wakeOnlyStatus?.(entry.wakeOnly) !== "dead"
       : entry.holding > 0 || now() - entry.lastSeen <= INBOX_SESSION_LIVE_MS;
 
   /**
@@ -862,9 +869,10 @@ export function createInboxLiveSessions(options: {
   /**
    * A session the Inbox wakes itself (Codex) called an Inbox tool: it is live
    * (New message, compose and tags offer it), in the project its
-   * `project_path` names. Never over a session whose connection polls.
+   * `project_path` names. Never over a session whose connection polls. `place`: where it lives (an agy CLI
+   * hand-over's Rex pane); absent leaves what was said before.
    */
-  const seenWakeOnly = async (session: string, host: string, projectPath: unknown): Promise<void> => {
+  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxPlace | null } = {}): Promise<void> => {
     if (!session) return;
     const resolved = await rootOf(projectPath);
     const root = resolved?.root ?? null;
@@ -896,6 +904,7 @@ export function createInboxLiveSessions(options: {
       entry.worktree = resolved.worktree;
     }
     if (typeof projectPath === "string" && projectPath) entry.cwd = projectPath;
+    if (said.place !== undefined) entry.place = said.place;
     if (options.sessionOff) setInboxOff(entry, options.sessionOff(session));
     sessions.set(session, entry);
   };

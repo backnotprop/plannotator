@@ -26119,6 +26119,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-window-api-inbox-control-antigravity-link",
+      "title": "window:/api/inbox/control/antigravity-link",
+      "surface": [
+        "window:/api/inbox/control/antigravity-link"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-08",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

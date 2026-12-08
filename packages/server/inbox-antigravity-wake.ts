@@ -16,7 +16,8 @@
  *  - for the CLI, which publishes nothing, the hand-over the agent wrote with
  *    `plannotator inbox antigravity` (inbox/antigravity/links/<id>.json, 0600;
  *    apps/hook/server/inbox-antigravity-command.ts). It lasts as long as that
- *    agy process.
+ *    agy process. A valid hand-over also lists its conversation before any
+ *    call (inbox-antigravity-handovers.ts: `noteHandover`, `ended`).
  * Before a send the server is asked for the conversation
  * (`get-conversation-metadata`): `send-message` answers 0 for any id, even one
  * no conversation has, so its exit says nothing on its own.
@@ -178,6 +179,13 @@ export interface InboxAntigravityWake {
   status(session: string): "alive" | "dead" | null;
   /** The conversation called an Inbox tool: it is there. */
   noteToolCall(session: string, meta: unknown): void;
+  /**
+   * An agy CLI conversation handed over (a valid hand-over file, inbox-antigravity-handovers.ts): it is there, as on a
+   * call, and its product is the CLI (only agy hands over).
+   */
+  noteHandover(session: string): void;
+  /** Its hand-over ended (its agy exited, the file went or is no longer valid): ended until it hands over or calls again. */
+  ended(session: string): void;
   /** A send whose outcome is not known and not found in the transcript: saved for the agent's next read. */
   uncertain(session: string, itemId: string): boolean;
   uncertainItems(session: string): string[];
@@ -688,6 +696,17 @@ export function createInboxAntigravityWake(options: {
     else printRuns.delete(session);
   };
 
+  const noteToolCall = (session: string, meta: unknown) => {
+    if (!isAntigravityConversationId(session)) return;
+    remember(session, meta);
+    sweptSessions().add(session);
+    dead.delete(session);
+    // It called: a server holds it, so it is asked for again now.
+    missing.delete(session);
+    for (const key of [...retryAt.keys()]) if (key.endsWith(`.${session}`)) retryAt.delete(key);
+    void sweep();
+  };
+
   return {
     wakes: async (host, session, meta) => {
       if (host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(session) || options.startedHere?.(session)) return false;
@@ -711,15 +730,17 @@ export function createInboxAntigravityWake(options: {
       return true;
     },
     status: (session) => (dead.has(session) ? "dead" : found.has(session) ? "alive" : null),
-    noteToolCall: (session, meta) => {
+    noteToolCall,
+    noteHandover: (session) => {
       if (!isAntigravityConversationId(session)) return;
-      remember(session, meta);
-      sweptSessions().add(session);
-      dead.delete(session);
-      // It called: a server holds it, so it is asked for again now.
-      missing.delete(session);
-      for (const key of [...retryAt.keys()]) if (key.endsWith(`.${session}`)) retryAt.delete(key);
-      void sweep();
+      products.set(session, "cli");
+      noteToolCall(session, undefined);
+    },
+    ended: (session) => {
+      if (!isAntigravityConversationId(session)) return;
+      dead.add(session);
+      found.delete(session);
+      recent.delete(session);
     },
     uncertain: (session, itemId) => uncertain.has(keyOf(itemId, session)),
     uncertainItems: (session) => [...uncertain.keys()].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
