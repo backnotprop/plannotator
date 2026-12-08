@@ -166,6 +166,12 @@ for (const size of [12, 14, 15]) {
           const given = ((await head.getAttribute('data-fit')) ?? '').split(' ').includes('pane');
           if (given) await expect(head.locator('[data-thread-pane-button]')).toBeHidden();
           else expect(m.buttons.map((b) => b.name)).toContain('Work and decisions, 1 waiting on you');
+          // The questions view's switch (a question waits): in the bar, or given to the ⋯ sheet after Work and
+          // decisions and before "Inbox" (headFit.ts `questions`); "Inbox" whole and the title's floor are checked above.
+          const questionsGiven = ((await head.getAttribute('data-fit')) ?? '').split(' ').includes('questions');
+          if (questionsGiven) await expect(head.locator('[data-questions-only-switch]')).toBeHidden();
+          else expect(m.buttons.some((b) => b.name.startsWith('Only questions'))).toBe(true);
+          if (questionsGiven) expect(given, 'the pane button goes before the questions switch').toBe(true);
         } finally {
           await context.close();
         }
@@ -200,6 +206,85 @@ test('320 px from the whole list: the bar gives Work and decisions to the ⋯ sh
     await context.close();
   }
 });
+
+// The owner's phone (2026-12-07: "Mobile fix work and waiting on you tabs css bad"): the chosen "Waiting on you 1" ran
+// past its pill's edges, the tabs squeezed between each other. Each tab now holds its words with the same room on
+// either side, choosing another never moves a tab, and each is a 44 px target.
+for (const width of [320, 390]) {
+  test(`${width} px: Work and decisions' tabs keep their words inside their pills, with equal room, and never move`, async ({ browser }) => {
+    await textSize(14);
+    const context = await phone(browser, width, 'light');
+    try {
+      const page = await context.newPage();
+      await page.goto(`${world.url}#thread=${world.thread}`);
+      const pane = page.locator(`section.ib-pane[data-thread-id="${world.thread}"]`);
+      const head = pane.locator('.ib-phead');
+      await expect(pane.locator('[data-phone-back]')).toBeVisible();
+      if (await head.locator('[data-thread-pane-button]').isVisible()) await head.locator('[data-thread-pane-button]').tap();
+      else {
+        await head.locator('[data-thread-more]').tap();
+        await page.locator('[data-thread-menu] [data-thread-pane-menu-item]').tap();
+      }
+      const sheet = page.locator('[data-thread-pane].ib-phone');
+      await expect(sheet.locator('[data-thread-pane-tab="waiting"]')).toHaveAttribute('aria-selected', 'true');
+      const measure = () =>
+        sheet.locator('[role="tablist"]').evaluate((list) => {
+          const box = list.getBoundingClientRect();
+          const inner = { left: box.left + list.clientLeft, right: box.left + list.clientLeft + list.clientWidth };
+          return [...list.querySelectorAll<HTMLElement>('[data-thread-pane-tab]')].map((tab) => {
+            const r = tab.getBoundingClientRect();
+            const words = document.createRange();
+            words.selectNodeContents(tab);
+            const w = words.getBoundingClientRect();
+            const hitTop = document.elementFromPoint(r.left + r.width / 2, r.top - 1.9)?.closest('[data-thread-pane-tab]') === tab;
+            const hitBottom = document.elementFromPoint(r.left + r.width / 2, r.bottom + 1.9)?.closest('[data-thread-pane-tab]') === tab;
+            const labelEl = tab.querySelector<HTMLElement>('.ib-tp-l')!;
+            const label = labelEl.getBoundingClientRect().width;
+            const lw = document.createRange();
+            lw.selectNodeContents(labelEl);
+            const drawn = `${getComputedStyle(labelEl).fontWeight}/${getComputedStyle(labelEl, '::after').fontWeight} ${getComputedStyle(labelEl).fontFamily.slice(0, 40)} words ${lw.getBoundingClientRect().width}`;
+            return { tab: tab.dataset.threadPaneTab!, label, drawn, left: r.left, right: r.right, width: r.width, height: r.height, padL: w.left - r.left, padR: r.right - w.right, top: r.top, inside: r.left >= inner.left - 0.5 && r.right <= inner.right + 0.5, hit: hitTop && hitBottom };
+          });
+        });
+      await page.evaluate(() => document.fonts.ready);
+      const first = await measure();
+      const ids = first.map((t) => t.tab);
+      expect(ids).toEqual(['working', 'waiting', 'decided']);
+      // One line, inside the track, none over another.
+      for (const t of first) expect(t.top, `${t.tab} is on the tabs' one line`).toBeCloseTo(first[0]!.top, 0);
+      for (const t of first) expect(t.inside, `${t.tab} is inside the track`).toBe(true);
+      for (let i = 1; i < first.length; i++) expect(first[i]!.left).toBeGreaterThanOrEqual(first[i - 1]!.right - 0.5);
+      // Each label (and its count) has real room on both sides, the same for every tab.
+      for (const t of first) {
+        expect(t.padL, `${t.tab}'s words start ${t.padL.toFixed(1)} px in`).toBeGreaterThanOrEqual(6);
+        expect(t.padR, `${t.tab}'s words end ${t.padR.toFixed(1)} px short`).toBeGreaterThanOrEqual(6);
+        expect(Math.abs(t.padL - first[0]!.padL), `${t.tab}'s room matches Working on's`).toBeLessThanOrEqual(0.75);
+      }
+      // A 44 px target (drawn at 40, hit out to the track's edge).
+      for (const t of first) {
+        expect(t.height).toBeGreaterThanOrEqual(39.5);
+        expect(t.hit, `${t.tab} takes a tap 2 px above and below it`).toBe(true);
+      }
+      // Choosing another tab (its label drawn heavier) moves no tab: each label keeps its width (it reserves its heavier
+      // width), and no pill moves by a pixel a person could see. The pills get 1 px, not less: the Linux runner once
+      // put 0.67 px between two of these layouts that macOS Chrome draws identical to 1/64 px; a label that stopped
+      // reserving its width is caught by the label check (it grows 1.3 px or more when chosen; and on Linux without
+      // Inter the plain words are the wider ones, 71 px against 70, so both drawings are reserved).
+      for (const id of [...ids.filter((other) => other !== 'waiting'), 'waiting']) {
+        await sheet.locator(`[data-thread-pane-tab="${id}"]`).tap();
+        await expect(sheet.locator(`[data-thread-pane-tab="${id}"]`)).toHaveAttribute('aria-selected', 'true');
+        const now = await measure();
+        for (const [i, t] of now.entries()) {
+          expect(Math.abs(t.width - first[i]!.width), `${t.tab} with ${id} chosen`).toBeLessThanOrEqual(1);
+          expect(Math.abs(t.label - first[i]!.label), `${t.tab}'s label with ${id} chosen: ${first[i]!.label} (${first[i]!.drawn}) then ${t.label} (${t.drawn})`).toBeLessThanOrEqual(0.25);
+        }
+      }
+      await page.screenshot({ path: join(proofDir, `${width}-pane-tabs.png`) });
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 test('the widest phone keeps every word: "‹ Inbox", the title and the count', async ({ browser }) => {
   await textSize(14);

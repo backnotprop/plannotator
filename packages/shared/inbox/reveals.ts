@@ -8,7 +8,7 @@
  * In the line, in this order (the owner's, 2026-11-10): Code review's day-0 offer (`CODE_REVIEW_OFFER`, while `CODE_REVIEW_OFFER_SHOWN`), the
  * same-day group (the tab icon, themes, the view choice, list options "Rows", the sound, voice: no tenure, the
  * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, the Board, Bro mode,
- * "Set the rules"). The agent note is a setup dialog: never in the queue, but it keeps the gap
+ * "Set the rules"; the Board's and Routines' offers are off since 2026-12-08, `BOARD_ROUTINES_OFFERS_SHOWN`, and Bro mode's, `BRO_OFFER_SHOWN`). The agent note is a setup dialog: never in the queue, but it keeps the gap
  * (`revealLineFree("setup")`). The tour and the notification ask are not in the line: day 0 is theirs.
  *
  * The rules:
@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines" | "grid_notice";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -122,6 +122,41 @@ export const CODE_REVIEW_OFFER: RevealEntry = { id: "code_review", kind: "offer"
  */
 export const CODE_REVIEW_OFFER_SHOWN: boolean = CODE_REVIEW_OFFER.enabled;
 
+/**
+ * Grid's removal notice (the owner, 2026-12-08: Grid moves to a Deprecated group and "we should notify anybody who has
+ * grid turned on that we're going to remove it ... Not any time soon. Just get prepared"). Prepared and held back:
+ * while this is false the notice is never next and never claimed, whoever has Grid on, and nothing is written for it.
+ * Flip it to true to show it: once per machine, to someone with Grid on (config.json `experimental.grid` or
+ * PLANNOTATOR_EXPERIMENTAL), under the line's rules, its show stamped by the server (`inboxReveals.grid_notice`) as
+ * every other dialog's. Grid's Settings switch and Grid itself are the same either way.
+ */
+export const GRID_REMOVAL_NOTICE_ON = false;
+
+/**
+ * Its slot in the line: an update-day dialog (no tenure, no thread minimum, never retires; its dismiss is no Not now),
+ * last of the same-day group, so it never stands before the dialogs already ordered.
+ */
+export const GRID_REMOVAL_NOTICE: RevealEntry = { id: "grid_notice", kind: "update", tenureMs: 0, minThreads: 0, enabled: GRID_REMOVAL_NOTICE_ON };
+
+/**
+ * Whether the Board's and Routines' one-time offers (`board`, `routines`: "Turn it on" / "Turn on") are ever shown.
+ * Off since 2026-12-08 at the owner's word ("Stop showing the intros; people turn them on in Settings"): most who
+ * turned either on did it from the dialog, and few used it. False: neither is ever next or claimed, so neither holds
+ * another dialog back; each feature stays off until the person turns it on in Settings → Capabilities, and anyone who
+ * has one on keeps it. Stamps already in config.json (`inboxReveals.board`, `.routines`, `waitingSince`) are kept and
+ * still parse. The Board's first-visit welcome (`inboxBoardIntro`, Copy prompt, once the Board is on) is not an offer
+ * and still shows. True shows both again under the line's rules, as before.
+ */
+export const BOARD_ROUTINES_OFFERS_SHOWN = false;
+
+/**
+ * Whether Bro mode's one-time offer (`bro`) is ever shown. Off since 2026-12-08: the writing style ("How agents write to
+ * you", on for everyone in Settings → Prompts) replaced Bro mode, so there is no switch left to offer. False: never next
+ * or claimed (an older page's claim answers `show: false`), so it holds no other dialog back. Stamps already in
+ * config.json (`inboxReveals.bro`, `waitingSince.bro`) are kept and still parse.
+ */
+export const BRO_OFFER_SHOWN = false;
+
 /** The queue, in order. */
 export const INBOX_REVEALS: readonly RevealEntry[] = [
   // The welcome to the code review Inbox (docs/agent-guides/inbox-review-only.md; the owner's mocks, rounds 2-3,
@@ -160,6 +195,8 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   { id: "sound", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
   // 6. Voice (who: config.json `inboxVoiceIntro`, and a `codex` CLI on this computer; inbox-voice.ts).
   { id: "voice", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
+  // Grid's removal notice (`GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): for someone with Grid on.
+  GRID_REMOVAL_NOTICE,
   // The later group. 7. Snooze: its own rules stay (packages/server/inbox-snooze-intro.ts); the queue adds the spacing.
   { id: "snooze", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: true },
   // 8. Personal agents (the owner, 2026-11-12: "Only people with no personal agent connected, after a few days of use";
@@ -174,7 +211,9 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   { id: "priority", kind: "offer", tenureMs: 3 * DAY_MS, minThreads: 8, enabled: true },
   // 10. The Board. The owner: "ok board can be 3 days, snooze 2". Opt-in (the owner, 2026-11-04): the claim only stamps
   // it; the dialog's "Turn it on" writes inboxBoard (unset -> true), "Not now" leaves it unset.
-  { id: "board", kind: "offer", tenureMs: 3 * DAY_MS, minThreads: 5, enabled: true },
+  // Off since 2026-12-08 (`BOARD_ROUTINES_OFFERS_SHOWN`): the owner, "Stop showing the intros; people turn them on in
+  // Settings". Never next and never claimed; the Board's switch in Settings → Capabilities is unchanged.
+  { id: "board", kind: "offer", tenureMs: 3 * DAY_MS, minThreads: 5, enabled: BOARD_ROUTINES_OFFERS_SHOWN },
   // Routines (the owner, 2026-11-17: "Once we have at least like three days of good usage from a user, we should
   // introduce routines, or if they've already been here for three days, show them the routines dialogue"). Open while
   // the person sent messages on 3 different local days with 2 or more sends on each, Routines are offered on this
@@ -182,16 +221,18 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // good days need two days of tenure, which `tenureMs` restates. Spaced from the other dialogs only by the line's gap
   // (`REVEAL_SPACING_MS`), both ways (the owner, 2026-11-17: "Feel like this shouldn't be huge blocker, just separate
   // them 20min or so"; it had a local day of its own). Opt-in, as the Board: the claim only stamps it, `RoutinesIntro`
-  // opens, and only its "Turn on" writes inboxScheduledThreads.
-  { id: "routines", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: true },
+  // opens, and only its "Turn on" writes inboxScheduledThreads. Off since 2026-12-08, as the Board's
+  // (`BOARD_ROUTINES_OFFERS_SHOWN`): Routines' switch in Settings → Capabilities is unchanged.
+  { id: "routines", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: BOARD_ROUTINES_OFFERS_SHOWN },
   // 11. The Checklist's dialog (`steps`, approval "inbox-checklist-reveal") is retired: the checklist is on for everybody
   // (the owner, 2026-12-04), so there is nothing to offer. Its old `inboxReveals.steps` and `waitingSince.steps` stamps
   // stay in config.json, read by nothing.
   // 12. Bro mode (approval "bro-mode"; its moment, approval "inbox-one-time-dialogs"): only for heavy use
   // (`revealHeavyUse`: 10 or more threads read in 7 days, on 2 or more days), never on day 0 or 1 (2 days' tenure).
   // After the Checklist's retired place in order since 2026-11-10 (it was after Snooze). Opt-in, as the Board: the claim only stamps
-  // it, `BroIntro` opens, and only its "Turn it on" writes inboxBro (unset -> true).
-  { id: "bro", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, heavyUse: true, enabled: true },
+  // it, `BroIntro` opens, and only its "Turn it on" writes inboxBro (unset -> true). Off since 2026-12-08
+  // (`BRO_OFFER_SHOWN`): the writing style replaced Bro mode. Never next and never claimed.
+  { id: "bro", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, heavyUse: true, enabled: BRO_OFFER_SHOWN },
   { id: "agent_rules", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 10, enabled: true },
   // The grill-me tip (the owner, 2026-11-08: "if we have any gap in like consistent use, we should say, hey, have you
   // tried /grill-me yet?"; its cadence, the owner: "Sooner: after 3 answered questions, whatever the days, once"). No
@@ -213,8 +254,23 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
  * state of `CODE_REVIEW_OFFER.enabled` whichever way the release has it (and the Inbox's `codeReviewOffer` test option).
  */
 export function revealsWithCodeReviewOffer(shown: boolean, table: readonly RevealEntry[] = INBOX_REVEALS): readonly RevealEntry[] {
-  if (table.every((entry) => entry.id !== CODE_REVIEW_OFFER.id || entry.enabled === shown)) return table;
-  return table.map((entry) => (entry.id === CODE_REVIEW_OFFER.id ? { ...entry, enabled: shown } : entry));
+  return revealsWithShown({ [CODE_REVIEW_OFFER.id]: shown }, table);
+}
+
+/**
+ * The queue with the named entries shown or not (`enabled`), every other entry as it is: how a test exercises an entry
+ * a release has off (the Board's and Routines' offers, `BOARD_ROUTINES_OFFERS_SHOWN`), and the Inbox's `revealShown`
+ * test option. The same table back when nothing changes.
+ */
+export function revealsWithShown(shown: Partial<Record<RevealId, boolean>>, table: readonly RevealEntry[] = INBOX_REVEALS): readonly RevealEntry[] {
+  const flips = (entry: RevealEntry) => shown[entry.id] !== undefined && shown[entry.id] !== entry.enabled;
+  if (!table.some(flips)) return table;
+  return table.map((entry) => (flips(entry) ? { ...entry, enabled: shown[entry.id]! } : entry));
+}
+
+/** The queue with Grid's removal notice on or off (`GRID_REMOVAL_NOTICE_ON`), every other entry as it is: for tests. */
+export function revealsWithGridNotice(on: boolean, table: readonly RevealEntry[] = INBOX_REVEALS): readonly RevealEntry[] {
+  return revealsWithShown({ [GRID_REMOVAL_NOTICE.id]: on }, table);
 }
 
 /**

@@ -8,6 +8,7 @@ import type { ThreadPaneAgent, ThreadPaneAnswer, ThreadPaneCardTarget, ThreadPan
 import { agentName, clockTime, dayWords, fullTime, plural, shortTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
+import { shownCount } from '../components/RowBadge';
 import { presenceClass, stepsListLabels } from '../steps/model';
 import { StepGlyph } from '../steps/StepsMarks';
 
@@ -233,9 +234,9 @@ export function DecidedTab({ items, onJump }: { items: readonly ThreadPaneDecisi
   );
 }
 
-/** A tab's count as the tab shows it: none for zero. */
+/** A tab's count as the tab shows it: none for zero, "99+" past 99 (a row's count's rule); its name keeps the exact count. */
 export function tabCount(n: number): string {
-  return n > 0 ? String(n) : '';
+  return n > 0 ? shownCount(n) : '';
 }
 
 export const TAB_LABEL = { working: 'Working on', waiting: 'Waiting on you', decided: 'Decided' } as const;

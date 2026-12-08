@@ -3,9 +3,6 @@
  * module is imported, and nothing here runs in the server). It is Inbox code:
  * tests/inbox-api-table.test.ts holds docs/agent-guides/server-and-storage.md's
  * Inbox API table to it, and a new route module is added to ROUTE_FILES here.
- * The native app's parity surface reads the same list (`window:` entries,
- * scripts/mobile/surface.ts); keeping that in step is the mobile contract's
- * job, never an Inbox pull request's.
  *
  * The Inbox answers a request through one long chain of checks in
  * packages/server/inbox.ts and the route modules it calls. What is read:
@@ -210,6 +207,7 @@ function skipQuantifier(body: string, at: number, to: number): { quantifier: str
 /** Modules inbox.ts imports that compare request paths without serving them, each with why. */
 export const NOT_ROUTE_MODULES: Record<string, string> = {
   'packages/server/inbox-perf.ts': 'sorts requests into waiting ones for the timings; serves nothing',
+  'packages/server/inbox-tags-used.ts': "names the tag writes that mark the person as having used tags (threads', projects' tags and making a tag, which inbox-thread-tags.ts, inbox-project-tags.ts and inbox.ts serve); serves nothing",
   'packages/server/inbox-rex-far.ts': "reads a linked machine's answer to a forwarded Show in Rex (`/api/inbox/m/<machine>/rex/show`, which inbox-machines.ts serves); serves nothing",
   'packages/shared/star-ask.ts': "the plan, review and annotate servers' `/api/star-ask/*`; the Inbox takes only its helpers and serves `/api/inbox/star-ask`",
 };
@@ -276,11 +274,6 @@ export function windowRoutesFromCode(): WindowRoutes {
     .map((p) => p.replace(/\/$/, ''))
     .filter((p) => p !== '/api' && p !== '' && !routes.some((r) => r.startsWith(`${p}/`)));
   return { routes: [...new Set(routes)].filter((r) => !(r in NOT_SERVED)).sort(), families: [...new Set(families)].sort(), read: [...new Set(routes)].sort() };
-}
-
-/** Every entry the surface lists: the routes, then each family as `<prefix>/*`. */
-export function windowEntries(read = windowRoutesFromCode()): string[] {
-  return [...new Set([...read.routes, ...read.families.map((f) => `${f}/*`)])].sort();
 }
 
 export const API_DOC = 'docs/agent-guides/server-and-storage.md';

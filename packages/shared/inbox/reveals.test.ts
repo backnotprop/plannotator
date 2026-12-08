@@ -9,7 +9,9 @@
  * being passed by an offer), or showing while the line is not free.
  */
 import { describe, expect, test } from "bun:test";
-import { INBOX_REVEALS, REVEAL_PATIENCE_MS, REVEAL_SPACING_MS, revealAsideNow, revealLastShown, revealMayClaim, revealNext, revealNotNowAllowed, type RevealId, type RevealState } from "./reveals";
+import { INBOX_REVEALS, REVEAL_PATIENCE_MS, REVEAL_SPACING_MS, revealLastShown, type RevealId, type RevealState } from "./reveals";
+// The Board's offer is off since 2026-12-08; it stays these rules' example, in the line as it was (reveals-off.test.ts guards the off).
+import { revealAsideNow, revealMayClaim, revealNext, revealNotNowAllowed } from "./reveals-as-before.fixtures";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -26,7 +28,7 @@ describe("the order", () => {
   test("Snooze first, then the Board once Snooze is no longer open; nothing once both are spent", () => {
     // Code review's day-0 offer (approval "code-review-offer-card"), the update-day dialogs (approval
     // "inbox-one-time-dialogs"), then the offers. The code-review-only welcome ahead of all: due the day `--review` ran.
-    expect(INBOX_REVEALS.map((entry) => entry.id)).toEqual(["review_welcome", "code_review", "tab_icon", "theme_chooser", "view_choice", "list_intro", "sound", "voice", "snooze", "personal_agents", "priority", "board", "routines", "bro", "agent_rules", "grill_me_tip", "star"]);
+    expect(INBOX_REVEALS.map((entry) => entry.id)).toEqual(["review_welcome", "code_review", "tab_icon", "theme_chooser", "view_choice", "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "board", "routines", "bro", "agent_rules", "grill_me_tip", "star"]);
     expect(revealNext(state(), NOW)).toBe("snooze");
     expect(revealNext(state({ open: { snooze: false, board: true } }), NOW)).toBe("board");
     expect(revealNext(state({ open: { snooze: false, board: false } }), NOW)).toBeNull();

@@ -32,6 +32,7 @@ import { INBOX_SIDEBAR_DEFAULT } from "@plannotator/core/inbox-sidebar";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
 import { OLD_CLAUDE_CODE_GRACE_MS } from "@plannotator/shared/inbox/old-claude-code";
+import type { RevealId } from "@plannotator/shared/inbox/reveals";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { savedBytes, savedConfig } from "../../tests/helpers/saved-config";
@@ -119,6 +120,14 @@ interface Options {
   viewChoice?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
   codeReviewOffer?: boolean;
+  /** Grid's removal notice on or off (the Inbox's `gridNotice` test option). Absent: `GRID_REMOVAL_NOTICE_ON` decides. */
+  gridNotice?: boolean;
+  /**
+   * The line's entries shown or not (the Inbox's `revealShown` test option). Default: the Board's and Routines' offers
+   * shown, as before 2026-12-08, so these cases keep them as the line's examples; `{}` is the release's own line, where
+   * both are off ("the Board's and Routines' offers are off" below).
+   */
+  revealShown?: Partial<Record<RevealId, boolean>>;
   /**
    * The `--version` line of a stand-in `claude` (a /bin/sh script) on the agents' PATH, with Plannotator's Claude Code
    * plugin enabled in the agents' home. Absent: no `claude`, no plugin.
@@ -145,7 +154,8 @@ async function world(options: Options = {}) {
   const dataDir = join(root, "data");
   mkdirSync(dataDir, { recursive: true });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
-  for (const name of ["PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_URL_HOST", "PLANNOTATOR_UPDATE_CHECK"]) setEnv(name, undefined);
+  // PLANNOTATOR_EXPERIMENTAL turns Grid on from the shell: cleared, so "Grid off" here never depends on the developer's.
+  for (const name of ["PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_URL_HOST", "PLANNOTATOR_UPDATE_CHECK", "PLANNOTATOR_EXPERIMENTAL"]) setEnv(name, undefined);
   const days = options.days ?? 4;
   const config: Record<string, unknown> = {
     updateCheck: false,
@@ -235,6 +245,8 @@ async function world(options: Options = {}) {
     phones: false,
     version: options.version ?? RELEASE,
     ...(options.codeReviewOffer === undefined ? {} : { codeReviewOffer: options.codeReviewOffer }),
+    ...(options.gridNotice === undefined ? {} : { gridNotice: options.gridNotice }),
+    revealShown: options.revealShown ?? { board: true, routines: true },
     ...(options.tailnet ? { tailscale: fakeTailscale(options.tailnet === "tagged") } : {}),
     ...(options.upMs === undefined ? {} : { startedAtMs: Date.now() - options.upMs }),
     agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: agentEnv }),
@@ -769,6 +781,20 @@ describe("Routines: after three good days of sends, once, opt-in", () => {
     expect((await later.claim("routines", "rt-key-1")).show).toBe(true);
   });
 
+  test("off since 2026-12-08 (the release's own line): three good days and never decided, yet never next or claimed, not even by a page whose key an earlier claim kept; Settings still turns Routines on", async () => {
+    middayZone();
+    const w = await world({ config: decided, sends: goodDays(), revealShown: {} });
+    expect(await w.next()).toBeNull();
+    expect((await w.claim("routines", "rt-key-1")).show).toBe(false);
+    expect(w.saved().inboxReveals?.routines).toBeUndefined();
+    // Before the next world: a world points the data folder at itself, so this one's save would land in the later one's.
+    const saved = (await (await w.post("/api/inbox/settings", { scheduled_threads: { on: true } })).json()) as Json;
+    expect(saved.scheduled_threads.on).toBe(true);
+    expect(w.saved().inboxScheduledThreads).toBe(true);
+    const kept = await world({ config: { ...decided, inboxReveals: { ...decided.inboxReveals, routines: { shownAt: earlierToday(), key: "rt-key-1" } } }, sends: goodDays(), revealShown: {} });
+    expect((await kept.claim("routines", "rt-key-1")).show).toBe(false);
+  });
+
   for (const [name, options] of [
     ["only two good days", () => ({ config: decided, sends: [twoOn(3)[0]!, ...twoOn(2), ...twoOn(1)] })],
     ["the person's agents only, never their own sends", () => ({ config: decided })],
@@ -785,6 +811,29 @@ describe("Routines: after three good days of sends, once, opt-in", () => {
       expect(w.saved().inboxReveals?.routines).toBeUndefined();
     });
   }
+});
+
+describe("the Board's offer is off (the owner, 2026-12-08: \"Stop showing the intros; people turn them on in Settings\")", () => {
+  test("never decided, ten days and ten threads: never next or claimed, and the dialog behind it goes instead", async () => {
+    const off = await world({ days: 10, threads: 10, revealShown: {} });
+    expect(off.saved().inboxBoard).toBeUndefined();
+    expect(await off.next()).toBe("agent_rules");
+    expect((await off.claim("board")).show).toBe(false);
+    expect(off.saved().inboxReveals?.board).toBeUndefined();
+    // The same person on the line as it was: the Board first.
+    expect(await (await world({ days: 10, threads: 10 })).next()).toBe("board");
+  });
+
+  test("a page whose key an older Inbox's claim kept is not shown it again; the Settings switch still turns the Board on, and its first visit still shows the welcome once", async () => {
+    const at = new Date(Date.now() - 3 * DAY).toISOString();
+    const w = await world({ revealShown: {}, config: { inboxReveals: { board: { shownAt: at, key: "6a1d2b4c-board-tab" }, waitingSince: { board: at } } } });
+    expect((await w.claim("board", "6a1d2b4c-board-tab")).show).toBe(false);
+    expect(w.saved().inboxReveals.board).toEqual({ shownAt: at, key: "6a1d2b4c-board-tab" });
+    expect((await w.post("/api/inbox/settings", { board: { on: true } })).ok).toBe(true);
+    expect((await w.settings()).board).toEqual({ on: true });
+    expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: true });
+    expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: false });
+  });
 });
 
 describe("over the tailnet", () => {
@@ -1208,6 +1257,45 @@ describe("Code review's offer switched off (as from 0.29.6: the owner, \"I will 
     expect(saved.code_review).toEqual({ on: true });
     expect(w.saved().inboxCodeReview).toBe(true);
     expect((await w.settings()).code_review).toEqual({ on: true });
+  });
+});
+
+describe("Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE_ON`, held back)", () => {
+  const GRID_ON = { experimental: { grid: true } };
+
+  test("off: never next and never claimed, even with Grid on; nothing written for it, and the Board goes as before", async () => {
+    const w = await world({ gridNotice: false, config: GRID_ON });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice).toBeUndefined();
+    expect((await w.claim("board")).show).toBe(true);
+  });
+
+  test("on, Grid on: next ahead of the offers; one claim shows it and the server stamps it; never again", async () => {
+    const w = await world({ gridNotice: true, config: GRID_ON });
+    expect(await w.next()).toBe("grid_notice");
+    expect((await w.claim("grid_notice")).show).toBe(true);
+    expect(typeof w.saved().inboxReveals?.grid_notice?.shownAt).toBe("string");
+    expect(await w.next()).not.toBe("grid_notice");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    // Grid itself is untouched.
+    expect((await w.settings()).experimental.grid.on).toBe(true);
+  });
+
+  test("on, Grid on, shown long ago: never again, well past the gap; the line goes on to the Board", async () => {
+    const longAgo = new Date(Date.now() - 10 * DAY).toISOString();
+    const w = await world({ gridNotice: true, config: { ...GRID_ON, inboxReveals: { lastShownAt: longAgo, grid_notice: { shownAt: longAgo } } } });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice?.shownAt).toBe(longAgo);
+    expect(w.saved().inboxReveals?.lastShownAt).toBe(longAgo);
+  });
+
+  test("on, Grid off: never next and never claimed; the Board goes as before", async () => {
+    const w = await world({ gridNotice: true });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice).toBeUndefined();
   });
 });
 

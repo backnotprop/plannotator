@@ -15,12 +15,34 @@
 .ib-tpane.ib-phone .ib-tp-head { height: 52px; }
 .ib-tpane.ib-phone .ib-tp-title { font-size: var(--ib-fs-16, 16px); }
 
-/* The tabs: the window's segmented control, across the pane. */
-.ib-seg.ib-tp-tabs { flex: none; display: flex; margin: 12px 16px 4px; }
-.ib-tp-tabs .ib-seg-o { flex: 1 1 0; justify-content: center; min-width: 0; padding: 0 6px; white-space: nowrap; }
+/* The tabs: the window's segmented control, across the pane, on one line. Beside the thread, equal thirds while each
+   tab's words fit with their padding; a tab whose words need more (a long count) never gets narrower than its words
+   and padding (a flex item's own minimum), and the other two share the rest. */
+.ib-seg.ib-tp-tabs { flex: none; display: flex; flex-wrap: nowrap; margin: 12px 16px 4px; }
+.ib-tp-tabs .ib-seg-o { flex: 1 1 0; justify-content: center; padding: 0 6px; white-space: nowrap; }
 .ib-tp-tabs .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* A label is as wide as the wider of its two drawings (plain, and heavier when chosen), so choosing a tab never
+   moves the tabs. Both are reserved: with a hinted fallback font the plain words can be the wider ones (Linux without
+   Inter: 71 px plain, 70 px chosen). */
+.ib-tp-l { display: inline-flex; flex-direction: column; align-items: center; }
+.ib-tp-l::before, .ib-tp-l::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; pointer-events: none; user-select: none; }
+.ib-tp-l::before { font-weight: 400; }
+.ib-tp-l::after { font-weight: 550; }
 .ib-tp-n { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--muted-foreground); }
-.ib-tpane.ib-phone .ib-tp-tabs .ib-seg-o { height: 40px; font-size: var(--ib-fs-15, 15px); }
+/* A phone: each tab is its words' width plus an equal share of the rest, so every label has the same room on either
+   side. Equal thirds cannot hold the words there: "Waiting on you 2" is 123 px at 15 px, a third of a 390 px phone's
+   track 116. The room comes from that share (its padding is only a floor, so long counts still fit), and smaller
+   phones step the type down. */
+.ib-tpane.ib-phone .ib-tp-tabs .ib-seg-o { flex: 1 1 auto; height: 40px; padding: 0 2px; font-size: var(--ib-fs-15, 15px); }
+/* Drawn at 40 px, hit at 44 px and more: out to the track's edge and halfway across the gap between tabs. */
+.ib-tpane.ib-phone .ib-tp-tabs .ib-seg-o::after { content: ""; position: absolute; inset: -3px -1px; }
+@media (max-width: 389px) {
+  .ib-tpane.ib-phone .ib-tp-tabs .ib-seg-o { font-size: var(--ib-fs-14, 14px); }
+}
+@media (max-width: 359px) {
+  .ib-tpane.ib-phone .ib-seg.ib-tp-tabs { margin-inline: 8px; }
+  .ib-tpane.ib-phone .ib-tp-tabs .ib-seg-o { gap: 4px; font-size: var(--ib-fs-13, 13px); }
+}
 
 .ib-tp-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 28px; outline: none; }
 .ib-tp-body:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

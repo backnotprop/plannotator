@@ -11,6 +11,7 @@ import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, t
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { isCloudTarget, sessionNameAfter, useSessionNames } from './sessionNames';
 import { apartTails } from './sessionApart';
+import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 
 /**
  * The To picker (compose; approval "inbox-compose-to-picker"): a filter field
@@ -70,10 +71,9 @@ export function ToPicker({
     [machines, groups, start, home],
   );
   const [chosen, setChosen] = useState(opensOn ?? HERE);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const typing = query.trim() !== '';
   const many = all.length > 1;
-  const items = useMemo(() => toItems({ machines: all, chosen, query, expanded, current: start?.current ?? null }), [all, chosen, query, expanded, start?.current]);
+  const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
   // Folders of the same name in different places ("~/work/api", "~/oss/api"): their parent stays whole too, so the
   // rows tell them apart where the path is cut.
   const twins = useMemo(() => {
@@ -102,7 +102,6 @@ export function ToPicker({
   const pick = (option: ToItem | undefined) => {
     if (option?.type === 'start') onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
-    else if (option?.type === 'more') setExpanded((had) => new Set([...had, option.machine.key]));
   };
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   const optionId = (i: number) => `ib-cp-o-${uid}-${i}`;
@@ -252,14 +251,6 @@ export function ToPicker({
               </div>
             );
           }
-          if (item.type === 'more') {
-            const { hl: on, ...props } = rowProps(item);
-            return (
-              <div key={item.key} {...props} className={`ib-cp-opt ib-cp-st ib-cp-more${on ? ' ib-hl' : ''}`} data-compose-more-running={item.machine.key}>
-                {item.count} more running
-              </div>
-            );
-          }
           if (item.type === 'start') {
             const s = item.start;
             const { hl: on, ...props } = rowProps(item);
@@ -299,13 +290,15 @@ export function ToPicker({
           const name = phone ? null : nameOf(target);
           const cloud = isCloudTarget(target);
           const tail = name ? apart.get(target.session) : undefined;
+          // Where it lives, working, or when it started: what a phone's sheet says too (toRowWhen.ts).
+          const when = toRowWhen(target, parts);
           return (
             <div
               key={item.key}
               {...(asleep ? { role: 'option' as const, 'aria-selected': false, 'aria-disabled': 'true' as const } : props)}
               aria-label={
                 name
-                  ? `${name}, ${cloud ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}${tail ? `, ${tail}` : ''}`}${target.place ? `, ${target.place.line}` : cloud ? '' : target.busy && !parts ? ', working' : `, started ${whenTime(target.started_at)}`}`
+                  ? `${name}, ${cloud ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}${tail ? `, ${tail}` : ''}`}${toRowWhenSpoken(when)}`
                   : `${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${target.place ? `, ${target.place.line}` : started ? `, started ${started}` : ''}`
               }
               className={`ib-cp-opt${on ? ' ib-hl' : ''}`}
@@ -325,8 +318,10 @@ export function ToPicker({
                 <b className="ib-cp-oa">{hostLabel(target.host, target.runtime)}</b>
               )}
               {name ? (
-                <>
-                  {/* Its agent and project, muted, over the project and folder columns; the folder in its Tip. */}
+                // The name wins (inbox.css `.ib-cp-ok`): after it, one cell over the project, folder and time columns,
+                // where its agent and project give way first, then its time, shown whole or not at all.
+                <span className="ib-cp-ok" data-compose-named-end="">
+                  {/* Its agent and project, muted; the folder in its Tip. */}
                   <Tip content={cloud ? null : <ProjectTipText name={tail ? `${target.project.name} · ${tail}` : target.project.name} root={folder} />}>
                     {tail ? (
                       // What tells twins apart stays whole: "Claude Code · harbor" before it gives way first (inbox.css).
@@ -343,10 +338,10 @@ export function ToPicker({
                   {/* Where it lives (a Rex pane) where Rex says, else working, else when it started; a cloud agent: none. */}
                   <Tip content={target.place ? `${target.place.line} · started ${whenTime(target.started_at)}` : null}>
                     <span className="ib-cp-os" data-compose-started={target.place || cloud ? undefined : whenTime(target.started_at)} data-compose-place={target.place ? '' : undefined}>
-                      {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : cloud ? null : `· ${target.busy && !parts ? 'working' : whenTime(target.started_at)}`}
+                      {when?.kind === 'place' ? <bdi>{`· ${when.words}`}</bdi> : when ? `· ${when.words}` : null}
                     </span>
                   </Tip>
-                </>
+                </span>
               ) : (
                 <>
                   {target.label ? (

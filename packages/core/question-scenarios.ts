@@ -133,7 +133,7 @@ const isVerdictAndDetail = (cell: string): boolean => {
 
 /**
  * The tables among `lines` as the card's markdown renderer finds them
- * (`packages/ui/utils/parser.ts`): a run of lines starting with `|`, outside a
+ * (`packages/core/markdown-blocks.ts`): a run of lines starting with `|`, outside a
  * code fence, that ends at the first line that does not (GFM would continue a
  * row without a leading pipe; the renderer does not, so neither does this).
  */

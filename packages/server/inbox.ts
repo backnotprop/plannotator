@@ -276,6 +276,7 @@ import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { parseInboxContinues } from "./inbox-continuations";
 import { INBOX_CONTINUES_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
 import { createInboxFirstSeen } from "./inbox-first-seen";
@@ -289,6 +290,8 @@ import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect } from "./inbox-t3-wake";
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
+import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
+import { INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
@@ -334,6 +337,7 @@ import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
 import { priorityIntroOpen, priorityIntroUnused, priorityIntroUsed } from "./inbox-priority-intro";
 import { createInboxThreadTags } from "./inbox-thread-tags";
+import { createInboxTagsUsed, inboxTagsUsedIn, isInboxTagUse } from "./inbox-tags-used";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
@@ -353,6 +357,7 @@ import { changedFileOf } from "./inbox-pull-diff-files";
 import { snoozeIntroDue, snoozeIntroFirstUse, type SnoozeIntroSaved } from "./inbox-snooze-intro";
 import {
   CODE_REVIEW_OFFER_SHOWN,
+  GRID_REMOVAL_NOTICE_ON,
   INBOX_REVEALS,
   revealAgentNoteAgents,
   revealAgentNoteNew,
@@ -370,6 +375,7 @@ import {
   revealStampNotNow,
   revealWaitStarts,
   revealsWithCodeReviewOffer,
+  revealsWithShown,
   type RevealId,
   type RevealState,
 } from "@plannotator/shared/inbox/reveals";
@@ -748,6 +754,13 @@ export interface InboxServerOptions {
    * `CODE_REVIEW_OFFER_SHOWN`), so either state can be tested whichever way the release has it. Absent: the entry decides.
    */
   codeReviewOffer?: boolean;
+  /** Tests: Grid's removal notice on or off, over `GRID_REMOVAL_NOTICE_ON` (packages/shared/inbox/reveals.ts). Absent: that switch decides. */
+  gridNotice?: boolean;
+  /**
+   * Tests: entries of the line shown or not, over their `enabled` (packages/shared/inbox/reveals.ts `revealsWithShown`):
+   * the Board's and Routines' offers, off since 2026-12-08 (`BOARD_ROUTINES_OFFERS_SHOWN`), as the line's examples. Absent: the entries decide.
+   */
+  revealShown?: Partial<Record<RevealId, boolean>>;
   /** Tests: when this Inbox counts as started (`Date.now()` ms; the "Update Claude Code" dialog's start grace). Absent: now. */
   startedAtMs?: number;
   /** Branch reviews, decided here instead of config.json `inboxBranchReviews` (tests). Absent: config.json decides on every request. Only with Code review on. */
@@ -1330,6 +1343,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   sweepStaleInboxSendTemps(store.dir);
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
+  /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
+  const tagsUsed = createInboxTagsUsed({ loadConfig: () => loadConfig({ quiet: true }), saveConfig });
   const serverSession = createServerSessionNonce();
   // The requests the device door hands in, in-process, after it checked the device's token (inbox-devices.ts
   // `toWindow`), with the device that asked: a paired phone answers a permission prompt as a window does; a linked
@@ -2118,8 +2133,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         lookUp: (refs, found) => pullLookups.lookUp(refs, found),
       };
     },
-    // Bro mode: send_message's `body` field carries the line only while the person has it on.
-    broOn: () => broOn(),
+    // How agents write to you: send_message's `body` field carries the person's text while it is on.
+    writingStyle: () => inboxWritingStyleOf(loadConfig()),
     // Code review: submit_guide's `review` field is listed and served only while the person has it on.
     codeReviewOn: () => codeReviewOn(),
     // The person's own Inbox rules and reminder reach MCP sessions too, read on every connection.
@@ -2456,6 +2471,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // running agent stays listed in its own state, and its waiting count, "Waiting on you" and rank come from the
     // threads still listed.
     const ownAgents = agentsOf(allOwn, now, own.length === allOwn.length ? undefined : new Set(own.map((row) => row.thread_id)));
+    const projects = merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own);
+    const listTags = machineTags ? machineTags.tags : ownTags;
     return {
       serverSession,
       version,
@@ -2476,7 +2493,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       /** Checking for updates has failed for hours: the sidebar's quiet "Can't check for updates". Additive. */
       update_check_failing: updates.checkFailing(),
       notice: portChanged ? "The Inbox moved to a new port: allow notifications again on this page." : null,
-      projects: merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own),
+      projects,
       project: projectFilter,
       // `?archived=exclude` (the window): archived threads leave every section,
       // Quiet included, and Settings lists them (GET /api/inbox/threads/archived).
@@ -2506,7 +2523,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * The live tags, oldest first (approval "inbox-thread-tags"): the sidebar's Tags and the Add tag list. Additive.
        * Merged: one per name across the machines, each with `machines`, its id on every machine that holds it.
        */
-      tags: machineTags ? machineTags.tags : ownTags,
+      tags: listTags,
+      /**
+       * The person has used tags (inbox-tags-used.ts): marked once, by their tag write or the first read that finds
+       * their tags (`tagsOf`: every thread in a live tag, archived ones included), so the window's Add tag stays after the last tag goes. Additive.
+       */
+      tags_used: tagsUsed.seen(() => tagsOf.size > 0 || inboxTagsUsedIn(listTags, rows, projects)),
       /** "Show tag colors" and the person's own colours (inbox-tag-colours.ts); merged: over every machine that takes them. Additive. */
       tag_colours: merged ? inboxTagColoursOf([store.tagColours(), ...machines.tagColourLists()]) : store.tagColours(),
       ...(merged ? { self: machines.selfId, machines: machines.machinesView() } : {}),
@@ -3877,24 +3899,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
-   * Bro mode (approval "bro-mode", 2026-11-05): on only when the person turned it on (config.json `inboxBro`). Off or
-   * unset: agent text is byte-equal to what it was before.
-   */
-  const broOn = () => loadConfig().inboxBro === true;
-  const saveBro = (input: unknown, validateOnly = false) => {
-    if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
-      throw new InboxError("validation_error", "bro: { on: boolean }.", { field: "bro" });
-    }
-    const on = (input as { on: boolean }).on;
-    if (validateOnly) return { on: broOn() };
-    const was = broOn();
-    saveConfig({ inboxBro: on });
-    if ((loadConfig().inboxBro === true) !== on) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
-    if (was !== broOn()) for (const listener of capabilityListeners) listener();
-    return { on: broOn() };
-  };
-
-  /**
    * Floating reply drafts (approval "inbox-reply-floaters"; the owner, 2026-11-08: off by default): on only when the
    * person turned it on (config.json `inboxFloatDrafts`). Off or unset, a reply draft stays in Drafts and never floats
    * in the corner. A window preference, so nothing an agent reads changes. `event: capabilities` names it only while it
@@ -4111,8 +4115,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * a test's `board` option decides it too.
    */
   const boardUndecided = () => INBOX_CARD_ACTION_ON && options.board === undefined && loadConfig().inboxBoard === undefined;
-  /** Bro mode's offer, while config.json `inboxBro` is unset (the person never decided). */
-  const broUndecided = () => loadConfig().inboxBro === undefined;
   /** The personal agents dialog: open while no personal agent is connected (core/inbox-personal-agents.ts). */
   const noPersonalAgent = () => !personalAgentConnectedHere({ dataDir, config: loadConfig(), store });
   const agentRulesUnset = () => {
@@ -4120,9 +4122,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return INBOX_PROMPT_HOSTS.every((host) => inboxReminderRulesText(config, host) === null);
   };
   // Code review's one-time offer shown at all (`CODE_REVIEW_OFFER_SHOWN`, off since 0.29.6; a test may decide it), and
-  // the line's queue with the offer as that says: every reveal rule below reads this queue.
+  // the line's queue with the offer as that says (and a test's `revealShown`): every reveal rule below reads this queue.
   const codeReviewOfferShown = options.codeReviewOffer ?? CODE_REVIEW_OFFER_SHOWN;
-  const revealTable = revealsWithCodeReviewOffer(codeReviewOfferShown);
+  // Grid's removal notice too (`GRID_REMOVAL_NOTICE_ON`, held back; a test may decide it, by `gridNotice` or `revealShown`).
+  const revealTable = revealsWithShown({ grid_notice: options.gridNotice ?? GRID_REMOVAL_NOTICE_ON, ...options.revealShown }, revealsWithCodeReviewOffer(codeReviewOfferShown));
+  /** The entry is on in this Inbox's queue: an entry off (the Board's and Routines' offers, Grid's notice while held) is never open, next or claimed. */
+  const revealShown = (id: RevealId) => revealTable.some((entry) => entry.id === id && entry.enabled);
   // Who Code review's offer is for, decided at the first release start that shows it, as the tab icon's is
   // (inbox-code-review-offer.ts): someone who used an earlier Inbox is marked due; a fresh install never sees it.
   if (codeReviewOfferShown && normalizeStableVersion(version) !== null) {
@@ -4170,8 +4175,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agent_rules: agentRulesUnset,
     personal_agents: noPersonalAgent,
     priority: priorityIntroIsOpen,
-    // Bro mode (approval "bro-mode"): offered while config.json `inboxBro` is unset; its need (heavy use) is the queue's.
-    bro: broUndecided,
+    // Bro mode's offer is off (`BRO_OFFER_SHOWN`: the writing style, on for everyone, replaced it, 2026-12-08), so the
+    // queue's guard (`revealShown`) never opens or claims it. Listed only so an older page's claim answers `show: false`
+    // rather than 422; there is no switch left to be undecided. Its old `inboxReveals.bro` stamps still parse.
+    bro: () => false,
     // The grill-me tip (shared/inbox/grill-me-tip.ts): nothing to decide, so open until shown; its need (the gap) is
     // read in `revealState`, only while it is unshown and could go today.
     grill_me_tip: () => true,
@@ -4187,6 +4194,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // icon dialog is still due (the owner, 2026-11-10: "it can't compete with the favicon one… The favicon one should
     // come first"): closed until that one is shown or a favicon is chosen, so patience cannot let it pass.
     theme_chooser: () => themeChooserUndecided() && !(tabIconUndecided() && !lineOfferSaved("tab_icon")?.shownAt),
+    // Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE`, held back while `GRID_REMOVAL_NOTICE_ON` is false): open
+    // while Grid is on here (config or PLANNOTATOR_EXPERIMENTAL), read live; its one showing is the line's stamp.
+    grid_notice: () => gridOn(),
   };
   type LineOfferSaved = { shownAt?: string; key?: string };
   const lineOfferSaved = (id: RevealId): LineOfferSaved | undefined => (loadConfig().inboxReveals as Record<string, LineOfferSaved | undefined> | undefined)?.[id];
@@ -4259,7 +4269,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       voice: voiceIntroOpen(),
       snooze: snoozeIntroDue(snooze, now, snoozeIntroRelease),
       // Every undecided owner (the owner: "the board we just show every user"), also someone who saw the first-visit
-      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). The Checklist's dialog
+      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). Unreachable while
+      // `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers can return by flipping it. The Checklist's dialog
       // (approval "inbox-checklist-reveal") is retired: the Checklist is on for everybody (2026-12-04).
       // The offers are read below, once the line's stamps are known.
     };
@@ -4286,8 +4297,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launchDue: launchQueue.holdsLine(),
     };
     // The offers, each one's "undecided" while unshown. They read the state above (Routines' walk waits while the line
-    // would refuse it anyway), so they come after it.
-    for (const [id, undecided] of Object.entries(lineOffers)) open[id as RevealId] = !lineOfferSaved(id as RevealId)?.shownAt && undecided!(state, now);
+    // would refuse it anyway), so they come after it. An entry off in the queue is not read (Routines' walk of the store).
+    for (const [id, undecided] of Object.entries(lineOffers)) open[id as RevealId] = revealShown(id as RevealId) && !lineOfferSaved(id as RevealId)?.shownAt && undecided!(state, now);
     // Code review only (inboxAgentWords): no dialog offers a full-Inbox feature (each stays open for the full Inbox).
     const words = reviewOnly.words();
     for (const id of Object.keys(open) as RevealId[]) if (open[id] && !words.reveal(id)) open[id] = false;
@@ -4329,6 +4340,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * draws the dialog. `key` (the page's own, kept with the stamp): the same page's retry after a lost answer gets
    * `show: true` again, without a write, while the feature is still undecided; any other key, window or device does not.
    * `agent_note`: the agent note (a setup dialog), the owner's on any of their devices: the line's gap, not an offer's Not now.
+   * The Board's and Routines' claims are unreachable while `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers
+   * can return by flipping it.
    */
   const claimReveal = (
     id: RevealId | "agent_note",
@@ -4340,7 +4353,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (id === "agent_note") return claimAgentNote(load, agents);
     if (id === "snooze") return claimSnoozeIntro(load);
     const undecided = lineOffers[id];
-    if (!undecided || !snoozeIntroRelease) return false;
+    // An entry off in the queue is never claimed, not even by the page whose key an earlier claim kept.
+    if (!undecided || !snoozeIntroRelease || !revealShown(id)) return false;
     if (key && lineOfferSaved(id)?.key === key) return undecided();
     const now = new Date();
     // A theme picked elsewhere (plan review, code review) since the last look: marked now, so the claim is refused for good.
@@ -4766,8 +4780,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launch: launch.settingsState(),
     /** The Checklist shown in the window (config.json `inboxSteps`): on unless the person turned it off. */
     steps: { on: stepsOn() },
-    /** Bro mode (config.json `inboxBro`): off unless the person turned it on. */
-    bro: { on: broOn() },
     /** Agent status (config.json `inboxAgentStatus`): off unless the person turned it on. */
     agent_status: { on: agentStatus.on() },
     /** Floating reply drafts (config.json `inboxFloatDrafts`): off unless the person turned it on. */
@@ -5039,7 +5051,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // read), a linked computer's flip taken here too (saveDecisionMode says "decision_mode"). Grid (`experimental`,
           // which still carries decision_mode for an older window): only when it was the change.
           const deciding = decisionModeOn();
-          const frame = { board: { on: boardOn() }, ...(!deciding || changed === "decision_mode" ? { decision_mode: { on: deciding } } : {}), steps: { on: stepsOn() }, bro: { on: broOn() }, ...(floats || changed === "float_drafts" ? { float_drafts: { on: floats } } : {}), ...(changed === "mark_read_warning" ? { mark_read_warning: { on: markReadWarningOn() } } : {}), ...(changed === "split_view" ? { split_view: { on: splitViewOn() } } : {}), ...(changed === "thread_ticks" ? { thread_ticks: { on: threadTicksOn() } } : {}), ...(changed === "experimental" ? { experimental: experimentalState() } : {}), code_review: { on: codeReviewOn() }, ...(reviewOnly.chosen() ? reviewOnly.wire() : {}), canvas: { on: canvasCap.on() }, ...systemWire(), ...chapterDiagramsWire(), ...capabilitiesFrame(capabilities, changed === "seam", via === "local" && !fromDeviceDoor.has(req)) };
+          const frame = { board: { on: boardOn() }, ...(!deciding || changed === "decision_mode" ? { decision_mode: { on: deciding } } : {}), steps: { on: stepsOn() }, ...(floats || changed === "float_drafts" ? { float_drafts: { on: floats } } : {}), ...(changed === "mark_read_warning" ? { mark_read_warning: { on: markReadWarningOn() } } : {}), ...(changed === "split_view" ? { split_view: { on: splitViewOn() } } : {}), ...(changed === "thread_ticks" ? { thread_ticks: { on: threadTicksOn() } } : {}), ...(changed === "experimental" ? { experimental: experimentalState() } : {}), code_review: { on: codeReviewOn() }, ...(reviewOnly.chosen() ? reviewOnly.wire() : {}), canvas: { on: canvasCap.on() }, ...systemWire(), ...chapterDiagramsWire(), ...capabilitiesFrame(capabilities, changed === "seam", via === "local" && !fromDeviceDoor.has(req)) };
           // Routines: while on, and to the save that turned them off.
           if (scheduledCap.on() || changed === "scheduled_threads") Object.assign(frame, scheduledCap.wire());
           send(`event: capabilities\ndata: ${JSON.stringify(frame)}\n\n`);
@@ -5631,6 +5643,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
+    wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
     uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session)],
@@ -5761,7 +5775,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hold: offHold,
     startedHere: (session) => launchedAntigravity().has(session),
     onFound: (conversation) => void antigravityNames.refresh(conversation),
+    // A hand-over's server refused: its listed agy is re-checked now (a reused pid drops it).
+    linkRefused: () => void antigravityHandovers.look(),
     ...options.antigravityWake,
+  });
+  // An agy CLI conversation is listed from its hand-over alone, before any Inbox call, while its agy runs
+  // (inbox-antigravity-handovers.ts): the command tells this Inbox, and the links folder is looked at besides.
+  // Not on Windows (no owner, mode or `ps` to check there): listed at its first Inbox call, as before.
+  const antigravityHandovers = createAntigravityHandovers({
+    linksDir: join(farHosts.store.dir, ...INBOX_ANTIGRAVITY_LINKS_FOLDER),
+    admit: antigravityHandoverAdmit({ wake: antigravityWake, live, names: antigravityNames }),
+    gone: (conversation) => antigravityWake.ended(conversation),
+    // One the Inbox started itself is there through its own path.
+    skip: (conversation) => launchedAntigravity().has(conversation),
   });
 
   // The T3 Code wake: the person's items for a T3 thread go in as a T3 turn, through T3's `t3` command on this
@@ -6220,7 +6246,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Code review only holds Code review on here: neither given nor taken then (inbox-review-only.ts), so a linked computer is never changed by it, nor ends it.
       code_review: { on: codeReviewOn, chosen: chosen((c) => c.inboxCodeReview), shared: () => options.codeReview === undefined && reviewOnlyShares("code_review", reviewOnly.on()), apply: (on) => saveCodeReview({ on }) },
       chapter_diagrams: { on: chapterDiagramsOn, chosen: chosen((c) => c.inboxChapterDiagrams), shared: () => options.chapterDiagrams === undefined, apply: (on) => saveChapterDiagrams({ on }) },
-      bro: { on: broOn, chosen: chosen((c) => c.inboxBro), shared: () => true, apply: (on) => saveBro({ on }) },
       float_drafts: { on: floatDraftsOn, chosen: chosen((c) => c.inboxFloatDrafts), shared: () => true, apply: (on) => saveFloatDrafts({ on }) },
       decision_mode: { on: decisionModeOn, chosen: chosen((c) => (typeof c.inboxDecisionMode === "boolean" ? c.inboxDecisionMode : (c.experimental as Record<string, unknown> | undefined)?.decisionMode)), shared: () => !inboxDecisionModeEnvOff(), apply: (on) => saveDecisionMode({ on }) },
       grid: { on: gridOn, chosen: chosen((c) => savedExperimental(c, "grid")), shared: () => experimentalFree("grid"), apply: (on) => saveExperimental({ grid: on }) },
@@ -7336,6 +7361,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const off = sessionsOff.refresh(body.session);
         if (!off) for (const wake of [codexWake, qwenWake, t3Wake, antigravityWake]) void wake.sweep();
         return json({ off });
+      }
+      // `plannotator inbox antigravity` wrote a hand-over: look at it now (inbox-antigravity-handovers.ts). Only the
+      // conversation id comes; the file is read here, and nothing about it is answered.
+      if (path === "/api/inbox/control/antigravity-link") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = (await req.json().catch(() => null)) as { conversation?: unknown } | null;
+        if (!isAntigravityConversationId(body?.conversation)) return json({ error: "Name the conversation." }, 400);
+        void antigravityHandovers.notice(body.conversation);
+        return json({ ok: true });
       }
       // `plannotator inbox link`: offer, link, unlink and list linked machines (inbox-machines.ts).
       if (path.startsWith("/api/inbox/control/machines")) {
@@ -8551,7 +8585,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.board === undefined &&
           body.decision_mode === undefined &&
           body.steps === undefined &&
-          body.bro === undefined &&
           body.agent_status === undefined &&
           body.float_drafts === undefined &&
           body.mark_read_warning === undefined &&
@@ -8569,7 +8602,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
@@ -8617,7 +8650,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.board !== undefined) saveBoard(body.board, true);
         if (body.decision_mode !== undefined) saveDecisionMode(body.decision_mode, true);
         if (body.steps !== undefined) saveSteps(body.steps, true);
-        if (body.bro !== undefined) saveBro(body.bro, true);
         if (body.agent_status !== undefined) agentStatus.save(body.agent_status, true);
         if (body.float_drafts !== undefined) saveFloatDrafts(body.float_drafts, true);
         if (body.mark_read_warning !== undefined) saveMarkReadWarning(body.mark_read_warning, true);
@@ -8656,7 +8688,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const board = body.board === undefined ? { on: boardOn() } : saveBoard(body.board);
         const decisionMode = body.decision_mode === undefined ? decisionModeWire() : saveDecisionMode(body.decision_mode);
         const steps = body.steps === undefined ? { on: stepsOn() } : saveSteps(body.steps);
-        const bro = body.bro === undefined ? { on: broOn() } : saveBro(body.bro);
         const agentStatusNow = body.agent_status === undefined ? { on: agentStatus.on() } : agentStatus.save(body.agent_status);
         const floatDrafts = body.float_drafts === undefined ? { on: floatDraftsOn() } : saveFloatDrafts(body.float_drafts);
         const markReadWarning = body.mark_read_warning === undefined ? { on: markReadWarningOn() } : saveMarkReadWarning(body.mark_read_warning);
@@ -8683,7 +8714,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {
@@ -9953,8 +9984,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // through, the one-time Snooze announcement never shows (approval "inbox-snooze-announce"). snoozes.json cannot say
   // so: it deletes itself with the last snooze.
   const handleMarkingSnoozes = async (req: Request, via: RequestVia): Promise<Response> => {
-    const ask = req.method === "POST" && INBOX_SNOOZE_WRITE.test(new URL(req.url, "http://127.0.0.1").pathname) ? req.clone() : null;
+    const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    const ask = req.method === "POST" && INBOX_SNOOZE_WRITE.test(pathname) ? req.clone() : null;
+    // The same for tags, by the same routes (inbox-tags-used.ts): the person's first tag write marks them used.
+    const tagUse = isInboxTagUse(req.method, pathname);
     const response = await handle(req, via);
+    if (tagUse && response.ok) tagsUsed.mark();
     if (ask && response.ok) {
       const body = (await ask.json().catch(() => null)) as { until?: unknown } | null;
       if (typeof body?.until === "string") markSnoozeUsed();
@@ -10316,6 +10351,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     t3Wake.stop();
     t3Local.stop();
     antigravityWake.stop();
+    antigravityHandovers.stop();
     vibeWake.stop();
     antigravityStartedWake.stop();
     orcaWake.stop();
@@ -10378,15 +10414,16 @@ function seenFields(body: Record<string, unknown>): { reportAt?: string | null; 
 }
 
 /**
- * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`. Its rows
- * take their colours from each tag's `look` on its next list read, and "Show tag colors" off takes the looks away.
+ * A paired phone's list keeps the keys it has always had (inbox-devices.test.ts pins them): no `tag_colours`, no
+ * `tags_used` (phones do not tag). Its rows take their colours from each tag's `look` on its next list read, and
+ * "Show tag colors" off takes the looks away.
  */
-function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean } }>(list: T): Omit<T, "tag_colours"> {
-  const { tag_colours, ...rest } = list;
+function phoneList<T extends { tags: readonly object[]; tag_colours: { show: boolean }; tags_used: boolean }>(list: T): Omit<T, "tag_colours" | "tags_used"> {
+  const { tag_colours, tags_used: _tagsUsed, ...rest } = list;
   if (tag_colours.show) return rest;
   const tags = list.tags.map((tag) => {
     const { look: _look, ...plain } = tag as { look?: unknown };
     return plain;
   });
-  return { ...rest, tags } as Omit<T, "tag_colours">;
+  return { ...rest, tags } as Omit<T, "tag_colours" | "tags_used">;
 }

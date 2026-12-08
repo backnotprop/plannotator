@@ -172,6 +172,9 @@ packages/inbox/components/stalePageNotice.test.tsx
 packages/inbox/components/reconnectingLine.test.tsx
 packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
+packages/inbox/thread/questionsOnlySwitch.test.tsx
+packages/inbox/thread/questionsOnlyView.test.tsx
+packages/inbox/thread/questionsOnlyWays.test.tsx
 packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx
 packages/inbox/components/inboxLabelsCase.test.tsx
@@ -1113,6 +1116,7 @@ packages/inbox/projectIconSets.test.tsx
 packages/inbox/animateProjectIconProject.test.tsx
 packages/inbox/projectTagsFilter.test.tsx
 packages/inbox/tagWritesPending.test.tsx
+packages/inbox/tagsHiddenUntilUsed.test.tsx
 packages/inbox/runCardLive.test.tsx
 packages/ui/components/Viewer.footnotesAutolinks.test.tsx
 packages/inbox/markAllReadList.test.tsx
@@ -1135,6 +1139,7 @@ packages/inbox/commentBoxFiles.test.tsx
 packages/inbox/commentRowFiles.test.tsx
 packages/inbox/sidebarStickyHeadings.test.tsx
 packages/inbox/grid/gridPage.test.tsx
+packages/inbox/grid/gridNotice.test.tsx
 packages/inbox/grid/gridPicks.test.tsx
 packages/inbox/listNudge.test.tsx
 packages/inbox/titleFilter.test.tsx
@@ -1200,3 +1205,5 @@ packages/inbox/rowHoverActs.test.tsx
 packages/inbox/listFlipRenders.test.tsx
 packages/inbox/linkedMarkdownCopy.dom.test.tsx
 packages/inbox/compose/sessionNames.test.tsx
+packages/inbox/compose/toRowWhenSheet.test.tsx
+packages/inbox/phoneFootOneRow.test.tsx

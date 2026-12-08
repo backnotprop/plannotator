@@ -7803,6 +7803,9 @@
             }
           ]
         },
+        "open_asks": {
+          "type": "number"
+        },
         "doing": {
           "anyOf": [
             {
@@ -8865,6 +8868,9 @@
         },
         "tag_colours": {
           "$ref": "#/$defs/InboxTagColours"
+        },
+        "tags_used": {
+          "type": "boolean"
         }
       },
       "required": [

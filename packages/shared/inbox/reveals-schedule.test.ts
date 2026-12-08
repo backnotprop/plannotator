@@ -25,25 +25,19 @@ import {
   INBOX_REVEALS,
   REVEAL_RETIRE_MS,
   REVEAL_SPACING_MS,
-  revealAgainAt,
   revealAgentNoteAgents,
   revealAgentNoteNew,
-  revealAhead,
-  revealAsideNow,
   revealHeavyUse,
   revealLineFree,
-  revealMayClaim,
-  revealNext,
-  revealNotNowAllowed,
   revealStamp,
   revealStampNotNow,
-  revealWaitStarts,
   revealsWithCodeReviewOffer,
   type RevealEntry,
   type RevealId,
   type RevealState,
   type RevealsSaved,
 } from "./reveals";
+import { AS_BEFORE, revealAgainAt, revealAhead, revealAsideNow, revealMayClaim, revealNext, revealNotNowAllowed, revealWaitStarts } from "./reveals-as-before.fixtures";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -54,15 +48,16 @@ const at = (day: number, hour: number) => new Date(2026, 10, 2 + day, hour, 0, 0
 const BRO: RevealId = "bro";
 const VIEW_CHOICE: RevealId = "view_choice";
 const GRILL_ME: RevealId = "grill_me_tip";
-const TABLE: readonly RevealEntry[] = INBOX_REVEALS;
+/** The queue with the Board's, Routines' and Bro mode's offers shown, as before 2026-12-08: the examples these days of use run. */
+const TABLE: readonly RevealEntry[] = AS_BEFORE;
 /** The queue with Code review's offer shown, whichever way the release has it (`CODE_REVIEW_OFFER.enabled`). */
-const OFFER_ON = revealsWithCodeReviewOffer(true);
+const OFFER_ON = revealsWithCodeReviewOffer(true, AS_BEFORE);
 /** The queue with it off, as from 0.29.6. */
-const OFFER_OFF = revealsWithCodeReviewOffer(false);
+const OFFER_OFF = revealsWithCodeReviewOffer(false, AS_BEFORE);
 
-test("Bro mode is registered in the real queue as the owner's order places it (2026-11-10): right after Routines (the Checklist's retired place), an offer for heavy use, never on day 0 or 1", () => {
-  const after = INBOX_REVEALS.findIndex((entry) => entry.id === "routines") + 1;
-  expect(INBOX_REVEALS[after]).toEqual({ id: BRO, kind: "offer", tenureMs: 2 * DAY, minThreads: 0, heavyUse: true, enabled: true });
+test("Bro mode is registered in the queue as the owner's order places it (2026-11-10): right after Routines (the Checklist's retired place), an offer for heavy use, never on day 0 or 1 (shown as before; off since 2026-12-08, reveals-off.test.ts)", () => {
+  const after = AS_BEFORE.findIndex((entry) => entry.id === "routines") + 1;
+  expect(AS_BEFORE[after]).toEqual({ id: BRO, kind: "offer", tenureMs: 2 * DAY, minThreads: 0, heavyUse: true, enabled: true });
 });
 
 test("the view choice is registered in the real queue in List view's old place (the owner's order, 2026-11-10): right after the themes dialog, no tenure, five threads, an offer, ahead at its moment; List view's own entry is retired", () => {
@@ -85,10 +80,10 @@ test("the grill-me tip is registered beside the line, waiting for every other ca
 
 test("the same-day group, in the owner's order (2026-11-10): the tab icon, themes, the view choice, Rows, the sound, voice, none with a tenure; then the later group, each with one", () => {
   const ids = INBOX_REVEALS.filter((entry) => !entry.aside && entry.id !== "code_review" && entry.id !== "review_welcome").map((entry) => entry.id);
-  expect(ids).toEqual(["tab_icon", "theme_chooser", VIEW_CHOICE, "list_intro", "sound", "voice", "snooze", "personal_agents", "priority", "board", "routines", BRO, AGENT_RULES]);
+  expect(ids).toEqual(["tab_icon", "theme_chooser", VIEW_CHOICE, "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "board", "routines", BRO, AGENT_RULES]);
   const tenure = (id: RevealId) => INBOX_REVEALS.find((entry) => entry.id === id)!.tenureMs;
-  expect(ids.slice(0, 6).map(tenure)).toEqual([0, 0, 0, 0, 0, 0]);
-  expect(ids.slice(6).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
+  expect(ids.slice(0, 7).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  expect(ids.slice(7).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
   expect(INBOX_REVEALS.find((entry) => entry.id === "tab_icon")).toEqual({ id: "tab_icon", kind: "update", tenureMs: 0, minThreads: 0, enabled: true });
 });
 
@@ -745,11 +740,11 @@ describe("the line's rules", () => {
 });
 
 describe("Routines: three good days, then only the line's gap", () => {
-  test("registered after the Board and before Bro mode: an offer, two days' tenure, no thread minimum, no day of its own", () => {
+  test("registered after the Board and before Bro mode: an offer, two days' tenure, no thread minimum, no day of its own (off since 2026-12-08)", () => {
     const place = INBOX_REVEALS.findIndex((entry) => entry.id === "routines");
     expect(INBOX_REVEALS[place - 1]!.id).toBe("board");
     expect(INBOX_REVEALS[place + 1]!.id).toBe(BRO);
-    expect(INBOX_REVEALS[place]).toEqual({ id: "routines", kind: "offer", tenureMs: 2 * DAY, minThreads: 0, enabled: true });
+    expect(INBOX_REVEALS[place]).toEqual({ id: "routines", kind: "offer", tenureMs: 2 * DAY, minThreads: 0, enabled: false });
   });
 
   // The owner, 2026-11-17, on the day of its own it first had: "Feel like this shouldn't be huge blocker, just separate

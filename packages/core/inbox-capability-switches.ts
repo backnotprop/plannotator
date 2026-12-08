@@ -12,7 +12,6 @@ export const INBOX_CAPABILITY_SWITCHES = [
   { key: "code_review", name: "Code review", agent: "code_review" },
   { key: "chapter_diagrams", name: "Chapter diagrams", agent: "chapter_diagrams" },
   { key: "system", name: "System", agent: "system" },
-  { key: "bro", name: "Bro mode", agent: "bro_mode" },
   { key: "float_drafts", name: "Float reply drafts", agent: "float_drafts" },
   { key: "canvas", name: "Canvas", agent: "canvas" },
   // An experimental one: the settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`.
@@ -32,7 +31,7 @@ export const INBOX_SYSTEM_SWITCH_SHOWN: boolean = false;
 /**
  * Whether agents are told of Swarm (docs/agent-guides/inbox-swarm.md). It ships hidden: experimental, off by default,
  * with no announcement (the owner, 2026-12-02), so `plannotator inbox capability` neither lists nor turns it and
- * `plannotator inbox --help` does not name it; the person turns it in Settings → Capabilities → Experimental, as Grid.
+ * `plannotator inbox --help` does not name it; the person turns it in Settings → Capabilities → Experimental (Grid's switch is in Deprecated).
  * Set it to true when Swarm is announced.
  */
 export const INBOX_SWARM_AGENT_SWITCH_SHOWN: boolean = false;
@@ -70,7 +69,6 @@ export const INBOX_CAPABILITY_SET_KEYS = [
   "scheduled_threads",
   "code_review",
   "chapter_diagrams",
-  "bro",
   "float_drafts",
   "decision_mode",
   "grid",

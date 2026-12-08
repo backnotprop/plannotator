@@ -4851,6 +4851,12 @@ export interface InboxPromptsSettings {
      */
     mcp?: { room: number; rooms: Record<InboxMcpTier, number>; dropped: InboxMcpTier[]; reminder_dropped: InboxMcpTier[] };
   };
+  /**
+   * How agents write to you (config.json `inboxWritingStyle`): `text` the text in effect ('' off), `own` whether the
+   * person chose it (false: the default, never changed), `default` Plannotator's sentence, `max` the cap. Absent from
+   * an older Inbox.
+   */
+  writing_style?: { text: string; own: boolean; default: string; max: number };
 }
 
 export interface InboxRulesUnsent {
@@ -4871,6 +4877,8 @@ export interface InboxPromptsChange {
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
   };
   guide?: string | null;
+  /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */
+  writing_style?: string | null;
 }
 
 /** Who turns a voice clip into text: Codex's ChatGPT login, or an OpenAI API key. */
