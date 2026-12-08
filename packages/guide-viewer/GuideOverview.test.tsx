@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { CodeGuideData, GuideOverviewDiagram } from '@plannotator/core/guide';
+import type { CodeGuideData, GuideOverviewDiagram, GuideTimelineEntry } from '@plannotator/core/guide';
 import { FIXTURE_V2_OVERVIEW, FIXTURE_V1_LOCAL } from '@plannotator/core/guide-format-fixtures';
 import type { DiffFile } from './types';
 import { GuideHostProvider, type GuideHostValue } from './host';
@@ -215,6 +215,40 @@ describe('guide overview (format version 2)', () => {
     host?.remove();
     await mount(<GuideViewer snapshot={FIXTURE_V1_LOCAL} DiffRenderer={FakeDiffRenderer as never} getDiffRendererProps={() => ({})} />);
     expect(overviewEl()).toBeNull();
+  });
+});
+
+describe('guide overview timeline (format version 6)', () => {
+  // Local wall-clock times, so the day grouping holds in any time zone.
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 5).toISOString();
+  const timeline: GuideTimelineEntry[] = [
+    { at: at(8, 16), kind: 'commit', title: 'fix: sync after restart', author: 'ana', sha: 'e43d8dd0123', url: 'https://github.com/o/r/commit/e43d8dd', detail: 'See [the call](code:src/deliver.ts#L2).', highlight: true },
+    { at: at(8, 11), kind: 'commit', title: 'refactor: gate the scope', author: 'ana', sha: '7a91c04', highlight: true },
+    { at: at(7, 10), kind: 'review', title: 'bo', sha: 'bea3cd6', verdict: 'changes_requested' },
+    { at: at(4, 15), kind: 'commit', title: 'chore: bump', author: 'ana', sha: 'bea3cd6' },
+  ];
+  const guide: CodeGuideData = { ...GUIDE, overview: { text: 'How it fits.', timeline } };
+  const timelineEl = () => overviewEl()!.querySelector('[data-guide-timeline]')!;
+
+  test.skipIf(!hasDom)('draws the entries in the given order, grouped by local day, beside the words', async () => {
+    const revealed: unknown[][] = [];
+    await mount(<View guide={guide} value={hostValue({ onRevealFile: (...args) => revealed.push(args) })} />);
+    expect(timelineEl().querySelector('ol')!.getAttribute('aria-label')).toBeTruthy();
+    const titles = [...timelineEl().querySelectorAll('[data-guide-timeline-entry]')].map((e) => e.querySelector('.font-medium')!.textContent);
+    expect(titles).toEqual(timeline.map((e) => e.title));
+    const days = [...timelineEl().querySelectorAll('[data-guide-timeline-day]')].map((d) => d.querySelectorAll('[data-guide-timeline-entry]').length);
+    expect(days).toEqual([2, 1, 1]);
+    const entries = [...timelineEl().querySelectorAll('[data-guide-timeline-entry]')];
+    expect(entries.map((e) => e.hasAttribute('data-highlight'))).toEqual([true, true, false, false]);
+    expect(entries[2]!.getAttribute('data-guide-timeline-entry')).toBe('review');
+    expect(entries[2]!.textContent).toContain('Changes requested');
+    expect(entries[0]!.querySelector('time')!.getAttribute('dateTime')).toBe(timeline[0]!.at);
+    const sha = entries[0]!.querySelector('a')!;
+    expect(sha.textContent).toBe('e43d8dd');
+    expect(sha.getAttribute('href')).toBe('https://github.com/o/r/commit/e43d8dd');
+    expect(sha.getAttribute('target')).toBe('_blank');
+    await act(async () => (entries[0]!.querySelector('button[data-guide-link="code:src/deliver.ts#L2"]') as HTMLButtonElement).click());
+    expect(revealed).toEqual([['src/deliver.ts', { start: 2, end: 2 }]]);
   });
 });
 
