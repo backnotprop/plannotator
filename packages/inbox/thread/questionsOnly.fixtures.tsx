@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import type { MachineView } from '../api';
 
 export const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -81,14 +82,22 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 /** The picks the pane saved, in order. */
 export const picks: { url: string; body: { questions: { key: string; answer: { selected: string[] } | null }[] } }[] = [];
+/** The thread's files, as the attachments read answers them. */
+export const files: unknown[] = [];
+/** A test's own answer to a write, before the ones below (null: not this one). */
+export const answer: { post: ((path: string) => Response | null) | null } = { post: null };
 
 /** beforeEach: the server's answers, in-process. */
 export function setUp() {
   if (!hasDom) return;
   savedFetch = globalThis.fetch;
   picks.splice(0);
+  files.splice(0);
+  answer.post = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    const own = init?.method === 'POST' ? answer.post?.(path) : null;
+    if (own) return own;
     if (path.endsWith('/picks') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body));
       picks.push({ url: path, body });
@@ -98,7 +107,7 @@ export function setUp() {
       return Response.json({ message_id: message, questions: saved, reply: null });
     }
     if (path.endsWith('/draft')) return Response.json({ draft: null });
-    if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
+    if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: files, annotations: [] });
     if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] });
     return Response.json({});
   }) as typeof fetch;
@@ -125,10 +134,13 @@ export interface PaneOptions {
   /** The look the thread opened at (with seqs on the messages, what is new: the phone's new pill). */
   lookSeq?: number;
   speakerNames?: ReadonlyMap<string, string>;
+  /** The computer the thread lives on (its writes held in the outbox while it has not confirmed). */
+  machine?: MachineView;
+  onOpenFile?: (file: { id: string } | null) => void;
 }
 
 const pane = (t: InboxThread, phone: boolean, o: PaneOptions) => (
-  <ThreadPane thread={t} phone={phone} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} landing={o.landing ?? null} onLanded={o.onLanded} lookSeq={o.lookSeq} speakerNames={o.speakerNames ?? null} />
+  <ThreadPane thread={t} phone={phone} machine={o.machine ?? null} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={o.onOpenFile ?? (() => {})} onOpenGuide={() => {}} landing={o.landing ?? null} onLanded={o.onLanded} lookSeq={o.lookSeq} speakerNames={o.speakerNames ?? null} />
 );
 
 export async function render(t: InboxThread, phone = false, o: PaneOptions = {}) {

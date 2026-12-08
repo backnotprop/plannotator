@@ -10,7 +10,9 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { expectFocusOn } from '../../../tests/helpers/focus';
-import { body, hasDom, KEY3, KEYS1, M1, M3, msg, picks, press, PROSE, render, settle, setUp, tearDown, thread, toggle, view, viewKeys } from './questionsOnly.fixtures';
+import type { MachineView } from '../api';
+import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
+import { answer, body, hasDom, KEY3, KEYS1, M1, M2, M3, msg, picks, press, PROSE, render, rerender, settle, setUp, tearDown, thread, toggle, view, viewKeys } from './questionsOnly.fixtures';
 
 beforeEach(setUp);
 afterEach(tearDown);
@@ -85,6 +87,43 @@ test.skipIf(!hasDom)('on a phone: the switch is in the bar, the cards answer, th
   const row = [...view(el)!.querySelectorAll<HTMLElement>('[data-question-option]')].find((r) => r.textContent?.includes('Ship it in 0.9'))!;
   await press(row.querySelector<HTMLInputElement>('input'));
   expect(picks.map((p) => p.body.questions[0]!.key)).toEqual([KEYS1[0]]);
+});
+
+test.skipIf(!hasDom)("a phone's bar is fitted again when the switch's count changes", async () => {
+  const t = thread();
+  const el = await render(t, true);
+  const head = el.querySelector<HTMLElement>('.ib-phead')!;
+  // happy-dom lays nothing out: the bar has a phone's width, so it is fitted (headFit.ts); then a fit to tell from.
+  head.getBoundingClientRect = () => new DOMRect(0, 0, 390, 44);
+  await rerender(t, true);
+  head.setAttribute('data-fit', 'before-the-count-changed');
+  // M3's question answered and sent: one open, not two.
+  await rerender({ ...t, messages: t.messages.map((m) => (m.id === M3 ? thread(true).messages[2]! : m)) }, true);
+  expect(el.querySelector('[data-questions-only-switch]')!.getAttribute('aria-label')).toBe('Only questions, 1 open');
+  expect(head.getAttribute('data-fit')).not.toBe('before-the-count-changed');
+});
+
+test.skipIf(!hasDom)("a write held for the thread's computer is said where a screen reader hears it while the view is on, once", async () => {
+  const LAPTOP = `ibx_01K${'0'.repeat(22)}P`;
+  const machine = { id: LAPTOP, name: 'Laptop', self: false, state: 'online', since: '2026-12-08T07:00:00.000Z', reason: null, version: '0.29.7', address: null, both_ways: true, waiting: 0, message_deletions: true } as MachineView;
+  const queued = { key: 'k1', machine: LAPTOP, route: `messages/${M1}/resolve`, thread: M1, state: 'queued', queued_at: '2026-12-08T07:50:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false };
+  rememberMachine([M1, M2, M3], LAPTOP);
+  answer.post = (path) => (path.endsWith('/resolve') ? Response.json({ outbox: queued, machine }, { status: 202 }) : null);
+  try {
+    const el = await render(thread(), false, { machine });
+    await toggle(el);
+    await press(el.querySelector<HTMLElement>('[data-thread-more]'));
+    await press(document.querySelector<HTMLElement>('[data-thread-archive-item]'));
+    const said = [...document.querySelectorAll<HTMLElement>('[data-foot-held-live]')];
+    expect(said.map((one) => one.textContent)).toEqual(['Sending to Laptop: this applies once Laptop confirms.']);
+    expect(said[0]!.closest('[hidden]')).toBeNull();
+    expect(view(el)!.contains(said[0]!)).toBe(true);
+    // Off again: said in the thread's own place, still once.
+    await toggle(el);
+    expect([...document.querySelectorAll<HTMLElement>('[data-foot-held-live]')].map((one) => [one.textContent, body(el).contains(one)])).toEqual([[said[0]!.textContent, true]]);
+  } finally {
+    resetMachineRoutes();
+  }
 });
 
 test.skipIf(!hasDom)('a thread where no agent asked anything has no switch', async () => {

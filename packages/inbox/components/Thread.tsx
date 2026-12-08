@@ -924,11 +924,11 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const key = `${thread.thread_id}/${target.messageId}`;
     if (landedOn.current === key) return;
     landedOn.current = key;
-    if (!thread.messages.some((m) => m.id === target.messageId) || questionsOnly.land(target)) {
-      // Not in this thread (a stale link): nothing to land on. Or ringed in the questions view (else it turned off: lands below).
-      onLandedRef.current?.();
-      return;
-    }
+    // Not in this thread (a stale link): nothing to land on. Ringed in the questions view (true), or it turns off ('later'): lands here once the messages show (`questionsOnly.on` below).
+    const inView = thread.messages.some((m) => m.id === target.messageId) ? questionsOnly.land(target) : true;
+    if (inView === 'later') landedOn.current = null;
+    else if (inView) onLandedRef.current?.();
+    if (inView !== false) return;
     const land = () => {
       const body = bodyRef.current;
       const article = articleOf(target.messageId);
@@ -974,7 +974,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     else requestAnimationFrame(land);
     // articleOf reads the body's ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [landing?.messageId, landing?.questionKey, thread, unfold]);
+  }, [landing?.messageId, landing?.questionKey, thread, unfold, questionsOnly.on]);
   useEffect(() => {
     landedOn.current = null;
   }, [thread.thread_id]);
@@ -4346,7 +4346,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
   const typeKey = useInboxTypeKey();
-  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig].join('|');
+  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total)].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
@@ -5151,16 +5151,16 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         })}
         {threadMoves.end.map((move) => moveLine(move))}
         {reviewView && <ReviewViewNote view={reviewView} />}
-        {/* Held replies, "Sending…", the live region (thread/SendStrip.tsx): at the questions view's end while it is on. */}
+        {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
         {!questionsOnly.on && sendStrip}
         {(showNew || returnPlace.here !== null) && !phone && newPill}
-        {footHeld.live(error, true)}
+        {!questionsOnly.on && footHeld.live(error, true)}
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
       </div>
       {questionsOnly.on && !artifactsOn && (
         <QuestionsOnlyView
-          state={questionsOnly} messages={thread.messages} open={{ questions: openQ.questions, actions: openActions }} live={liveMessage} speaker={speakerOf} jump={jumpTo} files={allFiles} tail={sendStrip}
+          state={questionsOnly} messages={thread.messages} open={{ questions: openQ.questions, actions: openActions }} live={liveMessage} speaker={speakerOf} jump={jumpTo} files={allFiles} tail={<>{sendStrip}{footHeld.live(error, true)}</>}
           card={(m, key, name) => voice.others.wrap(<MessageView data={bodyData(m, name, key)} draw={drawMessageBody} />)}
           whole={(m) => (isPermMessage(m) ? permCard(m) : null)}
           actions={(m, records, name) => drawActionItems(bodyData(m, name), records)}

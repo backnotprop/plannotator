@@ -63,13 +63,14 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
     setShownFor(threadId);
     setOnFor(null);
   }
-  const on = onFor === threadId;
+  const offered = useMemo(() => threadHasQuestions(messages), [messages]);
+  // On as drawn: a landing that turns it off must change what the pane draws, or the thread would wait on it forever.
+  const on = onFor === threadId && offered;
   const onRef = useRef(on);
   onRef.current = on;
   const idRef = useRef(threadId);
   idRef.current = threadId;
   const viewRef = useRef<HTMLDivElement>(null);
-  const offered = useMemo(() => threadHasQuestions(messages), [messages]);
   /** Off at once (`now`, flushSync, from an event): a jump right after lands in the messages, shown again with their scroll back. */
   const set = useCallback((next: boolean, now = true) => {
     onRef.current = next;
@@ -94,10 +95,11 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
   }, [set]);
   /**
    * A landing while the view is on: on a question or an action item the view draws, its card in the view (its prompt
-   * focused when asked); true. Anything else turns the view off and returns false: the thread lands as it would.
-   * From the landing's effect, so not flushSync: the thread's landing waits a frame, by when the messages are back.
+   * focused when asked); true. Anything else turns the view off and returns 'later': from the landing's effect, so not
+   * flushSync, and the messages are still hidden until that commits; the thread lands when it runs again with `on`
+   * false (then this returns false: the thread lands as it would). Off: false.
    */
-  const land = useCallback((target: QuestionsOnlyLanding): boolean => {
+  const land = useCallback((target: QuestionsOnlyLanding): boolean | 'later' => {
     if (!onRef.current) return false;
     const view = viewRef.current;
     const key = target.questionKey;
@@ -106,7 +108,7 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
     const found = card ?? row;
     if (!found) {
       set(false, false);
-      return false;
+      return 'later';
     }
     const promptId = target.focus === 'prompt' ? card?.getAttribute('aria-labelledby') : null;
     const prompt = target.focus !== 'prompt' ? null : promptId ? card!.querySelector<HTMLElement>(`#${CSS.escape(promptId)}`) : row?.querySelector<HTMLElement>('[data-action-toggle]');
@@ -129,7 +131,9 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
     for (const a of actions) placeIn(a, 'action');
     return places;
   }, []);
-  return { on: on && offered, offered, set, intercept, land, leave, measure, viewRef, sig: `${offered}|${on}` };
+  /** What the phone's bar is fitted for (headFit.ts): the switch, pressed or not, and its count (`count`, the switch's). */
+  const sig = (count: number) => `${offered}|${on}|${offered ? count : 0}`;
+  return { on, offered, set, intercept, land, leave, measure, viewRef, sig };
 }
 export type QuestionsOnlyState = ReturnType<typeof useQuestionsOnly>;
 
