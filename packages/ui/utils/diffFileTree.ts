@@ -61,8 +61,15 @@ function buildTrie<F extends DiffFileTreeFile>(files: readonly F[]): TrieNode<F>
     }
 
     const fileName = segments[segments.length - 1];
-    const leaf: TrieNode<F> = { children: new Map(), file: { index: i, data: files[i] } };
-    current.children.set(fileName, leaf);
+    const existing = current.children.get(fileName);
+    if (existing) {
+      // One path can be a file in one change and a folder in another (a file
+      // replaced by a directory of the same name), so keep the folder it
+      // already has too.
+      existing.file = { index: i, data: files[i] };
+    } else {
+      current.children.set(fileName, { children: new Map(), file: { index: i, data: files[i] } });
+    }
   }
 
   return root;
@@ -79,6 +86,11 @@ function trieToNodes<F extends DiffFileTreeFile>(
   for (const [name, child] of trie.children) {
     const fullPath = parentPath ? `${parentPath}/${name}` : name;
 
+    // A node that is a file and a folder at once (a file replaced by a
+    // directory of the same name) has both rows: dropping either would hide a
+    // changed file from the tree, j/k and Next/Prev change.
+    const children = child.children.size > 0 ? trieToNodes(child, fullPath, depth + 1) : undefined;
+
     if (child.file) {
       fileNodes.push({
         type: 'file',
@@ -90,19 +102,18 @@ function trieToNodes<F extends DiffFileTreeFile>(
         additions: child.file.data.additions,
         deletions: child.file.data.deletions,
       });
-    } else {
-      const children = trieToNodes(child, fullPath, depth + 1);
-      const additions = children.reduce((s, c) => s + c.additions, 0);
-      const deletions = children.reduce((s, c) => s + c.deletions, 0);
+    }
 
+    if (!child.file || children) {
+      const descendants = children ?? [];
       folders.push({
         type: 'folder',
         name,
         path: fullPath,
         depth,
-        children,
-        additions,
-        deletions,
+        children: descendants,
+        additions: descendants.reduce((s, c) => s + c.additions, 0),
+        deletions: descendants.reduce((s, c) => s + c.deletions, 0),
       });
     }
   }

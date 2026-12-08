@@ -82,6 +82,23 @@ describe('buildDiffFileTree', () => {
     expect(getVisualFileOrder(tree)).toEqual([1, 0]);
   });
 
+  test('a file and a folder of the same path both keep their changed files', () => {
+    // A commit can turn a file into a directory of the same name: `pkg/config`
+    // is deleted while `pkg/config/schema.ts` is added, in one diff.
+    const files = [
+      f('pkg/config', { status: 'deleted', deletions: 2 }),
+      f('pkg/config/schema.ts', { status: 'added', additions: 2 }),
+    ];
+    const tree = buildDiffFileTree(files);
+    expect(outline(tree)).toEqual(['0:d:pkg', '1:d:config', '2:f:schema.ts', '1:f:config']);
+    // Both files stay reachable from j/k and Next/Prev change.
+    expect(getVisualFileOrder(tree)).toEqual([1, 0]);
+    // The folder counts every changed file under it, the same-path file too.
+    expect([tree[0].additions, tree[0].deletions]).toEqual([2, 2]);
+    // Neither input order may lose one of them.
+    expect(getVisualFileOrder(buildDiffFileTree([files[1], files[0]])).sort()).toEqual([0, 1]);
+  });
+
   test('empty input is an empty tree', () => {
     expect(buildDiffFileTree([])).toEqual([]);
   });
