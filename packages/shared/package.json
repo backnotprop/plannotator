@@ -291,7 +291,7 @@
   "dependencies": {
     "@joplin/turndown-plugin-gfm": "^1.0.68",
     "@plannotator/core": "workspace:*",
-    "@plannotator/sem-jiff": "0.2.3",
+    "@plannotator/sem-jiff": "0.2.6",
     "chokidar": "^5.0.0",
     "diff": "^8.0.4",
     "parse5": "^7.3.0",
