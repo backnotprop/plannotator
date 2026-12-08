@@ -18,8 +18,10 @@
  * host's download card instead.
  */
 import { fromArrayBuffer, loadWorkbook, type LoadOptions } from '@office-kit/xlsx/io';
+import type { Workbook } from '@office-kit/xlsx/workbook';
+import type { Worksheet } from '@office-kit/xlsx/worksheet';
 import { getFormulaText, type Cell } from '@office-kit/xlsx/cell';
-import { getCellDisplayText } from '@office-kit/xlsx/styles';
+import { builtinFormatId, getCellAlignment, getCellBorder, getCellDisplayText, getCellFill, getCellFont, getCellNumberFormat, isDateFormat, resolveIndexedColor } from '@office-kit/xlsx/styles';
 import { iterCells, getMergedCells, listHyperlinks } from '@office-kit/xlsx/worksheet';
 import {
   OpenXmlContentLimitError,
@@ -28,6 +30,19 @@ import {
 } from '@office-kit/xlsx/utils';
 import { rangeBounds, SHEET_FORMULA_MAX } from '@plannotator/core/sheet-anchor';
 import { sniffSpreadsheet, SPREADSHEET_MAX_BYTES, type SpreadsheetRefusal } from '@plannotator/core/spreadsheet-file';
+import {
+  borderSideCss,
+  columnWidthToPx,
+  DEFAULT_THEME_COLORS,
+  defaultColumnPx,
+  formatSectionColor,
+  localeDateText,
+  parseThemeColors,
+  pointsToPx,
+  resolveSheetColor,
+  type SheetColorRef,
+  type ThemeColors,
+} from './sheetStyle';
 
 /** One cell that shows something. Rows and columns are 1-based. */
 export interface SheetCell {
@@ -44,6 +59,12 @@ export interface SheetCell {
   readonly noResult?: true;
   /** A hyperlink's target, as text only: never a link. */
   readonly link?: string;
+  /** The cell's look: an index into the workbook model's `styles` (absent: the workbook's default font, no fill or border). */
+  readonly s?: number;
+  /** What the shown value is, for Excel's default alignment: a number or date (right), a boolean or an error (centre); absent: text (left). */
+  readonly kind?: 'n' | 'b' | 'e';
+  /** The number format's section colour for this value (`[Red]`), over the font's. */
+  readonly color?: string;
 }
 
 /** A merged range, 1-based and inclusive: its value is in the top-left cell. */
@@ -56,6 +77,46 @@ export interface SheetMerge {
 
 export type SheetVisibility = 'visible' | 'hidden' | 'veryHidden';
 
+/** A cell's look, resolved to CSS-ready values (colours `#RRGGBB`, sizes in pixels, borders as CSS `border` values). */
+export interface SheetStyle {
+  readonly font?: {
+    readonly family?: string;
+    readonly sizePx?: number;
+    readonly bold?: true;
+    readonly italic?: true;
+    readonly underline?: 'single' | 'double';
+    readonly strike?: true;
+    readonly color?: string;
+  };
+  /** The background (a solid fill's colour; a pattern's foreground; a gradient's first stop). */
+  readonly fill?: string;
+  readonly border?: { readonly top?: string; readonly right?: string; readonly bottom?: string; readonly left?: string };
+  readonly align?: {
+    readonly h?: 'left' | 'center' | 'right' | 'fill' | 'justify' | 'centerContinuous' | 'distributed';
+    readonly v?: 'top' | 'center' | 'bottom' | 'justify' | 'distributed';
+    readonly wrap?: true;
+    /** Indent levels (Excel's, about three spaces each). */
+    readonly indent?: number;
+    /** Degrees counter-clockwise (−90 to 90), or 255 for stacked vertical text. */
+    readonly rotation?: number;
+    readonly shrink?: true;
+  };
+}
+
+/**
+ * A sheet's geometry, in pixels: the default column width and row height, the columns and rows that differ (`[index,
+ * px]`, 0 for hidden), frozen rows and columns, and whether gridlines show.
+ */
+export interface SheetLayout {
+  readonly colPx: number;
+  readonly rowPx: number;
+  readonly colSizes: readonly (readonly [number, number])[];
+  readonly rowSizes: readonly (readonly [number, number])[];
+  readonly freezeRows: number;
+  readonly freezeCols: number;
+  readonly gridLines: boolean;
+}
+
 export interface SheetData {
   readonly name: string;
   readonly state: SheetVisibility;
@@ -64,6 +125,7 @@ export interface SheetData {
   readonly cols: number;
   readonly cells: readonly SheetCell[];
   readonly merges: readonly SheetMerge[];
+  readonly layout: SheetLayout;
 }
 
 export interface SheetWorkbookModel {
@@ -73,6 +135,15 @@ export interface SheetWorkbookModel {
   readonly active: number;
   /** The file carries a VBA project (an `.xlsm`'s macros). It is never run, nor read. */
   readonly macros: boolean;
+  /** The looks cells point at (`SheetCell.s`). */
+  readonly styles: readonly SheetStyle[];
+  /** The workbook's default font: what a cell without a look is written in. */
+  readonly base: { readonly family: string; readonly sizePx: number; readonly color: string };
+}
+
+/** How the reader reads: the locale the built-in locale date formats (14, 22) are shown in, as Excel follows the system. */
+export interface SheetReadOptions {
+  readonly locale?: string;
 }
 
 /** Why a file is offered as a download instead of shown. */
@@ -126,8 +197,136 @@ function displayText(workbook: Parameters<typeof getCellDisplayText>[0], cell: C
   }
 }
 
+/** A font's CSS family list: the file's font first, then near metric equivalents, then the generic family. */
+function fontFamily(name: string | undefined, family: number | undefined): string {
+  const generic = family === 1 ? 'serif' : family === 3 ? 'monospace' : 'sans-serif';
+  const safe = (name ?? '').replace(/["\\<>]/gu, '').trim().slice(0, 64);
+  const near = /^calibri$/iu.test(safe) ? ', Carlito' : /^cambria$/iu.test(safe) ? ', Caladea' : /^arial$/iu.test(safe) ? ', Liberation Sans, Arimo' : '';
+  return safe === '' ? generic : `"${safe}"${near}, ${generic}`;
+}
+
+const indexedHex = (index: number): string | undefined => resolveIndexedColor(index);
+
+/** One cell's look, from the file's font, fill, border and alignment, or null when it has nothing beyond the default. */
+function styleOf(workbook: Workbook, cell: Cell, theme: ThemeColors, base: SheetWorkbookModel['base']): SheetStyle | null {
+  const color = (ref: unknown) => resolveSheetColor(ref as SheetColorRef | undefined, theme, indexedHex);
+  const style: { -readonly [K in keyof SheetStyle]: SheetStyle[K] } = {};
+  const f = getCellFont(workbook, cell);
+  const font: { -readonly [K in keyof NonNullable<SheetStyle['font']>]: NonNullable<SheetStyle['font']>[K] } = {};
+  const family = fontFamily(f.name, f.family);
+  if (f.name && family !== base.family) font.family = family;
+  if (typeof f.size === 'number' && f.size > 0 && pointsToPx(f.size) !== base.sizePx) font.sizePx = pointsToPx(Math.min(f.size, 409));
+  if (f.bold) font.bold = true;
+  if (f.italic) font.italic = true;
+  if (f.strike) font.strike = true;
+  if (f.underline === 'double' || f.underline === 'doubleAccounting') font.underline = 'double';
+  else if (f.underline !== undefined && f.underline !== 'none') font.underline = 'single';
+  const fontColor = color(f.color);
+  if (fontColor !== undefined && fontColor !== base.color) font.color = fontColor;
+  if (Object.keys(font).length > 0) style.font = font;
+
+  const fill = getCellFill(workbook, cell) as { kind?: string; patternType?: string; fgColor?: unknown; bgColor?: unknown; stops?: ReadonlyArray<{ color: unknown }> };
+  if (fill.kind === 'pattern' && fill.patternType !== undefined && fill.patternType !== 'none') {
+    const bg = color(fill.patternType === 'solid' ? fill.fgColor : (fill.fgColor ?? fill.bgColor));
+    if (bg !== undefined) style.fill = bg;
+  } else if (fill.kind === 'gradient' && fill.stops && fill.stops.length > 0) {
+    const bg = color(fill.stops[0]!.color);
+    if (bg !== undefined) style.fill = bg;
+  }
+
+  const b = getCellBorder(workbook, cell);
+  const side = (s: { style?: string; color?: unknown } | undefined) => (s === undefined ? undefined : borderSideCss(s.style, color(s.color)));
+  const border = { top: side(b.top), right: side(b.right), bottom: side(b.bottom), left: side(b.left) };
+  if (border.top || border.right || border.bottom || border.left) {
+    style.border = Object.fromEntries(Object.entries(border).filter(([, v]) => v !== undefined)) as SheetStyle['border'];
+  }
+
+  const a = getCellAlignment(workbook, cell);
+  const align: { -readonly [K in keyof NonNullable<SheetStyle['align']>]: NonNullable<SheetStyle['align']>[K] } = {};
+  if (a.horizontal !== undefined && a.horizontal !== 'general') align.h = a.horizontal as NonNullable<SheetStyle['align']>['h'];
+  if (a.vertical !== undefined) align.v = a.vertical as NonNullable<SheetStyle['align']>['v'];
+  if (a.wrapText) align.wrap = true;
+  if (a.shrinkToFit) align.shrink = true;
+  if (typeof a.indent === 'number' && a.indent > 0) align.indent = Math.min(a.indent, 15);
+  if (typeof a.textRotation === 'number' && a.textRotation !== 0) {
+    align.rotation = a.textRotation === 255 ? 255 : a.textRotation > 90 ? -(a.textRotation - 90) : a.textRotation;
+  }
+  if (Object.keys(align).length > 0) style.align = align;
+  return Object.keys(style).length > 0 ? style : null;
+}
+
+/** The kind of value a cell shows, for Excel's default alignment. */
+function valueKind(value: unknown): SheetCell['kind'] {
+  const shown = value !== null && typeof value === 'object' && (value as { kind?: unknown }).kind === 'formula' ? (value as { cachedValue?: unknown; cachedValueType?: unknown }) : null;
+  const v = shown ? shown.cachedValue : value;
+  if (shown?.cachedValueType === 'error') return 'e';
+  if (typeof v === 'number' || v instanceof Date || (v !== null && typeof v === 'object' && (v as { kind?: unknown }).kind === 'duration')) return 'n';
+  if (typeof v === 'boolean') return 'b';
+  if (v !== null && typeof v === 'object' && (v as { kind?: unknown }).kind === 'error') return 'e';
+  return undefined;
+}
+
+/** The value a number format's section is picked by: a number, text, or a boolean. */
+function plainValue(value: unknown): number | string | boolean | null {
+  const v = value !== null && typeof value === 'object' && (value as { kind?: unknown }).kind === 'formula' ? (value as { cachedValue?: unknown }).cachedValue : value;
+  if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') return v;
+  return null;
+}
+
+/** Each entry of a dimension map (the library keeps them as a Map, or a plain object keyed by index). */
+function dimensions<T>(dims: unknown): T[] {
+  if (dims instanceof Map) return [...dims.values()] as T[];
+  if (dims !== null && typeof dims === 'object') return Object.values(dims) as T[];
+  return [];
+}
+
+/** The most columns or rows a dimension range is spread over (a style on "every column" is one range). */
+const DIMENSION_SPAN_MAX = 16_384;
+
+/** A sheet's geometry from its column and row dimensions, its default sizes and its first view. */
+function layoutOf(ws: Worksheet, rows: number, cols: number): SheetLayout {
+  const sheet = ws as unknown as {
+    defaultColumnWidth?: number;
+    baseColWidth?: number;
+    defaultRowHeight?: number;
+    columnDimensions?: unknown;
+    rowDimensions?: unknown;
+    views?: ReadonlyArray<{ showGridLines?: boolean; pane?: { state?: string; xSplit?: number; ySplit?: number } }>;
+  };
+  const colPx = defaultColumnPx(sheet.defaultColumnWidth, sheet.baseColWidth);
+  const rowPx = typeof sheet.defaultRowHeight === 'number' && sheet.defaultRowHeight > 0 ? pointsToPx(sheet.defaultRowHeight) : 20;
+  const colSizes = new Map<number, number>();
+  const lastCol = Math.min(Math.max(cols, 1) + 64, DIMENSION_SPAN_MAX);
+  for (const dim of dimensions<{ min?: number; max?: number; width?: number; hidden?: boolean }>(sheet.columnDimensions)) {
+    const min = Math.max(1, dim.min ?? 1);
+    const max = Math.min(dim.max ?? min, lastCol);
+    const px = dim.hidden ? 0 : typeof dim.width === 'number' ? columnWidthToPx(dim.width) : colPx;
+    if (px === colPx) continue;
+    for (let c = min; c <= max; c += 1) colSizes.set(c, px);
+  }
+  const rowSizes = new Map<number, number>();
+  const rowEntries = sheet.rowDimensions instanceof Map ? [...sheet.rowDimensions.entries()] : sheet.rowDimensions && typeof sheet.rowDimensions === 'object' ? Object.entries(sheet.rowDimensions) : [];
+  for (const [key, dim] of rowEntries as Array<[string | number, { height?: number; hidden?: boolean; index?: number; r?: number }]>) {
+    const r = Number(dim.index ?? dim.r ?? key);
+    if (!Number.isInteger(r) || r < 1 || r > Math.max(rows, 1) + 64) continue;
+    const px = dim.hidden ? 0 : typeof dim.height === 'number' ? pointsToPx(dim.height) : rowPx;
+    if (px !== rowPx) rowSizes.set(r, px);
+  }
+  const view = sheet.views?.[0];
+  const frozen = view?.pane && (view.pane.state === 'frozen' || view.pane.state === 'frozenSplit');
+  return {
+    colPx,
+    rowPx,
+    colSizes: [...colSizes.entries()].sort((a, b) => a[0] - b[0]),
+    rowSizes: [...rowSizes.entries()].sort((a, b) => a[0] - b[0]),
+    freezeRows: frozen ? Math.max(0, Math.min(Math.trunc(view!.pane!.ySplit ?? 0), 200)) : 0,
+    freezeCols: frozen ? Math.max(0, Math.min(Math.trunc(view!.pane!.xSplit ?? 0), 50)) : 0,
+    gridLines: view?.showGridLines !== false,
+  };
+}
+
 /** Read a spreadsheet file into plain data, or the reason it is not shown. Never throws. */
-export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits: SheetLimits = SHEET_LIMITS): Promise<SheetParseResult> {
+export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits: SheetLimits = SHEET_LIMITS, read: SheetReadOptions = {}): Promise<SheetParseResult> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (bytes.byteLength > limits.maxBytes) return { ok: false, reason: 'too-large' };
   const sniff = sniffSpreadsheet(bytes);
@@ -140,8 +339,38 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
     },
     contentLimits: { maxCells: limits.maxCells },
   };
+  const locale = read.locale ?? (typeof navigator !== 'undefined' ? navigator.language : undefined);
   try {
     const workbook = await loadWorkbook(fromArrayBuffer(bytes), options);
+    const themeXml = (workbook as unknown as { themeXml?: Uint8Array }).themeXml;
+    const theme = (themeXml ? parseThemeColors(new TextDecoder().decode(themeXml.subarray(0, 512 * 1024))) : null) ?? DEFAULT_THEME_COLORS;
+    const date1904 = (workbook as unknown as { date1904?: boolean }).date1904 === true;
+    const defaultFont = getCellFont(workbook, { row: 1, col: 1, value: null, styleId: 0 } as Cell);
+    const base: SheetWorkbookModel['base'] = {
+      family: fontFamily(defaultFont.name ?? 'Calibri', defaultFont.family ?? 2),
+      sizePx: pointsToPx(typeof defaultFont.size === 'number' && defaultFont.size > 0 ? Math.min(defaultFont.size, 409) : 11),
+      color: resolveSheetColor(defaultFont.color as SheetColorRef | undefined, theme, indexedHex) ?? '#000000',
+    };
+    const styles: SheetStyle[] = [];
+    const styleIndex = new Map<string, number>();
+    // One look per cell format (`styleId`), resolved once.
+    const byStyleId = new Map<number, number | null>();
+    const lookOf = (cell: Cell): number | null => {
+      const cached = byStyleId.get(cell.styleId);
+      if (cached !== undefined) return cached;
+      const style = cell.styleId === 0 ? null : styleOf(workbook, cell, theme, base);
+      let index: number | null = null;
+      if (style !== null) {
+        const key = JSON.stringify(style);
+        index = styleIndex.get(key) ?? styles.length;
+        if (index === styles.length) {
+          styles.push(style);
+          styleIndex.set(key, index);
+        }
+      }
+      byStyleId.set(cell.styleId, index);
+      return index;
+    };
     const sheets: SheetData[] = [];
     let active = 0;
     let shown = 0;
@@ -161,13 +390,25 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
       let rows = 0;
       let cols = 0;
       for (const cell of iterCells(ws)) {
-        const text = displayText(workbook, cell);
+        let text = displayText(workbook, cell);
         const formula = getFormulaText(cell);
-        if (text === '' && formula === undefined) continue;
+        const s = lookOf(cell);
+        const look = s === null ? null : styles[s]!;
+        // A cell with nothing to show still draws when it has a fill or a border (a coloured header band).
+        if (text === '' && formula === undefined && (look === null || (look.fill === undefined && look.border === undefined))) continue;
         shown += 1;
         if (shown > limits.maxCells) throw new TooManyCells();
         const link = links.get(`${cell.row}:${cell.col}`);
         const noResult = formula !== undefined && text === '' && lacksResult(cell);
+        const value = plainValue(cell.value);
+        let color: string | undefined;
+        if (value !== null && text !== '') {
+          const code = getCellNumberFormat(workbook, cell);
+          color = formatSectionColor(code, value, indexedHex);
+          // The built-in locale date formats follow the reader's locale, as Excel follows the system's.
+          if (typeof value === 'number' && isDateFormat(code)) text = localeDateText(value, builtinFormatId(code), date1904, locale) ?? text;
+        }
+        const kind = text === '' ? undefined : valueKind(cell.value);
         cells.push({
           r: cell.row,
           c: cell.col,
@@ -175,6 +416,9 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
           ...(formula !== undefined ? { formula: `=${formula}`.slice(0, SHEET_FORMULA_MAX) } : {}),
           ...(link !== undefined ? { link } : {}),
           ...(noResult ? { noResult: true as const } : {}),
+          ...(s !== null ? { s } : {}),
+          ...(kind !== undefined ? { kind } : {}),
+          ...(color !== undefined ? { color } : {}),
         });
         if (cell.row > rows) rows = cell.row;
         if (cell.col > cols) cols = cell.col;
@@ -184,10 +428,13 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
         if (m.bottom > rows) rows = m.bottom;
         if (m.right > cols) cols = m.right;
       }
-      sheets.push({ name: ws.title, state: ref.state, rows, cols, cells, merges });
+      const layout = layoutOf(ws, rows, cols);
+      rows = Math.max(rows, layout.freezeRows);
+      cols = Math.max(cols, layout.freezeCols);
+      sheets.push({ name: ws.title, state: ref.state, rows, cols, cells, merges, layout });
     });
     if (sheets.length === 0) return { ok: false, reason: 'unreadable' };
-    return { ok: true, model: { sheets, active, macros: sniff.macros } };
+    return { ok: true, model: { sheets, active, macros: sniff.macros, styles, base } };
   } catch (error) {
     if (error instanceof OpenXmlDecompressionBombError) return { ok: false, reason: 'too-big' };
     if (error instanceof OpenXmlContentLimitError || error instanceof TooManyCells) return { ok: false, reason: 'too-many-cells' };
