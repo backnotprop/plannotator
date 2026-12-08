@@ -124,10 +124,28 @@ import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { checkStartInPair, composeStartIn, startInTakes } from "./inbox-launch-start-in";
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
+import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
+/**
+ * New message's sessions read never waits on an agent's own check (its `--version`, its sign-in read: up to 10 s
+ * each) or on `ps`: it says the last answer and asks again in the background, one check per agent however many
+ * windows read. An agent that could not start is asked again this often (the person may have just installed, updated
+ * or signed in to it): New message reads every 5 s (`COMPOSE_SESSIONS_REFRESH_MS`), so it shows a read or two later.
+ * One that could start is asked again every `AVAILABLE_TTL_MS`, as before.
+ */
+export const OFFER_RECHECK_MS = 5_000;
+/**
+ * What a read says for an agent whose first check failed or ran past its time-out (`KEPT_ANSWER_TIMEOUT_MS`), as a failed
+ * check always said. Every read before an agent's first answer waits on that one check until it settles (four places
+ * act on the first To list they get, so it never silently lacks an agent whose check is merely slow); the checks start
+ * when the first window watches (`warmOffers`), so a first read rarely waits at all.
+ */
+const COULD_NOT_CHECK: LaunchAvailability = { ok: false, missing: false, reason: "could not check" };
+/** A `ps` that could not run (or hung) is tried again by New message's read after this long, not on every read. */
+export const LISTING_RETRY_MS = 10_000;
 
 /** Why a start in Rex couldn't ask Rex for its tab (`startInRex`). */
 type RexAway = "absent" | "server" | "shared" | "refused";
@@ -293,6 +311,8 @@ interface HostState {
   availability: { at: number; value: Promise<LaunchAvailability> } | null;
   /** The last answer, without waiting (null before the first). */
   lastAvailable: LaunchAvailability | null;
+  /** New message's answer (`OFFER_RECHECK_MS`): `available`, or for a plugin on only in a project, `availableIn` the projects named. */
+  offer: KeptAnswer<void, LaunchAvailability>;
   view: { at: number; sessions: LaunchSessions | null } | null;
   fetching: Promise<void> | null;
   permissions: LaunchHostPermissions;
@@ -370,6 +390,8 @@ export function createInboxLaunch(options: {
   rexStatus?: (session: string) => InboxRexStatus | null;
   /** Every process's command line (`ps`), for whether a Rex tab still runs a session (inbox-rex-resume.ts); tests stand in. */
   processListing?: () => Promise<string | null>;
+  /** How long New message's agent check or `ps` may run before it is given up (`KEPT_ANSWER_TIMEOUT_MS`; tests shorten it). */
+  offerTimeoutMs?: number;
   /** Ends one process (SIGTERM): Stop of an agent in a Rex pane the Inbox did not open; tests stand in. */
   endProcess?: (pid: number) => boolean;
   now?: () => number;
@@ -726,6 +748,13 @@ export function createInboxLaunch(options: {
     states.set(host, {
       availability: null,
       lastAvailable: null,
+      // An answer that changed (the background re-check found it installed, signed out…): windows hear it at once.
+      offer: createKeptAnswer(() => offerCheck(host), {
+        now,
+        dueAfter: (value) => (value.ok ? AVAILABLE_TTL_MS : OFFER_RECHECK_MS),
+        timeoutMs: options.offerTimeoutMs,
+        changed: () => options.onChange(),
+      }),
       view: null,
       fetching: null,
       permissions: host.permissions({
@@ -754,6 +783,62 @@ export function createInboxLaunch(options: {
   /** Whether it can start in at least one of these folders, by their own settings (never cached: a Send's folder, To's projects). */
   const availableIn = (host: LaunchHost, folders: readonly string[]): Promise<LaunchAvailability> =>
     host.available(folders).catch(() => ({ ok: false, missing: false, reason: "could not check" }) as LaunchAvailability);
+  /** The folders of this computer's projects that are there, in home, not on a network drive: where To's check looks for a plugin turned on. */
+  const offerProjects = async (): Promise<string[]> => {
+    const mounted = options.platform === "win32" ? [] : await drives.list();
+    return store
+      .listProjects()
+      .filter((p) => !outsideHome(options.homeDir, p.root) && !onNetworkDrive(p.root, mounted) && isFolder(p.root))
+      .map((p) => p.root);
+  };
+  /** New message's check of `host` (kept in `offer`: waited on only for its first answer). */
+  const offerCheck = async (host: LaunchHost): Promise<LaunchAvailability> => {
+    const state = stateOf(host);
+    // Not available last time: look again (the person may have just installed or updated it). Available: a shared check
+    // only when it started in the last `OFFER_RECHECK_MS`, so the kept answer (30 s) never sits on a 30 s-old check
+    // (up to a minute stale).
+    const recent = state.availability !== null && now() - state.availability.at < OFFER_RECHECK_MS;
+    let ok = await available(host, (state.lastAvailable !== null && !state.lastAvailable.ok) || !recent);
+    // Its plugin (or Codex's Inbox tool) is off for the machine but maybe on in a project's own settings: offered when
+    // one of the projects turns it on (Send checks the folder picked). A project on another drive is never read here.
+    if (!ok.ok && (ok.code === "plugin_off" || (ok.code === "tool_off" && host.agent === "codex"))) {
+      const local = await offerProjects();
+      if (local.length > 0) ok = await availableIn(host, local);
+    }
+    state.lastAvailable = ok;
+    return ok;
+  };
+  /**
+   * A Send's or a respawn's fresh answer goes into To's kept answer too, so To stops offering an agent a Send just found
+   * down (and offers one it found up). Only an answer that holds for the whole computer: a plugin off (or Codex's tool
+   * off) may be on in a project's settings, and "could not check" in one folder says nothing of the others. Can start
+   * only from the computer's own check (`machineWide`): one folder's settings may turn a plugin on for it alone.
+   */
+  const keepOfferAnswer = (host: LaunchHost, ok: LaunchAvailability, machineWide: boolean) => {
+    if ((ok.ok && machineWide) || (!ok.ok && (ok.code === "missing" || ok.code === "too_old" || ok.code === "signed_out"))) stateOf(host).offer.put(ok);
+  };
+  /** An agent's answer for New message's read: the kept one (only its first waited on), or with `fresh` a check now. */
+  const offerAnswer = (host: LaunchHost, fresh: boolean): Promise<LaunchAvailability> =>
+    fresh ? stateOf(host).offer.read().catch(() => COULD_NOT_CHECK) : stateOf(host).offer.first(undefined, COULD_NOT_CHECK);
+  /**
+   * The checks started ahead, once, when the first window watches (mirrors `warmLogin`; never at Inbox start, which
+   * hooks do often): the login shell first, whose PATH finds an agent installed only there, then every agent's check
+   * and `ps`, so New message's first read finds the answers there.
+   */
+  let offersWarmed = false;
+  const warmOffers = () => {
+    if (offersWarmed || !enabled()) return;
+    offersWarmed = true;
+    warmLogin();
+    void (reading ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        if (closed) return;
+        const named = offeredHosts();
+        for (const host of named) stateOf(host).offer.peek();
+        if (named.some((h) => h.adopts)) listing.peek();
+      });
+  };
 
   // ── The host's view: one `sessions` read per host, shared, at most every 10 s, only while something needs it ──
   const refreshHost = (host: LaunchHost): Promise<void> => {
@@ -1184,6 +1269,8 @@ export function createInboxLaunch(options: {
    * view fresh where a line could change. An agent with no host is skipped.
    */
   const sweep = (watched: boolean) => {
+    // A window watches: New message's checks start ahead, once.
+    if (watched) warmOffers();
     // The switch off governs new starts only: an agent already started keeps its line, its questions and its respawn.
     const all = roots().filter((root) => !root.launch!.deleted_at && hostOf(root.launch!));
     if (all.length === 0) return;
@@ -1312,9 +1399,18 @@ export function createInboxLaunch(options: {
   };
   /** The saved line's Resume refused where it can't be done: an agent that doesn't resume from outside, or no process list. */
   const resumeRefusedText = (host: LaunchHost) => `${host.name} can't resume that session from the Inbox.`;
-  /** Whether a process list can be read here (`ps`): only then is a session known not to run elsewhere. Once read, kept. */
-  let listingReadable = false;
-  const listingHere = async (): Promise<boolean> => (listingReadable ||= (await (options.processListing ?? inboxProcessListing)()) !== null);
+  /**
+   * Whether a process list can be read here (`ps`): only then is a session known not to run elsewhere. Once read, kept.
+   * New message's read waits for the first answer (`listing.first`, a `ps` is killed after 5 s) and then takes the last
+   * one, and asks a `ps` that failed again after `LISTING_RETRY_MS`.
+   */
+  const listing = createKeptAnswer(async (_: void) => (await (options.processListing ?? inboxProcessListing)()) !== null, {
+    now,
+    dueAfter: (readable) => (readable ? Infinity : LISTING_RETRY_MS),
+    timeoutMs: options.offerTimeoutMs,
+  });
+  /** A Send's Resume: a readable list kept, else `ps` now (or the one already running), never a failure kept. */
+  const listingHere = async (): Promise<boolean> => listing.last() === true || (await listing.read().catch(() => false));
   /** The saved line's Resume still stands for `root`: its launch `launchId` is on it, and it is still only saved (not moved, taken back or delivered elsewhere). */
   const savedResumeStands = (rootId: string, launchId: string): boolean => {
     const now = store.message(rootId);
@@ -1737,7 +1833,9 @@ ${result.text}`);
         attempt.failed = result.failure.text;
         // The agent may check trust before a restart too (a scratch folder that became its own repository needs its own).
         attempt.untrusted = result.failure.code === "untrusted";
-        stateOf(host).lastAvailable = await available(host, true);
+        const fresh = await available(host, true);
+        stateOf(host).lastAvailable = fresh;
+        keepOfferAnswer(host, fresh, true);
       })
       .finally(() => {
         options.onChange();
@@ -2814,6 +2912,7 @@ ${result.text}`);
       if (shell === null) await readLogin();
       const ok = startsIn ? await availableIn(host, [startsIn]) : await available(host, true);
       stateOf(host).lastAvailable = ok;
+      keepOfferAnswer(host, ok, !startsIn);
       if (!ok.ok) {
         // An Inbox started over SSH reads "signed out" for any start, a routine's included: the SSH cause, said wherever
         // the thread is read, so with this machine's name when it has one. Sent from another machine: that name, as
@@ -2999,8 +3098,9 @@ ${result.text}`);
      * `owner`: the owner's window asks, so each agent says which folders it would Trust and start. That read is
      * cheap (the host's cached `trusts`); only `owner.pick`, the folder picked in To, has its files read (Trust and
      * start's facts, and OpenCode's project config for its default's name). Null (another site, the device door): none.
+     * `fresh`: every agent checked now (an automatic start acts on the answer), never a kept one.
      */
-    async composeBlock(owner: { pick: { agent: string; project: string } | null } | null = null): Promise<InboxComposeLaunch | undefined> {
+    async composeBlock(owner: { pick: { agent: string; project: string } | null } | null = null, read: { fresh?: boolean } = {}): Promise<InboxComposeLaunch | undefined> {
       if (!enabled()) return undefined;
       // New message is open: the first time, the login shell read ahead of a Send.
       warmLogin();
@@ -3035,19 +3135,12 @@ ${result.text}`);
       };
       // The saved line's Resume only where a session is known not to run elsewhere (a process list here).
       const named = offeredHosts();
-      const adoptable = named.some((h) => h.adopts) && (await listingHere());
+      // Each agent's kept answer and `ps`'s (re-checked in the background, `OFFER_RECHECK_MS`): only a first answer is waited on.
+      const [answers, listed] = await Promise.all([Promise.all(named.map((host) => offerAnswer(host, read.fresh === true))), named.some((h) => h.adopts) ? listing.first(undefined, false) : false]);
+      const adoptable = listed === true;
       const offered = await Promise.all(
-        named.map(async (host) => {
-          const state = stateOf(host);
-          // Not available last time: look again (the person may have just installed or updated it).
-          let ok = await available(host, state.lastAvailable !== null && !state.lastAvailable.ok);
-          // Its plugin (or Codex's Inbox tool) is off for the machine but maybe on in a project's own settings: offered when
-          // one of the projects turns it on (Send checks the folder picked). A project on another drive is never read here.
-          if (!ok.ok && (ok.code === "plugin_off" || (ok.code === "tool_off" && host.agent === "codex"))) {
-            const local = projects.filter((p) => p.exists && !outsideHome(options.homeDir, p.root)).map((p) => p.root);
-            if (local.length > 0) ok = await availableIn(host, local);
-          }
-          state.lastAvailable = ok;
+        named.map(async (host, i) => {
+          const ok = answers[i]!;
           // `scratch_trusted`: whether it starts in the scratch root without a trust prompt (the trust-once row).
           if (!ok.ok) return [];
           // Its default model is named for the folder picked in To, for the owner's own window only (`owner.pick`, as
@@ -3071,8 +3164,8 @@ ${result.text}`);
         }),
       );
       // Why the others can't start now, for a linked machine's window to say with this machine's name (remote launch).
-      const notReady = named.flatMap((host) => {
-        const last = stateOf(host).lastAvailable;
+      const notReady = named.flatMap((host, i) => {
+        const last = answers[i];
         if (!last || last.ok) return [];
         const code = last.code ?? "unknown";
         // Too old for the plugin that carries its messages: New message offers it and holds Start, with these facts.

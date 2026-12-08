@@ -45,9 +45,14 @@ export function lastStartedReviewAgent(store: Pick<InboxStore, "message">, threa
 
 export type PullRiskAutoAgent = { agent: InboxLaunchAgent; name: string; choice?: InboxLaunchChoice } | { unavailable: string };
 
-export async function pullRiskAutoAgent(deps: Pick<PullRiskAutoStartDeps, "launch" | "lastReviewAgent">, configured: string | null): Promise<PullRiskAutoAgent | null> {
+/**
+ * The agent an automatic start would use. `fresh` (the start itself, which acts on it): every agent checked now, never
+ * a kept "can't start", which would fail the run until its retry 15 minutes later. Without it (the risk page's words):
+ * New message's kept answers.
+ */
+export async function pullRiskAutoAgent(deps: Pick<PullRiskAutoStartDeps, "launch" | "lastReviewAgent">, configured: string | null, read: { fresh?: boolean } = {}): Promise<PullRiskAutoAgent | null> {
   if (!deps.launch.enabled()) return null;
-  const block = await deps.launch.composeBlock();
+  const block = await deps.launch.composeBlock(null, read.fresh ? { fresh: true } : {});
   const agents = block?.agents ?? [];
   const wanted = configured ?? deps.lastReviewAgent();
   const found = agents.find((one) => one.agent === wanted) ?? (configured ? undefined : agents[0]);
@@ -81,7 +86,7 @@ export function pullRiskAutoStart(deps: PullRiskAutoStartDeps): (job: PullRiskAu
     if (!deps.launch.enabled()) throw new InboxError("launch_off", "Starting agents from the Inbox is off in Settings → Agents.");
     const projectId = await deps.projectOf(job);
     if (!projectId) throw new InboxError("project_not_found", "No project here is this pull request's repository.");
-    const picked = await pullRiskAutoAgent(deps, job.agent);
+    const picked = await pullRiskAutoAgent(deps, job.agent, { fresh: true });
     if (!picked) throw new InboxError("agent_unavailable", "No agent can be started here.");
     if ("unavailable" in picked) throw new InboxError("agent_unavailable", `${picked.unavailable} Nothing was sent.`);
     const { handed, name, body } = pullRiskAutoBody(job, deps.skillsBlock);
