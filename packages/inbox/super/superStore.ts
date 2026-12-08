@@ -4,28 +4,38 @@
  * and again after each change made here. Never read while the switch is off. The rows themselves carry what the list
  * draws (`InboxListRow.super`), so the list never waits on this read and never draws again for it.
  *
- * Routines live in the same records (`scheduled.jsonl`): only records with triggers are super threads.
+ * The read answers `{ super, counts, sources: { github: { connected, via } } }`. The counts then move with the
+ * `super-counts` frame (eventFrames.ts): `{ counts }` with only the super threads that changed, at most once per 10 s,
+ * sent only while the switch is on. A frame merges into the counts here; it never reads the records again.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { InboxScheduledThread } from '@plannotator/core/inbox-scheduled-types';
-import type { InboxSuperCountEntry, InboxSuperGrouping } from '@plannotator/core/inbox-super-types';
+import type { InboxSuperCountEntry, InboxSuperGrouping, InboxSuperQuietPage } from '@plannotator/core/inbox-types';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import { useSuperOn } from './superOn';
+import { superOnNow, useSuperOn } from './superOn';
 
+/** One super thread as the server lists it (inbox-super.ts `InboxSuperRow`): a record with triggers, and its counts. */
 export type SuperRecord = InboxScheduledThread & { counts?: InboxSuperCountEntry };
+/**
+ * The GitHub connection as the server says it. Pending back-end ask: a status that tells "the GitHub CLI is missing",
+ * "not signed in" and "the token was refused" apart. Until then the window has one not-connected state.
+ */
 export interface SuperGitHub {
   connected: boolean;
   via: 'keychain' | 'env' | 'gh' | null;
 }
+type Counts = Readonly<Record<string, InboxSuperCountEntry>>;
 export interface SuperSnapshot {
-  /** The super threads (records with triggers), oldest first; null until read. */
+  /** The super threads, oldest first; null until read. */
   records: readonly SuperRecord[] | null;
   github: SuperGitHub | null;
+  /** Each super thread's counts by id: the read's, then each `super-counts` frame's changed entries. */
+  counts: Counts;
   error: string | null;
 }
 
-/** What the dialog sends (`POST /api/inbox/super`, `POST /api/inbox/super/:id`). */
+/** What the dialog sends (`POST /api/inbox/super`, `POST /api/inbox/super/:id`). Step 1: `reach` is `every` only (the server refuses `needs_me`). */
 export interface SuperInput {
   name: string;
   triggers: { kind: 'github'; repos?: string[]; reasons?: string[] }[];
@@ -35,7 +45,8 @@ export interface SuperInput {
   enabled?: boolean;
 }
 
-const EMPTY: SuperSnapshot = { records: null, github: null, error: null };
+const NO_COUNTS: Counts = {};
+const EMPTY: SuperSnapshot = { records: null, github: null, counts: NO_COUNTS, error: null };
 let snap: SuperSnapshot = EMPTY;
 let reading: Promise<void> | null = null;
 let again = false;
@@ -49,8 +60,7 @@ const emit = (next: Partial<SuperSnapshot>) => {
   for (const listener of [...listeners]) listener();
 };
 
-type ListWire = { super?: SuperRecord[]; sources?: { github?: SuperGitHub } };
-const isSuper = (record: SuperRecord) => Array.isArray(record.triggers) && record.triggers.length > 0;
+type ListWire = { super?: SuperRecord[]; counts?: Record<string, InboxSuperCountEntry>; sources?: { github?: SuperGitHub } };
 
 /** Read the records (one read at a time; a call during a read reads once more after it). */
 export function readSuperThreads(): Promise<void> {
@@ -61,7 +71,7 @@ export function readSuperThreads(): Promise<void> {
   reading = (async () => {
     try {
       const wire = await get<ListWire>(inboxUrl('/super'));
-      emit({ records: (wire.super ?? []).filter(isSuper), github: wire.sources?.github ?? null, error: null });
+      emit({ records: wire.super ?? [], github: wire.sources?.github ?? null, counts: { ...snap.counts, ...(wire.counts ?? {}) }, error: null });
     } catch (error) {
       emit({ error: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -75,10 +85,23 @@ export function readSuperThreads(): Promise<void> {
   return reading;
 }
 
+/** The `super-counts` frame (eventFrames.ts): the changed super threads' counts, merged. Off: ignored. */
+export function superCountsFrame(data: string): void {
+  if (!superOnNow()) return;
+  let counts: unknown;
+  try {
+    counts = (JSON.parse(data) as { counts?: unknown }).counts;
+  } catch {
+    return;
+  }
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return;
+  const changed = Object.entries(counts as Record<string, unknown>).filter((entry): entry is [string, InboxSuperCountEntry] => !!entry[1] && typeof entry[1] === 'object');
+  if (changed.length > 0) emit({ counts: { ...snap.counts, ...Object.fromEntries(changed) } });
+}
+
 /**
  * The records as last read. `read`: read them now if they never were (the sidebar group opened, the dialog, a row's
- * menu). The server's list read can take seconds (it asks the GitHub CLI whether it is signed in), so nothing reads it
- * on a list refresh: only a person's opening does, once, and each change made here. Off: the empty snapshot, no read.
+ * menu, a super thread's top line). Off: the empty snapshot, no read.
  */
 export function useSuperThreads(read = false): SuperSnapshot {
   const on = useSuperOn();
@@ -96,6 +119,12 @@ export function useSuperRecord(id: string | null, read = false): SuperRecord | n
   return id ? (byId.get(id) ?? null) : null;
 }
 
+/** One super thread's counts, as last read or heard; null before. */
+export function useSuperCounts(id: string | null, read = false): InboxSuperCountEntry | null {
+  const { counts } = useSuperThreads(read);
+  return id ? (counts[id] ?? null) : null;
+}
+
 const write = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
   const answer = await post<T>(inboxUrl(path), body);
   void readSuperThreads();
@@ -106,7 +135,18 @@ export const createSuperThread = (input: SuperInput) => write<{ super: SuperReco
 export const saveSuperThread = (id: string, input: Partial<SuperInput>) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}`, { ...input });
 export const turnSuperThread = (id: string, on: boolean) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}/${on ? 'on' : 'off'}`, {});
 export const deleteSuperThread = (id: string) => write<{ deleted: true }>(`/super/${encodeURIComponent(id)}/delete`, {});
-export const testSuperThread = (id: string) => write<{ queued: number; deduped: number }>(`/super/${encodeURIComponent(id)}/test`, {});
+// No "Send a test event": the server's `test` route writes a made-up event into the Inbox. Pending back-end ask: a
+// dry run that checks the connection and the filters without writing anything.
+
+/**
+ * A super thread's recent events, newest first, a page at a time (`GET /api/inbox/super/:id/quiet`; `before`: the
+ * last page's `next`). Step 1 never records `quiet` (every event surfaces), so it asks for what reached the Inbox.
+ */
+export const readSuperEvents = (id: string, before: string | null, limit = 5): Promise<InboxSuperQuietPage> => {
+  const query = new URLSearchParams({ limit: String(limit), verdicts: 'surfaced,digest' });
+  if (before) query.set('before', before);
+  return get<InboxSuperQuietPage>(inboxUrl(`/super/${encodeURIComponent(id)}/quiet?${query}`));
+};
 
 /** Tests only: a window that has read nothing. */
 export function resetSuperStoreForTests(): void {

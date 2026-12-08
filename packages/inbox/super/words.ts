@@ -1,16 +1,22 @@
 /**
  * Every word the super thread pieces show (Step 1), in one place so the owner can read and change them together.
  */
-import type { InboxSuperGrouping } from '@plannotator/core/inbox-super-types';
+import type { InboxSuperGrouping } from '@plannotator/core/inbox-types';
 import type { SuperGitHub } from './superStore';
 
 export const SUPER_WORDS = {
   newTitle: 'New super thread',
   aboutLabel: 'What is a super thread?',
-  about:
-    'A super thread watches a source, like GitHub, and brings what happens there into your Inbox as threads you can read and reply to. It can bring you every event, or let an agent read each event and bring you only what needs you. For now it brings every event, with no AI.',
+  about: 'A super thread watches a source, like GitHub, and brings what happens there into your Inbox as threads you can read and reply to.',
+  // The two kinds, said on the first step. Step 1 builds Every event only: the server refuses `reach: needs_me`
+  // (422), so An agent decides is words, never a choice.
+  kindEvery: 'Every event',
+  kindEveryWhat: 'each thing that happens there comes into your Inbox. No AI.',
+  kindAgent: 'An agent decides',
+  kindAgentWhat: 'it reads each event and brings you only what needs you. Coming later.',
   sourcesTitle: 'Start from one of your sources',
   githubWhat: 'PRs, checks, issues',
+  startersTitle: 'Or start from a ready-made one',
   defaultName: 'GitHub',
   loading: 'Super thread',
   iconLabel: 'Icon',
@@ -48,8 +54,11 @@ export const SUPER_WORDS = {
     rolling: 'One thread that keeps updating; each event is a new message in it.',
     per_day: 'A new thread each day, with that day’s events.',
   } satisfies Record<InboxSuperGrouping, string>,
-  test: 'Send a test event',
-  testSent: 'Sent. It shows in your Inbox in a moment.',
+  recent: 'Recent',
+  recentNone: 'Nothing yet.',
+  recentMore: 'Show more',
+  recentUnread: 'Could not read them.',
+  back: 'Back',
   cancel: 'Cancel',
   start: 'Start watching',
   save: 'Save',
@@ -61,4 +70,17 @@ export const SUPER_WORDS = {
   turnOnOf: (name: string) => `Turn on ${name}`,
   groupLabel: 'Super threads',
   groupNew: (n: number) => `${n} new`,
+  starterReviews: 'Review requests',
+  starterReviewsWhat: 'PRs waiting on your review',
+  starterMentions: 'Mentions',
+  starterMentionsWhat: 'Where someone mentions you',
+  starterChecks: 'Checks',
+  starterChecksWhat: 'CI on your PRs, in one thread',
+  starterDaily: 'GitHub today',
+  starterDailyWhat: 'Everything, one thread a day',
+  // A refusal, by its code (inbox-super-routes.ts, inbox-super.ts); any other says the server's own words.
+  errOff: 'Super threads are off on this computer.',
+  errGone: 'This super thread was deleted.',
+  errWindow: 'Super threads are changed in the Inbox window.',
+  errName: 'Give it a name, up to 80 characters.',
 } as const;

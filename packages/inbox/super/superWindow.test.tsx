@@ -20,6 +20,7 @@ const { useSuperLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeo
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
+const { dispatchInboxFrame } = (hasDom ? await import('../eventFrames') : {}) as typeof import('../eventFrames');
 const { superLook, SuperTile } = (hasDom ? await import('./rowLook') : {}) as typeof import('./rowLook');
 const { RowSlot } = (hasDom ? await import('../components/RowSlot') : {}) as typeof import('../components/RowSlot');
 const { LIST_FILTER_COOKIE, resetListFilterForTests, writeListFilter, NO_LIST_FILTER } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
@@ -66,11 +67,18 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let calls: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
+/** The server's answer to a write, when a test wants it refused (`{ error, code, field? }`). */
+let refuse: { error: string; code: string; field?: string } | null = null;
+/** The list read's GitHub connection, when a test wants another. */
+let github: { connected: boolean; via: string | null } | null = null;
+const counts = (today: number) => ({ quiet: 0, surfaced: today, deduped: 0, today, last_event_at: now, last_poll_at: now, last_error: null });
 
 beforeEach(() => {
   if (!hasDom) return;
   savedFetch = globalThis.fetch;
   calls = [];
+  refuse = null;
+  github = null;
   adoptSuperOn(false);
   resetSuperStoreForTests();
   stored.clear();
@@ -84,8 +92,11 @@ beforeEach(() => {
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     calls.push({ path, method, body });
     if (path.startsWith('/api/inbox/super')) {
+      if (method === 'POST' && refuse) return Response.json(refuse, { status: refuse.code === 'window_only' ? 403 : 422 });
       if (method === 'POST') return Response.json({ super: { ...record('sch_01M9SUPERWNDW0000000000NE', String(body?.name), String(body?.grouping)) } }, { status: 201 });
-      return Response.json({ super: [record(HARBOR, 'harbor PRs', 'per_item'), record(FERN, 'fern-api PRs', 'rolling'), { ...record('sch_01M9SUPERWNDW0000000000RT', 'Morning PR', 'rolling'), triggers: undefined }], counts: {}, sources: { github: { connected: true, via: 'gh' } } });
+      // The paged read of a super thread's events (the server's `/quiet`), as inbox-super-ledger.ts answers it.
+      if (path.includes('/quiet?')) return Response.json({ items: [{ id: 'sev_1', key: 'gh:acme/harbor#212', title: 'Fix the retry loop in the uploader', reason: 'review_requested', count: 1, at: now, url: 'https://github.com/acme/harbor/pull/212', verdict: 'surfaced' }], next: null, counts: counts(4) });
+      return Response.json({ super: [record(HARBOR, 'harbor PRs', 'per_item'), record(FERN, 'fern-api PRs', 'rolling')], counts: { [HARBOR]: counts(4), [FERN]: counts(1) }, sources: { github: github ?? { connected: true, via: 'gh' } } });
     }
     return Response.json({});
   }) as typeof fetch;
@@ -139,9 +150,10 @@ const click = async (el: Element | null) => {
   await settle();
 };
 
-test.skipIf(!hasDom)('off: nothing of super threads draws, reads or answers, even with a dialog asked for', async () => {
+test.skipIf(!hasDom)('off: nothing of super threads draws, reads or answers, even with a dialog asked for or a counts frame heard', async () => {
   await draw(everything());
   await act(async () => openSuperDialog({ kind: 'new' }));
+  await act(async () => dispatchInboxFrame({ name: 'super-counts', data: JSON.stringify({ counts: { [HARBOR]: counts(9) } }), id: null }, { onRecord: () => {}, onStatus: () => {} }));
   await settle();
   // The row slot reads the look, which only draws a super thread's name while on: off, it is the project.
   const text = document.body.textContent ?? '';
@@ -150,6 +162,10 @@ test.skipIf(!hasDom)('off: nothing of super threads draws, reads or answers, eve
   expect(text).not.toContain('New super thread');
   expect(document.querySelector('[data-super-section], [data-super-top], dialog, [data-super-tile]')).toBeNull();
   expect(superCalls()).toEqual([]);
+  // Turned on later, the frame heard while off left nothing behind: the top line counts from the server's read.
+  await act(async () => adoptSuperOn(true));
+  await settle(50);
+  expect(document.querySelector('[data-super-top]')?.textContent).toContain('4 today');
 });
 
 test.skipIf(!hasDom)('on: the group starts folded with how many have something new, reads nothing until opened, then lists them', async () => {
@@ -179,8 +195,13 @@ test.skipIf(!hasDom)('on: New super thread starts at its sources, and Start watc
   await draw(<SuperDialogHost />);
   await act(async () => openSuperDialog({ kind: 'new' }));
   await settle(50);
-  // GitHub is the one source: nothing is offered that does nothing.
+  // GitHub is the one source: nothing is offered that does nothing. "An agent decides" (the server refuses
+  // `needs_me`) is said as coming later, never a control.
   expect([...document.querySelectorAll('[data-super-source]')].map((b) => b.getAttribute('data-super-source'))).toEqual(['github']);
+  const later = document.querySelector('[data-super-later]')!;
+  expect(later.textContent).toContain('An agent decides');
+  expect(later.closest('button, label') ?? later.querySelector('button, input, label, [role="radio"]')).toBeNull();
+  expect(document.querySelectorAll('[data-super-kinds] input, [data-super-kinds] button').length).toBe(0);
   await click(document.querySelector('[data-super-source="github"]'));
   const set = async (selector: string, value: string) => {
     const input = document.querySelector<HTMLInputElement>(selector)!;
@@ -202,6 +223,50 @@ test.skipIf(!hasDom)('on: New super thread starts at its sources, and Start watc
   expect(document.querySelector('dialog')).toBeNull();
 });
 
+test.skipIf(!hasDom)('on: a ready-made starter fills the GitHub settings; Back returns to the sources', async () => {
+  adoptSuperOn(true);
+  await draw(<SuperDialogHost />);
+  await act(async () => openSuperDialog({ kind: 'new' }));
+  await settle(50);
+  await click(document.querySelector('[data-super-starter="checks"]'));
+  expect(document.querySelector<HTMLInputElement>('[data-super-name]')?.value).toBe('Checks');
+  expect(document.querySelector<HTMLInputElement>('[data-super-reason="ci_activity"]')?.checked).toBe(true);
+  await click(document.querySelector('[data-super-back]'));
+  expect(document.querySelector('[data-super-source="github"]')).not.toBeNull();
+  await click(document.querySelector('[data-super-starter="reviews"]'));
+  await click(document.querySelector('[data-super-save]'));
+  await settle(50);
+  expect(superCalls().find((c) => c.method === 'POST')?.body).toMatchObject({ name: 'Review requests', triggers: [{ kind: 'github', reasons: ['review_requested'] }], reach: 'every', grouping: 'per_item' });
+});
+
+test.skipIf(!hasDom)("on: a refusal says the person's words by its code, and the dialog stays open", async () => {
+  adoptSuperOn(true);
+  refuse = { error: 'Super threads are changed in the Inbox window.', code: 'window_only' };
+  await draw(<SuperDialogHost />);
+  await act(async () => openSuperDialog({ kind: 'new' }));
+  await settle(50);
+  await click(document.querySelector('[data-super-source="github"]'));
+  await click(document.querySelector('[data-super-save]'));
+  await settle(50);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Super threads are changed in the Inbox window.');
+  refuse = { error: 'name: required.', code: 'validation_error', field: 'name' };
+  await click(document.querySelector('[data-super-save]'));
+  await settle(50);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Give it a name, up to 80 characters.');
+  expect(document.querySelector('dialog')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)("on: GitHub not connected is one plain state in the settings", async () => {
+  adoptSuperOn(true);
+  github = { connected: false, via: null };
+  await draw(<SuperDialogHost />);
+  await act(async () => openSuperDialog({ kind: 'new' }));
+  await settle(50);
+  await click(document.querySelector('[data-super-source="github"]'));
+  await settle(50);
+  expect(document.querySelector('[data-super-github="off"]')?.textContent).toContain('Not signed in to GitHub');
+});
+
 test.skipIf(!hasDom)('on: the thread top line names its super thread and opens its settings', async () => {
   adoptSuperOn(true);
   await draw(
@@ -210,14 +275,23 @@ test.skipIf(!hasDom)('on: the thread top line names its super thread and opens i
       <SuperDialogHost />
     </>,
   );
+  await settle(50);
+  // The super thread's events today, from the server's counts; a `super-counts` frame moves them.
   const top = document.querySelector(`[data-super-top="${HARBOR}"]`)!;
   expect(top.textContent).toContain('harbor PRs');
-  expect(top.textContent).toContain('every event, no AI · 1 today');
+  expect(top.textContent).toContain('every event, no AI · 4 today');
+  await act(async () => dispatchInboxFrame({ name: 'super-counts', data: JSON.stringify({ counts: { [HARBOR]: counts(5) } }), id: null }, { onRecord: () => {}, onStatus: () => {} }));
+  expect(top.textContent).toContain('· 5 today');
   await click(top);
   await settle(50);
   expect(document.querySelector<HTMLInputElement>('[data-super-name]')?.value).toBe('harbor PRs');
-  expect(document.querySelector('[data-super-test]')).not.toBeNull();
   expect(document.querySelector('[data-super-github="on"]')).not.toBeNull();
+  // Its recent events: the paged read, asking for what reached the Inbox (Step 1 records no `quiet`). No test event
+  // is offered: the server's test route writes one into the Inbox.
+  const quiet = superCalls().find((c) => c.path.includes('/quiet?'))!;
+  expect(new URL(quiet.path, 'http://x').searchParams.get('verdicts')).toBe('surfaced,digest');
+  expect(document.querySelector('[data-super-event="gh:acme/harbor#212"]')?.textContent).toContain('Fix the retry loop in the uploader');
+  expect(superCalls().some((c) => c.path.endsWith('/test'))).toBe(false);
 });
 
 test.skipIf(!hasDom)('on: a super row names its super thread where the project sits, with its mark in the agents place', async () => {

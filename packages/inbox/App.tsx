@@ -153,7 +153,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
-import { SuperDialogHost, useExperimentalSwitches } from './app/experimentalSwitches';
+import { isFirstRun, SuperDialogHost, useExperimentalSwitches } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -3559,7 +3559,7 @@ function Inbox() {
   const staleNotice = stalePage.inbox && !restarting ? (
     <StalePageNotice version={stalePage.inbox} busy={pageReload.reloading} onReload={() => void pageReload.reload()} onDismiss={stalePage.dismiss} />
   ) : null;
-  const firstRun = latest !== null && projects.length === 0;
+  const firstRun = isFirstRun(latest);
 
   // The one-time "Choose how your list looks" dialog (listIntro.ts): after this load's sound and agent-note dialogs are
   // decided, never on a load that showed either or the tour, only with five threads or more and only once the Inbox page (the list, a

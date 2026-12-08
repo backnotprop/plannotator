@@ -3,23 +3,25 @@
  * (components/Updates.tsx `Modal`), never a pane. Ways in: the sidebar group's "+", a super thread's top line in its
  * thread, a row's ⋯ (dialogState.ts).
  *
- * New: "Start from one of your sources" (GitHub alone in Step 1: nothing is offered that does nothing), then its
- * settings. The two kinds (Every event, An agent decides) are explained in the title's "?" tip: Step 1 builds only
- * Every event, so no choice is offered that could not be kept. Settings: name and icon, what to watch (repos, which
- * notifications), Threads (one per PR or issue, one for all, one per day), and the GitHub connection in one line.
- * Editing adds Send a test event and the ⋯ (Pause or Turn on, Delete: no confirmation).
+ * New, first step: the two kinds said in two quiet lines (Every event; An agent decides, coming later: the server
+ * refuses `reach: needs_me` in Step 1, so it is words, never a choice), then "Start from one of your sources" with
+ * GitHub alone (nothing is offered that does nothing), then the ready-made starters (GitHub settings filled in). The
+ * title's "?" Tip says what a super thread is. Settings: name and icon, the GitHub connection in one line, what to
+ * watch (repos, which notifications), Threads (one per PR or issue, one for all, one per day), and, once it exists,
+ * its recent events and the ⋯ (Pause or Turn on, Delete: no confirmation).
  */
 import { useEffect, useId, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import type { InboxSuperGrouping } from '@plannotator/core/inbox-super-types';
+import type { InboxSuperGrouping, InboxSuperQuietItem } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { Modal } from '../components/Updates';
+import { relativeTime, relativeWords } from '../relativeTime';
 import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk, type SuperDialogAsk } from './dialogState';
-import { createSuperThread, deleteSuperThread, saveSuperThread, testSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
-import { superInputOf } from './superInput';
+import { createSuperThread, deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
+import { SUPER_STARTERS, superErrorWords, superInputOf } from './superInput';
 import { SUPER_WORDS as W } from './words';
 
 /** App mounts this once: nothing while the switch is off or no dialog is asked for. */
@@ -43,18 +45,21 @@ const GROUPINGS: readonly { value: InboxSuperGrouping; label: string }[] = [
   { value: 'per_day', label: W.perDay },
 ];
 
+type Starter = (typeof SUPER_STARTERS)[number];
+
 function SuperDialog({ ask }: { ask: SuperDialogAsk }) {
   const id = useId();
   const record = useSuperRecord(ask.kind === 'edit' ? ask.id : null, true);
   const { github } = useSuperThreads(true);
-  // A new one starts at its sources; one being edited starts at its settings.
-  const [step, setStep] = useState<'sources' | 'settings'>(ask.kind === 'new' ? 'sources' : 'settings');
+  // A new one starts at its sources; one being edited starts at its settings. `start`: GitHub plain, or a starter.
+  const [start, setStart] = useState<Starter | 'github' | null>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const editing = ask.kind === 'edit';
+  const sources = !editing && start === null;
   return (
-    <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-dlg" initialFocus={step === 'sources' ? '[data-super-source]' : '[data-super-name]'}>
+    <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-dlg" initialFocus={sources ? '[data-super-source]' : '[data-super-name]'}>
       <div className="ib-dlg-in" ref={setPortal}>
-        {step === 'sources' ? (
+        {sources ? (
           <>
             <div className="sp-head">
               <h2 id={`${id}-t`}>{W.newTitle}</h2>
@@ -64,9 +69,17 @@ function SuperDialog({ ask }: { ask: SuperDialogAsk }) {
                 </button>
               </Tip>
             </div>
+            <div className="sp-kinds" data-super-kinds="">
+              <p>
+                <b>{W.kindEvery}</b>: {W.kindEveryWhat}
+              </p>
+              <p className="sp-later" data-super-later="">
+                <b>{W.kindAgent}</b>: {W.kindAgentWhat}
+              </p>
+            </div>
             <p className="sp-lbl">{W.sourcesTitle}</p>
             <div className="sp-sources">
-              <button type="button" className="sp-source" data-super-source="github" onClick={() => setStep('settings')}>
+              <button type="button" className="sp-source" data-super-source="github" onClick={() => setStart('github')}>
                 <span className="sp-source-mk" aria-hidden="true">
                   <SuperMark source="github" size={22} />
                 </span>
@@ -75,6 +88,20 @@ function SuperDialog({ ask }: { ask: SuperDialogAsk }) {
                   <span>{W.githubWhat}</span>
                 </span>
               </button>
+            </div>
+            <p className="sp-lbl">{W.startersTitle}</p>
+            <div className="sp-starters">
+              {SUPER_STARTERS.map((s) => (
+                <button key={s.id} type="button" className="sp-source sp-starter" data-super-starter={s.id} onClick={() => setStart(s)}>
+                  <span className="sp-source-mk" aria-hidden="true">
+                    <SuperMark source="github" size={16} />
+                  </span>
+                  <span className="sp-source-t">
+                    <b>{s.name}</b>
+                    <span>{s.what}</span>
+                  </span>
+                </button>
+              ))}
             </div>
             <div className="sp-foot">
               <span className="sp-sp" />
@@ -88,22 +115,21 @@ function SuperDialog({ ask }: { ask: SuperDialogAsk }) {
             {ask.name ?? W.loading}
           </p>
         ) : (
-          <SuperSettings titleId={`${id}-t`} record={record} github={github} portal={portal} />
+          <SuperSettings titleId={`${id}-t`} record={record} start={start === 'github' ? null : start} github={github} portal={portal} back={editing ? null : () => setStart(null)} />
         )}
       </div>
     </Modal>
   );
 }
 
-function SuperSettings({ titleId, record, github, portal }: { titleId: string; record: SuperRecord | null; github: SuperGitHub | null; portal: HTMLElement | null }) {
+function SuperSettings({ titleId, record, start, github, portal, back }: { titleId: string; record: SuperRecord | null; start: Starter | null; github: SuperGitHub | null; portal: HTMLElement | null; back: (() => void) | null }) {
   const trigger = record?.triggers?.find((t) => t.kind === 'github');
-  const [name, setName] = useState(record?.name ?? W.defaultName);
+  const [name, setName] = useState(record?.name ?? start?.name ?? W.defaultName);
   const [icon, setIcon] = useState<string>(record?.icon ?? 'github');
   const [repos, setRepos] = useState((trigger?.repos ?? []).join(', '));
-  const [reasons, setReasons] = useState<readonly string[]>(trigger?.reasons ?? []);
-  const [grouping, setGrouping] = useState<InboxSuperGrouping>(record?.grouping ?? 'per_item');
+  const [reasons, setReasons] = useState<readonly string[]>(trigger?.reasons ?? start?.reasons ?? []);
+  const [grouping, setGrouping] = useState<InboxSuperGrouping>(record?.grouping ?? start?.grouping ?? 'per_item');
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setError(null), [name, repos, reasons, grouping, icon]);
   const run = async (work: () => Promise<unknown>, after?: () => void) => {
@@ -112,7 +138,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
       await work();
       after?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(superErrorWords(e));
     } finally {
       setBusy(false);
     }
@@ -163,6 +189,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
           </Menu.Root>
         )}
       </div>
+      {/* One not-connected state: the server says only { connected, via } (superStore.ts `SuperGitHub`). */}
       <p className="sp-conn" data-super-github={github ? (github.connected ? 'on' : 'off') : 'reading'}>
         {github?.connected ? <Icon name="check" size={14} /> : <Icon name="info" size={14} />}
         <span>{github ? W.connection(github) : W.connectionReading}</span>
@@ -201,6 +228,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
           </span>
           <span className="sp-note">{W.groupingSays[grouping]}</span>
         </div>
+        {record && <SuperRecent id={record.id} />}
       </div>
       {error && (
         <p className="sp-err" role="alert">
@@ -208,15 +236,11 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
         </p>
       )}
       <div className="sp-foot">
-        {record && (
-          <button type="button" className="ib-btn ib-ghost sp-test" disabled={busy} onClick={() => void run(() => testSuperThread(record.id), () => setSaid(W.testSent))} data-super-test="">
-            <Icon name="send" size={14} />
-            {W.test}
+        {back && (
+          <button type="button" className="ib-btn ib-ghost" onClick={back} data-super-back="">
+            {W.back}
           </button>
         )}
-        <span className="sp-said" role="status">
-          {said}
-        </span>
         <span className="sp-sp" />
         <button type="button" className="ib-btn" onClick={closeSuperDialog} data-super-cancel="">
           {W.cancel}
@@ -224,6 +248,64 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
         <button type="button" className="ib-btn ib-pri" disabled={busy} onClick={() => void save()} data-super-save="">
           {record ? W.save : W.start}
         </button>
+      </div>
+    </>
+  );
+}
+
+/** Its recent events (the server's paged read: what reached the Inbox), newest first, five at a time. */
+function SuperRecent({ id }: { id: string }) {
+  const ids = useId();
+  const [items, setItems] = useState<readonly InboxSuperQuietItem[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const page = (before: string | null) =>
+    readSuperEvents(id, before).then(
+      (got) => {
+        setItems((had) => [...(before ? (had ?? []) : []), ...got.items]);
+        setNext(got.next);
+      },
+      () => setFailed(true),
+    );
+  useEffect(() => {
+    void page(null);
+    // One read when the settings open; "Show more" reads the next page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  const now = Date.now();
+  return (
+    <>
+      <span className="sp-k" id={`${ids}-e`}>
+        {W.recent}
+      </span>
+      <div className="sp-v" role="group" aria-labelledby={`${ids}-e`} data-super-recent="">
+        {failed ? (
+          <span className="sp-note">{W.recentUnread}</span>
+        ) : items === null ? null : items.length === 0 ? (
+          <span className="sp-note">{W.recentNone}</span>
+        ) : (
+          <ul className="sp-recent">
+            {items.map((item) => (
+              <li key={item.id} data-super-event={item.key}>
+                {item.url ? (
+                  <a href={item.url} target="_blank" rel="noreferrer" dir="auto">
+                    {item.title}
+                  </a>
+                ) : (
+                  <span dir="auto">{item.title}</span>
+                )}
+                <time dateTime={item.at} aria-label={relativeWords(item.at, now)}>
+                  {relativeTime(item.at, now)}
+                </time>
+              </li>
+            ))}
+          </ul>
+        )}
+        {next && !failed && (
+          <button type="button" className="ib-btn ib-ghost sp-more-ev" onClick={() => void page(next)} data-super-recent-more="">
+            {W.recentMore}
+          </button>
+        )}
       </div>
     </>
   );

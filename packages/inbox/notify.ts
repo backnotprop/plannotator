@@ -110,11 +110,13 @@ export const FRONT_BURST_MS = 30_000;
  * A message line that is a new thread an agent started: the root's FIRST
  * line (`first` on the event; a look, an archive or an Unarchive rewrites the
  * root and is never first), an agent's, open, and not a thread this page
- * already knew. An Inbox without `first` notifies no new thread.
+ * already knew. An Inbox without `first` notifies no new thread. A super thread's event (`super_event`: GitHub's
+ * news, written for the person, not an agent asking) is never one, as its phone push is not (core inbox-push.ts).
  */
 export function isNewAgentThread(message: InboxMessage, first: boolean | undefined, known: ReadonlySet<string>): boolean {
   return (
     first === true &&
+    !message.super_event &&
     message.id === message.thread_id &&
     message.author.kind === 'agent' &&
     message.started_by_person !== true &&
@@ -546,8 +548,9 @@ export function useInboxNotifications(options: {
       // Any new agent message, by its first line (a look, an archive or a catch-up's later line is not news), for the
       // sound. An agent's routine change line and the Inbox's own launch notes (a dialog answered Cancel, a session
       // file gone) are notes of what happened, not words to the person: never news. A failed turn's note is (it notifies).
+      // A super thread's event (`super_event`) is a source's news, not an agent's: no sound either.
       const news = `news:${message.id}`;
-      const note = !!message.scheduled_change || (message.launch_note === true && message.turn_error !== true);
+      const note = !!message.scheduled_change || !!message.super_event || (message.launch_note === true && message.turn_error !== true);
       if (event.first === true && !note && !counted.current.has(news)) {
         counted.current.add(news);
         pendingNews.current.push(message.thread_id);

@@ -34,13 +34,30 @@
 .sp-about { width: 26px; height: 26px; color: var(--muted-foreground); }
 .sp-tip { display: block; max-width: 320px; line-height: 1.5; }
 .sp-lbl { margin: 4px 0 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
-.sp-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.sp-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .sp-source { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; text-align: left; cursor: pointer; }
 .sp-source:hover, .sp-source:focus-visible { background: var(--muted); }
 .sp-source-mk { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; color: var(--foreground); flex: none; }
 .sp-source-t { display: flex; flex-direction: column; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); }
 .sp-source-t > b { font-weight: 600; color: var(--foreground); }
 .sp-source-t > span { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+/* The two kinds: plain lines, not choices; the one that comes later is quieter. */
+.sp-kinds { display: flex; flex-direction: column; gap: 4px; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.45; color: var(--foreground); }
+.sp-kinds p { margin: 0; }
+.sp-kinds b { font-weight: 600; }
+.sp-kinds .sp-later { color: var(--muted-foreground); }
+.sp-kinds .sp-later b { font-weight: 500; }
+.sp-starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 6px; }
+.sp-starter { padding: 8px 12px; }
+.sp-starter .sp-source-mk { width: 20px; height: 20px; }
+/* Its recent events: one plain line each, the title and how long ago. */
+.sp-recent { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; width: 100%; padding-top: 6px; font-size: var(--ib-fs-13-5, 13.5px); }
+.sp-recent li { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.sp-recent a, .sp-recent li > span { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); text-decoration: none; }
+.sp-recent a:hover { text-decoration: underline; }
+.sp-recent time { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
+[data-super-recent] .sp-note { padding-top: 6px; }
+.sp-more-ev { height: 26px; padding: 0 8px; margin-left: -8px; }
 .sp-icon { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--foreground); cursor: pointer; flex: none; }
 .sp-icon:hover { background: var(--muted); }
 .sp-icons { display: grid; grid-template-columns: repeat(7, 32px); gap: 2px; padding: 4px; }
@@ -69,11 +86,9 @@
 .sp-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
 .sp-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--ib-hair, var(--border)); }
 .sp-sp { flex: 1 1 auto; }
-.sp-said { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
-.sp-test { gap: 6px; }
 .sp-wait { margin: 0; color: var(--muted-foreground); }
 @media (max-width: 640px) {
-  .sp-sources { grid-template-columns: minmax(0, 1fr); }
+  .sp-sources, .sp-starters { grid-template-columns: minmax(0, 1fr); }
   .sp-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .sp-k { padding-top: 8px; }
 }

@@ -9,6 +9,8 @@ import { useSuperOnFromSettings } from '../super/superOn';
 
 /** Super threads' dialog (super/SuperDialog.tsx): App mounts it once; it draws nothing while the switch is off. */
 export { SuperDialogHost } from '../super/SuperDialog';
+/** Whether the Inbox page is a first run: rows in super threads' hidden project count (App.tsx's imports are at its size ceiling). */
+export { isFirstRun } from './firstRun';
 
 export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimental'> | null): void {
   useSwarmOn(settings);

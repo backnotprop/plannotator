@@ -3,17 +3,18 @@
  * "<mark> harbor PRs · every event, no AI · 3 today", one button that opens its settings; hovering it shows Settings.
  * It sits where a swarm thread's summary row sits (the thread's meta line), so Thread.tsx gives it no lines of its own.
  *
- * "today" counts this thread's events since midnight (its `super_event` messages, a collapsed one by its count). Off
+ * "today": the super thread's events today, from the server's counts (`counts.today`, kept current by `super-counts`);
+ * before they are read, this thread's own events since midnight (its `super_event` messages, a collapsed one by its count). Off
  * (the switch), or a thread with no super thread's events: nothing.
  */
 import { useMemo, type ReactNode } from 'react';
-import type { InboxSuperEventMeta } from '@plannotator/core/inbox-super-types';
+import type { InboxSuperEventMeta } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { SuperMark, todayStart } from './rowLook';
 import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
-import { useSuperRecord } from './superStore';
+import { useSuperCounts, useSuperRecord } from './superStore';
 import { SUPER_WORDS as W } from './words';
 
 type Messages = readonly { created_at: string; super_event?: InboxSuperEventMeta }[];
@@ -30,9 +31,14 @@ export function superOfThread(messages: Messages, dayStart: number): { meta: Inb
   return meta ? { meta, today } : null;
 }
 
-export function SuperTopLine({ meta, today }: { meta: InboxSuperEventMeta; today: number }) {
-  // The record's name and icon when the window has read it (a rename since these events), else the events' own.
-  const record = useSuperRecord(meta.super_id);
+export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; today: number }) {
+  // The record's name and icon when the window has read it (a rename since these events), else the events' own. An
+  // open super thread asks for the read: its counts say the super thread's events today across all its threads.
+  const record = useSuperRecord(meta.super_id, true);
+  const counts = useSuperCounts(meta.super_id);
+  // Until the counts are read, this thread's own events today. The server's `today` is the UTC day (pending
+  // back-end ask: the person's own day).
+  const today = counts?.today ?? own;
   const name = record?.name ?? meta.name ?? W.loading;
   const icon = record ? record.icon : meta.icon;
   return (
