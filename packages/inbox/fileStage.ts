@@ -45,13 +45,16 @@ export interface StageBudget {
 
 const MiB = 1024 * 1024;
 
-/** A desktop: 24 views (8 MiB), 4 pictures (128 MiB decoded), originals up to 16.7 MP (4096 x 4096) and 24 MiB. */
+/**
+ * A desktop: 24 views (8 MiB), 2 pictures (72 MiB decoded: the two neighbours, at most two 4K frames), originals up
+ * to 16.7 MP (4096 x 4096) and 24 MiB.
+ */
 export const DESKTOP_BUDGET: StageBudget = {
   views: 24,
   viewBytes: 8 * MiB,
   textMaxBytes: 2 * MiB,
-  pictures: 4,
-  pictureBytes: 128 * MiB,
+  pictures: 2,
+  pictureBytes: 72 * MiB,
   pictureMaxPixels: 4096 * 4096,
   pictureMaxBytes: 24 * MiB,
 };
