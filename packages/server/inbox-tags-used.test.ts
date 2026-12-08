@@ -92,4 +92,27 @@ describe("the mark", () => {
     used.mark();
     expect(loadConfig({ quiet: true }).inboxTagsUsed).toEqual({ usedAt: "2026-12-01T00:00:00.000Z" });
   });
+
+  test("a save that fails is not tried again on every list read; the reads still say used, and a tag write tries again", () => {
+    let saves = 0;
+    let works = false;
+    let stored: { usedAt?: string } | undefined;
+    const used = createInboxTagsUsed({
+      loadConfig: () => ({ inboxTagsUsed: stored }),
+      saveConfig: (change) => {
+        saves++;
+        if (works) stored = change.inboxTagsUsed;
+        return works;
+      },
+      now: () => new Date("2026-12-08T00:00:00.000Z"),
+    });
+    expect(used.seen(() => true)).toBe(true);
+    expect(used.seen(() => true)).toBe(true);
+    expect(used.seen(() => true)).toBe(true);
+    expect(saves).toBe(1);
+    works = true;
+    used.mark();
+    expect(saves).toBe(2);
+    expect(stored).toEqual({ usedAt: "2026-12-08T00:00:00.000Z" });
+  });
 });

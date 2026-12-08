@@ -45,13 +45,18 @@ export function createInboxTagsUsed(options: { loadConfig: () => PlannotatorConf
     }
     known = options.saveConfig({ inboxTagsUsed: { ...saved, usedAt: (options.now?.() ?? new Date()).toISOString() } });
   };
+  /** A list read tried to write the mark: a save that fails is not tried again on every read (a tag write tries again). */
+  let readTried = false;
   return {
     mark,
     /** For a list read: marked, or the read finds the person's tags (`found`, asked only while unmarked), which marks. */
     seen(found: () => boolean): boolean {
       if (known) return true;
       if (!found()) return false;
-      mark();
+      if (!readTried) {
+        readTried = true;
+        mark();
+      }
       return true;
     },
   };
