@@ -16,7 +16,7 @@
  *                      capability switches (board, steps, scheduled_threads, code_review, shape, …) among them
  *   capability:<key>   a capability on the Inbox's capability seam (inbox-capability.ts)
  *   field:<Type>.<f>   a field of a wire type (schema.ts, read live from the TypeScript)
- *   block:<type>       a block the message parser makes (packages/ui/types.ts Block)
+ *   block:<type>       a block the message parser makes (packages/core/markdown-blocks.ts Block)
  *   directive:<name>   a `:::` block the Inbox acts on (questions, action items)
  *   settings:<id>      a section of the window's Settings
  *   check:<id>         a numbered check of a flow (flows/*.md)
@@ -38,7 +38,7 @@ const SOURCES = {
   server: 'packages/server/inbox.ts',
   machines: 'packages/server/inbox-machines.ts',
   peerLink: 'packages/server/inbox-peer-link.ts',
-  blocks: 'packages/ui/types.ts',
+  blocks: 'packages/core/markdown-blocks.ts',
   settings: 'packages/inbox/settingsRoute.ts',
   capabilities: 'packages/server/inbox-capability.ts',
 } as const;

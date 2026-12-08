@@ -57,6 +57,19 @@
     "./markdown-structure": "./markdown-structure.ts",
     "./html-anchor": "./html-anchor.ts",
     "./inbox-types": "./inbox-types.ts",
+    "./inbox-list": "./inbox-list.ts",
+    "./inbox-agent-relay-client": "./inbox-agent-relay-client.ts",
+    "./inbox-attachments": "./inbox-attachments.ts",
+    "./inbox-push-vectors": "./inbox-push-vectors.ts",
+    "./inline-markdown": "./inline-markdown.ts",
+    "./markdown-blocks": "./markdown-blocks.ts",
+    "./markdown-footnotes": "./markdown-footnotes.ts",
+    "./contract/door.json": "./contract/door.json",
+    "./contract/words.json": "./contract/words.json",
+    "./contract/tokens.json": "./contract/tokens.json",
+    "./contract/vectors/questions.json": "./contract/vectors/questions.json",
+    "./fixtures/inbox-relay-vectors.json": "./fixtures/inbox-relay-vectors.json",
+    "./fixtures/inbox-relay-push-v2-vectors.json": "./fixtures/inbox-relay-push-v2-vectors.json",
     "./inbox-swarm-types": "./inbox-swarm-types.ts",
     "./swarm-skill": "./swarm-skill.ts",
     "./inbox-inline-media": "./inbox-inline-media.ts",
@@ -140,7 +153,11 @@
   },
   "files": [
     "**/*.ts",
-    "!**/*.test.ts"
+    "!**/*.test.ts",
+    "contract/*.json",
+    "contract/vectors/*.json",
+    "fixtures/inbox-relay-vectors.json",
+    "fixtures/inbox-relay-push-v2-vectors.json"
   ],
   "scripts": {
     "prepack": "bun run --cwd ../.. build:viewer-pin"

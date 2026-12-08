@@ -24,6 +24,7 @@ on:
       - main
     paths:
       - 'apps/mobile/contract/**'
+      - 'packages/core/contract/**'
       - 'scripts/mobile/**'
       - '.github/workflows/mobile-contract.yml'
   push:
