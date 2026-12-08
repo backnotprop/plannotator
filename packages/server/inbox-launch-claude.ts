@@ -831,6 +831,8 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       return result.ok ? { ok: true as const, session: result.session, ref: result.short } : { ok: false as const, code: result.missing ? ("missing" as const) : result.code, text: result.text };
     },
 
+    reportsPlace: true,
+
     /**
      * Start in Rex: interactive `claude` in the folder, as the session id the Inbox picks now (`--session-id`), or
      * the same session again (`--resume`), with the same settings file and flags as `--bg` (so its permission
