@@ -7,7 +7,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act } from 'react';
@@ -23,7 +23,8 @@ const { setInboxAgents, withGivenNames } = (hasDom ? await import('../agentsList
 
 const PROJECT = { id: 'prj_h', name: 'harbor', root: '/home/charlie/projects/harbor' };
 const CLOUD = 'cloud.0123456789ab';
-const live = (session: string, host: string, label?: string, root?: string) => ({ session, host, started_at: '2026-12-07T09:40:00.000Z', last_seen_at: '2026-12-07T10:00:00.000Z', busy: false, idle_since: null, last_thread: null, ...(label ? { label } : {}), ...(root ? { root } : {}) });
+const STARTED = '2026-12-07T09:40:00.000Z';
+const live = (session: string, host: string, label?: string, root?: string) => ({ session, host, started_at: STARTED, last_seen_at: '2026-12-07T10:00:00.000Z', busy: false, idle_since: null, last_thread: null, ...(label ? { label } : {}), ...(root ? { root } : {}) });
 const agent = (session: string, over: Partial<InboxAgent> = {}): InboxAgent => ({
   id: session,
   session,
@@ -51,6 +52,7 @@ afterEach(() => {
   sheet?.remove();
   sheet = null;
   setInboxAgents?.(null);
+  setSystemTime();
 });
 
 function render(node: React.ReactNode) {
@@ -161,6 +163,8 @@ test.skipIf(!hasDom)("a named row's agent and project span the project and folde
 
 test.skipIf(!hasDom)('two named rows that would read the same say the end of their folders; a row that reads apart is as it was; the time reads alike in named and plain rows', async () => {
   const { folderTails } = await import('./ToPicker');
+  // "Now" is the moment the sessions started, so the time reads without a date on any day and in any time zone.
+  setSystemTime(new Date(STARTED));
   const projects: InboxComposeProject[] = [
     {
       project: PROJECT,
