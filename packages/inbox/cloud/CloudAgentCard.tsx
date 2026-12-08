@@ -5,7 +5,6 @@ import { HostMark, Icon } from '../icons';
 import { errorText, type Fresh } from './cloudShared';
 import { CloudSetup } from './CloudSetup';
 import { CloudStatus } from './CloudStatus';
-import { CloudLaunchRow } from './CloudLaunch';
 import { CloudLine, CloudNewKey, CloudWakeRow } from './CloudWake';
 
 export function CloudAgentCard({
@@ -70,7 +69,6 @@ export function CloudAgentCard({
         <div className="ib-cl-more">
           {agent.key_rejected_at && inboxCloudPresetTakesWebhook(agent.preset) && <CloudNewKey agent={agent} onModel={onModel} />}
           <CloudWakeRow agent={agent} onModel={onModel} />
-          <CloudLaunchRow agent={agent} onModel={onModel} />
           <CloudLine k="Pairing" v="A new one stops the old one working." data={{ 'data-cloud-pairing-row': '' }}>
             <button type="button" className="ib-btn" disabled={busy !== null} onClick={newPairing} data-cloud-new-pairing="">
               {busy === 'pairing' ? 'Making…' : 'New pairing'}
