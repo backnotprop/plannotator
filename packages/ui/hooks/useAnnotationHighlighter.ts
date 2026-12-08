@@ -1662,6 +1662,7 @@ export function useAnnotationHighlighter({
       // verdict, so it is neither attempted nor unanchored here (the same
       // rule the raw-HTML pinpoints follow on their surface).
       if (ann.diagramAnchor) return;
+      if (ann.sheetAnchor) return; // The sheet viewer restores it and reports its own verdict
       // A comment on an element of a live html block is restored inside that
       // block's own page, by the block (html-embed), which reports its own
       // verdict: neither attempted nor unanchored here.

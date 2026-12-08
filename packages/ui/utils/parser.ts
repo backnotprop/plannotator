@@ -5,6 +5,7 @@ import { parseHtmlDisplayedContext } from '@plannotator/core/html-anchor';
 import { resolveReplyParents } from '@plannotator/core/annotation-threads';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { imageRegionLocationLines, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
+import { parseSheetAnchor, sheetAnchorLocationLine } from '@plannotator/core/sheet-anchor';
 import {
   formatQuestionAnswerLines,
   formatQuestionAnswerText,
@@ -391,6 +392,9 @@ const diagramLocationExportLine = (ann: any): string => {
   if (region) return imageRegionExportLines(region);
   const anchor = ann?.diagramAnchor === undefined ? null : parseDiagramAnchor(ann.diagramAnchor);
   if (anchor !== null) return `${safeInline(diagramAnchorLocationLine(anchor), 600)}\n`;
+  // A comment on spreadsheet cells names the sheet, the cell, its labels and its formula.
+  const sheet = ann?.sheetAnchor === undefined ? null : parseSheetAnchor(ann.sheetAnchor);
+  if (sheet !== null) return `${safeInline(sheetAnchorLocationLine(sheet), 1200)}\n`;
   return hostLocationExportLine(ann);
 };
 

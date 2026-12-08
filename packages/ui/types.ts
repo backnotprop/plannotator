@@ -5,6 +5,7 @@ import type { HtmlDisplayedContext } from '@plannotator/core/html-anchor';
 export type { HtmlDisplayedContext, HtmlDisplayedContextAttribute } from '@plannotator/core/html-anchor';
 import type { DiagramAnchor } from '@plannotator/core/diagram-anchor';
 import type { ImageRegion } from '@plannotator/core/image-region';
+import type { SheetAnchor } from '@plannotator/core/sheet-anchor';
 import type { HtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import type { HtmlAnchorStructure } from '@plannotator/core/html-anchor';
 import type { DocumentRenderKind } from '@plannotator/core/annotatable';
@@ -116,6 +117,7 @@ export interface Annotation {
   displayedContext?: HtmlDisplayedContext; // HTML annotations: page-declared labels at capture time
   diagramAnchor?: DiagramAnchor; // a comment on a rendered diagram part (Mermaid / Graphviz fence): the part's own id, label and document source line; the highlighter skips it and the diagram overlay restores it (see @plannotator/core/diagram-anchor)
   htmlBlockAnchor?: HtmlBlockAnchor; // a comment on an element of a live `html` block in the document (the Inbox's messages): which block (its place, its embed id, its fence's lines); the element is `htmlAnchor` / `elementContext` inside that block's page. The highlighter skips it and the block's own viewer restores it (see @plannotator/core/html-block-anchor)
+  sheetAnchor?: SheetAnchor; // A comment on spreadsheet cells (`blockId: 'sheet'`, offsets 0): the sheet, the range, the top-left cell's text as its fingerprint, its labels and formula; the highlighter skips it and the sheet viewer restores it (see @plannotator/core/sheet-anchor)
   imageRegion?: ImageRegion; // a comment on part of an image in a markdown document (#2100): the image's src as written, its document line, and the box in the image's own pixels; drawn by the image viewer, skipped by the highlighter, exported as `Image:` / `Region:` lines (see @plannotator/core/image-region)
   questionAnswer?: QuestionAnswer; // the reviewer's answer to a `:::question` block (id `ann-question-<key>`): the Viewer draws the answer from it, the highlighter skips it, and the export prints it in the "Answers to your questions" section instead of as a numbered comment (see @plannotator/core/question-block)
   // web-highlighter metadata for cross-element selections
