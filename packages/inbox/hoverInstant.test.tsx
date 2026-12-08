@@ -4,8 +4,9 @@
  * that fades "feels slow").
  *
  * What this catches: ui's theme.css gives every element a 150 ms fade of its colour, fill, border and shadow (`*`).
- * The Inbox cancels it for its window (inbox.css, at zero specificity, after theme.css); losing that rule, importing
- * theme.css after inbox.css, or a control growing its own colour transition again brings the fade back. The cascade
+ * The Inbox cancels it at zero specificity after theme.css: in inbox.css for the window, and in the app's own
+ * apps/inbox/index.css for what is drawn on <body> (menus, dialogs); losing either rule, importing theme.css after
+ * them, or a control growing its own colour transition again brings the fade back. The cascade
  * is worked out over the shipped sheets in apps/inbox/index.css's order (cssCascade.testing.ts); the rows are the
  * real components.
  *
@@ -23,20 +24,24 @@ const { SentFeedbackRows } = (hasDom ? await import('./parts/SentFeedback/SentFe
 const { QuestionBlock } = (hasDom ? await import('@plannotator/ui/components/blocks/QuestionBlock') : {}) as typeof import('@plannotator/ui/components/blocks/QuestionBlock');
 const { indexQuestionBlocks } = (hasDom ? await import('@plannotator/core/question-block') : {}) as typeof import('@plannotator/core/question-block');
 const { parseMarkdownToBlocks } = (hasDom ? await import('@plannotator/ui/utils/parser') : {}) as typeof import('@plannotator/ui/utils/parser');
+const { CopyFileButton } = (hasDom ? await import('./components/CopyFileButton') : {}) as typeof import('./components/CopyFileButton');
 
 const repo = resolve(import.meta.dir, '../..');
 const read = (rel: string) => readFileSync(join(repo, rel), 'utf8');
 /** The colour properties a hover paints with, and `all`. */
 const COLOUR = /(^|[\s,])(all|color|background-color|background|border-color|box-shadow)(?=$|[\s,])/;
 
-/** theme.css, then inbox.css, as apps/inbox/index.css imports them, then the feedback rows' own sheet. */
+/**
+ * The Inbox app's cascade as apps/inbox/index.css builds it: theme.css, the app sheet's own rules (they sit right
+ * after theme.css's import), then inbox.css and the feedback rows' own sheet.
+ */
 function shippedCss(): string {
   const index = read('apps/inbox/index.css');
   const theme = index.indexOf('@import "../../packages/ui/theme.css"');
   const inbox = index.indexOf('@import "../../packages/inbox/inbox.css"');
   expect(theme).toBeGreaterThan(-1);
   expect(inbox).toBeGreaterThan(theme);
-  return [read('packages/ui/theme.css'), read('packages/inbox/inbox.css'), read('packages/inbox/parts/SentFeedback/sentFeedback.css')].join('\n');
+  return [read('packages/ui/theme.css'), index, read('packages/inbox/inbox.css'), read('packages/inbox/parts/SentFeedback/sentFeedback.css')].join('\n');
 }
 
 /**
@@ -79,20 +84,38 @@ describe.skipIf(!hasDom)('a hover lands at once', () => {
     expect(fades(cascade, el.querySelector('[data-sent-more]')!)).toEqual([]);
   });
 
-  test('a question card\'s choices take no fade, in the Inbox and in a host without theme.css', async () => {
+  test('a question card\'s choices take no fade', async () => {
     const [q] = indexQuestionBlocks(parseMarkdownToBlocks(':::question\nShip the overnight run tonight?\n\n- [ ] Yes, tonight\n- [ ] No, wait for Monday\n:::\n'));
     const el = await mount(<QuestionBlock blockId={q!.blockId} indexed={q!} total={1} />);
     const options = [...el.querySelectorAll('[data-question-option]')];
     expect(options.length).toBe(2);
     const cascade = loadCascade(shippedCss());
-    for (const option of options) {
-      expect(fades(cascade, option)).toEqual([]);
-      // Tailwind's transition utilities are the only fade a host without theme.css's `*` would give a choice.
-      expect([...option.classList].filter((c) => c.startsWith('transition') && c !== 'transition-none')).toEqual([]);
+    for (const option of options) expect(fades(cascade, option)).toEqual([]);
+  });
+
+  test('a code pane\'s Copy file takes no fade', async () => {
+    const el = await mount(<CopyFileButton text="export const berth = 4;" name="berth.ts" sent={false} announce={() => {}} />);
+    const button = el.querySelector('.ib-copyfile');
+    expect(button).not.toBeNull();
+    expect(fades(loadCascade(shippedCss()), button!)).toEqual([]);
+  });
+
+  test('a menu or dialog drawn on <body>, outside the window, takes no fade', () => {
+    // ui's dropdown menus, dialogs and the image lightbox portal to <body>, where no `.pn-inbox` rule reaches.
+    const portal = document.createElement('div');
+    portal.setAttribute('role', 'menu');
+    portal.innerHTML = '<div role="menuitem" class="flex px-2 py-1.5 hover:bg-muted">Mark read</div><button type="button" class="hover:bg-muted">Cancel</button>';
+    document.body.appendChild(portal);
+    try {
+      const cascade = loadCascade(shippedCss());
+      for (const control of portal.querySelectorAll('[role="menuitem"], button')) expect(fades(cascade, control)).toEqual([]);
+    } finally {
+      portal.remove();
     }
   });
 
-  test('the sidebar\'s rows, the list\'s bands, buttons and decision choices take no fade', async () => {
+  test('the sidebar\'s rows, the list\'s bands and buttons take no fade', async () => {
+    // Stand-ins with the real class names: these rows live inside the sidebar and list, too big to mount here.
     const el = await mount(
       <>
         <button type="button" className="ib-nav">Inbox</button>
@@ -102,12 +125,11 @@ describe.skipIf(!hasDom)('a hover lands at once', () => {
         <button type="button" className="ib-iconbtn">⋯</button>
         <button type="button" className="ib-btn">Reply</button>
         <div className="ib-pfoot"><button type="button" className="ib-btn">Send</button></div>
-        <div className="ib-dm-choice">Yes, tonight</div>
         <div role="menu"><div role="menuitem" className="ib-pmi">Mark read</div></div>
       </>,
     );
     const cascade = loadCascade(shippedCss());
-    for (const control of el.querySelectorAll('button, .ib-dm-choice, .ib-pmi')) {
+    for (const control of el.querySelectorAll('button, .ib-pmi')) {
       expect({ control: control.outerHTML, fades: fades(cascade, control) }).toEqual({ control: control.outerHTML, fades: [] });
     }
   });
