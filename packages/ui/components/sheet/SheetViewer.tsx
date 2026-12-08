@@ -629,7 +629,7 @@ export function SheetViewer({
         key={`h${c}`}
         data-sheet-col-head={letter}
         className="absolute box-border text-center text-[11px]"
-        style={{ ...heading, left, top: view.top, width: colAxis.size(c), height: HEAD_H, lineHeight: `${HEAD_H - 1}px`, zIndex: 5 }}
+        style={{ ...heading, left, top: view.top, width: colAxis.size(c), height: HEAD_H, lineHeight: `${HEAD_H - 1}px`, zIndex: c <= freezeCols ? 6 : 5 }}
       >
         {letter}
       </div>,
@@ -654,7 +654,7 @@ export function SheetViewer({
         key={`r${r}`}
         data-sheet-row-head={r}
         className="absolute box-border flex items-center justify-end pr-1.5 text-[11px]"
-        style={{ ...heading, left: view.left, top, width: ROW_HEAD_W, height: rowAxis.size(r), zIndex: 5 }}
+        style={{ ...heading, left: view.left, top, width: ROW_HEAD_W, height: rowAxis.size(r), zIndex: r <= freezeRows ? 6 : 5 }}
       >
         {r}
       </div>,

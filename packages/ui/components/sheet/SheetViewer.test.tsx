@@ -216,5 +216,11 @@ describe.if(hasDom)('SheetViewer', () => {
     expect(cell(host, 'A50').style.left).toBe(`${52 + 300}px`);
     expect(host.querySelector('[data-sheet-hidden-col="D"]')).not.toBeNull();
     expect(host.querySelector('[data-sheet-cell="D4"]')).toBeNull();
+    // The frozen row's heading stays above the headings of rows scrolled under it.
+    const frozenHead = host.querySelector<HTMLElement>('[data-sheet-row-head="1"]')!;
+    expect(frozenHead.style.top).toBe(`${20 + 800}px`);
+    for (const head of host.querySelectorAll<HTMLElement>('[data-sheet-row-head]')) {
+      if (head !== frozenHead && head.style.top === frozenHead.style.top) expect(Number(head.style.zIndex)).toBeLessThan(Number(frozenHead.style.zIndex));
+    }
   });
 });
