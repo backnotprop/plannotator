@@ -10,7 +10,9 @@
  * `agy acp` that loads the session with the same identity; an agy that ignores the passed server and runs the person's
  * own `plannotator-inbox` entry (as the real one was seen to), or runs both, still has every Inbox MCP server file under
  * the started session on this Inbox (the identity is in agy's own env, which they inherit); signed out and too old are one plain line; an approval is
- * the permission card, answered by ACP's option kinds, unknown options never picked; the session's own title names it.
+ * the permission card, answered by ACP's option kinds, unknown options never picked, but the Inbox's own tool is
+ * allowed with no card; full permissions put agy's skip flag on argv (start and resume), and an agy that refuses it
+ * starts again without it, recorded not full, with a note; the session's own title names it.
  * No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -22,7 +24,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { inboxAgentsGroup } from "./inbox-agents-list";
-import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
+import { ANTIGRAVITY_OWN_MODE_NOTE, ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
 import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-antigravity-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -47,7 +49,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean; login?: Record<string, string> } = {}) {
+function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean; login?: Record<string, string>; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   // The testing switch (antigravityLaunchOn): on unless a test says otherwise, read when To asks.
@@ -62,7 +64,7 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchO
   const dataDir = join(root, "data");
   const folder = join(root, "project");
   for (const dir of [home, dataDir, folder]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.fullPermissions !== undefined ? { fullPermissions: options.fullPermissions } : {}) } }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -501,9 +503,71 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const pid = t.fake.starts()[0]!.pid;
     await until("the process ended", () => !t.fake.alive(pid));
   }, 20_000);
+
+  const permissionAnswers = (t: ReturnType<typeof setup>) => t.fake.answers().filter((call) => call.method === "session/request_permission").map((call) => call.result);
+  const cardCount = (t: ReturnType<typeof setup>, rootId: string) => t.store.threadMessageIds(rootId).filter((id) => t.store.questionsOf(id).length > 0).length;
+
+  test("the Inbox's own tool (agy's title read_thread) is allowed once with no card; a command titled send_message still draws its card", async () => {
+    const t = setup({ state: { askTools: [{ kind: "other", title: "read_thread", rawInput: { thread_id: "t-1" } }, { kind: "execute", title: "send_message", rawInput: { command: "touch sent.txt" } }] } });
+    const root = await t.send("Read the thread, then send.");
+    const question = await t.card(root.id);
+    expect(permissionAnswers(t)).toEqual([{ outcome: { outcome: "selected", optionId: "allow" } }]);
+    expect(t.store.message(question.id)!.body).toContain("touch sent.txt");
+    expect(cardCount(t, root.id)).toBe(1);
+  });
+
+  test("full permissions on: `agy acp --dangerously-skip-permissions` at start and on resume, the launch recorded full, and a request that still comes is allowed with no card", async () => {
+    const t = setup({ fullPermissions: true });
+    const root = await t.send("Please APPROVE this.");
+    await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    expect(t.fake.starts()[0]!.argv).toEqual(["acp", "--dangerously-skip-permissions"]);
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+    expect(cardCount(t, root.id)).toBe(0);
+
+    const pid = t.fake.starts()[0]!.pid;
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-full" });
+    const again = await until("a second agy acp", () => t.fake.starts()[1]);
+    expect(again.argv).toEqual(["acp", "--dangerously-skip-permissions"]);
+  }, 30_000);
+
+  test("full permissions off or never set: plain `agy acp`, the launch not full, and the card as before", async () => {
+    for (const fullPermissions of [false, undefined]) {
+      const t = setup({ fullPermissions });
+      const root = await t.send("Please APPROVE this.");
+      await t.card(root.id);
+      expect(t.fake.starts()[0]!.argv).toEqual(["acp"]);
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+      expect(permissionAnswers(t)).toEqual([]);
+    }
+  });
+
+  test("an older agy that refuses the flag: started again once without it, recorded not full, with the thread's note, and its approvals are cards", async () => {
+    const t = setup({ fullPermissions: true, state: { noSkipFlag: true } });
+    const root = await t.send("Please APPROVE this.");
+    await t.card(root.id);
+    expect(t.fake.execs().map((e) => e.argv)).toEqual([["acp", "--dangerously-skip-permissions"], ["acp"]]);
+    const launch = t.store.message(root.id)!.launch!;
+    expect(launch.session_ref).toBeTruthy();
+    expect(launch.full_permissions).toBeUndefined();
+    expect(launch.error ?? null).toBeNull();
+    const note = t.store.threadMessageIds(root.id).map((id) => t.store.message(id)!).find((m) => m.body === ANTIGRAVITY_OWN_MODE_NOTE);
+    expect(note?.author).toMatchObject({ kind: "agent", host: "antigravity", name: "Antigravity" });
+    expect(permissionAnswers(t)).toEqual([]);
+  }, 20_000);
 });
 
 describe("Antigravity host pieces", () => {
+  test("only a usage error about the flag reads as an agy older than it", () => {
+    expect(antigravityRefusedFullFlag("Error: unknown flag: --dangerously-skip-permissions\nUsage:")).toBe(true);
+    expect(antigravityRefusedFullFlag("flag provided but not defined: -dangerously-skip-permissions")).toBe(true);
+    expect(antigravityRefusedFullFlag("error: unrecognized arguments: --dangerously-skip-permissions")).toBe(true);
+    expect(antigravityRefusedFullFlag("Authentication required")).toBe(false);
+    expect(antigravityRefusedFullFlag("")).toBe(false);
+  });
+
   test("an option of a kind or name not known is never picked: no fit is cancelled", () => {
     const unknown = [{ optionId: "proceed", name: "Proceed", kind: "proceed_always" }];
     expect(antigravityDecision("once", unknown)).toEqual({ outcome: { outcome: "cancelled" } });

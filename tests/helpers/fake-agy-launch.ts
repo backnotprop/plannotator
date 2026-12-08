@@ -10,7 +10,8 @@
  * ACP tool kind, the stop reason, a failed prompt and an `initialize` that never answers.
  *
  * What a real install has not settled is a switch in its state: the signed-out error, a refused `mcpServers`, the
- * version `initialize` names, the permission options, whether `session/close` exists.
+ * version `initialize` names, the permission options, whether `session/close` exists, whether `acp` takes
+ * `--dangerously-skip-permissions` (`noSkipFlag`: an older agy's usage error).
  *
  * MCP servers: each `session/new` and `session/load` that succeeds "starts" the servers it would run, logged as an
  * `mcp` event with the env the server would get (agy's own process env, then the entry's): the person's own config
@@ -34,6 +35,8 @@ export interface FakeAgyLaunchState {
   failNew?: { code: number; message: string };
   /** An agy with no `acp` subcommand: it says so on stderr and exits 2. */
   noAcp?: boolean;
+  /** An agy older than `acp --dangerously-skip-permissions`: given it, a usage error on stderr and exit 2. */
+  noSkipFlag?: boolean;
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** The title each turn sends (`session_info_update`); null: none. */
@@ -51,8 +54,7 @@ export interface FakeAgyLaunchState {
   reply?: string;
   chunk?: number;
   /** Before the reply, ask permission for these tool calls (kind, title, raw input), one at a time, each logged with its answer. */
-  askTools?: { kind?: string; title: string; rawInput?: Record<string, unknown>; kindOnlyInUpdate?: boolean }[];
-  /** Then run these tool calls without asking (as the real agy was seen to): `in_progress`, then `completed`. */
+  askTools?: { kind?: string; title: string; rawInput?: Record<string, unknown>; kindOnlyInUpdate?: boolean }[];  /** Then run these tool calls without asking (as the real agy was seen to): `in_progress`, then `completed`. */
   unaskedTools?: { kind?: string; title: string }[];
   /** The turn's stopReason (default `end_turn`). */
   stopReason?: string;
@@ -88,6 +90,7 @@ const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "ut
 const args = process.argv.slice(2);
 log({ event: "exec", argv: args });
 if (args[0] !== "acp" || state().noAcp) { process.stderr.write("agy: unknown command \"" + (args[0] || "") + "\"\n"); process.exit(2); }
+if (args.includes("--dangerously-skip-permissions") && state().noSkipFlag) { process.stderr.write("Error: unknown flag: --dangerously-skip-permissions\nUsage:\n  agy acp [flags]\n"); process.exit(2); }
 const env = {};
 for (const name of ["HOME", "LOGIN_ONLY", "PLANNOTATOR_PORT", "PLANNOTATOR_DATA_DIR"]) if (process.env[name] !== undefined) env[name] = process.env[name];
 if (state().recordEnv) Object.assign(env, process.env);

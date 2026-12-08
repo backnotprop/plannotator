@@ -99,6 +99,25 @@ export function antigravityTitleOf(update: AcpRpc): string | null {
   return title ? title.slice(0, 200) : null;
 }
 
+/**
+ * agy's own switch for no approvals (`agy acp --help`: "Auto-approve all tool permission requests"): on argv when the
+ * launch has full permissions, at start and on every resume.
+ */
+export const ANTIGRAVITY_SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
+/** The thread's note when this agy refused the flag, so it runs in its own mode (T3 Code's "didn't take" wording). */
+export const ANTIGRAVITY_OWN_MODE_NOTE = "Antigravity didn't take full permissions, so it started in its own mode. Update Antigravity to start it with full permissions.";
+
+/** `agy acp`, with the skip-permissions flag when `full`. */
+export const antigravityArgv = (path: string, full: boolean): string[] => (full ? [path, "acp", ANTIGRAVITY_SKIP_PERMISSIONS_FLAG] : [path, "acp"]);
+
+/**
+ * ASSUMPTION: an agy older than the flag ends before `initialize` with a usage error that names the flag or calls it
+ * unknown (Go's "unknown flag", "flag provided but not defined"; "unrecognized" or "unknown option" elsewhere).
+ */
+export function antigravityRefusedFullFlag(stderr: string): boolean {
+  return stderr.includes(ANTIGRAVITY_SKIP_PERMISSIONS_FLAG) || /unknown (flag|option|argument)|unrecognized (flag|option|argument)|flag provided but not defined/i.test(stderr);
+}
+
 // ── Pure helpers ──
 
 /** `agy`'s absolute path on `env`'s PATH (never in `folder`), as Vibe's lookup; null on Windows (not offered there). */
@@ -167,7 +186,9 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     notePrefix: "antigravity",
     shellNames: [],
     find: findAgy,
-    argv: (path) => [path, "acp"],
+    argv: antigravityArgv,
+    fullFlagRefused: antigravityRefusedFullFlag,
+    fullRefusedNote: ANTIGRAVITY_OWN_MODE_NOTE,
     spawnEnv: antigravitySpawnEnv,
     mcpServer: antigravityInboxMcpServer,
     initialized: (result) => (antigravityTooOld(result) ? ANTIGRAVITY_TOO_OLD : null),

@@ -18,11 +18,16 @@
  * session option (never one that writes the person's config), Deny its `reject_once`. A Deny's reason follows as the
  * session's next turn. Vibe's modes are the person's own (`modes: false`), and the Inbox owns the process: no Approve
  * in Terminal. A turn that ended, a Stop, or a process that ended with a question still open withdraws it.
+ *
+ * No card at all, answered `allow_once` at once: a request for one of the Inbox's own tools (inbox-launch-acp-inbox-tool.ts),
+ * and every request of a launch started with full permissions (`full_permissions` on its record). A request with no
+ * `allow_once` option still goes the card's way.
  */
 
 import { createHash } from "node:crypto";
 import {
   INBOX_PERMISSION_NO_LONGER_WAITING,
+  inboxLaunchFullPermissions,
   inboxPermissionDrawsAsBuiltIn,
   type InboxPermissionChoice,
   type InboxPermissionEvent,
@@ -31,6 +36,7 @@ import {
 } from "@plannotator/core/inbox-permission";
 import { INBOX_VIBE_HOST, INBOX_VIBE_NAME, type InboxMessage } from "@plannotator/core/inbox-types";
 import { acpCardName, acpCommandInput, acpOneCommand, acpRequestCall, acpShownInput } from "./inbox-launch-acp-call";
+import { acpInboxToolAction, type AcpInboxToolNames } from "./inbox-launch-acp-inbox-tool";
 import { writeLaunchNote, type LaunchHostPermissions, type LaunchPermissionContext } from "./inbox-launch-host";
 import { createLaunchQuestions, openPermissionQuestions } from "./inbox-launch-permission";
 
@@ -163,9 +169,11 @@ export interface AcpPermissionAgent {
   declinedNote: string;
   keyPrefix: string;
   terms: InboxPermissionOptions;
+  /** How it names the Inbox's own tools (`acpInboxToolAction`). */
+  inboxTools: AcpInboxToolNames;
 }
 
-const VIBE_AGENT: AcpPermissionAgent = { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE, keyPrefix: "vibe", terms: VIBE_PERMISSION_TERMS };
+const VIBE_AGENT: AcpPermissionAgent = { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE, keyPrefix: "vibe", terms: VIBE_PERMISSION_TERMS, inboxTools: "vibe" };
 
 export function createVibePermissions(
   options: LaunchPermissionContext & {
@@ -206,6 +214,14 @@ export function createVibePermissions(
       // The request's own tool call is the newest word on the call: laid over the updates seen for it, it is what the card shows.
       const { call, differs } = acpRequestCall(cached, params.toolCall);
       if (differs) log(`Inbox launch: a ${INBOX_VIBE_NAME} approval request's ${differs} differs from its tool call's updates; the request's is shown`);
+      // The Inbox's own tools, and every request of a launch started with full permissions: allowed once, no card.
+      // Never an "always" option (it may outlive the session); a request with no `allow_once` goes the card's way.
+      const once = offered.find((o) => o.kind === "allow_once");
+      const inboxTool = root && once ? acpInboxToolAction(agent.inboxTools, call) : null;
+      if (root && once && (inboxTool || inboxLaunchFullPermissions(root.launch!))) {
+        if (options.respond(target, id, { outcome: { outcome: "selected", optionId: once.optionId } })) log(`Inbox launch: ${INBOX_VIBE_NAME} ${inboxTool ? `Inbox tool ${inboxTool}` : "approval (full permissions)"} allowed once, no card`);
+        return;
+      }
       const event = root ? vibePermissionEvent(target.ref, cwd, call, offered) : null;
       const question = root && event ? questions.questionFor(root, event, terms) : null;
       const key = vibeApprovalKey(target, id, call?.toolCallId ?? String(params.toolCall?.toolCallId ?? id));

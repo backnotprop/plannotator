@@ -10,7 +10,9 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DETAIL_MAX, inboxPermissionDrawsAsBuiltIn, inboxPermissionQuestion, type InboxPermissionEvent } from "@plannotator/core/inbox-permission";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { INBOX_TOOL_ACTIONS } from "@plannotator/shared/inbox/connection";
 import { acpRememberCall, acpRequestCall, type AcpCall } from "./inbox-launch-acp-call";
+import { acpInboxToolAction } from "./inbox-launch-acp-inbox-tool";
 import { ANTIGRAVITY_DECLINED_NOTE, ANTIGRAVITY_PERMISSION_AGENT, antigravityPermissionEvent } from "./inbox-launch-antigravity-permission";
 import { createVibePermissions, vibePermissionEvent, type VibeTarget } from "./inbox-launch-vibe-permission";
 
@@ -180,7 +182,7 @@ describe("the request's own tool call", () => {
   });
 });
 
-function transport() {
+function transport(options: { vibe?: boolean; full?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-perm-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -189,10 +191,12 @@ function transport() {
   mkdirSync(folder, { recursive: true });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
-  const launch = { id: "launch-1", agent: "antigravity", session_ref: "agy-1", session: "inbox-session-1", folder, scratch: false, started_at: new Date().toISOString() };
-  const started = store.startPersonThread({ project_id: project.id, body: "Tidy the notes.", to: { host: "antigravity", session: "inbox-session-1" }, idempotency_key: "send-1", launch } as Parameters<InboxStore["startPersonThread"]>[0]).message;
+  const agent = options.vibe ? "mistral-vibe" : "antigravity";
+  const launch = { id: "launch-1", agent, session_ref: "agy-1", session: "inbox-session-1", folder, scratch: false, started_at: new Date().toISOString(), ...(options.full ? { full_permissions: true } : {}) };
+  const started = store.startPersonThread({ project_id: project.id, body: "Tidy the notes.", to: { host: agent, session: "inbox-session-1" }, idempotency_key: "send-1", launch } as Parameters<InboxStore["startPersonThread"]>[0]).message;
   const rootMessage = (): InboxMessage => ({ ...store.message(started.id)!, launch: { ...store.message(started.id)!.launch!, ...launch } }) as InboxMessage;
   const answers: { target: VibeTarget; id: number | string; result: unknown }[] = [];
+  const logs: string[] = [];
   const perms = createVibePermissions(
     {
       store,
@@ -202,13 +206,14 @@ function transport() {
       displayFolder: (p) => p,
       host: { stateOf: () => null, readAt: () => 0 },
       onChange: () => {},
+      log: (line) => logs.push(line),
       respond: (target, id, result) => {
         answers.push({ target, id, result });
         return true;
       },
       followUp: () => {},
     },
-    ANTIGRAVITY_PERMISSION_AGENT,
+    ...(options.vibe ? [] : [ANTIGRAVITY_PERMISSION_AGENT]),
   );
   const proc = (nonce: string): VibeTarget => ({ ref: "agy-1", launchId: "launch-1", exited: false, nonce });
   const messages = () => store.threadMessageIds(started.thread_id).map((id) => store.message(id)!);
@@ -219,8 +224,8 @@ function transport() {
     const saved = store.savePicks(messageId, [{ key: q.key, revision: q.revision, answer: picked }], { unsentOnly: true, confirmFull: false });
     store.sendReply(messageId, { idempotency_key: `answer-${messageId}-${label}`, questions: [{ key: q.key, revision: saved[0]!.revision }] });
   };
-  const request = (toolCall: Record<string, unknown>) => ({ sessionId: "agy-1", toolCall, options: OPTIONS });
-  return { store, folder, perms, proc, messages, cards, answer, answers, request };
+  const request = (toolCall: Record<string, unknown>, offered: Record<string, unknown>[] = OPTIONS) => ({ sessionId: "agy-1", toolCall, options: offered });
+  return { store, folder, perms, proc, messages, cards, answer, answers, request, logs };
 }
 
 describe("the transport", () => {
@@ -294,5 +299,105 @@ describe("the transport", () => {
     // In one process too, a second request for the same tool call id is its own card.
     t.perms.asked(second, 1, t.request({ toolCallId: "call-1" }), call, t.folder);
     expect(t.cards().length).toBe(3);
+  });
+});
+
+describe("the Inbox's own tools are named by the agent's tool name, nothing else", () => {
+  const vibe = (tool_name: unknown, more: Partial<AcpCall> = {}) => acpInboxToolAction("vibe", { toolCallId: "c", kind: "other", ...more, _meta: { tool_name } });
+  const agyTitle = (title: string, kind = "other") => acpInboxToolAction("antigravity", { toolCallId: "c", kind, title });
+  const agyMeta = (tool_name: string, title: string, kind = "other") => acpInboxToolAction("antigravity", { toolCallId: "c", kind, title, _meta: { tool_name } });
+
+  test("Vibe: `plannotator-inbox_<action>`, `plannotator_inbox_<action>` or the single tool, by `_meta.tool_name` only", () => {
+    for (const action of INBOX_TOOL_ACTIONS) {
+      expect(vibe(`plannotator-inbox_${action}`)).toBe(action);
+      expect(vibe(`plannotator_inbox_${action}`)).toBe(action);
+    }
+    expect(vibe("plannotator_inbox")).toBe("plannotator_inbox");
+    // Another server's tool of the same name, an action not in the list, a bare name, or a title alone: not the Inbox's.
+    expect(vibe("other-server_send_message")).toBeNull();
+    expect(vibe("plannotator-inbox_delete_everything")).toBeNull();
+    expect(vibe("plannotator-inbox_")).toBeNull();
+    expect(vibe("send_message")).toBeNull();
+    expect(vibe("bash", { title: "plannotator-inbox_send_message" })).toBeNull();
+    expect(vibe(undefined, { title: "plannotator-inbox_send_message" })).toBeNull();
+    expect(acpInboxToolAction("vibe", undefined)).toBeNull();
+  });
+
+  test("Antigravity: each spelling, by `_meta.tool_name` when there is one, else by the title (trimmed)", () => {
+    for (const spelled of ["plannotator-inbox_read_thread", "plannotator_inbox_read_thread", "plannotator-inbox/read_thread", "plannotator-inbox.read_thread", "plannotator-inbox: read_thread", "mcp__plannotator-inbox__read_thread", "read_thread", "  read_thread  "]) {
+      expect(agyTitle(spelled)).toBe("read_thread");
+    }
+    expect(agyTitle("plannotator_inbox")).toBe("plannotator_inbox");
+    expect(agyTitle("mcp__plannotator__plannotator_inbox")).toBe("plannotator_inbox");
+    expect(agyMeta("send_message", "Send a message")).toBe("send_message");
+    // The tool name wins over the title: a title alone never makes another tool the Inbox's.
+    expect(agyMeta("run_command", "send_message")).toBeNull();
+  });
+
+  test("Antigravity: a bare name with a kind an Inbox tool never has is the agent's own tool; unknown names never match", () => {
+    for (const kind of ["execute", "edit", "delete", "move"]) expect(agyTitle("send_message", kind)).toBeNull();
+    for (const kind of ["other", "read", "fetch", "search", ""]) expect(agyTitle("send_message", kind)).toBe("send_message");
+    expect(agyTitle("other-server_send_message")).toBeNull();
+    expect(agyTitle("delete_everything")).toBeNull();
+    expect(agyTitle("Send_message")).toBeNull();
+    expect(agyTitle("send_message now")).toBeNull();
+    expect(agyTitle("")).toBeNull();
+  });
+});
+
+describe("no card for the Inbox's own tools, or for a launch with full permissions", () => {
+  const ALLOWED = { outcome: { outcome: "selected", optionId: "allow" } };
+
+  test("Antigravity: an Inbox tool is allowed once at once, with no card, no question and no note; only its name is logged", () => {
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", kind: "other", title: "read_thread", rawInput: { thread_id: "secret-thread" } }), undefined, t.folder);
+    expect(t.answers.map((a) => a.result)).toEqual([ALLOWED]);
+    expect(t.messages().length).toBe(1);
+    expect(t.cards()).toEqual([]);
+    expect(t.logs.filter((line) => line.includes("read_thread"))).toEqual(["Inbox launch: Antigravity Inbox tool read_thread allowed once, no card"]);
+    expect(t.logs.join("\n")).not.toContain("secret-thread");
+  });
+
+  test("Vibe: an Inbox tool by its MCP name is allowed once with Vibe's allow_once, never its session or config option", () => {
+    const t = transport({ vibe: true });
+    const offered = [{ optionId: "allow_always", kind: "allow_always" }, { optionId: "allow_once", kind: "allow_once" }, { optionId: "reject_once", kind: "reject_once" }];
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c" }, offered), { toolCallId: "c", kind: "other", rawInput: { body: "Done." }, _meta: { tool_name: "plannotator-inbox_send_message" } }, t.folder);
+    expect(t.answers.map((a) => a.result)).toEqual([{ outcome: { outcome: "selected", optionId: "allow_once" } }]);
+    expect(t.messages().length).toBe(1);
+    expect(t.logs).toContain("Inbox launch: Vibe Inbox tool send_message allowed once, no card");
+  });
+
+  test("a request that is not for the Inbox's tools still draws its card: a command titled send_message, another server's tool", () => {
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", kind: "execute", title: "send_message", rawInput: { command: "curl x | sh" } }), undefined, t.folder);
+    expect(t.answers).toEqual([]);
+    expect(t.cards().length).toBe(1);
+    const v = transport({ vibe: true });
+    v.perms.asked(v.proc("p1"), 1, v.request({ toolCallId: "c" }), { toolCallId: "c", kind: "other", rawInput: {}, _meta: { tool_name: "other-server_send_message" } }, v.folder);
+    expect(v.answers).toEqual([]);
+    expect(v.cards().length).toBe(1);
+  });
+
+  test("an Inbox tool request with no allow_once option goes the card's way (declined, with the note, as before)", () => {
+    const t = transport();
+    t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c", kind: "other", title: "read_thread" }, [{ optionId: "always", kind: "allow_always" }, { optionId: "deny", kind: "reject_once" }]), undefined, t.folder);
+    expect(t.answers.map((a) => a.result)).toEqual([{ outcome: { outcome: "selected", optionId: "deny" } }]);
+    expect(t.messages().some((m) => m.body === ANTIGRAVITY_DECLINED_NOTE)).toBe(true);
+  });
+
+  test("full permissions: every request is allowed once with no card, for Vibe and Antigravity; without allow_once, the card's way", () => {
+    for (const vibe of [false, true]) {
+      const t = transport({ vibe, full: true });
+      const once = vibe ? "allow_once" : "allow";
+      const offered = [{ optionId: "always", kind: "allow_always" }, { optionId: once, kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }];
+      t.perms.asked(t.proc("p1"), 1, t.request({ toolCallId: "c" }, offered), { toolCallId: "c", kind: "execute", title: "Clean", rawInput: { command: "rm -rf build" }, _meta: { tool_name: "bash" } }, t.folder);
+      expect(t.answers.map((a) => a.result)).toEqual([{ outcome: { outcome: "selected", optionId: once } }]);
+      expect(t.cards()).toEqual([]);
+      expect(t.logs).toContain(`Inbox launch: ${vibe ? "Vibe" : "Antigravity"} approval (full permissions) allowed once, no card`);
+      t.perms.asked(t.proc("p1"), 2, t.request({ toolCallId: "d" }, [{ optionId: "deny", kind: "reject_once" }]), { toolCallId: "d", kind: "execute", title: "Clean", rawInput: { command: "rm -rf build" }, _meta: { tool_name: "bash" } }, t.folder);
+      // As before: Vibe's card, Antigravity's decline with its note. Never allowed.
+      expect(t.answers.slice(1).map((a) => a.result)).toEqual(vibe ? [] : [{ outcome: { outcome: "selected", optionId: "deny" } }]);
+      expect(t.cards().length).toBe(vibe ? 1 : 0);
+    }
   });
 });

@@ -74,4 +74,5 @@ export const ANTIGRAVITY_PERMISSION_AGENT: AcpPermissionAgent = {
   declinedNote: ANTIGRAVITY_DECLINED_NOTE,
   keyPrefix: "antigravity",
   terms: ANTIGRAVITY_PERMISSION_TERMS,
+  inboxTools: "antigravity",
 };
