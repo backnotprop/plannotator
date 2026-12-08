@@ -86,8 +86,17 @@ export interface InboxSwarmMemberWire {
   machine_name?: string | null;
   for?: string | null;
   joined: boolean;
-  /** From the live connection: working, idle or waiting on the person; null when not known. */
+  /**
+   * `waiting` when the member has something open the person must answer in this thread (`open_asks` above zero),
+   * whether or not it is busy; else working or idle from the live connection; null when not known.
+   */
   state?: "working" | "idle" | "waiting" | null;
+  /**
+   * The member's questions, action items and permission prompts in this thread that wait on the person (the list's
+   * rule, `inboxQuestionWaitsForList`). Absent from an Inbox older than that rule, whose `waiting` meant only "its
+   * last message is unread": the window then says nothing rather than "waiting on you".
+   */
+  open_asks?: number;
   doing?: { text: string; at: string } | null;
 }
 

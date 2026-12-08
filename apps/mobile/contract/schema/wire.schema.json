@@ -7803,6 +7803,9 @@
             }
           ]
         },
+        "open_asks": {
+          "type": "number"
+        },
         "doing": {
           "anyOf": [
             {
