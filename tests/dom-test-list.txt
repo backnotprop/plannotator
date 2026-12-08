@@ -1151,6 +1151,7 @@ packages/inbox/swarm/swarmSettings.test.tsx
 packages/inbox/swarm/swarmAddRemove.test.tsx
 packages/inbox/swarm/swarmReply.test.tsx
 packages/inbox/swarm/swarmHiddenWindow.test.tsx
+packages/inbox/super/superGitHub.test.tsx
 packages/inbox/super/superWindow.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx

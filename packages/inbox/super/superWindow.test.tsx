@@ -70,7 +70,7 @@ let calls: { path: string; method: string; body: Record<string, unknown> | null 
 /** The server's answer to a write, when a test wants it refused (`{ error, code, field? }`). */
 let refuse: { error: string; code: string; field?: string } | null = null;
 /** The list read's GitHub connection, when a test wants another. */
-let github: { connected: boolean; via: string | null } | null = null;
+let github: { connected: boolean; state: string; via: string | null } | null = null;
 const counts = (today: number) => ({ quiet: 0, surfaced: today, deduped: 0, today, last_event_at: now, last_poll_at: now, last_error: null });
 
 beforeEach(() => {
@@ -96,7 +96,7 @@ beforeEach(() => {
       if (method === 'POST') return Response.json({ super: { ...record('sch_01M9SUPERWNDW0000000000NE', String(body?.name), String(body?.grouping)) } }, { status: 201 });
       // The paged read of a super thread's events (the server's `/quiet`), as inbox-super-ledger.ts answers it.
       if (path.includes('/quiet?')) return Response.json({ items: [{ id: 'sev_1', key: 'gh:acme/harbor#212', title: 'Fix the retry loop in the uploader', reason: 'review_requested', count: 1, at: now, url: 'https://github.com/acme/harbor/pull/212', verdict: 'surfaced' }], next: null, counts: counts(4) });
-      return Response.json({ super: [record(HARBOR, 'harbor PRs', 'per_item'), record(FERN, 'fern-api PRs', 'rolling')], counts: { [HARBOR]: counts(4), [FERN]: counts(1) }, sources: { github: github ?? { connected: true, via: 'gh' } } });
+      return Response.json({ super: [record(HARBOR, 'harbor PRs', 'per_item'), record(FERN, 'fern-api PRs', 'rolling')], counts: { [HARBOR]: counts(4), [FERN]: counts(1) }, sources: { github: github ?? { connected: true, state: 'ok', via: 'gh' } } });
     }
     return Response.json({});
   }) as typeof fetch;
@@ -256,15 +256,15 @@ test.skipIf(!hasDom)("on: a refusal says the person's words by its code, and the
   expect(document.querySelector('dialog')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)("on: GitHub not connected is one plain state in the settings", async () => {
+test.skipIf(!hasDom)("on: GitHub not signed in says so in the settings", async () => {
   adoptSuperOn(true);
-  github = { connected: false, via: null };
+  github = { connected: false, state: 'signed_out', via: null };
   await draw(<SuperDialogHost />);
   await act(async () => openSuperDialog({ kind: 'new' }));
   await settle(50);
   await click(document.querySelector('[data-super-source="github"]'));
   await settle(50);
-  expect(document.querySelector('[data-super-github="off"]')?.textContent).toContain('Not signed in to GitHub');
+  expect(document.querySelector('[data-super-github="signed_out"]')?.textContent).toContain('Not signed in to GitHub');
 });
 
 test.skipIf(!hasDom)('on: the thread top line names its super thread and opens its settings', async () => {
@@ -285,7 +285,7 @@ test.skipIf(!hasDom)('on: the thread top line names its super thread and opens i
   await click(top);
   await settle(50);
   expect(document.querySelector<HTMLInputElement>('[data-super-name]')?.value).toBe('harbor PRs');
-  expect(document.querySelector('[data-super-github="on"]')).not.toBeNull();
+  expect(document.querySelector('[data-super-github="ok"]')).not.toBeNull();
   // Its recent events: the paged read, asking for what reached the Inbox (Step 1 records no `quiet`). No test event
   // is offered: the server's test route writes one into the Inbox.
   const quiet = superCalls().find((c) => c.path.includes('/quiet?'))!;

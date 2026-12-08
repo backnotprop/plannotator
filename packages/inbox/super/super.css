@@ -67,9 +67,23 @@
 .sp-name:hover { background: var(--muted); }
 .sp-name:focus { outline: 2px solid var(--ring); outline-offset: 0; background: transparent; }
 .sp-more { width: 30px; height: 30px; flex: none; }
-.sp-conn { margin: -4px 0 0; display: flex; align-items: center; gap: 6px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
-.sp-conn[data-super-github="off"] { color: var(--muted-foreground); }
-.sp-conn[data-super-github="on"] svg.ib-ic { color: var(--success, oklch(0.6 0.15 150)); }
+.sp-conn { margin: -4px 0 0; display: flex; align-items: center; gap: 6px; min-height: 28px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
+.sp-conn > svg.ib-ic { flex: none; }
+.sp-conn:not([data-super-github="ok"]) { color: var(--muted-foreground); }
+.sp-conn[data-super-github="ok"] > svg.ib-ic { color: var(--success, oklch(0.6 0.15 150)); }
+/* The one action on a line (the connection, a failed top line): quiet, at the line's end. */
+.sp-act { height: 26px; padding: 0 8px; margin-left: auto; flex: none; }
+.sp-tried { margin: -6px 0 0 20px; display: flex; flex-direction: column; gap: 0; }
+p.sp-tried { margin-top: -6px; }
+.sp-tried .sp-recent { padding-top: 4px; }
+.sp-recent li > .sp-repo { flex: none; overflow: visible; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.sp-bad { color: var(--destructive); }
+/* A failed top line: words, not a button; its one action at the end. */
+.sp-top.sp-top-fail { cursor: default; }
+.sp-top.sp-top-fail:hover { background: transparent; }
+.sp-top-fail .sp-top-mk + b + .sp-top-d { color: var(--foreground); }
+/* The sidebar's mark for a super thread whose last check failed. */
+.sp-side-warn { display: inline-flex; align-items: center; flex: none; color: var(--muted-foreground); }
 .sp-paused { color: var(--muted-foreground); }
 .sp-grid { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 14px 12px; align-items: start; }
 .sp-k { padding-top: 6px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }

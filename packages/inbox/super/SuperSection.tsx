@@ -18,6 +18,7 @@ import { SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowL
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
+import { lastCheckSays } from './githubWords';
 
 export const SUPER_OPEN_COOKIE = 'plannotator-inbox-super-open';
 const foldListeners = new Set<() => void>();
@@ -48,7 +49,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const open = useSyncExternalStore(subscribeFold, readOpen, () => false);
   // One pass over the rows per list change; today's midnight is read with them.
   const stats = useMemo(() => superRowStats(rows, todayStart()), [rows]);
-  const { records } = useSuperThreads(open);
+  const { records, counts, github } = useSuperThreads(open);
   const [filter, setFilter] = useListFilter();
   const shown = filter.supers ?? [];
   const list: SuperRowStats[] = useMemo(() => {
@@ -85,6 +86,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
         {open &&
           list.map((s) => {
             const current = shown.includes(s.id);
+            // Its last check of GitHub failed: a small mark, what went wrong in its Tip (and its accessible name).
+            const failed = lastCheckSays(counts[s.id]?.last_error_code, github);
             return (
               <button
                 key={s.id}
@@ -101,6 +104,13 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 <span className="ib-name" dir="auto">
                   {s.name}
                 </span>
+                {failed && (
+                  <Tip content={failed.words}>
+                    <span className="sp-side-warn" role="img" aria-label={failed.words} data-super-row-failed={counts[s.id]?.last_error_code ?? ''}>
+                      <Icon name={failed.action === null ? 'clock' : 'warn'} size={13} />
+                    </span>
+                  </Tip>
+                )}
                 {s.unread > 0 && (
                   <span className="ib-n">
                     {formatCount(s.unread)}

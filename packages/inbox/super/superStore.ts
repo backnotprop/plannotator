@@ -4,13 +4,14 @@
  * and again after each change made here. Never read while the switch is off. The rows themselves carry what the list
  * draws (`InboxListRow.super`), so the list never waits on this read and never draws again for it.
  *
- * The read answers `{ super, counts, sources: { github: { connected, via } } }`. The counts then move with the
+ * The read answers `{ super, counts, sources: { github: { connected, state, via, retry_at?, error? } } }`. The counts then move with the
  * `super-counts` frame (eventFrames.ts): `{ counts }` with only the super threads that changed, at most once per 10 s,
  * sent only while the switch is on. A frame merges into the counts here; it never reads the records again.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { InboxScheduledThread } from '@plannotator/core/inbox-scheduled-types';
-import type { InboxSuperCountEntry, InboxSuperGrouping, InboxSuperQuietPage } from '@plannotator/core/inbox-types';
+import type { InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage } from '@plannotator/core/inbox-types';
+import type { SuperDryRunResult, SuperPollResult } from './superTypes';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { superOnNow, useSuperOn } from './superOn';
@@ -18,13 +19,10 @@ import { superOnNow, useSuperOn } from './superOn';
 /** One super thread as the server lists it (inbox-super.ts `InboxSuperRow`): a record with triggers, and its counts. */
 export type SuperRecord = InboxScheduledThread & { counts?: InboxSuperCountEntry };
 /**
- * The GitHub connection as the server says it. Pending back-end ask: a status that tells "the GitHub CLI is missing",
- * "not signed in" and "the token was refused" apart. Until then the window has one not-connected state.
+ * The GitHub connection as the server says it (`sources.github`, `GET /api/inbox/super/sources/github/status`):
+ * `state` ok, gh_missing, signed_out, token_rejected, rate_limited (with `retry_at`) or error (with `error`).
  */
-export interface SuperGitHub {
-  connected: boolean;
-  via: 'keychain' | 'env' | 'gh' | null;
-}
+export type SuperGitHub = InboxSuperGitHubStatus;
 type Counts = Readonly<Record<string, InboxSuperCountEntry>>;
 export interface SuperSnapshot {
   /** The super threads, oldest first; null until read. */
@@ -135,8 +133,23 @@ export const createSuperThread = (input: SuperInput) => write<{ super: SuperReco
 export const saveSuperThread = (id: string, input: Partial<SuperInput>) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}`, { ...input });
 export const turnSuperThread = (id: string, on: boolean) => write<{ super: SuperRecord }>(`/super/${encodeURIComponent(id)}/${on ? 'on' : 'off'}`, {});
 export const deleteSuperThread = (id: string) => write<{ deleted: true }>(`/super/${encodeURIComponent(id)}/delete`, {});
-// No "Send a test event": the server's `test` route writes a made-up event into the Inbox. Pending back-end ask: a
-// dry run that checks the connection and the filters without writing anything.
+/** Ask GitHub now for this super thread (and its siblings). Throttled: `polled: false` with `retry_at`. */
+export const pollSuperThread = (id: string) => write<SuperPollResult>(`/super/${encodeURIComponent(id)}/poll`, {});
+
+/** The GitHub connection read again (the dialog's "Check again"); the store's `github` takes it. */
+export async function readGitHubStatus(): Promise<void> {
+  try {
+    emit({ github: await get<InboxSuperGitHubStatus>(inboxUrl('/super/sources/github/status')) });
+  } catch (error) {
+    emit({ error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/**
+ * "Try it": the saved filters against GitHub's recent notifications, writing nothing. Always `dry_run: true`: the
+ * same route without it writes a made-up event into the Inbox, which the window never asks for.
+ */
+export const dryRunSuperThread = (id: string) => post<SuperDryRunResult>(inboxUrl(`/super/${encodeURIComponent(id)}/test`), { dry_run: true });
 
 /**
  * A super thread's recent events, newest first, a page at a time (`GET /api/inbox/super/:id/quiet`; `before`: the

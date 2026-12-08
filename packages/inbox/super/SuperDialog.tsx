@@ -21,7 +21,9 @@ import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk, type SuperDialogAsk } from './dialogState';
 import { createSuperThread, deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
-import { SUPER_STARTERS, superErrorWords, superInputOf } from './superInput';
+import { reposOf, SUPER_STARTERS, superErrorWords, superInputOf } from './superInput';
+import { reposProblem } from './githubWords';
+import { SuperGitHubLine } from './SuperGitHubLine';
 import { SUPER_WORDS as W } from './words';
 
 /** App mounts this once: nothing while the switch is off or no dialog is asked for. */
@@ -144,6 +146,8 @@ function SuperSettings({ titleId, record, start, github, portal, back }: { title
     }
   };
   const input = () => superInputOf({ name, repos, reasons, grouping, icon });
+  // The repos as typed, checked as the server checks them; a 422 on them says the same words (superErrorWords).
+  const repoProblem = reposProblem(reposOf(repos));
   const save = () => run(() => (record ? saveSuperThread(record.id, input()) : createSuperThread(input())), closeSuperDialog);
   const ids = useId();
   return (
@@ -189,18 +193,27 @@ function SuperSettings({ titleId, record, start, github, portal, back }: { title
           </Menu.Root>
         )}
       </div>
-      {/* One not-connected state: the server says only { connected, via } (superStore.ts `SuperGitHub`). */}
-      <p className="sp-conn" data-super-github={github ? (github.connected ? 'on' : 'off') : 'reading'}>
-        {github?.connected ? <Icon name="check" size={14} /> : <Icon name="info" size={14} />}
-        <span>{github ? W.connection(github) : W.connectionReading}</span>
-        {record && !record.enabled && <span className="sp-paused">· {W.paused}</span>}
-      </p>
+      <SuperGitHubLine github={github} record={record} />
       <div className="sp-grid">
         <label className="sp-k" htmlFor={`${ids}-r`}>
           {W.repos}
         </label>
         <div className="sp-v">
-          <input id={`${ids}-r`} className="sp-in" value={repos} placeholder={W.reposHint} onChange={(e) => setRepos(e.target.value)} data-super-repos="" />
+          <input
+            id={`${ids}-r`}
+            className="sp-in"
+            value={repos}
+            placeholder={W.reposHint}
+            onChange={(e) => setRepos(e.target.value)}
+            aria-invalid={repoProblem ? true : undefined}
+            aria-describedby={repoProblem ? `${ids}-rp` : undefined}
+            data-super-repos=""
+          />
+          {repoProblem && (
+            <span className="sp-note sp-bad" id={`${ids}-rp`} data-super-repos-problem="">
+              {repoProblem}
+            </span>
+          )}
         </div>
         <span className="sp-k" id={`${ids}-n`}>
           {W.reasons}
@@ -245,7 +258,7 @@ function SuperSettings({ titleId, record, start, github, portal, back }: { title
         <button type="button" className="ib-btn" onClick={closeSuperDialog} data-super-cancel="">
           {W.cancel}
         </button>
-        <button type="button" className="ib-btn ib-pri" disabled={busy} onClick={() => void save()} data-super-save="">
+        <button type="button" className="ib-btn ib-pri" disabled={busy || !!repoProblem} onClick={() => void save()} data-super-save="">
           {record ? W.save : W.start}
         </button>
       </div>

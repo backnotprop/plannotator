@@ -2,7 +2,6 @@
  * Every word the super thread pieces show (Step 1), in one place so the owner can read and change them together.
  */
 import type { InboxSuperGrouping } from '@plannotator/core/inbox-types';
-import type { SuperGitHub } from './superStore';
 
 export const SUPER_WORDS = {
   newTitle: 'New super thread',
@@ -26,17 +25,36 @@ export const SUPER_WORDS = {
   turnOn: 'Turn on',
   paused: 'Paused',
   delete: 'Delete',
-  connection: (gh: SuperGitHub): string =>
-    !gh.connected
-      ? 'Not signed in to GitHub. Run gh auth login in a terminal on this computer, then open this again.'
-      : gh.via === 'gh'
-        ? 'Signed in to GitHub through the GitHub CLI.'
-        : gh.via === 'env'
-          ? 'Signed in to GitHub with the token in GITHUB_TOKEN.'
-          : 'Signed in to GitHub.',
+  // The GitHub connection, one state at a time (githubWords.ts picks; each has at most one action).
+  ghViaCli: 'Signed in to GitHub through the GitHub CLI.',
+  ghViaEnv: 'Signed in to GitHub with the token in GITHUB_TOKEN.',
+  ghSignedIn: 'Signed in to GitHub.',
+  ghMissing: 'The GitHub CLI is not on this computer: install it to connect.',
+  ghSignedOut: 'Not signed in to GitHub: run gh auth login in a terminal.',
+  ghRejected: 'GitHub turned down the sign-in: sign in again with gh auth login.',
+  ghRejectedEnv: 'GitHub turned down the token in GITHUB_TOKEN.',
+  ghWait: (time: string | null) => (time ? `GitHub asked to wait. Trying again at ${time}.` : 'GitHub asked to wait. Trying again soon.'),
+  ghError: 'Could not reach GitHub.',
+  checkAgain: 'Check again',
+  // A super thread whose last check of GitHub failed: its top line and its sidebar mark.
+  lastMissing: 'The GitHub CLI is not on this computer.',
+  lastSignedOut: 'Not signed in to GitHub.',
+  lastRejected: 'GitHub turned down the sign-in.',
+  lastFailed: 'Could not check GitHub.',
+  tryAgain: 'Try again',
+  // A check asked for too soon after the last one: not a failure.
+  nextCheck: (time: string) => `Checked recently. Next check at ${time}.`,
   connectionReading: 'Checking GitHub…',
+  // "Try it": the saved filters against GitHub's recent notifications; nothing is written.
+  tryIt: 'Try it',
+  tryItTip: 'Checks GitHub with the saved settings. Nothing is added to your Inbox.',
+  tryMatched: (matched: string, total: string) => `${matched} of ${total} recent notifications match`,
+  tryNone: (total: string) => `None of ${total} recent notifications match.`,
+  tryEmpty: 'No recent notifications on GitHub.',
   repos: 'Repos',
   reposHint: 'Every repo, or some: acme/harbor, acme/fern-api',
+  repoForm: 'Write each repo as owner/repo, like acme/harbor.',
+  reposMany: 'Up to 50 repos.',
   reasons: 'Notifications',
   reasonReview: 'Review requests',
   reasonMention: 'Mentions',
