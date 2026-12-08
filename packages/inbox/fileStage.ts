@@ -402,7 +402,9 @@ export class FileStage {
   private keep(view: AttachmentView, version: StageVersion, asked: string): void {
     if (!TEXT_VIEW_KINDS.has(inboxViewKind(view.attachment.kind, view.attachment.name, view.text))) return;
     const key = viewKey(view, version);
+    // A file back at the hash the window holds (A, then B, then A again) must not keep pointing at B.
     if (asked !== key) this.newer.set(asked, key);
+    else this.newer.delete(asked);
     this.views.set(key, view, view.text.length * 2 + (view.html?.length ?? 0) * 2);
   }
 
