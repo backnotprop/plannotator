@@ -7142,6 +7142,13 @@
           "type": "boolean",
           "const": true
         },
+        "held": {
+          "type": "string",
+          "enum": [
+            "may_run"
+          ],
+          "x-open": true
+        },
         "home_folder": {
           "type": "boolean",
           "const": true

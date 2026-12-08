@@ -14,7 +14,7 @@ import { createLaunchQuestions } from "../../packages/server/inbox-launch-permis
 /** Not an agent the product knows (`InboxLaunchAgent` is Claude Code's alone until the next agent widens it). */
 export const FAKE = "fake-agent" as InboxLaunchAgent;
 
-export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchAgent; liveAfterStop?: boolean } = {}) {
+export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchAgent; liveAfterStop?: boolean; reportsPlace?: boolean } = {}) {
   const calls: string[] = [];
   /** What the test makes go wrong. `trusted`: the folders it does not trust are the ones `trusted` says no to. */
   // `resumeGate`: a resume waits on it (a start under way); `resumeFails`: a resume answers that failure's words.
@@ -59,6 +59,7 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
     },
     live: (session) => sessions.get(session)?.live ?? null,
     ...(options.adopts ? { adopts: (session: string) => session.startsWith("ses-") } : {}),
+    ...(options.reportsPlace ? { reportsPlace: true as const } : {}),
     async resume(launch) {
       calls.push(`resume ${launch.session_ref}`);
       if (faults.resumeThrows) throw new Error("the host broke");
