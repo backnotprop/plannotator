@@ -3966,13 +3966,15 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
  * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
  * Commands to `:::run` (2026-12-08): the short `body`'s action-item command sentence now points a command the person
- * should run to a `:::run` block, and INBOX_RUN_TOOL_TEXT (which the short `body` never had) follows it: +623 bytes
- * (about 170 tokens) on every entry by count, not measured on Pi; under the 5% the cost tests allow, so the figures
- * above are left as measured until a run on Pi re-measures them.
+ * should run to a `:::run` block, and INBOX_RUN_TOOL_TEXT (which the short `body` never had) follows it. Measured
+ * in process on the bundled default list, Pi's request shape: main cb542e9bc4 17,594 bytes, this change 18,218
+ * (+624; 4.76% over 17,391, too near the 5% the cost tests allow). So 18,218 now, tokens at 3.72 bytes per token:
+ * 4,897. Board on not measured (it needs a running Inbox): 19,366 plus the same +827 the entry grew without it,
+ * 20,193, tokens at 3.66: 5,517. The description is unchanged, 2,037 characters. Not measured on the real Pi.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
+const INBOX_TOOL_COST_NOW = { bytes: 18218, tokens: 4897 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19366, tokens: 5287 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20193, tokens: 5517 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
