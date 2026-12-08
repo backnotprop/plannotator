@@ -667,6 +667,14 @@ export const INBOX_OPTION_LINES_RULE =
   `Indented under a \`- [ ]\` choice (not a plain bullet), only when it helps the person pick: \`Pros: <item>; <item>\` and \`Cons: <item>; <item>\` (the card lines them up across options), and \`Prototype: <page>\`, a page they try before picking: an HTML file you also attach, an https:// address you serve, or the http://localhost address of an app you are running (the send is refused if it does not answer). ${INBOX_PROTOTYPE_TRY_RULE} One \`Prototype:\` line at the block's own indent is one page for all the options.`
 
 /**
+ * `Goal:` and `Assumes:` (DRAFT words, awaiting the owner's OK): the card shows the Goal under the prompt and each
+ * assumption with a "Not true?" the person can press. Optional: no send is refused or nudged for lacking them. On
+ * every copy of send_message's body and in `plannotator inbox --help`, right after the other optional lines.
+ */
+export const INBOX_GOAL_ASSUMES_RULE =
+  "On a decision that stops you, holds up work or can't be undone, you may add `Goal: <what the person wants from this, in their words>` and `Assumes: <thing>; <thing>`: at most three things you take for granted that would change your recommendation if wrong.";
+
+/**
  * The scenario table (approval "question-scenario-table", words approved by the owner 2026-11-23): when the best
  * choice depends on the situation, a table after `Why:`. On every copy of send_message's body, right after the
  * option lines.
@@ -860,6 +868,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       INBOX_CHANGE_RULE,
       '',
       'Optional lines after the question; most questions need none of these: `Stakes: <what it affects>` (give one with every Stopped or Holds up), `Shows: ![alt](path)` or `Shows: [name](file)` (the one picture or file it is about), `Why: <why your recommendation>` on its own line, `Reversible: no — <why>` only when it cannot be undone.',
+      INBOX_GOAL_ASSUMES_RULE,
       INBOX_OPTION_LINES_RULE,
       INBOX_SCENARIO_TABLE_RULE,
       INBOX_DELEGATED_OPTIONS_RULE,

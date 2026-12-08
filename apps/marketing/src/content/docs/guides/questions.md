@@ -41,6 +41,8 @@ A question can carry a few more lines, each on its own line after the question. 
 - `Shows: ![alt](path)` or `Shows: [name](file)`: the one picture or file the decision is about. The card shows it as a chip that opens it.
 - `Why: <one line>`: why the agent recommends its answer. The card shows it under the choices, as "Why <the recommended choice>: …".
 - `Reversible: no — <why>`: the answer cannot be taken back. The card shows a **Can't be undone** tag.
+- `Goal: <one line>`: what the person wants from this decision. The card shows "Goal: …" under the question. Without it, a bigger question in a thread you started shows "You asked: …" with the start of your first message.
+- `Assumes: <thing>; <thing>`: up to three things the recommendation takes for granted. The card lists them under Why, each with **Not true?**. Pressing it adds "Not true: <the assumption>" to your note, so the agent hears it with your answer.
 
 When the options are visual, a choice can be a picture: `- [ ] Label — ![alt](path) consequence`. The card draws the choices as picture tiles. Click a picture, or its label, to pick it; the zoom button in the corner opens the picture large without picking it. The answer the agent gets back is the label.
 

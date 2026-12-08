@@ -42,6 +42,7 @@ import {
   INBOX_COMMAND_BRIEFING,
   INBOX_DELEGATED_OPTIONS_RULE,
   INBOX_FOLLOW_THROUGH_RULE,
+  INBOX_GOAL_ASSUMES_RULE,
   INBOX_OPTION_LINES_RULE,
   INBOX_PICTURES_RULE,
   INBOX_REMINDER_TEXT,
@@ -336,6 +337,22 @@ describe("Inbox guidance parity across harnesses", () => {
     for (const [surface, body] of Object.entries(bodies)) {
       expect([surface, body.split(INBOX_SCENARIO_TABLE_RULE).length - 1]).toEqual([surface, 1]);
       expect([surface, body.includes(`${INBOX_OPTION_LINES_RULE}\n${INBOX_SCENARIO_TABLE_RULE}`)]).toEqual([surface, true]);
+    }
+  });
+
+  test("Goal and Assumes (DRAFT words): every body description and --help carry the sentence once", () => {
+    const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
+    const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
+      ((tool!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
+    const surfaces: Record<string, string> = {
+      "tool: Claude Code, Pi, OpenCode": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS)),
+      "tool: OpenCode 1 (no wake)": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS, { wakes: false })),
+      "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
+      "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
+      "plannotator inbox --help": SURFACES["plannotator inbox --help"]!,
+    };
+    for (const [surface, text] of Object.entries(surfaces)) {
+      expect([surface, text.split(INBOX_GOAL_ASSUMES_RULE).length - 1]).toEqual([surface, 1]);
     }
   });
 });
