@@ -27,15 +27,22 @@ function randomBase64url(n: number): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** A base64 body as UTF-8 text, as `Buffer.from(b64, "base64").toString("utf8")` reads it (no Node `Buffer`). */
+/**
+ * A base64 body as UTF-8 text, exactly as `Buffer.from(b64, "base64").toString("utf8")` reads it (no Node `Buffer`):
+ * base64url letters count, other characters are skipped, reading stops at the first `=`, a lone last character is
+ * dropped, and a leading byte order mark stays in the text (`ignoreBOM`).
+ */
 function base64Utf8(b64: string): string {
+  const pad = b64.indexOf("=");
+  let clean = (pad === -1 ? b64 : b64.slice(0, pad)).replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/]/g, "");
+  if (clean.length % 4 === 1) clean = clean.slice(0, -1);
   let binary: string;
   try {
-    binary = atob(b64.replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/]/g, ""));
+    binary = atob(clean);
   } catch {
     binary = "";
   }
-  return new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
 }
 
 /** An abort signal that fires after `ms`: `AbortSignal.timeout` where the runtime has it (React Native may not). */

@@ -11,7 +11,9 @@
  *  - an export target Metro would not pick (a condition object it does not
  *    know) ("plain targets");
  *  - a module on the list, or anything it imports at run time, reaching a
- *    `node:` or `bun:` builtin, React, or another package ("import graph");
+ *    `node:` or `bun:` builtin, React, or another package, or using `Buffer`,
+ *    `process.`, `require(` or `Bun.` ("import graph"; the check itself is
+ *    held by fixtures in "the Node-only check");
  *  - a module on the list touching a DOM global when it loads ("loads with no
  *    DOM").
  *
@@ -24,7 +26,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
+import ts from "typescript";
 
 const CORE = realpathSync(import.meta.dir);
 const pkg = JSON.parse(readFileSync(join(CORE, "package.json"), "utf8")) as { exports: Record<string, unknown>; files: string[] };
@@ -60,12 +63,52 @@ const DATA: Record<string, string> = {
   "fixtures/inbox-relay-push-v2-vectors.json": "about",
 };
 
-const outside = mkdtempSync(join(tmpdir(), "core-phone-client-"));
+// The only place this test writes: a fresh folder under the OS temp dir (it removes nothing).
+const TEMP = realpathSync(tmpdir());
+const outside = realpathSync(mkdtempSync(join(TEMP, "core-phone-client-")));
+if (!outside.startsWith(TEMP + sep)) throw new Error(`scratch folder ${outside} is not under ${TEMP}`);
 mkdirSync(join(outside, "node_modules", "@plannotator"), { recursive: true });
 symlinkSync(CORE, join(outside, "node_modules", "@plannotator", "core"), "dir");
 writeFileSync(join(outside, "package.json"), JSON.stringify({ name: "phone-client", private: true, type: "module" }));
 
 const resolve = (subpath: string): string => realpathSync(Bun.resolveSync(`@plannotator/core/${subpath}`, outside));
+
+/**
+ * What a module's own code uses that Hermes does not have: `Buffer`, `process.…`, `require(…)`, `Bun.…`, or a
+ * `node:` import (static, re-export or dynamic). Read from the syntax tree, so the words in a comment, a string,
+ * a type or a property name (`x.Buffer`, `{ process: 1 }`) do not count.
+ */
+function nodeOnlyUses(source: string): string[] {
+  const file = ts.createSourceFile("module.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const found: string[] = [];
+  const inType = (node: ts.Node): boolean => {
+    for (let at: ts.Node | undefined = node.parent; at; at = at.parent) if (ts.isTypeNode(at)) return true;
+    return false;
+  };
+  const visit = (node: ts.Node) => {
+    if (ts.isIdentifier(node) && !inType(node)) {
+      const parent = node.parent;
+      const isName = ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent)) && parent.name === node) || ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent);
+      const isObject = ts.isPropertyAccessExpression(parent) && parent.expression === node;
+      if (!isName) {
+        if (node.text === "Buffer") found.push("Buffer");
+        if (node.text === "process" && isObject) found.push("process.");
+        if (node.text === "Bun" && isObject) found.push("Bun.");
+        if (node.text === "require" && ts.isCallExpression(parent) && parent.expression === node) found.push("require(");
+      }
+    }
+    const typeOnly = (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) || (ts.isExportDeclaration(node) && node.isTypeOnly);
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && !typeOnly && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith("node:")) {
+      found.push(`import ${node.moduleSpecifier.text}`);
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text.startsWith("node:")) {
+      found.push(`import(${node.arguments[0].text})`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
 
 describe("the phone client's imports", () => {
   test("resolves through the exports map, and only through it", () => {
@@ -109,15 +152,38 @@ describe("the phone client's imports", () => {
     expect(ships("phone-client-imports.test.ts")).toBe(false);
   });
 
-  test("import graph: no node: or bun: builtin, no React, no other package", () => {
+  test("the Node-only check finds each Node or Bun use, and only real uses", () => {
+    expect(nodeOnlyUses('const b = Buffer.from("x", "base64");')).toEqual(["Buffer"]);
+    expect(nodeOnlyUses("const home = process.env.HOME;")).toEqual(["process."]);
+    expect(nodeOnlyUses('const fs = require("fs");')).toEqual(["require("]);
+    expect(nodeOnlyUses('const t = await Bun.file("x").text();')).toEqual(["Bun."]);
+    expect(nodeOnlyUses('import { readFileSync } from "node:fs";')).toEqual(["import node:fs"]);
+    expect(nodeOnlyUses('export { join } from "node:path";')).toEqual(["import node:path"]);
+    expect(nodeOnlyUses('const os = await import("node:os");')).toEqual(["import(node:os)"]);
+    expect(nodeOnlyUses("const B = globalThis.Buffer ?? Buffer;")).toEqual(["Buffer"]);
+    // The same words where they do not run on the device.
+    const clean = [
+      '// Buffer.from(b64, "base64"), process.env, require("fs"), Bun.file, import "node:fs"',
+      '/** as Buffer reads it */ const words = "Buffer process.env require( Bun. node:fs";',
+      "const x = { process: 1, Buffer: 2, Bun: 3 }; const y = x.Buffer + x.process;",
+      'import type { Stats } from "node:fs";',
+      "type T = Buffer; let n: typeof process | undefined;",
+      'const ok = typeof process === "undefined";',
+    ].join("\n");
+    expect(nodeOnlyUses(clean)).toEqual([]);
+  });
+
+  test("import graph: no node: or bun: builtin, no React, no other package, no Node-only global", () => {
     const scanner = new Bun.Transpiler({ loader: "ts" });
     const seen = new Set<string>();
     const bad: string[] = [];
     const visit = (file: string) => {
       if (seen.has(file) || !file.endsWith(".ts")) return;
       seen.add(file);
+      const source = readFileSync(file, "utf8");
+      for (const use of nodeOnlyUses(source)) bad.push(`${relative(CORE, file)} uses ${use}`);
       // Run-time imports only: type-only imports are erased before Metro or Hermes sees the module.
-      for (const { path: spec } of scanner.scanImports(readFileSync(file, "utf8"))) {
+      for (const { path: spec } of scanner.scanImports(source)) {
         if (spec.startsWith(".")) visit(realpathSync(Bun.resolveSync(spec, dirname(file))));
         else if (spec.startsWith("@plannotator/core/")) visit(resolve(spec.slice("@plannotator/core/".length)));
         else bad.push(`${relative(CORE, file)} imports ${spec}`);
