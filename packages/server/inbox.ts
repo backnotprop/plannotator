@@ -5788,6 +5788,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     gone: (conversation) => antigravityWake.ended(conversation),
     // One the Inbox started itself is there through its own path.
     skip: (conversation) => launchedAntigravity().has(conversation),
+    // Why a hand-over is not listed, once per file per reason (the debug log is made further down; a look runs later).
+    note: (fields) => {
+      try {
+        debugLog?.note("agy_handover", fields);
+      } catch {}
+    },
   });
 
   // The T3 Code wake: the person's items for a T3 thread go in as a T3 turn, through T3's `t3` command on this

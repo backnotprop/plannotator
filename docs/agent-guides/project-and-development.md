@@ -172,8 +172,9 @@ When adding or modifying server endpoints, both implementations must be updated.
 
 The marketplace (`.claude-plugin/marketplace.json`) offers two plugins: `plannotator` (`apps/hook`) and
 `plannotator-run` (`apps/hook-run`), the mod's one `tool.run` hook in a plugin of its own, which Claude Code
-before 2.1.326 refuses without affecting the main plugin. Behind Claude Code's guard on 2.1.329 and later a
-held `plannotator` call opens only with it ("Version skew" in `claude-code-mod.md`). No `dependencies` link
+before 2.1.326 refuses without affecting the main plugin. Behind Claude Code's guard on 2.1.326 and later a
+held `plannotator` call opens only with it, and only with it does the Inbox's Agents list show "waiting on a
+permission" ("Version skew" in `claude-code-mod.md`). No `dependencies` link
 between them. Plannotator adds it by itself, silently, on Claude Code 2.1.326+ (the installers, the Inbox's
 Update, and a once-a-day check in `packages/server/claude-run-companion.ts`), and `plannotator uninstall`
 removes it; users are never told to install it ("The companion is installed silently" in `claude-code-mod.md`).
