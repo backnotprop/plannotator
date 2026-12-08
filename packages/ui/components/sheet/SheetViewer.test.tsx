@@ -1,0 +1,175 @@
+/**
+ * The sheet viewer over a real workbook read by the real reader (registered in-thread through the host
+ * slot, as a host registers its worker). What regresses if these fail:
+ * - selecting a cell does not open the composer, or the comment it writes is not a sheet comment (its anchor: sheet,
+ *   cell, the cell's text, its row and column labels, its formula; `originalText` `Revenue!C7 = 1,350,000`);
+ * - a written comment gets no badge on its cell;
+ * - a drag selects the wrong range;
+ * - a comment whose sheet was renamed, or whose cell's text changed, is not reported unanchored (the "Unanchored"
+ *   chip), or one that still lands is;
+ * - a hyperlink renders as a link, hidden sheets are not marked, or an `.xlsm` shows no macro badge.
+ *
+ * DOM-gated (DOM_TESTS=1).
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import React, { act, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { AnnotationType, type Annotation } from '../../types';
+import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlighter';
+import { setSheetParser } from '../../utils/sheet';
+import { revenueWorkbook } from '../../test-setup/sheetWorkbook';
+import { parseSheetWorkbook } from './sheetModel';
+import { makeFormula } from '@office-kit/xlsx/cell';
+import { setCell } from '@office-kit/xlsx/worksheet';
+import { SHEET_NO_RESULT_NOTE, SheetViewer } from './SheetViewer';
+
+const hasDom = typeof document !== 'undefined';
+let root: Root | null = null;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  setSheetParser(null);
+  if (hasDom) document.body.replaceChildren();
+});
+
+async function mount(element: React.ReactElement): Promise<HTMLElement> {
+  setSheetParser(async () => parseSheetWorkbook);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(element));
+  for (let i = 0; i < 50 && host.querySelector('[data-sheet-viewer]') === null; i += 1) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  }
+  return host;
+}
+
+const cell = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-sheet-cell="${name}"]`)!;
+
+async function select(host: HTMLElement, from: string, to: string) {
+  await act(async () => {
+    cell(host, from).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    cell(host, to).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    cell(host, to).dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+}
+
+async function type(el: HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+describe.if(hasDom)('SheetViewer', () => {
+  test('select a cell, the composer opens, the comment is anchored and badged', async () => {
+    const bytes = await revenueWorkbook();
+    const added: Annotation[] = [];
+    function Host() {
+      const [annotations, setAnnotations] = useState<Annotation[]>([]);
+      return (
+        <SheetViewer
+          data={bytes}
+          annotations={annotations}
+          onAddAnnotation={(ann) => {
+            added.push(ann);
+            setAnnotations((list) => [...list, ann]);
+          }}
+        />
+      );
+    }
+    const host = await mount(<Host />);
+    expect(cell(host, 'C7').textContent).toBe('1,350,000');
+    expect(cell(host, 'C7').title).toBe('=SUM(C2:C6)');
+
+    await select(host, 'C7', 'C7');
+    const composer = host.querySelector('[data-sheet-composer]')!;
+    expect(composer).not.toBeNull();
+    expect(composer.textContent).toContain('Revenue!C7 = 1,350,000');
+    await type(composer.querySelector('textarea')!, 'Exclude the one-off Acme deal from this total.');
+    await act(async () => [...composer.querySelectorAll('button')].find((b) => b.textContent === 'Comment')!.click());
+
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({
+      blockId: 'sheet',
+      startOffset: 0,
+      endOffset: 0,
+      type: AnnotationType.COMMENT,
+      text: 'Exclude the one-off Acme deal from this total.',
+      originalText: 'Revenue!C7 = 1,350,000',
+      sheetAnchor: { v: 1, sheet: 'Revenue', range: 'C7', fingerprint: '1,350,000', headers: { row: 'EMEA', col: 'Q3' }, formula: '=SUM(C2:C6)' },
+    });
+    expect(host.querySelector('[data-sheet-composer]')).toBeNull();
+    expect(host.querySelector('[data-sheet-badge="1"]')).not.toBeNull();
+  });
+
+  test('a formula with no saved result shows its formula, dimmed, and says so on hover', async () => {
+    const bytes = await revenueWorkbook((wb) => setCell(wb.sheets[0]!.sheet as Parameters<typeof setCell>[0], 6, 6, makeFormula('D6*E6')));
+    const host = await mount(<SheetViewer data={bytes} />);
+    const shown = cell(host, 'F6');
+    expect(shown.querySelector('[data-sheet-no-result]')!.textContent).toBe('=D6*E6');
+    expect(shown.title).toBe(`=D6*E6 (${SHEET_NO_RESULT_NOTE})`);
+    expect(SHEET_NO_RESULT_NOTE).toBe('no saved result; formulas are not calculated');
+  });
+
+  test('the comment box on a right-hand column stays inside the grid', async () => {
+    const bytes = await revenueWorkbook((wb) => setCell(wb.sheets[0]!.sheet as Parameters<typeof setCell>[0], 2, 8, 'far right'));
+    const host = await mount(<SheetViewer data={bytes} onAddAnnotation={() => {}} />);
+    await select(host, 'H2', 'H2');
+    const composer = host.querySelector<HTMLElement>('[data-sheet-composer]')!;
+    // happy-dom has no layout: the view is the fallback 960 px; H starts at 52 + 7 * 104 = 780 px.
+    const left = parseFloat(composer.style.left);
+    const width = parseFloat(composer.style.width);
+    expect(left).toBeLessThan(780);
+    expect(left + width).toBeLessThanOrEqual(960);
+    expect(left).toBeGreaterThanOrEqual(0);
+  });
+
+  test('a drag selects the range it covers', async () => {
+    const added: Annotation[] = [];
+    const host = await mount(<SheetViewer data={await revenueWorkbook()} onAddAnnotation={(ann) => added.push(ann)} />);
+    await select(host, 'C3', 'C2');
+    const composer = host.querySelector('[data-sheet-composer]')!;
+    expect(composer.textContent).toContain('Revenue!C2:C3 = 1000000, 350000');
+    await type(composer.querySelector('textarea')!, 'Check these');
+    await act(async () => [...composer.querySelectorAll('button')].find((b) => b.textContent === 'Comment')!.click());
+    expect(added[0]!.sheetAnchor).toMatchObject({ range: 'C2:C3', fingerprint: '1000000' });
+  });
+
+  test('a renamed sheet or a changed cell leaves the comment unanchored', async () => {
+    const comment = (id: string, anchor: Annotation['sheetAnchor']): Annotation => ({
+      id, blockId: 'sheet', startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT, text: 'x', originalText: 'x', createdA: 1, sheetAnchor: anchor,
+    });
+    const reports: AnnotationRestoreReport[] = [];
+    const host = await mount(
+      <SheetViewer
+        data={await revenueWorkbook()}
+        annotations={[
+          comment('lands', { v: 1, sheet: 'Revenue', range: 'C7', fingerprint: '1,350,000' }),
+          comment('renamed', { v: 1, sheet: 'Revenue 2025', range: 'C7', fingerprint: '1,350,000' }),
+          comment('changed', { v: 1, sheet: 'Revenue', range: 'C7', fingerprint: '1,200,000' }),
+        ]}
+        onRestoreReport={(report) => reports.push(report)}
+      />,
+    );
+    expect(reports.at(-1)).toEqual({ attempted: ['lands', 'renamed', 'changed'], unanchored: ['renamed', 'changed'] });
+    expect(host.querySelectorAll('[data-sheet-badge]')).toHaveLength(1);
+  });
+
+  test('links are text, hidden sheets are marked, macros are badged', async () => {
+    const bytes = await revenueWorkbook((wb) => {
+      wb.vbaProject = new Uint8Array([1, 2, 3]);
+      wb.fileFormat = 'xlsm';
+    });
+    const host = await mount(<SheetViewer data={bytes} />);
+    expect(host.querySelector('a')).toBeNull();
+    expect(cell(host, 'A12').textContent).toBe('Pricing page');
+    expect(cell(host, 'A12').title).toBe('Link: https://example.com/pricing');
+    expect(host.querySelector('[data-sheet-tab="Scratch"]')!.textContent).toBe('Scratch (hidden)');
+    expect(host.querySelector('[data-sheet-tab="Config"]')!.textContent).toBe('Config (very hidden)');
+    expect(host.querySelector('[data-sheet-macros]')!.textContent).toBe('Contains macros (not run)');
+    expect(host.querySelector('[data-sheet-merged]')!.textContent).toBe('Merged note');
+  });
+});
