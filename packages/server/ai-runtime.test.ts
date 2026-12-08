@@ -293,3 +293,93 @@ describe("createAIRuntime Qwen Code", () => {
     expect(runs[0]!.cwd).toBe(realpathSync(dir));
   }, 15_000);
 });
+
+describe("createAIRuntime Antigravity", () => {
+  test("capabilities does not run agy; ?activate= discovers models and a session answers", async () => {
+    if (process.platform === "win32") return;
+
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-runtime-"));
+    tempDirs.push(dir);
+    const marker = join(dir, "agy-ran");
+    const agy = join(dir, "agy");
+    writeFileSync(
+      agy,
+      `#!${process.execPath}
+import readline from "node:readline";
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(marker)}, "ran\\n");
+const rl = readline.createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") return send({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentInfo: { name: "Fake", version: "1.0.0" } } });
+  if (method === "session/new") return send({ jsonrpc: "2.0", id, result: { sessionId: "s-1", models: { currentModelId: "m-a-high", availableModels: [{ modelId: "m-a-high", name: "Model A (High)" }] }, configOptions: [{ id: "model", category: "model", type: "select", currentValue: "m-a", options: [{ value: "m-a", name: "Model A" }] }, { id: "thought_level", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high", name: "High" }] }] } });
+  if (method === "session/set_config_option") return send({ jsonrpc: "2.0", id, result: {} });
+  if (method === "session/prompt") {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "pong" } } } });
+    return send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    chmodSync(agy, 0o755);
+
+    const runner = join(dir, "runner.ts");
+    const runtimeUrl = pathToFileURL(join(import.meta.dir, "ai-runtime.ts")).href;
+    writeFileSync(runner, `
+      import { existsSync } from "node:fs";
+      import { createAIRuntime } from ${JSON.stringify(runtimeUrl)};
+      const runtime = await createAIRuntime({ cwd: ${JSON.stringify(dir)} });
+      const call = (path, body) => runtime.endpoints[path.split("?")[0]](new Request("http://localhost" + path, body === undefined ? undefined : {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }));
+      const plain = await (await call("/api/ai/capabilities")).json();
+      const ranAfterPlain = existsSync(${JSON.stringify(marker)});
+      const activated = await (await call("/api/ai/capabilities?activate=antigravity-sdk")).json();
+      const session = await (await call("/api/ai/session", {
+        context: { mode: "plan-review", plan: { plan: "# Test" } },
+        providerId: "antigravity-sdk",
+        model: "m-a",
+        reasoningEffort: "high",
+      })).json();
+      const stream = await (await call("/api/ai/query", { sessionId: session.sessionId, prompt: "ping" })).text();
+      const events = stream.split("\\n").filter((l) => l.startsWith("data: ") && l !== "data: [DONE]").map((l) => JSON.parse(l.slice(6)));
+      const ag = activated.providers.find((p) => p.id === "antigravity-sdk");
+      console.log(JSON.stringify({
+        listed: plain.providers.some((p) => p.id === "antigravity-sdk"),
+        ranAfterPlain,
+        toolVersion: ag?.toolVersion,
+        modelsSource: ag?.modelsSource,
+        modelIds: ag?.models?.map((m) => m.id),
+        answer: events.filter((e) => e.type === "text_delta").map((e) => e.delta).join(""),
+        result: events.find((e) => e.type === "result")?.success,
+      }));
+      runtime.dispose();
+    `);
+
+    const proc = Bun.spawn([process.execPath, runner], {
+      cwd: import.meta.dir,
+      env: { ...process.env, PATH: `${dir}:/usr/bin:/bin` },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(JSON.parse(stdout.trim())).toEqual({
+      listed: true,
+      ranAfterPlain: false,
+      toolVersion: "1.0.0",
+      modelsSource: "discovered",
+      modelIds: ["m-a"],
+      answer: "pong",
+      result: true,
+    });
+  }, 15_000);
+});

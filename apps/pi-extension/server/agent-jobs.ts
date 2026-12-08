@@ -27,7 +27,7 @@ import {
 } from "../generated/agent-jobs.ts";
 import { resolveGuideLaunchInstructions } from "../generated/guide-instructions-store.ts";
 import { gitColorFreeEnvironment } from "../generated/review-core.ts";
-import { askAiChildEnv } from "../generated/ai/providers/ask-ai-env.ts";
+import { askAiChildEnv, withoutAntigravityEnv } from "../generated/ai/providers/ask-ai-env.ts";
 import { killWindowsProcessTree, planAgentJobSpawn } from "../generated/ai/providers/command-path.ts";
 import { ghAccountEnvForPRUrl } from "../generated/pr-github-account.ts";
 import type { GuideLaunchReview } from "../generated/guide-format.ts";
@@ -295,7 +295,8 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 		if (!engine?.acp || !cap?.available) return { status: 404, body: { error: `No model list to read for ${engineId || "that engine"}` } };
 		const program = await markerBinary(engine);
 		if (!program) return { status: 404, body: { error: `${engine.name} is not installed` } };
-		const choices = await acpChoices.load(engine.id, [program.name, ...engine.acp.args], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
+		const baseEnv = engine.id === "antigravity" ? withoutAntigravityEnv(askAiChildEnv()) : askAiChildEnv();
+		const choices = await acpChoices.load(engine.id, [program.name, ...engine.acp.args], getCwd(), { ...baseEnv, PWD: resolvePath(getCwd()) });
 		return choices
 			? { status: 200, body: choices }
 			: { status: 502, body: { error: `${engine.name} did not list its models` } };
@@ -360,13 +361,14 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			// one by its bare name. Elsewhere this is the command as built.
 			// An ACP engine (Antigravity) is not spawned as a one-shot CLI: its one
 			// prompt turn runs through acp-review.ts, which reads as a child process.
-			const acpEngine = !!jobMarkerEngine(provider, spawnOptions?.engine)?.acp;
+			const markerEngine = jobMarkerEngine(provider, spawnOptions?.engine);
+			const acpEngine = !!markerEngine?.acp;
 			const launch = acpEngine
 				? { command, verbatim: false, stdinPrompt: undefined, unsafeScript: undefined }
 				: planAgentJobSpawn(command, {
 					which: whichPath,
 					stdinPrompt: spawnOptions?.stdinPrompt,
-					promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,
+					promptOnStdin: markerEngine?.promptOnStdin,
 				});
 			if (launch.unsafeScript) throw new Error(launch.unsafeScript);
 			const stdinPrompt = launch.stdinPrompt;
@@ -376,7 +378,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 					// The live env with Plannotator's own integration off (the Inbox MCP,
 					// the agent tool, the plan and Stop hooks). No job uses it: each
 					// returns its result on stdout or in its output file (ask-ai-env.ts).
-					...askAiChildEnv(),
+					...(markerEngine?.id === "antigravity" ? withoutAntigravityEnv(askAiChildEnv()) : askAiChildEnv()),
 					// The agent runs `git diff` / `git log` itself through a pipe; keep a
 					// user's `color.diff = always` from filling its context with ANSI
 					// escapes (#1661).

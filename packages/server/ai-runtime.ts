@@ -10,6 +10,7 @@ import {
   SessionBridgeProvider,
   SessionManager,
   type AIEndpoints,
+  type AntigravitySDKConfig,
   type PiSDKConfig,
   type PullSessionBridgeConfig,
   type QwenSDKConfig,
@@ -258,6 +259,24 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
       }
     } catch {
       // Qwen Code not available.
+    }
+
+    try {
+      await import("@plannotator/ai/providers/antigravity-acp");
+      const rawAgyPath = Bun.which("agy", { PATH: childPath() });
+      if (rawAgyPath) {
+        const provider = await createProvider({
+          type: "antigravity-sdk",
+          cwd,
+          agyExecutablePath: resolveWindowsCommandShim(rawAgyPath),
+        } as AntigravitySDKConfig);
+        const providerId = registry.register(provider);
+        // Deferred: discovery spawns `agy acp --sandbox`, so it runs only on
+        // explicit activation (?activate=) or first session.
+        deferModelDiscovery(providerId, provider, { blockSession: false });
+      }
+    } catch {
+      // Antigravity CLI not available.
     }
   };
 

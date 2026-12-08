@@ -6983,6 +6983,7 @@ const ReviewApp: React.FC = () => {
             origin={origin}
             mode="review"
             aiProviders={aiProviders}
+            onActivateAIProvider={activateAIProvider}
             gitUser={gitUser}
             autoUpdateSetting={autoUpdateSetting}
             updateCheckSetting={updateCheckSetting.setting}

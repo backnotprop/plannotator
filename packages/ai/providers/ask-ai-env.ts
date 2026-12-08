@@ -53,6 +53,21 @@ export function askAiChildEnv(
 }
 
 /**
+ * Strip `ANTIGRAVITY_*` env vars before spawning a child `agy` process so it
+ * does not inherit an enclosing Antigravity session's language-server address,
+ * CSRF token, or conversation identity.
+ */
+export function withoutAntigravityEnv(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string | undefined> {
+	const out: Record<string, string | undefined> = {};
+	for (const [k, v] of Object.entries(env)) {
+		if (!k.startsWith("ANTIGRAVITY_")) out[k] = v;
+	}
+	return out;
+}
+
+/**
  * Run `start` with `ASK_AI_CHILD_SWITCHES` set on process.env, and put
  * process.env back before returning. Only for a spawn API that takes no env
  * and copies process.env synchronously inside the call: the OpenCode SDK's

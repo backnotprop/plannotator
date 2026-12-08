@@ -173,6 +173,22 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 			} catch {
 				// Qwen Code not available.
 			}
+
+			try {
+				await import("../generated/ai/providers/antigravity-acp.ts");
+				const agyPath = whichCmd("agy");
+				if (agyPath) {
+					const provider = await ai.createProvider({
+						type: "antigravity-sdk",
+						cwd,
+						agyExecutablePath: agyPath,
+					} as any);
+					const providerId = registry.register(provider);
+					deferModelDiscovery(providerId, provider, { blockSession: false });
+				}
+			} catch {
+				// Antigravity CLI not available.
+			}
 		};
 
 		const pullBridge = !options.sessionBridge && options.pullSessionBridge

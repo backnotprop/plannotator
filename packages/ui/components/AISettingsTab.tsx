@@ -9,7 +9,7 @@ import {
   savePreferredModel,
   type AIProviderOption,
 } from '../utils/aiProvider';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Origin } from '@plannotator/core/agents';
 
 interface AIProvider extends AIProviderOption {
@@ -21,6 +21,7 @@ interface AISettingsTabProps {
   selectedProviderId: string | null;
   origin?: Origin | null;
   onProviderChange: (providerId: string | null) => void;
+  onActivateProvider?: (providerId: string) => void;
 }
 
 export const AISettingsTab: React.FC<AISettingsTabProps> = ({
@@ -28,6 +29,7 @@ export const AISettingsTab: React.FC<AISettingsTabProps> = ({
   selectedProviderId,
   origin,
   onProviderChange,
+  onActivateProvider,
 }) => {
   const settings = getAIProviderSettings();
   const originDefault = resolveAIProviderSelection({ providers, origin, settings }).providerId;
@@ -36,8 +38,13 @@ export const AISettingsTab: React.FC<AISettingsTabProps> = ({
     getAIProviderSettings().preferredModels
   );
 
+  useEffect(() => {
+    if (effectiveSelection) onActivateProvider?.(effectiveSelection);
+  }, [effectiveSelection, onActivateProvider]);
+
   const handleSelectProvider = (providerId: string) => {
     onProviderChange(providerId);
+    onActivateProvider?.(providerId);
     // Persist only the provider choice. Writing the resolved model here would
     // clobber a saved preference the currently-advertised model list doesn't
     // include (e.g. before deferred Codex discovery has run) with the static

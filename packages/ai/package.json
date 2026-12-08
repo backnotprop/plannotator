@@ -20,7 +20,8 @@
     "./providers/pi-sdk": "./providers/pi-sdk.ts",
     "./providers/opencode-sdk": "./providers/opencode-sdk.ts",
     "./providers/pi-sdk-node": "./providers/pi-sdk-node.ts",
-    "./providers/qwen-sdk": "./providers/qwen-sdk.ts"
+    "./providers/qwen-sdk": "./providers/qwen-sdk.ts",
+    "./providers/antigravity-acp": "./providers/antigravity-acp.ts"
   },
   "dependencies": {
     "@plannotator/core": "workspace:*"

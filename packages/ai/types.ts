@@ -384,6 +384,16 @@ export interface QwenSDKConfig extends AIProviderConfig {
   qwenExecutablePath?: string;
 }
 
+export interface AntigravitySDKConfig extends AIProviderConfig {
+  type: "antigravity-sdk";
+  /**
+   * Explicit path to the agy CLI binary.
+   * Required when running inside a compiled binary where PATH resolution
+   * doesn't work the same way (e.g., bun build --compile).
+   */
+  agyExecutablePath?: string;
+}
+
 export interface OpenCodeConfig extends AIProviderConfig {
   type: "opencode-sdk";
   /** Hostname for the OpenCode server. Default: "127.0.0.1". */
