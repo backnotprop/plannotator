@@ -48,6 +48,8 @@
 @source not "../../packages/ui/components/frame/**/*.test.tsx";
 
 @import "../../packages/ui/theme.css";
+/* No 150 ms colour fade (theme.css `*`) anywhere in this window, menus and dialogs on <body> too; this sheet ships nowhere else. */
+* { transition-property: none; }
 /* The shared page frame (top bar, rail, page card, versions panel, phone sheets): after the theme, as its README asks. */
 @import "../../packages/ui/components/frame/frame.css";
 /* A document's contents rail (its own sheet: not in theme.css). */

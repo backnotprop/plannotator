@@ -53,7 +53,7 @@
   --ib-soft-labels: ;            /* small labels in sentence case at 12 px (today's: 11 px capitals, spaced out) */
   --ib-soft-shape: ;             /* Soft's rounder corners on rows, controls, menus and surfaces (today's radii) */
   --ib-soft-float: ;             /* floating surfaces (menus, dialogs, popovers, the toast, a row's action): Soft's shadow and no outline (today's: an outline and a drop shadow) */
-  --ib-soft-hover: ;             /* hover fills where today has none, Soft's hover colours, and 140 ms fades (today's hovers) */
+  --ib-soft-hover: ;             /* hover fills where today has none, Soft's hover colours, and hovers that land at once (today's: 150 ms fades) */
   --ib-soft-chip: ;              /* chips: the thread chip and the search field's key hint as grey pills (today's: an outlined monospace tag, an outlined key; the chip's face changes how a phone's chip wraps) */
   --ib-soft-hbtns: ;             /* the thread header's buttons: borderless, the label in the text colour (today's: outlined, the pressed one in the accent) */
   --ib-soft-foot: ;              /* the thread's foot: Reply, Looks good and Send as filled pills, the reply box's soft glow and pill chips (today's: outlined buttons, a 3 px ring) */
@@ -273,11 +273,12 @@
   --ib-fs-104: max(11px, calc(104px * var(--ib-type) / 14));
   --ib-fs-132: max(11px, calc(132px * var(--ib-type) / 14));
   --ib-fs-16-in: max(16px, calc(16px * var(--ib-type) / 14));
-  /* Hovers and fades (--ib-soft-hover). Today's fade is ui's global one (packages/ui/theme.css `*`). */
+  /* Hovers (--ib-soft-hover): a hover's fill and colour land at once, no fade (owner, 2026-12-08: a hover that fades
+     "feels slow"). Today's fade is ui's global one (packages/ui/theme.css `*`). */
   --ib-ui-fade: color 150ms cubic-bezier(0.4, 0, 0.2, 1), background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), border-color 150ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --ib-hover-s: var(--ib-soft-hover) var(--ib-hover);
-  --ib-fade-s: var(--ib-soft-hover) background-color 140ms ease-out;
-  --ib-fade2-s: var(--ib-soft-hover) background-color 140ms ease-out, color 140ms ease-out;
+  --ib-fade-s: var(--ib-soft-hover) none;
+  --ib-fade2-s: var(--ib-soft-hover) none;
   --ib-side-hover-h: var(--ib-soft-hover) var(--ib-side-hover);
 
   height: 100%;
@@ -290,6 +291,12 @@
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
+/* No colour fade by default in the window: ui's theme.css gives every element a 150 ms fade of its colour, fill,
+   border and shadow (`*`), so a row, a menu item or a choice took 150 ms to light under the pointer. Zero
+   specificity and after theme.css, so it cancels only that: a control's own transition still wins. Two selectors,
+   not one `:where()` list: the sheet other apps load (packages/ui/scripts/build-inbox-thread-css.ts) keeps
+   `:where(.pn-inbox) *` as written. */
+:where(.pn-inbox) *, :where(.ib-lightscope) * { transition-property: none; }
 :root.pn-os-linux .pn-inbox {
   font-feature-settings: normal;
   font-variant-alternates: styleset(pn-inter) character-variant(pn-inter-one);
@@ -717,7 +724,7 @@ button.ib-mut { border-radius: 6px; }
 .ib-star-i { position: relative; flex: none; display: flex; min-width: 0; max-width: 100%; }
 /* Behind "+N" (or "+N" itself while every pill fits): kept for its width, out of the layout and out of reach. */
 .ib-star-i[data-over] { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
-.ib-star-p { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 26px; padding: 0 9px 0 27px; border-radius: 999px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; line-height: 1; white-space: nowrap; color: var(--muted-foreground); cursor: default; background: linear-gradient(to bottom, var(--ib-pill-top), var(--ib-pill-bot)); box-shadow: var(--ib-pill-shadow); transition: box-shadow 120ms ease-out, background 120ms ease-out, transform 90ms ease-out, color 120ms ease-out; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; }
+.ib-star-p { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 26px; padding: 0 9px 0 27px; border-radius: 999px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; line-height: 1; white-space: nowrap; color: var(--muted-foreground); cursor: default; background: linear-gradient(to bottom, var(--ib-pill-top), var(--ib-pill-bot)); box-shadow: var(--ib-pill-shadow); transition: transform 90ms ease-out; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; }
 .ib-star-n { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
 .ib-listcol.ib-narrow .ib-star-n { max-width: 124px; }
 .ib-star-proj { min-width: 0; max-width: 90px; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; font-weight: 400; color: var(--muted-foreground); opacity: 0.85; }
@@ -736,7 +743,7 @@ button.ib-mut { border-radius: 6px; }
 .ib-star-p > .ib-pdot { margin-left: 0; width: 7px; height: 7px; opacity: 0.9; }
 .ib-star-p > .ib-parch { margin-left: 0; }
 /* The star: Unstar, a sibling of the pill over its left end, so a press on it never opens the thread. */
-.ib-star-x { position: absolute; left: 2px; top: 50%; width: 22px; height: 22px; margin-top: -11px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--ib-star); cursor: default; transition: background 120ms ease-out; }
+.ib-star-x { position: absolute; left: 2px; top: 50%; width: 22px; height: 22px; margin-top: -11px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--ib-star); cursor: default; }
 .pn-inbox .ib-star-x svg.ib-ic { width: 13px; height: 13px; fill: currentColor; stroke-width: 1.6; }
 .ib-star-i:has(> .ib-star-p[aria-current="true"]) > .ib-star-x { margin-top: -10.5px; }
 @media (hover: hover) { .ib-star-x:hover { background: color-mix(in oklch, var(--foreground) 9%, transparent); } }
@@ -1982,7 +1989,7 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 /* The slim preview: one dense picture, a click opens the full screen. */
 .ib-activity-bar .ib-activity-sum { flex: 1 1 0; min-width: 0; }
 .ib-activity-expand { margin-left: auto; flex: none; }
-.ib-activity-preview { cursor: zoom-in; border-radius: 6px; transition: background-color 120ms ease; }
+.ib-activity-preview { cursor: zoom-in; border-radius: 6px; }
 .ib-activity-preview:hover { background: var(--ib-hover); }
 .ib-activity-plot[data-size="preview"] .ib-activity-day { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 4px; padding: 0 0 6px 5px; }
 .ib-activity-plot[data-size="preview"] .ib-activity-dt { font-size: var(--ib-fs-11-5, 11.5px); }
@@ -3083,7 +3090,7 @@ pre code.pn-code[data-keep-layout] {
 /* attachments of any kind: the image gallery in a message, thumbnail and
    download tiles, and the image and code panes (inbox-attachments design,
    2026-10-10). Every tile, image and chip is one control. */
-.ib-att-t { color: inherit; text-decoration: none; transition: border-color 120ms ease, background-color 120ms ease, transform 80ms ease; }
+.ib-att-t { color: inherit; text-decoration: none; transition: transform 80ms ease; }
 .ib-att-t:hover { border-color: color-mix(in oklch, var(--primary) 45%, var(--border)); background: color-mix(in oklch, var(--primary) 4%, var(--card)); }
 .ib-att-t:active { background: color-mix(in oklch, var(--primary) 9%, var(--card)); transform: translateY(0.5px); }
 .ib-att-t .ib-att-text { min-width: 0; }
@@ -3097,7 +3104,7 @@ pre code.pn-code[data-keep-layout] {
 .ib-att-t .ib-kd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-gallery { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; }
 .ib-gal-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; text-align: left; color: inherit; }
-.ib-gal-frame { position: relative; display: block; width: 100%; max-height: 240px; overflow: hidden; border-radius: 9px; border: 1px solid var(--border); background-color: var(--muted); transition: border-color 120ms ease, box-shadow 120ms ease; }
+.ib-gal-frame { position: relative; display: block; width: 100%; max-height: 240px; overflow: hidden; border-radius: 9px; border: 1px solid var(--border); background-color: var(--muted); }
 .ib-gal-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: scale-down; display: block; }
 .ib-gal-frame.ib-tall img { object-fit: cover; object-position: top center; }
 .ib-gal-frame.ib-tall::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: linear-gradient(to bottom, transparent, color-mix(in oklch, var(--muted) 92%, transparent)); pointer-events: none; }
@@ -3258,7 +3265,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-codehint { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 16px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); border-bottom: 1px solid color-mix(in oklch, var(--border) 50%, transparent); background: var(--card); }
 .ib-codehint-t { min-width: 0; padding-left: 10px; border-left: 1px solid color-mix(in oklch, var(--border) 80%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Copy file (approval "inbox-copy-file"): a quiet labelled button at the code's top left; a check and "Copied" for a moment after a press. */
-.pn-inbox .ib-copyfile { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 8px; margin-left: -8px; border: 0; border-radius: 6px; background: transparent; color: color-mix(in oklch, var(--foreground) 82%, transparent); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+.pn-inbox .ib-copyfile { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 8px; margin-left: -8px; border: 0; border-radius: 6px; background: transparent; color: color-mix(in oklch, var(--foreground) 82%, transparent); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; white-space: nowrap; cursor: pointer; }
 .pn-inbox .ib-copyfile:hover { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-copyfile:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 1px; }
 .pn-inbox .ib-copyfile.ib-copied { color: var(--success); }
@@ -7031,7 +7038,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-pane.ib-withfile .ib-art-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
 .ib-art-cell { min-width: 0; }
 .ib-art-w { position: relative; display: flex; min-width: 0; }
-.pn-inbox .ib-art-tile { position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 6px; text-align: left; color: inherit; text-decoration: none; border-radius: var(--ib-lr-lg); background: var(--ib-raise); transition: background-color 120ms ease, box-shadow 120ms ease; }
+.pn-inbox .ib-art-tile { position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 6px; text-align: left; color: inherit; text-decoration: none; border-radius: var(--ib-lr-lg); background: var(--ib-raise); }
 .pn-inbox .ib-art-tile:hover { background: color-mix(in oklch, var(--foreground) 6%, var(--ib-raise)); }
 .pn-inbox .ib-art-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .pn-inbox .ib-art-tile.ib-art-current { box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 65%, transparent); background: color-mix(in oklch, var(--primary) 7%, var(--ib-raise)); }
@@ -7106,7 +7113,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-tl-text { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-tl-name { font-weight: 600; }
 .ib-tl-tail { flex: none; max-width: 45%; margin-left: auto; padding-left: 12px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
-@media (prefers-reduced-motion: reduce) { .pn-inbox .ib-art-tile { transition: none; } }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-art-grid, .ib-pane.ib-withfile .ib-art-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .pn-inbox a.ib-tl-a { min-height: 40px; font-size: var(--ib-fs-14, 14px); }
@@ -7213,7 +7219,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-two .ib-dm-chl { font-size: var(--ib-fs-18, 18px); }
 .ib-dm-two .ib-dm-dot { display: none; }
 .ib-dm-two .ib-dm-rec { flex-basis: 100%; order: 3; width: max-content; flex: none; }
-.ib-dm-choice { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 16px; border-radius: var(--ib-lr-md, 9px); border: 1px solid var(--border); background: var(--card); cursor: pointer; transition: border-color 120ms ease-out, background-color 120ms ease-out; }
+.ib-dm-choice { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 16px; border-radius: var(--ib-lr-md, 9px); border: 1px solid var(--border); background: var(--card); cursor: pointer; }
 .ib-dm-choice:hover { border-color: color-mix(in oklab, var(--primary) 45%, var(--border)); }
 .ib-dm-choice[data-recommended] { border-color: color-mix(in oklab, var(--primary) 40%, var(--border)); }
 .ib-dm-two .ib-dm-choice[data-recommended] { background: color-mix(in oklab, var(--primary) 7%, var(--card)); }
@@ -7301,7 +7307,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-pill .ib-btn { height: 30px; border-radius: 999px; }
 @media (prefers-reduced-motion: reduce) {
   .ib-dm-card, .ib-dm-card[data-stamped], .ib-dm-stamp, .ib-dm-endmark { animation: none; }
-  .ib-dm-dots i, .ib-dm-choice { transition: none; }
+  .ib-dm-dots i { transition: none; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* Full screen down to the keyboard's top while it is up (`--ib-vvh`), so a note or an answer is never under it. */
@@ -10109,7 +10115,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
    the mark and the chevron still say what it is, and its accessible name still starts "To". */
 .ib-cfield:has(> .ib-flead) :is(.ib-rtext, .ib-rmirror) { text-indent: var(--ib-lead, 0px); }
 .ib-flead { position: absolute; top: 0; left: 0; z-index: 1; display: flex; min-width: 0; max-width: var(--ib-lead-max, min(240px, 40%)); }
-.pn-inbox .ib-rto-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 23px; min-width: 0; max-width: 100%; padding: 0 6px 0 7px; border: 0; border-radius: 7px; background: var(--ib-fill, color-mix(in oklch, var(--foreground) 7%, transparent)); color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.pn-inbox .ib-rto-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 23px; min-width: 0; max-width: 100%; padding: 0 6px 0 7px; border: 0; border-radius: 7px; background: var(--ib-fill, color-mix(in oklch, var(--foreground) 7%, transparent)); color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .pn-inbox .ib-rto-chip:hover, .pn-inbox .ib-rto-chip[aria-expanded="true"] { background: color-mix(in oklch, var(--foreground) 11%, transparent); color: var(--foreground); }
 .pn-inbox .ib-rto-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* The one recipient there is, with nothing else to pick (a host's box; the Inbox never draws it): words, not a control. */
@@ -10508,7 +10514,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
    filter mark alone, 28px (44px on a phone), muted at rest; narrowed, in full ink with a dot. What is picked is named
    once, in one quiet line over the list (`.ib-pscope`), the project's name cut short with an ellipsis. */
 .ib-prlist .ib-lhead .ib-pf-slot { display: flex; margin-left: auto; margin-right: -6px; }
-.pn-inbox .ib-pf-ico { position: relative; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.pn-inbox .ib-pf-ico { position: relative; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-pf-ico:hover, .pn-inbox .ib-pf-ico[data-popup-open] { background: var(--ib-hover-s, var(--muted)); color: var(--foreground); }
 .pn-inbox .ib-pf-ico:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-pf-mark { display: inline-grid; place-items: center; }
@@ -11166,7 +11172,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 
 /* Reuse: add a file already in the Inbox to the message being written (reuse.tsx).
    Same quiet family as the tile's ⋯: no colour at rest, muted on hover; a check once it is in, in the calm accent. */
-.pn-inbox .ib-reuse { display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--muted-foreground); transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
+.pn-inbox .ib-reuse { display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--muted-foreground); transition: opacity 120ms ease; }
 .pn-inbox .ib-reuse:hover { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-reuse.ib-reuse-on { color: var(--ib-calm-s, var(--primary)); }
 .pn-inbox .ib-reuse:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; opacity: 1; }
@@ -11801,7 +11807,6 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px;
   background: var(--card); color: var(--muted-foreground); cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 :root.dark .pn-inbox .ib-rclose, .dark .pn-inbox .ib-rclose { background: color-mix(in oklch, var(--card) 94%, var(--foreground)); }
 .pn-inbox .ib-rclose:hover { background: var(--muted); color: var(--foreground); }
@@ -11818,7 +11823,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-rquote-tm { color: var(--muted-foreground); white-space: nowrap; }
 .ib-rquote-one { display: flex; align-items: center; gap: 7px; min-width: 0; }
 :is(.ib-rquote-w, .ib-squote-w) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-rquote-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-top: -2px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.ib-rquote-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-top: -2px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .ib-rquote-x:hover { background: var(--muted); color: var(--foreground); }
 .ib-rquote-x:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* With a quote over them the words start closer to it (the field and its mirror move together). */
@@ -11846,7 +11851,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .pn-inbox .ib-rsend > .ib-spin { position: absolute; left: 50%; top: 50%; margin: -6px 0 0 -6px; color: var(--primary-foreground); }
 .pn-inbox .ib-rsend:has(> .ib-spin) > .ib-rsend-w { visibility: hidden; }
 .pn-inbox .ib-rrow :is(.ib-rclip, .ib-vmic, .ib-ricon) { width: 32px; height: 32px; border-radius: 8px; }
-.pn-inbox .ib-ricon { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; padding: 0; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.pn-inbox .ib-ricon { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; padding: 0; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; }
 .pn-inbox .ib-ricon:hover { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-ricon:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* The reply box's + (compose/ReplyPlusMenu.tsx): open, it is pressed and its + turns a quarter into ×; its menu rises from it. */
@@ -12154,7 +12159,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-sysrow-s { flex: 1; min-width: 0; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-sysrow-p .ib-btn { flex: none; }
 .ib-prlist .ib-lhead .ib-pf-slot { gap: 2px; align-items: center; }
-.pn-inbox .ib-sysb { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.pn-inbox .ib-sysb { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
 .pn-inbox .ib-sysb:hover, .pn-inbox .ib-sysb[data-popup-open] { background: var(--ib-hover-s, var(--muted)); color: var(--foreground); }
 .pn-inbox .ib-sysb:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-sysb[data-set] { padding: 0 10px 0 8px; background: var(--ib-cur-bg); color: var(--ib-cur-fg); }
@@ -12240,7 +12245,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-react-pop .ib-react-cell[data-current] { background: color-mix(in oklch, var(--success) 16%, transparent); }
 .ib-react-pop .ib-react-cell:active .ib-react-e { transform: scale(0.9); transition-duration: 80ms; }
 /* A free + and …: a quiet hollow; it wakes under the pointer. */
-.ib-react-hole { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: color-mix(in oklch, var(--muted) 45%, transparent); color: color-mix(in oklch, var(--muted-foreground) 60%, transparent); transition: background-color 140ms ease-out, color 140ms ease-out, transform 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-react-hole { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: color-mix(in oklch, var(--muted) 45%, transparent); color: color-mix(in oklch, var(--muted-foreground) 60%, transparent); transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-react-pop .ib-react-cell[data-highlighted] .ib-react-hole { background: var(--muted); color: var(--foreground); }
 .ib-react-dots { color: var(--muted-foreground); }
 .ib-react-dots, .ib-react-pop .ib-react-cell[data-highlighted] .ib-react-dots { background: transparent; }
@@ -12294,7 +12299,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-react-form .ib-namer-in { margin: 0; }
 .ib-react-acts { display: flex; align-items: center; gap: 2px; padding-top: 4px; }
 .ib-react-sp { flex: 1; }
-.ib-react-a, .ib-react-done { height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out, transform 120ms ease-out; }
+.ib-react-a, .ib-react-done { height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; white-space: nowrap; cursor: pointer; transition: transform 120ms ease-out; }
 .ib-react-a:hover { background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); }
 .ib-react-done { padding: 0 12px; background: var(--primary); color: var(--primary-foreground); font-weight: 600; }
 .ib-react-done:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
@@ -12315,7 +12320,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-emo-search input:focus-visible { outline: none; }
 .ib-emo-search input::placeholder { color: var(--muted-foreground); }
 .ib-emo-tabs { display: flex; gap: 2px; padding: 0 8px 4px; }
-.ib-emo-tab { flex: 1; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font-size: var(--ib-fs-15, 15px); line-height: 1; cursor: pointer; filter: grayscale(1); opacity: 0.55; transition: opacity 140ms ease-out, filter 140ms ease-out, background-color 140ms ease-out; }
+.ib-emo-tab { flex: 1; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font-size: var(--ib-fs-15, 15px); line-height: 1; cursor: pointer; filter: grayscale(1); opacity: 0.55; transition: opacity 140ms ease-out, filter 140ms ease-out; }
 .ib-emo-tab:hover, .ib-emo-tab[aria-current] { filter: none; opacity: 1; }
 .ib-emo-tab[aria-current] { background: color-mix(in oklch, var(--muted) 75%, transparent); }
 .ib-emo-tab:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -12815,7 +12820,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* ───────── Artifact pins and the Artifacts wall (approval "inbox-artifact-stars"; the word is Pin) ───────── */
 /* The pin (ArtifactPinButton.tsx): the icon set's pin, outlined, filled once pinned, in a quiet colour (never the
    thread stars' amber). Its look is picked in one place (ARTIFACT_PIN_LOOK, `data-look`): tilted, upright or chip. */
-.pn-inbox .ib-apin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--muted-foreground); transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
+.pn-inbox .ib-apin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--muted-foreground); transition: opacity 120ms ease; }
 .pn-inbox .ib-apin:hover { color: var(--foreground); background: var(--muted); }
 .pn-inbox .ib-apin:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; opacity: 1; }
 .pn-inbox .ib-apin.ib-apin-on svg.ib-ic, .pn-inbox .ib-art-gh > svg.ib-ic { fill: currentColor; }
@@ -13330,7 +13335,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-message > .ib-msg { position: relative; }
 /* Above the body's own `relative z-50` viewer wrapper, or the text takes the pointer off the face. */
 .ib-rface-slot { position: absolute; top: 0; right: -10px; z-index: 51; height: 1.6em; display: flex; align-items: center; pointer-events: none; }
-.pn-inbox .ib-rface { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 999px; background: var(--card, var(--background)); color: var(--muted-foreground); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 85%, transparent), 0 1px 3px oklch(0 0 0 / 0.08); opacity: 0; transition: opacity 120ms ease-out, color 120ms ease-out; cursor: pointer; }
+.pn-inbox .ib-rface { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 999px; background: var(--card, var(--background)); color: var(--muted-foreground); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 85%, transparent), 0 1px 3px oklch(0 0 0 / 0.08); opacity: 0; transition: opacity 120ms ease-out; cursor: pointer; }
 .pn-inbox .ib-rface:hover { color: var(--foreground); }
 @media (hover: hover) {
   .pn-inbox .ib-message:hover .ib-rface, .pn-inbox .ib-message:has(:focus-visible) .ib-rface { opacity: 1; pointer-events: auto; }
