@@ -2,7 +2,7 @@
  * The thread's "…" menu, only while the `coordinator` switch is on (docs/agent-guides/inbox-coordinator.md): "Make
  * this a coordinator" on a thread that can be one (this computer's, started by the person with an agent the Inbox
  * launched, not held by a coordinator: packages/shared/inbox/coordinator.ts `chatRefusal`, `makeRefusal`), and
- * "Instructions and setup" on a coordinator's chat (its page).
+ * "Instructions and setup" (its page) and "Stop coordinator" (stopCoordinator.ts) on a live coordinator's chat.
  */
 import { Menu } from '@base-ui/react/menu';
 import type { InboxThread } from '@plannotator/core/inbox-types';
@@ -10,6 +10,7 @@ import { chatRefusal, makeRefusal } from '../../shared/inbox/coordinator';
 import { Icon } from '../icons';
 import { openCoordinatorPage } from './coordinatorPageOpen';
 import { coordinatorOfChat, coordinatorWrites, useCoordinators } from './coordinatorStore';
+import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
 
 export function CoordinatorMenuItem({ thread }: { thread: Pick<InboxThread, 'thread_id' | 'messages'> }) {
   const coordinators = useCoordinators();
@@ -27,6 +28,12 @@ export function CoordinatorMenuItem({ thread }: { thread: Pick<InboxThread, 'thr
         <Icon name="layers" size={15} />
         {label}
       </Menu.Item>
+      {mine && (
+        <Menu.Item className="ib-pmi" label={STOP_COORDINATOR} onClick={() => void stopCoordinator(mine)} data-coordinator-item="stop">
+          <Icon name="stop" size={15} />
+          {STOP_COORDINATOR}
+        </Menu.Item>
+      )}
     </>
   );
 }

@@ -6,6 +6,8 @@
 export const SCHEMA_SOURCES = [
   'packages/core/annotatable.ts',
   'packages/core/code-file.ts',
+  'packages/core/diff-files.ts',
+  'packages/core/diff-paths.ts',
   'packages/core/forge-ref-card.ts',
   'packages/core/forge-refs.ts',
   'packages/core/inbox-answers.ts',
