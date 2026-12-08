@@ -1,0 +1,64 @@
+/**
+ * A super thread's first line in its open thread (the owner's pick: "the thread's top line is the way into settings"):
+ * "<mark> harbor PRs · every event, no AI · 3 today", one button that opens its settings; hovering it shows Settings.
+ * It sits where a swarm thread's summary row sits (the thread's meta line), so Thread.tsx gives it no lines of its own.
+ *
+ * "today" counts this thread's events since midnight (its `super_event` messages, a collapsed one by its count). Off
+ * (the switch), or a thread with no super thread's events: nothing.
+ */
+import { useMemo, type ReactNode } from 'react';
+import type { InboxSuperEventMeta } from '@plannotator/core/inbox-super-types';
+import { formatCount } from '@plannotator/core/inbox-format';
+import { Icon } from '../icons';
+import { SuperMark, todayStart } from './rowLook';
+import { useSuperOn } from './superOn';
+import { openSuperDialog } from './dialogState';
+import { useSuperRecord } from './superStore';
+import { SUPER_WORDS as W } from './words';
+
+type Messages = readonly { created_at: string; super_event?: InboxSuperEventMeta }[];
+
+/** The super thread a thread's events name (its newest), and its events today. */
+export function superOfThread(messages: Messages, dayStart: number): { meta: InboxSuperEventMeta; today: number } | null {
+  let meta: InboxSuperEventMeta | null = null;
+  let today = 0;
+  for (const message of messages) {
+    if (!message.super_event) continue;
+    meta = message.super_event;
+    if (Date.parse(message.created_at) >= dayStart) today += Math.max(1, message.super_event.count ?? 1);
+  }
+  return meta ? { meta, today } : null;
+}
+
+export function SuperTopLine({ meta, today }: { meta: InboxSuperEventMeta; today: number }) {
+  // The record's name and icon when the window has read it (a rename since these events), else the events' own.
+  const record = useSuperRecord(meta.super_id);
+  const name = record?.name ?? meta.name ?? W.loading;
+  const icon = record ? record.icon : meta.icon;
+  return (
+    <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} data-super-top={meta.super_id}>
+      <span className="sp-top-mk" aria-hidden="true">
+        <SuperMark source={meta.source} icon={icon} size={15} />
+      </span>
+      <b dir="auto">{name}</b>
+      <span className="sp-top-d">
+        · {W.everyEvent} · {W.today(formatCount(today))}
+      </span>
+      <span className="sp-top-set" aria-hidden="true">
+        <Icon name="settings" size={14} />
+        {W.settings}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Thread.tsx: the swarm summary row's slot, given the super thread's top line when the thread has none (one call
+ * around `useThreadSwarm`). Every render reads the thread's messages once; nothing is subscribed but the switch.
+ */
+export function useSuperLine<T extends { row: ReactNode }>(swarmUi: T, thread: { thread_id: string; messages: Messages }): T {
+  const on = useSuperOn();
+  const found = useMemo(() => (on ? superOfThread(thread.messages, todayStart()) : null), [on, thread.messages]);
+  if (!found || swarmUi.row) return swarmUi;
+  return { ...swarmUi, row: <SuperTopLine meta={found.meta} today={found.today} /> };
+}

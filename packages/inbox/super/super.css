@@ -1,0 +1,75 @@
+/* Super threads (Step 1, hidden behind experimental.super): the row's tile and count, the sidebar group, the thread's
+   top line, the dialog. Hover feedback is instant (no colour transitions). */
+
+/* A row: the super thread's mark in the agents' tile place (drawn first, as a routine's play tile is). */
+.sp-tile { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: color-mix(in oklch, var(--muted) 85%, var(--foreground) 6%); color: var(--foreground); order: -1; }
+.sp-tile svg.ib-ic { width: 13px; height: 13px; stroke-width: 1.8px; }
+.sp-count { flex: none; margin-left: 6px; padding: 0 6px; min-width: 20px; height: 18px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--muted); }
+
+/* The sidebar group: its rows' marks, and "N new" in the accent colour beside the chevron. */
+.sp-side-mk { display: inline-flex; align-items: center; justify-content: center; width: 18px; flex: none; color: var(--foreground); }
+.sp-side-mk svg.ib-ic { width: 15px; height: 15px; }
+.ib-side-sec-tail .sp-new { color: var(--primary); font-weight: 600; white-space: nowrap; }
+.sp-list .ib-proj { gap: 8px; }
+
+/* A super thread's top line in its thread: one button; Settings shows on hover or focus. */
+.sp-top { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.sp-top > b { font-weight: 600; color: var(--foreground); white-space: nowrap; }
+.sp-top-d { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-top-mk { display: inline-flex; width: 18px; justify-content: center; color: var(--foreground); flex: none; }
+.sp-top-set { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--foreground); visibility: hidden; flex: none; }
+.sp-top:hover, .sp-top:focus-visible { background: var(--muted); }
+.sp-top:hover .sp-top-set, .sp-top:focus-visible .sp-top-set { visibility: visible; }
+[data-thread-meta] .sp-top ~ .ib-tmeta-rest { display: none; }
+
+/* The dialog, in the house frame. */
+.pn-inbox dialog.ib-dlg.sp-dlg, dialog.ib-dlg.sp-dlg { width: min(620px, calc(100vw - 32px)); }
+.sp-dlg .ib-dlg-in { display: flex; flex-direction: column; gap: 14px; }
+.sp-head { display: flex; align-items: center; gap: 8px; }
+.sp-head h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; }
+.sp-about { width: 26px; height: 26px; color: var(--muted-foreground); }
+.sp-tip { display: block; max-width: 320px; line-height: 1.5; }
+.sp-lbl { margin: 4px 0 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
+.sp-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.sp-source { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; text-align: left; cursor: pointer; }
+.sp-source:hover, .sp-source:focus-visible { background: var(--muted); }
+.sp-source-mk { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; color: var(--foreground); flex: none; }
+.sp-source-t { display: flex; flex-direction: column; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); }
+.sp-source-t > b { font-weight: 600; color: var(--foreground); }
+.sp-source-t > span { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.sp-icon { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--foreground); cursor: pointer; flex: none; }
+.sp-icon:hover { background: var(--muted); }
+.sp-icons { display: grid; grid-template-columns: repeat(6, 32px); gap: 2px; padding: 4px; }
+.sp-icons .sp-icon-o { justify-content: center; padding: 0; width: 32px; height: 32px; }
+.sp-icons .sp-icon-o[data-on] { background: var(--muted); }
+.sp-name { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; font-size: var(--ib-fs-17, 17px); font-weight: 650; color: var(--foreground); }
+.sp-name:hover { background: var(--muted); }
+.sp-name:focus { outline: 2px solid var(--ring); outline-offset: 0; background: transparent; }
+.sp-more { width: 30px; height: 30px; flex: none; }
+.sp-conn { margin: -4px 0 0; display: flex; align-items: center; gap: 6px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
+.sp-conn[data-super-github="off"] { color: var(--muted-foreground); }
+.sp-conn[data-super-github="on"] svg.ib-ic { color: var(--success, oklch(0.6 0.15 150)); }
+.sp-paused { color: var(--muted-foreground); }
+.sp-grid { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 14px 12px; align-items: start; }
+.sp-k { padding-top: 6px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
+.sp-v { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
+.sp-in { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
+.sp-in:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+.sp-chips { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+.sp-chip { position: relative; display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 14px; background: var(--muted); font-size: var(--ib-fs-13, 13px); color: var(--foreground); cursor: pointer; }
+.sp-chip[data-on] { background: var(--primary); color: var(--primary-foreground); }
+.sp-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.sp-chip:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+.sp-chips .sp-note { flex-basis: 100%; }
+.sp-note { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.45; }
+.sp-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
+.sp-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--ib-hair, var(--border)); }
+.sp-sp { flex: 1 1 auto; }
+.sp-said { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.sp-test { gap: 6px; }
+.sp-wait { margin: 0; color: var(--muted-foreground); }
+@media (max-width: 640px) {
+  .sp-sources { grid-template-columns: minmax(0, 1fr); }
+  .sp-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .sp-k { padding-top: 8px; }
+}

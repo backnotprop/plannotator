@@ -298,6 +298,13 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
           <path d={TAB_GLYPHS[host]} />
         </svg>
       );
+    case 'github':
+      // A super thread's GitHub events (packages/server/inbox-super.ts writes them as host `github`): the house GitHub glyph.
+      return (
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="github">
+          <path d={PATHS.github} />
+        </svg>
+      );
     case 'pi':
       return <PiIcon />;
     case 'oh-my-pi':
