@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { INBOX_PERMISSION_NO_LONGER_WAITING, type InboxPermissionChoice, type InboxPermissionEvent, type InboxPermissionOptions, type InboxPermissionQuestion } from "@plannotator/core/inbox-permission";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import type { LaunchHostPermissions, LaunchPermissionContext } from "./inbox-launch-host";
 import { createLaunchQuestions, openPermissionQuestions } from "./inbox-launch-permission";
 
@@ -29,6 +30,15 @@ export function openCodePermissionEvent(asked: OpenCodePermissionAsked, cwd: str
   if (one !== null && asked.action === "webfetch") return { ...base, tool_name: "WebFetch", tool_input: { url: one } };
   if (one !== null && asked.action === "websearch") return { ...base, tool_name: "WebSearch", tool_input: { query: one } };
   return { ...base, tool_name: asked.action, tool_input: { resources: asked.resources } };
+}
+
+/**
+ * Asks the Inbox allows itself, never as a card: the session's own Inbox tool (`plannotator_inbox`, its action as
+ * OpenCode names a tool's permission), and any ask of a launch with full permissions. Always `once`, never `always`
+ * (that would save a rule past the session).
+ */
+export function openCodeAllowsAtOnce(root: Pick<InboxMessage, "launch">, asked: Pick<OpenCodePermissionAsked, "action">): boolean {
+  return asked.action === INBOX_TOOL_NAME || root.launch?.full_permissions === true;
 }
 
 export function openCodeDecision(choice: InboxPermissionChoice): "once" | "reject" {
@@ -72,12 +82,24 @@ export function createOpenCodePermissions(
     questions.withdraw(p.messageId, INBOX_PERMISSION_NO_LONGER_WAITING);
   };
 
+  const allowed = new Set<string>();
+
   return {
     asked(target, asked) {
       const root = rootOf(asked.sessionID);
       if (!root) return;
       const key = openCodePermissionKey(asked.sessionID, asked.id);
       if (pending.has(key)) return;
+      // The session's own Inbox tool, and every ask of a launch with full permissions: allowed once at once, no card.
+      if (openCodeAllowsAtOnce(root, asked)) {
+        if (allowed.has(key)) return;
+        allowed.add(key);
+        void options.respond(target, asked.id, "once").then((sent) => {
+          if (!sent) allowed.delete(key);
+          log(`Inbox launch: OpenCode permission ${asked.id} (${asked.action}) ${sent ? "allowed once" : "could not be allowed"} without a card`);
+        });
+        return;
+      }
       const event = openCodePermissionEvent(asked, target.folder);
       const question = questions.questionFor(root, event, terms);
       const messageId = questions.ask(root, event, key, question);

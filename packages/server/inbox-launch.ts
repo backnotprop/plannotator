@@ -1462,7 +1462,8 @@ export function createInboxLaunch(options: {
         // so no wake ever sees it on the session undelivered (an Inbox stopped right after included).
         // In T3 Code the session is a T3 thread (`to.host` "t3", so the T3 wake sends the replies), and what T3 runs it on is kept.
         // Oh My Pi's sessions poll as host `pi` (`sessionHost`), so its root's `to` names `pi`.
-        store.settleLaunch(root.id, { to: { host: used.sessionHost ?? used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
+        // The agent refused full permissions and runs without them (Codex): the record no longer says Full permissions.
+        store.settleLaunch(root.id, { to: { host: used.sessionHost ?? used.agent, session: result.session }, session_ref: result.ref, ...("notFull" in result && result.notFull ? { not_full: true as const } : {}), ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
         // The chat's Claude polled before this settled (a slow start and Try again, a restart, a fast first turn) and
         // may sleep now: it is linked here, so the message goes to it as its next poll's link would send it.
         if (used === orca) for (const session of options.orcaSessionsOf?.(result.ref) ?? []) orcaChat(session, result.ref);
@@ -2918,6 +2919,8 @@ ${result.text}`);
         // reply in place of an Orca chat whose chat is gone (`inOrca`): it starts as a new chat in Orca, never outside.
         ...((startIn === "orca" && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: inOrca ? {} : placeRecord.orca } : {}),
       };
+      // T3 Code and Orca start the other agents with their own settings: no flag reaches them, so never "Full permissions".
+      if (host.agent !== "claude-code" && (launch.t3 || launch.orca)) delete launch.full_permissions;
       // Default sent while the lists were being read or could not be read (no menu to pick from): the saved pick stays.
       const picked = !!(target.choice?.model || target.choice?.effort || target.choice?.primary_agent);
       // A resume picks nothing: the menu's saved pick stays.

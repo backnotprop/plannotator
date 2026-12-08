@@ -62,7 +62,7 @@ import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 export const PI = "pi" as const;
 export const PI_NAME = "Pi";
@@ -138,6 +138,13 @@ export interface PiLaunchFlavor {
   sessionDirs(agentDir: string, cwd: string, home: string, env: (name: string) => string | undefined): string[];
   /** The model and effort menus (`--help`, `--list-models`). */
   choices: boolean;
+  /**
+   * Only an agent that asks before it acts (Oh My Pi): what goes on argv after `argv` for this launch (its own Inbox
+   * tool allowed; full permissions when the launch has them), given the launch's own folder for any file it needs.
+   * Its start is made again without them when the process ends before it answers (an older one that does not know
+   * them), so they never cost a start. Pi asks nothing: no member, and Settings' full permissions does not apply.
+   */
+  launchArgs?(launch: InboxLaunchRecord, launchDir: string): string[];
 }
 
 /** Pi's own settings file under its agent dir, or null. */
@@ -703,7 +710,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     p.itemsSince = Date.now();
   };
 
-  type SpawnResult = { ok: true; session: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; stray?: true };
+  /** `bare`: it came up only without the launch's own flags (`launchArgs`). */
+  type SpawnResult = { ok: true; session: string; bare?: true } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; stray?: true };
 
   /** The ids this Inbox knows for its launches' sessions (any thread), and the ones its processes ran. */
   const knownIds = (except: PiProcess): Set<string> => {
@@ -724,7 +732,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * One process for `session` in the launch's folder; resolves once it answered (or could not). Nothing is spawned
    * once `cancelled()`. `session` null (an agent that picks its own id): a new session, whose id its `get_state` says.
    */
-  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
+  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean, withLaunchArgs = true): Promise<SpawnResult> => {
     const env = piSpawnEnv(login.PATH ? login : (await ctx.environment()).env as LaunchEnv, dataDirArg());
     // A new session of an agent that picks its own id: should Auto Resume open an earlier one, the extension polls
     // nothing as that one before the `new_session` below (apps/pi-extension/inbox.ts `reopened`).
@@ -733,7 +741,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     if (!path) return { ok: false, cancelled: false, missing: true, text: `${BIN} is not on the login PATH.`, output: `${BIN} not found` };
     // The last moment a Stop, Delete or Open in Terminal can keep the process from being made at all.
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
-    const argv = flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(PI, { model: launch.model, effort: launch.effort }) : []);
+    const extra = withLaunchArgs ? (flavor.launchArgs?.(launch, ctx.launchDir(launch.id)) ?? []) : [];
+    const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(PI, { model: launch.model, effort: launch.effort }) : []), ...extra];
     let proc: ReturnType<typeof Bun.spawn>;
     try {
       proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
@@ -841,6 +850,12 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.proc.kill("SIGTERM");
     }
     await Promise.race([p.ended, Bun.sleep(2_000)]);
+    // Ended before it answered with the launch's own flags on argv (an older one that refuses them): once more without.
+    if (endedItself && state === null && extra.length > 0 && !cancelled()) {
+      ctx.startLog(launch.id, `${BIN} ended before it answered with ${extra.filter((arg) => arg.startsWith("--")).join(" ")}: again without them`);
+      const again = await spawnPi(launch, session, name, login, cancelled, false);
+      return again.ok ? { ...again, bare: true } : again;
+    }
     const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
     const why = refusal?.text ?? said ?? (state ? String(state.error ?? "It answered something else") : endedItself ? "It exited before it answered" : `It did not answer within ${Math.round(readyMs / 1000)} s`);
     return { ok: false, cancelled: false, missing: false, text: piCause(why), output: `${BIN} ${argv.slice(1).join(" ")}\n${p.stderr.trim().slice(-2000)}`, ...(refusal?.stray ? { stray: true as const } : {}) };
@@ -962,7 +977,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     choices: () => choiceLists(choiceKey),
 
     /** Pi has no permission modes: nothing to fix on the record. */
-    startOf: () => ({ full: false, ownMode: false, bypass: false }),
+    // Settings → Agents' full permissions, once turned on, for an agent that asks (Oh My Pi); Pi never asks.
+    startOf: () => (flavor.launchArgs ? launchSettingStartOf(ctx) : { full: false, ownMode: false, bypass: false }),
     /** Pi never refuses a folder: in RPC mode its project trust only decides which project resources load. */
     trusts: () => true,
 
@@ -973,7 +989,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
         ctx.startLog(launch.id, result.output);
         return { ok: false as const, code: result.missing ? ("missing" as const) : ("failed" as const), text: result.text };
       }
-      return { ok: true as const, session: result.session, ref: result.session };
+      // Up only without its flags: full permissions did not reach it, and the record says so.
+      return { ok: true as const, session: result.session, ref: result.session, ...(result.bare && launch.full_permissions ? { notFull: true as const } : {}) };
     },
 
     /**

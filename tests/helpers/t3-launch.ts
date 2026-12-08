@@ -118,6 +118,8 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
 export interface T3LaunchOptions {
   /** "Start new agents in" (default "t3"). */
   startIn?: "t3" | "rex" | "inbox" | "orca";
+  /** Settings → Agents' "Start new sessions with full permissions", as the person set it (absent: never set). */
+  fullPermissions?: boolean;
   /** A folder put first on PATH (the Orca stand-in's, tests/helpers/fake-orca.ts). */
   pathFirst?: string;
   /** No T3 Code on this computer. */
@@ -166,7 +168,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
   const dataDir = join(root, "data");
   const shop = join(home, "code", "shop");
   for (const dir of [home, dataDir, shop]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.startIn === "inbox" ? {} : { startIn: options.startIn ?? "t3" }) } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.startIn === "inbox" ? {} : { startIn: options.startIn ?? "t3" }), ...(options.fullPermissions !== undefined ? { fullPermissions: options.fullPermissions } : {}) } }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {

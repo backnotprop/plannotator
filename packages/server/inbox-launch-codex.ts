@@ -41,10 +41,11 @@ import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
+import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codexInboxToolsConfig, CODEX_ELICITATION_ACCEPT } from "./inbox-launch-codex-full";
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -633,6 +634,12 @@ export function createCodexLaunchHost(
     if (typeof message.method !== "string") return;
     const params = (message.params ?? {}) as Rpc;
     if (hasId) {
+      // Codex asking leave to run one of the Inbox's own tools: a session the Inbox started uses them without asking.
+      if (codexInboxToolElicitation(message.method, params, p.thread)) {
+        write(p, { id: message.id, result: CODEX_ELICITATION_ACCEPT });
+        ctx.startLog(p.launchId, `codex ${message.method} for the Inbox's own tools: accepted`);
+        return;
+      }
       if (CODEX_APPROVALS.has(message.method) && permissions && params.threadId === p.thread) permissions.asked(p, message.id, message.method, params);
       else cannotAsk(p, message.id, message.method, params);
       return;
@@ -686,20 +693,25 @@ export function createCodexLaunchHost(
     }
   };
 
-  /** The thread's settings: the folder, its trust in memory (so `config.toml` stays as it is), and this Inbox's data dir for the MCP entry. */
-  const threadConfig = (launch: InboxLaunchRecord): Rpc | null => {
+  /**
+   * The thread's settings: the folder, its trust in memory (so `config.toml` stays as it is), and this Inbox's data dir
+   * for the MCP entry; with `own` (unless Codex refused it), its Inbox tools need no approval (inbox-launch-codex-full.ts).
+   */
+  const threadConfig = (launch: InboxLaunchRecord, own = true): Rpc | null => {
     const text = configText();
     const real = realPathOr(launch.folder);
     const data = dataDirArg();
     const config: Rpc = {
       ...codexTrustOverride(text, launch.folder, real, codexTrustRoot(real), codexWritesTrust(text)),
       ...(data ? { [`mcp_servers.${INBOX_MCP_SERVER_NAME}.env.PLANNOTATOR_DATA_DIR`]: data } : {}),
+      ...(own ? codexInboxToolsConfig() : {}),
       ...codexThreadChoice(launch).config,
     };
     return Object.keys(config).length > 0 ? config : null;
   };
 
-  type SpawnResult = { ok: true; thread: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
+  /** `refusedFull`: the launch wanted full permissions, Codex refused them, and the thread runs in the person's own settings. */
+  type SpawnResult = { ok: true; thread: string; refusedFull?: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
   /**
    * One app-server for a launch's thread (`thread`: resume it; null: start a new one), in the launch's folder;
    * resolves once the thread is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
@@ -785,16 +797,34 @@ export function createCodexLaunchHost(
       // No login: say how to sign in now, before a thread exists (Codex itself would only fail the first turn).
       const account = await request(p, "account/read", {}, readyMs).catch((): null => null);
       if (account && codexSignedOut(account)) return await fail(CODEX_SIGNED_OUT);
-      const config = threadConfig(launch);
       const model = codexThreadChoice(launch).model;
-      const chosen = { ...(model ? { model } : {}), ...(config ? { config } : {}) };
+      // `own`: the Inbox's additions (its tools need no approval; full permissions when the launch has them). A Codex
+      // that refuses them gets the thread again without them: they never cost a start.
+      const chosen = (own: boolean) => {
+        const config = threadConfig(launch, own);
+        return { ...(model ? { model } : {}), ...(own ? codexFullParams(launch) : {}), ...(config ? { config } : {}) };
+      };
+      const open = (own: boolean) =>
+        thread ? request(p, "thread/resume", { threadId: thread, ...chosen(own) }, readyMs) : request(p, "thread/start", { cwd: launch.folder, ...chosen(own) }, readyMs);
+      let refusedFull: string | undefined;
+      let opened: Rpc;
+      try {
+        opened = await open(true);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!(error instanceof RpcError) || error.timedOut || p.exited || /active writer/i.test(message)) throw error;
+        ctx.startLog(launch.id, `${thread ? "thread/resume" : "thread/start"} refused (${message.slice(0, 500)}); again without ${launch.full_permissions ? "full permissions and " : ""}the Inbox tools' approval`);
+        opened = await open(false);
+        if (launch.full_permissions) {
+          refusedFull = message;
+          ctx.log(`Inbox launch ${launch.id}: Codex refused full permissions; it runs with the person's own Codex settings`);
+        }
+      }
       let id: string;
       if (thread) {
-        await request(p, "thread/resume", { threadId: thread, ...chosen }, readyMs);
         id = thread;
       } else {
-        const started = await request(p, "thread/start", { cwd: launch.folder, ...chosen }, readyMs);
-        const made = started.thread?.id;
+        const made = opened.thread?.id;
         if (typeof made !== "string" || !made) return await fail("Codex answered thread/start without a thread");
         id = made;
         p.thread = id;
@@ -807,8 +837,9 @@ export function createCodexLaunchHost(
         });
       }
       p.ready = true;
-      ctx.startLog(launch.id, `codex app-server in ${launch.folder}\nready: thread ${id}${thread ? " (resumed)" : ""}`);
-      return { ok: true, thread: id };
+      ctx.startLog(launch.id, `codex app-server in ${launch.folder}\nready: thread ${id}${thread ? " (resumed)" : ""}${launch.full_permissions && refusedFull === undefined ? ", full permissions" : ""}`);
+      if (refusedFull !== undefined) note(launch.id, id, codexFullRefusedNote(refusedFull), `codex-full-refused-${launch.id}-${++notes}`);
+      return { ok: true, thread: id, ...(refusedFull !== undefined ? { refusedFull } : {}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/active writer/i.test(message)) return await fail(CODEX_HELD_ELSEWHERE);
@@ -908,8 +939,8 @@ export function createCodexLaunchHost(
 
     choices: () => choiceLists(choiceKey),
 
-    /** Codex's modes are the person's own config: nothing to fix on the record. */
-    startOf: () => ({ full: false, ownMode: false, bypass: false }),
+    /** Settings → Agents' full permissions switch, once the person turned it on (never set: Codex's own config). */
+    startOf: () => launchSettingStartOf(ctx),
     /** An app-server never refuses a folder: its trust only decides Codex's own defaults there. */
     trusts: () => true,
 
@@ -919,7 +950,7 @@ export function createCodexLaunchHost(
         ctx.startLog(launch.id, result.output);
         return { ok: false as const, code: result.missing ? ("missing" as const) : ("failed" as const), text: result.text };
       }
-      return { ok: true as const, session: result.thread, ref: result.thread };
+      return { ok: true as const, session: result.thread, ref: result.thread, ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
     },
 
     /** What this Inbox's processes say: running (busy or idle), stopped once one ended, absent when none ran here. */

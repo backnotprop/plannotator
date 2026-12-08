@@ -109,6 +109,16 @@ describe("Codex, OpenCode and Pi in T3 Code reach the Inbox under their own sess
     });
   }
 
+  test("full permissions on: an agent T3 Code starts with its own settings is never marked Full permissions", async () => {
+    for (const agent of ["codex", "opencode"] as const) {
+      const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES, fullPermissions: true });
+      const root = await t.send("Tighten the checkout copy.", agent);
+      await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+      expect(t.store.message(root.id)!.launch!.t3).toBeDefined();
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+    }
+  });
+
   test("another session of the same agent in the same folder is not taken for it: one that wrote in another thread first, or one the person brought into this thread", async () => {
     const t = t3LaunchSetup(cleanup, { used: USED });
     const root = await t.send("Tighten the checkout copy.", "codex");

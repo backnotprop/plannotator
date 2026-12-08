@@ -94,6 +94,13 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 
+// Config `refuseArgs`: an older one that does not know these flags exits at once, as a CLI refusing an unknown option.
+const refused = (config().refuseArgs || []).find((name) => args.includes(name));
+if (refused) {
+  process.stderr.write(`error: unknown option '${refused}'\n`);
+  process.exit(1);
+}
+
 // Without `--mode rpc`: Pi in a terminal on `--session-id` (Open in Terminal, Copy attach command). No RPC;
 // the extension's bridge poll only (with the Inbox tool on, as there); it runs until SIGTERM or SIGINT.
 const terminal = flag("--mode") !== "rpc";

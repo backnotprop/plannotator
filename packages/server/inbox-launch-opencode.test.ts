@@ -43,7 +43,8 @@ const cachedPlugin = (home: string, version: string, launches: boolean, generati
   writeFileSync(join(dir, "dist", "server.js"), launches ? `const watch = process.env.${OPENCODE_LAUNCH_ENV};` : "export default {};");
 };
 
-function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; withOpenCode?: boolean; rex?: boolean } = {}) {
+/** `full`: Settings → Agents' "Start new sessions with full permissions" as the person set it (absent: never set). */
+function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; withOpenCode?: boolean; rex?: boolean; full?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-opencode-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -51,7 +52,7 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
   const folder = join(root, "project");
   for (const dir of [home, dataDir, folder, join(home, ".config", "opencode")]) mkdirSync(dir, { recursive: true });
   if (options.plugin !== false) writeFileSync(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ plugins: ["@plannotator/opencode"] }));
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}) } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}), ...(options.full !== undefined ? { fullPermissions: options.full } : {}) } }));
   // Rex chosen: the tabs it was asked for (a stand-in for inbox-rex.ts; no Rex is reached).
   const rexTabs: { command: string; tab: string }[] = [];
   const before = process.env.PLANNOTATOR_DATA_DIR;
@@ -331,6 +332,43 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
       t.launch.sweep(true);
       return t.fake.http("POST", /\/permission\/[^/]+\/reply$/).some((call) => call.body?.decision === "once");
     });
+  });
+
+  const replies = (t: ReturnType<typeof setup>) => t.fake.http("POST", /\/permission\/[^/]+\/reply$/).map((call) => call.body?.decision);
+  const cards = (t: ReturnType<typeof setup>, root: { id: string }) => t.store.threadMessageIds(root.id).filter((m) => t.store.message(m)!.author.kind === "agent" && t.store.questionsOf(m).length > 0);
+
+  test("the session's own Inbox tool is allowed once at once, with no card; another tool's ask still draws one", async () => {
+    const t = setup();
+    const root = await t.send("Please APPROVE:plannotator_inbox this.");
+    await until("OpenCode got once", () => replies(t).length === 1);
+    expect(replies(t)).toEqual(["once"]);
+    expect(cards(t, root)).toEqual([]);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+    await until("the first turn over", () => t.fake.turns().length === 1);
+    t.store.sendReply(root.id, { words: "Then APPROVE:github_create_issue it.", idempotency_key: "reply-1" });
+    await until("the other tool's card", () => cards(t, root).length === 1);
+    expect(replies(t)).toEqual(["once"]);
+  }, 20_000);
+
+  test("full permissions on: every ask of the session is allowed once at once, with no card, never always", async () => {
+    const t = setup({ full: true });
+    const root = await t.send("Please APPROVE this.");
+    await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    await until("OpenCode got once", () => replies(t).length === 1);
+    t.store.sendReply(root.id, { words: "Then APPROVE:github_create_issue it.", idempotency_key: "reply-1" });
+    await until("the second ask answered", () => replies(t).length === 2);
+    expect(replies(t)).toEqual(["once", "once"]);
+    expect(cards(t, root)).toEqual([]);
+  }, 20_000);
+
+  test("Rex: the tab's OpenCode gets --auto only when the launch has full permissions", async () => {
+    const { host, folder } = bareHost("opencode2");
+    const base = { id: "l1", agent: "opencode", folder, session: "ses_one", session_ref: "ses_one" };
+    const full = await host.rexCommand!({ ...base, full_permissions: true } as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
+    expect(full.ok && full.command).toContain(" opencode2 --standalone --auto --session 'ses_one'");
+    const asks = await host.rexCommand!(base as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
+    expect(asks.ok && asks.command).toContain(" opencode2 --standalone --session 'ses_one'");
   });
 
   test("a plugin that fails to load in the started server fails the start with OpenCode's words, and the server ends", async () => {

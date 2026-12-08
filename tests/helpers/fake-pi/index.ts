@@ -72,6 +72,8 @@ export interface FakePiConfig {
   stateId?: string | null;
   /** Oh My Pi only: its other extensions' `session_start` take this long (ms); every RPC frame but a dialog's answer waits. */
   startMs?: number;
+  /** A start with any of these flags on argv exits 1 at once (an older one that does not know them). */
+  refuseArgs?: string[];
 }
 
 export interface FakePiCall {

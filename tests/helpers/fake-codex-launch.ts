@@ -4,7 +4,8 @@
  * uses: `initialize`, `account/read`, `account/rateLimits/read`, `thread/start`, `thread/resume`, `thread/name/set`,
  * `turn/start` (a turn started during another one waits for it, or is refused with `refuseSecondTurn`), `turn/steer`,
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
- * command approval first and waits for the answer; one holding `ASK` asks `item/tool/requestUserInput`; one holding
+ * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
+ * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
  * `SLOW` runs until it is interrupted. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
  * never run, and nothing reads the person's `~/.codex`.
  *
@@ -36,6 +37,8 @@ export interface FakeCodexLaunchState {
   refuseSecondTurn?: boolean;
   /** `thread/resume` is refused as another Codex holding the thread. */
   heldElsewhere?: boolean;
+  /** `thread/start` and `thread/resume` with `approvalPolicy: "never"` are refused (a company-managed Codex). */
+  refuseNever?: boolean;
   models?: { id: string; efforts: string[]; hidden?: boolean }[] | "fail";
   /** No `codex` at all: the script exits 127. */
   gone?: boolean;
@@ -109,6 +112,12 @@ function runTurn(turn) {
       const result = await ask("item/commandExecution/requestApproval", { threadId: thread, turnId: turn.id, itemId, command: "touch approved.txt", cwd: process.cwd(), reason: "Make a file" });
       if (active !== turn) return;
     }
+    // "ELICIT:<server>": the elicitation Codex sends before it calls a tool of that MCP server.
+    const elicit = /ELICIT:([\w-]+)/.exec(turn.text);
+    if (elicit) {
+      await ask("mcpServer/elicitation/request", { threadId: thread, turnId: turn.id, serverName: elicit[1], mode: "form", message: "Allow the " + elicit[1] + " MCP server to run tool \"send_message\"?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" } });
+      if (active !== turn) return;
+    }
     if (turn.text.includes("ASK")) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
       if (active !== turn) return;
@@ -165,8 +174,10 @@ function handle(msg) {
       if (now.rateLimits === "fail" || (now.login || "chatgpt") !== "chatgpt") return fail("chatgpt authentication required to read rate limits");
       return reply({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
     }
-    case "thread/start": thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
-    case "thread/resume": if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); thread = p.threadId; return reply({ thread: { id: thread } });
+    case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
+      thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+    case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
+      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); thread = p.threadId; return reply({ thread: { id: thread } });
     case "thread/name/set": return reply({});
     case "turn/start": {
       const turn = { id: "turn-" + (++seq), text: textOf(p.input) };

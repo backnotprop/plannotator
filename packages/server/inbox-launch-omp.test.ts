@@ -152,7 +152,9 @@ function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConn
     fake.configure({ turnOnStart: false });
     return made;
   };
-  return { root, home, folder, fake, host, store, env, bridge, started, agentNotes, names, rpc, restarted, saved };
+  /** The launch's config overlay (`--config`), as every start and resume passes it. */
+  const overlay = (launch: InboxLaunchRecord) => ["--config", join(ctx.launchDir(launch.id), "omp.yml")];
+  return { root, home, folder, fake, host, store, env, bridge, started, agentNotes, names, rpc, restarted, saved, overlay };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -186,12 +188,12 @@ describe("Oh My Pi's own session ids, against the fake omp", () => {
 
   test("a resume that answers as a newer copy of the conversation (its header leads back): the thread takes that id", async () => {
     for (const kind of ["continuation", "fork"] as const) {
-      const { fake, host, saved } = setup({ noConnect: true, turnOnStart: true, turnError: "401 expired" });
+      const { fake, host, saved, overlay } = setup({ noConnect: true, turnOnStart: true, turnError: "401 expired" });
       const { launch, session } = await saved();
       fake.configure({ resumeAs: kind });
       const resumed = await host.resume(launch);
       expect(resumed.failure).toBeNull();
-      expect(fake.starts().at(-1)!.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session]);
+      expect(fake.starts().at(-1)!.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session, ...overlay(launch)]);
       expect(resumed.session).toMatch(UUID);
       expect(resumed.session).not.toBe(session);
       expect((await host.sessions())(resumed.session!)).toMatchObject({ state: "running" });
@@ -294,13 +296,14 @@ describe("Oh My Pi's session lineage", () => {
 
 describe("Oh My Pi's launch host, against the fake omp", () => {
   test("start: Oh My Pi picks the session id, the Inbox reads it from get_state and names the session for its thread", async () => {
-    const { fake, host, folder, started, names } = setup();
+    const { fake, host, folder, started, names, overlay } = setup();
     const { session, launch } = await started();
     expect(session).toMatch(/^[0-9a-f-]{36}$/);
     expect(launch.session_ref).toBe(session);
     const [call] = fake.starts();
-    // No session id or name on argv (it takes neither); in the folder picked, home included.
-    expect(call!.argv).toEqual(["--mode", "rpc", "--allow-home"]);
+    // No session id or name on argv (it takes neither); in the folder picked, home included. Never set, the full
+    // permissions switch is off: only the overlay that lets its own Inbox tool run without asking.
+    expect(call!.argv).toEqual(["--mode", "rpc", "--allow-home", ...overlay(launch)]);
     expect(call!.cwd).toBe(folder);
     expect(call!.inboxTool).toBe("1");
     expect(names()).toEqual([{ sessionId: session, name: "Tidy the readme" }]);
@@ -323,7 +326,7 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
   });
 
   test("a session Oh My Pi saved: Stop, then a reply resumes that id and file", async () => {
-    const { fake, host, started } = setup({ noConnect: true, turnOnStart: true, turnError: "401 expired" });
+    const { fake, host, started, overlay } = setup({ noConnect: true, turnOnStart: true, turnError: "401 expired" });
     const { launch, session } = await started();
     // Its first turn ended (as an answer, it writes the session file).
     await until("the session file", () => fake.sessionFiles().length === 1);
@@ -331,7 +334,7 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
     const resumed = await host.resume(launch);
     expect(resumed.failure).toBeNull();
     expect(fake.starts()).toHaveLength(2);
-    expect(fake.starts()[1]!.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session]);
+    expect(fake.starts()[1]!.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session, ...overlay(launch)]);
     expect(fake.sessionFiles()).toHaveLength(1);
     expect((await host.sessions())(session)).toMatchObject({ state: "running" });
   }, 15_000);

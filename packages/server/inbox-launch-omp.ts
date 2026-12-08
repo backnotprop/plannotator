@@ -24,11 +24,16 @@
  * - `--allow-home`: Oh My Pi moves a session started in the home folder to a temp folder; the Inbox starts it where
  *   the person picked.
  * - No model or effort menus and no Rex tab yet; it starts in the background only.
+ * - It asks before it acts (its approval mode), and the Inbox answers its dialogs Cancel: so it starts with
+ *   `--config <launch dir>/omp.yml` allowing its own Inbox tool, and with `--approval-mode yolo` when the launch has
+ *   full permissions (`ompLaunchArgs`). An Oh My Pi that ends at once with them is started again without them.
  */
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { INBOX_OMP_EXTENSION_INSTALL } from "@plannotator/core/inbox-launch-ready";
+import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { createPiLaunchHost, piExtensionListed, piStoppedNote, type PiLaunchFlavor } from "./inbox-launch-pi";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 
@@ -208,7 +213,29 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
     return [...new Set([env("TMPDIR"), tmpdir(), "/tmp"].filter((t): t is string => !!t).map((temp) => ompSessionDirIn(root, cwd, home, temp)))];
   },
   choices: false,
+  launchArgs: ompLaunchArgs,
 };
+
+/** The config overlay a launched Oh My Pi gets (`--config`): its own Inbox tool runs without asking. Only that key. */
+export const OMP_LAUNCH_CONFIG = `tools:\n  approval:\n    ${INBOX_TOOL_NAME}: allow\n`;
+
+/**
+ * Oh My Pi's argv for a launch, after its own: `--config <launch dir>/omp.yml` (`OMP_LAUNCH_CONFIG`; left out when it
+ * can't be written), and `--approval-mode yolo` when the launch has full permissions (on a resume too).
+ */
+export function ompLaunchArgs(launch: Pick<InboxLaunchRecord, "full_permissions">, launchDir: string): string[] {
+  const file = join(launchDir, "omp.yml");
+  let config: string[] = [];
+  try {
+    // A Delete while it starts removes the launch's folder after the start (inbox-launch.ts `run`).
+    mkdirSync(launchDir, { recursive: true });
+    writeFileSync(file, OMP_LAUNCH_CONFIG, { mode: 0o600 });
+    config = ["--config", file];
+  } catch {
+    // Without it the Inbox tool asks as the person's own settings say; never a failed start.
+  }
+  return [...config, ...(launch.full_permissions === true ? ["--approval-mode", "yolo"] : [])];
+}
 
 /** Oh My Pi's host: the Pi launcher with its flavor, its sessions as host `pi`, and no menus or Rex start (not yet). */
 export function createOhMyPiLaunchHost(ctx: LaunchHostContext, options: Parameters<typeof createPiLaunchHost>[1] = {}) {
