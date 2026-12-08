@@ -13,11 +13,13 @@
  *
  * The real virtualizer cannot run under happy-dom (no layout), so these tests
  * drive the seam: the header slot's measured height must reach the item's
- * instance, only for image-preview items, and follow the card when it shrinks.
+ * instance, only for image-preview items and files with file comments (a
+ * screenshot in one), and follow the card when it shrinks.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useCallback, useImperativeHandle, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { CodeAnnotation } from '@plannotator/ui/types';
 import type { DiffFile } from '../types';
 import { HUNK_SEPARATOR_HEIGHT } from '../utils/diffChromeMetrics';
 
@@ -148,7 +150,7 @@ const originalRect = hasDom ? HTMLElement.prototype.getBoundingClientRect : unde
 function installLayout() {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-    const height = this.querySelector('[data-test-preview]') ? previewHeaderHeight : HEADER_HEIGHT;
+    const height = this.querySelector('[data-test-preview], .file-comment-banner') ? previewHeaderHeight : HEADER_HEIGHT;
     return { x: 0, y: 0, top: 0, left: 0, right: 800, bottom: height, width: 800, height, toJSON() {} } as DOMRect;
   };
 }
@@ -178,27 +180,29 @@ let host: HTMLElement | null = null;
 let headerRoot: Root | null = null;
 let headerHost: HTMLElement | null = null;
 
+const view = (overrides: Props = {}) => (
+  <AllFilesCodeView
+    files={[imageFile, codeFile]}
+    diffStyle="split"
+    annotations={[]}
+    selectedAnnotationId={null}
+    scrollTargetAnnotation={null}
+    pendingSelection={null}
+    onLineSelection={() => {}}
+    onAddAnnotationForFile={() => {}}
+    onEditAnnotation={() => {}}
+    onSelectAnnotation={() => {}}
+    onDeleteAnnotation={() => {}}
+    {...overrides}
+  />
+);
+
 async function render(overrides: Props = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root!.render(
-      <AllFilesCodeView
-        files={[imageFile, codeFile]}
-        diffStyle="split"
-        annotations={[]}
-        selectedAnnotationId={null}
-        scrollTargetAnnotation={null}
-        pendingSelection={null}
-        onLineSelection={() => {}}
-        onAddAnnotationForFile={() => {}}
-        onEditAnnotation={() => {}}
-        onSelectAnnotation={() => {}}
-        onDeleteAnnotation={() => {}}
-        {...overrides}
-      />,
-    );
+    root!.render(view(overrides));
     await new Promise((resolve) => setTimeout(resolve, 25));
   });
 }
@@ -319,5 +323,20 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     await render(); // no renderImagePreview
     await mountHeader(imageFile.path);
     expect(postRender(imageFile.path).setMetrics).not.toHaveBeenCalled();
+  });
+
+  test("a file comment's card (a screenshot in it) sizes its file's header, and deleting it gives the height back", async () => {
+    installLayout();
+    previewHeaderHeight = 520;
+    const comment: CodeAnnotation = { id: 'shot', type: 'comment', scope: 'file', filePath: codeFile.path, lineStart: 0, lineEnd: 0, side: 'new', text: '![screenshot](/tmp/shot.png)', createdAt: 1 };
+    await render({ annotations: [comment] });
+    await mountHeader(codeFile.path);
+    const { setMetrics } = postRender(codeFile.path);
+    expect(setMetrics.mock.calls.at(-1)?.[0]?.diffHeaderHeight).toBe(520);
+
+    await act(async () => root!.render(view()));
+    await mountHeader(codeFile.path);
+    const shared = (lastCodeViewProps?.options as { itemMetrics: { diffHeaderHeight: number } }).itemMetrics.diffHeaderHeight;
+    expect(setMetrics.mock.calls.at(-1)?.[0]?.diffHeaderHeight).toBe(shared);
   });
 });

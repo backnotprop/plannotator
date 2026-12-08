@@ -1350,8 +1350,23 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const previewItemIdsRef = useRef(previewItemIds);
   previewItemIdsRef.current = previewItemIds;
 
-  // Items whose header slot reports its real height: image previews and
-  // Markdown preview cards.
+  // Per-file file-scoped comments, namespaced to the active PR/diff-scope. These
+  // render in the file HEADER (renderCustomHeader, below the path) when the file
+  // is expanded — not in the gutter — so they read as a file-level note rather
+  // than a stray line comment.
+  const fileCommentsByPath = useMemo(() => {
+    const map = new Map<string, CodeAnnotation[]>();
+    for (const a of annotations) {
+      if (!isFileScopedAnnotation(a) || !annotationMatchesPrScope(a, prUrl, prDiffScope)) continue;
+      const arr = map.get(a.filePath);
+      if (arr) arr.push(a);
+      else map.set(a.filePath, [a]);
+    }
+    return map;
+  }, [annotations, prUrl, prDiffScope]);
+
+  // Items whose header slot reports its real height: image previews, Markdown
+  // preview cards, and files with file comments (a screenshot makes one tall).
   // The host's notes on whole files, by path; their files' headers are measured too (the notes grow the header).
   const hostFileNotesByPath = useMemo(() => {
     const map = new Map<string, HostFileNote[]>();
@@ -1371,11 +1386,12 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const headerHeightHintsRef = useRef(headerHeightHints);
   headerHeightHintsRef.current = headerHeightHints;
   const measuredHeaderItemIds = useMemo(() => {
-    if (previewItemIds.size === 0 && hostFileNotesByPath.size === 0 && headerHeightHints.size === 0) return imagePreviewItemIds;
+    if (previewItemIds.size === 0 && hostFileNotesByPath.size === 0 && fileCommentsByPath.size === 0 && headerHeightHints.size === 0) return imagePreviewItemIds;
     const ids = new Set([...imagePreviewItemIds, ...previewItemIds, ...headerHeightHints.keys()]);
     for (const path of hostFileNotesByPath.keys()) for (const id of filePathToItemIds.get(path) ?? []) ids.add(id);
+    for (const path of fileCommentsByPath.keys()) for (const id of filePathToItemIds.get(path) ?? []) ids.add(id);
     return ids;
-  }, [imagePreviewItemIds, previewItemIds, hostFileNotesByPath, filePathToItemIds, headerHeightHints]);
+  }, [imagePreviewItemIds, previewItemIds, hostFileNotesByPath, fileCommentsByPath, filePathToItemIds, headerHeightHints]);
   const imagePreviewItemIdsRef = useRef(measuredHeaderItemIds);
   imagePreviewItemIdsRef.current = measuredHeaderItemIds;
 
@@ -1629,21 +1645,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // it calls the latest one (the Ask AI provider may have changed since).
   const handleExplainAnnotation = useStableCallback((id: string) => onExplainAnnotation?.(id));
   const explainHandler = onExplainAnnotation ? handleExplainAnnotation : undefined;
-
-  // Per-file file-scoped comments, namespaced to the active PR/diff-scope. These
-  // render in the file HEADER (renderCustomHeader, below the path) when the file
-  // is expanded — not in the gutter — so they read as a file-level note rather
-  // than a stray line comment.
-  const fileCommentsByPath = useMemo(() => {
-    const map = new Map<string, CodeAnnotation[]>();
-    for (const a of annotations) {
-      if (!isFileScopedAnnotation(a) || !annotationMatchesPrScope(a, prUrl, prDiffScope)) continue;
-      const arr = map.get(a.filePath);
-      if (arr) arr.push(a);
-      else map.set(a.filePath, [a]);
-    }
-    return map;
-  }, [annotations, prUrl, prDiffScope]);
 
   // Render a single annotation from item state. CodeView calls it as
   // (annotation, file or fileDiff, item): the owning item is the THIRD argument
@@ -2059,6 +2060,19 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       observers.clear();
     };
   }, []);
+
+  // An item that stops being measured goes back to the fixed header height.
+  const prevMeasuredHeaderItemIdsRef = useRef(measuredHeaderItemIds);
+  useEffect(() => {
+    const prev = prevMeasuredHeaderItemIdsRef.current;
+    if (prev === measuredHeaderItemIds) return;
+    prevMeasuredHeaderItemIdsRef.current = measuredHeaderItemIds;
+    for (const id of prev) {
+      if (measuredHeaderItemIds.has(id)) continue;
+      measuredHeaderHeightsRef.current.delete(id);
+      syncHeaderMetrics(id);
+    }
+  }, [measuredHeaderItemIds, syncHeaderMetrics]);
 
   // --- Lazy full-content hunk expansion via CodeView item updates (P5) --------
 
@@ -3195,8 +3209,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     }
   }, [hostLineNotes, annotations, aiMessages, filePathToItemIds, syncItemAnnotations, workerPoolReady]);
 
-  // The host's notes on whole files: only headers whose notes moved are drawn again. A file left with none goes back to
-  // the fixed header height.
+  // The host's notes on whole files: only headers whose notes moved are drawn again.
   const prevHostFileNotesRef = useRef(hostFileNotes);
   useEffect(() => {
     const handle = viewerRef.current;
@@ -3215,14 +3228,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     });
     for (const path of changedPaths) {
       for (const itemId of filePathToItemIds.get(path) ?? []) {
-        if (!nextSig.has(path) && !imagePreviewItemIdsRef.current.has(itemId)) {
-          measuredHeaderHeightsRef.current.delete(itemId);
-          syncHeaderMetrics(itemId);
-        }
         refreshItem(itemId);
       }
     }
-  }, [hostFileNotes, filePathToItemIds, refreshItem, syncHeaderMetrics, workerPoolReady]);
+  }, [hostFileNotes, filePathToItemIds, refreshItem, workerPoolReady]);
 
   // Context notes come and go on their own (a host's agent wrote one, a note moved): only the files whose notes
   // changed are republished. No notes before or after: nothing runs.
@@ -4197,8 +4206,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     return (
       <div
         className="flex flex-col"
-        // Image-preview items report their real header height to the
-        // virtualizer (see syncHeaderMetrics); other headers are fixed height.
+        // Measured headers (image previews, file comments, see measuredHeaderItemIds)
+        // report their real height to the virtualizer (see syncHeaderMetrics).
         ref={imagePreviewItemIdsRef.current.has(item.id) ? getHeaderMeasureRef(item.id) : undefined}
       >
         <FileHeader
@@ -4329,8 +4338,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
           <div key={note.id} data-host-file-note={note.id}>{note.render()}</div>
         ))}
         {/* File-scoped comments live in the header (below the path), shown only
-            when the file is expanded. They ride the sticky header — fine for a
-            short guide note; long ones scroll within the banner. */}
+            when the file is expanded. The header is measured while a file has any. */}
         {!collapsed && fileComments.length > 0 && (
           <FileCommentBanner
             comments={fileComments}
