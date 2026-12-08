@@ -296,6 +296,8 @@ export interface InboxProject {
   merged_into?: string;
   /** The project this one's last undone combine went into: Tidy does not suggest the pair again. */
   separated_from?: string;
+  /** Internal backing project (e.g. Super Threads without a bound repo): omitted from the sidebar Projects list. */
+  hidden?: true;
 }
 
 /**

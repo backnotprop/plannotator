@@ -53,6 +53,8 @@ export interface InboxSuperEventMeta {
   name?: string;
   /** Optional custom icon id when surfaced. */
   icon?: string;
+  /** Grouping mode when surfaced (fallback if the record was later deleted). */
+  grouping?: InboxSuperGrouping;
 }
 
 /**
@@ -67,6 +69,7 @@ export interface InboxListRowSuper {
   key?: string;
   url?: string;
   reach?: InboxSuperReach;
+  grouping?: InboxSuperGrouping;
   /** Total surfaced event occurrences represented in this thread (>= 1). */
   event_count?: number;
 }
@@ -110,6 +113,8 @@ export interface InboxSuperCountEntry {
   quiet: number;
   surfaced: number;
   deduped: number;
+  /** Surfaced events counted for the current UTC day. */
+  today: number;
   last_event_at: string | null;
   last_poll_at: string | null;
   last_error: string | null;
@@ -140,6 +145,7 @@ export function emptySuperCounts(): InboxSuperCountEntry {
     quiet: 0,
     surfaced: 0,
     deduped: 0,
+    today: 0,
     last_event_at: null,
     last_poll_at: null,
     last_error: null,

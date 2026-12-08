@@ -1,24 +1,44 @@
 /**
- * Super Threads sidecar EventLedger: daily JSONL files (`<dataDir>/inbox/super-events/YYYY-MM-DD.jsonl`),
- * atomic `cursors.json`, and a bounded in-memory dedupe ring rebuilt lazily from the last 7 days.
+ * Super Threads sidecar EventLedger: per-Super-Thread directory layout (`<dataDir>/inbox/super/<id>/`):
+ * - `state.json`: compact atomic state (counts including `today`, bounded dedupe key ring, durable `pending` queue)
+ * - `YYYY-MM-DD.jsonl`: append-only day files written ONLY for real entries (`quiet`, `surfaced`, `digest`, `failed` —
+ *   NEVER for unchanged `deduped` hits, preventing multi-megabyte log growth).
+ * - `<dataDir>/inbox/super/sources.json`: shared per-source polling cursors (e.g. GitHub `Last-Modified`).
  *
- * Strictly isolated from `InboxStore` (never writes to `messages.jsonl`, never bumps `store.changes`,
- * never invalidates `rowsMemo`, never touches phone relay). Behind a narrow `InboxSuperEventLedger`
- * interface so Cloud (Postgres/D1) or SQLite can swap in later without changing callers.
+ * `listQuiet` reads backwards from the tail of each day file in 64 KB chunks (never loading whole files)
+ * and defaults to `verdict === "quiet"` when no `verdicts` filter is given.
+ *
+ * Strictly isolated from `InboxStore` (zero writes to `messages.jsonl`, zero `store.changes` bumps,
+ * zero `rowsMemo` invalidations). Behind a narrow `InboxSuperEventLedger` seam for future Cloud swap.
  */
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   emptySuperCounts,
+  inboxId,
   type InboxSuperActivityRecord,
   type InboxSuperCountEntry,
+  type InboxSuperIncomingEvent,
   type InboxSuperQuietItem,
   type InboxSuperQuietPage,
   type InboxSuperVerdict,
-} from "@plannotator/core/inbox-super-types";
-import { inboxId } from "@plannotator/core/inbox-types";
+} from "@plannotator/core/inbox-types";
 
-export interface InboxSuperCursor {
+export interface InboxSuperSourceCursor {
   last_modified?: string;
   poll_interval_s?: number;
   last_poll_at?: string;
@@ -33,6 +53,11 @@ export interface InboxSuperKeyState {
   message_id: string | null;
 }
 
+export interface InboxSuperPendingEntry {
+  event: InboxSuperIncomingEvent;
+  count: number;
+}
+
 export interface InboxSuperRecordInput {
   super_thread_id: string;
   source: InboxSuperActivityRecord["source"];
@@ -40,7 +65,7 @@ export interface InboxSuperRecordInput {
   version?: string;
   title: string;
   url?: string;
-  verdict: InboxSuperVerdict;
+  verdict: Exclude<InboxSuperVerdict, "deduped">;
   reason?: string;
   count?: number;
   thread_id?: string | null;
@@ -48,27 +73,40 @@ export interface InboxSuperRecordInput {
   occurred_at: string;
 }
 
-/** Narrow storage seam for Super Threads ingestion, dedupe, cursors, and activity logs. */
+interface PersistedThreadState {
+  counts: InboxSuperCountEntry;
+  today_day: string;
+  keys: Record<string, InboxSuperKeyState>;
+  pending: InboxSuperPendingEntry[];
+}
+
+/** Narrow storage seam for Super Threads ingestion, dedupe, cursors, durable pending queue, and quiet logs. */
 export interface InboxSuperEventLedger {
   record(input: InboxSuperRecordInput): InboxSuperActivityRecord;
+  /** Increment dedupe count in state without appending any JSONL line. */
+  noteDedupe(superThreadId: string, count?: number): void;
+  notePoll(superThreadId: string, at: string, error: string | null): void;
   lookupKey(superThreadId: string, externalKey: string): InboxSuperKeyState | null;
   linkSurfaced(superThreadId: string, externalKey: string, threadId: string, messageId: string, version?: string): void;
+  getPending(superThreadId: string): InboxSuperPendingEntry[];
+  setPending(superThreadId: string, entries: readonly InboxSuperPendingEntry[]): void;
   listQuiet(
     superThreadId: string,
     opts?: { limit?: number; before?: string | null; verdicts?: readonly InboxSuperVerdict[] },
   ): InboxSuperQuietPage;
   counts(superThreadId: string): InboxSuperCountEntry;
   allCounts(): Record<string, InboxSuperCountEntry>;
-  cursor(superThreadId: string): InboxSuperCursor;
-  saveCursor(superThreadId: string, patch: Partial<InboxSuperCursor>): InboxSuperCursor;
+  sourceCursor(sourceKey: string): InboxSuperSourceCursor;
+  saveSourceCursor(sourceKey: string, patch: Partial<InboxSuperSourceCursor>): InboxSuperSourceCursor;
   prune(retentionDays?: number): number;
   subscribe(listener: (superThreadId: string, counts: InboxSuperCountEntry) => void): () => void;
 }
 
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const DEFAULT_RETENTION_DAYS = 30;
-const HYDRATE_DAYS = 7;
-const MAX_KEYS_PER_SUPER = 2_000;
+const MAX_KEYS_PER_SUPER = 1_500;
+const TAIL_CHUNK_BYTES = 64 * 1024;
 
 function utcDayOf(iso: string): string {
   return iso.slice(0, 10);
@@ -99,136 +137,177 @@ function writeAtomicPrivate(path: string, content: string): void {
   renameSync(tmp, path);
 }
 
+/**
+ * Iterate lines of a JSONL file from tail to head in 64 KB chunks so `listQuiet`
+ * never reads an entire day file into memory when only a page is needed.
+ */
+function forEachLineFromTail(filePath: string, visit: (line: string) => boolean): void {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size <= 0) return;
+    let pos = size;
+    let carry = "";
+    const buf = Buffer.allocUnsafe(Math.min(TAIL_CHUNK_BYTES, size));
+    while (pos > 0) {
+      const readLen = Math.min(buf.length, pos);
+      pos -= readLen;
+      const bytesRead = readSync(fd, buf, 0, readLen, pos);
+      const chunk = buf.subarray(0, bytesRead).toString("utf8") + carry;
+      const lines = chunk.split("\n");
+      carry = pos > 0 ? (lines.shift() ?? "") : "";
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]?.trim();
+        if (!line) continue;
+        if (visit(line) === false) return;
+      }
+    }
+    if (carry.trim()) visit(carry.trim());
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function createDayFileSuperLedger(
   dataDir: string,
-  options: { now?: () => number; maxKeysPerSuper?: number; hydrateDays?: number } = {},
+  options: { now?: () => number; maxKeysPerSuper?: number } = {},
 ): InboxSuperEventLedger {
-  const dir = join(dataDir, "inbox", "super-events");
-  const cursorsPath = join(dir, "cursors.json");
+  const rootDir = join(dataDir, "inbox", "super");
+  const sourcesPath = join(rootDir, "sources.json");
   const now = options.now ?? Date.now;
   const maxKeys = options.maxKeysPerSuper ?? MAX_KEYS_PER_SUPER;
-  const hydrateDays = options.hydrateDays ?? HYDRATE_DAYS;
 
-  const keysBySuper = new Map<string, Map<string, InboxSuperKeyState>>();
-  const countsBySuper = new Map<string, InboxSuperCountEntry>();
-  const cursors = new Map<string, InboxSuperCursor>();
+  const states = new Map<string, PersistedThreadState>();
+  const sourceCursors = new Map<string, InboxSuperSourceCursor>();
   const listeners = new Set<(superThreadId: string, counts: InboxSuperCountEntry) => void>();
-  let hydrated = false;
+  let sourcesLoaded = false;
 
-  const countsFor = (id: string): InboxSuperCountEntry => {
-    let entry = countsBySuper.get(id);
-    if (!entry) {
-      entry = emptySuperCounts();
-      countsBySuper.set(id, entry);
-    }
-    return entry;
+  const todayUtc = () => utcDayOf(new Date(now()).toISOString());
+
+  const threadDir = (superThreadId: string): string => {
+    if (!SAFE_ID.test(superThreadId)) throw new Error(`Invalid super thread id: ${superThreadId}`);
+    return join(rootDir, superThreadId);
   };
 
-  const keysFor = (id: string): Map<string, InboxSuperKeyState> => {
-    let map = keysBySuper.get(id);
-    if (!map) {
-      map = new Map();
-      keysBySuper.set(id, map);
-    }
-    return map;
-  };
+  const statePathOf = (superThreadId: string): string => join(threadDir(superThreadId), "state.json");
 
-  const setKey = (superThreadId: string, externalKey: string, state: InboxSuperKeyState): void => {
-    const map = keysFor(superThreadId);
-    // Refresh insertion order for LRU eviction when over capacity.
-    if (map.has(externalKey)) map.delete(externalKey);
-    map.set(externalKey, state);
-    while (map.size > maxKeys) {
-      const oldest = map.keys().next().value;
-      if (oldest === undefined) break;
-      map.delete(oldest);
+  const rollToday = (state: PersistedThreadState): void => {
+    const day = todayUtc();
+    if (state.today_day !== day) {
+      state.today_day = day;
+      state.counts.today = 0;
     }
   };
 
-  const applyRecord = (rec: InboxSuperActivityRecord, version?: string): void => {
-    const c = countsFor(rec.super_thread_id);
-    const n = Math.max(1, rec.count);
-    if (rec.verdict === "quiet") c.quiet += n;
-    else if (rec.verdict === "deduped") c.deduped += n;
-    else if (rec.verdict === "surfaced" || rec.verdict === "digest") c.surfaced += n;
-    if (!c.last_event_at || rec.occurred_at > c.last_event_at) c.last_event_at = rec.occurred_at;
-
-    const prev = keysFor(rec.super_thread_id).get(rec.external_key);
-    setKey(rec.super_thread_id, rec.external_key, {
-      version: version ?? prev?.version,
-      count: (prev?.count ?? 0) + n,
-      last_at: prev && prev.last_at > rec.occurred_at ? prev.last_at : rec.occurred_at,
-      thread_id: rec.thread_id ?? prev?.thread_id ?? null,
-      message_id: rec.message_id ?? prev?.message_id ?? null,
-    });
+  const loadState = (superThreadId: string): PersistedThreadState => {
+    let existing = states.get(superThreadId);
+    if (existing) {
+      rollToday(existing);
+      return existing;
+    }
+    const day = todayUtc();
+    const blank: PersistedThreadState = {
+      counts: emptySuperCounts(),
+      today_day: day,
+      keys: {},
+      pending: [],
+    };
+    const path = statePathOf(superThreadId);
+    if (existsSync(path)) {
+      try {
+        const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<PersistedThreadState>;
+        if (parsed && typeof parsed === "object") {
+          const c = parsed.counts;
+          if (c && typeof c === "object") {
+            blank.counts = {
+              quiet: typeof c.quiet === "number" ? c.quiet : 0,
+              surfaced: typeof c.surfaced === "number" ? c.surfaced : 0,
+              deduped: typeof c.deduped === "number" ? c.deduped : 0,
+              today: typeof c.today === "number" ? c.today : 0,
+              last_event_at: typeof c.last_event_at === "string" ? c.last_event_at : null,
+              last_poll_at: typeof c.last_poll_at === "string" ? c.last_poll_at : null,
+              last_error: typeof c.last_error === "string" ? c.last_error : null,
+            };
+          }
+          if (typeof parsed.today_day === "string") blank.today_day = parsed.today_day;
+          if (parsed.keys && typeof parsed.keys === "object" && !Array.isArray(parsed.keys)) {
+            blank.keys = parsed.keys;
+          }
+          if (Array.isArray(parsed.pending)) blank.pending = parsed.pending;
+        }
+      } catch {
+        // Corrupt state file recovers cleanly from blank state.
+      }
+    }
+    rollToday(blank);
+    states.set(superThreadId, blank);
+    return blank;
   };
 
-  const listDayFiles = (): string[] => {
+  const persistState = (superThreadId: string, state: PersistedThreadState): void => {
+    ensurePrivateDir(threadDir(superThreadId));
+    writeAtomicPrivate(statePathOf(superThreadId), `${JSON.stringify(state)}\n`);
+  };
+
+  const trimKeys = (state: PersistedThreadState): void => {
+    const names = Object.keys(state.keys);
+    if (names.length <= maxKeys) return;
+    const drop = names.length - maxKeys;
+    for (let i = 0; i < drop; i++) delete state.keys[names[i]!];
+  };
+
+  const setKey = (state: PersistedThreadState, externalKey: string, value: InboxSuperKeyState): void => {
+    if (Object.hasOwn(state.keys, externalKey)) delete state.keys[externalKey];
+    state.keys[externalKey] = value;
+    trimKeys(state);
+  };
+
+  const loadSources = (): void => {
+    if (sourcesLoaded) return;
+    sourcesLoaded = true;
+    if (!existsSync(sourcesPath)) return;
+    try {
+      const parsed = JSON.parse(readFileSync(sourcesPath, "utf8")) as Record<string, InboxSuperSourceCursor>;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (v && typeof v === "object") sourceCursors.set(k, v);
+        }
+      }
+    } catch {
+      // Recover cleanly on corrupt cursor file.
+    }
+  };
+
+  const persistSources = (): void => {
+    ensurePrivateDir(rootDir);
+    const out: Record<string, InboxSuperSourceCursor> = {};
+    for (const [k, v] of sourceCursors) out[k] = v;
+    writeAtomicPrivate(sourcesPath, `${JSON.stringify(out, null, 2)}\n`);
+  };
+
+  const notify = (superThreadId: string): void => {
+    const snap = { ...loadState(superThreadId).counts };
+    for (const listener of listeners) listener(superThreadId, snap);
+  };
+
+  const listDayFilesFor = (superThreadId: string): string[] => {
+    const dir = threadDir(superThreadId);
     if (!existsSync(dir)) return [];
     return readdirSync(dir)
       .filter((name) => DAY_FILE.test(name))
       .sort();
   };
 
-  const hydrate = (): void => {
-    if (hydrated) return;
-    hydrated = true;
-    if (existsSync(cursorsPath)) {
-      try {
-        const parsed = JSON.parse(readFileSync(cursorsPath, "utf8")) as Record<string, InboxSuperCursor>;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          for (const [id, cur] of Object.entries(parsed)) {
-            if (!cur || typeof cur !== "object") continue;
-            cursors.set(id, cur);
-            const c = countsFor(id);
-            if (typeof cur.last_poll_at === "string") c.last_poll_at = cur.last_poll_at;
-            if (cur.last_error !== undefined) c.last_error = cur.last_error ?? null;
-          }
-        }
-      } catch {
-        // Corrupt cursor file is ignored; pollers recover safely on next tick.
-      }
-    }
-    const cutoff = now() - hydrateDays * 24 * 60 * 60 * 1000;
-    for (const file of listDayFiles()) {
-      const day = file.slice(0, 10);
-      if (Number.isFinite(dayMs(day)) && dayMs(day) < cutoff) continue;
-      let raw = "";
-      try {
-        raw = readFileSync(join(dir, file), "utf8");
-      } catch {
-        continue;
-      }
-      for (const line of raw.split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          const parsed = JSON.parse(line) as InboxSuperActivityRecord & { _v?: string };
-          if (parsed && typeof parsed.super_thread_id === "string" && typeof parsed.external_key === "string") {
-            applyRecord(parsed, parsed._v);
-          }
-        } catch {
-          // Skip truncated trailing line after an abrupt crash.
-        }
-      }
-    }
-  };
-
-  const notify = (superThreadId: string): void => {
-    const snap = { ...countsFor(superThreadId) };
-    for (const listener of listeners) listener(superThreadId, snap);
-  };
-
-  const persistCursors = (): void => {
-    ensurePrivateDir(dir);
-    const out: Record<string, InboxSuperCursor> = {};
-    for (const [id, cur] of cursors) out[id] = cur;
-    writeAtomicPrivate(cursorsPath, `${JSON.stringify(out, null, 2)}\n`);
-  };
-
   return {
     record(input) {
-      hydrate();
+      const state = loadState(input.super_thread_id);
       const recorded_at = new Date(now()).toISOString();
+      const n = Math.max(1, input.count ?? 1);
       const rec: InboxSuperActivityRecord = {
         id: inboxId("sev"),
         super_thread_id: input.super_thread_id,
@@ -238,73 +317,108 @@ export function createDayFileSuperLedger(
         ...(input.url ? { url: input.url } : {}),
         verdict: input.verdict,
         ...(input.reason ? { reason: input.reason } : {}),
-        count: Math.max(1, input.count ?? 1),
+        count: n,
         ...(input.thread_id !== undefined ? { thread_id: input.thread_id } : {}),
         ...(input.message_id !== undefined ? { message_id: input.message_id } : {}),
         occurred_at: input.occurred_at,
         recorded_at,
       };
+      const dir = threadDir(input.super_thread_id);
       ensurePrivateDir(dir);
-      const filePath = join(dir, `${utcDayOf(recorded_at)}.jsonl`);
-      const wire = input.version ? { ...rec, _v: input.version } : rec;
-      appendFileSync(filePath, `${JSON.stringify(wire)}\n`, { encoding: "utf8", mode: 0o600 });
-      applyRecord(rec, input.version);
-      notify(rec.super_thread_id);
+      appendFileSync(join(dir, `${utcDayOf(recorded_at)}.jsonl`), `${JSON.stringify(rec)}\n`, { encoding: "utf8", mode: 0o600 });
+
+      if (rec.verdict === "quiet") state.counts.quiet += n;
+      else if (rec.verdict === "surfaced" || rec.verdict === "digest") {
+        state.counts.surfaced += n;
+        if (utcDayOf(recorded_at) === state.today_day) state.counts.today += n;
+      }
+      if (!state.counts.last_event_at || rec.occurred_at > state.counts.last_event_at) {
+        state.counts.last_event_at = rec.occurred_at;
+      }
+      const prev = state.keys[rec.external_key];
+      setKey(state, rec.external_key, {
+        version: input.version ?? prev?.version,
+        count: (prev?.count ?? 0) + n,
+        last_at: prev && prev.last_at > rec.occurred_at ? prev.last_at : rec.occurred_at,
+        thread_id: rec.thread_id ?? prev?.thread_id ?? null,
+        message_id: rec.message_id ?? prev?.message_id ?? null,
+      });
+      persistState(input.super_thread_id, state);
+      notify(input.super_thread_id);
       return rec;
     },
 
+    noteDedupe(superThreadId, count = 1) {
+      if (count <= 0) return;
+      const state = loadState(superThreadId);
+      state.counts.deduped += count;
+      persistState(superThreadId, state);
+      notify(superThreadId);
+    },
+
+    notePoll(superThreadId, at, error) {
+      const state = loadState(superThreadId);
+      state.counts.last_poll_at = at;
+      state.counts.last_error = error;
+      persistState(superThreadId, state);
+      notify(superThreadId);
+    },
+
     lookupKey(superThreadId, externalKey) {
-      hydrate();
-      const state = keysBySuper.get(superThreadId)?.get(externalKey);
-      return state ? { ...state } : null;
+      const state = loadState(superThreadId);
+      const found = state.keys[externalKey];
+      return found ? { ...found } : null;
     },
 
     linkSurfaced(superThreadId, externalKey, threadId, messageId, version) {
-      hydrate();
-      const prev = keysFor(superThreadId).get(externalKey);
-      setKey(superThreadId, externalKey, {
+      const state = loadState(superThreadId);
+      const prev = state.keys[externalKey];
+      setKey(state, externalKey, {
         version: version ?? prev?.version,
         count: prev?.count ?? 1,
         last_at: prev?.last_at ?? new Date(now()).toISOString(),
         thread_id: threadId,
         message_id: messageId,
       });
+      persistState(superThreadId, state);
+    },
+
+    getPending(superThreadId) {
+      return loadState(superThreadId).pending.map((entry) => ({ ...entry }));
+    },
+
+    setPending(superThreadId, entries) {
+      const state = loadState(superThreadId);
+      state.pending = entries.map((entry) => ({ event: entry.event, count: entry.count }));
+      persistState(superThreadId, state);
     },
 
     listQuiet(superThreadId, opts = {}) {
-      hydrate();
+      const state = loadState(superThreadId);
       const limit = Math.max(1, Math.min(200, opts.limit ?? 50));
-      const filterSet = opts.verdicts && opts.verdicts.length > 0 ? new Set(opts.verdicts) : null;
+      // Default to quiet entries only so `/quiet` never leaks surfaced/digest rows.
+      const verdicts = opts.verdicts && opts.verdicts.length > 0 ? opts.verdicts : (["quiet"] as const);
+      const filterSet = new Set<InboxSuperVerdict>(verdicts);
       const beforeCursor = opts.before ?? null;
       let pastCursor = beforeCursor === null;
       const items: InboxSuperQuietItem[] = [];
       let next: string | null = null;
+      let done = false;
 
-      // Read day files newest first, lazily stopping once `limit + 1` records match.
-      const files = listDayFiles().reverse();
-      outer: for (const file of files) {
-        let raw = "";
-        try {
-          raw = readFileSync(join(dir, file), "utf8");
-        } catch {
-          continue;
-        }
-        const lines = raw.split("\n");
-        for (let i = lines.length - 1; i >= 0; i--) {
-          const line = lines[i]?.trim();
-          if (!line) continue;
+      const files = listDayFilesFor(superThreadId).reverse();
+      for (const file of files) {
+        if (done) break;
+        forEachLineFromTail(join(threadDir(superThreadId), file), (line) => {
           let rec: InboxSuperActivityRecord;
           try {
-            const { _v: _, ...clean } = JSON.parse(line) as InboxSuperActivityRecord & { _v?: string };
-            rec = clean;
+            rec = JSON.parse(line) as InboxSuperActivityRecord;
           } catch {
-            continue;
+            return true;
           }
-          if (rec.super_thread_id !== superThreadId) continue;
-          if (filterSet && !filterSet.has(rec.verdict)) continue;
+          if (!filterSet.has(rec.verdict)) return true;
           if (!pastCursor) {
             if (rec.id === beforeCursor) pastCursor = true;
-            continue;
+            return true;
           }
           if (items.length < limit) {
             items.push({
@@ -317,60 +431,74 @@ export function createDayFileSuperLedger(
               ...(rec.url ? { url: rec.url } : {}),
               verdict: rec.verdict,
             });
-          } else {
-            next = items[items.length - 1]!.id;
-            break outer;
+            return true;
           }
-        }
+          next = items[items.length - 1]!.id;
+          done = true;
+          return false;
+        });
       }
 
       return {
         items,
         next,
-        counts: { ...countsFor(superThreadId) },
+        counts: { ...state.counts },
       };
     },
 
     counts(superThreadId) {
-      hydrate();
-      return { ...countsFor(superThreadId) };
+      return { ...loadState(superThreadId).counts };
     },
 
     allCounts() {
-      hydrate();
+      if (existsSync(rootDir)) {
+        for (const entry of readdirSync(rootDir)) {
+          if (SAFE_ID.test(entry) && existsSync(join(rootDir, entry, "state.json"))) loadState(entry);
+        }
+      }
       const out: Record<string, InboxSuperCountEntry> = {};
-      for (const [id, entry] of countsBySuper) out[id] = { ...entry };
+      for (const [id, st] of states) {
+        rollToday(st);
+        out[id] = { ...st.counts };
+      }
       return out;
     },
 
-    cursor(superThreadId) {
-      hydrate();
-      return { ...(cursors.get(superThreadId) ?? {}) };
+    sourceCursor(sourceKey) {
+      loadSources();
+      return { ...(sourceCursors.get(sourceKey) ?? {}) };
     },
 
-    saveCursor(superThreadId, patch) {
-      hydrate();
-      const next: InboxSuperCursor = { ...(cursors.get(superThreadId) ?? {}), ...patch };
-      cursors.set(superThreadId, next);
-      const c = countsFor(superThreadId);
-      if (patch.last_poll_at !== undefined) c.last_poll_at = patch.last_poll_at ?? null;
-      if (patch.last_error !== undefined) c.last_error = patch.last_error ?? null;
-      persistCursors();
-      notify(superThreadId);
+    saveSourceCursor(sourceKey, patch) {
+      loadSources();
+      const next: InboxSuperSourceCursor = { ...(sourceCursors.get(sourceKey) ?? {}), ...patch };
+      sourceCursors.set(sourceKey, next);
+      persistSources();
       return { ...next };
     },
 
     prune(retentionDays = DEFAULT_RETENTION_DAYS) {
+      if (!existsSync(rootDir)) return 0;
       const cutoff = now() - Math.max(1, retentionDays) * 24 * 60 * 60 * 1000;
       let removed = 0;
-      for (const file of listDayFiles()) {
-        const day = file.slice(0, 10);
-        if (Number.isFinite(dayMs(day)) && dayMs(day) < cutoff) {
-          try {
-            unlinkSync(join(dir, file));
-            removed += 1;
-          } catch {
-            // Already removed.
+      for (const entry of readdirSync(rootDir)) {
+        if (!SAFE_ID.test(entry)) continue;
+        const dir = join(rootDir, entry);
+        let files: string[];
+        try {
+          files = readdirSync(dir).filter((name) => DAY_FILE.test(name));
+        } catch {
+          continue;
+        }
+        for (const file of files) {
+          const day = file.slice(0, 10);
+          if (Number.isFinite(dayMs(day)) && dayMs(day) < cutoff) {
+            try {
+              unlinkSync(join(dir, file));
+              removed += 1;
+            } catch {
+              // Already removed.
+            }
           }
         }
       }

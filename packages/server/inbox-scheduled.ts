@@ -73,6 +73,9 @@ export function createInboxScheduled(deps: {
   on: () => boolean;
   /** "Start agents from New message": a run is a launch. */
   launchOn: () => boolean;
+  /** Optional Super Threads switch & tick callback sharing this single 30s clock. */
+  superOn?: () => boolean;
+  onSuperTick?: () => void;
   resolveProject: (path: string) => Promise<InboxProject>;
   recordAttachments: (paths: readonly string[], project: InboxProject, base: string) => Promise<InboxAttachment[]>;
   displayFolder: (path: string) => string;
@@ -84,9 +87,12 @@ export function createInboxScheduled(deps: {
   const log = deps.log ?? (() => {});
   const iso = () => new Date(now()).toISOString();
 
+  /** Event-triggered Super Threads live in `scheduled.jsonl` too, owned by `inbox-super.ts` (never Routines). */
+  const isEventSuper = (record: InboxScheduledThread): boolean => Array.isArray(record.triggers) && record.triggers.length > 0;
+
   const found = (id: string): InboxScheduledThread => {
     const record = store.scheduledThread(id);
-    if (!record) throw new InboxError("routine_not_found", `No routine ${id}.`);
+    if (!record || isEventSuper(record)) throw new InboxError("routine_not_found", `No routine ${id}.`);
     return record;
   };
   const save = (record: InboxScheduledThread, patch: Partial<InboxScheduledThread>): InboxScheduledThread => store.putScheduledThread({ ...record, ...patch, updated_at: iso() });
@@ -471,6 +477,7 @@ export function createInboxScheduled(deps: {
   const handBack = () => {
     handedBack = true;
     for (const record of store.scheduledThreads()) {
+      if (isEventSuper(record)) continue;
       if (!inboxScheduledBackToPerson(record, () => store.scheduledChangeLines(record.id))) continue;
       // The window says so (its notice and the row's mark). What it was before is not known: the whole routine is shown.
       const made = !!record.made_by && isInboxCloudAuthor({ kind: "agent", host: record.made_by.host, session: record.made_by.session });
@@ -504,7 +511,7 @@ export function createInboxScheduled(deps: {
       for (const { id } of store.scheduledThreads()) {
         if (!deps.on() || !deps.launchOn()) break;
         const record = store.scheduledThread(id);
-        if (!record?.enabled || record.done_at || !record.approved_at || !record.schedule) continue;
+        if (!record || isEventSuper(record) || !record.enabled || record.done_at || !record.approved_at || !record.schedule) continue;
         const running = starting.has(record.id) || runningOf(record) !== null;
         const decision = inboxScheduledDecide({ schedule: record.schedule, if_missed: record.if_missed, handled_through: handledThrough(record), now: new Date(at), why, running });
         if (decision.kind === "wait") continue;
@@ -530,7 +537,7 @@ export function createInboxScheduled(deps: {
   function fromNow(): void {
     lastCheck = null;
     const at = iso();
-    for (const record of store.scheduledThreads()) if (record.enabled) save(record, { handled_through: at });
+    for (const record of store.scheduledThreads()) if (!isEventSuper(record) && record.enabled) save(record, { handled_through: at });
   }
 
   return {
@@ -540,13 +547,15 @@ export function createInboxScheduled(deps: {
     list: (): InboxScheduledRow[] =>
       store
         .scheduledThreads()
+        .filter((record) => !isEventSuper(record))
         .map(rowOf)
         .sort((a, b) => {
           const rank = (row: InboxScheduledRow) => (row.state === "done" ? 2 : row.enabled || row.state === "running" ? 0 : 1);
           return rank(a) - rank(b) || (a.next_run ?? "~").localeCompare(b.next_run ?? "~") || a.created_at.localeCompare(b.created_at);
         }),
     /** The window's routine made with this create key, if it is still there. */
-    withCreateKey: (key: string): InboxScheduledThread | null => store.scheduledThreads().find((record) => record.create_key === key) ?? null,
+    withCreateKey: (key: string): InboxScheduledThread | null =>
+      store.scheduledThreads().find((record) => !isEventSuper(record) && record.create_key === key) ?? null,
     get: (id: string) => {
       const record = found(id);
       return { scheduled: rowOf(record), runs: dividersOf(record).slice(-20).reverse().map(summaryOf) };
@@ -699,7 +708,8 @@ export function createInboxScheduled(deps: {
 
     /** The window's Undo of a delete: back as it was, counting from now (nothing due meanwhile is caught up). */
     restore(id: string): InboxScheduledThread {
-      const record = store.deletedScheduledThread(id) ?? found(id);
+      const deleted = store.deletedScheduledThread(id);
+      const record = deleted && !isEventSuper(deleted) ? deleted : found(id);
       return record.deleted_at ? save(record, { deleted_at: undefined, ...(record.enabled ? { handled_through: iso() } : {}) }) : record;
     },
 
@@ -733,16 +743,30 @@ export function createInboxScheduled(deps: {
     },
 
     check,
-    /** The clock follows the switch: one check now and one every 30 seconds while it is on, no timer while it is off. */
+    /**
+     * One shared 30-second clock for Routines and (when enabled) Super Threads:
+     * runs whenever either switch is on, zero timers when both are off.
+     */
     sync(): void {
-      if (deps.on() && !timer) {
-        void check();
-        timer = setInterval(() => void check(), SCHEDULED_TICK_MS);
+      const wantRoutines = deps.on();
+      const wantSuper = deps.superOn?.() === true;
+      const wantTimer = wantRoutines || wantSuper;
+      if (!wantRoutines) lastCheck = null;
+      const runTick = () => {
+        if (deps.on()) void check();
+        if (deps.superOn?.()) deps.onSuperTick?.();
+      };
+      if (wantTimer && !timer) {
+        runTick();
+        timer = setInterval(runTick, SCHEDULED_TICK_MS);
         (timer as { unref?: () => void }).unref?.();
-      } else if (!deps.on() && timer) {
+      } else if (!wantTimer && timer) {
         clearInterval(timer);
         timer = null;
         lastCheck = null;
+      } else if (wantTimer && timer) {
+        if (wantRoutines && lastCheck === null) void check();
+        if (wantSuper) deps.onSuperTick?.();
       }
     },
     stop(): void {
