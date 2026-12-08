@@ -222,7 +222,7 @@ describe("a far tag for an environment that starts sessions", () => {
     const farWakes = createInboxFarWakes({ dataDir: join(root, "data") });
     const told: string[] = [];
     const far = farWakeStore(store, farWakes, (wake, session) => told.push(`${wake.reply_id} ${session}`));
-    const parent = { session: CLOUD, name: "Claude Code cloud", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, launch: { environment: "ccpool_01Test", root } } as InboxCloudAgent;
+    const parent = { session: CLOUD, name: "Claude Code cloud", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, launch: { root } } as InboxCloudAgent;
     const list = [parent];
     const agents = {
       list: () => list,
@@ -241,7 +241,7 @@ describe("a far tag for an environment that starts sessions", () => {
       onPath: () => true,
       run: async (args, stdin, _timeoutMs, cwd) => {
         runs.push({ args, stdin, cwd });
-        return { kind: "exited", code: 0, stdout: JSON.stringify({ ok: true, session_id: "session_01Far00000001" }) };
+        return { kind: "exited", code: 0, stdout: "Created cloud session: Login fix\r\nView: https://claude.ai/code/session_01Far00000001\r\n" };
       },
     });
     const cloud = createInboxCloudWake({ store: far.store, agents, pin: () => {}, threadUrl: (threadId) => `http://laptop/#thread=${threadId}`, gapMs: 0, log: () => {}, sessionWakers: { "claude-code": waker } });
@@ -252,8 +252,8 @@ describe("a far tag for an environment that starts sessions", () => {
       () => "http://laptop/#thread",
     );
     await until(() => told.length === 1);
-    expect(runs.map((run) => [run.args.slice(0, 3), run.cwd])).toEqual([[["-p", "--environment", "ccpool_01Test"], root]]);
-    expect(runs[0]!.stdin).toContain("Take the flaky test.");
+    expect(runs.map((run) => [run.args[0], run.cwd])).toEqual([["--cloud", root]]);
+    expect(runs[0]!.args[1]).toContain("Take the flaky test.");
     await cloud.sweep();
     expect(runs).toHaveLength(1);
   });

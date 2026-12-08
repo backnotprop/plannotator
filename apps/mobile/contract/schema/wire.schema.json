@@ -2628,6 +2628,9 @@
         },
         "status": {
           "type": "number"
+        },
+        "words": {
+          "type": "string"
         }
       },
       "required": [

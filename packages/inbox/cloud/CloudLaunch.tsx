@@ -28,22 +28,21 @@ export function CloudLaunchRow({ agent, onModel }: { agent: InboxCloudAgentView;
       />
     );
   }
-  const said = !launch.environment
-    ? 'Not set. Add a self-hosted environment, and a message to this pairing starts a session there.'
-    : launch.ready
-      ? `A message to this pairing starts a session in ${launch.environment}.`
-      : 'Claude Code isn’t on this computer’s PATH, so it can’t start sessions.';
+  const said = !launch.ready
+    ? 'Claude Code isn’t on this computer’s PATH, so a message to this pairing can’t start a session.'
+    : launch.folder
+      ? `A message to this pairing starts a new session. Outside a checkout, it starts from ${launch.folder}.`
+      : 'A message to this pairing starts a new session for the thread’s project.';
   return (
-    <CloudLine k="New sessions" v={said} data={{ 'data-cloud-launch': launch.environment ? (launch.ready ? 'ready' : 'no-cli') : 'unset' }}>
+    <CloudLine k="New sessions" v={said} data={{ 'data-cloud-launch': launch.ready ? 'ready' : 'no-cli' }}>
       <button ref={opener} type="button" className="ib-btn" onClick={() => setOpen(true)} data-cloud-launch-open="">
-        {launch.environment ? 'Change' : 'Set up'}
+        {launch.folder ? 'Change folder' : 'Set a folder'}
       </button>
     </CloudLine>
   );
 }
 
 function LaunchForm({ agent, onModel, onCancel }: { agent: InboxCloudAgentView; onModel: OnModel; onCancel: () => void }) {
-  const [environment, setEnvironment] = useState(agent.launch?.environment ?? '');
   const [folder, setFolder] = useState(agent.launch?.folder ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +53,7 @@ function LaunchForm({ agent, onModel, onCancel }: { agent: InboxCloudAgentView; 
     setBusy(true);
     setError(null);
     inboxApi
-      .setCloudLaunch(agent.session, environment.trim(), folder.trim())
+      .setCloudLaunch(agent.session, folder.trim())
       .then(onModel)
       .catch((cause) => {
         setError(errorText(cause));
@@ -64,14 +63,10 @@ function LaunchForm({ agent, onModel, onCancel }: { agent: InboxCloudAgentView; 
   return (
     <div className="ib-cl-wake" data-cloud-launch-form="">
       <span className="ib-cl-k">New sessions</span>
-      <p className="ib-cl-p">Claude Code starts sessions from this computer only in a self-hosted environment. A session works on the repository of the thread’s project, or of the folder below when that project is not a checkout.</p>
+      <p className="ib-cl-p">A new session works on the repository of the thread’s project. For a thread whose project is not a checkout, it uses this folder’s repository. Leave it empty to clear it.</p>
       <label className="ib-mfield">
-        <span className="ib-l">Environment id</span>
-        <input ref={first} type="text" className="ib-fbk-contact ib-mono" placeholder="ccpool_…" spellCheck={false} autoComplete="off" value={environment} readOnly={busy} onChange={(event) => setEnvironment(event.target.value)} onKeyDown={noEnter} data-cloud-launch-environment="" />
-      </label>
-      <label className="ib-mfield">
-        <span className="ib-l">Folder (optional)</span>
-        <input type="text" className="ib-fbk-contact ib-mono" placeholder="/Users/you/src/repo" spellCheck={false} autoComplete="off" value={folder} readOnly={busy} onChange={(event) => setFolder(event.target.value)} onKeyDown={noEnter} data-cloud-launch-folder="" />
+        <span className="ib-l">Folder</span>
+        <input ref={first} type="text" className="ib-fbk-contact ib-mono" placeholder="/Users/you/src/repo" spellCheck={false} autoComplete="off" value={folder} readOnly={busy} onChange={(event) => setFolder(event.target.value)} onKeyDown={noEnter} data-cloud-launch-folder="" />
       </label>
       {error && (
         <div className="ib-callout ib-err" role="alert">

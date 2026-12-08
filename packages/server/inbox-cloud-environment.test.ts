@@ -2,7 +2,7 @@
  * `claude` is a stub runner here, and every call stays on this computer.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
@@ -24,10 +24,10 @@ const BETA = { kind: "claude-code", id: "cse_01Beta0000002" };
 type Answer = Awaited<ReturnType<ClaudeCloudRun>>;
 
 function stubClaude(onPath = true) {
-  const runs: { args: string[]; stdin: string; cwd?: string }[] = [];
+  const runs: { args: string[]; stdin: string; cwd?: string; terminal?: boolean }[] = [];
   const answers: Answer[] = [];
-  const run: ClaudeCloudRun = async (args, stdin, _timeoutMs, cwd) => {
-    runs.push({ args, stdin, ...(cwd ? { cwd } : {}) });
+  const run: ClaudeCloudRun = async (args, stdin, _timeoutMs, cwd, terminal) => {
+    runs.push({ args, stdin, ...(cwd ? { cwd } : {}), ...(terminal ? { terminal } : {}) });
     return answers.shift() ?? { kind: "exited", code: 0, stdout: JSON.stringify({ ok: true, session_id: args[2], url: "https://claude.ai/code/session_01Run" }) };
   };
   return { runs, answers, waker: createClaudeCodeSessionWaker({ run, onPath: () => onPath }) };
@@ -70,7 +70,7 @@ describe("an environment pairing", () => {
     await until(async () => (await live()).some((entry) => entry.session === authorB.session));
     const shown = await live();
     expect(shown).toContainEqual(expect.objectContaining({ session: authorA.session, host: "cloud-claude-session", label: "acme/api · fix-login" }));
-    expect(shown.map((entry) => entry.session)).not.toContain(e.parent.session);
+    expect(shown.find((entry) => entry.session === e.parent.session)?.label).toBe("New session · Claude Code cloud");
 
     const who = await e.alpha("whoami");
     expect(who.result!.content[0]!.text).toContain("You are acme/api · fix-login");
@@ -187,7 +187,7 @@ describe("an environment pairing", () => {
     await e.w.restart();
   };
   const liveSessions = async (e: Awaited<ReturnType<typeof environment>>) =>
-    ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).flatMap((group) => group.sessions.map((entry) => entry.session));
+    ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).flatMap((group) => group.sessions.map((entry) => entry.session)).filter((session) => session !== e.parent.session);
 
   test("a session that has not called for a week leaves the running agents, is still woken by a reply, and is back when it calls", async () => {
     const e = await environment();
@@ -284,28 +284,39 @@ describe("a cloud session among other agents", () => {
 });
 
 describe("an environment that starts sessions", () => {
-  const POOL = "ccpool_01Test";
-  const STARTED: Answer = { kind: "exited", code: 0, stdout: JSON.stringify({ ok: true, session_id: "session_01Started0001", url: "https://claude.ai/code/session_01Started0001" }) };
+  // The CLI's terminal output, control codes included.
+  const STARTED: Answer = { kind: "exited", code: 0, stdout: "\x04\b\b\x1b7\x1b8Created cloud session: Fix the flaky login test\r\nView: https://claude.ai/code/session_01Started0001?from=cli&m=0\r\nResume with: claude --teleport session_01Started0001\r\n\x1b(B\x1b[>4m" };
+
+  /** The test project as a checkout, which a start needs. */
+  async function checkout(claude = stubClaude(), options: { retryMs?: number } = {}) {
+    const e = await environment(claude, options);
+    mkdirSync(join(e.w.project, ".git"), { recursive: true });
+    return e;
+  }
 
   async function starting() {
-    const e = await environment();
-    const set = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { environment: POOL, folder: e.w.project });
-    expect(set.json.agent.launch).toEqual({ environment: POOL, folder: e.w.project, ready: true });
+    const e = await checkout();
+    const set = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
+    expect(set.json.agent.launch).toEqual({ folder: e.w.project, ready: true });
     const sessions = async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string; host: string; label?: string }[] }[]).flatMap((group) => group.sessions);
     await until(async () => (await sessions()).some((entry) => entry.session === e.parent.session));
     const write = (body: string, key: string) => e.w.call("/api/inbox/messages", { body, to: { host: "cloud-claude-session", session: e.parent.session }, thread_name: "Flaky login test", idempotency_key: key });
     return { ...e, sessions, write };
   }
 
-  test("is not listed until its environment is set, and a bad id or folder is refused", async () => {
+  test("is listed with no setup, and a folder that is not a checkout is refused", async () => {
     const e = await environment();
-    expect(e.parent.launch).toEqual({ environment: "", folder: "", ready: false });
-    const live = (await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[];
-    expect(live.flatMap((group) => group.sessions).map((entry) => entry.session)).not.toContain(e.parent.session);
-    const bad = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { environment: "default", folder: "" });
-    expect([bad.status, bad.json.field]).toEqual([422, "environment"]);
-    const gone = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { environment: POOL, folder: join(e.w.root, "nowhere") });
+    expect(e.parent.launch).toEqual({ folder: "", ready: true });
+    const gone = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: join(e.w.root, "nowhere") });
     expect([gone.status, gone.json.field]).toEqual([422, "folder"]);
+  });
+
+  test("a thread outside a checkout, with no folder set, says where to set one and starts nothing", async () => {
+    const e = await environment();
+    await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
+    const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { host: "cloud-claude-session", session: e.parent.session }, idempotency_key: "n1" });
+    await until(async () => !!(await e.w.thread(sent.json.thread_id)).messages[0]!.cloud_wake?.words?.includes("Settings"));
+    expect(e.claude.runs).toHaveLength(0);
   });
 
   test("a new thread to it starts one session from the folder with the words as its first prompt; a second message goes to that session; its first call is that agent", async () => {
@@ -316,10 +327,9 @@ describe("an environment that starts sessions", () => {
     expect(sent.status).toBe(200);
     const threadId = sent.json.thread_id as string;
     await until(() => e.claude.runs.length === 1);
-    expect(e.claude.runs[0]!.args).toEqual(["-p", "--environment", POOL, "--name", "Flaky login test", "--output-format", "json"]);
-    expect(e.claude.runs[0]!.cwd).toBe(e.w.project);
-    expect(e.claude.runs[0]!.stdin).toContain("Fix the flaky login test.");
-    expect(e.claude.runs[0]!.stdin).toContain(`Thread id: ${threadId}`);
+    expect([e.claude.runs[0]!.args[0], e.claude.runs[0]!.args.length, e.claude.runs[0]!.cwd, e.claude.runs[0]!.terminal]).toEqual(["--cloud", 2, e.w.project, true]);
+    expect(e.claude.runs[0]!.args[1]).toContain("Fix the flaky login test.");
+    expect(e.claude.runs[0]!.args[1]).toContain(`Thread id: ${threadId}`);
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
     expect((await e.w.thread(threadId)).messages[0]!.cloud_wake?.run_url).toBe("https://claude.ai/code/session_01Started0001");
 
@@ -337,14 +347,27 @@ describe("an environment that starts sessions", () => {
   });
 
   test("a start that fails is tried again and starts one session", async () => {
-    const e = await environment(stubClaude(), { retryMs: 40 });
-    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { environment: POOL, folder: e.w.project });
+    const e = await checkout(stubClaude(), { retryMs: 40 });
+    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
     await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
-    e.claude.answers.push({ kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "not logged in" }) }, STARTED);
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: "Error: Branch topic is not on GitHub\r\n" }, STARTED);
     const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { host: "cloud-claude-session", session: e.parent.session }, idempotency_key: "n1" });
     const threadId = sent.json.thread_id as string;
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
     expect(e.claude.runs).toHaveLength(2);
     expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
+  });
+
+  test.skipIf(process.platform === "win32")("the real runner gives the CLI a terminal, the words as one argument and the checkout as its folder", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-start-")));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const cli = join(root, "claude");
+    // The stand-in refuses as the CLI does without a terminal.
+    writeFileSync(cli, `#!/bin/sh\nif ! test -t 1; then echo "Error: --cloud requires an interactive terminal."; exit 1; fi\nprintf '%s\\n%s\\n%s\\n' "$#" "$2" "$PWD" > "${root}/seen"\nprintf 'Created cloud session: Ready\\r\\nView: https://claude.ai/code/session_01Real00000001?from=cli\\r\\n'\n`);
+    chmodSync(cli, 0o755);
+    const waker = createClaudeCodeSessionWaker({ run: runClaudeAt(() => cli), onPath: () => true });
+    const started = await waker.start!({ text: "Fix it.\nThread id: msg_1", cwd: root }, 10_000);
+    expect(started).toEqual({ kind: "started", id: "session_01Real00000001", run_url: "https://claude.ai/code/session_01Real00000001" });
+    expect(readFileSync(join(root, "seen"), "utf8")).toBe(`2\nFix it.\nThread id: msg_1\n${root}\n`);
   });
 });

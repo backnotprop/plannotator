@@ -78,7 +78,7 @@ export function createInboxCloudWake(options: {
     const seen = new Set<string>();
     for (const agent of list) {
       const environment = !!inboxCloudSessionKindOf(agent.preset) && !agent.parent;
-      // An environment is listed only while a message to it starts a session.
+      // An environment is listed while a message to it starts a session.
       if (environment ? !cloudAgentLaunches(agent, wakers) : !cloudAgentRunning(agent, now())) continue;
       seen.add(agent.session);
       options.pin(agent.session, agents.homeRoot(agent), environment ? `New session · ${agent.name}` : agent.name, inboxCloudHostOf(agent.preset));
@@ -167,9 +167,9 @@ export function createInboxCloudWake(options: {
     };
     const waker = target && isCloudSessionChild(target) ? wakers[target.remote.kind] : undefined;
     let viaSession: InboxCloudSessionSend | null = null;
-    if (!target) viaSession = { kind: "failed", words: "this thread's folder is not a checkout. Set a folder for new sessions in Settings → Cloud agents" };
+    if (!target) viaSession = { kind: "failed", words: "this thread's project is not a git checkout. Set a folder for new sessions in Settings → Cloud agents" };
     else if (isCloudSessionChild(target) && waker && cloudSessionPending(target)) {
-      const started = await waker.start!({ text: inboxCloudWakeText(input), cwd: target.launch_root!, environment: agent.launch!.environment, name: target.name }, options.timeoutMs ?? START_TIMEOUT_MS);
+      const started = await waker.start!({ text: inboxCloudWakeText(input), cwd: target.launch_root! }, options.timeoutMs ?? START_TIMEOUT_MS);
       if (started.kind === "started") {
         agents.launched(target.session, started.id);
         viaSession = { kind: "started", ...(started.run_url ? { run_url: started.run_url } : {}) };
@@ -195,7 +195,7 @@ export function createInboxCloudWake(options: {
       const wait = Math.min((backoff.get(slot) ?? (options.retryMs ?? RETRY_FIRST_MS) / 2) * 2, RETRY_MAX_MS);
       backoff.set(slot, wait);
       lastWake.set(slot, 0);
-      settle({ state: "retrying", next_at: iso(done + wait), ...(status ? { status } : {}) });
+      settle({ state: "retrying", next_at: iso(done + wait), ...(status ? { status } : {}), ...(words ? { words } : {}) });
       log(`Could not wake the cloud agent "${agent.name}"${words ? `: ${words}` : status ? ` (it answered ${status})` : " (no connection)"}. Trying again later.`);
       return done + wait;
     };

@@ -17,8 +17,6 @@ export interface InboxCloudSessionStartInput {
   text: string;
   /** The checkout whose remote the session clones. */
   cwd: string;
-  environment: string;
-  name: string;
 }
 
 export interface InboxCloudSessionWaker {

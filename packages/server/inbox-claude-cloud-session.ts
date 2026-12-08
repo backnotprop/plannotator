@@ -1,6 +1,6 @@
 import type { InboxCloudSessionSend, InboxCloudSessionStart, InboxCloudSessionStartInput, InboxCloudSessionWaker } from "./inbox-cloud-session-wakers";
 
-export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number, cwd?: string) => Promise<{ kind: "exited"; code: number; stdout: string } | { kind: "timeout" } | { kind: "not_found" }>;
+export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number, cwd?: string, terminal?: boolean) => Promise<{ kind: "exited"; code: number; stdout: string } | { kind: "timeout" } | { kind: "not_found" }>;
 
 
 const RUN_URL = /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]+$/;
@@ -44,24 +44,64 @@ async function sendToClaudeCodeSession(run: ClaudeCloudRun, id: string, text: st
   return { kind: "failed", words: ran.stdout.trim().split("\n").at(-1)?.slice(0, 300) || `claude exited ${ran.code}.` };
 }
 
-const SESSION_ID = /^(?:cse|session)_[A-Za-z0-9]{1,128}$/;
+const CONTROL = /\x1b\[[0-9;?<>=]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Za-z0-9]|\x1b[78]|[\x00-\x09\x0b-\x1f]/g;
+const CREATED = /Created cloud session[\s\S]*?\b(session_[A-Za-z0-9]{1,128})\b/;
 
-/** `claude -p --environment <ccpool_…>` from the checkout: the CLI's one scripted way to make a cloud session. */
-async function startClaudeCodeSession(run: ClaudeCloudRun, input: InboxCloudSessionStartInput, timeoutMs: number): Promise<InboxCloudSessionStart> {
-  const ran = await run(["-p", "--environment", input.environment, "--name", input.name, "--output-format", "json"], input.text, timeoutMs, input.cwd);
-  if (ran.kind === "timeout") return { kind: "timeout" };
-  if (ran.kind === "not_found") return { kind: "failed", words: "Claude Code is not on this computer's PATH." };
-  const answer = claudeCloudAnswerOf(ran.stdout);
-  if (answer?.ok && typeof answer.session_id === "string" && SESSION_ID.test(answer.session_id)) {
-    return { kind: "started", id: answer.session_id, ...(typeof answer.url === "string" && RUN_URL.test(answer.url) ? { run_url: answer.url } : {}) };
-  }
-  if (typeof answer?.error === "string") return { kind: "failed", words: answer.error.slice(0, 300) };
-  return { kind: "failed", words: ran.stdout.trim().split("\n").at(-1)?.slice(0, 300) || `claude exited ${ran.code}.` };
+/** What `claude --cloud "<task>"` printed to its terminal: the new session's id, else its last line as the reason. */
+export function claudeCloudStartOf(output: string): { id: string } | { words: string } {
+  const plain = output.replace(/\r/g, "\n").replace(CONTROL, "");
+  const id = CREATED.exec(plain)?.[1];
+  if (id) return { id };
+  const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
+  return { words: (last ?? "").replace(/^Error:\s*/, "").slice(0, 300) };
 }
 
-export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async (args, stdin, timeoutMs, cwd) => {
+/** `claude --cloud "<task>"` from the checkout. The CLI makes a session only on a terminal, which is why this one is a pseudo-terminal. */
+async function startClaudeCodeSession(run: ClaudeCloudRun, input: InboxCloudSessionStartInput, timeoutMs: number): Promise<InboxCloudSessionStart> {
+  const ran = await run(["--cloud", input.text], "", timeoutMs, input.cwd, true);
+  if (ran.kind === "timeout") return { kind: "timeout" };
+  if (ran.kind === "not_found") return { kind: "failed", words: "Claude Code is not on this computer's PATH." };
+  const answer = claudeCloudStartOf(ran.stdout);
+  if ("id" in answer) return { kind: "started", id: answer.id, run_url: `https://claude.ai/code/${answer.id}` };
+  return { kind: "failed", words: answer.words || `claude exited ${ran.code}.` };
+}
+
+async function runOnTerminal(command: string[], timeoutMs: number, cwd: string | undefined): Promise<{ kind: "exited"; code: number; stdout: string } | { kind: "timeout" }> {
+  const decoder = new TextDecoder();
+  let stdout = "";
+  let timedOut = false;
+  let made: ReturnType<typeof setTimeout> | undefined;
+  const child = Bun.spawn(command, {
+    ...(cwd ? { cwd } : {}),
+    terminal: {
+      cols: 250,
+      rows: 50,
+      data(_terminal, chunk) {
+        stdout += decoder.decode(chunk, { stream: true });
+        // Once the id is printed the session is made, and a CLI still running after that is killed.
+        if (!made && "id" in claudeCloudStartOf(stdout)) made = setTimeout(() => child.kill(), 3000);
+      },
+    },
+  });
+  child.terminal?.write("\x04");
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill();
+  }, timeoutMs);
+  try {
+    const code = await child.exited;
+    return timedOut && !made ? { kind: "timeout" } : { kind: "exited", code, stdout };
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(made);
+    child.terminal?.close();
+  }
+}
+
+export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async (args, stdin, timeoutMs, cwd, terminal) => {
   const path = find();
   if (!path) return { kind: "not_found" };
+  if (terminal) return runOnTerminal([path, ...args], timeoutMs, cwd);
   const child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "ignore", ...(cwd ? { cwd } : {}) });
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -89,6 +129,6 @@ export function createClaudeCodeSessionWaker(options: { run?: ClaudeCloudRun; on
     available: options.onPath ?? (() => claudeOnPath()),
     through: "your Claude login on this computer",
     send: (target, text, timeoutMs) => sendToClaudeCodeSession(run, target.id, text, timeoutMs),
-    start: (input, timeoutMs) => startClaudeCodeSession(run, input, timeoutMs),
+    ...(process.platform === "win32" ? {} : { start: (input: InboxCloudSessionStartInput, timeoutMs: number) => startClaudeCodeSession(run, input, timeoutMs) }),
   };
 }

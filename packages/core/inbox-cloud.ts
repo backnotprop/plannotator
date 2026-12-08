@@ -166,8 +166,8 @@ export interface InboxCloudAgentView {
   sessions?: number;
   /** The route its sessions' wakes take while this computer can wake them. Absent while it can't. */
   wakes_through?: string;
-  /** An environment pairing whose host can start sessions: what the person set, and whether a start works now. */
-  launch?: { environment: string; folder: string; ready: boolean };
+  /** An environment pairing whose host can start sessions: the fallback folder the person set, and whether a start works now. */
+  launch?: { folder: string; ready: boolean };
 }
 
 export type InboxCloudLinkState = "waiting" | "connected" | "no_relay" | "relay_down";
@@ -185,6 +185,8 @@ export interface InboxCloudWake {
   run_url?: string;
   next_at?: string;
   status?: number;
+  /** Why a session's wake or start failed, in the CLI's or the Inbox's own words. */
+  words?: string;
 }
 
 export type InboxCloudWakeState = "held" | "sending" | "started" | "uncertain" | "retrying" | "rate_limited" | "key_rejected" | "failed" | "unpaired";
@@ -321,6 +323,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "uncertain":
       return `${name} did not answer in time. A run may have started; this is not sent again.`;
     case "retrying":
+      if (wake.words) return `Could not reach ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
       return `Could not reach ${name} (${inboxCloudStatusWords(wake.status)}). Trying again at ${time(wake.next_at ?? wake.at)}.`;
     case "rate_limited":
       return `${name} is at its hourly limit. Next wake at ${time(wake.next_at ?? wake.at)}.`;

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
   INBOX_CLOUD_ENVIRONMENT_NAME,
@@ -64,8 +64,8 @@ export interface InboxCloudAgent {
   auto_named?: boolean;
   /** When its cloud session last called, written at most once a minute. */
   last_call_at?: string;
-  /** An environment pairing that starts sessions: its self-hosted environment and the checkout a start runs from. */
-  launch?: { environment: string; root: string | null };
+  /** The checkout an environment pairing starts a session from when the thread's own project is not one. */
+  launch?: { root: string };
   /** A session the Inbox started: the thread it was started for. Its `remote.id` is empty until the start answers. */
   launched_for?: string;
   /** The checkout its start runs from. */
@@ -77,11 +77,11 @@ export function cloudSessionPending(agent: InboxCloudAgent): boolean {
   return typeof agent.parent === "string" && agent.remote?.id === "";
 }
 
-/** Whether an environment pairing can start a session now: its environment is set and its host's CLI can start one. */
+/** Whether a message to an environment pairing starts a session now: its host's CLI can start one. */
 export function cloudAgentLaunches(agent: InboxCloudAgent, wakers: InboxCloudSessionWakers): boolean {
   const kind = agent.parent ? undefined : inboxCloudSessionKindOf(agent.preset);
   const waker = kind ? wakers[kind] : undefined;
-  return !!agent.launch?.environment && !!waker?.start && waker.available();
+  return !!waker?.start && waker.available();
 }
 
 /** The CLI prints `session_…` for the session whose environment says `cse_…`. */
@@ -229,7 +229,7 @@ export function createInboxCloudAgents(options: {
     ...(agent.branch ? { branch: agent.branch } : {}),
     ...(sessionKindOf(agent) && !agent.parent ? { sessions: agents.filter((candidate) => candidate.parent === agent.session).length } : {}),
     ...(sessionKindOf(agent) && wakers[sessionKindOf(agent)!]?.available() ? { wakes_through: wakers[sessionKindOf(agent)!]!.through } : {}),
-    ...(sessionKindOf(agent) && !agent.parent && wakers[sessionKindOf(agent)!]?.start ? { launch: { environment: agent.launch?.environment ?? "", folder: agent.launch?.root ?? "", ready: cloudAgentLaunches(agent, wakers) } } : {}),
+    ...(sessionKindOf(agent) && !agent.parent && wakers[sessionKindOf(agent)!]?.start ? { launch: { folder: agent.launch?.root ?? "", ready: cloudAgentLaunches(agent, wakers) } } : {}),
   });
 
   // A cloud session's threads go where its environment pairing's do.
@@ -420,21 +420,15 @@ export function createInboxCloudAgents(options: {
   const setLaunch = (session: string, body: Record<string, unknown>): InboxCloudAgent => {
     const agent = find(session);
     const kind = agent.parent ? undefined : inboxCloudSessionKindOf(agent.preset);
-    if (!kind || !wakers[kind]?.start) throw new CloudAgentError("no_launch", "The Inbox can't start sessions for this kind of agent.", "environment");
-    const environment = typeof body.environment === "string" ? body.environment.trim() : "";
+    if (!kind || !wakers[kind]?.start) throw new CloudAgentError("no_launch", "The Inbox can't start sessions for this kind of agent.", "folder");
     const folder = typeof body.folder === "string" ? body.folder.trim() : "";
-    if (!environment && !folder) {
+    if (!folder) {
       const { launch: _launch, ...rest } = agent;
       replace(rest);
       return rest;
     }
-    if (!/^ccpool_[A-Za-z0-9_-]{1,120}$/.test(environment)) throw new CloudAgentError("validation_error", "Paste the self-hosted environment's id (it starts with ccpool_).", "environment");
-    let root: string | null = null;
-    if (folder) {
-      if (!isAbsolute(folder) || !existsSync(folder) || !statSync(folder).isDirectory()) throw new CloudAgentError("validation_error", "That folder is not on this computer. Give the full path of a checkout.", "folder");
-      root = realpathSync(folder);
-    }
-    const next = { ...agent, launch: { environment, root } };
+    if (!isAbsolute(folder) || !existsSync(join(folder, ".git"))) throw new CloudAgentError("validation_error", "That folder is not a checkout on this computer. Give the full path of one.", "folder");
+    const next = { ...agent, launch: { root: realpathSync(folder) } };
     replace(next);
     return next;
   };
