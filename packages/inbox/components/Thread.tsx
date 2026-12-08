@@ -4089,7 +4089,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const artifactsKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'artifacts' });
   const sendAria = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   const openItemsKeyShown = useShortcutHintShown({ scope: inboxThreadShortcuts, action: 'openItems' });
-  const footSig = [showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered)].join('|');
+  const typeKey = useInboxTypeKey();
+  const footSig =[showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered)].join('|');
   const rowFittedFor = useRef('');
   const fitRowRef = useRef<(force?: boolean) => void>(() => {});
   fitRowRef.current = (force = false) => {
@@ -4114,7 +4115,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     return () => observer.disconnect();
     // The row comes and goes (the reply box, the route choice, the stale guard, compose).
   }, [footRowShown]);
-  const phoneFit = usePhoneFootFit(footRowRef, phone && showAskerNote && footRowShown, `${footSig}|${ackOffered}|${waiting}|${anotherTakes}`); // an ended session's foot on one line (thread/phoneFootFit.ts)
+  // An ended session's foot on one line on a phone (thread/phoneFootFit.ts), fitted again when what sets a button's width changes.
+  const phoneFit = usePhoneFootFit(footRowRef, phone && showAskerNote && footRowShown, [footSig, typeKey, waiting, anotherTakes, ackOffered, ackOn, ackTarget?.ack?.reaction?.emoji, ackTarget?.ack?.reaction?.label]);
   const [pillAbove, setPillAbove] = useState(false);
   const pillOnRow = (showNew || chrome.back !== null) && phone && !waiting && !draftKept;
   const placePill = useCallback(() => {
@@ -4347,7 +4349,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
-  const typeKey = useInboxTypeKey();
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total)].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
@@ -5326,8 +5327,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   openRequest={trayRequest}
                 />
               )}
-              {/* The session ended (the note above says so): what the person can do about it, with Reply, on the same
-                  line on a phone too (thread/phoneFootFit.ts gives way until it fits). */}
+              {/* The session ended (the note above says so): what the person can do about it, with Reply; one line on a phone too (thread/phoneFootFit.ts). */}
               {endedActions}
               {/* What is open comes right after the actions (Reply, the reaction, an ended session's two): the open
                   questions, then the checklist, at the buttons' usual gap, never pushed to the bar's far end (the owner,

@@ -7,7 +7,7 @@
  *   count    → "2", the question icon and the count
  *   archive  Archive leaves the foot: the thread's ⋯ sheet holds it on a phone (approval "inbox-thread-header")
  *   tight    the buttons' side padding and the gaps get smaller (the computer's foot's `tight`, inbox.css)
- *   ack      "👍 Looks good" → "👍"; its name stays whole (hidden text)
+ *   ack      "👍 Looks good" → "👍", still 44 px wide; its name stays whole (hidden text)
  *   send     "Send to another session" → "Send to…"; its name stays whole (hidden text)
  *   nosend   Send to another session leaves the foot: Reply opens the box with the recipient pill, and a draft's
  *            Send asks who takes the reply, so nothing is out of reach
@@ -64,10 +64,11 @@ export function fitPhoneFootRow(row: HTMLElement): PhoneFootFit | null {
 }
 
 /**
- * The phone foot's fit while `on` (a phone, the ended pair shown), again whenever the row's width or what it shows
- * (`sig`) changes. Null while off: the row is drawn as before, and the open questions fit themselves.
+ * The phone foot's fit while `on` (a phone, the ended pair shown), again whenever the row's width changes or anything
+ * in `sig` does: what the row shows, the text size and font (`useInboxTypeKey`), the 👍 button's emoji and words.
+ * Null while off: the row is drawn as before, and the open questions fit themselves.
  */
-export function usePhoneFootFit(row: RefObject<HTMLElement | null>, on: boolean, sig: string): PhoneFootFit | null {
+export function usePhoneFootFit(row: RefObject<HTMLElement | null>, on: boolean, sig: readonly unknown[]): PhoneFootFit | null {
   const [fit, setFit] = useState<PhoneFootFit | null>(null);
   const fittedFor = useRef('');
   const run = useRef<(force?: boolean) => void>(() => {});
@@ -77,7 +78,7 @@ export function usePhoneFootFit(row: RefObject<HTMLElement | null>, on: boolean,
       fittedFor.current = '';
       return;
     }
-    const key = `${el.getBoundingClientRect().width}|${sig}`;
+    const key = `${el.getBoundingClientRect().width}|${sig.join('|')}`;
     if (!force && key === fittedFor.current) return;
     fittedFor.current = key;
     const next = fitPhoneFootRow(el);

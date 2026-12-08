@@ -11219,11 +11219,17 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 }
 /* `archive`: Archive is in the thread's ⋯ sheet. `ack`: 👍 alone. `send`: "Send to…". The words they drop stay as
    hidden text, so the names are whole. `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes
-   the reply). */
-.ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
+   the reply), as it does with `archive` when Archive was all it held. */
+.ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="archive"] .ib-footended[data-archive-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
 .ib-footrow[data-fit~="ack"] .ib-ack .ib-ack-l,
 .ib-footrow[data-fit~="send"] .ib-ended-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
-.ib-footrow[data-fit~="send"] .ib-ended-to::after { content: "…" / ""; }
+/* 👍 alone still takes a 44 px wide tap, its emoji in the middle. */
+.pn-inbox .ib-footrow[data-fit~="ack"] .ib-btn.ib-ack { min-width: 44px; justify-content: center; }
+/* The "…" in a box of its own that screen readers skip (EndedActions.tsx), not `content: "…" / ""`, which Safari
+   before 17.4 drops. */
+.ib-ended-dots { display: none; }
+.ib-ended-dots::before { content: "…"; }
+.ib-footrow[data-fit~="send"] .ib-ended-dots { display: inline; }
 
 /* Update on a linked machine (approval "inbox-machine-update"): the word beside it, Snooze's why, the dialog's states. */
 .ib-mside { position: relative; }

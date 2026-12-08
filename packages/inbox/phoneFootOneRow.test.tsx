@@ -75,7 +75,8 @@ async function settle() {
 
 // ── The layout: a wrapping flex row, 44 px high, from the words each button shows ──
 
-const CHAR = 8.5;
+// One character's width: a bigger text size or a wider font makes it bigger (the type key test).
+let CHAR = 8.5;
 const tokens = (el: Element) => (el.closest('[data-foot-row]')?.getAttribute('data-fit') ?? '').split(' ');
 const tight = (el: Element) => tokens(el).includes('tight');
 const gap = (el: Element) => (tight(el) ? 6 : 8);
@@ -87,9 +88,9 @@ function buttonWidth(el: HTMLElement): number {
   if (el.hasAttribute('data-ended-send') && fit.includes('nosend')) return 0;
   let words = el.textContent ?? '';
   if (el.hasAttribute('data-ended-send') && fit.includes('send')) words = 'Send to…';
-  // 👍 Looks good (its tray's span holds the button): the emoji alone with `ack`.
+  // 👍 Looks good (its tray's span holds the button): the emoji alone with `ack`, never under a 44 px tap.
   const ack = el.querySelector('[data-ack]');
-  if (ack) return Math.ceil((fit.includes('ack') ? 2 : ack.textContent!.length) * CHAR + (tight(el) ? 20 : 32));
+  if (ack) return Math.max(fit.includes('ack') ? 44 : 0, Math.ceil((fit.includes('ack') ? 2 : ack.textContent!.length) * CHAR + (tight(el) ? 20 : 32)));
   if (el.hasAttribute('data-open-questions')) words = (el.querySelector('[data-oq-words]')?.textContent ?? '') + (tight(el) ? '' : '⌄⌄');
   const icon = el.querySelector('svg') ? 21 : 0;
   return Math.ceil(words.length * CHAR + icon + (tight(el) ? 20 : 32));
@@ -219,6 +220,25 @@ test.skipIf(!hasDom)('on a phone the pair sits in the row after Reply, before th
   expect(at('[data-open-questions]')).toBe(at('[data-foot-ended]') + 1);
 });
 
+test.skipIf(!hasDom)('a new font (or text size) fits the row again, at the same width', async () => {
+  const font = await import('./inboxFont');
+  restore.push(() => {
+    CHAR = 8.5;
+    font.resetInboxFontForTests();
+  });
+  others = [live('ses_other')];
+  const el = await render(ASKED, 358);
+  const fitOf = () => el.querySelector('[data-foot-row]')!.getAttribute('data-fit') ?? '';
+  const before = fitOf();
+  expect(before).not.toContain('nosend');
+  // The new font's words are wider: nothing else changed, so only the type key can say so.
+  CHAR = 20;
+  act(() => void font.chooseFont('monospace'));
+  await settle();
+  expect(fitOf()).not.toBe(before);
+  expect(new Set(shownTops(el)).size).toBe(1);
+});
+
 // The stylesheet: happy-dom computes the cascade, not the layout.
 test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phone never gives the pair a row of its own', async () => {
   const css = await Bun.file(new URL('./inbox.css', import.meta.url)).text();
@@ -228,20 +248,44 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
   const wrap = document.createElement('div');
   wrap.className = 'pn-inbox';
   const row = (fit: string) =>
-    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span></span></button><button class="ib-btn" data-ended-archive="">Archive</button></div><span class="ib-react"><button class="ib-btn ib-ack" data-ack=""><span class="ib-ack-emoji">👍</span><span class="ib-ack-l">Looks good</span></button></span></div></div>`;
-  wrap.innerHTML = ['', 'archive', 'archive tight ack', 'archive tight ack send', 'archive tight ack send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`).join('');
+    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span><span class="ib-ended-dots" aria-hidden="true"></span></span></button><button class="ib-btn" data-ended-archive="">Archive</button></div><span class="ib-react"><button class="ib-btn ib-ack" data-ack=""><span class="ib-ack-emoji">👍</span><span class="ib-ack-l">Looks good</span></button></span></div></div>`;
+  // Archive alone in the pair (no other session live): the pair carries `data-archive-only`.
+  const solo = (fit: string) => `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended="" data-archive-only=""><button class="ib-btn" data-ended-archive="">Archive</button></div></div></div>`;
+  wrap.innerHTML = [
+    ...['', 'archive', 'archive tight ack', 'archive tight ack send', 'archive tight ack send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`),
+    ...['', 'archive'].map((fit) => `<div class="ib-pfoot" data-k="solo ${fit}">${solo(fit)}</div>`),
+  ].join('');
   document.body.appendChild(wrap);
   try {
     const at = (fit: string, sel: string) => getComputedStyle(wrap.querySelector(`[data-k="${fit}"] ${sel}`)!);
     expect(at('', '[data-ended-archive]').display).not.toBe('none');
     expect(at('', '.ib-ended-more').position).not.toBe('absolute');
+    expect(at('', '.ib-ended-dots').display).toBe('none');
     expect(at('archive', '[data-ended-archive]').display).toBe('none');
     expect(at('archive', '[data-ended-send]').display).not.toBe('none');
+    expect(at('archive', '[data-foot-ended]').display).not.toBe('none');
     expect(at('archive', '.ib-ack-l').position).not.toBe('absolute');
+    expect(at('archive', '[data-ack]').minWidth).not.toBe('44px');
     expect(at('archive tight ack', '.ib-ack-l').position).toBe('absolute');
+    // 👍 alone keeps a 44 px wide tap, the emoji in its middle.
+    expect(at('archive tight ack', '[data-ack]').minWidth).toBe('44px');
+    expect(at('archive tight ack', '[data-ack]').justifyContent).toBe('center');
     expect(at('archive tight ack', '.ib-ended-more').position).not.toBe('absolute');
     expect(at('archive tight ack send', '.ib-ended-more').position).toBe('absolute');
+    // "Send to…": the "…" is a box of its own (not `content: "…" / ""`, which Safari before 17.4 drops).
+    expect(at('archive tight ack send', '.ib-ended-dots').display).not.toBe('none');
     expect(at('archive tight ack send nosend', '[data-foot-ended]').display).toBe('none');
+    // Archive was all the pair held: with Archive in the ⋯ sheet the pair leaves too, so no gap is drawn twice.
+    expect(at('solo ', '[data-foot-ended]').display).not.toBe('none');
+    expect(at('solo archive', '[data-foot-ended]').display).toBe('none');
+    // No phone rule gives the pair a row of its own (`flex: 1 0 100%`, the rule this replaced). The phone rules are
+    // read from the stylesheet itself: happy-dom applies no media query by width.
+    type Rule = { selectorText?: string; style?: CSSStyleDeclaration; media?: MediaList; cssRules?: CSSRuleList };
+    const all = (rules: CSSRuleList): Rule[] => [...rules].flatMap((r) => [r as Rule, ...((r as Rule).cssRules ? all((r as Rule).cssRules!) : [])]);
+    const phone = all(style.sheet!.cssRules).filter((r) => r.media?.mediaText.includes('max-width: 767px')).flatMap((m) => all(m.cssRules!));
+    const pair = phone.filter((r) => r.selectorText?.includes('ib-footended'));
+    expect(pair.length).toBeGreaterThan(0);
+    expect(pair.filter((r) => /flex(-basis)?\s*:[^;]*100%/.test(r.style!.cssText)).map((r) => r.selectorText)).toEqual([]);
   } finally {
     wrap.remove();
     style.remove();
