@@ -87,6 +87,9 @@ function buttonWidth(el: HTMLElement): number {
   if (el.hasAttribute('data-ended-send') && fit.includes('nosend')) return 0;
   let words = el.textContent ?? '';
   if (el.hasAttribute('data-ended-send') && fit.includes('send')) words = 'Send to…';
+  // 👍 Looks good (its tray's span holds the button): the emoji alone with `ack`.
+  const ack = el.querySelector('[data-ack]');
+  if (ack) return Math.ceil((fit.includes('ack') ? 2 : ack.textContent!.length) * CHAR + (tight(el) ? 20 : 32));
   if (el.hasAttribute('data-open-questions')) words = (el.querySelector('[data-oq-words]')?.textContent ?? '') + (tight(el) ? '' : '⌄⌄');
   const icon = el.querySelector('svg') ? 21 : 0;
   return Math.ceil(words.length * CHAR + icon + (tight(el) ? 20 : 32));
@@ -150,7 +153,7 @@ async function render(body: string, rowWidth: number) {
     root = createRoot(host!);
     root.render(
       <div className="pn-inbox">
-        <ThreadPane thread={threadOf(body)} sent={null} phone onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+        <ThreadPane thread={threadOf(body)} sent={null} phone onAck={() => {}} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
       </div>,
     );
   });
@@ -196,12 +199,15 @@ for (const [width, rowWidth] of [[390, 358], [320, 288]] as const) {
     expect(el.querySelector('[data-ended-send]')!.textContent).toBe('Send to another session');
   });
 
-  test.skipIf(!hasDom)(`${width} px, ended, no questions: Reply and the pair on one row`, async () => {
+  test.skipIf(!hasDom)(`${width} px, ended, no questions: Reply, 👍 Looks good and Send to another session on one row`, async () => {
     others = [live('ses_other')];
     const el = await render('Done: the formula ships in 0.9 and the flag is renamed.', rowWidth);
     expect(el.querySelector('[data-open-questions]')).toBeNull();
-    expect(new Set(shownTops(el)).size).toBe(1);
+    expect(el.querySelector('[data-ack]')).not.toBeNull();
+    expect(new Set([...shownTops(el), ...[...el.querySelectorAll<HTMLElement>('[data-foot-buttons] > .ib-react')].map((r) => r.getBoundingClientRect().top)]).size).toBe(1);
+    // Looks good shows its 👍 alone before Send to another session leaves the row.
     expect(shown(el, '[data-ended-send]')).toBe(true);
+    expect(el.querySelector('[data-ack]')!.textContent).toContain('Looks good');
   });
 }
 
@@ -222,8 +228,8 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
   const wrap = document.createElement('div');
   wrap.className = 'pn-inbox';
   const row = (fit: string) =>
-    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span></span></button><button class="ib-btn" data-ended-archive="">Archive</button></div></div></div>`;
-  wrap.innerHTML = ['', 'archive', 'archive tight send', 'archive tight send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`).join('');
+    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span></span></button><button class="ib-btn" data-ended-archive="">Archive</button></div><span class="ib-react"><button class="ib-btn ib-ack" data-ack=""><span class="ib-ack-emoji">👍</span><span class="ib-ack-l">Looks good</span></button></span></div></div>`;
+  wrap.innerHTML = ['', 'archive', 'archive tight ack', 'archive tight ack send', 'archive tight ack send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`).join('');
   document.body.appendChild(wrap);
   try {
     const at = (fit: string, sel: string) => getComputedStyle(wrap.querySelector(`[data-k="${fit}"] ${sel}`)!);
@@ -231,8 +237,11 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
     expect(at('', '.ib-ended-more').position).not.toBe('absolute');
     expect(at('archive', '[data-ended-archive]').display).toBe('none');
     expect(at('archive', '[data-ended-send]').display).not.toBe('none');
-    expect(at('archive tight send', '.ib-ended-more').position).toBe('absolute');
-    expect(at('archive tight send nosend', '[data-foot-ended]').display).toBe('none');
+    expect(at('archive', '.ib-ack-l').position).not.toBe('absolute');
+    expect(at('archive tight ack', '.ib-ack-l').position).toBe('absolute');
+    expect(at('archive tight ack', '.ib-ended-more').position).not.toBe('absolute');
+    expect(at('archive tight ack send', '.ib-ended-more').position).toBe('absolute');
+    expect(at('archive tight ack send nosend', '[data-foot-ended]').display).toBe('none');
   } finally {
     wrap.remove();
     style.remove();

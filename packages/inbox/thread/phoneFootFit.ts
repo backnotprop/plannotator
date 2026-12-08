@@ -7,6 +7,7 @@
  *   count    → "2", the question icon and the count
  *   archive  Archive leaves the foot: the thread's ⋯ sheet holds it on a phone (approval "inbox-thread-header")
  *   tight    the buttons' side padding and the gaps get smaller (the computer's foot's `tight`, inbox.css)
+ *   ack      "👍 Looks good" → "👍"; its name stays whole (hidden text)
  *   send     "Send to another session" → "Send to…"; its name stays whole (hidden text)
  *   nosend   Send to another session leaves the foot: Reply opens the box with the recipient pill, and a draft's
  *            Send asks who takes the reply, so nothing is out of reach
@@ -16,9 +17,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { drawOpenQuestionsForm, laidOutChildren, onOneRow, type OpenQuestionsLabelForm } from '../footFit';
 
-export type PhoneFootStep = 'short' | 'count' | 'archive' | 'tight' | 'send' | 'nosend';
+export type PhoneFootStep = 'short' | 'count' | 'archive' | 'tight' | 'ack' | 'send' | 'nosend';
 
-export const PHONE_FOOT_STEPS: readonly PhoneFootStep[] = ['short', 'count', 'archive', 'tight', 'send', 'nosend'];
+export const PHONE_FOOT_STEPS: readonly PhoneFootStep[] = ['short', 'count', 'archive', 'tight', 'ack', 'send', 'nosend'];
 
 /** One way to draw the row: its `data-fit` tokens ("" for none) and the open questions' form. */
 export interface PhoneFootFit {
