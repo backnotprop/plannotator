@@ -6,12 +6,21 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
-import { antigravityHandoverAdmit, antigravityHandoverAgy, createAntigravityHandovers, etimeMs, readAntigravityHandover, type AntigravityHandovers } from "./inbox-antigravity-handovers";
+import {
+  antigravityHandoverAdmit,
+  antigravityHandoverStart,
+  createAntigravityHandovers,
+  etimeMs,
+  psProcesses,
+  readAntigravityHandover,
+  type AgyProcessesRead,
+  type AntigravityHandovers,
+} from "./inbox-antigravity-handovers";
 import { createInboxLiveSessions } from "./inbox-sessions";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
 
@@ -63,9 +72,18 @@ function world() {
   };
 
   /** One Inbox run: its wake, its live sessions and its hand-overs (as inbox.ts wires them). */
-  const inbox = (over: { uid?: number | null } = {}) => {
+  const inbox = (over: { uid?: number | null; skip?: (conversation: string) => boolean; readProcesses?: AgyProcessesRead; alive?: (pid: number) => boolean; clocked?: boolean } = {}) => {
     let handovers: AntigravityHandovers | null = null;
-    const wake: InboxAntigravityWake = createInboxAntigravityWake({ store, environment, commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "http://127.0.0.1/#thread" }), log: (line) => logs.push(line), appClients: [], waitCheckMs: 50 });
+    const wake: InboxAntigravityWake = createInboxAntigravityWake({
+      store,
+      environment,
+      commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "http://127.0.0.1/#thread" }),
+      log: (line) => logs.push(line),
+      appClients: [],
+      waitCheckMs: 50,
+      ...(over.clocked ? { now: () => clock.t } : {}),
+      linkRefused: () => void handovers?.look(),
+    });
     const live = createInboxLiveSessions({
       store,
       serverSession: "srv",
@@ -79,7 +97,11 @@ function world() {
       admit: antigravityHandoverAdmit({ wake, live }),
       gone: (conversation) => wake.ended(conversation),
       start: false,
+      ...(over.clocked ? { now: () => clock.t } : {}),
       ...(over.uid !== undefined ? { uid: over.uid } : {}),
+      ...(over.skip ? { skip: over.skip } : {}),
+      ...(over.readProcesses ? { readProcesses: over.readProcesses } : {}),
+      ...(over.alive ? { alive: over.alive } : {}),
     });
     const h = handovers;
     stops.push(() => {
@@ -282,16 +304,16 @@ describe("the checks", () => {
     expect(etimeMs("soon")).toBeNull();
   });
 
-  test("agy by the real ps: a running agy written after it started is; a later start, another command or a dead pid is not", async () => {
+  test("agy by the real ps, one run for several pids: a running agy written after it started is; a later start or another command is not", async () => {
     const w = world();
     const agy = await startAgy(w.fake.root);
+    const seen = await psProcesses([agy.pid!, process.pid]);
+    expect(seen).not.toBeNull();
     const now = Date.now();
-    expect(antigravityHandoverAgy({ pid: agy.pid!, writtenAt: now })).toBe("yes");
-    expect(antigravityHandoverAgy({ pid: agy.pid!, writtenAt: now - 60_000 })).toBe("no");
-    expect(antigravityHandoverAgy({ pid: process.pid, writtenAt: now })).toBe("no");
-    expect(antigravityHandoverAgy({ pid: GONE_PID, writtenAt: now })).toBe("no");
-    // `ps` could not say: asked again later, never listed on a guess.
-    expect(antigravityHandoverAgy({ pid: agy.pid!, writtenAt: now }, { read: () => null })).toBe("unknown");
+    expect(antigravityHandoverStart({ writtenAt: now }, seen!.get(agy.pid!), now)).not.toBeNull();
+    expect(antigravityHandoverStart({ writtenAt: now - 60_000 }, seen!.get(agy.pid!), now)).toBeNull();
+    expect(antigravityHandoverStart({ writtenAt: now }, seen!.get(process.pid), now)).toBeNull();
+    expect(antigravityHandoverStart({ writtenAt: now }, undefined, now)).toBeNull();
   });
 
   test("a symlink in the folder (not a plain file) is refused, though what it points at reads as a hand-over", async () => {
@@ -303,4 +325,192 @@ describe("the checks", () => {
     symlinkSync(elsewhere, join(w.linksDir, `${CONVERSATION}.json`));
     expect(readAntigravityHandover(w.linksDir, `${CONVERSATION}.json`)).toBeNull();
   });
+
+  test("a folder others can write is refused; the same file in a private folder lists", async () => {
+    const w = world();
+    const agy = await startAgy(w.fake.root);
+    const run = w.inbox();
+    w.link({ pid: agy.pid });
+    chmodSync(w.linksDir, 0o777);
+    await run.handovers.look();
+    expect(run.listed()).toEqual([]);
+    expect(w.fake.calls()).toHaveLength(0);
+    chmodSync(w.linksDir, 0o700);
+    await run.handovers.notice(CONVERSATION);
+    expect(run.listed()).toEqual([CONVERSATION]);
+  });
+
+  test("a hand-over with no pid is not listed from its file (its first Inbox call lists it, as before)", async () => {
+    const w = world();
+    const run = w.inbox();
+    w.link({});
+    await run.handovers.look();
+    await run.handovers.notice(CONVERSATION);
+    expect(run.listed()).toEqual([]);
+    expect(w.fake.calls()).toHaveLength(0);
+  });
+});
+
+/** A stand-in `ps`: each pid as `agy`, started `elapsedMs` ago (or as `say` says); every run recorded. */
+function fakePs(say: (pid: number) => { elapsedMs: number; command: string } | undefined = () => ({ elapsedMs: 60_000, command: "/usr/local/bin/agy" })) {
+  const runs: number[][] = [];
+  let failing = false;
+  const read: AgyProcessesRead = async (pids) => {
+    runs.push([...pids]);
+    if (failing) return null;
+    const seen = new Map<number, { elapsedMs: number; command: string }>();
+    for (const pid of pids) {
+      const one = say(pid);
+      if (one) seen.set(pid, one);
+    }
+    return seen;
+  };
+  return { read, runs, fail: (on: boolean) => void (failing = on) };
+}
+
+describe("ps: batched, asynchronous, and never a tight loop", () => {
+  test("50 hand-overs: one ps run per look names every pid", async () => {
+    const w = world();
+    const ps = fakePs();
+    const admitted: string[] = [];
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async (one) => (admitted.push(one.conversation), true), gone: () => {}, start: false, alive: () => true, readProcesses: ps.read });
+    stops.push(() => handovers.stop());
+    const ids = Array.from({ length: 50 }, (_, i) => `2cb0b3d5-163d-4a94-a19b-${String(i).padStart(12, "0")}`);
+    ids.forEach((id, i) => w.link({ pid: 100_000 + i }, id));
+    await handovers.look();
+    expect(ps.runs).toHaveLength(1);
+    expect(ps.runs[0]).toHaveLength(50);
+    expect(admitted).toHaveLength(50);
+    expect(ids.every((id) => handovers.holds(id))).toBe(true);
+    // The next look re-checks all 50 listed agy in one run, and reads no file again.
+    await handovers.look();
+    expect(ps.runs).toHaveLength(2);
+    expect(ps.runs[1]).toHaveLength(50);
+    expect(admitted).toHaveLength(50);
+  });
+
+  test("a pid reused after it was listed (another start time, or no longer agy) drops its conversation at the next look", async () => {
+    const w = world();
+    let restarted = false;
+    let renamed = false;
+    const ps = fakePs((pid) => (pid === 100_001 && renamed ? { elapsedMs: 60_000, command: "/usr/bin/python3 x.py" } : { elapsedMs: pid === 100_000 && restarted ? 1_000 : 60_000, command: "agy --resume" }));
+    const ended: string[] = [];
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: (one) => ended.push(one), start: false, alive: () => true, readProcesses: ps.read });
+    stops.push(() => handovers.stop());
+    w.link({ pid: 100_000 });
+    w.link({ pid: 100_001 }, OTHER);
+    await handovers.look();
+    expect(handovers.holds(CONVERSATION) && handovers.holds(OTHER)).toBe(true);
+    restarted = true;
+    renamed = true;
+    await handovers.look();
+    expect(handovers.holds(CONVERSATION)).toBe(false);
+    expect(handovers.holds(OTHER)).toBe(false);
+    expect(ended.sort()).toEqual([CONVERSATION, OTHER].sort());
+  });
+
+  test("ps could not say: nothing listed on a guess, asked again later; after three in a row, only on the slow schedule", async () => {
+    const w = world();
+    // Started an hour before the test clock (which moves on here), so before the hand-over was written.
+    const ps = fakePs(() => ({ elapsedMs: HOUR, command: "agy" }));
+    ps.fail(true);
+    const handovers = createAntigravityHandovers({ linksDir: w.linksDir, admit: async () => true, gone: () => {}, start: false, alive: () => true, readProcesses: ps.read, now: () => w.clock.t, retryMs: 60_000, slowMs: 300_000 });
+    stops.push(() => handovers.stop());
+    w.link({ pid: 100_000 });
+    await handovers.look();
+    expect(handovers.holds(CONVERSATION)).toBe(false);
+    expect(ps.runs).toHaveLength(1);
+    await handovers.look();
+    expect(ps.runs).toHaveLength(1);
+    for (const expected of [2, 3]) {
+      w.clock.t += 61_000;
+      await handovers.look();
+      expect(ps.runs).toHaveLength(expected);
+    }
+    // Three unknowns: a forced look and the minute retry run no ps until the slow wait is over.
+    await handovers.notice(CONVERSATION);
+    w.clock.t += 61_000;
+    await handovers.look();
+    expect(ps.runs).toHaveLength(3);
+    ps.fail(false);
+    w.clock.t += 300_000;
+    await handovers.look();
+    expect(ps.runs).toHaveLength(4);
+    expect(handovers.holds(CONVERSATION)).toBe(true);
+  });
+});
+
+describe("a failed admit changes nothing in the wake", () => {
+  test("a conversation the wake ended stays ended when its hand-over's server does not have it; a later hand-over it has revives it", async () => {
+    const w = world();
+    const agy = await startAgy(w.fake.root);
+    const run = w.inbox();
+    run.wake.ended(OTHER);
+    expect(run.wake.status(OTHER)).toBe("dead");
+    w.link({ pid: agy.pid }, OTHER);
+    await run.handovers.look();
+    expect(run.listed()).toEqual([]);
+    expect(run.wake.status(OTHER)).toBe("dead");
+
+    w.fake.server(ADDRESS, { up: true, token: TOKEN, product: "cli", conversations: [CONVERSATION, OTHER] });
+    w.link({ pid: agy.pid, cwd: "/work/fern-api" }, OTHER);
+    await run.handovers.notice(OTHER);
+    expect(run.listed()).toEqual([OTHER]);
+    expect(run.wake.status(OTHER)).toBe("alive");
+  });
+
+  test("a waiting reply's backoff stands: a failed admit neither clears it nor sweeps", async () => {
+    const w = world();
+    // An agent API that answers nothing the wake knows: "not reached", so the reply's send backs off 30 s.
+    const home = join(w.fake.root, "mute-home");
+    const bin = join(home, ".gemini", "antigravity-cli", "bin");
+    mkdirSync(bin, { recursive: true });
+    const asked = join(w.fake.root, "mute-calls.log");
+    writeFileSync(join(bin, "agentapi"), `#!/bin/sh\necho "$1" >> '${asked}'\nexit 3\n`);
+    chmodSync(join(bin, "agentapi"), 0o755);
+    const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { PATH: "/usr/bin:/bin", HOME: home } });
+    const wake = createInboxAntigravityWake({ store: w.store, environment, commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "http://127.0.0.1/#thread" }), log: () => {}, appClients: [], waitCheckMs: 50 });
+    stops.push(() => wake.stop());
+    const live = createInboxLiveSessions({ store: w.store, serverSession: "srv", resolveRoot: async (path) => path });
+    const project = w.store.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const question = w.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "antigravity", session: OTHER, name: "Antigravity" }, body: "Ship it?", wakes: true }).message;
+    w.store.sendReply(question.id, { words: "Yes.", idempotency_key: "k1" });
+    w.link({ pid: process.pid }, OTHER);
+    await wake.sweep();
+    const calls = () => (existsSync(asked) ? readFileSync(asked, "utf8").split("\n").filter(Boolean).length : 0);
+    expect(calls()).toBe(1);
+
+    const admit = antigravityHandoverAdmit({ wake, live });
+    expect(await admit(readAntigravityHandover(w.linksDir, `${OTHER}.json`)!)).toBe(false);
+    await wake.sweep();
+    expect(calls()).toBe(1);
+    expect(live.allLive()).toEqual([]);
+  });
+});
+
+describe("what a hand-over says replaces what the last one said", () => {
+  test("a new hand-over with no Rex pane leaves no pane", async () => {
+    const w = world();
+    const agy = await startAgy(w.fake.root);
+    const run = w.inbox();
+    w.link({ pid: agy.pid, cwd: "/work/ledger", place: PLACE });
+    await run.handovers.look();
+    expect(run.live.placeOf(CONVERSATION)).toEqual(PLACE as never);
+    w.link({ pid: agy.pid, cwd: "/work/ledger" });
+    await run.handovers.notice(CONVERSATION);
+    expect(run.listed()).toEqual([CONVERSATION]);
+    expect(run.live.placeOf(CONVERSATION)).toBeNull();
+  });
+});
+
+test("a conversation the Inbox started itself is never looked up from a hand-over", async () => {
+  const w = world();
+  const agy = await startAgy(w.fake.root);
+  const run = w.inbox({ skip: (conversation) => conversation === CONVERSATION });
+  w.link({ pid: agy.pid });
+  await run.handovers.look();
+  await run.handovers.notice(CONVERSATION);
+  await run.handovers.look();
+  expect(run.listed()).toEqual([]);
+  expect(w.fake.calls()).toHaveLength(0);
 });

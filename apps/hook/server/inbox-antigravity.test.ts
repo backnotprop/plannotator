@@ -22,6 +22,7 @@ import {
   type AgyAncestor,
 } from "./inbox-antigravity-command";
 import { antigravityPrintRun } from "@plannotator/core/inbox-types";
+import { readAntigravityLinkFile } from "../../../packages/server/inbox-antigravity-link-file";
 import { fillInboxToolArguments, markAgyPrintRun } from "./inbox-mcp-shim";
 import { notifyInboxOfAntigravityLink } from "./inbox-antigravity-notify";
 
@@ -71,6 +72,8 @@ describe("plannotator inbox antigravity", () => {
     expect(statSync(r.linkPath).mode & 0o777).toBe(0o600);
     expect(statSync(join(r.dataDir, "inbox", "antigravity", "links")).mode & 0o777).toBe(0o700);
     expect(JSON.parse(readFileSync(r.linkPath, "utf8"))).toMatchObject({ conversation: CONVERSATION, address: "localhost:56548", token: TOKEN, pid: process.pid });
+    // The Inbox's checked reader (the one every lookup and send goes through) takes what the command wrote.
+    expect(readAntigravityLinkFile(join(r.dataDir, "inbox", "antigravity", "links"), `${CONVERSATION}.json`)).toMatchObject({ token: TOKEN, handover: { conversation: CONVERSATION, pid: process.pid } });
   });
 
   test("the hand-over names its folder and its Rex pane, then the running Inbox is told the conversation (never the token)", async () => {

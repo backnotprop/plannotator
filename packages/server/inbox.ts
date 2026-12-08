@@ -5775,14 +5775,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hold: offHold,
     startedHere: (session) => launchedAntigravity().has(session),
     onFound: (conversation) => void antigravityNames.refresh(conversation),
+    // A hand-over's server refused: its listed agy is re-checked now (a reused pid drops it).
+    linkRefused: () => void antigravityHandovers.look(),
     ...options.antigravityWake,
   });
   // An agy CLI conversation is listed from its hand-over alone, before any Inbox call, while its agy runs
   // (inbox-antigravity-handovers.ts): the command tells this Inbox, and the links folder is looked at besides.
+  // Not on Windows (no owner, mode or `ps` to check there): listed at its first Inbox call, as before.
   const antigravityHandovers = createAntigravityHandovers({
     linksDir: join(farHosts.store.dir, ...INBOX_ANTIGRAVITY_LINKS_FOLDER),
     admit: antigravityHandoverAdmit({ wake: antigravityWake, live, names: antigravityNames }),
     gone: (conversation) => antigravityWake.ended(conversation),
+    // One the Inbox started itself is there through its own path.
+    skip: (conversation) => launchedAntigravity().has(conversation),
   });
 
   // The T3 Code wake: the person's items for a T3 thread go in as a T3 turn, through T3's `t3` command on this
