@@ -323,10 +323,11 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
         </svg>
       );
     case 'cloud-dot':
-      // A ChatGPT dot: a plain dot, drawn here (no brand asset in the repo).
+      // A ChatGPT dot: its face (a soft scalloped blob with two closed, smiling eyes), drawn here as a line mark from the
+      // icon ChatGPT shows beside a Dot (no brand asset in the repo). The attributes are the fallback outside `.ib-mk`.
       return (
-        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-dot">
-          <circle cx="12" cy="12" r="6.5" fill="currentColor" stroke="none" />
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-dot" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M10.61 4.22A4.85 4.85 0 0 1 17.09 6.33A4.79 4.79 0 0 1 19.89 12.49A4.74 4.74 0 0 1 16.44 18.27A4.74 4.74 0 0 1 9.86 19.7A4.79 4.79 0 0 1 4.9 15.09A4.74 4.74 0 0 1 5.15 8.37A4.9 4.9 0 0 1 10.61 4.22ZM7.5 11.2Q9 9.7 10.5 11.2M13.5 10.4Q15 8.9 16.5 10.4" />
         </svg>
       );
     case 'cloud-hermes':
