@@ -3749,8 +3749,8 @@ function Inbox() {
     on: settings?.board?.on === true,
     onBoardOn: () => setSettings((current) => (current ? { ...current, board: { on: true } } : current)),
   });
-  // The Bro mode offer (approval "bro-mode"): unreachable since the writing style replaced Bro mode (the server's `bro`
-  // is never open, so `lineLatch.next` is never 'bro' and a claim shows nothing). Kept as it was: its moment
+  // The Bro mode offer (approval "bro-mode"): unreachable since the writing style replaced Bro mode (`BRO_OFFER_SHOWN`
+  // turns its entry off in the queue, so `lineLatch.next` is never 'bro' and a claim shows nothing). Kept as it was: its moment
   // was back on the list from a thread whose last agent message has 150 words or more, after 20 s or more on it
   // (`broRevealLeaveCounts`); the claim only stamped it; BroIntro offered it.
   const broReveal = useLineReveal({

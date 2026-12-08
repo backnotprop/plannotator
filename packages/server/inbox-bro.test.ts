@@ -203,7 +203,8 @@ describe("the offer", () => {
     expect((await dev.claim()).show).toBe(false);
   });
 
-  // Off since the writing style replaced Bro mode (the server's `bro` is never open: inbox.ts `bro: () => false`).
+  // Off since the writing style replaced Bro mode (reveals.ts `BRO_OFFER_SHOWN`: the entry is off in the queue, so the
+  // server never opens or claims it).
   for (const [name, options] of [
     ["heavy use, Bro mode never decided", HEAVY],
     ["heavy use, Bro mode on", { ...HEAVY, config: { inboxBro: true } }],
