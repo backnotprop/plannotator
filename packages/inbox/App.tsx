@@ -5369,7 +5369,7 @@ function Inbox() {
             ) : filterTag ? (
               <div className="ib-empty-list" data-tag-empty="">
                 <b dir="auto">Nothing tagged {filterTag.name} yet</b>
-                Right-click a thread and choose Add tag.
+                {threadTagsHost?.unused ? 'Open a thread, then choose Add tag in its ⋯ menu.' : 'Right-click a thread and choose Add tag.'}
               </div>
             ) : projectAllArchived(filterProject) ? (
               <div className="ib-empty-list" data-project-archived="">
