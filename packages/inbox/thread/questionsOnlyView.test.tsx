@@ -69,8 +69,10 @@ test.skipIf(!hasDom)('turning the view off puts the thread back at the scroll it
 });
 
 test.skipIf(!hasDom)('nothing waits: the view says so, the answered ones one fold away', async () => {
-  const el = await render(thread(true));
+  // On while two wait, then both answered and sent (the switch is offered only while one waits: questionsOnlySwitch.test.tsx).
+  const el = await render(thread());
   await toggle(el);
+  await rerender(thread(true));
   expect(view(el)!.querySelector('[data-qo-empty]')).not.toBeNull();
   expect(viewKeys(el)).toEqual([]);
   await press(view(el)!.querySelector('[data-qo-done-fold] button'));
