@@ -484,6 +484,17 @@ describe('the Inbox\'s tests and the mobile contract', () => {
     return [['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((c) => trackedSet.has(c)) ?? base];
   });
   const testFiles = tracked.filter((f) => /\.test\.[cm]?[jt]sx?$/.test(f));
+  /** Where the generated contract lives: the phone's own folder, and the shared files the phone installs from @plannotator/core. */
+  const CONTRACT_DIRS = ['apps/mobile/contract/', 'packages/core/contract/'];
+  /** A test names a contract file by its repository path, or, inside the folder that holds `contract/`, by a relative one (`contract/door.json`, `./contract/…`, `../contract/…`). */
+  const namesContract = (f: string, src: string) => CONTRACT_DIRS.some((dir) => src.includes(dir) || (f.startsWith(dir.slice(0, -'contract/'.length)) && /['"`](?:\.{1,2}\/)*contract\//.test(src)));
+  /**
+   * The tests allowed to read a contract file, each with why. A reader here must only check that a file loads and
+   * holds one top-level key, never its generated contents, so a wire change that regenerates the contract cannot fail it.
+   */
+  const CONTRACT_READERS: Record<string, string> = {
+    'packages/core/phone-client-imports.test.ts': "resolves the phone's data paths through @plannotator/core's exports map and checks each loads as JSON with one key",
+  };
 
   test('a test imports from scripts/mobile/ only the modules that read nothing of the product, and reads no contract file', () => {
     const reaching = testFiles.flatMap((f) => importsOf(f).filter((i) => i.startsWith('scripts/mobile/') && !(i in ALLOWED)).map((i) => `${f} imports ${i}`));
@@ -495,7 +506,8 @@ describe('the Inbox\'s tests and the mobile contract', () => {
     expect(users.filter((f) => LIVE.test(code(f))), 'a test calling a generator or reading a contract file through the allowed modules').toEqual([]);
     // The picker's own tests name contract paths as changes to plan, never read them.
     const picker = (f: string) => /^scripts\/ci-[\w-]+\.test\.ts$/.test(f);
-    expect(testFiles.filter((f) => !picker(f) && code(f).includes('apps/mobile/contract/')), 'a test naming a contract file').toEqual([]);
+    expect(testFiles.filter((f) => !picker(f) && !(f in CONTRACT_READERS) && namesContract(f, code(f))), 'a test naming a contract file').toEqual([]);
+    for (const f of Object.keys(CONTRACT_READERS)) expect(namesContract(f, code(f)), `${f} is listed as a contract reader but names no contract file`).toBe(true);
   });
 
   test('the guard sees what it guards: a forbidden import, a generator call and a check of committed files', () => {
@@ -503,6 +515,13 @@ describe('the Inbox\'s tests and the mobile contract', () => {
     expect(LIVE.test("emit(outputs, true, dir)")).toBe(false);
     expect(LIVE.test("readRepoText(OUT.schema)")).toBe(true);
     expect(importsOf('tests/mobile-vectors.test.ts')).toContain('scripts/mobile/lib.ts');
+    // A contract file named from anywhere by its repository path, or from inside its own package by a relative one.
+    expect(namesContract('tests/x.test.ts', "readFileSync('packages/core/contract/door.json')")).toBe(true);
+    expect(namesContract('tests/x.test.ts', "readFileSync('apps/mobile/contract/VERSION')")).toBe(true);
+    expect(namesContract('packages/core/x.test.ts', 'import door from "./contract/door.json";')).toBe(true);
+    expect(namesContract('packages/core/sub/x.test.ts', "readFileSync(new URL('../contract/words.json', import.meta.url))")).toBe(true);
+    expect(namesContract('apps/mobile/x.test.ts', "readFileSync('contract/tokens.json')")).toBe(true);
+    expect(namesContract('packages/ui/x.test.ts', "const s = 'contract/door.json';")).toBe(false);
   });
 });
 
@@ -777,7 +796,11 @@ describe('the real graph', () => {
   test("no mobile test runs for a wire change, the window's code or the shared UI's (the contract's check is the mobile-contract workflow)", () => {
     // Picked at all: a tree-scanning mobile test would run on every pull request. tests/mobile-flows.test.ts may run
     // (the flows name the window's files it cites), but it reads only the flow files, which only a mobile PR edits.
-    const picks = (path: string) => plan(g, { changes: [ch(path)], docsOnly: false }).tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
+    // Without apps/pi-extension/generated (no vendor.sh run here), plan() adds every Pi test, which tips a change to a
+    // packages/ file over the full-lanes threshold. That fallback is not what this case is about, so then it plans on
+    // the same graph marked as vendored; the missing copies' edges reach only Pi's own tests, never tests/mobile-*.
+    const wg: Graph = generated ? g : { ...g, files: [...g.files, 'apps/pi-extension/generated/(not vendored here)'] };
+    const picks = (path: string) => plan(wg, { changes: [ch(path)], docsOnly: false }).tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
     for (const changed of ['packages/core/inbox-wire-models.ts', 'packages/core/inbox-types.ts', 'packages/core/inbox-scheduled-types.ts', 'packages/server/inbox-devices.ts', 'packages/core/inbox-delivery-line.ts', 'packages/inbox/api.ts', 'packages/inbox/sharedEvents.ts', 'packages/inbox/components/Thread.tsx', 'packages/ui/components/Viewer.tsx']) {
       expect(picks(changed), changed).toEqual([]);
     }
