@@ -45,6 +45,8 @@ interface World {
   rows: InboxListRow[];
   projects?: ProjectFolder[];
   openRow?: InboxListRow | null;
+  /** The list's `tags_used`: the Inbox's mark that the person used tags. */
+  usedMark?: boolean;
 }
 
 /** What the window's host says beyond the menus: the sidebar section, "Show tag colors". */
@@ -81,6 +83,7 @@ function Window({ world, seen, children }: { world: World; seen: Partial<Seen>; 
     tagGone: nothing,
     tagColours: COLOURS,
     projects: world.projects ?? [project('harbor'), project('fern-api')],
+    usedMark: world.usedMark,
   });
   seen.host = threadTagsHost;
   seen.sidebarShown = sidebarTags?.shown === true;
@@ -235,6 +238,37 @@ test.skipIf(!hasDom)('a thread the person put in a tag, the open thread in one, 
   act(() => root!.unmount());
   const projects = draw({ tags: [CARD_ONLY], rows: plain, projects: [project('harbor', [CARD_ONLY.id]), project('ledger')] });
   expect(await surfaces(projects)).toEqual({ ...ALL_SHOWN, sidebar: false });
+});
+
+test.skipIf(!hasDom)('once used, always: the Inbox’s mark keeps the menus after the last tag is deleted or every tagged thread is archived', async () => {
+  const plain = [row('msg_a', 'harbor'), row('msg_b', 'ledger')];
+  // The person's only tag deleted: no tag left, the list says the Inbox marked them as having used tags.
+  const deleted = draw({ tags: [], rows: plain, usedMark: true });
+  expect(deleted.host?.unused).toBeUndefined();
+  // No tag to show, so the sidebar's Tags section keeps its own rule.
+  expect(await surfaces(deleted)).toEqual({ ...ALL_SHOWN, sidebar: false });
+  act(() => root!.unmount());
+  // Their only use was putting threads in an agent's Board-card tag, and those threads are archived (not listed).
+  const archived = draw({ tags: [CARD_ONLY], rows: plain, usedMark: true });
+  expect(await surfaces(archived)).toEqual({ ...ALL_SHOWN, sidebar: false });
+  act(() => root!.unmount());
+  // Without the mark (an Inbox that never saw the person's tags), the agent's tag alone still hides them.
+  const fresh = draw({ tags: [CARD_ONLY], rows: plain, usedMark: false });
+  expect(await surfaces(fresh)).toEqual(HIDDEN);
+});
+
+test.skipIf(!hasDom)('an open window never hides a surface it showed: a list open on Add tag keeps its host', async () => {
+  const plain = [row('msg_a', 'harbor'), row('msg_b', 'ledger')];
+  // The person's first tick, drawn at once (the open thread in the tag) before the list read that carries the mark.
+  const seen = draw({ tags: [CARD_ONLY], rows: plain, openRow: row('msg_a', 'harbor', [CARD_ONLY.id]) });
+  expect(seen.host?.unused).toBeUndefined();
+  expect(seen.projectItem).toBe(true);
+  // The tick taken back (its write failed), no mark: the project ⋯'s Add tag and the row menu's stay.
+  redraw({ tags: [CARD_ONLY], rows: plain, openRow: row('msg_a', 'harbor') }, seen);
+  await settle();
+  expect(seen.host?.unused).toBeUndefined();
+  expect(seen.projectItem).toBe(true);
+  expect(await rowMenuOffersTag('msg_a')).toBe(true);
 });
 
 test.skipIf(!hasDom)('someone who already has tags sees no change: every surface, and the host carries no hidden mark', async () => {

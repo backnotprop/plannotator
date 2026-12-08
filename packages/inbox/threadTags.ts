@@ -185,10 +185,12 @@ export function tagsSectionShown(tags: readonly InboxInitiative[], rows: readonl
  * Whether the person has used tags on purpose (the owner, 2026-12-08: "hide tags until one person purposely uses
  * them"): a tag they made, a listed thread in a tag (only the person puts a thread in one), the open thread in one, or
  * a project they tagged. A tag an agent made for a Board card does not count: it is on no thread. Until then the
- * thread's ⋯ is the one place that offers Add tag (`ThreadTagsHost.unused`).
+ * thread's ⋯ is the one place that offers Add tag (`ThreadTagsHost.unused`). This is what the window sees now; the
+ * Inbox's own mark (the list's `tags_used`) keeps it true after the tags go. `shown`: `tagsSectionShown`, when the
+ * caller has it already.
  */
-export function tagsUsed(tags: readonly InboxInitiative[], rows: readonly InboxListRow[], tagsOf: RowTags = ownTags, also: { open?: readonly string[]; projects?: readonly (readonly string[] | undefined)[] } = {}): boolean {
-  if (tagsSectionShown(tags, rows, tagsOf)) return true;
+export function tagsUsed(tags: readonly InboxInitiative[], rows: readonly InboxListRow[], tagsOf: RowTags = ownTags, also: { open?: readonly string[]; projects?: readonly (readonly string[] | undefined)[]; shown?: boolean } = {}): boolean {
+  if (also.shown ?? tagsSectionShown(tags, rows, tagsOf)) return true;
   const live = new Set(tags.map((tag) => tag.id));
   const holds = (ids: readonly string[] | undefined) => !!ids?.some((id) => live.has(id));
   return holds(also.open) || (also.projects ?? []).some(holds);

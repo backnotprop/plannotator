@@ -8,7 +8,8 @@
  *  - then the row menu offers Add tag: a second thread ticked into the same tag; the menu stays open while ticking;
  *  - the tag's list (`#tag=`): its threads in the Inbox's groups, the header's "2 threads · 2 projects"; Remove from
  *    takes a thread out; Inbox leaves the list;
- *  - right-click the sidebar tag: Rename in place; Delete tag, then Undo brings it back with its thread.
+ *  - right-click the sidebar tag: Rename in place; Delete tag, then Undo brings it back with its thread;
+ *  - the last tag deleted for good: a fresh page's row menu still offers Add tag (once used, always).
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -161,9 +162,29 @@ test('a sidebar tag renames in place, and Delete tag’s Undo brings it back wit
   await page.locator('[data-tag-menu] [data-tag-action="delete"]').click();
   await expect(toast(page)).toContainText('Deleted');
   await expect(page.locator('[data-tags-section]')).toHaveCount(0);
+  // Once used, always: with no tag left the row menu still offers Add tag.
+  await rowButton(page, threads.index).click({ button: 'right' });
+  await expect(rowMenu(page).locator('[data-add-tag-item]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(rowMenu(page)).toHaveCount(0);
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(tagRows(page)).toHaveText(['Ship 0.29']);
   await tagRows(page).first().click();
   await expect(rowButton(page, threads.notes)).toBeVisible();
+  expect(world.errors).toEqual([]);
+});
+
+test('the last tag deleted for good: a fresh page still offers Add tag in the row menu (the Inbox keeps the person’s use)', async () => {
+  const { page, threads } = world;
+  await tagRows(page).first().click({ button: 'right' });
+  await page.locator('[data-tag-menu] [data-tag-action="delete"]').click();
+  await expect(toast(page)).toContainText('Deleted');
+  await page.goto(world.url);
+  await page.reload();
+  await expect(rowButton(page, threads.index)).toBeVisible();
+  await expect(page.locator('[data-tags-section]')).toHaveCount(0);
+  await rowButton(page, threads.index).click({ button: 'right' });
+  await expect(rowMenu(page).locator('[data-add-tag-item]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
   expect(world.errors).toEqual([]);
 });
