@@ -53,7 +53,7 @@
   --ib-soft-labels: ;            /* small labels in sentence case at 12 px (today's: 11 px capitals, spaced out) */
   --ib-soft-shape: ;             /* Soft's rounder corners on rows, controls, menus and surfaces (today's radii) */
   --ib-soft-float: ;             /* floating surfaces (menus, dialogs, popovers, the toast, a row's action): Soft's shadow and no outline (today's: an outline and a drop shadow) */
-  --ib-soft-hover: ;             /* hover fills where today has none, Soft's hover colours, and 140 ms fades (today's hovers) */
+  --ib-soft-hover: ;             /* hover fills where today has none, Soft's hover colours, and hovers that land at once (today's: 150 ms fades) */
   --ib-soft-chip: ;              /* chips: the thread chip and the search field's key hint as grey pills (today's: an outlined monospace tag, an outlined key; the chip's face changes how a phone's chip wraps) */
   --ib-soft-hbtns: ;             /* the thread header's buttons: borderless, the label in the text colour (today's: outlined, the pressed one in the accent) */
   --ib-soft-foot: ;              /* the thread's foot: Reply, Looks good and Send as filled pills, the reply box's soft glow and pill chips (today's: outlined buttons, a 3 px ring) */
@@ -273,11 +273,12 @@
   --ib-fs-104: max(11px, calc(104px * var(--ib-type) / 14));
   --ib-fs-132: max(11px, calc(132px * var(--ib-type) / 14));
   --ib-fs-16-in: max(16px, calc(16px * var(--ib-type) / 14));
-  /* Hovers and fades (--ib-soft-hover). Today's fade is ui's global one (packages/ui/theme.css `*`). */
+  /* Hovers (--ib-soft-hover): a hover's fill and colour land at once, no fade (owner, 2026-12-08: a hover that fades
+     "feels slow"). Today's fade is ui's global one (packages/ui/theme.css `*`). */
   --ib-ui-fade: color 150ms cubic-bezier(0.4, 0, 0.2, 1), background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), border-color 150ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --ib-hover-s: var(--ib-soft-hover) var(--ib-hover);
-  --ib-fade-s: var(--ib-soft-hover) background-color 140ms ease-out;
-  --ib-fade2-s: var(--ib-soft-hover) background-color 140ms ease-out, color 140ms ease-out;
+  --ib-fade-s: var(--ib-soft-hover) none;
+  --ib-fade2-s: var(--ib-soft-hover) none;
   --ib-side-hover-h: var(--ib-soft-hover) var(--ib-side-hover);
 
   height: 100%;
@@ -290,6 +291,10 @@
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
+/* No colour fade by default in the window: ui's theme.css gives every element a 150 ms fade of its colour, fill,
+   border and shadow (`*`), so a row, a menu item or a choice took 150 ms to light under the pointer. Zero
+   specificity and after theme.css, so it cancels only that: a control's own transition still wins. */
+:where(.pn-inbox, .ib-lightscope) * { transition-property: none; }
 :root.pn-os-linux .pn-inbox {
   font-feature-settings: normal;
   font-variant-alternates: styleset(pn-inter) character-variant(pn-inter-one);
@@ -3083,7 +3088,7 @@ pre code.pn-code[data-keep-layout] {
 /* attachments of any kind: the image gallery in a message, thumbnail and
    download tiles, and the image and code panes (inbox-attachments design,
    2026-10-10). Every tile, image and chip is one control. */
-.ib-att-t { color: inherit; text-decoration: none; transition: border-color 120ms ease, background-color 120ms ease, transform 80ms ease; }
+.ib-att-t { color: inherit; text-decoration: none; transition: transform 80ms ease; }
 .ib-att-t:hover { border-color: color-mix(in oklch, var(--primary) 45%, var(--border)); background: color-mix(in oklch, var(--primary) 4%, var(--card)); }
 .ib-att-t:active { background: color-mix(in oklch, var(--primary) 9%, var(--card)); transform: translateY(0.5px); }
 .ib-att-t .ib-att-text { min-width: 0; }
@@ -7031,7 +7036,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-pane.ib-withfile .ib-art-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
 .ib-art-cell { min-width: 0; }
 .ib-art-w { position: relative; display: flex; min-width: 0; }
-.pn-inbox .ib-art-tile { position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 6px; text-align: left; color: inherit; text-decoration: none; border-radius: var(--ib-lr-lg); background: var(--ib-raise); transition: background-color 120ms ease, box-shadow 120ms ease; }
+.pn-inbox .ib-art-tile { position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 6px; text-align: left; color: inherit; text-decoration: none; border-radius: var(--ib-lr-lg); background: var(--ib-raise); }
 .pn-inbox .ib-art-tile:hover { background: color-mix(in oklch, var(--foreground) 6%, var(--ib-raise)); }
 .pn-inbox .ib-art-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .pn-inbox .ib-art-tile.ib-art-current { box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 65%, transparent); background: color-mix(in oklch, var(--primary) 7%, var(--ib-raise)); }
@@ -7106,7 +7111,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-tl-text { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-tl-name { font-weight: 600; }
 .ib-tl-tail { flex: none; max-width: 45%; margin-left: auto; padding-left: 12px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
-@media (prefers-reduced-motion: reduce) { .pn-inbox .ib-art-tile { transition: none; } }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-art-grid, .ib-pane.ib-withfile .ib-art-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .pn-inbox a.ib-tl-a { min-height: 40px; font-size: var(--ib-fs-14, 14px); }
@@ -7213,7 +7217,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-two .ib-dm-chl { font-size: var(--ib-fs-18, 18px); }
 .ib-dm-two .ib-dm-dot { display: none; }
 .ib-dm-two .ib-dm-rec { flex-basis: 100%; order: 3; width: max-content; flex: none; }
-.ib-dm-choice { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 16px; border-radius: var(--ib-lr-md, 9px); border: 1px solid var(--border); background: var(--card); cursor: pointer; transition: border-color 120ms ease-out, background-color 120ms ease-out; }
+.ib-dm-choice { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 16px; border-radius: var(--ib-lr-md, 9px); border: 1px solid var(--border); background: var(--card); cursor: pointer; }
 .ib-dm-choice:hover { border-color: color-mix(in oklab, var(--primary) 45%, var(--border)); }
 .ib-dm-choice[data-recommended] { border-color: color-mix(in oklab, var(--primary) 40%, var(--border)); }
 .ib-dm-two .ib-dm-choice[data-recommended] { background: color-mix(in oklab, var(--primary) 7%, var(--card)); }
@@ -7301,7 +7305,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-pill .ib-btn { height: 30px; border-radius: 999px; }
 @media (prefers-reduced-motion: reduce) {
   .ib-dm-card, .ib-dm-card[data-stamped], .ib-dm-stamp, .ib-dm-endmark { animation: none; }
-  .ib-dm-dots i, .ib-dm-choice { transition: none; }
+  .ib-dm-dots i { transition: none; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* Full screen down to the keyboard's top while it is up (`--ib-vvh`), so a note or an answer is never under it. */
