@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { INBOX_CLOUD_SESSION_KINDS, INBOX_CLOUD_WAKE_ROUTES, inboxCloudSessionKindOf, type InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
+import { INBOX_CLOUD_WAKE_ROUTES, type InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentTest, type CloudAgentsModel } from '../api';
 import { Icon } from '../icons';
 import { errorText, noEnter, wakeHintOf } from './cloudShared';
@@ -23,8 +23,7 @@ export function CloudWakeRow({ agent, onModel }: { agent: InboxCloudAgentView; o
   const opener = useRef<HTMLButtonElement>(null);
   const route = INBOX_CLOUD_WAKE_ROUTES[agent.preset];
   if (route === 'session') {
-    const kind = inboxCloudSessionKindOf(agent.preset);
-    if (!agent.wakes_through) return <CloudLine k="Wake" v={`${kind ? INBOX_CLOUD_SESSION_KINDS[kind].unavailable : 'This computer can’t wake them'}, so replies don’t wake these sessions. A session sees them the next time it reads its thread.`} data={{ 'data-cloud-checks-itself': '' }} />;
+    if (!agent.wakes_through) return <CloudLine k="Wake" v={`${agent.wake_blocked ?? 'This computer can’t wake them'}, so replies don’t wake these sessions. A session sees them the next time it reads its thread.`} data={{ 'data-cloud-checks-itself': '' }} />;
     return <TestLine agent={agent} onModel={onModel} k="Wake" idle={`Wakes through ${agent.wakes_through}`} />;
   }
   if (route === 'self') {

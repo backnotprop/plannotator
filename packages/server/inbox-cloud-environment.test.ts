@@ -365,7 +365,8 @@ describe("an environment that starts sessions", () => {
     const sent = await e.write("Fix the flaky login test.", "n1");
     const threadId = sent.json.thread_id as string;
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "uncertain");
-    const late = e.as({ kind: "claude-code", id: "cse_01Late00000001", repo: "acme/api", branch: "main" });
+    const ref = /--started ([a-f0-9]{12}) /.exec(e.claude.runs[0]!.args[1]!)![1]!;
+    const late = e.as({ kind: "claude-code", id: "cse_01Late00000001", repo: "acme/api", branch: "main", started: ref });
     await late("send_message", { body: "On it.", reply_to: threadId, idempotency_key: "s1" });
     expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
     const root = (await e.w.thread(threadId)).messages[0]!;
@@ -376,7 +377,7 @@ describe("an environment that starts sessions", () => {
 
   test.skipIf(process.platform === "win32")("the real runner reports a checkout that is gone as a failed start", async () => {
     const waker = createClaudeCodeSessionWaker({ run: runClaudeAt(() => "/bin/sh"), onPath: () => true });
-    const started = await waker.start!({ text: "Fix it.", cwd: join(tmpdir(), "plannotator-no-such-checkout") }, 10_000);
+    const started = await waker.start!({ text: "Fix it.", root: join(tmpdir(), "plannotator-no-such-checkout") }, 10_000);
     expect(started.kind).toBe("failed");
   });
 
@@ -388,7 +389,7 @@ describe("an environment that starts sessions", () => {
     writeFileSync(cli, `#!/bin/sh\nif ! test -t 1; then echo "Error: --cloud requires an interactive terminal."; exit 1; fi\nprintf '%s\\n%s\\n%s\\n' "$#" "$2" "$PWD" > "${root}/seen"\nprintf 'Created cloud session: Ready\\r\\nView: https://claude.ai/code/session_01Real00000001?from=cli\\r\\n'\n`);
     chmodSync(cli, 0o755);
     const waker = createClaudeCodeSessionWaker({ run: runClaudeAt(() => cli), onPath: () => true });
-    const started = await waker.start!({ text: "Fix it.\nThread id: msg_1", cwd: root }, 10_000);
+    const started = await waker.start!({ text: "Fix it.\nThread id: msg_1", root }, 10_000);
     expect(started).toEqual({ kind: "started", id: "session_01Real00000001", run_url: "https://claude.ai/code/session_01Real00000001" });
     expect(readFileSync(join(root, "seen"), "utf8")).toBe(`2\nFix it.\nThread id: msg_1\n${root}\n`);
   });

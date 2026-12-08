@@ -17,6 +17,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { cloudAgentLaunches, cloudAgentRunning, cloudAgentWakes, cloudSessionPending, hasCloudWake, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
+import { cloudCheckoutOf } from "./inbox-cloud-checkout";
 import { postCloudWebhook, type CloudPostResult } from "./inbox-cloud-post";
 import { defaultCloudSessionWakers, sendToCloudSession, type InboxCloudSessionSend, type InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
 import { swarmNoticeOf } from "./inbox-swarm-wake";
@@ -161,7 +162,9 @@ export function createInboxCloudWake(options: {
     for (const item of items) setWake(item, agent.session, { state: "sending", name: agent.name, preset: agent.preset, at: iso(at) });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
     const target = cloudAgentLaunches(agent, wakers) ? sessionStartedFor(agent, threadId, thread.thread_name || thread.subject || "") : agent;
+    const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
     const input = {
+      ...(starts ? { started: target.session.slice("cloud.".length) } : {}),
       name: target?.name ?? agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
       items: items.map(wakeItem),
@@ -170,14 +173,15 @@ export function createInboxCloudWake(options: {
     const waker = target && isCloudSessionChild(target) ? wakers[target.remote.kind] : undefined;
     let viaSession: InboxCloudSessionSend | null = null;
     if (!target) viaSession = { kind: "failed", words: "this thread's project is not a git checkout. Set a folder for new sessions in Settings → Cloud agents" };
-    else if (isCloudSessionChild(target) && waker && cloudSessionPending(target)) {
+    else if (starts && waker) {
       try {
-        const started = await waker.start!({ text: inboxCloudWakeText(input), cwd: target.launch_root! }, options.timeoutMs ?? START_TIMEOUT_MS);
+        const started = await waker.start!({ text: inboxCloudWakeText(input), root: target.launch_root!, ...cloudCheckoutOf(target.launch_root!) }, options.timeoutMs ?? START_TIMEOUT_MS);
         if (started.kind === "started") {
           agents.launched(target.session, started.id);
           viaSession = { kind: "started", ...(started.run_url ? { run_url: started.run_url } : {}) };
         } else {
-          if (started.kind === "timeout") agents.markLost(target.session);
+          // A start that ran out of time may have made a session. Its first call sends this start's reference and takes this agent.
+          if (started.kind === "timeout") agents.markEnded(target.session);
           viaSession = started;
         }
       } catch (error) {

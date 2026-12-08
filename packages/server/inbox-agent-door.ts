@@ -1,5 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { INBOX_CLOUD_SESSION_KINDS, INBOX_CLOUD_PRESET_NAMES, inboxCloudHostOf, inboxCloudSessionKindOf, type InboxCloudSessionIdentity, type InboxCloudSessionKindId } from "@plannotator/core/inbox-cloud";
+import { INBOX_CLOUD_SESSION_KINDS, INBOX_CLOUD_STARTED_REF, INBOX_CLOUD_PRESET_NAMES, inboxCloudHostOf, inboxCloudSessionKindOf, type InboxCloudSessionIdentity, type InboxCloudSessionKindId } from "@plannotator/core/inbox-cloud";
 import type { InboxProject } from "@plannotator/core/inbox-types";
 import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import type { InboxDevice } from "@plannotator/shared/inbox/devices";
@@ -73,11 +73,12 @@ const hint = (value: unknown) => (typeof value === "string" && value.trim() !== 
 
 function cloudSessionOf(value: unknown, kind: InboxCloudSessionKindId): InboxCloudSessionIdentity | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const given: { kind?: unknown; id?: unknown; repo?: unknown; branch?: unknown } = value;
+  const given: { kind?: unknown; id?: unknown; repo?: unknown; branch?: unknown; started?: unknown } = value;
   if (given.kind !== kind || typeof given.id !== "string" || !INBOX_CLOUD_SESSION_KINDS[kind].id.test(given.id)) return null;
   const repo = hint(given.repo);
   const branch = hint(given.branch);
-  return { kind, id: given.id, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };
+  const started = typeof given.started === "string" && INBOX_CLOUD_STARTED_REF.test(given.started) ? given.started : undefined;
+  return { kind, id: given.id, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(started ? { started } : {}) };
 }
 
 /**

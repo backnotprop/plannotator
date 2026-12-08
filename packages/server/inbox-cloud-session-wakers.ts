@@ -15,13 +15,16 @@ export type InboxCloudSessionStart = { kind: "started"; id: string; run_url?: st
 export interface InboxCloudSessionStartInput {
   /** The first prompt. */
   text: string;
-  /** The checkout whose remote the session clones. */
-  cwd: string;
+  /** The checkout on this computer the session is for. */
+  root: string;
+  /** Its `owner/name` and branch, for a host that starts from a repository and not a folder. */
+  repo?: string;
+  branch?: string;
 }
 
 export interface InboxCloudSessionWaker {
-  /** Whether it can wake one now. While false, a session sees replies only when it next reads its thread. */
-  available(): boolean;
+  /** Why it can't wake or start one now, for Settings, else null. While blocked, a session sees replies only when it next reads its thread. */
+  blocked(): string | null;
   /** What the wake goes through, for Settings ("Wakes through …"). */
   through: string;
   /** Queue `text` into the session. It answers `gone` for a session that is archived or does not exist, which then reads ended. */

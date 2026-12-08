@@ -64,7 +64,7 @@ export function claudeCloudStartOf(output: string): { id: string } | { words: st
 async function startClaudeCodeSession(run: ClaudeCloudRun, input: InboxCloudSessionStartInput, timeoutMs: number): Promise<InboxCloudSessionStart> {
   const bytes = new TextEncoder().encode(input.text);
   const text = bytes.length > ARGUMENT_BYTES ? new TextDecoder().decode(bytes.slice(0, ARGUMENT_BYTES)).replace(/\uFFFD+$/, "") : input.text;
-  const ran = await run(["--cloud", text], "", timeoutMs, input.cwd, true);
+  const ran = await run(["--cloud", text], "", timeoutMs, input.root, true);
   if (ran.kind === "timeout") return { kind: "timeout" };
   if (ran.kind === "not_found") return { kind: "failed", words: "Claude Code is not on this computer's PATH." };
   const answer = claudeCloudStartOf(ran.stdout);
@@ -145,7 +145,7 @@ export function claudeOnPath(): boolean {
 export function createClaudeCodeSessionWaker(options: { run?: ClaudeCloudRun; onPath?: () => boolean } = {}): InboxCloudSessionWaker {
   const run = options.run ?? runClaude;
   return {
-    available: options.onPath ?? (() => claudeOnPath()),
+    blocked: () => ((options.onPath ?? claudeOnPath)() ? null : "Claude Code isn’t on this computer’s PATH"),
     through: "your Claude login on this computer",
     send: (target, text, timeoutMs) => sendToClaudeCodeSession(run, target.id, text, timeoutMs),
     ...(process.platform === "win32" ? {} : { start: (input: InboxCloudSessionStartInput, timeoutMs: number) => startClaudeCodeSession(run, input, timeoutMs) }),

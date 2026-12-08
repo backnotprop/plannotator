@@ -786,6 +786,8 @@ export const INBOX_CALL_USAGE = [
   "",
   "--session <id>  Who is calling, when your Tidy gave you the value. Otherwise the session",
   "                this shell names, else nobody in particular (as a raw MCP client).",
+  "--started <ref> In a cloud session the Inbox started: the reference its first message",
+  "                gave you, on your first call only.",
   "",
   "stdout is the result as one JSON value, and nothing on failure. Pass an idempotency_key",
   "on each send_message and card create, so a rerun cannot post twice.",

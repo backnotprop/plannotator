@@ -80,8 +80,8 @@ describe("one environment pairing for many cloud sessions, through the relay und
     expect(paired.status).toBe(200);
     pairingString = paired.json.pairing;
     parent = paired.json.agent.session;
-    expect(paired.json.setup.kind).toBe("claude-environment");
-    expect(paired.json.setup.variable).toBe(`PLANNOTATOR_PAIRING=${pairingString}`);
+    expect(paired.json.setup.kind).toBe("steps");
+    expect(paired.json.setup.steps[0]).toMatchObject({ id: "variable", text: `PLANNOTATOR_PAIRING=${pairingString}` });
   }, 120_000);
 
   afterAll(async () => {

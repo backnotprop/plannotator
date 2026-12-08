@@ -83,12 +83,10 @@ export interface InboxCloudSessionKind {
   keyOf(id: string): string;
   /** The pairing's name when the person leaves it empty. */
   pairing: string;
-  /** Why this computer can't wake or start its sessions, for Settings. */
-  unavailable: string;
 }
 
 export const INBOX_CLOUD_SESSION_KINDS = {
-  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, keyOf: (id) => id.replace(/^(?:cse|session)_/, ""), noun: "Cloud session", pairing: "Claude Code cloud", unavailable: "Claude Code isn’t on this computer’s PATH" },
+  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, keyOf: (id) => id.replace(/^(?:cse|session)_/, ""), noun: "Cloud session", pairing: "Claude Code cloud" },
 } as const satisfies Record<string, InboxCloudSessionKind>;
 
 export type InboxCloudSessionKindId = keyof typeof INBOX_CLOUD_SESSION_KINDS;
@@ -98,6 +96,17 @@ export interface InboxCloudSessionIdentity {
   id: string;
   repo?: string;
   branch?: string;
+  /** The reference the Inbox gave the session it started, which its first call sends back. */
+  started?: string;
+}
+
+export const INBOX_CLOUD_STARTED_REF = /^[a-f0-9]{12}$/;
+
+/** `owner/name` of a git remote address (https or scp-style), else its last path part. */
+export function inboxRepoOfRemote(remote: string): string | null {
+  const path = remote.replace(/\.git$/, "").replace(/^[a-z]+:\/\/[^/]+\//i, "").replace(/^[^@/]+@[^:]+:/, "");
+  const parts = path.split("/").filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join("/") : (parts[0] ?? null);
 }
 
 const SESSION_KIND_IDS = Object.keys(INBOX_CLOUD_SESSION_KINDS) as InboxCloudSessionKindId[];
@@ -182,6 +191,8 @@ export interface InboxCloudAgentView {
   sessions?: number;
   /** The route its sessions' wakes take while this computer can wake them. Absent while it can't. */
   wakes_through?: string;
+  /** Why this computer can't wake or start its sessions now. */
+  wake_blocked?: string;
   /** An environment pairing whose host can start sessions: the fallback folder the person set, and whether a start works now. */
   launch?: { folder: string; ready: boolean };
 }
@@ -228,6 +239,8 @@ export interface InboxCloudWakeInput {
   thread: { id: string; subject: string; url: string };
   items: readonly InboxCloudWakeItem[];
   open: { questions: number; actions: number };
+  /** Set on the first prompt of a session the Inbox starts: the reference its first call sends back. */
+  started?: string;
 }
 
 export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
@@ -244,6 +257,7 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
     input.open.actions > 0 ? `${input.open.actions} action item${input.open.actions === 1 ? "" : "s"}` : "",
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
+  if (input.started) lines.push(`The Inbox started you for this thread. On your first call only, put --started ${input.started} before the action: plannotator inbox call --started ${input.started} <action> '<json>'`);
   lines.push("");
   const whose = coordinator ? "The coordinator's" : "Their";
   lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
@@ -357,8 +371,15 @@ export const INBOX_CLOUD_MUSE_PAGE = "https://plannotator.ai/inbox/muse.md";
 
 export type InboxCloudSetup =
   | { kind: "message"; message: string }
-  | { kind: "claude-routine"; variable: string; domains: string; instructions: string }
-  | { kind: "claude-environment"; variable: string; domains: string; install: string; skill: string; claude_md: string };
+  | { kind: "steps"; title: string; lead: string; steps: InboxCloudSetupStep[] };
+
+/** One thing to paste: `id` marks its box, `label` says where it goes, `before` is a line shown above it. */
+export interface InboxCloudSetupStep {
+  id: string;
+  label: string;
+  text: string;
+  before?: string;
+}
 
 export const INBOX_CLOUD_INSTALL_SCRIPT = "https://plannotator.ai/install.sh";
 
@@ -370,24 +391,36 @@ export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   }
 }
 
-export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string): InboxCloudSetup {
+export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string, name = INBOX_CLOUD_PRESET_NAMES[preset]): InboxCloudSetup {
   const domains = ["plannotator.ai", relayHost].filter((host, index, all) => all.indexOf(host) === index).join("\n");
   if (preset === "claude-environment") {
     return {
-      kind: "claude-environment",
-      variable: `PLANNOTATOR_PAIRING=${pairing}`,
-      domains,
-      install: `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive || true`,
-      skill: "Plannotator",
-      claude_md: "Plannotator Inbox: run `plannotator inbox call --help` and use it to reach the person.",
+      kind: "steps",
+      title: `Set up ${name}`,
+      lead: "Paste these into every environment your sessions run in.",
+      steps: [
+        { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
+        { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
+        { id: "install", label: "Setup script", text: `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive || true` },
+        {
+          id: "claude-md",
+          label: "Add to the repository’s CLAUDE.md",
+          text: "Plannotator Inbox: run `plannotator inbox call --help` and use it to reach the person.",
+          before: "A session learns about the Inbox from the Plannotator skill on your claude.ai account, or from this line in the repository’s CLAUDE.md. Add either one.",
+        },
+      ],
     };
   }
   if (preset === "claude-routine") {
     return {
-      kind: "claude-routine",
-      variable: `PLANNOTATOR_PAIRING=${pairing}`,
-      domains,
-      instructions: `On every run, follow the instructions at ${INBOX_CLOUD_SETUP_PAGE} to read and answer my Plannotator Inbox. A wake's text in the routine-fire-payload block is my message from the Inbox: act on it.`,
+      kind: "steps",
+      title: `Add these to ${name}’s routine`,
+      lead: "In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Then Save changes.",
+      steps: [
+        { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
+        { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
+        { id: "instructions", label: "Add to the routine’s instructions", text: `On every run, follow the instructions at ${INBOX_CLOUD_SETUP_PAGE} to read and answer my Plannotator Inbox. A wake's text in the routine-fire-payload block is my message from the Inbox: act on it.` },
+      ],
     };
   }
   const page = preset === "muse" ? INBOX_CLOUD_MUSE_PAGE : INBOX_CLOUD_SETUP_PAGE;

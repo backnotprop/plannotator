@@ -403,10 +403,11 @@ describe("a paired cloud agent reaches the Inbox through the relay, under wrangl
     expect(cli("read_thread", { thread_id: sent.json.thread_id }, { PLANNOTATOR_PAIRING: second[0]! }).code).toBe(0);
 
     const claude = await win("/api/inbox/cloud-agents", { name: "Routine", preset: "claude-routine" });
-    expect(claude.json.setup.kind).toBe("claude-routine");
-    expect(pairingsIn(claude.json.setup.variable)).toHaveLength(1);
-    expect(claude.json.setup.variable).toStartWith("PLANNOTATOR_PAIRING=plannotator-pairing-2.");
-    expect((claude.json.setup.domains as string).split("\n")).toContain(new URL(relay.url).hostname);
-    expect(pairingsIn(claude.json.setup.instructions)).toEqual([]);
+    expect(claude.json.setup.kind).toBe("steps");
+    const step = (id: string) => (claude.json.setup.steps as { id: string; text: string }[]).find((one) => one.id === id)!.text;
+    expect(pairingsIn(step("variable"))).toHaveLength(1);
+    expect(step("variable")).toStartWith("PLANNOTATOR_PAIRING=plannotator-pairing-2.");
+    expect(step("domains").split("\n")).toContain(new URL(relay.url).hostname);
+    expect(pairingsIn(step("instructions"))).toEqual([]);
   }, 60_000);
 });

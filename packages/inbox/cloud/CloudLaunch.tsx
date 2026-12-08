@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { INBOX_CLOUD_SESSION_KINDS, inboxCloudSessionKindOf, type InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
+import type { InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { Icon } from '../icons';
 import { errorText, noEnter } from './cloudShared';
@@ -28,8 +28,7 @@ export function CloudLaunchRow({ agent, onModel }: { agent: InboxCloudAgentView;
       />
     );
   }
-  const kind = inboxCloudSessionKindOf(agent.preset);
-  const unavailable = kind ? INBOX_CLOUD_SESSION_KINDS[kind].unavailable : 'This computer can’t start one';
+  const unavailable = agent.wake_blocked ?? 'This computer can’t start one';
   const said = !launch.ready
     ? `${unavailable}, so a message to this pairing can’t start a session.`
     : launch.folder

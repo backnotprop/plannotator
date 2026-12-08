@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { InboxCloudAgentView, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { Icon } from '../icons';
@@ -37,25 +37,16 @@ export function CloudSetup({ agent, setup, busy, onRetry, onDone }: { agent: Inb
           <p className="ib-cl-step-t">Send this to {agent.name}. It sets itself up.</p>
           <CopyBox text={setup.message} data="message" label="Shown only now." primary={!connected} />
         </>
-      ) : setup.kind === 'claude-environment' ? (
-        <>
-          <p className="ib-cl-step-t">Set up {agent.name}</p>
-          <p className="ib-cl-p">Paste these into every environment your sessions run in.</p>
-          <CopyBox text={setup.variable} data="variable" label="Environment variables · shown only now" />
-          <CopyBox text={setup.domains} data="domains" label="Network access: Limited. Allowed domains" />
-          <CopyBox text={setup.install} data="install" label="Setup script" />
-          <p className="ib-cl-p">
-            A session learns about the Inbox from the {setup.skill} skill on your claude.ai account, or from this line in the repository’s CLAUDE.md. Add either one.
-          </p>
-          <CopyBox text={setup.claude_md} data="claude-md" label="Add to the repository’s CLAUDE.md" />
-        </>
       ) : (
         <>
-          <p className="ib-cl-step-t">Add these to {agent.name}’s routine</p>
-          <p className="ib-cl-p">In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Then Save changes.</p>
-          <CopyBox text={setup.variable} data="variable" label="Environment variables · shown only now" />
-          <CopyBox text={setup.domains} data="domains" label="Network access: Limited. Allowed domains" />
-          <CopyBox text={setup.instructions} data="instructions" label="Add to the routine’s instructions" />
+          <p className="ib-cl-step-t">{setup.title}</p>
+          <p className="ib-cl-p">{setup.lead}</p>
+          {setup.steps.map((step) => (
+            <Fragment key={step.id}>
+              {step.before && <p className="ib-cl-p">{step.before}</p>}
+              <CopyBox text={step.text} data={step.id} label={step.label} />
+            </Fragment>
+          ))}
         </>
       )}
       <div className="ib-cl-step-f">
