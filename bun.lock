@@ -300,7 +300,7 @@
     },
     "packages/core": {
       "name": "@plannotator/core",
-      "version": "0.25.41",
+      "version": "0.25.42",
       "dependencies": {
         "croner": "11.0.0",
       },
@@ -500,7 +500,7 @@
     },
     "packages/ui": {
       "name": "@plannotator/ui",
-      "version": "0.71.2",
+      "version": "0.71.3",
       "dependencies": {
         "@base-ui/react": "^1.9.0",
         "@codemirror/autocomplete": "^6.20.3",
@@ -522,7 +522,7 @@
         "@lezer/highlight": "^1.2.5",
         "@pierre/diffs": "1.7.2",
         "@plannotator/atomic-editor": "^0.9.0",
-        "@plannotator/core": "0.25.41",
+        "@plannotator/core": "0.25.42",
         "@plannotator/diagrams": "0.1.0",
         "@plannotator/markdown-editor": "^0.5.0",
         "@plannotator/web-highlighter": "^0.8.2",
