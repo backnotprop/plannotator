@@ -18,7 +18,7 @@ afterEach(() => {
 describe.if(hasDom)('AISettingsTab deferred model discovery', () => {
   test('starts discovery only when a user clicks a provider, never on open', async () => {
     const { AISettingsTab } = tabModule!;
-    const activated: string[] = [];
+    const activated: Array<{ id: string; options?: { picked?: boolean } }> = [];
     const selected: Array<string | null> = [];
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -33,7 +33,7 @@ describe.if(hasDom)('AISettingsTab deferred model discovery', () => {
           ]}
           selectedProviderId="codex-sdk"
           onProviderChange={(id) => selected.push(id)}
-          onActivateProvider={(id) => activated.push(id)}
+          onActivateProvider={(id, options) => activated.push({ id, options })}
         />,
       ),
     );
@@ -50,6 +50,6 @@ describe.if(hasDom)('AISettingsTab deferred model discovery', () => {
     });
 
     expect(selected).toEqual(['antigravity-sdk']);
-    expect(activated).toEqual(['antigravity-sdk']);
+    expect(activated).toEqual([{ id: 'antigravity-sdk', options: { picked: true } }]);
   });
 });

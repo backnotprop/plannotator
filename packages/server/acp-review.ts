@@ -38,7 +38,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, realPathInside, type AcpClientInfo } from "@plannotator/acp-client/client";
+import { AcpClient, READ_ONLY_MODE_IDS, acpSignedOut, enterReadOnlyMode, readEffortSelect, readModelSelect, realPathInside, type AcpClientInfo } from "@plannotator/acp-client/client";
 import { claudeJobAdmitsPlainCommand } from "./claude-review";
 import type { AcpReviewEvent } from "./marker-review";
 
@@ -54,12 +54,8 @@ export const ACP_REVIEW_CANCEL_GRACE_MS = 1_000;
 /** The run line's error when agy has no sign-in (the review job's words). */
 export const ACP_REVIEW_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
 
-/** agy's answer for no credentials: ACP's "authentication required" code with words about sign-in (inbox-launch-antigravity.ts antigravitySignedOut). */
-export function acpReviewSignedOut(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  const message = err instanceof Error ? err.message : typeof (err as { message?: unknown } | null)?.message === "string" ? String((err as { message: string }).message) : String(err);
-  return code === ACP_AUTH_REQUIRED_CODE && /auth|credential|sign.?in|log.?in/i.test(message);
-}
+/** agy's answer for no credentials: ACP's "authentication required" code with words about sign-in (shared with Ask AI in @plannotator/acp-client/client). */
+export const acpReviewSignedOut = acpSignedOut;
 
 // ---------------------------------------------------------------------------
 // Permissions
@@ -74,13 +70,7 @@ interface ToolCallSeen {
 /** Kinds allowed only for a path inside the review's folder. */
 const PATH_KINDS: ReadonlySet<string> = new Set(["read", "search"]);
 
-/**
- * Session modes that ask before changing anything, the ids this codebase
- * already knows (packages/acp-client/agents.ts): codex-acp's `read-only` and
- * claude-agent-acp's `plan`. Antigravity's own mode ids are not documented; a
- * review selects one of these only when its session offers it.
- */
-export const READ_ONLY_MODE_IDS: readonly string[] = ["read-only", "plan"];
+export { READ_ONLY_MODE_IDS };
 
 const COMMAND_FIELDS = ["command", "commandLine", "CommandLine", "cmd"] as const;
 const ARGS_FIELDS = ["args", "argv", "arguments"] as const;
@@ -435,30 +425,18 @@ export class AcpReviewProcess extends EventEmitter {
    * the agent's own mode. Returns the config options after any change.
    */
   private async enterReadOnlyMode(client: AcpClient, sessionId: string, modes: SessionModeState | null | undefined, configOptions: readonly SessionConfigOption[] | null | undefined): Promise<readonly SessionConfigOption[] | null | undefined> {
-    const select = readModeSelect(configOptions);
-    const current = select?.current ?? modes?.currentModeId;
-    if (current && READ_ONLY_MODE_IDS.includes(current)) {
-      this.emitEvent({ type: "session", note: `Antigravity is in its ${current} mode` });
-      return configOptions;
-    }
-    const viaConfig = select ? READ_ONLY_MODE_IDS.find((id) => select.options.some((o) => o.value === id)) : undefined;
-    const viaModes = !viaConfig && modes ? READ_ONLY_MODE_IDS.find((id) => modes.availableModes.some((m) => m.id === id)) : undefined;
     try {
-      if (select && viaConfig) {
-        const after = await client.setConfigOption(sessionId, select.configId, viaConfig);
-        this.emitEvent({ type: "session", note: `Antigravity is in its ${viaConfig} mode` });
-        return after;
-      }
-      if (viaModes) {
-        await client.setMode(sessionId, viaModes);
-        this.emitEvent({ type: "session", note: `Antigravity is in its ${viaModes} mode` });
+      const result = await enterReadOnlyMode(client, sessionId, modes, configOptions);
+      if (result.status === "none") {
+        this.emitEvent({ type: "session", note: "Antigravity offers no read-only mode; it runs in its own mode and asks before it writes" });
         return configOptions;
       }
-      this.emitEvent({ type: "session", note: "Antigravity offers no read-only mode; it runs in its own mode and asks before it writes" });
+      this.emitEvent({ type: "session", note: `Antigravity is in its ${result.mode} mode` });
+      return result.configOptions;
     } catch (err) {
       this.emitEvent({ type: "session", note: `Antigravity stayed in its own mode: ${err instanceof Error ? err.message : String(err)}` });
+      return configOptions;
     }
-    return configOptions;
   }
 
   /** Choose the requested model and effort when the session offers them; say so when it does not. */

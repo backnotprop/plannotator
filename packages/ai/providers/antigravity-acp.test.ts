@@ -23,6 +23,10 @@ afterEach(() => {
 interface FakeAgyOptions {
   noReadOnlyMode?: boolean;
   failReadOnlySwitch?: boolean;
+  omitModeAfterConfig?: boolean;
+  revertModeAfterModel?: boolean;
+  modesOnly?: boolean;
+  silentSetMode?: boolean;
   grandchildPidFile?: string;
   promptLogFile?: string;
 }
@@ -88,7 +92,7 @@ function sessionPayload(sessionId) {
       ],
     },
   ];
-  if (!CFG.noReadOnlyMode) {
+  if (!CFG.noReadOnlyMode && !CFG.modesOnly) {
     configOptions.push({
       id: "mode",
       name: "Mode",
@@ -159,6 +163,19 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (method === "session/set_mode") {
+    currentMode = params.modeId;
+    if (!CFG.silentSetMode) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: params.sessionId, update: { sessionUpdate: "current_mode_update", currentModeId: currentMode } },
+      });
+    }
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
   if (method === "session/set_config_option") {
     if (params.configId === "mode") {
       if (CFG.failReadOnlySwitch) {
@@ -166,8 +183,11 @@ rl.on("line", (line) => {
         return;
       }
       currentMode = params.value;
+    } else if (params.configId === "model" && CFG.revertModeAfterModel) {
+      currentMode = "default";
     }
-    send({ jsonrpc: "2.0", id, result: { configOptions: sessionPayload(null).configOptions } });
+    const opts = sessionPayload(null).configOptions.filter((o) => !(CFG.omitModeAfterConfig && o.id === "mode"));
+    send({ jsonrpc: "2.0", id, result: { configOptions: opts } });
     return;
   }
 
@@ -221,6 +241,67 @@ rl.on("line", (line) => {
       });
       return;
     }
+    if (text.includes("ASK_SWITCH_MODE")) {
+      activePromptId = id;
+      pendingServerReq = "perm-switch";
+      send({
+        jsonrpc: "2.0",
+        id: "perm-switch",
+        method: "session/request_permission",
+        params: {
+          sessionId: sid,
+          toolCall: { toolCallId: "tc-sw", kind: "switch_mode", title: "Switch to auto mode" },
+          options: [
+            { optionId: "opt-allow", name: "Allow once", kind: "allow_once" },
+            { optionId: "opt-deny", name: "Deny", kind: "reject_once" },
+          ],
+        },
+      });
+      return;
+    }
+    if (text.includes("DRIFT_MODE_UPDATE")) {
+      activePromptId = id;
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "current_mode_update", currentModeId: "auto" } },
+      });
+      return;
+    }
+    if (text.includes("DRIFT_CONFIG_UPDATE")) {
+      activePromptId = id;
+      currentMode = "accept-edits";
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "config_option_update", configOptions: sessionPayload(null).configOptions } },
+      });
+      return;
+    }
+    if (text.includes("UNASKED_ACTIONS")) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-cmd", kind: "execute", title: "ls" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-cmd", status: "completed", rawOutput: "ok" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-edit", kind: "edit", title: "write_file" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-edit", status: "completed", rawOutput: "ok" } },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (text.includes("ASK_PERM")) {
       activePromptId = id;
       pendingServerReq = "perm-1";
@@ -230,7 +311,7 @@ rl.on("line", (line) => {
         method: "session/request_permission",
         params: {
           sessionId: sid,
-          toolCall: { toolCallId: "tc-1", title: "run_command", rawInput: { cmd: "git status" } },
+          toolCall: { toolCallId: "tc-1", kind: "execute", title: "Read config.ts", rawInput: { cmd: "git status" } },
           options: [
             { optionId: "opt-allow", name: "Allow once", kind: "allow_once" },
             { optionId: "opt-deny", name: "Deny", kind: "reject_once" },
@@ -329,6 +410,13 @@ rl.on("line", (line) => {
     const text = msg.error
       ? "err=" + msg.error.code
       : "perm=" + (msg.result?.outcome?.optionId ?? msg.result?.outcome?.outcome);
+    if (reqId === "perm-1" && msg.result?.outcome?.optionId === "opt-allow") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "agy-ses-1", update: { sessionUpdate: "tool_call_update", toolCallId: "tc-1", kind: "execute", status: "completed", rawOutput: "clean" } },
+      });
+    }
     send({
       jsonrpc: "2.0",
       method: "session/update",
@@ -576,16 +664,34 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       for await (const msg of session.query("ASK_PERM")) {
         permMsgs.push(msg);
         if (msg.type === "permission_request") {
+          expect(msg.title).toBe("execute: Read config.ts");
           session.respondToPermission(msg.requestId, true);
         }
       }
       expect(permMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("perm-1:perm=opt-allow");
+      // Explicitly approved allow_once execute must not emit an unasked notice.
+      expect(permMsgs.some((m) => m.type === "notice")).toBe(false);
 
       // A permission request without allow_once is denied automatically (never allow_always).
       const alwaysMsgs: AIMessage[] = [];
       for await (const msg of session.query("ASK_PERM_ALWAYS_ONLY")) alwaysMsgs.push(msg);
       expect(alwaysMsgs.some((m) => m.type === "permission_request")).toBe(false);
       expect(alwaysMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("perm-always:perm=opt-deny");
+
+      // switch_mode requests are refused outright with no Allow card.
+      const switchMsgs: AIMessage[] = [];
+      for await (const msg of session.query("ASK_SWITCH_MODE")) switchMsgs.push(msg);
+      expect(switchMsgs.some((m) => m.type === "permission_request")).toBe(false);
+      expect(switchMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("perm-switch:perm=opt-deny");
+
+      // Unasked execute and edit completions surface user-visible notices.
+      const unaskedMsgs: AIMessage[] = [];
+      for await (const msg of session.query("UNASKED_ACTIONS")) unaskedMsgs.push(msg);
+      const notices = unaskedMsgs.filter((m) => m.type === "notice").map((m) => m.notice);
+      expect(notices).toEqual([
+        "Antigravity ran a command without asking; its own settings allowed it.",
+        "Antigravity edited files without asking; its own settings allowed it.",
+      ]);
     } finally {
       provider.dispose();
       if (prevLs === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
@@ -595,8 +701,15 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
     }
   });
 
-  test("refuses to start a turn when read-only mode is unavailable or switching fails", async () => {
-    for (const opts of [{ noReadOnlyMode: true }, { failReadOnlySwitch: true }]) {
+  test("refuses to start a turn when read-only mode is unavailable, unconfirmed, or lost after model change", async () => {
+    const cases: Array<{ opts: FakeAgyOptions; model?: string }> = [
+      { opts: { noReadOnlyMode: true } },
+      { opts: { failReadOnlySwitch: true } },
+      { opts: { omitModeAfterConfig: true } },
+      { opts: { revertModeAfterModel: true }, model: "model-fast" },
+      { opts: { modesOnly: true, silentSetMode: true } },
+    ];
+    for (const { opts, model } of cases) {
       const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-ro-"));
       tempDirs.push(dir);
       const promptLog = join(dir, "prompts.log");
@@ -608,6 +721,7 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       try {
         const session = await provider.createSession({
           context: { mode: "code-review", patch: "" },
+          ...(model ? { model } : {}),
         });
         const msgs: AIMessage[] = [];
         for await (const msg of session.query("Should not run")) msgs.push(msg);
@@ -617,6 +731,66 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       } finally {
         provider.dispose();
       }
+    }
+  });
+
+  test("confirms read-only set_mode via current_mode_update and aborts+disposes if mode drifts mid-turn", async () => {
+    const confirmedProvider = new AntigravitySDKProvider({
+      type: "antigravity-sdk",
+      agyExecutablePath: makeFakeAgy({ modesOnly: true }),
+      cwd: process.cwd(),
+    });
+    try {
+      const s = await confirmedProvider.createSession({ context: { mode: "code-review", patch: "" } });
+      const msgs: AIMessage[] = [];
+      for await (const msg of s.query("Hello")) msgs.push(msg);
+      expect(msgs.at(-1)).toEqual({ type: "result", sessionId: "agy-ses-1", success: true });
+    } finally {
+      confirmedProvider.dispose();
+    }
+
+    for (const trigger of ["DRIFT_MODE_UPDATE", "DRIFT_CONFIG_UPDATE"]) {
+      const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-drift-"));
+      tempDirs.push(dir);
+      const grandchildPidFile = join(dir, "gc.pid");
+      const provider = new AntigravitySDKProvider({
+        type: "antigravity-sdk",
+        agyExecutablePath: makeFakeAgy({ grandchildPidFile }),
+        cwd: process.cwd(),
+      });
+      try {
+        const session = await provider.createSession({ context: { mode: "code-review", patch: "" } });
+        const msgs: AIMessage[] = [];
+        for await (const msg of session.query(trigger)) msgs.push(msg);
+        const err = msgs.find((m) => m.type === "error");
+        expect(err?.type === "error" && err.error).toContain("left read-only mode");
+        expect(msgs.some((m) => m.type === "result")).toBe(false);
+        await until(() => existsSync(grandchildPidFile));
+        const pid = Number(readFileSync(grandchildPidFile, "utf8").trim());
+        await until(() => !pidAlive(pid), 6_000);
+      } finally {
+        provider.dispose();
+      }
+    }
+  }, 15_000);
+
+  test("disposing a session drops it from AntigravitySDKProvider tracking", async () => {
+    const provider = new AntigravitySDKProvider({
+      type: "antigravity-sdk",
+      agyExecutablePath: makeFakeAgy(),
+      cwd: process.cwd(),
+    });
+    try {
+      const s1 = await provider.createSession({ context: { mode: "code-review", patch: "" } });
+      const s2 = await provider.resumeSession("agy-ses-42");
+      const tracked = (provider as unknown as { sessions: Set<unknown> }).sessions;
+      expect(tracked.size).toBe(2);
+      s1.dispose();
+      expect(tracked.size).toBe(1);
+      s2.dispose();
+      expect(tracked.size).toBe(0);
+    } finally {
+      provider.dispose();
     }
   });
 

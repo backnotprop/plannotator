@@ -84,6 +84,11 @@ export interface AIStatusMessage {
   status: "waiting" | "interrupting" | "running";
 }
 
+export interface AINoticeMessage {
+  type: "notice";
+  notice: string;
+}
+
 export interface AIUnknownMessage {
   type: "unknown";
   /** The raw message from the provider, for debugging/transparency. */
@@ -99,6 +104,7 @@ export type AIMessage =
   | AIResultMessage
   | AIPermissionRequestMessage
   | AIStatusMessage
+  | AINoticeMessage
   | AIUnknownMessage;
 
 /** Per-question options. Providers that do not understand a field ignore it. */

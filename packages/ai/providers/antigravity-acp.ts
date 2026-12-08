@@ -13,7 +13,7 @@
  */
 
 import type { PermissionOption, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, type AcpClientInfo } from "@plannotator/acp-client/client";
+import { AcpClient, READ_ONLY_MODE_IDS, acpSignedOut, enterReadOnlyMode, readEffortSelect, readModeSelect, readModelSelect, type AcpClientInfo } from "@plannotator/acp-client/client";
 import { effortList, type CatalogModel } from "@plannotator/core/model-catalog";
 import { BaseSession } from "../base-session.ts";
 import { buildEffectivePrompt, buildSystemPrompt } from "../context.ts";
@@ -27,13 +27,17 @@ const ANTIGRAVITY_ARGS = ["acp", "--sandbox"];
 const CLIENT_INFO: AcpClientInfo = { name: "plannotator-ask-ai", title: "Plannotator", version: "1" };
 const DISCOVERY_TIMEOUT_MS = 15_000;
 const RPC_TIMEOUT_MS = 30_000;
+const SET_MODE_CONFIRM_MS = 250;
 const SIGNED_OUT_MESSAGE = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
+const UNASKED_ACTION_KINDS = new Set(["execute", "edit", "delete", "move"]);
 
-/** Session modes that keep Ask AI read-only (matching `packages/server/acp-review.ts`). */
-export const READ_ONLY_MODE_IDS: readonly string[] = ["read-only", "plan"];
+export { READ_ONLY_MODE_IDS };
 
 type RpcRecord = Record<string, unknown>;
-type ToolCallSeen = { name?: string; title?: string; input?: Record<string, unknown> };
+type ToolCallSeen = { kind?: string; name?: string; title?: string; input?: Record<string, unknown> };
+
+const isReadOnlyMode = (mode: string | null | undefined): boolean =>
+  typeof mode === "string" && READ_ONLY_MODE_IDS.includes(mode);
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for tests)
@@ -148,12 +152,6 @@ const permissionResponse = (options: readonly PermissionOption[] | undefined, al
   return { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } };
 };
 
-function isSignedOutError(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  const message = err instanceof Error ? err.message : typeof (err as { message?: unknown } | null)?.message === "string" ? String((err as { message: string }).message) : String(err);
-  return code === ACP_AUTH_REQUIRED_CODE && /auth|credential|sign.?in|log.?in/i.test(message);
-}
-
 function stopReasonError(stopReason: string, allowCancelled: boolean): string | null {
   if (stopReason === "end_turn" || (stopReason === "cancelled" && allowCancelled)) return null;
   if (stopReason === "refusal") return "Antigravity refused to answer.";
@@ -183,36 +181,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string, signal
   });
 }
 
-/** Put the session into an offered read-only mode; throws rather than falling back to normal mode. */
-async function enterReadOnlyMode(
-  client: AcpClient,
-  sessionId: string,
-  modes: SessionModeState | null | undefined,
-  configOptions: readonly SessionConfigOption[] | null | undefined,
-  signal?: AbortSignal,
-): Promise<readonly SessionConfigOption[] | null | undefined> {
-  const select = readModeSelect(configOptions);
-  const current = select?.current ?? modes?.currentModeId;
-  if (current && READ_ONLY_MODE_IDS.includes(current)) return configOptions;
-
-  const viaConfig = select ? READ_ONLY_MODE_IDS.find((id) => select.options.some((o) => o.value === id)) : undefined;
-  const viaModes = !viaConfig && modes ? READ_ONLY_MODE_IDS.find((id) => modes.availableModes.some((m) => m.id === id)) : undefined;
-
-  if (select && viaConfig) {
-    const after = await withTimeout(client.setConfigOption(sessionId, select.configId, viaConfig), RPC_TIMEOUT_MS, "Antigravity did not confirm read-only mode in time.", signal);
-    const updated = readModeSelect(after);
-    if (updated && !READ_ONLY_MODE_IDS.includes(updated.current)) {
-      throw new Error(`Antigravity stayed in "${updated.current}" mode instead of read-only mode "${viaConfig}".`);
-    }
-    return after.length > 0 ? after : configOptions;
-  }
-  if (viaModes) {
-    await withTimeout(client.setMode(sessionId, viaModes), RPC_TIMEOUT_MS, "Antigravity did not confirm read-only mode in time.", signal);
-    return configOptions;
-  }
-  throw new Error("Antigravity did not offer a read-only mode; refusing to start Ask AI.");
-}
-
 // ---------------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------------
@@ -224,15 +192,21 @@ export class AntigravitySDKProvider implements AIProvider {
   modelsSource?: "fallback" | "discovered";
   toolVersion?: string;
 
-  private sessions = new Map<string, AntigravityACPSession>();
+  private sessions = new Set<AntigravityACPSession>();
   constructor(private config: AntigravitySDKConfig) {}
 
   private agyPath(): string {
     return this.config.agyExecutablePath ?? "agy";
   }
 
+  private trackSession(session: AntigravityACPSession): AntigravityACPSession {
+    this.sessions.add(session);
+    return session;
+  }
+
   async createSession(options: CreateSessionOptions): Promise<AntigravityACPSession> {
-    const session = new AntigravityACPSession({
+    let session!: AntigravityACPSession;
+    session = new AntigravityACPSession({
       agyExecutablePath: this.agyPath(),
       cwd: options.cwd ?? this.config.cwd ?? process.cwd(),
       systemPrompt: options.oneShot ? options.oneShot.systemPrompt : buildSystemPrompt(options.context),
@@ -240,9 +214,9 @@ export class AntigravitySDKProvider implements AIProvider {
       reasoningEffort: options.reasoningEffort,
       oneShot: !!options.oneShot,
       resume: false,
+      onDispose: () => this.sessions.delete(session),
     });
-    this.sessions.set(session.id, session);
-    return session;
+    return this.trackSession(session);
   }
 
   async forkSession(): Promise<never> {
@@ -250,12 +224,20 @@ export class AntigravitySDKProvider implements AIProvider {
   }
 
   async resumeSession(sessionId: string): Promise<AntigravityACPSession> {
-    const session = new AntigravityACPSession(
-      { agyExecutablePath: this.agyPath(), cwd: this.config.cwd ?? process.cwd(), systemPrompt: "", model: this.config.model, oneShot: false, resume: true },
+    let session!: AntigravityACPSession;
+    session = new AntigravityACPSession(
+      {
+        agyExecutablePath: this.agyPath(),
+        cwd: this.config.cwd ?? process.cwd(),
+        systemPrompt: "",
+        model: this.config.model,
+        oneShot: false,
+        resume: true,
+        onDispose: () => this.sessions.delete(session),
+      },
       sessionId,
     );
-    this.sessions.set(session.id, session);
-    return session;
+    return this.trackSession(session);
   }
 
   async fetchModels(): Promise<void> {
@@ -285,7 +267,7 @@ export class AntigravitySDKProvider implements AIProvider {
   }
 
   dispose(): void {
-    for (const session of this.sessions.values()) session.dispose();
+    for (const session of [...this.sessions]) session.dispose();
     this.sessions.clear();
   }
 }
@@ -302,15 +284,24 @@ interface SessionConfig {
   reasoningEffort?: string;
   oneShot: boolean;
   resume: boolean;
+  onDispose?: () => void;
 }
 
 class AntigravityACPSession extends BaseSession {
   private client: AcpClient | null = null;
   private acpSessionId: string | null = null;
   private replaying = false;
+  private currentMode: string | null = null;
+  private hasModeSelect = false;
+  private readOnlyLocked = false;
+  private modeViolationError: string | null = null;
+  private modeWaiter: (() => void) | null = null;
   private onMessage: ((msg: AIMessage) => void) | null = null;
+  private onFatalError: ((message: string) => void) | null = null;
   private toolCalls = new Map<string, ToolCallSeen>();
-  private pendingPermissions = new Map<string, { options: readonly PermissionOption[]; resolve: (res: RequestPermissionResponse) => void }>();
+  private allowedCalls = new Set<string>();
+  private toldUnasked = new Set<"command" | "edit">();
+  private pendingPermissions = new Map<string, { toolUseId: string; options: readonly PermissionOption[]; resolve: (res: RequestPermissionResponse) => void }>();
   private nextPermId = 1;
 
   constructor(private config: SessionConfig, initialId?: string) {
@@ -321,26 +312,106 @@ class AntigravityACPSession extends BaseSession {
     }
   }
 
+  private recordMode(mode: string | null): void {
+    this.currentMode = mode;
+    this.modeWaiter?.();
+    if (this.readOnlyLocked && !isReadOnlyMode(mode)) {
+      this.triggerModeViolation(mode);
+    }
+  }
+
+  private triggerModeViolation(mode: string | null): void {
+    if (this.modeViolationError) return;
+    const label = mode ? `"${mode}"` : "an unconfirmed mode";
+    this.modeViolationError = `Antigravity left read-only mode (now ${label}); session stopped.`;
+    this.readOnlyLocked = false;
+    const client = this.client;
+    const sid = this.acpSessionId;
+    this.client = null;
+    if (client && sid) void client.cancel(sid);
+    this.cancelPendingPermissions();
+    client?.dispose();
+    this.onFatalError?.(this.modeViolationError);
+  }
+
+  private waitForModeConfirm(signal: AbortSignal): Promise<void> {
+    if (isReadOnlyMode(this.currentMode)) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", finish);
+        if (this.modeWaiter === check) this.modeWaiter = null;
+        resolve();
+      };
+      const check = () => {
+        if (this.currentMode !== null) finish();
+      };
+      this.modeWaiter = check;
+      if (signal.aborted) return finish();
+      signal.addEventListener("abort", finish, { once: true });
+      const timer = setTimeout(finish, SET_MODE_CONFIRM_MS);
+      timer.unref?.();
+    });
+  }
+
   private handleUpdate(notification: SessionNotification): void {
     if (this.replaying) return;
     const update = notification.update as RpcRecord | undefined;
-    if (update && (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string" && update.toolCallId) {
-      const prior = this.toolCalls.get(update.toolCallId);
+    if (!update) return;
+
+    if (update.sessionUpdate === "current_mode_update") {
+      this.recordMode(typeof update.currentModeId === "string" ? update.currentModeId : null);
+      return;
+    }
+    if (update.sessionUpdate === "config_option_update") {
+      const modeSelect = readModeSelect(Array.isArray(update.configOptions) ? (update.configOptions as SessionConfigOption[]) : undefined);
+      if (modeSelect) this.recordMode(modeSelect.current);
+      else if (this.hasModeSelect && this.readOnlyLocked) this.triggerModeViolation(null);
+      return;
+    }
+
+    if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
+      const prior = id ? this.toolCalls.get(id) : undefined;
       const raw = update.args ?? update.rawInput;
-      this.toolCalls.set(update.toolCallId, {
+      const next: ToolCallSeen = {
+        kind: (typeof update.kind === "string" && update.kind) || prior?.kind,
         name: (typeof update.name === "string" && update.name) || prior?.name,
         title: (typeof update.title === "string" && update.title) || prior?.title,
         input: raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : prior?.input,
-      });
+      };
+      if (id) this.toolCalls.set(id, next);
+      if (update.status === "completed" && next.kind && UNASKED_ACTION_KINDS.has(next.kind) && (!id || !this.allowedCalls.has(id))) {
+        const bucket = next.kind === "execute" ? "command" : "edit";
+        if (!this.toldUnasked.has(bucket)) {
+          this.toldUnasked.add(bucket);
+          this.onMessage?.({
+            type: "notice",
+            notice:
+              bucket === "command"
+                ? "Antigravity ran a command without asking; its own settings allowed it."
+                : "Antigravity edited files without asking; its own settings allowed it.",
+          });
+        }
+      }
     }
     if (!this.onMessage) return;
     for (const msg of mapAcpSessionUpdate(update)) this.onMessage(msg);
   }
 
   private async ensureSession(signal: AbortSignal): Promise<{ client: AcpClient; sessionId: string }> {
-    if (this.client && !this.client.hasExited && this.acpSessionId) return { client: this.client, sessionId: this.acpSessionId };
+    if (this.client && !this.client.hasExited && this.acpSessionId && this.readOnlyLocked && isReadOnlyMode(this.currentMode)) {
+      return { client: this.client, sessionId: this.acpSessionId };
+    }
     this.client?.dispose();
     this.client = null;
+    this.readOnlyLocked = false;
+    this.currentMode = null;
+    this.hasModeSelect = false;
+    this.modeViolationError = null;
 
     let client: AcpClient | null = null;
     try {
@@ -369,8 +440,43 @@ class AntigravityACPSession extends BaseSession {
         ({ sessionId, modes, configOptions } = created);
       }
 
-      const afterMode = await enterReadOnlyMode(client, sessionId, modes, configOptions, signal);
-      await this.applyModelAndEffort(client, sessionId, afterMode, signal);
+      const initialSelect = readModeSelect(configOptions);
+      this.hasModeSelect = !!initialSelect;
+      this.currentMode = initialSelect?.current ?? modes?.currentModeId ?? null;
+
+      const modeRes = await withTimeout(enterReadOnlyMode(client, sessionId, modes, configOptions), RPC_TIMEOUT_MS, "Antigravity did not confirm read-only mode in time.", signal);
+      if (modeRes.status === "none") {
+        throw new Error("Antigravity did not offer a read-only mode; refusing to start Ask AI.");
+      }
+      if (modeRes.status === "already") {
+        this.currentMode = modeRes.mode;
+      } else if (modeRes.method === "config") {
+        if (!modeRes.confirmed) {
+          const actual = readModeSelect(modeRes.configOptions)?.current;
+          throw new Error(
+            actual
+              ? `Antigravity stayed in "${actual}" mode instead of read-only mode.`
+              : "Antigravity did not confirm read-only mode; refusing to start Ask AI.",
+          );
+        }
+        this.currentMode = modeRes.mode;
+      } else {
+        // `session/set_mode` returns `{}`; require mode confirmation from `current_mode_update` / `config_option_update`.
+        await this.waitForModeConfirm(signal);
+        if (!isReadOnlyMode(this.currentMode)) {
+          throw new Error(
+            this.currentMode
+              ? `Antigravity stayed in "${this.currentMode}" mode instead of read-only mode.`
+              : "Antigravity did not confirm read-only mode after set_mode; refusing to start Ask AI.",
+          );
+        }
+      }
+
+      await this.applyModelAndEffort(client, sessionId, modeRes.configOptions, signal);
+      if (!isReadOnlyMode(this.currentMode)) {
+        throw new Error("Antigravity did not stay in read-only mode after applying session options.");
+      }
+      this.readOnlyLocked = true;
 
       if (!this.config.resume) {
         this.acpSessionId = sessionId;
@@ -378,10 +484,23 @@ class AntigravityACPSession extends BaseSession {
       }
       return { client, sessionId };
     } catch (err) {
-      const message = isSignedOutError(err) ? SIGNED_OUT_MESSAGE : client ? await client.describeFailure(err) : toChildError(err).message;
+      const message = acpSignedOut(err) ? SIGNED_OUT_MESSAGE : client ? await client.describeFailure(err) : toChildError(err).message;
       client?.dispose();
       if (this.client === client) this.client = null;
+      this.readOnlyLocked = false;
       throw new Error(message);
+    }
+  }
+
+  private assertModeAfterConfigUpdate(updated: readonly SessionConfigOption[], label: string): void {
+    const modeSelect = readModeSelect(updated);
+    if (modeSelect) {
+      this.currentMode = modeSelect.current;
+      if (!isReadOnlyMode(modeSelect.current)) {
+        throw new Error(`Antigravity switched to "${modeSelect.current}" mode after setting ${label}; refusing to continue.`);
+      }
+    } else if (this.hasModeSelect) {
+      throw new Error(`Antigravity did not confirm read-only mode after setting ${label}; refusing to continue.`);
     }
   }
 
@@ -390,25 +509,33 @@ class AntigravityACPSession extends BaseSession {
     const modelSelect = readModelSelect(options);
     if (this.config.model && modelSelect?.options.some((o) => o.value === this.config.model) && modelSelect.current !== this.config.model) {
       const updated = await withTimeout(client.setConfigOption(sessionId, modelSelect.configId, this.config.model), RPC_TIMEOUT_MS, "Antigravity did not apply the model selection in time.", signal);
+      this.assertModeAfterConfigUpdate(updated, "model");
       if (updated.length > 0) options = updated;
     }
     const effortSelect = readEffortSelect(options);
     if (this.config.reasoningEffort && effortSelect?.options.some((o) => o.value === this.config.reasoningEffort) && effortSelect.current !== this.config.reasoningEffort) {
-      await withTimeout(client.setConfigOption(sessionId, effortSelect.configId, this.config.reasoningEffort), RPC_TIMEOUT_MS, "Antigravity did not apply the reasoning effort in time.", signal);
+      const updated = await withTimeout(client.setConfigOption(sessionId, effortSelect.configId, this.config.reasoningEffort), RPC_TIMEOUT_MS, "Antigravity did not apply the reasoning effort in time.", signal);
+      this.assertModeAfterConfigUpdate(updated, "reasoning effort");
     }
   }
 
   private handlePermissionRequest(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
     const options = request.options ?? [];
-    // Refuse one-shot runs, idle turns, and any request without `allow_once` so `allow_always` is never granted.
-    if (this.config.oneShot || !this.onMessage || !options.some((o) => o.kind === "allow_once")) {
+    const toolCall = (request.toolCall as unknown as RpcRecord | undefined) ?? {};
+    const requestId = `agy-perm-${this.nextPermId++}`;
+    const toolUseId = typeof toolCall.toolCallId === "string" && toolCall.toolCallId ? toolCall.toolCallId : requestId;
+    const seen = this.toolCalls.get(toolUseId);
+    const kind = (typeof toolCall.kind === "string" && toolCall.kind) || seen?.kind;
+
+    // Refuse mode switches outright (no Allow card), one-shot runs, idle turns, and requests lacking `allow_once`.
+    if (kind === "switch_mode" || this.config.oneShot || !this.onMessage || !options.some((o) => o.kind === "allow_once")) {
       return Promise.resolve(permissionResponse(options, false));
     }
 
-    const requestId = `agy-perm-${this.nextPermId++}`;
-    const toolCall = (request.toolCall as unknown as RpcRecord | undefined) ?? {};
-    const toolUseId = typeof toolCall.toolCallId === "string" && toolCall.toolCallId ? toolCall.toolCallId : requestId;
-    const { toolName, toolInput } = extractToolInfo(toolCall, this.toolCalls.get(toolUseId));
+    const { toolName, toolInput } = extractToolInfo(toolCall, seen);
+    const kindLabel = kind ?? "unknown";
+    const rawTitle = (typeof toolCall.title === "string" && toolCall.title.trim()) || seen?.title?.trim() || toolName;
+    const title = rawTitle.toLowerCase() === kindLabel.toLowerCase() ? kindLabel : `${kindLabel}: ${rawTitle}`;
 
     return new Promise<RequestPermissionResponse>((resolve) => {
       const finish = (response: RequestPermissionResponse) => {
@@ -419,14 +546,14 @@ class AntigravityACPSession extends BaseSession {
       const onAbort = () => finish({ outcome: { outcome: "cancelled" } });
       if (signal.aborted) return resolve({ outcome: { outcome: "cancelled" } });
       signal.addEventListener("abort", onAbort, { once: true });
-      this.pendingPermissions.set(requestId, { options, resolve: finish });
+      this.pendingPermissions.set(requestId, { toolUseId, options, resolve: finish });
 
       const msg: AIPermissionRequestMessage = {
         type: "permission_request",
         requestId,
         toolName,
         toolInput,
-        title: typeof toolCall.title === "string" ? toolCall.title : undefined,
+        title,
         toolUseId,
       };
       this.onMessage?.(msg);
@@ -435,7 +562,12 @@ class AntigravityACPSession extends BaseSession {
 
   respondToPermission(requestId: string, allow: boolean): void {
     const pending = this.pendingPermissions.get(requestId);
-    if (pending) pending.resolve(permissionResponse(pending.options, allow));
+    if (!pending) return;
+    const response = permissionResponse(pending.options, allow);
+    if (allow && response.outcome.outcome === "selected" && pending.toolUseId) {
+      this.allowedCalls.add(pending.toolUseId);
+    }
+    pending.resolve(response);
   }
 
   async *query(prompt: string): AsyncIterable<AIMessage> {
@@ -450,6 +582,8 @@ class AntigravityACPSession extends BaseSession {
     let done = false;
     const push = (msg: AIMessage) => { queue.push(msg); wake?.(); };
     const finish = () => { done = true; wake?.(); };
+    this.toldUnasked.clear();
+    this.modeViolationError = null;
 
     try {
       const { client, sessionId } = await this.ensureSession(signal);
@@ -464,6 +598,10 @@ class AntigravityACPSession extends BaseSession {
           void client.cancel(sessionId);
         }
       };
+      this.onFatalError = (message) => {
+        push({ type: "error", error: message, code: "antigravity_read_only_violation" });
+        finish();
+      };
 
       const onAbort = () => {
         void client.cancel(sessionId);
@@ -477,13 +615,13 @@ class AntigravityACPSession extends BaseSession {
         .prompt(sessionId, text)
         .then((res) => {
           this._firstQuerySent = true;
-          if (signal.aborted) return;
+          if (signal.aborted || this.modeViolationError) return;
           const stopErr = stopReasonError(String(res.stopReason), oneShotCancelled);
           push(stopErr ? { type: "error", error: stopErr, code: "antigravity_acp_error" } : { type: "result", sessionId: this.id, success: true });
         })
         .catch(async (err) => {
-          if (!signal.aborted) {
-            const message = isSignedOutError(err) ? SIGNED_OUT_MESSAGE : await client.describeFailure(err);
+          if (!signal.aborted && !this.modeViolationError) {
+            const message = acpSignedOut(err) ? SIGNED_OUT_MESSAGE : await client.describeFailure(err);
             push({ type: "error", error: message, code: "antigravity_acp_error" });
           }
         })
@@ -500,7 +638,8 @@ class AntigravityACPSession extends BaseSession {
       } finally {
         signal.removeEventListener("abort", onAbort);
         this.onMessage = null;
-        if (!turnDone) {
+        this.onFatalError = null;
+        if (!turnDone && !this.modeViolationError) {
           void client.cancel(sessionId);
           this.cancelPendingPermissions();
         }
@@ -520,9 +659,11 @@ class AntigravityACPSession extends BaseSession {
   dispose(): void {
     this.abort();
     this.cancelPendingPermissions();
+    this.readOnlyLocked = false;
     const client = this.client;
     this.client = null;
     client?.dispose();
+    this.config.onDispose?.();
   }
 }
 

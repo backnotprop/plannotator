@@ -187,7 +187,7 @@ interface SettingsProps {
   /** Available AI providers (from /api/ai/capabilities). */
   aiProviders?: Array<{ id: string; name: string; capabilities: Record<string, boolean>; models?: Array<{ id: string; label: string; default?: boolean }> }>;
   /** Trigger deferred model discovery for a provider selected in Settings -> AI. */
-  onActivateAIProvider?: (providerId: string) => void;
+  onActivateAIProvider?: (providerId: string, options?: { picked?: boolean }) => void;
   /** Git user name from `git config user.name`, for quick identity set */
   gitUser?: string;
   /** Present when the server advertises the auto-update setting (#1634);

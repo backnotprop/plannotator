@@ -21,7 +21,7 @@ interface AISettingsTabProps {
   selectedProviderId: string | null;
   origin?: Origin | null;
   onProviderChange: (providerId: string | null) => void;
-  onActivateProvider?: (providerId: string) => void;
+  onActivateProvider?: (providerId: string, options?: { picked?: boolean }) => void;
 }
 
 export const AISettingsTab: React.FC<AISettingsTabProps> = ({
@@ -40,7 +40,7 @@ export const AISettingsTab: React.FC<AISettingsTabProps> = ({
 
   const handleSelectProvider = (providerId: string) => {
     onProviderChange(providerId);
-    onActivateProvider?.(providerId);
+    onActivateProvider?.(providerId, { picked: true });
     // Persist only the provider choice. Writing the resolved model here would
     // clobber a saved preference the currently-advertised model list doesn't
     // include (e.g. before deferred Codex discovery has run) with the static
