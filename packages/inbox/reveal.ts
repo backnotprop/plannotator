@@ -500,6 +500,7 @@ export function grillMeTipIdleCounts(thread: string | null): boolean {
 /**
  * The Board reveal: at the calm moment it claims `board` (the claim only stamps it), then opens the Board's existing
  * first-visit dialog (`BoardIntro`) as an offer: "Turn it on" or "Not now" (the owner, 2026-11-04: opt-in).
+ * Unreachable while `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers can return by flipping it.
  */
 export function useBoardReveal(input: BoardRevealInput) {
   const latest = useRef(input);

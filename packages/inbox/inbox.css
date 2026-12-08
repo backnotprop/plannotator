@@ -3398,9 +3398,11 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* the space after "·" made as wide as the column's gap before it */
 .ib-fl-to > .ib-to-sep { margin-inline-end: 2.5px; }
 /* One row: the open head keeps the folded line's 44 px and its centres (10 px above a 24 px line), and grows
-   downward only when its third column wraps, so the mark and the name never move. */
+   downward only when its third column wraps, so the mark and the name never move. Its name column hugs the name, at
+   most the folded column's width, so "in <project> · to you" follows the name after the row's gap: a fixed column
+   left a dead gap after "You" or a short name (the owner, 2026-12-07). Folded rows keep it, so snippets line up. */
 @container ib-thread (min-width: 561px) {
-  .pn-inbox .ib-fline.ib-is-open { height: auto; min-height: 44px; align-items: start; padding-block: 10px; }
+  .pn-inbox .ib-fline.ib-is-open { grid-template-columns: 24px fit-content(118px) minmax(0, 1fr) auto minmax(66px, auto); height: auto; min-height: 44px; align-items: start; padding-block: 10px; }
   .ib-fline.ib-is-open > :is(.ib-fl-nm, .ib-fl-tm), .ib-fline.ib-is-open .ib-fl-meta { line-height: 24px; }
   .ib-fline.ib-is-open .ib-fl-tm { min-height: 24px; }
 }
@@ -3439,10 +3441,12 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-fl-lbl > .ib-fl-lsep { white-space: pre; }
 /* Under an open head's fold button the name takes the pointer (its hover shows the whole label; a click folds, Thread.tsx). */
 .ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]) { pointer-events: auto; cursor: pointer; }
-/* A thread a named session wrote in: the name column takes a label's room, on every head alike so they line up
-   (34% of the thread's width, about 191 px in a 561 px thread, at most 288 px). The narrow thread below has no such column. */
+/* A thread a named session wrote in: the name column takes a label's room, on every folded head alike so their
+   snippets line up (34% of the thread's width, about 191 px in a 561 px thread, at most 288 px); an open head's hugs
+   its name up to that width. The narrow thread below has no such column. */
 @container ib-thread (min-width: 561px) {
   .pn-inbox .ib-pbody[data-session-labels] .ib-fline { grid-template-columns: 24px min(34cqi, 288px) minmax(0, 1fr) auto minmax(66px, auto); }
+  .pn-inbox .ib-pbody[data-session-labels] .ib-fline.ib-is-open { grid-template-columns: 24px fit-content(min(34cqi, 288px)) minmax(0, 1fr) auto minmax(66px, auto); }
 }
 .ib-fl-sn { color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-fl-sn b { font-weight: 600; color: var(--foreground); }

@@ -26135,6 +26135,20 @@
       }
     },
     {
+      "id": "undecided-window-api-inbox-control-antigravity-link",
+      "title": "window:/api/inbox/control/antigravity-link",
+      "surface": [
+        "window:/api/inbox/control/antigravity-link"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "`plannotator inbox antigravity` on this computer tells its own Inbox a new agy conversation id so it is listed at once; no person calls it, and the phone sees the result in the agents list.",
+      "since": "2026-12-08",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxswarmmemberwire-open-asks",
       "title": "field:InboxSwarmMemberWire.open_asks",
       "surface": [

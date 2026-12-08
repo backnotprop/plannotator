@@ -11,7 +11,9 @@
  * run; a 23- or 25-hour day around a daylight-saving change.
  */
 import { describe, expect, test } from "bun:test";
-import { REVEAL_SPACING_MS, revealAgainAt, revealAsideNow, revealDay, revealLineFree, revealMayClaim, revealNext, type RevealState } from "./reveals";
+import { REVEAL_SPACING_MS, revealDay, revealLineFree, type RevealState } from "./reveals";
+// The intro is off since 2026-12-08 (reveals-off.test.ts); its place in the line is kept for when it is shown again.
+import { revealAgainAt, revealAsideNow, revealMayClaim, revealNext } from "./reveals-as-before.fixtures";
 import { routinesIntroGoodDays, routinesIntroGoodDaysOnce, routinesIntroOpen, routinesIntroSend, routinesIntroWaits, type RoutinesIntroFacts } from "./routines-intro";
 
 const HOUR = 3_600_000;
