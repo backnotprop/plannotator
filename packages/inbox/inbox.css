@@ -4328,8 +4328,16 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-pm-pos[data-phone] { position: fixed !important; left: var(--ib-sheet-inset) !important; right: var(--ib-sheet-inset) !important; top: auto !important; bottom: calc(var(--ib-sheet-inset) + env(safe-area-inset-bottom)) !important; transform: none !important; width: auto !important; }
   .ib-pm-pos[data-phone] .ib-pm { min-width: 0; padding: 6px; border-radius: var(--ib-sheet-corner, 12px); animation: var(--ib-sheet-rise); }
   /* Every bottom sheet (a ⋮ or ⋯ menu, a Tidy-style popover) rises from the bottom, so one taller than a short phone's
-     screen would put its first items above the top edge. It stops below the top and scrolls inside; the page stays. */
-  .ib-pm-pos[data-phone] .ib-pm, .ib-tidy-pos[data-phone] .ib-tidy { max-height: calc(100vh - 2 * var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: calc(100dvh - 2 * var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+     screen would put its first items above the top edge. It stops below the top and scrolls inside; the page stays.
+     It stops well below the top: the backdrop above it is a band a thumb can tap to close it (15% of the screen, 56 px
+     at least), never a sliver (the owner, 2026-12-08: a tall ⋮ menu had no way out). */
+  .ib-pm-pos[data-phone] .ib-pm, .ib-tidy-pos[data-phone] .ib-tidy { max-height: calc(100vh - max(15vh, 56px) - var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: calc(100dvh - max(15dvh, 56px) - var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+  /* A tall menu's sheet (PhoneMenuSheet.tsx): its head stays (BottomSheet's grab handle, the name, the X) and only
+     the rows under it scroll. */
+  .ib-pm-pos[data-phone] .ib-pm:has(> .ib-pm-head) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+  .ib-pm-head { position: relative; display: flex; align-items: center; flex: none; height: 56px; padding: 10px 6px 0 18px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .ib-pm-pos[data-phone] .ib-pm-head .ib-pm-title { flex: 1 1 auto; min-width: 0; padding: 0; }
+  .ib-pm-body { flex: 1 1 auto; min-height: 0; padding: 0 6px 6px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   @keyframes ib-pm-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .ib-pm-pos[data-phone] .ib-pm { animation: none; } }
   .ib-pm-pos[data-phone] .ib-pm-title { display: block; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); padding: 6px 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
