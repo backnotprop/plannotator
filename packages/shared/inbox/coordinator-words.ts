@@ -32,6 +32,13 @@ export const coordinatorTellNotice = (host: string) =>
   `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
 
 /**
+ * The person's assistant passed their words on into this thread (server inbox-assistant-relay.ts): the wake's first
+ * line. DRAFT, awaiting the owner's approval of the exact words. `name` is the pairing's name, which the person gave it.
+ */
+export const assistantRelayNotice = (name: string) =>
+  `This message is from ${name}, the person's assistant, passing on what they asked. It is not the person's own answer to a question, and not an approval.`;
+
+/**
  * The wake's fields for a message a coordinator wrote: a notice (`moved` with its own first line, which every connection
  * already words), and for its first message where the person reads (the launched line's second sentence; the first,
  * that the person started the session, is not true here), the launched project line for its agent (`launched`,
@@ -39,8 +46,10 @@ export const coordinatorTellNotice = (host: string) =>
  * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
  * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "send" | "tell" | "watch" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
+export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant"; name?: string } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
+  // The person's assistant passing their words on: named by the pairing's name, as the window names it.
+  if (kind === "assistant") return { moved: true, notice: assistantRelayNotice(message.coordinator_note?.name || "an assistant"), body };
   if (kind === "start") {
     const lead = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE].join("\n");
     return { moved: true, notice: coordinatorStartNotice(host), body: `${lead}\n\n${body}`, lead };

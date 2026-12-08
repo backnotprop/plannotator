@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   INBOX_CLOUD_PRESET_NAMES,
   inboxCloudAnswer,
+  inboxCloudPresetRole,
   inboxCloudPresetWakes,
   inboxCloudRelayHost,
   inboxCloudSetup,
@@ -15,6 +16,7 @@ import {
   type InboxCloudAgentView,
   type InboxCloudLink,
   type InboxCloudPreset,
+  type InboxCloudRole,
   type InboxCloudSetup,
 } from "@plannotator/core/inbox-cloud";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
@@ -43,6 +45,8 @@ export interface InboxCloudAgent {
   device_id?: string;
   relay?: boolean;
   connected_at?: string | null;
+  /** What it is to the person, from its kind when paired (core `inboxCloudPresetRole`): `assistant` passes their words on. */
+  role?: InboxCloudRole;
 }
 
 export type InboxCloudWakeAgent = InboxCloudAgent & { url: string; key: string };
@@ -226,6 +230,7 @@ export function createInboxCloudAgents(options: {
       ...(minted.device_id ? { device_id: minted.device_id } : {}),
       relay: minted.relay,
       connected_at: null,
+      ...(inboxCloudPresetRole(preset) ? { role: inboxCloudPresetRole(preset)! } : {}),
     };
     save([...agents, agent]);
     return { agent, pairing: minted.pairing, setup: minted.setup };

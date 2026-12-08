@@ -338,6 +338,14 @@ export function inboxSavedResume(launch: { adopted_session?: string; session_ref
   return !!launch?.adopted_session && !launch.session_ref;
 }
 
+/**
+ * The person's assistant's words passed on to a thread's owner (`coordinator_note.kind` `assistant`, server
+ * inbox-assistant-relay.ts): an Inbox note, never the person's answer, that still shows its delivery like a reply.
+ */
+export function isInboxAssistantRelay(message: { author: { kind: string }; coordinator_note?: { kind: string } | null }): boolean {
+  return message.author.kind === "person" && message.coordinator_note?.kind === "assistant";
+}
+
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
  * One of the Inbox's own notes to the asking agent: Mark read's set-aside
@@ -346,7 +354,8 @@ export function inboxSavedResume(launch: { adopted_session?: string; session_ref
  * (`tidy`), or a routine's skip line (`scheduled_run` with no `run`). They are stored as
  * the person's messages so they reach the agent like any reply, but they are
  * not the person's reply and not a look: the list's `sent`, `unseen`, the
- * look boundary and "came back" all read past them.
+ * look boundary and "came back" all read past them. So are the person's
+ * assistant's words passed on to a thread's owner (`isInboxAssistantRelay`).
  */
 export function isInboxNote(message: {
   author: { kind: string };
@@ -366,6 +375,7 @@ export function isInboxNote(message: {
       !!message.ship_note ||
       message.coordinator_note?.kind === "tell" ||
       message.coordinator_note?.kind === "watch" ||
+      message.coordinator_note?.kind === "assistant" ||
       !!message.moved_note ||
       (!!message.scheduled_run && message.scheduled_run.run === undefined) ||
       (message.reopened?.length ?? 0) > 0 ||
@@ -510,6 +520,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-muse": "Muse by Meta",
   "cloud-hermes": "Hermes Agent server",
   "cloud-openclaw": "OpenClaw server",
+  "cloud-dot": "ChatGPT dot",
 };
 
 /**
@@ -718,8 +729,13 @@ export interface InboxMessage {
    * "You", and the agent's wake says it is the coordinator's, naming its agent from `host` (inbox.ts). `watch`: the
    * Inbox's own note in the coordinator's chat, to its agent, saying which of its threads changed (an Inbox note the
    * window does not draw; server inbox-coordinator-watch.ts).
+   *
+   * `assistant`: the person's paired assistant (a ChatGPT dot) passed the person's words on into a thread another
+   * session owns (server inbox-assistant-relay.ts): an Inbox note to that owner, delivered and woken as a tell is;
+   * `coordinator` is then the assistant's session, `name` its pairing's name and `host` its cloud host. Kept on this
+   * field so a client that predates the kind still names it, never "You".
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" };
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" };
   /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,

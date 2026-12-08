@@ -68,6 +68,8 @@ export interface FarReplyInput {
   name: string | null;
   /** send_message's own arguments, as the agent gave them there (its files as upload ids here). */
   args: Record<string, unknown>;
+  /** Its computer's pairing makes it the person's assistant (inbox-assistant-relay.ts): the pairing's name. */
+  assistant?: { name: string };
 }
 
 /** The send_message fields a far answer carries (its paths are the other computer's: `project_path` stays there). */
@@ -316,7 +318,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     if (typeof raw.body !== "string" || raw.body.length > FAR_REPLY_BODY_MAX) throw new InboxError("validation_error", "body: the message's words.", { field: "body" });
     if (!shortText(raw.idempotency_key, 200)) throw new InboxError("validation_error", "idempotency_key: required.", { field: "idempotency_key" });
     const args = Object.fromEntries(FAR_SEND_FIELDS.flatMap((field) => (raw[field] === undefined ? [] : [[field, raw[field]]])));
-    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: shortText(body.host, 64) ?? host, name: shortText(body.name, 80), args });
+    // The person's assistant (its computer's pairing says so): passed on here by this thread's owner (inbox-assistant-relay.ts).
+    const assistant = body.assistant && typeof body.assistant === "object" ? shortText((body.assistant as { name?: unknown }).name, 60) : null;
+    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: shortText(body.host, 64) ?? host, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
   /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`. */

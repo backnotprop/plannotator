@@ -10,7 +10,7 @@ import {
   type InboxCloudWakeItem,
 } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
-import { coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
+import { assistantRelayNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
@@ -26,6 +26,8 @@ const POSTED = new Set(["started", "uncertain", "sending"]);
  */
 function coordinatorNoticeOf(item: InboxMessage): string | null {
   const note = item.coordinator_note;
+  // The person's assistant passing their words on (inbox-assistant-relay.ts): its own notice, by the pairing's name.
+  if (note?.kind === "assistant") return assistantRelayNotice(note.name || "an assistant");
   if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell") return null;
   const host = note.host && Object.hasOwn(INBOX_HOST_NAMES, note.host) ? INBOX_HOST_NAMES[note.host]! : "an agent";
   // A new thread to an agent already running (`send`) is not a session the coordinator started: the tell notice.
@@ -126,7 +128,8 @@ export function createInboxCloudWake(options: {
     const notice = swarmNoticeOf(store, item);
     const body = from ? `${item.body}\n\n${from}` : item.body;
     const coordinator = coordinatorNoticeOf(item);
-    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(coordinator ? { coordinator } : {}) };
+    const relayed = item.coordinator_note?.kind === "assistant";
+    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(coordinator ? { coordinator } : {}), ...(relayed ? { relayed } : {}) };
   };
 
   const wakeThread = async (agent: InboxCloudWakeAgent, threadId: string, listed: InboxMessage[]): Promise<number | null> => {
