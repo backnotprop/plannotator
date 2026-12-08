@@ -120,6 +120,3 @@ button.ib-tp-item:hover .ib-tp-me { background: var(--ib-tp-me-bg); }
 .ib-tpane.ib-phone .ib-tp-prompt, .ib-tpane.ib-phone .ib-tp-steptext { font-size: var(--ib-fs-15, 15px); }
 .ib-tpane.ib-phone .ib-tp-a { font-size: var(--ib-fs-16, 16px); }
 .ib-tpane.ib-phone .ib-tp-q { font-size: var(--ib-fs-14-5, 14.5px); }
-@media (prefers-reduced-motion: no-preference) {
-  button.ib-tp-item { transition: background-color 120ms ease-out; }
-}
