@@ -42,12 +42,12 @@ describe('withItemsAt: the items whose header is measured', () => {
 
   test('adds the extra ids and every item of a listed file, without losing the base ids', () => {
     const base = new Set(['img.png']);
-    expect([...withItemsAt(base, ['readme.md'], ['dup.ts', 'gone.ts'], byPath)].sort()).toEqual(['dup.ts', 'dup.ts:1', 'img.png', 'readme.md']);
+    expect([...withItemsAt(base, ['readme.md'], new Set(['dup.ts', 'gone.ts']), byPath)].sort()).toEqual(['dup.ts', 'dup.ts:1', 'img.png', 'readme.md']);
     expect([...base]).toEqual(['img.png']);
   });
 
   test('nothing new: the base set itself comes back', () => {
     const base = new Set(['a.ts']);
-    expect(withItemsAt(base, ['a.ts'], ['a.ts'], byPath)).toBe(base);
+    expect(withItemsAt(base, ['a.ts'], new Set(['a.ts']), byPath)).toBe(base);
   });
 });

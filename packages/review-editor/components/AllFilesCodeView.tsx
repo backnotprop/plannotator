@@ -927,6 +927,16 @@ export const AllFilesCodeView: React.FC<AllFilesCodeViewProps> = (props) => (
   </RegionBoundary>
 );
 
+/** Calls `onLeave` with each id that was in the previous `ids` and is not in the current one. */
+function useOnLeave(ids: ReadonlySet<string>, onLeave: (id: string) => void) {
+  const prevRef = useRef(ids);
+  useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = ids;
+    for (const id of [...prev].filter((left) => !ids.has(left))) onLeave(id);
+  }, [ids, onLeave]);
+}
+
 const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   files,
   diffStyle,
@@ -1547,10 +1557,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   headerHeightHintsRef.current = headerHeightHints;
   const provisionalHintPathsRef = useRef(provisionalHintPaths);
   provisionalHintPathsRef.current = provisionalHintPaths;
-  // Items whose header slot reports its real height: image previews, Markdown
-  // preview cards, and files with file comments (a screenshot makes one tall).
   const measuredHeaderItemIds = useMemo(
-    () => withItemsAt(imagePreviewItemIds, [...previewItemIds, ...headerHeightHints.keys()], [...hostFileNotesByPath.keys(), ...fileCommentsByPath.keys()], filePathToItemIds),
+    () => withItemsAt(imagePreviewItemIds, [...previewItemIds, ...headerHeightHints.keys()], new Set([...hostFileNotesByPath.keys(), ...fileCommentsByPath.keys()]), filePathToItemIds),
     [imagePreviewItemIds, previewItemIds, hostFileNotesByPath, fileCommentsByPath, filePathToItemIds, headerHeightHints],
   );
   const imagePreviewItemIdsRef = useRef(measuredHeaderItemIds);
@@ -2315,17 +2323,11 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     };
   }, []);
 
-  // An item that stops being measured goes back to the fixed header height.
-  const prevMeasuredHeaderItemIdsRef = useRef(measuredHeaderItemIds);
-  useEffect(() => {
-    const prev = prevMeasuredHeaderItemIdsRef.current;
-    prevMeasuredHeaderItemIdsRef.current = measuredHeaderItemIds;
-    for (const id of prev) {
-      if (measuredHeaderItemIds.has(id)) continue;
-      measuredHeaderHeightsRef.current.delete(id);
-      syncHeaderMetrics(id);
-    }
-  }, [measuredHeaderItemIds, syncHeaderMetrics]);
+  const resetHeaderHeight = useCallback((id: string) => {
+    measuredHeaderHeightsRef.current.delete(id);
+    syncHeaderMetrics(id);
+  }, [syncHeaderMetrics]);
+  useOnLeave(measuredHeaderItemIds, resetHeaderHeight);
 
   // --- Lazy full-content hunk expansion via CodeView item updates (P5) --------
 
@@ -4520,8 +4522,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     return (
       <div
         className="flex flex-col"
-        // Measured headers (image previews, file comments, see measuredHeaderItemIds)
-        // report their real height to the virtualizer (see syncHeaderMetrics).
         ref={imagePreviewItemIdsRef.current.has(item.id) ? getHeaderMeasureRef(item.id) : undefined}
       >
         <FileHeader
@@ -4660,8 +4660,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         {!collapsed && (hostFileNotesByPathRef.current.get(filePath) ?? []).map((note) => (
           <div key={note.id} data-host-file-note={note.id}>{note.render()}</div>
         ))}
-        {/* File-scoped comments live in the header (below the path), shown only
-            when the file is expanded. The header is measured while a file has any. */}
         {!collapsed && fileComments.length > 0 && (
           <FileCommentBanner
             comments={fileComments}

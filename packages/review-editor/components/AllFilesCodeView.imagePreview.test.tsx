@@ -12,9 +12,7 @@
  * VirtualizedFileDiff (`setMetrics`) and re-lays it out (`updateItem`).
  *
  * The real virtualizer cannot run under happy-dom (no layout), so these tests
- * drive the seam: the header slot's measured height must reach the item's
- * instance, only for image-preview items and files with file comments (a
- * screenshot in one), and follow the card when it shrinks.
+ * drive the seam.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useCallback, useImperativeHandle, useRef } from 'react';

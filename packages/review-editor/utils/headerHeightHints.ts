@@ -34,20 +34,15 @@ export function headerHeightFor(
 }
 
 /**
- * `ids` plus `extra` plus every item of a file at one of `paths`. Returns `ids` itself when that adds nothing, so a
- * memo built on it keeps its identity.
+ * Returns `ids` plus `extra` plus every item id of the files in `paths`. Returns `ids` itself when nothing is added.
  */
 export function withItemsAt(
   ids: ReadonlySet<string>,
   extra: Iterable<string>,
-  paths: Iterable<string>,
+  paths: ReadonlySet<string>,
   filePathToItemIds: ReadonlyMap<string, readonly string[]>,
 ): ReadonlySet<string> {
-  let out: Set<string> | undefined;
-  const add = (id: string) => {
-    if (!ids.has(id)) (out ??= new Set(ids)).add(id);
-  };
-  for (const id of extra) add(id);
-  for (const path of paths) for (const id of filePathToItemIds.get(path) ?? []) add(id);
-  return out ?? ids;
+  const atPaths = [...filePathToItemIds].filter(([path]) => paths.has(path)).flatMap(([, itemIds]) => itemIds);
+  const next = new Set([...ids, ...extra, ...atPaths]);
+  return next.size === ids.size ? ids : next;
 }
