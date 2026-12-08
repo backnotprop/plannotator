@@ -1862,6 +1862,7 @@
       "ListModel.snoozed",
       "ListModel.tag_colours",
       "ListModel.tags",
+      "ListModel.tags_used",
       "ListModel.update",
       "ListModel.update_check_failing",
       "ListModel.updated",

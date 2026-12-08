@@ -1,7 +1,7 @@
 /**
  * Tag colors, the picker (approval "inbox-tag-colors-picker") in a real browser against the compiled binary:
  *
- *  - two tags made from the row menu get colors by themselves, vivid then calm (Green, then Indigo);
+ *  - two tags get colors by themselves, vivid then calm (Green, then Indigo), and the row menu ticks rows into them;
  *  - the tag menu has Highlight rows (a checkbox: off leaves the rows plain and keeps the color, on brings it back) and
  *    Color, which shows the twelve quick swatches, the square, the hue strip and Hex;
  *  - the arrows pass the square by (last swatch, strip, Hex and back) and Tab reaches it, writing nothing;
@@ -121,7 +121,15 @@ test('a vivid pick on the square gives a row clearly stronger than a calm tag’
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(rowButton(page, threads.vivid)).toBeVisible();
-  // The first new tag is vivid Green, the second calm Indigo.
+  // The first new tag is vivid Green, the second calm Indigo. The first is made as the Board's Tags dialog makes one:
+  // until the person has a tag the row menu offers no Add tag (it waits in the thread's ⋯, and opening a thread would
+  // read it, changing the rows this test compares).
+  await page.evaluate(async () => {
+    const res = await fetch('/api/inbox/initiatives', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Onboarding' }) });
+    if (!res.ok) throw new Error(`make Onboarding: ${res.status}`);
+  });
+  await page.reload();
+  await expect(rowButton(page, threads.vivid)).toBeVisible();
   await tagFromRowMenu(page, threads.vivid, 'Onboarding');
   await tagFromRowMenu(page, threads.calm, 'Security');
   await expect(rowButton(page, threads.vivid)).toHaveAttribute('data-tint', '#14cc61');

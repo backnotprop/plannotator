@@ -1113,6 +1113,7 @@ packages/inbox/projectIconSets.test.tsx
 packages/inbox/animateProjectIconProject.test.tsx
 packages/inbox/projectTagsFilter.test.tsx
 packages/inbox/tagWritesPending.test.tsx
+packages/inbox/tagsHiddenUntilUsed.test.tsx
 packages/inbox/runCardLive.test.tsx
 packages/ui/components/Viewer.footnotesAutolinks.test.tsx
 packages/inbox/markAllReadList.test.tsx
