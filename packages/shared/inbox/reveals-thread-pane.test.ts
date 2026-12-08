@@ -92,6 +92,20 @@ describe("retirement", () => {
     // Alone in the line, retired, it is not next either.
     expect(revealNext(state({ waitingSince: { thread_pane: ago(REVEAL_RETIRE_MS) } }), NOW)).toBeNull();
   });
+
+  test("the grill-me tip (`lastResort`) waits while it is armed, alone or beside another offer, and goes once it retires", () => {
+    const tip = (over: Partial<RevealState>) => state({ ...over, open: { grill_me_tip: true, ...over.open } });
+    expect(revealMayClaim("grill_me_tip", tip({ open: { thread_pane: false } }), NOW)).toBe(true);
+    expect(revealMayClaim("grill_me_tip", tip({ open: { thread_pane: true } }), NOW)).toBe(false);
+    // Beside an offer that has waited out its patience (which alone would let the tip pass it): armed ahead, it still holds the tip.
+    const beside = (since: Partial<Record<"thread_pane" | "agent_rules", string>>) => tip({ open: { thread_pane: true, agent_rules: true }, threads: 10, waitingSince: { agent_rules: ago(4 * DAY), ...since } });
+    expect(revealAhead(beside({}), NOW)).toEqual(["thread_pane"]);
+    expect(revealMayClaim("grill_me_tip", beside({}), NOW)).toBe(false);
+    expect(revealMayClaim("grill_me_tip", beside({ thread_pane: ago(REVEAL_RETIRE_MS - MINUTE) }), NOW)).toBe(false);
+    // Retired 14 days after it was first armed: the tip goes.
+    expect(revealMayClaim("grill_me_tip", beside({ thread_pane: ago(REVEAL_RETIRE_MS) }), NOW)).toBe(true);
+    expect(revealMayClaim("grill_me_tip", tip({ open: { thread_pane: true }, waitingSince: { thread_pane: ago(REVEAL_RETIRE_MS) } }), NOW)).toBe(true);
+  });
 });
 
 describe("Not now", () => {

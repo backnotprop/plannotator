@@ -2,8 +2,10 @@
  * What the one-time offer of Work and decisions (useWorkDecisionsIntro.tsx) and the thread's pane
  * (useThreadSidePane.tsx) tell each other, with no prop through App or Thread:
  *  - the offer watches (`watchPaneFill`): while it does, each drawn thread says whether it would fill the pane: an agent
- *    step in progress, or a question or action item open for the person (`paneFillOf`). Not watched, nothing is read;
- *  - its "Turn it on" asks for the pane on the thread behind it (`askPaneOpen`): that thread's pane opens once the
+ *    step in progress, or a question or action item open for the person (`paneFillOf`); and whether the person is in
+ *    the middle of answering there: a choice picked and not sent, or a permission prompt waiting (`paneHeldOf`, which
+ *    holds the offer back). Not watched, nothing is read;
+ *  - its "Turn it on" asks for the pane on the thread open when it is pressed (`askPaneOpen`): that thread's pane opens once the
  *    switch is on and its header button exists, as a press of that button would. The ask lapses after a few seconds,
  *    so a save that failed never opens a pane later.
  */
@@ -14,7 +16,7 @@ import { threadPaneWaiting, type ThreadPaneInput } from '@plannotator/shared/inb
 export const PANE_OPEN_ASK_MS = 10_000;
 
 let watching = 0;
-const fills = new Map<string, boolean>();
+const fills = new Map<string, { fill: boolean; held: boolean }>();
 let ask: { threadId: string; at: number } | null = null;
 const listeners = new Set<() => void>();
 let version = 0;
@@ -44,7 +46,12 @@ export function useWatchPaneFill(on: boolean): void {
 
 /** Whether the thread would fill the pane, as its drawn thread last said (false when not drawn or not watched). */
 export function paneFillOf(threadId: string | null): boolean {
-  return threadId !== null && fills.get(threadId) === true;
+  return threadId !== null && fills.get(threadId)?.fill === true;
+}
+
+/** The person is mid-answer in the thread, as its drawn thread last said: a choice picked and not sent, a permission prompt. */
+export function paneHeldOf(threadId: string | null): boolean {
+  return threadId !== null && fills.get(threadId)?.held === true;
 }
 
 /** Re-render when what the drawn threads report changes. */
@@ -61,16 +68,21 @@ export function useReportPaneFill(threadId: string, messages: ThreadPaneInput['m
   useVersion();
   const on = watching > 0;
   // The thread's lists are new objects on each of its draws: read again then, only while the offer watches.
-  const fill = useMemo(() => {
+  const report = useMemo(() => {
     if (!on) return null;
     const doing = checklist.shown && checklist.lists.some((list) => list.steps.some((step) => step.status === 'doing'));
-    return doing || threadPaneWaiting(messages, open).items.some((item) => !item.permission);
+    const items = threadPaneWaiting(messages, open).items;
+    return { fill: doing || items.some((item) => !item.permission), held: items.some((item) => item.draft || item.permission) };
   }, [on, messages, open, checklist]);
+  const fill = report?.fill ?? null;
+  const held = report?.held ?? null;
   useEffect(() => {
-    if (fill === null || fills.get(threadId) === fill) return;
-    fills.set(threadId, fill);
+    if (fill === null || held === null) return;
+    const was = fills.get(threadId);
+    if (was?.fill === fill && was.held === held) return;
+    fills.set(threadId, { fill, held });
     changed();
-  }, [threadId, fill]);
+  }, [threadId, fill, held]);
   useEffect(
     () => () => {
       if (fills.delete(threadId)) changed();

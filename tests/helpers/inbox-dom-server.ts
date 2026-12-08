@@ -397,6 +397,10 @@ const leakedIds =
   // a release-numbered mode's window in a world with Grid on.
   const revealsGrid = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsGrid?.grid_notice === undefined) Object.assign(settled, { inboxReveals: { ...revealsGrid, grid_notice: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // Work and decisions' offer (reveals.ts `thread_pane`) as shown: on the release-numbered modes it would open over a
+  // thread with a step in progress or a question open, after the page's idle moment, in a spec about something else.
+  const revealsPane = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
+  if (revealsPane?.thread_pane === undefined) Object.assign(settled, { inboxReveals: { ...revealsPane, thread_pane: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   if (Object.keys(settled).length > 0) writeFileSync(file, JSON.stringify({ ...config, ...settled }));
 }
 const server = await startInboxServer({
