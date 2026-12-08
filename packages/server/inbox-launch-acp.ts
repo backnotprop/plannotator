@@ -33,6 +33,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
+import { acpRememberCall } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
@@ -90,6 +91,8 @@ export interface AcpTarget {
   readonly ref: string;
   readonly launchId: string;
   readonly exited: boolean;
+  /** New for each process, so for each `session/load`: an approval's key never meets an earlier process's. */
+  readonly nonce: string;
 }
 
 export interface AcpProcess extends AcpTarget {
@@ -343,6 +346,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     const params = (message.params ?? {}) as AcpRpc;
     if (hasId) {
       if (message.method === ACP_PERMISSION_REQUEST && permissions && p.ref && params.sessionId === p.ref) {
+        // The tool call as its updates told it; the transport lays the request's own fields over it.
         permissions.asked(p, message.id, params, p.toolCalls.get(String(params.toolCall?.toolCallId)), p.cwd);
       } else {
         write(p, { id: message.id, error: { code: -32601, message: "The Plannotator Inbox cannot answer this request." } });
@@ -351,13 +355,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     }
     if (message.method !== "session/update" || params.sessionId !== p.ref) return;
     const update = (params.update ?? {}) as AcpRpc;
-    if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") {
-      const merged = { ...(p.toolCalls.get(update.toolCallId) ?? {}), ...update } as AcpToolCall;
-      p.toolCalls.delete(update.toolCallId);
-      p.toolCalls.set(update.toolCallId, merged);
-      if (p.toolCalls.size > TOOL_CALLS_KEPT) p.toolCalls.delete(p.toolCalls.keys().next().value!);
-      return;
-    }
+    if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
   };
 
@@ -381,7 +379,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: acpCause(text), output: text };
     }
-    const p: AcpProcess = { launchId: launch.id, session, ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), stderr: "", ended: null as never };
+    const p: AcpProcess = { launchId: launch.id, session, nonce: randomUUID(), ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), stderr: "", ended: null as never };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -453,6 +451,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       if (ref) {
         // The agent replays the history as updates before it answers: none of it is a turn.
         await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
+        // The replayed history's tool calls are over: none of their input may be merged into a new call.
+        p.toolCalls.clear();
         id = ref;
       } else {
         const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
