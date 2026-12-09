@@ -3,7 +3,8 @@
  * on these?"). What this catches: an app drawing a generic glyph instead of its logo; the logo asked from anywhere but
  * the server's cached route; an app the list says has no logo still asking for one; a failed logo leaving an empty box
  * or a globe instead of the app's letter tile; a tile whose colour changes from place to place; a row, a message's
- * mark or a quiet entry of an app's super thread falling back to the neutral globe.
+ * mark or a quiet entry of an app's super thread falling back to the neutral globe; a failed logo never asked for again
+ * when the app list is read again; Connect opening an address that is not https.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server, no browser.
  */
@@ -14,7 +15,8 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { SuperMark, SuperTile, SuperMessageMark, superLook } = (hasDom ? await import('./rowLook') : {}) as typeof import('./rowLook');
-const { appHue } = (hasDom ? await import('./AppLogo') : {}) as typeof import('./AppLogo');
+const { appHue, forgetMissingLogos } = (hasDom ? await import('./AppLogo') : {}) as typeof import('./AppLogo');
+const { AppLine } = (hasDom ? await import('./AppParts') : {}) as typeof import('./AppParts');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 
 let root: Root | null = null;
@@ -72,6 +74,36 @@ test.skipIf(!hasDom)('an app with no logo draws its letter tile and asks for not
   expect(el.querySelector('img')).toBeNull();
   expect(el.textContent).toBe('G');
   expect(el.querySelector('[data-icon="globe"]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a logo that failed is not asked for again until the app list is read again', () => {
+  const first = draw(<SuperMark toolkit="hubspot" name="HubSpot" size={16} />);
+  act(() => void first.querySelector('img')!.dispatchEvent(new Event('error')));
+  act(() => root!.unmount());
+  expect(draw(<SuperMark toolkit="hubspot" name="HubSpot" size={16} />).querySelector('img')).toBeNull();
+  act(() => root!.unmount());
+  forgetMissingLogos();
+  expect(draw(<SuperMark toolkit="hubspot" name="HubSpot" size={16} />).querySelector('img')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('Connect opens the sign-in only when the server answers an https address', async () => {
+  const savedFetch = globalThis.fetch;
+  const savedOpen = window.open;
+  const opened: string[] = [];
+  let url = 'javascript:alert(1)';
+  globalThis.fetch = (async () => Response.json({ url })) as unknown as typeof fetch;
+  window.open = ((target: string) => (opened.push(target), null)) as typeof window.open;
+  try {
+    const el = draw(<AppLine app={{ slug: 'linear', name: 'Linear' }} connected={false} />);
+    await act(async () => el.querySelector<HTMLElement>('[data-super-app-connect]')!.click());
+    expect(opened).toEqual([]);
+    url = 'https://connect.example.com/linear';
+    await act(async () => el.querySelector<HTMLElement>('[data-super-app-connect]')!.click());
+    expect(opened).toEqual([url]);
+  } finally {
+    globalThis.fetch = savedFetch;
+    window.open = savedOpen;
+  }
 });
 
 test.skipIf(!hasDom)('the tile keeps one colour per app, different apps mostly differ', () => {

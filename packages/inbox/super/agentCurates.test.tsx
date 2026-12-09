@@ -13,12 +13,13 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ComposeSessionsModel } from '../api';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
-const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
+const { readSuperThreads, resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) as typeof import('./curateApi');
 const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof import('./words');
 
@@ -27,6 +28,7 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let calls: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
 let modes: string[] | undefined;
+let createRefusal: Record<string, unknown> | null = null;
 const now = new Date().toISOString();
 
 const session = (id: string, hostId: string, extra: Record<string, unknown> = {}) => ({ session: id, host: hostId, started_at: now, last_seen_at: now, busy: false, idle_since: null, last_thread: null, ...extra });
@@ -55,6 +57,7 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   calls = [];
   modes = ['every', 'needs_me'];
+  createRefusal = null;
   adoptSuperOn(false);
   resetSuperStoreForTests();
   setCurateServerForTests({ sessions: async () => SESSIONS, quiet: async () => ({ items: [], next: null }), bring: async () => ({ thread_id: 'thr_x' }), readNow: async () => ({}) });
@@ -69,6 +72,7 @@ beforeEach(() => {
     if (path.startsWith('/api/inbox/super/sources/composio/toolkits')) {
       return Response.json({ toolkits: [{ slug: 'linear', name: 'Linear', description: 'Issues and projects', triggers_count: 2, connected: true, polished: true }], error: null, error_code: null });
     }
+    if (method === 'POST' && path === '/api/inbox/super' && createRefusal) return Response.json(createRefusal, { status: 422 });
     if (method === 'POST' && path === '/api/inbox/super') return Response.json({ super: { id: 'sch_new', name: body?.name } }, { status: 201 });
     if (path.startsWith('/api/inbox/super')) return Response.json({ super: [], counts: {}, sources: { github: { connected: true, state: 'ok', via: 'gh' } }, ...(modes ? { modes } : {}) });
     return Response.json({});
@@ -229,6 +233,70 @@ test.skipIf(!hasDom)('a running session is sent as the reader, with no new agent
   const sent = posted()[0]!;
   expect(sent.reader).toEqual({ kind: 'session', host: 'codex', session: 's_cx' });
   expect(['agent', 'model', 'effort', 'folder'].filter((key) => key in sent)).toEqual([]);
+});
+
+test.skipIf(!hasDom)('the session picked ended before Start watching: the refusal says Runs as’s own words, not the server’s', async () => {
+  createRefusal = { error: 'reader: session s_cx is not running', code: 'validation_error', field: 'reader' };
+  adoptSuperOn(true);
+  await openNew();
+  await click(agentCard());
+  await click($('[data-super-source="github"]'));
+  await click($('[data-super-value="runs-as"]'));
+  await click($('[data-super-runs-session="s_cx"]'));
+  await typeBringMe('Failures on my PRs.');
+  await click($('[data-super-save]'));
+  expect(posted().length).toBe(1);
+  expect($('[role="alert"]')?.textContent).toBe(W.readerEnded);
+  expect(document.body.textContent).not.toContain('not running');
+});
+
+test.skipIf(!hasDom)('the folder button closes its open menu, and Escape or a pick gives focus back to it', async () => {
+  adoptSuperOn(true);
+  await openNew();
+  await click(agentCard());
+  await click($('[data-super-source="github"]'));
+  await click($('[data-super-value="runs-as"]'));
+  await click($('[data-super-runs-new="claude-code"]'));
+  const button = $<HTMLButtonElement>('[data-super-value="folder"]')!;
+  await click(button);
+  expect($('[data-compose-folders]')).not.toBeNull();
+  // A press on the button while its menu is open: the menu's outside press must not close it before the click.
+  await act(async () => {
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    button.click();
+  });
+  await settle();
+  expect($('[data-compose-folders]')).toBeNull();
+  await click(button);
+  const menu = $('[data-compose-folders]')!;
+  await act(async () => {
+    (document.activeElement ?? menu).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await settle();
+  expect($('[data-compose-folders]')).toBeNull();
+  expectFocusOn(button, 'the folder button after Escape');
+  await click(button);
+  await click($('[data-compose-folder-option="p_fern"]'));
+  expect(button.textContent).toBe(W.inFolder('fern-api'));
+  expectFocusOn(button, 'the folder button after a pick');
+});
+
+test.skipIf(!hasDom)('the server stops reading events with an agent while the dialog is open: Start watching is held', async () => {
+  adoptSuperOn(true);
+  await openNew();
+  await click(agentCard());
+  await click($('[data-super-source="github"]'));
+  await click($('[data-super-value="runs-as"]'));
+  await click($('[data-super-runs-session="s_cx"]'));
+  await typeBringMe('Failures on my PRs.');
+  const save = $<HTMLButtonElement>('[data-super-save]')!;
+  expect(save.disabled).toBe(false);
+  modes = ['every'];
+  await act(async () => readSuperThreads());
+  await settle();
+  expect(save.disabled).toBe(true);
+  await click(save);
+  expect(posted()).toEqual([]);
 });
 
 test.skipIf(!hasDom)('a Composio app: no Repos row, Listen for offers the app’s own triggers, and its trigger is what is sent', async () => {

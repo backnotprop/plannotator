@@ -8,9 +8,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { composioLogoUrl } from './composioApps';
 
-// What the window has learned per slug this session: a logo that drew (drawn at once next time) or failed (not asked again).
+// What the window has learned per slug this session: a logo that drew (drawn at once next time) or failed (not asked again until the app list is read again).
 const drawn = new Set<string>();
 const missing = new Set<string>();
+
+/** The app list was read again (the dialog opened): a logo that failed before is asked for once more. */
+export const forgetMissingLogos = (): void => missing.clear();
 
 /** A stable hue for a slug (the same app, the same colour, in every place it shows). */
 export const appHue = (slug: string): number => {

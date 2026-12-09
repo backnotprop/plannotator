@@ -11,16 +11,20 @@ import { shortTime } from '../format';
 import { recordApp, SuperMark } from './rowLook';
 import { useSuperRecord } from './superStore';
 import { bringQuiet } from './QuietBand';
-import { openQuietEntry, useQuietOpen } from './quietList';
+import { openQuietEntry, useQuietOpen, type QuietOpen } from './quietList';
 import { readerPickOf } from './curateApi';
 import { SUPER_WORDS as W } from './words';
 
 export function QuietPane() {
   const open = useQuietOpen();
-  const record = useSuperRecord(open?.superId ?? null);
+  // One pane per entry: another entry opened starts with no bring on its way and nothing failed.
+  return open ? <QuietPaneOf key={`${open.superId}/${open.entry.id}`} open={open} /> : null;
+}
+
+function QuietPaneOf({ open }: { open: NonNullable<QuietOpen> }) {
+  const record = useSuperRecord(open.superId);
   const [failed, setFailed] = useState<{ id: string; words: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  if (!open) return null;
   const { entry } = open;
   const pick = record ? readerPickOf(record) : null;
   const host = entry.by?.agent || (pick ? (pick.kind === 'session' ? pick.host : pick.agent) : '');

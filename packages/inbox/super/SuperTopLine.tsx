@@ -45,6 +45,9 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const icon = record ? record.icon : meta.icon;
   const app = meta.toolkit ? { toolkit: meta.toolkit, name: meta.toolkit_name ?? meta.toolkit } : recordApp(record);
   const failed = lastCheckSays(counts?.last_error_code, github);
+  // An agent-curated one says who reads; one whose reader the window cannot read says nothing there.
+  const reader = record?.reach === 'needs_me' ? readerName(record) : null;
+  const how = reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
   if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} {...app} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
   return (
     <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} data-super-top={meta.super_id}>
@@ -53,7 +56,8 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
       </span>
       <b dir="auto">{name}</b>
       <span className="sp-top-d">
-        · {record?.reach === 'needs_me' ? W.readsEach(readerName(record)) : W.everyEvent} · {W.today(formatCount(today))}
+        · {how && `${how} · `}
+        {W.today(formatCount(today))}
       </span>
       <span className="sp-top-set" aria-hidden="true">
         <Icon name="settings" size={14} />

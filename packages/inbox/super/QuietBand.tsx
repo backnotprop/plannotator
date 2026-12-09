@@ -26,11 +26,18 @@ import { useSuperOn } from './superOn';
 import { useSuperCounts, useSuperThreads, type SuperRecord } from './superStore';
 import { openSuperDialog } from './dialogState';
 import { curateCountsOf, curateServer, readerPickOf, readerStateOf, type QuietEntry } from './curateApi';
-import { curatedShown, openQuietEntry, useQuietOpen } from './quietList';
+import { InboxApiError } from '../apiError';
+import { curatedShown, openQuietEntry, quietOpenId, useQuietOpen } from './quietList';
 import { superErrorWords } from './superInput';
 import { SUPER_WORDS as W } from './words';
 
 const PAGE = 20;
+
+/** `newer`, then the entries of `older` it does not already hold (by id). */
+const withOlder = (newer: readonly QuietEntry[], older: readonly QuietEntry[]): QuietEntry[] => {
+  const ids = new Set(newer.map((e) => e.id));
+  return [...newer, ...older.filter((e) => !ids.has(e.id))];
+};
 
 /** The list's agent-curated super thread, or null (the switch off, or any other list). */
 function useCurated(): SuperRecord | null {
@@ -60,16 +67,39 @@ const useQuietEpoch = () =>
     () => 0,
   );
 
-/** Bring to Inbox: the entry becomes a thread, which opens in its place; a failure says so and the entry stays. */
+// The entries a bring took out of the quiet list (brought, or already gone): the band drops them from pages it keeps.
+const gone = new Set<string>();
+// The entries whose bring is on its way: a second press (the row's, the pane's, or the same twice) sends nothing.
+const bringing = new Set<string>();
+
+/**
+ * Bring to Inbox: the entry becomes a thread, which opens in its place; a failure says so and the entry stays. An
+ * entry already gone (brought elsewhere, or trimmed: `super_quiet_not_found`) closes and leaves the band, saying
+ * nothing. An answer that comes after the person opened another entry leaves them where they are.
+ */
 export async function bringQuiet(superId: string, entry: QuietEntry): Promise<string | null> {
+  if (bringing.has(entry.id)) return null;
+  bringing.add(entry.id);
+  const was = quietOpenId();
+  const left = () => {
+    gone.add(entry.id);
+    if (quietOpenId() === entry.id) openQuietEntry(null);
+    bumpQuiet();
+  };
   try {
     const { thread_id } = await curateServer().bring(superId, entry.id);
-    openQuietEntry(null);
-    bumpQuiet();
-    window.location.hash = hashOf({ ...readRoute(), thread: thread_id });
+    const now = quietOpenId();
+    left();
+    if (now === entry.id || now === was) window.location.hash = hashOf({ ...readRoute(), thread: thread_id });
     return null;
   } catch (error) {
+    if (error instanceof InboxApiError && error.code === 'super_quiet_not_found') {
+      left();
+      return null;
+    }
     return superErrorWords(error);
+  } finally {
+    bringing.delete(entry.id);
   }
 }
 
@@ -140,8 +170,14 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
     curateServer()
       .quiet(record.id, null, PAGE)
       .then(
-        (read) => live && setPage({ id: record.id, ...read }),
-        () => live && setPage({ id: record.id, items: [], next: null }),
+        // A fresh first page joins the pages Show more already read (they stay, past it, with their own next; an
+        // entry a bring took out does not come back with them).
+        (read) =>
+          live &&
+          setPage((had) =>
+            had?.id === record.id && read.next !== null ? { id: record.id, items: withOlder(read.items, had.items.filter((e) => !gone.has(e.id))), next: had.next } : { id: record.id, ...read },
+          ),
+        () => live && setPage((had) => (had?.id === record.id ? had : { id: record.id, items: [], next: null })),
       );
     return () => {
       live = false;
@@ -155,7 +191,7 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
     setMore(true);
     try {
       const read = await curateServer().quiet(record.id, page.next, PAGE);
-      setPage({ id: record.id, items: [...page.items, ...read.items], next: read.next });
+      setPage({ id: record.id, items: withOlder(page.items, read.items), next: read.next });
     } finally {
       setMore(false);
     }

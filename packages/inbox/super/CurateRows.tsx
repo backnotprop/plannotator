@@ -9,7 +9,7 @@
  *
  * Every server read goes through curateApi.ts.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { initialLaunchChoice } from '@plannotator/core/inbox-launch-choice';
 import { inboxLaunchNotReadyWords } from '@plannotator/core/inbox-launch-ready';
@@ -64,6 +64,12 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
   const model = useCurateSessions();
   const [choiceOpen, setChoiceOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
+  const folderButton = useRef<HTMLButtonElement>(null);
+  // The folder menu closed (a pick, Escape, Back): focus goes back to its button, as New message's does.
+  const closeFolder = () => {
+    setFolderOpen(false);
+    folderButton.current?.focus();
+  };
   const running = wakeableTargets(model);
   const launch = model?.launch ?? null;
   const startable = launch?.agents ?? [];
@@ -197,7 +203,18 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
             </span>
           )}
           <span className="sp-runs-at">
-            <button type="button" className="sp-pv" aria-haspopup="true" aria-expanded={folderOpen} disabled={!launch} onClick={() => setFolderOpen((was) => !was)} data-super-value="folder">
+            {/* data-compose-folder: FolderMenu's outside press leaves this button to toggle the menu itself. */}
+            <button
+              ref={folderButton}
+              type="button"
+              className="sp-pv"
+              aria-haspopup="true"
+              aria-expanded={folderOpen}
+              disabled={!launch}
+              onClick={() => setFolderOpen((was) => !was)}
+              data-super-value="folder"
+              data-compose-folder=""
+            >
               <span className="sp-pv-t">{folderWords(pick.folder, model)}</span>
               <Icon name="chevD" size={12} />
             </button>
@@ -208,20 +225,20 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
                 home={home}
                 phone={popup.phone}
                 onPick={(picked) => {
-                  setFolderOpen(false);
+                  closeFolder();
                   set({ ...pick, folder: { project_id: picked.id } });
                 }}
                 onFolder={(path) => {
-                  setFolderOpen(false);
+                  closeFolder();
                   set({ ...pick, folder: { path } });
                 }}
                 folderPicked={pick.folder && 'path' in pick.folder ? { folder: tildePath(pick.folder.path, home), machine: null } : null}
                 scratch={scratch}
                 onScratch={() => {
-                  setFolderOpen(false);
+                  closeFolder();
                   set({ ...pick, folder: { scratch: true } });
                 }}
-                onClose={() => setFolderOpen(false)}
+                onClose={closeFolder}
               />
             )}
           </span>

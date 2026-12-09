@@ -25,6 +25,7 @@ import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
 import { readComposioApps } from './composioApps';
+import { forgetMissingLogos } from './AppLogo';
 import { AppLine } from './AppParts';
 
 /** What the app list says of an app's logo: false when it has none (no request), unknown when the list does not name it. */
@@ -75,7 +76,10 @@ export function NewSuperThread() {
   useEffect(() => {
     let live = true;
     readComposioApps(50).then(
-      (read) => live && setApps(read),
+      (read) => {
+        forgetMissingLogos();
+        if (live) setApps(read);
+      },
       () => {},
     );
     return () => {
@@ -102,7 +106,8 @@ export function NewSuperThread() {
     setDraft((had) => ({ ...had, ...change }));
   };
   // "Add a repo"'s text not added yet: a right one is added by the press, a wrong one holds the press back.
-  const held = pendingProblem(draft) !== null || appHeld(draft) || curateHeld({ ...draft, reach: mode });
+  // "An agent curates" picked while the server stopped reading events with an agent: held, never sent either way.
+  const held = pendingProblem(draft) !== null || appHeld(draft) || curateHeld({ ...draft, reach: mode }) || (draft.reach === 'needs_me' && !curate);
   const start = async () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);

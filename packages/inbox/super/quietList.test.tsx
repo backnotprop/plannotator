@@ -4,6 +4,8 @@
  * one module (curateApi.ts `setCurateServerForTests`). What this catches: the quiet band drawn for an "Event per
  * thread" super thread or with the switch off; a quiet entry opening as a thread (a Reply, a route) instead of the
  * event; Bring to Inbox not calling the route, not opening the thread it answers, or dropping the entry when it fails;
+ * an entry already gone showing the server's words; a late bring answer taking over another open entry; a double press
+ * sending two brings; a fresh read dropping the pages Show more read;
  * the brought line missing, or drawn on an event the agent did not bring; the hourly cap's line without its way out.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server, no browser.
@@ -20,6 +22,9 @@ const { QuietBand, CuratedLine } = (hasDom ? await import('./QuietBand') : {}) a
 const { QuietPane } = (hasDom ? await import('./QuietPane') : {}) as typeof import('./QuietPane');
 const { BroughtLine } = (hasDom ? await import('./BroughtLine') : {}) as typeof import('./BroughtLine');
 const { openQuietEntry } = (hasDom ? await import('./quietList') : {}) as typeof import('./quietList');
+const { InboxApiError } = (hasDom ? await import('../apiError') : {}) as typeof import('../apiError');
+const { SuperTopLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeof import('./SuperTopLine');
+const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof import('./words');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) as typeof import('./curateApi');
@@ -35,6 +40,10 @@ let entries: QuietEntry[] = [];
 let brings: string[] = [];
 let readNows: string[] = [];
 let bringFails = false;
+let bringRefusal: Error | null = null;
+let bringWait: Promise<void> | null = null;
+// Past the first page (Show more): the entries `before` answers, and the first page's `next` while there are some.
+let older: QuietEntry[] = [];
 let waiting = 0;
 
 beforeEach(() => {
@@ -44,15 +53,20 @@ beforeEach(() => {
   brings = [];
   readNows = [];
   bringFails = false;
+  bringRefusal = null;
+  bringWait = null;
+  older = [];
   waiting = 0;
   window.location.hash = '';
   resetSuperStoreForTests();
   resetListFilterForTests();
   setCurateServerForTests({
     sessions: async () => ({ serverSession: 's', home: '/home/charlie', projects: [] }),
-    quiet: async () => ({ items: entries, next: null }),
+    quiet: async (_id, before) => (before ? { items: older, next: null } : { items: entries, next: older.length ? 'page2' : null }),
     bring: async (superId, entry) => {
       brings.push(`${superId}/${entry}`);
+      if (bringWait) await bringWait;
+      if (bringRefusal) throw bringRefusal;
       if (bringFails) throw new Error('The Inbox could not write the thread.');
       entries = entries.filter((e) => e.id !== entry);
       return { thread_id: 'msg_brought' };
@@ -60,7 +74,9 @@ beforeEach(() => {
     readNow: async (id) => (readNows.push(id), { ok: true }),
   });
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    if (String(input).startsWith('/api/inbox/super')) return Response.json({ super: [record('sch_cur', 'needs_me'), record('sch_every', 'every')], counts: { sch_cur: { today: 1, quiet_today: 7, waiting } }, modes: ['every', 'needs_me'] });
+    // sch_bare: an agent-curated one whose reader the window cannot read.
+    const bare = { ...record('sch_bare', 'needs_me'), name: 'Bare', reader: undefined, agent: undefined };
+    if (String(input).startsWith('/api/inbox/super')) return Response.json({ super: [record('sch_cur', 'needs_me'), record('sch_every', 'every'), bare], counts: { sch_cur: { today: 1, quiet_today: 7, waiting } }, modes: ['every', 'needs_me'] });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -96,7 +112,7 @@ async function draw(supers: string[], on = true) {
   );
   await settle();
 }
-const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 const click = async (el: HTMLElement | null) => {
   expect(el).not.toBeNull();
   await act(async () => el!.click());
@@ -160,12 +176,95 @@ test.skipIf(!hasDom)('a failed bring says so in a plain line and the entry stays
   expect(window.location.hash).not.toContain('msg_brought');
 });
 
+test.skipIf(!hasDom)('an entry already gone (brought elsewhere or trimmed) closes and leaves the band, with nothing from the server shown', async () => {
+  bringRefusal = new InboxApiError(404, 'super_quiet_not_found', 'quiet entry q1 not found in sch_cur');
+  await draw(['sch_cur']);
+  await click($('[data-super-quiet-entry="q1"]'));
+  entries = [];
+  await click($('.ib-pfoot [data-super-bring-entry="q1"]'));
+  expect(brings).toEqual(['sch_cur/q1']);
+  expect($('[data-super-quiet-pane]')).toBeNull();
+  expect($('[data-super-quiet-entry="q1"]')).toBeNull();
+  expect(document.body.textContent).not.toContain('not found');
+  expect(window.location.hash).toBe('');
+});
+
+test.skipIf(!hasDom)('another entry opened while a bring is on its way: its pane starts fresh, and the late answer opens nothing', async () => {
+  const second: QuietEntry = { ...ENTRY, id: 'q2', title: 'Refund for order 1182', why: 'The billing agent handles refunds.' };
+  entries = [ENTRY, second];
+  let answer = () => {};
+  bringWait = new Promise<void>((resolve) => (answer = resolve));
+  await draw(['sch_cur']);
+  await click($('[data-super-quiet-entry="q1"]'));
+  await click($('.ib-pfoot [data-super-bring-entry="q1"]'));
+  expect($<HTMLButtonElement>('.ib-pfoot [data-super-bring-entry="q1"]')!.disabled).toBe(true);
+  await click($('[data-super-quiet-entry="q2"]'));
+  expect($<HTMLButtonElement>('.ib-pfoot [data-super-bring-entry="q2"]')!.disabled).toBe(false);
+  await act(async () => answer());
+  await settle();
+  expect(window.location.hash).not.toContain('msg_brought');
+  expect($('[data-super-quiet-pane="q2"]')).not.toBeNull();
+  expect($('[data-super-quiet-entry="q1"]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a double press on a row’s Bring to Inbox sends one bring', async () => {
+  let answer = () => {};
+  bringWait = new Promise<void>((resolve) => (answer = resolve));
+  await draw(['sch_cur']);
+  const row = $('.sp-qrow [data-super-bring-entry="q1"]')!;
+  await act(async () => {
+    row.click();
+    row.click();
+  });
+  await click(row);
+  await act(async () => answer());
+  await settle();
+  expect(brings).toEqual(['sch_cur/q1']);
+  expect(window.location.hash).toContain('msg_brought');
+});
+
+test.skipIf(!hasDom)('a fresh read of the quiet list keeps the entries Show more already read', async () => {
+  const past: QuietEntry = { ...ENTRY, id: 'q_old', title: 'Old question about invoices', at: '2026-12-01T10:00:00Z' };
+  older = [past];
+  waiting = 2;
+  await draw(['sch_cur']);
+  await click($('[data-super-quiet-more]'));
+  expect($('[data-super-quiet-entry="q_old"]')).not.toBeNull();
+  // Read them now asks the band to read its first page again; a new entry has come in.
+  entries = [{ ...ENTRY, id: 'q_new', title: 'New question' }, ENTRY];
+  await click($('[data-super-read-now]'));
+  expect($('[data-super-quiet-entry="q_new"]')).not.toBeNull();
+  expect($('[data-super-quiet-entry="q_old"]')).not.toBeNull();
+  expect(document.querySelectorAll('[data-super-quiet-entry="q1"]').length).toBe(1);
+});
+
 test.skipIf(!hasDom)('over the hourly cap the list says how many wait, and Read them now asks the server', async () => {
   waiting = 4;
   await draw(['sch_cur']);
   expect($('[data-super-curated-state="waiting"]')?.textContent).toContain('4');
   await click($('[data-super-read-now]'));
   expect(readNows).toEqual(['sch_cur']);
+});
+
+test.skipIf(!hasDom)('the top line names who reads each event, and says nothing there when the reader cannot be read', async () => {
+  adoptSuperOn(true);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const meta = (id: string) => ({ super_id: id, source: 'composio', key: 'k', reason: 'r', title: 't' }) as never;
+  await act(async () =>
+    root!.render(
+      <>
+        <SuperTopLine meta={meta('sch_cur')} today={0} />
+        <SuperTopLine meta={meta('sch_bare')} today={0} />
+      </>,
+    ),
+  );
+  await settle();
+  expect($('[data-super-top="sch_cur"]')?.textContent).toContain(W.readsEach('Claude Code'));
+  const bare = $('[data-super-top="sch_bare"] .sp-top-d')?.textContent ?? '';
+  expect(bare).not.toContain(W.readsEach(''));
+  expect(bare).not.toContain(W.everyEvent);
 });
 
 test.skipIf(!hasDom)('the brought line shows under an event the agent brought, and never on one that came as it is', async () => {

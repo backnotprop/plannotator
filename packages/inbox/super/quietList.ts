@@ -36,3 +36,5 @@ export function openQuietEntry(next: QuietOpen): void {
   for (const listener of [...listeners]) listener();
 }
 export const useQuietOpen = (): QuietOpen => useSyncExternalStore(subscribe, () => open, () => null);
+/** The id of the entry open now (a bring's answer checks the person has not moved on), or null. */
+export const quietOpenId = (): string | null => open?.entry.id ?? null;
