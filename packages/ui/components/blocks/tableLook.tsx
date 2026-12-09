@@ -93,7 +93,8 @@ function scrollLook(headers: string[], shape: TableShape, long: boolean, edges: 
   const wrapFirst = (shape.colMax[0] ?? 0) > FIRST_COLUMN_WRAP_CHARS;
   const size = (j: number): Attrs =>
     j === 0 && wrapFirst
-      ? { style: { minWidth: '8em', maxWidth: '10em' } }
+      ? // A long token (a path in inline code) breaks inside the pinned cell rather than running under the next one.
+        { className: '[overflow-wrap:anywhere]', style: { minWidth: '8em', maxWidth: '10em' } }
       : { className: 'whitespace-nowrap', style: { minWidth: 0 } };
   const align = (j: number) => (numeric.has(j) ? 'text-right tabular-nums' : 'text-left');
   const pinned = `sticky left-0 ${edges.start ? 'shadow-[8px_0_8px_-8px_rgba(0,0,0,0.28)]' : ''}`;
