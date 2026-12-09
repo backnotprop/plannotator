@@ -58,6 +58,8 @@ function seeded(threads: number, perThread: number) {
         body: SECRETS.join(" "),
         author: agent ? { kind: "agent", host: i % 4 === 1 ? "claude-code" : SECRETS[i % SECRETS.length], session: `sess-${t}-${i % 3}`, name: SECRETS[1] } : { kind: "person" },
         attachments: i === 3 ? [{ kind: "markdown", name: SECRETS[2] }, { kind: "mermaid" }] : undefined,
+        // Pictures its body shows, as the store captured them: two pictures and a video (not a picture).
+        inline_images: i === 1 ? [{ kind: "image", ref: SECRETS[2], name: SECRETS[0] }, { kind: "image", ref: "b.png" }, { kind: "video", ref: "c.mp4" }] : i === 5 ? [] : undefined,
         // A Grid nudge (i 4; thread 10's is taken back) and a list-picks nudge (i 2, `from: "list"`, not Grid's).
         nudge: i === 4 ? { quiet_from: "x" } : i === 2 ? { quiet_from: "x", from: "list" } : undefined,
         taken_back_at: i === 4 && t === 10 ? `${DAY}T12:00:00Z` : undefined,
@@ -112,6 +114,10 @@ describe("inboxUsageFacts", () => {
     expect(facts["inbox.agents.codex"]).toBeUndefined();
     expect(facts["inbox.sessions"]).toBe(6); // 3 per active thread
     expect([facts["inbox.artifacts.made_doc"], facts["inbox.artifacts.made_diagram"]]).toEqual([2, 2]);
+    // Agent messages that day (i 1, 3, 5 of threads 0 and 10); the i 1 ones show two pictures each (their video is not one).
+    expect([facts["inbox.messages.agent"], facts["inbox.messages.with_picture"], facts["inbox.artifacts.inline_images"]]).toEqual([6, 2, 4]);
+    // Pictures in bodies are not attachments: the attached-image count is unchanged by them.
+    expect(facts["inbox.artifacts.made_image"]).toBeUndefined();
     // Grid's nudges only: thread 0's (thread 10's was taken back; the list-picks nudges are not Grid's).
     expect(facts["inbox.grid.nudges"]).toBe(1);
     // Thread 0's question was answered that day, thread 10's skipped; both asked that day.
@@ -129,8 +135,30 @@ describe("inboxUsageFacts", () => {
     expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: true }) })["inbox.caps.checklist"]).toBe(1);
   });
 
+  test("a Super Thread's event lines (hidden experimental `super`) are not agents' messages or pictures", () => {
+    const deps = seeded(11, 6);
+    const before = inboxUsageFacts(DAY, deps);
+    const input = deps.store.decisionDataInput();
+    const line = {
+      id: "msg_super_1",
+      thread_id: "msg_t0",
+      reply_to: "msg_t0",
+      created_at: `${DAY}T15:00:00Z`,
+      resolved_at: null,
+      body: SECRETS[3],
+      author: { kind: "agent", host: "github", session: null, name: SECRETS[0] },
+      inline_images: [{ kind: "image", ref: "a.png" }],
+      super_event: { source: "github", key: SECRETS[5] },
+    } as any;
+    const store: UsageFactsStore = { ...deps.store, decisionDataInput: () => ({ ...input, messages: [...input.messages, line] }) };
+    const after = inboxUsageFacts(DAY, { ...deps, store });
+    for (const fact of ["inbox.messages.agent", "inbox.messages.with_picture", "inbox.artifacts.inline_images"]) {
+      expect({ fact, n: after[fact] }).toEqual({ fact, n: before[fact] });
+    }
+  });
+
   test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
-    // Experimental features waiting on the next usage schema version (#4764 owns v3);
+    // Hidden experimental features not in the report (version 3 does not add them; a later version would);
     // the assertion below fails as soon as one is added to USAGE_INBOX_CAPS so this list stays temporary.
     const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super"];
     const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;

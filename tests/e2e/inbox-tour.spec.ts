@@ -462,13 +462,24 @@ async function walk(page: Page, to: number, options: WalkOptions = {}): Promise<
   await shot('11-yours');
 }
 
-/** Routes the tour may ask for: its own read-only routes, the window's reads, the `tour` setting and the window's presence report. */
+/** The window's own once-a-day count of the list view it has chosen (listViewUsage.ts): made by the page as it loads, not by the tour. Any other usage count is still a write of the tour's. */
+function listViewCountOnly(body: string | null): boolean {
+  try {
+    const keys = Object.keys((JSON.parse(body ?? '') as { counts?: Record<string, unknown> }).counts ?? {});
+    return keys.length > 0 && keys.every((key) => key.startsWith('inbox.view.'));
+  } catch {
+    return false;
+  }
+}
+
+/** Routes the tour may ask for: its own read-only routes, the window's reads, the `tour` setting, the window's presence report and its own list view count. */
 function writesOf(page: Page): string[] {
   const writes: string[] = [];
   page.on('request', (r) => {
     if (r.method() === 'GET' || r.method() === 'HEAD') return;
     const path = new URL(r.url()).pathname;
     if (path === '/api/inbox/window') return;
+    if (path === '/api/inbox/usage/count' && listViewCountOnly(r.postData())) return;
     writes.push(`${r.method()} ${path} ${r.postData()?.slice(0, 120) ?? ''}`);
   });
   return writes;

@@ -3,10 +3,13 @@
  * (packages/shared/usage-report.ts; the list is @plannotator/core/usage-metrics).
  *
  * Worked out from what the store already holds in memory and from config.json:
- * no disk read beyond config, no new state. Only counts and switches come out;
- * a name, title, tag, path, message or session id is read at most to tell two
- * things apart and never leaves this function (the result is a map of listed
- * fact paths to numbers, and usageReportBody refuses anything else).
+ * no disk read beyond config, no new state. Only counts, switches and fixed
+ * choices come out (the look's: inbox-usage-look.ts); a name, title, tag, path,
+ * message or session id is read at most to tell two things apart and never
+ * leaves this function (the result is a map of listed fact paths to numbers or
+ * a choice's fixed value, and usageReportBody refuses anything else). No
+ * message body is read: pictures are counted from `inline_images`, which the
+ * store keeps; a diagram or page written in a body is not counted.
  *
  * Runs once a day off the request path, with a hard time budget: past
  * USAGE_FACTS_BUDGET_MS it throws, and that day's Inbox group waits for the
@@ -27,6 +30,7 @@ import {
 import type { DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
+import { usageInboxLook } from "./inbox-usage-look";
 
 /** Past this, the day's Inbox facts are abandoned (measured: see inbox-usage-facts.test.ts). */
 export const USAGE_FACTS_BUDGET_MS = 250;
@@ -129,11 +133,13 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   const env = deps.env ?? process.env;
   const out: UsageRawFacts = {};
   const inc = (path: string, n = 1) => {
-    out[path] = (out[path] ?? 0) + n;
+    out[path] = (Number(out[path]) || 0) + n;
   };
 
-  const caps = usageInboxCaps(deps.config(), env, deps.platform ?? process.platform);
+  const config = deps.config();
+  const caps = usageInboxCaps(config, env, deps.platform ?? process.platform);
   for (const [cap, on] of Object.entries(caps)) out[`inbox.caps.${cap}`] = on ? 1 : 0;
+  Object.assign(out, usageInboxLook(config));
 
   const input = deps.store.decisionDataInput();
   const sessions = new Set<string>();
@@ -147,6 +153,16 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
     if (m.author.kind === "agent") {
       out[`inbox.agents.${usageAgentKind(m.author.host)}`] = 1;
       sessions.add(`${m.author.host}\u0000${m.author.session}`);
+    }
+    // An agent's own messages: a Super Thread's event line (hidden experimental `super`) is not one.
+    if (m.author.kind === "agent" && !m.super_event) {
+      inc("inbox.messages.agent");
+      // The pictures its body shows, as the store captured them (`inline_images`; videos and sounds are not pictures).
+      const pictures = (m.inline_images ?? []).filter((i) => i.kind === "image").length;
+      if (pictures > 0) {
+        inc("inbox.messages.with_picture");
+        inc("inbox.artifacts.inline_images", pictures);
+      }
     }
     for (const a of m.attachments ?? []) inc(`inbox.artifacts.made_${artifactKind(a.kind)}`);
     if (m.nudge && !m.nudge.from) inc("inbox.grid.nudges");

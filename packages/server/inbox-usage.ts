@@ -16,7 +16,7 @@
  *    local counts at once (`clearUsageCounts`).
  *  - `POST /api/inbox/usage/count` `{ counts: { "<fact>": n } }`: the window's
  *    batch of counters it alone can see (Grid opens, artifact opens, drafts
- *    thrown away, list filters). Only the facts in USAGE_WINDOW_FACTS, n a whole
+ *    thrown away, list filters, the list view it showed). Only the facts in USAGE_WINDOW_FACTS, n a whole
  *    number (at most USAGE_MAX_ADD a batch, USAGE_DAY_CAP a day); anything else
  *    is dropped. 204: a count is never worth an error in a person's window.
  *  Both POSTs come only from this Inbox's window: the server's same-origin
@@ -50,6 +50,10 @@ export const USAGE_WINDOW_FACTS: ReadonlySet<string> = new Set([
   "inbox.filters.routines",
   "inbox.filters.pulls",
   "inbox.filters.board_view",
+  // The list view a window showed (each browser's cookie, never on the server).
+  "inbox.view.grouped",
+  "inbox.view.list",
+  "inbox.view.agents",
 ]);
 
 export interface InboxUsage {

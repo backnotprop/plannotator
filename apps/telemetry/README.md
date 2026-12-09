@@ -25,11 +25,11 @@ Nothing else: no IP address, no header, no `request.cf` field (country, city, ne
 
 ## Usage reports (`POST /usage`)
 
-Once a UTC day, a Plannotator that has usage metrics on sends one report per tool group (`inbox`, `plan`, `annotate`, `review`) about a past day, at a random moment 5 to 55 minutes after its daily ping (never with it): which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), and which annotation-toolbar actions were used in plan review, annotate and code review. The Worker also accepts a report carrying several groups (the contract allows it); today's client sends one group per report. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json` (version 2; `test/fixtures/usage-report-v1.json` is a version-1 report as releases before version 2 send it). A report's `v` is its version (below, "Report versions"). The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
+Once a UTC day, a Plannotator that has usage metrics on sends one report per tool group (`inbox`, `plan`, `annotate`, `review`) about a past day, at a random moment 5 to 55 minutes after its daily ping (never with it): which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), how the Inbox looks (each row option on or off, the text size and theme mode as fixed choices, which list views a window had chosen), how many messages agents wrote, how many of them show a picture from the computer, and how many such pictures they show, and which annotation-toolbar actions were used in plan review, annotate and code review. The Worker also accepts a report carrying several groups (the contract allows it); today's client sends one group per report. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json` (version 3; `test/fixtures/usage-report-v1.json` and `test/fixtures/usage-report-v2.json` are reports as releases before version 2 and version 3 send them). A report's `v` is its version (below, "Report versions"). The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
 
 `migrations/0003_daily_usage.sql`:
 
-- `daily_usage(day, fact, value, n)`: one row per UTC day, fact and value, and `n`, how many reports for that day said that value. A report adds 1 to one row per fact whose value is not `0`. A `0` writes nothing, except for a fact added after version 1 (below, "Report versions").
+- `daily_usage(day, fact, value, n)`: one row per UTC day, fact and value, and `n`, how many reports for that day said that value. A report adds 1 to one row per fact whose value is not `0`. A `0` writes nothing, except for a fact added after version 1 (below, "Report versions"). A choice (`inbox.look.text_size`, `inbox.look.theme`) is never `0`: its value is always written.
 - `daily_usage_reports(day, grp, n)`: one row per UTC day and group (`inbox`, `plan`, `annotate`, `review`), and `n`, how many reports carried that group, of every version. The `0` count of a version-1 fact is this minus the fact's other values.
 
 What the tables hold, and what they do not:
@@ -54,12 +54,18 @@ bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, value,
 bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, grp, n FROM daily_usage_reports ORDER BY day, grp"
 ```
 
-A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (`inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`) stores its `0` too, so its rows alone add up to the reports that carried it:
+A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (version 2's `inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`; every version-3 fact) stores its `0` too, so its rows alone add up to the reports that carried it:
 
 ```sh
 # Per day, how many Inbox reports had each experimental switch on (1) and off (0); older releases' reports are not in these rows.
 bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, fact, value, n FROM daily_usage WHERE fact IN ('inbox.caps.swarm', 'inbox.caps.coordinator', 'inbox.caps.thread_pane') ORDER BY day, fact, value"
+# Per day, how the Inbox looks (version 3): each row option on, the text size, the theme mode and which list views a window had chosen.
+bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, fact, value, n FROM daily_usage WHERE (fact LIKE 'inbox.rows.%' AND value = '1') OR fact LIKE 'inbox.look.%' OR (fact LIKE 'inbox.view.%' AND value = '1') ORDER BY day, fact, value"
+# Per day, agents' messages and the pictures from the computer in their bodies; an image link to a web address is not counted (a share: with_picture over agent, from the same reports).
+bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, fact, value, n FROM daily_usage WHERE fact IN ('inbox.messages.agent', 'inbox.messages.with_picture', 'inbox.artifacts.inline_images') ORDER BY day, fact, value"
 ```
+
+Each fact is counted on its own, as everywhere here: the tables say how many reports had Compact rows on and how many had the dark theme, never how many had both. The look is read at report time (like the Inbox switches), not as it was through the day; the list views are which views a window had chosen that day, whether or not the list was on screen (the view is each browser's own). The pictures counted are those stored on the computer; an image link to a web address counts 0.
 
 ### Report versions
 
@@ -67,6 +73,7 @@ A report's `v` is the version of the fact list it was built against. The Worker 
 
 - Version 1: the first list.
 - Version 2: adds the Inbox switches `swarm`, `coordinator` and `thread_pane`, so every experimental switch is reported. Only the `inbox` group changed: plan, annotate and code review reports are still version 1.
+- Version 3: adds how the Inbox looks (`inbox.rows.<option>` for each of the 24 row options, `inbox.rows.custom`, `inbox.look.text_size`, `inbox.look.theme`, `inbox.look.sidebar_custom`, `inbox.view.grouped` / `list` / `agents`) and the pictures from the computer in agents' messages (`inbox.messages.agent`, `inbox.messages.with_picture`, `inbox.artifacts.inline_images`), and the choice kind (a fact whose value is one of its own few words). Again only the `inbox` group changed.
 
 A fact added after version 1 writes its `0` row too. Releases from before it send the same group without that fact, so its `0` count cannot be worked out from `daily_usage_reports`. With the zero stored, the sum of the fact's rows is the number of reports that carried it. No new table and no migration: rows are keyed by the fact's text.
 
@@ -183,7 +190,7 @@ bunx wrangler rollback                # asks to confirm, then serves the previou
 ```
 Expected: `Successfully rolled back` and the previous version id; then step 11's first line still prints `400`, and the second and third print `404` (the old Worker has no `/usage`). The two new tables can stay (nothing else reads them; no migration needs undoing). Clients that already send get the `404`, say nothing, and keep their counts for up to 7 days.
 
-Cost: a report writes one row for its group plus one per non-zero fact (an Inbox report at most 88 rows, a tool report at most 9; about 20 to 60 rows a computer on a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
+Cost: a report writes one row for its group plus one per non-zero fact and one per fact added after version 1 (an Inbox report at least 38 rows and at most 122, a tool report at most 9; about 50 to 100 rows a computer on a busy day). At 1,000 computers a day that is about 100,000 row writes a day, within the Workers Paid plan's included D1 writes.
 
 ## Abuse
 
@@ -191,7 +198,7 @@ The Worker keeps no per-isolate rate limit, for `/ping` or `/usage`: isolates ar
 
 - Only `Content-Type: application/json` is read (else `415`, before the body). A web page cannot make a visitor's browser post that without a CORS preflight, and the Worker answers a preflight (`OPTIONS`) with `405` and no `Access-Control-Allow-*` header, so the browser never sends it.
 - A body over 8 KB is refused unread (`413`, by its Content-Length or once the read passes 8 KB).
-- One report per request: one D1 batch of one row per group it carries plus one per non-zero fact (at most 113 rows, 4 + 109, for a report carrying every group).
+- One report per request: one D1 batch of one row per group it carries plus one per non-zero fact (at most 147 rows, 4 + 143, for a report carrying every group).
 - Only the listed facts and values, only days 1 to 7 back: a forged report can only add 1 to counters that already exist for real days; it cannot add a new key, a larger number, or text.
 - Nothing is published from these tables (above, "Reading the usage totals"), because forged reports could be used to reveal a real report from published totals.
 

@@ -68,7 +68,9 @@ import {
   type UsageReport,
   usageBucket,
   usageFact,
+  usageFactFallback,
   usageFactGroup,
+  usageFactValues,
   usageReportBody,
 } from "@plannotator/core/usage-metrics";
 import { doNotTrackSet, loadConfig, parseTelemetryEnvOff, type PlannotatorConfig } from "./config";
@@ -520,8 +522,8 @@ async function writeState(dataDir: string, state: UsageState): Promise<void> {
 
 // ── The report ──
 
-/** Raw numbers per fact (a switch: 0 or 1; a count: any whole number). */
-export type UsageRawFacts = Record<string, number>;
+/** Raw values per fact (a switch: 0 or 1; a count: any whole number; a choice: one of its values, as a string). */
+export type UsageRawFacts = Record<string, number | string>;
 
 /**
  * The report for `day` from the day's counts and, for the `inbox` group, the
@@ -533,6 +535,12 @@ export function buildUsageReport(day: string, groups: readonly UsageGroup[], cou
   for (const def of USAGE_FACTS) {
     const group = usageFactGroup(def.path);
     if (!groups.includes(group)) continue;
+    if (def.kind === "choice") {
+      // A choice comes only from the Inbox's facts, and only as one of its values; anything else is its fallback.
+      const picked = group === "inbox" ? inboxFacts?.[def.path] : undefined;
+      facts[def.path] = typeof picked === "string" && usageFactValues(def).includes(picked) ? picked : usageFactFallback(def);
+      continue;
+    }
     const raw = (counts.get(def.path) ?? 0) + (group === "inbox" ? Number(inboxFacts?.[def.path] ?? 0) || 0 : 0);
     facts[def.path] = def.kind === "switch" ? (raw > 0 ? 1 : 0) : usageBucket(raw);
   }
