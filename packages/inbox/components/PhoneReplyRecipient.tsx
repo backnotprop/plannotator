@@ -134,19 +134,33 @@ export function PhoneReplyRecipient({
             if (row.adds && onToggle) {
               // Not in the thread yet: a tap adds it beside whoever the reply goes to (the `@` tag's "Add instead") and closes.
               const named = names.get(row.session);
+              // "Start a new one": New message's start row ("Claude Code", "in <folder>" under it); showing the agents keeps the sheet open.
+              const start = row.start;
               return (
                 <SheetRow
                   key={row.session}
                   host={row.host}
                   agent={row.session}
-                  title={named?.name ?? row.label}
-                  detail={named?.detail}
+                  lead={
+                    start ? (
+                      <>
+                        <span className="ib-cp-plus" aria-hidden="true">
+                          <Icon name="plus" size={12} />
+                        </span>
+                        <span className="ib-sheet-mark">
+                          <HostMark host={row.host} />
+                        </span>
+                      </>
+                    ) : undefined
+                  }
+                  title={start ? row.label : (named?.name ?? row.label)}
+                  detail={start ? [REPLY_BOX_WORDS.recipientStartIn(start.project), start.asleep ? REPLY_BOX_WORDS.recipientStartsLater : null].filter(Boolean).join(' · ') : named?.detail}
                   selected={on}
                   disabled={!canAddRecipient(row, chosenIds, rows, max)}
-                  attrs={{ 'data-recipient-row': row.session, 'data-recipient-add': row.session }}
+                  attrs={{ 'data-recipient-row': row.session, 'data-recipient-add': row.session, ...(start ? { 'data-recipient-start-new': row.host ?? '' } : {}) }}
                   onClick={() => {
                     onToggle(row);
-                    onOpen(false);
+                    if (!start?.choose) onOpen(false);
                   }}
                   end={
                     <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">

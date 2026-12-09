@@ -138,8 +138,11 @@ export interface RecipientRow {
   state: RecipientState;
   /** It can take the reply alone (be the first recipient). Absent: it can. */
   alone?: boolean;
-  /** A start row: a new session of this agent, in `project`; `asleep`, its computer is away. */
-  start?: { project: string; asleep: boolean };
+  /**
+   * A start row: a new session of this agent, in `project`; `asleep`, its computer is away. With `adds` ("Start a new
+   * one"), it is ticked beside the others; `choose`, a press shows the agents that can start and ticks nothing.
+   */
+  start?: { project: string; asleep: boolean; choose?: boolean };
   /** Its row offers Remove: one of the thread's agents, not the last one there. */
   removable?: boolean;
   /**
@@ -823,6 +826,8 @@ export interface ReplyBoxWords {
   recipientTagAnother: string;
   /** The heading over the list's part of agents not in the thread yet (rows with `adds`) and its start row. */
   recipientAddHead: string;
+  /** The last row under it: one more session, started into the thread with the Send. */
+  recipientStartNew: string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;

@@ -547,28 +547,46 @@ export function ReplyRecipient({
           // Not in the thread yet: a pick adds it beside whoever the reply goes to (never alone), as the `@` tag's "Add instead".
           const on = chosenIds.includes(row.session);
           const { agent } = named.get(row.session)!;
+          // "Start a new one": the start row's look ("+ [mark] Start a new one in harbor"); a press that shows the agents keeps the list open.
+          const start = row.start;
           return [
             head,
-            <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-add={row.session} data-on={on ? '' : undefined}>
+            <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-add={row.session} data-recipient-start-new={start ? (row.host ?? '') : undefined} data-on={on ? '' : undefined}>
               <button
                 type="button"
                 className="ib-rpick-name"
                 disabled={!canAddRecipient(row, chosenIds, rows, max)}
+                aria-label={start ? w.recipientStartLabel(row.label, start.project) : undefined}
                 onClick={() => {
                   onToggle(row);
-                  onOpen(false);
+                  if (!start?.choose) onOpen(false);
                 }}
               >
-                <span className="ib-atile">
-                  <Mark host={row.host} agent={row.session} />
-                </span>
-                <span className="ib-rpick-ol">
-                  <RecipientRowName name={nameOf(row)} added={null} title={false} />
-                  <span className="ib-rpick-d" dir="auto">
-                    {agent && `${agent} · `}
-                    {folderOf(row.session)}
-                  </span>
-                </span>
+                {start ? (
+                  <>
+                    <StartTile host={row.host} />
+                    <span className="ib-rpick-l" dir="auto">
+                      {row.label}
+                    </span>
+                    <span className="ib-cp-stin" dir="auto">
+                      {w.recipientStartIn(start.project)}
+                    </span>
+                    {start.asleep && <span className="ib-rpick-q">{w.recipientStartsLater}</span>}
+                  </>
+                ) : (
+                  <>
+                    <span className="ib-atile">
+                      <Mark host={row.host} agent={row.session} />
+                    </span>
+                    <span className="ib-rpick-ol">
+                      <RecipientRowName name={nameOf(row)} added={null} title={false} />
+                      <span className="ib-rpick-d" dir="auto">
+                        {agent && `${agent} · `}
+                        {folderOf(row.session)}
+                      </span>
+                    </span>
+                  </>
+                )}
               </button>
               <button type="button" role="checkbox" aria-checked={on} aria-label={w.recipientAlso(nameOf(row))} className="ib-rpick-tick" data-recipient-tick={row.session} disabled={!canAddRecipient(row, chosenIds, rows, max)} onClick={() => onToggle(row)}>
                 <span>

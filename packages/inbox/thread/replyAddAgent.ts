@@ -10,6 +10,8 @@
  */
 import type { TagOption } from '../tags';
 import type { RecipientPerson, RecipientRow } from '../replyRecipients';
+/** Its last row, "Start a new one" (replyStartNew.ts). */
+export { useReplyStartNew } from './replyStartNew';
 
 /** The sessions "Add an agent" offers, in the `@` list's order; the thread's own are dropped by the list (recipientList.ts). */
 export function addAgentPeople(options: readonly TagOption[] | null | undefined): RecipientPerson[] {

@@ -3937,6 +3937,10 @@
         "session": {
           "type": "string"
         },
+        "joins": {
+          "type": "boolean",
+          "const": true
+        },
         "folder": {
           "type": "string"
         },
