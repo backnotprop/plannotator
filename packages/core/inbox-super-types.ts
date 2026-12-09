@@ -4,8 +4,8 @@
  * Browser-safe: types and pure helpers only.
  */
 
-/** Closed set of first-party Super Thread sources (Step 1 ships `github` alongside existing `schedule`). */
-export type InboxSuperSource = "github" | "sentry" | "linear" | "jira" | "gitlab" | "slack" | "gmail" | "webhook" | "schedule";
+/** Closed set of Super Thread source identifiers (known apps + `"composio"` for any other Composio app). */
+export type InboxSuperSource = "github" | "composio" | "sentry" | "linear" | "jira" | "gitlab" | "slack" | "gmail" | "webhook" | "schedule";
 
 /** The two ways a Super Thread surfaces into the main Inbox: every event directly, or only what needs you. */
 export type InboxSuperReach = "every" | "needs_me";
@@ -20,6 +20,24 @@ export interface InboxSuperGoal {
   unit?: string;
 }
 
+/** Optional client-side filters for polished Composio apps (Slack, Linear, Gmail, Jira). */
+export interface InboxSuperComposioFilters {
+  /** Slack: keep DMs and messages mentioning the user (or channel/here). */
+  mentions_only?: boolean;
+  /** Slack: optional channel ID or channel name allowlist. */
+  channels?: string[];
+  /** Slack: optional Slack user ID to match `<@USER_ID>` mentions against. */
+  user_id?: string;
+  /** Linear / Jira: only events assigned to this user name, email, or id. */
+  assigned_to?: string;
+  /** Linear / Jira: optional team or project key allowlist (e.g. `["ENG", "PLAT"]`). */
+  teams?: string[];
+  /** Gmail: skip automated, no-reply, and bulk/promo senders. */
+  from_people_only?: boolean;
+  /** Gmail: optional sender email or domain allowlist. */
+  senders?: string[];
+}
+
 /** Event trigger configuration attached to `InboxScheduledThread.triggers`. */
 export interface InboxSuperGitHubTrigger {
   kind: "github";
@@ -31,7 +49,24 @@ export interface InboxSuperGitHubTrigger {
   poll_seconds?: number;
 }
 
-export type InboxSuperTrigger = InboxSuperGitHubTrigger;
+/** Composio trigger configuration supporting any trigger-capable Composio app. */
+export interface InboxSuperComposioTrigger {
+  kind: "composio";
+  /** Lowercase Composio toolkit slug (e.g. `"slack"`, `"linear"`, `"gmail"`, `"jira"`, `"stripe"`). */
+  toolkit: string;
+  /** Optional human display name for the toolkit (e.g. `"Stripe"`). */
+  toolkit_name?: string;
+  /** Non-empty list of Composio trigger slugs to watch (e.g. `["SLACK_DIRECT_MESSAGE_RECEIVED"]`). */
+  triggers: string[];
+  /** Optional trigger-specific config forwarded to Composio trigger upsert. */
+  config?: Record<string, unknown>;
+  /** Optional client-side filters for polished apps (Slack, Linear, Gmail, Jira). */
+  filters?: InboxSuperComposioFilters;
+  /** Requested poll cadence in seconds (clamped to >= 15s, default 30s). */
+  poll_seconds?: number;
+}
+
+export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger;
 
 /**
  * Metadata carried on a surfaced Super Thread message in `InboxStore`.
@@ -41,9 +76,13 @@ export interface InboxSuperEventMeta {
   /** The Super Thread record id (`sch_…`). */
   super_id: string;
   source: InboxSuperSource;
-  /** Stable dedupe key for the external item (e.g. `gh:owner/repo#42`). */
+  /** Composio toolkit slug when surfaced from a Composio trigger (e.g. `"slack"`, `"stripe"`). */
+  toolkit?: string;
+  /** Human display name of the Composio toolkit when surfaced (e.g. `"Slack"`, `"Stripe"`). */
+  toolkit_name?: string;
+  /** Stable dedupe key for the external item (e.g. `gh:owner/repo#42` or `composio:slack:C123:170000.001`). */
   key: string;
-  /** Deep link to the source item (e.g. GitHub PR/Issue URL). */
+  /** Deep link to the source item (validated `https://` URL). */
   url?: string;
   /** Number of source occurrences collapsed into this message (>= 1). */
   count?: number;
@@ -65,6 +104,8 @@ export interface InboxListRowSuper {
   id: string;
   name?: string;
   source?: InboxSuperSource;
+  toolkit?: string;
+  toolkit_name?: string;
   icon?: string;
   key?: string;
   url?: string;
@@ -74,9 +115,11 @@ export interface InboxListRowSuper {
   event_count?: number;
 }
 
-/** Normalized event produced by every `EventAdapter` (GitHub, Sentry, Linear, etc.). */
+/** Normalized event produced by every `EventAdapter` (GitHub, Composio, etc.). */
 export interface InboxSuperIncomingEvent {
   source: InboxSuperSource;
+  toolkit?: string;
+  toolkit_name?: string;
   external_key: string;
   /** Optional monotonic version/timestamp from upstream so unchanged items never re-surface. */
   version?: string;
@@ -132,6 +175,63 @@ export interface InboxSuperGitHubStatus {
   error?: string | null;
 }
 
+/** Masked Composio API key state (never returns the raw key). */
+export interface InboxComposioKeyState {
+  source: "saved" | null;
+  last4: string | null;
+  store?: "keychain" | "secret-service" | "dpapi" | "file" | null;
+}
+
+export type InboxSuperComposioState = "ok" | "key_missing" | "key_rejected" | "quota_exceeded" | "rate_limited" | "error";
+
+/** One connected external app account inside Composio (e.g. Slack, Linear, Stripe). */
+export interface InboxComposioAccount {
+  id: string;
+  toolkit: string;
+  status: string;
+  created_at?: string | null;
+}
+
+/** Rich Composio source connection status for Super Threads. */
+export interface InboxSuperComposioStatus {
+  connected: boolean;
+  state: InboxSuperComposioState;
+  key: InboxComposioKeyState;
+  user_id: string | null;
+  accounts: InboxComposioAccount[];
+  retry_at?: string | null;
+  error?: string | null;
+}
+
+/** One trigger-capable app entry from Composio's toolkit catalog. */
+export interface InboxComposioToolkit {
+  slug: string;
+  name: string;
+  description?: string;
+  logo?: string;
+  triggers_count: number;
+  connected: boolean;
+  /** True for apps with dedicated formatting and plain-language filters (Slack, Linear, Gmail, Jira). */
+  polished: boolean;
+}
+
+/** One trigger type offered by a Composio toolkit. */
+export interface InboxComposioTriggerType {
+  slug: string;
+  name: string;
+  description?: string;
+  toolkit: string;
+  config_schema?: Record<string, unknown>;
+}
+
+/** Hosted Connect Link returned so the person can OAuth into any Composio app in their browser. */
+export interface InboxComposioConnectLink {
+  url: string;
+  connected_account_id?: string | null;
+  expires_at?: string | null;
+  toolkit: string;
+}
+
 /** Response shape for `POST /api/inbox/super/:id/poll`. */
 export interface InboxSuperPollResult {
   polled: boolean;
@@ -147,6 +247,7 @@ export interface InboxSuperPollResult {
 export interface InboxSuperDryRunResult {
   dry_run: true;
   github: InboxSuperGitHubStatus;
+  composio?: InboxSuperComposioStatus;
   total_fetched: number;
   matched: number;
   sample: Array<{
@@ -155,6 +256,7 @@ export interface InboxSuperDryRunResult {
     reason: string;
     url?: string;
     repo?: string;
+    toolkit?: string;
     at: string;
   }>;
   error: string | null;
