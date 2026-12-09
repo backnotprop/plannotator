@@ -254,6 +254,8 @@ export class FileStage {
   /** A window's key whose read the Inbox answered for newer bytes, and the key that view is kept under (`keep`). */
   private readonly newer = new Map<string, string>();
   private neighbours: StagedFile[] = [];
+  /** Kept pictures asked about again since the neighbours last changed (askAgain). */
+  private readonly asked = new Set<string>();
   private openKey: string | null = null;
   private painted = false;
   private cancelWait: (() => void) | null = null;
@@ -305,6 +307,7 @@ export class FileStage {
   open(attachment: InboxAttachmentState, version: StageVersion, neighbours: readonly StagedFile[]): void {
     this.openKey = stageKey(attachment, version);
     this.painted = false;
+    this.asked.clear();
     this.cancelWait?.();
     this.cancelWait = null;
     this.neighbours = this.deps.saveData?.() ?? savingData() ? [] : neighbours.filter((file) => this.worthPreparing(file));
@@ -448,10 +451,33 @@ export class FileStage {
     for (const file of this.neighbours) {
       if (this.inFlight() >= MAX_IN_FLIGHT) return;
       const key = stageKey(file.attachment, file.version);
+      if (this.pictures.has(key) && key !== this.openKey) this.askAgain(key, file);
       if (key === this.openKey || this.kept(key) || this.pictures.has(key) || this.reads.has(key) || this.loading.has(key)) continue;
       if (file.attachment.kind === 'image') this.startPicture(key, file);
       else this.startRead(key, file.attachment, file.version, new AbortController()).promise.catch(() => {});
     }
+  }
+
+  /**
+   * A picture kept from earlier is asked about again once each time it becomes a neighbour (the file may have changed
+   * on disk since): when the viewer would now draw another address, the kept one goes and the new one is read ahead.
+   */
+  private askAgain(key: string, file: StagedFile): void {
+    if (file.version !== 'current' || !this.deps.ask || this.asked.has(key)) return;
+    this.asked.add(key);
+    const generation = this.generation;
+    void this.deps
+      .ask(file.attachment)
+      .catch(() => {})
+      .then(() => {
+        const img = this.pictures.has(key) ? this.pictures.get(key) : undefined;
+        if (!img || generation !== this.generation) return;
+        const drawn = this.deps.fitted?.(file.attachment, file.version)?.src ?? this.deps.imageUrl(file.attachment, file.version);
+        if (img.src && !img.src.endsWith(drawn)) {
+          this.pictures.delete(key);
+          this.schedule();
+        }
+      });
   }
 
   private done(): void {
@@ -500,7 +526,10 @@ export class FileStage {
     const generation = this.generation;
     // The file as it is now first (one HEAD): a file changed on disk since the window heard is read ahead as it is,
     // and the viewer draws that, at its size, when the person steps there (pictureNow.ts).
-    const asked = file.version === 'current' && this.deps.ask ? this.deps.ask(file.attachment).catch(() => {}) : Promise.resolve();
+    // (Not twice: a kept picture asked about again and found changed is read ahead on that answer.)
+    const ask = file.version === 'current' && this.deps.ask && !this.asked.has(key) ? this.deps.ask : null;
+    this.asked.add(key);
+    const asked = ask ? ask(file.attachment).catch(() => {}) : Promise.resolve();
     void asked.then(() => {
       if (this.loading.get(key) === img && generation === this.generation) this.decodePicture(key, file, img, generation);
     });

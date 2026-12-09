@@ -353,9 +353,10 @@ test('a neighbour is asked about before it is read ahead: a file changed on disk
   const NEW = 'n'.repeat(64);
   const realFetch = globalThis.fetch;
   const asked: string[] = [];
+  let answer = { sha: NEW, width: 2000, height: 3000 };
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     asked.push(`${init?.method} ${url}`);
-    return new Response(null, { headers: { etag: `"${NEW}"`, 'x-image-width': '2000', 'x-image-height': '3000' } });
+    return new Response(null, { headers: { etag: `"${answer.sha}"`, 'x-image-width': String(answer.width), 'x-image-height': String(answer.height) } });
   }) as unknown as typeof fetch;
   forgetPictures();
   try {
@@ -374,6 +375,17 @@ test('a neighbour is asked about before it is read ahead: a file changed on disk
     expect(pictureNow(big, 'current')).toEqual({ sha256: NEW, width: 2000, height: 3000 });
     // Its version sent is still the bytes sent.
     expect(pictureNow(big, 'sent')).toEqual({ sha256: 's'.repeat(64), width: 3840, height: 2160 });
+    // Kept, then changed on disk again while the person is elsewhere: the next time it is a neighbour it is asked
+    // about again, and the new bytes are read ahead in place of the kept ones.
+    w.pictures[0]!.finish();
+    await w.idleTime();
+    expect(w.stage.state.pictures).toBe(1);
+    answer = { sha: 'm'.repeat(64), width: 2000, height: 2500 };
+    w.stage.open(plan, 'current', [at(big)]);
+    w.stage.shown();
+    await w.idleTime();
+    expect(asked).toHaveLength(2);
+    expect(w.pictures.map((p) => p.src)).toEqual([drawn, `/attachments/att_big/image?w=800&h=${'m'.repeat(64)}`]);
   } finally {
     globalThis.fetch = realFetch;
     forgetPictures();
