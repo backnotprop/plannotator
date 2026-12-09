@@ -157,8 +157,10 @@ export function GhostPane({
 /** One message of the ghost thread: who wrote it, to whom, when, then its words. */
 function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: string }) {
   // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
-  const shared = useThreadAuthorName(threadId)(message as InboxMessageWire);
+  const nameOf = useThreadAuthorName(threadId);
+  const shared = nameOf(message as InboxMessageWire);
   const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
+  const to = ghostToWords(message, nameOf);
   const paragraphs = message.body.split(/\n{2,}/).filter((p) => p.trim() !== '');
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
@@ -176,7 +178,7 @@ function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: 
           <b className="ib-ghost-from">
             <bdi>{from}</bdi>
           </b>
-          <span className="ib-ghost-msgto">to {ghostToWords(message)}</span>
+          <span className="ib-ghost-msgto">to {to}</span>
           <span className="ib-sp" />
           <time className="ib-ghost-tm" dateTime={message.created_at}>
             {whenTime(message.created_at)}

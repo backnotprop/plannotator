@@ -383,11 +383,12 @@ export function sentRecipientsWords(recipients: readonly { host: string | null; 
 
 /**
  * A Sent row whose latest message only its tagged agents get (no owner among `recipients`, the core's `inboxTagsOnly`:
- * Swarm's Add an agent): "To <them>", never the thread's first agent. Null for any other row.
+ * Swarm's Add an agent): "To <them>", never the thread's first agent. Null for any other row. `nameOf`: a session's
+ * own name where the row has one (rowParts.tsx `countWords`), else its agent's.
  */
-export function tagsOnlyToWords(recipients: readonly { host: string | null; name?: string | null; owner: boolean }[] | null | undefined): string | null {
+export function tagsOnlyToWords(recipients: readonly { host: string | null; session?: string; name?: string | null; owner: boolean }[] | null | undefined, nameOf: (session: string | undefined) => string | null = () => null): string | null {
   if (!recipients || recipients.length === 0 || recipients.some((r) => r.owner)) return null;
-  return `To ${namesList(recipients.map((r) => agentName(r.host, r.name)))}`;
+  return `To ${namesList(recipients.map((r) => nameOf(r.session) ?? agentName(r.host, r.name)))}`;
 }
 
 /**
