@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 
 /** The Inbox, with the thread's files read held until `answerFiles()`: a slow link. */
-function serve() {
+function serve(files: readonly InboxAttachmentState[] = [NOTES]) {
   const held = new Promise<void>((done) => (answerFiles = done));
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -91,15 +91,15 @@ function serve() {
     if (url.includes(NOTES.id) && url.includes('/view')) return Response.json({ attachment: NOTES, version: 'current', text: '# Notes\n\nFive attempts, a one second start.\n', html: null });
     if (url.includes('/attachments')) {
       await held;
-      return Response.json({ serverSession: 's', attachments: [NOTES], annotations: [] });
+      return Response.json({ serverSession: 's', attachments: files, annotations: [] });
     }
     return Response.json({});
   }) as typeof fetch;
 }
 
 /** `view`: the view the address names; a tile on the Artifacts page names none. */
-async function mount(fileId: string, named: 'side' | 'none' = 'side', onOpenFile: (target: unknown) => void = () => {}) {
-  const view = named === 'side' ? 'side' : undefined;
+async function mount(fileId: string, named: 'side' | 'full' | 'none' = 'side', onOpenFile: (target: unknown) => void = () => {}) {
+  const view = named === 'none' ? undefined : named;
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
@@ -214,6 +214,68 @@ test.skipIf(!hasDom)('a file beside the thread waits under the pane head: its na
   const loaded = document.querySelector<HTMLElement>('[data-attachment-pane] .ib-vhead')!;
   expect(loaded.querySelector('[data-header-name]')?.textContent).toBe('notes.md');
   expect(shape(loaded).slice(-2)).toEqual(waiting.slice(-2));
+});
+
+const SHOT = { ...NOTES, id: 'att_01K7PENDINGPANESHOTSHOTS01', name: 'shot.png', path: '/work/harbor/shot.png', kind: 'image' } as InboxAttachmentState;
+
+/** The thread carries the notes and a picture (two files: the step strip, a full screen bar's N/M). */
+async function withTwoFiles(run: () => Promise<void>) {
+  const msg = MESSAGE as unknown as { attachments: unknown[] };
+  msg.attachments = [NOTES, SHOT];
+  try {
+    serve([NOTES, SHOT]);
+    await run();
+  } finally {
+    msg.attachments = [NOTES];
+  }
+}
+
+/** The comment row's parts in order (its field, Mark up, the clip, the bin's place, Comment), as classes. */
+const rowParts = (scope: Element) => [...scope.querySelector('[data-image-composer] .ib-ccard')!.children].map((c) => [...c.classList].filter((n) => n.startsWith('ib-')).join('.'));
+/** A head's controls in order, by name: inert (waiting) or not. */
+const headControls = (head: Element) => [...head.querySelectorAll('button, a')].map((c) => c.getAttribute('aria-label') ?? c.textContent?.trim());
+
+test.skipIf(!hasDom)('a picture in full screen waits with its comment row in the composer, as the pane draws it, so a phone toolbar on it never moves', async () => {
+  // A phone's toolbar sits on the comment row (`--ib-fvfoot`): a row that came only with the file raised the toolbar ~146 px.
+  await withTwoFiles(async () => {
+    await mount(SHOT.id, 'full');
+    await until(() => message() !== null, 'the message');
+    const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
+    expect(held.classList.contains('ib-fullview')).toBe(true);
+    const card = held.querySelector<HTMLElement>('[data-fcomp]');
+    expect(card).not.toBeNull();
+    // Inert until the file is known: nothing in the row is pressed or typed into before.
+    expect(card!.closest('[inert]')).not.toBeNull();
+    // The toolbar's footing is measured on the held place too.
+    expect(held.style.getPropertyValue('--ib-fvfoot')).not.toBe('');
+    const waitingRow = rowParts(held);
+    const waitingTabs = [...card!.querySelectorAll('[data-fcomp-mode]')].map((t) => t.getAttribute('data-fcomp-mode'));
+
+    await act(async () => answerFiles!());
+    await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
+    const pane = document.querySelector<HTMLElement>('[data-attachment-pane]')!;
+    expect(rowParts(pane)).toEqual(waitingRow);
+    expect([...pane.querySelectorAll('[data-fcomp] [data-fcomp-mode]')].map((t) => t.getAttribute('data-fcomp-mode'))).toEqual(waitingTabs);
+  });
+});
+
+test.skipIf(!hasDom)('beside the thread, a file of several waits with the step strip under it and its own controls in their head places', async () => {
+  // The strip came with the file (the content shrank 59 px), and pin, reuse, Open in and Download appeared in a gap.
+  await withTwoFiles(async () => {
+    await mount(NOTES.id, 'side');
+    await until(() => message() !== null, 'the message');
+    const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
+    const strip = held.querySelector<HTMLElement>('.ib-vfoot [data-step-label]');
+    expect(strip?.closest('[inert]')).not.toBeNull();
+    const waitingStrip = strip!.getAttribute('aria-label');
+    const waitingHead = headControls(held.querySelector('.ib-vhead')!);
+
+    await act(async () => answerFiles!());
+    await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
+    const pane = document.querySelector<HTMLElement>('[data-attachment-pane]')!;
+    expect(pane.querySelector('.ib-vfoot [data-step-label]')!.getAttribute('aria-label')).toBe(waitingStrip);
+    expect(headControls(pane.querySelector('.ib-vhead')!)).toEqual(waitingHead);
+  });
 });
 
 test.skipIf(!hasDom)('a file this thread does not carry holds no column: the thread stays as it was', async () => {

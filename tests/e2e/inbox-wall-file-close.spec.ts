@@ -512,3 +512,32 @@ test('nothing moves when a read answers late: the type chips as the counts come,
   expect(await thread.locator('[data-open-head]').first().boundingBox(), 'the message head as it was').toEqual(headHeld);
   await context.close();
 });
+
+// On a phone a picture opens full screen, and its toolbar sits on the comment row (full screen's composer). The row
+// came only with the file, so the toolbar rose ~146 px when the picture's thread answered. Held, it stands where it will.
+test('on a phone, a picture opened from the Wall while its thread is read: the toolbar and the comment row never move', async () => {
+  test.setTimeout(90_000);
+  const context = await world.browser.newContext({ ...PHONE, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  let release = () => {};
+  const gate = new Promise<void>((done) => (release = done));
+  await page.route(/\/api\/inbox\/threads\/[^/]+\/attachments$/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto(`${world.url}#artifacts`);
+  const picture = tilesOf(page).filter({ has: page.locator('[data-face="image"]') }).first();
+  await expect(picture).toBeVisible({ timeout: 20_000 });
+  await picture.locator('.ib-wall-tile').tap();
+  const held = page.locator('[data-file-pending]');
+  await expect(held.locator('[data-full-view-bar]')).toBeVisible({ timeout: 20_000 });
+  await expect(held.locator('[data-fcomp]')).toBeVisible();
+  const barHeld = (await held.locator('[data-full-view-bar]').boundingBox())!;
+  const rowHeld = (await held.locator('[data-fcomp]').boundingBox())!;
+  release();
+  const pane = page.locator('[data-attachment-pane]');
+  await expect(pane.locator('[data-full-view-bar]')).toBeVisible({ timeout: 20_000 });
+  expect(await pane.locator('[data-full-view-bar]').boundingBox(), 'the toolbar where it stood while the thread was read').toEqual(barHeld);
+  expect(await pane.locator('[data-fcomp]').boundingBox(), 'the comment row where it stood').toEqual(rowHeld);
+  await context.close();
+});

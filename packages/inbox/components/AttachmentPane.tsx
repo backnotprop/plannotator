@@ -71,7 +71,8 @@ import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
-import { scrollerOf, fileFootRow } from './fileScroller';
+import { scrollerOf } from './fileScroller';
+import { useFileFootVar } from '../thread/fileFootVar';
 export { fileFootRow, FILE_FOOT_ROW } from './fileScroller';
 import { CONTENTS_RAIL_MIN_PANE_WIDTH as RAIL_MIN_PAGE_WIDTH } from '@plannotator/ui/utils/annotationHelpers';
 import { ContentsPanel, type ContentsButtonMode } from './ContentsPanel';
@@ -721,30 +722,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     }
   }, [full]);
   // An image's or a film's comment row (a phone's "Comment at" button for a film) stays at the file's foot in full screen: the chip and a phone's toolbar sit above it.
-  useEffect(() => {
-    const section = sectionRef.current;
-    if (!full || !section || (kind !== 'image' && kind !== 'video' && kind !== 'audio' && !(kind === 'html' && hasComposer))) return;
-    const place = () => {
-      const row = fileFootRow(section);
-      // The layout height (offsetHeight), not the box on screen: a card flying into the corner control is scaled down.
-      section.style.setProperty('--ib-fvfoot', `${row ? row.offsetHeight : 0}px`);
-    };
-    place();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-    const mutations = new MutationObserver(() => {
-      place();
-      const row = fileFootRow(section);
-      if (row && observer) observer.observe(row);
-    });
-    mutations.observe(section, { childList: true, subtree: true });
-    const row = fileFootRow(section);
-    if (row && observer) observer.observe(row);
-    return () => {
-      observer?.disconnect();
-      mutations.disconnect();
-      section.style.removeProperty('--ib-fvfoot');
-    };
-  }, [full, attachment.id, kind, hasComposer]);
+  useFileFootVar(sectionRef, full && (kind === 'image' || kind === 'video' || kind === 'audio' || (kind === 'html' && hasComposer)), `${attachment.id}:${kind}`);
   const fullViewPeekId = `ib-fvpeek-${useId().replace(/:/g, '')}`;
   /** A phone's position in the Comments sheet's foot: its peek is the bottom sheet, drawn in the Inbox's root. */
   const phonePosRef = useRef<HTMLButtonElement>(null);
