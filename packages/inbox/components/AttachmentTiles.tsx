@@ -130,6 +130,13 @@ export type TilePinOf = (attachment: InboxAttachmentState) => { threadId: string
 /** Tall images are cropped to this width-to-height ratio in the row. */
 const TALL_RATIO = 0.62;
 
+/** A gated file's tile line, in place of its kind (the owner's words, 2026-12-09). */
+export const APPROVAL_LINE: Record<NonNullable<InboxAttachmentState['approval']>, string> = {
+  waiting: 'Needs your approval',
+  approved: 'Approved',
+  approved_earlier: 'Approved an earlier version',
+};
+
 function GalleryImage({
   image,
   count,
@@ -301,7 +308,12 @@ export function AttachmentTiles({
           const text = (
             <span className="ib-att-text">
               <FileName name={attachment.name} className="ib-nm" />
-              {changed ? (
+              {attachment.approval ? (
+                // A file the agent asked to approve: where it stands takes the kind line's place (AttachmentApproval).
+                <span className="ib-kd ib-apv" id={detailId} data-approval={attachment.approval}>
+                  {APPROVAL_LINE[attachment.approval]}
+                </span>
+              ) : changed ? (
                 <Tip content={detailLong}>
                   <span className="ib-ch">
                     <span aria-hidden="true">{detail}</span>

@@ -47,8 +47,9 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
 }
 
 type FileCarrier = InboxThread['messages'][number];
-const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0;
-const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null]);
+// A verdict on a file the agent asked to approve changes where that file stands (its tile, its header): read again.
+const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0 || !!m.attachment_verdict;
+const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null, m.attachment_verdict ?? null]);
 
 export function sameThreadFiles(before: InboxThread, after: InboxThread): boolean {
   if (before === after) return true;

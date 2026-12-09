@@ -1426,7 +1426,7 @@ export const inboxApi = {
        */
       clear_draft?: string;
       /** The person's verdict on the review this message carries (Approve / Send feedback in the review's header; Code review on). */
-      review_verdict?: 'approved' | 'changes_requested';
+      review_verdict?: 'approved' | 'changes_requested'; /** The person's verdict on a file the agent asked to approve (its header's Approve / Send Feedback): the bytes they read. */ attachment_verdict?: { attachment_id: string; sha256: string; verdict: 'approved' | 'changes_requested' };
       /**
        * The message this reply quotes (approval "inbox-reply-quote"), with the words selected in it and its time as this
        * window shows it: the Inbox writes the lead the agent reads in front of the words.
@@ -2072,7 +2072,7 @@ export interface AttachmentView {
   /** "current" or the sent version's sha256: the key annotations are stored under. */
   version: string;
   text: string;
-  html: string | null;
+  html: string | null; /** The digest of exactly these bytes (a verdict on the file names them). Absent from an older Inbox. */ content_sha256?: string;
 }
 
 /** A sibling document, as `/linked-page` answers it. */

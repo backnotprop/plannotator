@@ -2294,6 +2294,10 @@
         },
         "duration_ms": {
           "type": "integer"
+        },
+        "needs_approval": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2419,6 +2423,15 @@
             }
           ]
         },
+        "approval": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "approved_earlier",
+            "waiting"
+          ],
+          "x-open": true
+        },
         "id": {
           "type": "string"
         },
@@ -2470,6 +2483,10 @@
         },
         "duration_ms": {
           "type": "integer"
+        },
+        "needs_approval": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2489,6 +2506,31 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-attachments.ts"
+    },
+    "InboxAttachmentVerdictRecord": {
+      "type": "object",
+      "properties": {
+        "attachment_id": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/InboxReviewVerdict"
+        },
+        "comments": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "attachment_id",
+        "sha256",
+        "verdict",
+        "comments"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-review.ts"
     },
     "InboxAuthor": {
       "anyOf": [
@@ -3737,6 +3779,10 @@
         },
         "duration_ms": {
           "type": "integer"
+        },
+        "needs_approval": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -5239,6 +5285,9 @@
         "review_verdict": {
           "$ref": "#/$defs/InboxReviewVerdictRecord"
         },
+        "attachment_verdict": {
+          "$ref": "#/$defs/InboxAttachmentVerdictRecord"
+        },
         "review_comments_of": {
           "type": "array",
           "items": {
@@ -6373,6 +6422,9 @@
           ]
         },
         "actions": {
+          "type": "number"
+        },
+        "approvals": {
           "type": "number"
         },
         "staged": {

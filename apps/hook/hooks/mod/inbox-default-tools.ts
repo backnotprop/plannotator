@@ -72,6 +72,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
             "type": "string"
           }
         },
+        "approval": {
+          "description": "One file of `attachments` that needs the person's yes before you go on, e.g. a spec you will build from: they get Approve and Send Feedback on it, and their verdict comes back as a reply. To ask again after a change, send the new version the same way.",
+          "type": "string"
+        },
         "answered_in_reply": {
           "description": "Your own open questions in this thread that the person answered in their reply's words instead of on the card: [{\"question\": \"<message id>/<key>\", \"quote\": \"<the exact part of their reply that answers it>\"}]; give \"quote\" or \"reply\" (its message id) when more than one of their replies reached you since you asked. The card shows their words as the answer, and they can reopen it.",
           "type": "array",

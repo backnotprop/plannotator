@@ -263,6 +263,7 @@ import {
   type InboxTagLook,
 } from "@plannotator/core/inbox-types";
 import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
+import { inboxApprovalFacts, inboxApprovalWaits, type InboxApprovalFact, type InboxAttachmentVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
 import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
@@ -503,6 +504,12 @@ export interface InboxReplyInput {
    * how many of the review's comments the reply carries.
    */
   review_verdict?: unknown;
+  /**
+   * The person's verdict on a file the agent asked to approve (`needs_approval`), from the file's header:
+   * `{ attachment_id, sha256, verdict }`. Only on a reply to that file's message, while it waits; the server takes it
+   * only from the person's window, phone or linked computer, after checking the bytes (inbox-attachment-approval.ts).
+   */
+  attachment_verdict?: unknown;
 }
 
 /** The person's Re-ask (approval "inbox-reask"): ask the agent for its open questions again, in one message. */
@@ -2576,6 +2583,19 @@ export class InboxStore {
     };
   }
 
+  /** The files of a thread an agent asked to approve, each with its latest verdict (core `inboxApprovalFacts`). */
+  approvalFacts(threadId: string): InboxApprovalFact[] {
+    return inboxApprovalFacts(this.threadMessages(threadId));
+  }
+
+  /** The files that wait on the person's verdict: not answered, not replaced by a newer version, not closed by the archive. */
+  approvalsWaiting(threadId: string): number {
+    return this.approvalFacts(threadId).filter((fact) => {
+      const message = this.messages.get(fact.message_id);
+      return inboxApprovalWaits(fact) && !!message && !message.taken_back_at && !this.closedByArchive(message);
+    }).length;
+  }
+
   threadSummary(threadId: string): InboxThreadSummary | null {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId || root.taken_back_at) return null;
@@ -2586,6 +2606,9 @@ export class InboxStore {
     // The Inbox's own notes are not the person's reply: the last word is the last other message's.
     const lastWord = lastNonNote(messages) ?? root;
     const questions = messages.flatMap((m) => this.questionsOf(m.id));
+    // A file the agent asked to approve waits as an open question does (counted in `open`, named in `approvals`).
+    const approvals = this.approvalsWaiting(threadId);
+    const summary = summarizeInboxQuestions(questions);
     return {
       thread_id: threadId,
       project_id: root.project_id,
@@ -2596,7 +2619,7 @@ export class InboxStore {
       last_author: last.author.kind,
       message_count: messages.length,
       resolved_at: root.resolved_at,
-      questions: summarizeInboxQuestions(questions),
+      questions: approvals > 0 ? { ...summary, open: summary.open + approvals, approvals } : summary,
       // A standing Mark read means nothing here waits on the person.
       waiting_on_person: root.resolved_at === null && lastWord.author.kind === "agent" && this.readAt(root, messages) === null,
     };
@@ -6052,6 +6075,7 @@ export class InboxStore {
     const skips = listed.filter((r) => !planned.has(r.id) && inboxQuestionState(r, false) === "open");
     const attachments = input.attachments ?? [];
     const verdict = this.planReviewVerdict(message, input.review_verdict, carried);
+    const fileVerdict = this.planAttachmentVerdict(message, input.attachment_verdict, carried);
     // The reviews whose comments this reply carries (code review in the Inbox): marked on the reply, whichever
     // message it answers (a Send puts guide comments on the thread's newest agent message), so the window can
     // tell a review happened in this thread (`inboxThreadHadReview`).
@@ -6193,6 +6217,7 @@ export class InboxStore {
         ? { handoff: { from: handoff.from ? { host: handoff.from.host, session: handoff.from.session } : null, ...(handoff.label ? { label: handoff.label } : {}), at } }
         : {}),
       ...(verdict ? { review_verdict: verdict } : {}),
+      ...(fileVerdict ? { attachment_verdict: fileVerdict } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
@@ -6298,6 +6323,22 @@ export class InboxStore {
    * to a message whose guide is a review, `approved` or `changes_requested`.
    * Counts the review's comments the reply carries. Undefined without one.
    */
+  private planAttachmentVerdict(message: InboxMessage, raw: unknown, carried: readonly InboxAnnotationRecord[]): InboxAttachmentVerdictRecord | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    const refuse = (text: string): never => {
+      throw new InboxError("validation_error", `attachment_verdict: ${text}`, { field: "attachment_verdict" });
+    };
+    if (typeof raw !== "object" || Array.isArray(raw)) return refuse("{ attachment_id, sha256, verdict }.");
+    const { attachment_id: id, sha256, verdict } = raw as Record<string, unknown>;
+    if (verdict !== "approved" && verdict !== "changes_requested") return refuse('verdict: "approved" or "changes_requested".');
+    if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) return refuse("sha256: the digest of the bytes read.");
+    const fact = this.approvalFacts(message.thread_id).find((f) => f.attachment_id === id && f.message_id === message.id);
+    if (!fact) return refuse("this message asks no approval of that file.");
+    if (!inboxApprovalWaits(fact) || this.closedByArchive(message)) return refuse(`${fact.name} no longer waits for approval.`);
+    const comments = carried.filter((record) => record.attachment_id === fact.attachment_id).length;
+    return { attachment_id: fact.attachment_id, sha256, verdict, comments };
+  }
+
   private planReviewVerdict(message: InboxMessage, raw: unknown, carried: readonly InboxAnnotationRecord[]): InboxReviewVerdictRecord | undefined {
     if (raw === undefined || raw === null) return undefined;
     if (!message.guide?.review) throw new InboxError("validation_error", "review_verdict: this message carries no review.", { field: "review_verdict" });

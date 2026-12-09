@@ -753,6 +753,10 @@ export const INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE =
 export const INBOX_ATTACHMENTS_PICTURES_LINE =
   'Screenshots and pictures go in the body instead (`![alt](path)`); attach what the person should open or click through.'
 
+/** send_message's `approval` field (one file of `attachments` the person approves; the owner's words, 2026-12-09). */
+export const INBOX_APPROVAL_FIELD_DESCRIPTION =
+  "One file of `attachments` that needs the person's yes before you go on, e.g. a spec you will build from: they get Approve and Send Feedback on it, and their verdict comes back as a reply. To ask again after a change, send the new version the same way."
+
 /**
  * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
  * default writing style (packages/shared/inbox/writing-style.ts): on for everyone until the person changes or clears

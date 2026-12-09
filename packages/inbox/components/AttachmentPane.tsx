@@ -104,7 +104,7 @@ import { isWordlessMarkup, MARKUP_ONLY_TEXT, markupOf } from '../markup';
 import { useShortcutScope } from '../panes/scope';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { ShortcutHint } from '../shortcuts/hint';
-import { ViewHead } from './ViewHead';
+import { ViewHead } from './ViewHead'; import { AttachmentApproval } from './AttachmentApproval';
 import { inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { escapeRung, type EscapeRung } from '../escapeLadder';
 import { Tip } from './Tip';
@@ -1550,8 +1550,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   // ── An HTML page on a phone (approval "inbox-html-attachments-phone") ──────
   const phoneHtml = full && phone && isHtml;
-  /** A phone's HTML page: Pin / Unpin lives in full screen's ⋯, not in the bar (no room for it at 320 px). */
-  const pinInMenu = phoneHtml;
+  /** A phone's HTML page, or a phone's file waiting for approval (Approve takes the room): Pin / Unpin lives in full screen's ⋯, not in the bar. */
+  const pinInMenu = phoneHtml || (full && phone && attachment.approval === 'waiting' && !props.readOnly);
   const threadId = props.composer?.threadId ?? null;
   // Part B, "Fit the page" (pageSize.ts): Desktop size lays the page out at a laptop's width and scales it to the
   // phone's. A press is remembered per file; until then a page wider than the phone opens on Desktop size by itself.
@@ -2274,7 +2274,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   page has it in the ⋯ menu instead (`pinInMenu`): its bar, the widest, must fit at 320 px with the reply's
                   pill on its row or its card open. */}
               {props.pin && !pinInMenu && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" big={phone} />}
-              {phonePillShown ? null : <ReuseButton file={attachment} surface="bar" version={effectiveVersion} big={phone} />}
+              {phonePillShown || (pinInMenu && !phoneHtml) ? null : <ReuseButton file={attachment} surface="bar" version={effectiveVersion} big={phone} />}<AttachmentApproval attachment={attachment} version={effectiveVersion} view={view} records={props.records} projectRoot={props.projectRoot} readOnly={props.readOnly} phone={phone} />
             </>
           }
           state={shownToolbar}
@@ -2380,7 +2380,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           fullLocked={!!props.fullLocked}
           onKeepView={() => props.onKeepView?.()}
           onFull={() => toggleFull()}
-          onClose={close}
+          onClose={close} end={<AttachmentApproval attachment={attachment} version={effectiveVersion} view={view} records={props.records} projectRoot={props.projectRoot} readOnly={props.readOnly} />}
         >
           {isHtml && !props.readOnly && !linkedTop && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
           {props.pin && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" />}

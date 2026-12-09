@@ -27,7 +27,7 @@ import type { InboxInitiative } from "./inbox-initiatives";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "./inbox-scheduled-types";
 import type { InboxListRowSuper, InboxSuperEventMeta } from "./inbox-super-types";
 import type { InboxPictureItPage } from "./picture-it-page";
-import type { InboxReviewVerdictRecord } from "./inbox-review";
+import type { InboxAttachmentVerdictRecord, InboxReviewVerdictRecord } from "./inbox-review";
 import type { InboxReviewSource } from "./inbox-reviews";
 import type { InboxTidyMark } from "./inbox-tidy";
 import type { InboxLaunchChoices } from "./inbox-launch-choice";
@@ -915,6 +915,12 @@ export interface InboxMessage {
    * Absent on every other message.
    */
   review_verdict?: InboxReviewVerdictRecord;
+  /**
+   * On the person's reply that gave a verdict on a file the agent asked to approve (Approve or Send Feedback in the
+   * file's header): which file, the bytes answered, the verdict and how many comments rode it. Only the person's
+   * window (or their phone, or a linked computer's window) writes it. Absent on every other message.
+   */
+  attachment_verdict?: InboxAttachmentVerdictRecord;
   /**
    * The reviews (message ids) whose diff comments this person's reply carried
    * (code review in the Inbox), whichever message the reply answers. Set by
@@ -2206,6 +2212,8 @@ export interface InboxQuestionSummary {
   prompt: string | null;
   /** How many of `open` are action items (`kind: "action"`): the row reads "1 action item". Absent from an older Inbox. */
   actions?: number;
+  /** How many of `open` are files the agent asked to approve that wait: the row reads "1 file to approve". Absent: none. */
+  approvals?: number;
   /**
    * Action items the person marked Done or Can't do it that wait in their
    * reply draft, the agent still stopped on them (approval
