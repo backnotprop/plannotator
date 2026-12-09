@@ -14,7 +14,8 @@
  * Deleted: a down item when the phone acknowledges it; every down item of a
  * phone that turns carriage off; a command when the Inbox reports it applied;
  * a device and everything it holds when the Inbox removes it; an APNs token
- * when Apple answers 410; an FCM token when FCM answers UNREGISTERED.
+ * when Apple answers 410; an FCM token when FCM answers UNREGISTERED; the
+ * remembered id of a device a removal dropped, after 30 days (the alarm).
  *
  * An envelope is kept in parts of at most PART characters, one row each: a
  * SQLite-backed object refuses a row above 2 MB, and the relay sets no item
@@ -30,7 +31,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Account } from "./account";
 import { forwardedMailbox, forwardedPerson } from "./accounts/person";
-import { claimRefusal, deleteDeviceRows, deviceRefusal, deviceTie, removeTies, tieAfterLink, tieDevice, tieMailbox, type Block, type Link, type Person, type Refusal } from "./accounts/ties";
+import { claimRefusal, deleteDeviceRows, deviceRefusal, deviceTie, forgetRemoved, removedDue, removedField, removedRefusal, removeTies, tieAfterLink, tieDevice, tieMailbox, type Block, type Link, type Person, type Refusal } from "./accounts/ties";
 import type { CreateBrake } from "./create-brake";
 import { mailboxSchema } from "./mailbox-schema";
 import { apnsBody, sendPush, type ApnsEnvironment } from "./apns";
@@ -272,6 +273,8 @@ export class Mailbox extends DurableObject<Env> {
       // Relay 1.1 says its version; an Inbox that reads none is talking to 1.0.
       version: RELAY_VERSION,
       devices: devices.map((d) => ({ device_id: d.id, cursor: d.cursor, carriage: d.carriage === 1, apns: d.apns_token !== null, fcm: d.fcm_token !== null, topic: d.apns_topic !== null, ...(d.agent === 1 ? { agent: true } : {}) })),
+      // The devices a removal dropped in the last 30 days, left out when there are none (src/accounts/ties.ts).
+      ...removedField(this.sql),
     };
   }
 
@@ -396,7 +399,11 @@ export class Mailbox extends DurableObject<Env> {
     if (this.secretHash() === null) return false;
     const { dropped, stillTied } = removeTies(this.sql, sub, sid);
     for (const id of dropped) this.closeDeviceSockets(id, DEVICE_SOCKET_REMOVED, "removed");
-    if (dropped.length > 0) console.log(`relay: removal dropped ${dropped.length} device(s)`);
+    if (dropped.length > 0) {
+      console.log(`relay: removal dropped ${dropped.length} device(s)`);
+      // The alarm forgets the remembered ids after 30 days.
+      await this.armExpiry();
+    }
     return stillTied;
   }
 
@@ -405,8 +412,11 @@ export class Mailbox extends DurableObject<Env> {
    * Account ties: a tied mailbox takes a device only with a token of its own account (`401 account_required`,
    * `403 wrong_account`); a device registered with a token is tied to its sign-in; one registered again
    * without a token keeps the tie it had. An untied mailbox without a token: as before.
+   * A device a removal dropped in the last 30 days: `409 device_removed`, token or not, before any tie rule.
    */
   private async register(req: Request, deviceId: string): Promise<Response> {
+    const gone = removedRefusal(this.sql, deviceId);
+    if (gone) return refuse(gone.status, gone.code);
     const person = forwardedPerson(req.headers);
     const mailboxId = forwardedMailbox(req.headers);
     const input = await body(req);
@@ -439,9 +449,10 @@ export class Mailbox extends DurableObject<Env> {
       }
       if (tie) tieDevice(this.sql, deviceId, tie);
     };
+    // Asked again where the write happens: a removal may have landed while the body was read.
     const refused = person
-      ? await tieAfterLink(person, this.linker(mailboxId), this.block, () => deviceRefusal(this.sql, person), write)
-      : (deviceRefusal(this.sql, null) ?? (write(), null));
+      ? await tieAfterLink(person, this.linker(mailboxId), this.block, () => removedRefusal(this.sql, deviceId) ?? deviceRefusal(this.sql, person), write)
+      : (removedRefusal(this.sql, deviceId) ?? deviceRefusal(this.sql, null) ?? (write(), null));
     if (refused) return refuse(refused.status, refused.code);
     return json({ device_id: deviceId });
   }
@@ -833,19 +844,23 @@ export class Mailbox extends DurableObject<Env> {
     return row.at ?? null;
   }
 
+  /** One alarm, at the earliest of: the oldest held item or command expiring, and the oldest remembered removed device being forgotten. */
   private async armExpiry(): Promise<void> {
     const oldest = this.oldestHeld();
-    if (oldest === null) return;
-    const due = oldest + heldMaxAgeMs(this.env.HELD_MAX_AGE_SECONDS);
+    const dues = [oldest === null ? null : oldest + heldMaxAgeMs(this.env.HELD_MAX_AGE_SECONDS), removedDue(this.sql)].filter((at): at is number => at !== null);
+    if (dues.length === 0) return;
+    const due = Math.min(...dues);
     const armed = await this.ctx.storage.getAlarm();
     if (armed === null || armed > due) await this.ctx.storage.setAlarm(Math.max(due, Date.now() + 1));
   }
 
   async alarm(): Promise<void> {
     if (this.secretHash() === null) return;
-    const before = Date.now() - heldMaxAgeMs(this.env.HELD_MAX_AGE_SECONDS);
+    const now = Date.now();
+    const before = now - heldMaxAgeMs(this.env.HELD_MAX_AGE_SECONDS);
     this.sql.exec("DELETE FROM items WHERE held_at <= ?", before);
     this.sql.exec("DELETE FROM commands WHERE held_at <= ?", before);
+    forgetRemoved(this.sql, now);
     await this.armExpiry();
   }
 

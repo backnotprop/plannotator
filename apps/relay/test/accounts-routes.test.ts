@@ -255,7 +255,13 @@ describe("tying mailboxes and phones to an account, under wrangler dev", () => {
     const stranger = newId();
     expect((await remove(relay, stranger, await service(stranger, "account:delete"))).status).toBe(204);
     expect(readMailbox(relay, mailbox).devices.map((d) => d.id)).toEqual(["dev_free"]);
-    expect((await helloOf(relay.url, mailbox, "free-secret")).devices.map((d: Json) => d.device_id)).toEqual(["dev_free"]);
+    const hello = await helloOf(relay.url, mailbox, "free-secret");
+    expect(hello.devices.map((d: Json) => d.device_id)).toEqual(["dev_free"]);
+    expect("removed" in hello).toBe(false);
+    // The Inbox's own delete is not remembered: the same id registers again.
+    expect((await fetch(`${relay.url}/v1/mailboxes/${mailbox}/devices/dev_free`, { method: "DELETE", headers: { Authorization: "Bearer free-secret" } })).status).toBe(204);
+    expect((await register(mailbox, "free-secret", "dev_free")).status).toBe(200);
+    expect("removed" in (await helloOf(relay.url, mailbox, "free-secret"))).toBe(false);
   }, 60_000);
 
   test("create tied, claim (204, 204 again with a new sign-in, 409 for another account), and the device rules", async () => {
@@ -303,13 +309,23 @@ describe("tying mailboxes and phones to an account, under wrangler dev", () => {
     for (let i = 0; i < 2; i++) expect((await remove(relay, `${ada}/sign-ins/${adaPhone}`, phoneOut)).status).toBe(204);
     expect(readMailbox(relay, mailbox).devices.map((d) => d.id)).toEqual(["dev_tablet"]);
     expect((await items(mailbox, "dev_phone")).status).toBe(401);
-    expect((await register(mailbox, "computer-secret", "dev_phone", await person(ada, adaPhone))).status).toBe(401);
+    // A dropped device stays dropped: 409 device_removed with a token or without; a wrong mailbox secret is still a 401.
+    const again = await register(mailbox, "computer-secret", "dev_phone", await person(ada, adaPhone));
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as Json).code).toBe("device_removed");
+    expect((await register(mailbox, "computer-secret", "dev_phone")).status).toBe(409);
+    expect((await register(mailbox, "wrong-secret", "dev_phone")).status).toBe(401);
+    expect((await helloOf(relay.url, mailbox, "computer-secret")).removed).toEqual(["dev_phone"]);
 
     expect((await remove(relay, `${ada}/sign-ins/${adaComputer}`, await service(ada, "device:remove"))).status).toBe(204);
     const after = readMailbox(relay, mailbox);
     expect(tieOf(after.mailbox)).toEqual({ sub: null, sid: null });
     expect(after.devices).toEqual([]);
-    expect((await helloOf(relay.url, mailbox, "computer-secret")).devices).toEqual([]);
+    const untied = await helloOf(relay.url, mailbox, "computer-secret");
+    expect(untied.devices).toEqual([]);
+    expect(untied.removed).toEqual(["dev_phone", "dev_tablet"]);
+    // Untied now, and still refused.
+    expect((await register(mailbox, "computer-secret", "dev_tablet")).status).toBe(409);
     expect((await register(mailbox, "computer-secret", "dev_free")).status).toBe(200);
 
     expect((await claim(mailbox, "computer-secret", await person(ada, newId()))).status).toBe(204);
@@ -320,6 +336,8 @@ describe("tying mailboxes and phones to an account, under wrangler dev", () => {
     expect((await create("again-secret", await person(ada, newId()))).status).toBe(401);
     expect((await claim(mailbox, "computer-secret", await person(ada, newId()))).status).toBe(401);
     expect((await register(mailbox, "computer-secret", "dev_after")).status).toBe(200);
+    expect((await register(mailbox, "computer-secret", "dev_free")).status).toBe(409);
+    expect((await helloOf(relay.url, mailbox, "computer-secret")).removed).toEqual(["dev_free", "dev_phone", "dev_tablet"]);
     expect(accountRows(relay, ada)?.account).toBe(1);
   }, 60_000);
 

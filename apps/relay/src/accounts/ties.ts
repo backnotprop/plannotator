@@ -11,6 +11,10 @@
  * - A removal, of the account or of one sign-in: a mailbox tied to it is
  *   untied and every device in it dropped; a device tied to it is dropped. A
  *   mailbox never tied is never touched. The mailbox's secret and its id stay.
+ * - A device dropped by a removal stays dropped: the mailbox remembers its id
+ *   for REMOVED_DEVICE_KEEP_MS (`removed_devices`), refuses to register it
+ *   again (`409 device_removed`) and lists it in the Inbox's `hello`
+ *   (`removed`). A device deleted any other way is not remembered.
  *
  * A tie is written only after the user's Account object (src/account.ts) has
  * listed the mailbox and found neither the account nor that sign-in removed
@@ -92,11 +96,12 @@ export function tiedTo(sql: SqlLike, sub: string): boolean {
 /**
  * A removal in one mailbox: the account's (`sid` null) or one sign-in's.
  * Unties the mailbox when it is tied to it, and then drops every device in it;
- * drops every device tied to it. Returns the dropped devices (whose sockets the
+ * drops every device tied to it, and remembers each dropped id with the time
+ * (`removed_devices`). Returns the dropped devices (whose sockets the
  * caller closes) and whether anything here is still tied to the account. Safe
  * to repeat: a second call finds nothing.
  */
-export function removeTies(sql: SqlLike, sub: string, sid: string | null): { dropped: string[]; stillTied: boolean } {
+export function removeTies(sql: SqlLike, sub: string, sid: string | null, now = Date.now()): { dropped: string[]; stillTied: boolean } {
   const dropped = new Set<string>();
   const tie = mailboxTie(sql);
   if (tie && tie.sub === sub && (sid === null || tie.sid === sid)) {
@@ -105,8 +110,42 @@ export function removeTies(sql: SqlLike, sub: string, sid: string | null): { dro
   }
   const tied = sid === null ? sql.exec("SELECT id FROM devices WHERE account_sub = ?", sub) : sql.exec("SELECT id FROM devices WHERE account_sub = ? AND account_sid = ?", sub, sid);
   for (const row of tied.toArray()) dropped.add(String(row.id));
-  for (const id of dropped) deleteDeviceRows(sql, id);
+  for (const id of dropped) {
+    deleteDeviceRows(sql, id);
+    sql.exec("INSERT OR REPLACE INTO removed_devices (id, removed_at) VALUES (?, ?)", id, now);
+  }
   return { dropped: [...dropped].sort(), stillTied: tiedTo(sql, sub) };
+}
+
+/** How long a mailbox remembers a device a removal dropped (the contract's "a dropped device stays dropped"). */
+export const REMOVED_DEVICE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The devices a removal dropped within the last REMOVED_DEVICE_KEEP_MS, sorted. A row past that counts as gone even before the alarm deletes it. */
+export function removedDevices(sql: SqlLike, now = Date.now()): string[] {
+  return sql.exec("SELECT id FROM removed_devices WHERE removed_at > ? ORDER BY id", now - REMOVED_DEVICE_KEEP_MS).toArray().map((row) => String(row.id));
+}
+
+/** `PUT .../devices/:dev` for a device a removal dropped: `409 device_removed`, token or not, tied mailbox or not. */
+export function removedRefusal(sql: SqlLike, id: string, now = Date.now()): Refusal | null {
+  const kept = sql.exec("SELECT 1 FROM removed_devices WHERE id = ? AND removed_at > ?", id, now - REMOVED_DEVICE_KEEP_MS).toArray().length > 0;
+  return kept ? { status: 409, code: "device_removed" } : null;
+}
+
+/** The `hello` field: `removed`, left out when no dropped device is remembered. */
+export function removedField(sql: SqlLike, now = Date.now()): { removed?: string[] } {
+  const removed = removedDevices(sql, now);
+  return removed.length > 0 ? { removed } : {};
+}
+
+/** The time the oldest remembered device is due to be forgotten; null when none is remembered. */
+export function removedDue(sql: SqlLike): number | null {
+  const at = sql.exec("SELECT MIN(removed_at) AS at FROM removed_devices").toArray()[0]?.at;
+  return typeof at === "number" ? at + REMOVED_DEVICE_KEEP_MS : null;
+}
+
+/** The mailbox's alarm: forgets every device remembered for REMOVED_DEVICE_KEEP_MS or longer. */
+export function forgetRemoved(sql: SqlLike, now = Date.now()): void {
+  sql.exec("DELETE FROM removed_devices WHERE removed_at <= ?", now - REMOVED_DEVICE_KEEP_MS);
 }
 
 /** The user's Account object, asked to list this mailbox for a sign-in: "refused" when the account or the sign-in was removed. */

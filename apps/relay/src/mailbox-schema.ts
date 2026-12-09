@@ -1,7 +1,7 @@
 /**
  * A mailbox's tables (src/mailbox.ts), made with the mailbox. A mailbox made
  * before R2 (R1's schema: no `next_n`, no items, no commands), before R3 (no
- * `fcm_token`), before 1.1 or before account ties gains what it lacks on its
+ * `fcm_token`), before 1.1 or before account ties (and `removed_devices`) gains what it lacks on its
  * first request. Only added tables and columns, so earlier code reads and
  * writes them as before (a rollback keeps working).
  */
@@ -39,4 +39,6 @@ export function mailboxSchema(sql: SqlLike): void {
   if (!columnsOf(sql, "commands").includes("handed")) sql.exec("ALTER TABLE commands ADD COLUMN handed INTEGER NOT NULL DEFAULT 1");
   // Account ties (src/accounts/ties.ts): `account_sub` and `account_sid` on the mailbox and on each device.
   tieSchema(sql);
+  // The devices a removal dropped, by id, with the time: refused re-registration and listed in `hello` for 30 days (src/accounts/ties.ts).
+  sql.exec("CREATE TABLE IF NOT EXISTS removed_devices (id TEXT PRIMARY KEY, removed_at INTEGER NOT NULL)");
 }

@@ -13,7 +13,25 @@ import { REMOVED_ACCOUNT_KEEP_MS, REMOVED_SIGN_IN_KEEP_MS, type SqlLike } from "
 import { ACCOUNT_HEADER, forwardedMailbox, forwardedPerson, forwardHeaders, personDeps, presentedPerson, type PersonDeps } from "../src/accounts/person";
 import { accountRoute, accountRouteDeps, removeEverywhere, type AccountObjects } from "../src/accounts/routes";
 import { AccountStore, type AlarmStorage } from "../src/accounts/store";
-import { claimRefusal, deviceRefusal, deviceTie, mailboxTie, removeTies, tieAfterLink, tieDevice, tieMailbox, type Block, type Person } from "../src/accounts/ties";
+import {
+  claimRefusal,
+  deleteDeviceRows,
+  deviceRefusal,
+  deviceTie,
+  forgetRemoved,
+  mailboxTie,
+  REMOVED_DEVICE_KEEP_MS,
+  removedDevices,
+  removedDue,
+  removedField,
+  removedRefusal,
+  removeTies,
+  tieAfterLink,
+  tieDevice,
+  tieMailbox,
+  type Block,
+  type Person,
+} from "../src/accounts/ties";
 import { mailboxSchema } from "../src/mailbox-schema";
 import { makeKey, personClaims, serviceClaims, signToken, type TestKey } from "./stand-in-sign-in";
 
@@ -182,6 +200,86 @@ describe("one mailbox's ties", () => {
     tieMailbox(box.sql, ADA_LATER);
     expect(removeTies(box.sql, ADA.sub, ADA.sid)).toEqual({ dropped: [], stillTied: true });
     expect(mailboxTie(box.sql)).toEqual(ADA_LATER);
+  });
+});
+
+describe("a dropped device stays dropped", () => {
+  const T0 = 1_000_000_000;
+
+  test("an account's removal remembers every device it dropped: re-registering one is a 409 device_removed, token or not, and hello lists them", () => {
+    const box = mailbox(["dev_phone", "dev_old"]);
+    tieMailbox(box.sql, ADA);
+    tieDevice(box.sql, "dev_phone", ADA_PHONE);
+    removeTies(box.sql, ADA.sub, null, T0);
+    expect(removedDevices(box.sql, T0)).toEqual(["dev_old", "dev_phone"]);
+    expect(removedField(box.sql, T0)).toEqual({ removed: ["dev_old", "dev_phone"] });
+    // The mailbox is untied now: without the memory a tokenless register would be taken.
+    expect(deviceRefusal(box.sql, null)).toBeNull();
+    expect(removedRefusal(box.sql, "dev_phone", T0 + 1)).toEqual({ status: 409, code: "device_removed" });
+    expect(removedRefusal(box.sql, "dev_old", T0 + 1)).toEqual({ status: 409, code: "device_removed" });
+    // A new id pairs as before.
+    expect(removedRefusal(box.sql, "dev_new", T0 + 1)).toBeNull();
+  });
+
+  test("a phone's and a computer's sign-in removals remember what they drop; a tied mailbox still refuses with 409 before its tie rules", () => {
+    const box = mailbox(["dev_phone", "dev_tablet"]);
+    tieMailbox(box.sql, ADA);
+    tieDevice(box.sql, "dev_phone", ADA_PHONE);
+    tieDevice(box.sql, "dev_tablet", ADA_LATER);
+    removeTies(box.sql, ADA.sub, ADA_PHONE.sid, T0);
+    expect(removedDevices(box.sql, T0)).toEqual(["dev_phone"]);
+    expect(removedRefusal(box.sql, "dev_phone", T0)).toEqual({ status: 409, code: "device_removed" });
+    expect(removedRefusal(box.sql, "dev_tablet", T0)).toBeNull();
+    removeTies(box.sql, ADA.sub, ADA.sid, T0 + 5);
+    expect(removedDevices(box.sql, T0 + 5)).toEqual(["dev_phone", "dev_tablet"]);
+  });
+
+  test("a device deleted any other way (the Inbox's DELETE, a start-over) is not remembered and registers again", () => {
+    const box = mailbox(["dev_phone"]);
+    deleteDeviceRows(box.sql, "dev_phone");
+    expect(removedRefusal(box.sql, "dev_phone", T0)).toBeNull();
+    expect(removedDevices(box.sql, T0)).toEqual([]);
+    expect(removedField(box.sql, T0)).toEqual({});
+    expect(removedDue(box.sql)).toBeNull();
+  });
+
+  test("after 30 days the id is free: not refused, not in hello, and the alarm deletes the row", () => {
+    const box = mailbox(["dev_phone", "dev_later"]);
+    tieDevice(box.sql, "dev_phone", ADA_PHONE);
+    tieDevice(box.sql, "dev_later", ADA_LATER);
+    removeTies(box.sql, ADA.sub, ADA_PHONE.sid, T0);
+    removeTies(box.sql, ADA.sub, ADA_LATER.sid, T0 + 1_000);
+    expect(removedDue(box.sql)).toBe(T0 + REMOVED_DEVICE_KEEP_MS);
+    const due = T0 + REMOVED_DEVICE_KEEP_MS;
+    expect(removedRefusal(box.sql, "dev_phone", due - 1)).toEqual({ status: 409, code: "device_removed" });
+    // Free at the due time, even before the alarm has run.
+    expect(removedRefusal(box.sql, "dev_phone", due)).toBeNull();
+    expect(removedField(box.sql, due)).toEqual({ removed: ["dev_later"] });
+    forgetRemoved(box.sql, due);
+    expect(removedDue(box.sql)).toBe(T0 + 1_000 + REMOVED_DEVICE_KEEP_MS);
+    forgetRemoved(box.sql, T0 + 1_000 + REMOVED_DEVICE_KEEP_MS);
+    expect(removedDue(box.sql)).toBeNull();
+    expect(removedField(box.sql, T0)).toEqual({});
+  });
+
+  test("an untied, never signed-in mailbox: no removal remembers anything, every id registers, hello has no removed", () => {
+    const box = mailbox(["dev_a", "dev_b"]);
+    for (const [sub, sid] of [[ADA.sub, null], [ADA.sub, ADA.sid], [BOB.sub, BOB.sid]] as const) removeTies(box.sql, sub, sid, T0);
+    for (const id of ["dev_a", "dev_b", "dev_c"]) expect(removedRefusal(box.sql, id, T0) ?? deviceRefusal(box.sql, null)).toBeNull();
+    expect(removedField(box.sql, T0)).toEqual({});
+    expect(removedDue(box.sql)).toBeNull();
+    expect(box.held().devices).toEqual(["dev_a", "dev_b"]);
+  });
+
+  test("a mailbox made before this gains the table on its first request and remembers nothing", () => {
+    const { sql } = sqlite();
+    sql.exec("CREATE TABLE mailbox (secret_sha256 TEXT NOT NULL)");
+    sql.exec("CREATE TABLE devices (id TEXT PRIMARY KEY, secret_sha256 TEXT NOT NULL, carriage INTEGER NOT NULL, cursor INTEGER NOT NULL, apns_token TEXT, apns_environment TEXT)");
+    sql.exec("INSERT INTO mailbox (secret_sha256) VALUES (?)", "a".repeat(64));
+    mailboxSchema(sql);
+    mailboxSchema(sql);
+    expect(removedDevices(sql, T0)).toEqual([]);
+    expect(removedRefusal(sql, "dev_old", T0)).toBeNull();
   });
 });
 
