@@ -6,7 +6,9 @@ import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
 import { useStatusOnTop } from '../coordinator/statusOnTop';
+import type { AuthorMenu } from '../thread/authorNames';
 import { labelledAuthorName } from './AuthorName';
+import { authorMenuName } from './AuthorNameMenu';
 import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
@@ -22,7 +24,10 @@ export type MessageHeadData = {
   nameTip: string;
   named: string | null;
   kind: string | null;
+  /** The quiet part after the name: the session's label, else the model it ran on (thread/speaker.ts `speakerWords`). */
   authorLabel: string | null;
+  /** The name as the agent's menu (parts/AuthorNameMenu.tsx), or null: plain text. */
+  nameMenu: AuthorMenu | null;
   folder: string;
   toLabel: string;
   ended: boolean;
@@ -84,7 +89,9 @@ export function drawMessageHead(d: MessageHeadData) {
             <HeadMark message={message} />
           </span>
           <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
-            {authorLabel ? (
+            {d.nameMenu ? (
+              authorMenuName({ menu: d.nameMenu, name, named: !!named, quiet: authorLabel, said: d.nameSaid, phone: d.phone, acts })
+            ) : authorLabel ? (
               labelledAuthorName({ agent: name, label: authorLabel, open: true, hidden: hide, onFold: one ? undefined : toggle })
             ) : (
               <span className="ib-fl-nm ib-who" aria-hidden={hide} data-session-name={named ? '' : undefined} onClick={named && !one ? toggle : undefined}>

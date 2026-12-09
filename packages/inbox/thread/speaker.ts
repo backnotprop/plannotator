@@ -4,8 +4,10 @@
  * never named two ways.
  *
  * A named session's message keeps its agent's name and adds the session's after it, quieter (issue #2450, owner's
- * decision 2026-11-04). In a thread with two or more sessions the header's name for the session leads (`named`, when
- * it is not the agent's own). A coordinator's message is its name, never "You".
+ * decision 2026-11-04). In a thread with two or more sessions each is named as the reply's "to" list names it
+ * (thread/authorNames.tsx): its own name leads (`named`, when it is not the agent's own), else its agent's numbered
+ * name (`counted`, "Claude Code 2"), with the model it runs on after it where the Inbox knows it (`model`). A
+ * coordinator's message is its name, never "You".
  */
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { messageAuthorName } from '../scriptAuthor';
@@ -18,18 +20,34 @@ export interface ThreadSpeaker {
   named: string | null;
   /** An unnamed session's label, drawn after the name, else null. */
   label: string | null;
-  /** The name: the session's, the agent's, a coordinator's, else "You". */
+  /** The name: the session's, the agent's (numbered in a thread with two of it), a coordinator's, else "You". */
   name: string;
   /** The name with its label, as the head shows it on hover ("Claude Code · Fix login redirect"). */
   shown: string;
+  /** The model the message's session ran on, drawn quietly after the name on its head ("Opus 5"), else null. */
+  model: string | null;
 }
 
-/** `sessionName`: what the thread calls the message's session (its header's or its list's name); `sessionLabel`: its label. */
-export function threadSpeaker(message: InboxMessageWire, sessionName: string | null, sessionLabel: string | null): ThreadSpeaker {
+/**
+ * `sessionName`: what the thread calls the message's session (its own name); `sessionLabel`: its label. `counted`:
+ * its agent's name as the "to" list numbers it, used when the session has no name of its own; `model`: authorModel.ts.
+ */
+export function threadSpeaker(message: InboxMessageWire, sessionName: string | null, sessionLabel: string | null, more: { counted?: string | null; model?: string | null } = {}): ThreadSpeaker {
   const agent = message.author.kind === 'agent';
   const kind = agent ? messageAuthorName(message) : null;
   const named = agent && sessionName && sessionName !== kind ? sessionName : null;
   const label = agent && !named && sessionLabel ? sessionLabel : null;
-  const name = named ?? kind ?? message.coordinator_note?.name ?? 'You';
-  return { kind, named, label, name, shown: label ? authorWithLabel(name, label).shown : name };
+  const name = named ?? (agent ? more.counted : null) ?? kind ?? message.coordinator_note?.name ?? 'You';
+  return { kind, named, label, name, shown: label ? authorWithLabel(name, label).shown : name, model: agent ? (more.model ?? null) : null };
+}
+
+/**
+ * How a head draws the speaker: the quiet part after the name (its label, else its model), its hover, and what a
+ * screen reader hears ("Claude Code 2 (Sonnet 5)"; a named session: "Billing refactor, Claude Code").
+ */
+export function speakerWords(s: ThreadSpeaker): { quiet: string | null; tip: string; said: string } {
+  const quiet = s.label ?? s.model;
+  if (s.named) return { quiet, tip: [s.named, s.kind, s.model].filter(Boolean).join(' · '), said: [s.named, s.kind, s.model].filter(Boolean).join(', ') };
+  const words = quiet ? authorWithLabel(s.name, quiet) : null;
+  return { quiet, tip: words?.shown ?? s.name, said: words?.spoken ?? s.name };
 }
