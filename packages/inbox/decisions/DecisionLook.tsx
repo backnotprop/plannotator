@@ -19,7 +19,7 @@ import type { InboxAttachment, InboxAttachmentState, InboxMessageWire } from '@p
 import type { QuestionShows } from '@plannotator/core/question-block';
 import { LOOK_KIND_ICON, lookIsPicture, lookKindOf, lookName, plainReason, type QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { HtmlViewer } from '@plannotator/ui/components/html-viewer';
-import { messageAttachmentForLink } from '../links';
+import { messageAttachmentForLink, NOT_ATTACHED_TITLE } from '../links';
 import { threadLinkAttachments } from '../artifacts';
 import { pageFrameTooLarge, useInboxFileSource } from '../fileSource';
 import { ImageAttachmentView } from '../components/ImageAttachmentView';
@@ -193,11 +193,27 @@ function LookVideo({ file, at }: { file: InboxAttachmentState; at: number | unde
   );
 }
 
-export function DecisionLookPane({ open, place, onStep, onClose, onOpenOwn }: { open: OpenLook; place: LookPlace; onStep: (index: number) => void; onClose: () => void; onOpenOwn: (index: number) => void }) {
+export function DecisionLookPane({
+  open,
+  place,
+  onStep,
+  onClose,
+  onOpenOwn,
+  isUnavailable,
+}: {
+  open: OpenLook;
+  place: LookPlace;
+  onStep: (index: number) => void;
+  onClose: () => void;
+  onOpenOwn: (index: number) => void;
+  /** Its row has nothing to open (`[data-question-look-unavailable]`): the arrows can step to it. */
+  isUnavailable: (index: number) => boolean;
+}) {
   const look = open.looks[open.index]!;
   const n = open.looks.length;
   const kind = lookKindOf(look.src);
   const shown = lookShown(look, place);
+  const unavailable = !shown && isUnavailable(open.index);
   const closeRef = useRef<HTMLButtonElement>(null);
   const prevRef = useRef<HTMLButtonElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
@@ -236,6 +252,14 @@ export function DecisionLookPane({ open, place, onStep, onClose, onOpenOwn }: { 
     body = <LookText file={shown.file} />;
   } else if (shown) {
     body = <img className="ib-dm-look-img" src={shown.picture} alt={look.label} />;
+  } else if (unavailable) {
+    // Nothing to open (its row is plain words): the row's own words, never a button that does nothing.
+    body = (
+      <div className="ib-dm-look-web" data-look-unavailable="">
+        <Icon name={LOOK_KIND_ICON[kind]} size={22} />
+        <span>{NOT_ATTACHED_TITLE}</span>
+      </div>
+    );
   } else {
     // Not one the viewer draws (a file of the project, a PDF): it opens as its row always did, beside the thread.
     body = (

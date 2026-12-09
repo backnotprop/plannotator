@@ -457,8 +457,10 @@ const SHOWS_LINK_WHY_RE = new RegExp(String.raw`^\[([^\]\n]+)\]\(([^)\n]+)\)` + 
 const LOOK_MOMENT_RE = /(?<![\w:])(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)(?![\w:])/g;
 // A time after "at", "from" or "@" is a moment in the recording.
 const LOOK_MOMENT_LEAD_RE = /(?:\b(?:at|from)|@)\s*$/i;
-// A time of day: "since the 10:30 deploy", "12:05 PM", "the 10:30 deploy".
-const LOOK_CLOCK_LEAD_RE = /\b(?:since|until|till|before|after|by|around)\s+(?:the\s+)?$/i;
+// A time of day: "since the 10:30 deploy", "12:05 PM", "the 10:30 deploy". A bare time is a moment ("0:42 upload
+// stalls", "around 1:10"); after "the" it is one only before "mark", "in", "on" ("the 0:42 mark").
+const LOOK_CLOCK_LEAD_RE = /\b(?:since|until|till|before|after|by)\s+(?:the\s+)?$/i;
+const LOOK_THE_LEAD_RE = /\bthe\s+$/i;
 const LOOK_CLOCK_TAIL_RE = /^\s*[ap]\.?m\b\.?/i;
 const LOOK_WORD_TAIL_RE = /^\s+(?!(?:in|into|mark|on|onwards?)\b)\p{L}/u;
 
@@ -469,7 +471,7 @@ export function lookMoment(why: string): number | undefined {
     const before = why.slice(0, m.index);
     const after = why.slice(m.index! + m[0].length);
     if (LOOK_CLOCK_TAIL_RE.test(after)) continue;
-    if (!LOOK_MOMENT_LEAD_RE.test(before) && (LOOK_CLOCK_LEAD_RE.test(before) || LOOK_WORD_TAIL_RE.test(after))) continue;
+    if (!LOOK_MOMENT_LEAD_RE.test(before) && (LOOK_CLOCK_LEAD_RE.test(before) || (LOOK_THE_LEAD_RE.test(before) && LOOK_WORD_TAIL_RE.test(after)))) continue;
     at = Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
   }
   return at;

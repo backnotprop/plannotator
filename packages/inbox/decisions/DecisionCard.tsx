@@ -141,6 +141,7 @@ export function DecisionCard(props: DecisionCardProps) {
       place={props.body}
       onStep={(index) => setLook({ ...look, index })}
       onClose={closeLook}
+      isUnavailable={(index) => rowAt(index)?.hasAttribute('data-question-look-unavailable') === true}
       // A thing the viewer cannot show opens as its row always did (beside the thread).
       onOpenOwn={(index) => {
         setLook(null);

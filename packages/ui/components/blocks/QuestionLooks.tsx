@@ -92,9 +92,10 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
         {looks.map((look, index) => {
           const kind = lookKindOf(look.src);
           const open = openIndex === index;
+          // The kind mark sits on the first line (a long reason wraps below it); the group centres in a tall touch row.
           const words = (
-            <>
-              <span className="inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">
+            <span className="flex min-w-0 flex-1 items-start gap-2.5">
+              <span className="inline-flex h-[17.5px] w-5 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">
                 <Icon name={LOOK_KIND_ICON[kind]} size={14} />
               </span>
               <span className="flex min-w-0 flex-1 flex-col @min-[520px]/qcard:flex-row @min-[520px]/qcard:items-baseline @min-[520px]/qcard:gap-2">
@@ -102,7 +103,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
                 {/* The reason wraps: every word the asker wrote can be read here, never cut. Plain words, never a link inside the row. */}
                 {look.why && <span className="min-w-0 text-[12.5px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]" data-question-look-why="">{plainReason(look.why)}</span>}
               </span>
-            </>
+            </span>
           );
           const cls = `${ROW} ${open ? ROW_OPEN : 'bg-transparent hover:bg-muted'}`;
           const picture = lookIsPicture(look) ? pictureSrc(look.src) : null;
@@ -116,14 +117,14 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
                 {words}
               </a>
             );
-          } else if (!opensHere && !(picture && onImageClick) && resolved?.kind === 'unavailable') {
-            row = (
-              <Tip content={resolved.title}>
-                <span className={`${ROW} bg-transparent`} data-question-look={kind} data-question-look-unavailable="">
-                  {words}
-                </span>
-              </Tip>
+          } else if (!opensHere && !(picture && onImageClick) && resolved?.kind !== 'open') {
+            // Nothing to open (not attached, or no link the card can follow): plain words, never a dead button.
+            const inert = (
+              <span className={`${ROW} bg-transparent`} data-question-look={kind} data-question-look-unavailable="">
+                {words}
+              </span>
             );
+            row = resolved?.kind === 'unavailable' ? <Tip content={resolved.title}>{inert}</Tip> : inert;
           } else {
             const press = () => {
               if (hostOpen) hostOpen();

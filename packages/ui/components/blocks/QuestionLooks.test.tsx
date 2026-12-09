@@ -162,6 +162,13 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     expect(rows(el)[1]!.className).toContain('--ib-sel');
   });
 
+  test('a thing nothing can open is plain words, never a button that does nothing', () => {
+    // No link resolver and no picture viewer: the file rows have nothing to open; the picture and the web address do.
+    const el = mount(<Card doc={FOUR} onImageClick={() => {}} />);
+    expect(rows(el).map((row) => row.tagName)).toEqual(['BUTTON', 'SPAN', 'SPAN', 'A']);
+    expect(rows(el).map((row) => row.hasAttribute('data-question-look-unavailable'))).toEqual([false, true, true, false]);
+  });
+
   test('a thing the host cannot show opens the way its link does (a web address in a new tab, a file by its link)', () => {
     const opened: string[] = [];
     const resolver = (href: string) => ({ kind: 'open' as const, open: () => opened.push(href) });

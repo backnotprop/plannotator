@@ -85,7 +85,7 @@ function answerLine(question: InboxQuestion): string | null {
 function questionLines(number: number, shape: QuestionShape, record: InboxQuestion | null): string[] {
   const out = [`**Q${number}.** ${oneLine(shape.prompt)}`];
   if (shape.context) out.push(shape.context.trim());
-  // Each thing to look at, as the agent wrote it (a second `Shows:` line was copied with the context before the list).
+  // Each thing to look at, as the agent wrote it: the context holds no `Shows:` line, so these are its only copy.
   for (const look of shape.looks ?? []) out.push(`Shows: [${look.label}](${look.src})${look.why ? ` — ${look.why}` : ''}`);
   for (const choice of shape.choices) {
     const recommended = choice.recommended || (shape.recommendation !== null && shape.recommendation === choice.label);

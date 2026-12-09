@@ -67,6 +67,14 @@ describe("things to look at", () => {
     expect(at("the 0:42 mark")).toBe(42);
   });
 
+  test("a bare time is a moment, even with words after it; never one marked AM or PM", () => {
+    const at = (why: string) => parse(`Shows: [Screen recording](shots/a.mp4) — ${why}`).shows!.at;
+    expect(at("0:42 upload stalls")).toBe(42);
+    expect(at("around 1:10")).toBe(70);
+    expect(at("12:05 PM")).toBeUndefined();
+    expect(at("since the 10:30 deploy, see 0:42")).toBe(42);
+  });
+
   test(`at most ${MAX_QUESTION_LOOKS} are read; the rest stay as written, visible text`, () => {
     const lines = Array.from({ length: MAX_QUESTION_LOOKS + 2 }, (_, i) => `Shows: [shot ${i + 1}](shots/${i + 1}.png)`);
     const q = parse(...lines);

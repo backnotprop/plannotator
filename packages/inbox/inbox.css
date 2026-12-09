@@ -7205,15 +7205,15 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
 /* A question's thing to look at, open beside it in the dialog (decisions/DecisionLook.tsx); above the card on a phone. */
 .ib-dm-look { position: relative; flex: 0 0 48%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: color-mix(in oklab, var(--muted) 55%, var(--card)); }
-.ib-dm-look-bar { flex: none; display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 6px 8px 6px 14px; box-sizing: border-box; }
-.ib-dm-look-kind { flex: none; display: inline-grid; place-items: center; width: 20px; color: var(--muted-foreground); }
-.ib-dm-look-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; font-size: var(--ib-fs-13, 13px); line-height: 1.35; }
+/* One first line for the bar: the kind, the name, "2 of 4" and the arrows sit on the arrows' row (--look-row), however far the reason wraps. */
+.ib-dm-look-bar { --look-row: 32px; flex: none; display: flex; align-items: flex-start; gap: 4px; min-height: 52px; padding: 6px 8px 6px 14px; box-sizing: border-box; }
+@media (pointer: coarse) { .ib-dm-look-bar { --look-row: 44px; } }
+.ib-dm-look-kind { flex: none; display: inline-grid; place-items: center; width: 20px; height: var(--look-row); color: var(--muted-foreground); }
+.ib-dm-look-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; padding-top: calc((var(--look-row) - 1.35em) / 2); font-size: var(--ib-fs-13, 13px); line-height: 1.35; }
 .ib-dm-look-name b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The reason wraps: every word the asker wrote is read here, never cut. */
+/* The reason wraps: every word the asker wrote is read here, never cut (on a phone two lines: the row below has it in full). */
 .ib-dm-look-name span { color: var(--muted-foreground); overflow-wrap: anywhere; }
-.ib-dm-look-bar { align-items: flex-start; }
-.ib-dm-look-bar > .ib-dm-look-kind, .ib-dm-look-bar > .ib-dm-look-count { align-self: center; }
-.ib-dm-look-count { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; padding: 0 2px; font-variant-numeric: tabular-nums; }
+.ib-dm-look-count { font-size: var(--ib-fs-12, 12px); line-height: var(--look-row); color: var(--muted-foreground); white-space: nowrap; padding: 0 2px; font-variant-numeric: tabular-nums; }
 .ib-dm-look-btn { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .ib-dm-look-btn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
 .ib-dm-look-btn:disabled { opacity: 0.4; cursor: default; }
@@ -7232,6 +7232,8 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-dm-card > .ib-dm-look { flex: 0 0 42%; min-height: 0; }
   dialog.ib-dm .ib-dm-card:has(> .ib-dm-look) > .ib-dm-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .ib-dm-look-body { padding: 0 10px 10px; }
+  /* A long reason keeps the thing most of the pane: two lines here, the full words in its row just below. */
+  .ib-dm-look-name span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   /* A log wraps its lines on a phone: no sideways scroll inside the dialog's own scroll. */
   .ib-dm-look-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 }

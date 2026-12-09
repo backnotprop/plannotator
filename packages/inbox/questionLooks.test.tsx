@@ -20,6 +20,7 @@ const { DecisionCard } = (hasDom ? await import('./decisions/DecisionCard') : {}
 const { MessageBody } = (hasDom ? await import('./parts/MessageBody/MessageBody') : {}) as typeof import('./parts/MessageBody/MessageBody');
 const { InboxFileSourceProvider, INBOX_FILE_SOURCE } = (hasDom ? await import('./fileSource') : {}) as typeof import('./fileSource');
 const { InboxApiError } = (hasDom ? await import('./apiError') : {}) as typeof import('./apiError');
+const { listenVideoStart } = (hasDom ? await import('./components/videoStart') : {}) as typeof import('./components/videoStart');
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const ROOT = '/work/harbor';
@@ -120,6 +121,22 @@ describe.skipIf(!hasDom)('things to look at in a thread', () => {
     expect(rows(el)[1]!.getAttribute('data-question-look')).toBe('recording');
     act(() => rows(el)[1]!.click());
     expect(opened).toEqual(['img_clip']);
+  });
+
+  test('a recording opens at the moment its reason names ("at 0:42"), as Decision mode opens it', () => {
+    const body = BODY.replace('Shows: [Screen recording](shots/hotel-wifi.mp4)', 'Shows: ![clip](shots/clip.mp4)');
+    const clip = { id: 'img_clip_at', ref: 'shots/clip.mp4', name: 'clip.mp4', kind: 'video', size: 100 };
+    const seeks: number[] = [];
+    const el = mount(
+      <MessageBody message={{ ...message, body, inline_images: [clip] } as unknown as InboxMessageWire} projectRoot={ROOT} onOpenAttachment={() => {}} onOpenInlineImage={() => {}} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null} />,
+    );
+    act(() => rows(el)[1]!.click());
+    // The film's viewer mounts after the open: it starts there.
+    const stop = listenVideoStart('img_clip_at', (time) => seeks.push(time));
+    // Opened again while it is open: it goes there at once.
+    act(() => rows(el)[1]!.click());
+    stop();
+    expect(seeks).toEqual([42, 42]);
   });
 });
 
@@ -305,6 +322,17 @@ describe.skipIf(!hasDom)('the Decision viewer: what it shows', () => {
     act(() => rows(el)[0]!.click());
     expect(lookViewer(el)).toBeNull();
     expect(tucked).toEqual(['att_pdf']);
+  });
+
+  test('a thing not attached, stepped to: the viewer says so and offers no button that opens nothing', () => {
+    const { el, tucked } = lookCard(['Shows: [the shots folder](shots/) — every frame','Shows: [upload-errors.log](logs/upload-errors.log)'], { files: LOG_AND_NOTES });
+    expect(rows(el)[0]!.hasAttribute('data-question-look-unavailable')).toBe(true);
+    act(() => rows(el)[1]!.click());
+    act(() => lookViewer(el)!.querySelector<HTMLButtonElement>('[data-decision-look-prev]')!.click());
+    expect(lookViewer(el)!.querySelector('[data-decision-look-count]')!.textContent).toBe('1 of 2');
+    expect(lookViewer(el)!.querySelector('[data-look-unavailable]')?.textContent).toBe('Not attached to this message');
+    expect(lookViewer(el)!.querySelector('.ib-dm-look-body button')).toBeNull();
+    expect(tucked).toEqual([]);
   });
 
   test('a Markdown file reads as a document; a log as text', async () => {

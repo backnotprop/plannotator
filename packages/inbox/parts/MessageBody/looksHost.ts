@@ -8,6 +8,7 @@ import type { QuestionShows } from '@plannotator/core/question-block';
 import { useMemo } from 'react';
 import { lookKindOf, QuestionLooksHost, type QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { messageAttachmentForLink } from '../../links';
+import { holdVideoStart } from '../../components/videoStart';
 
 type LookPlace = { message: Pick<InboxMessageWire, 'attachments' | 'inline_images' | 'base_path'>; projectRoot: string; threadAttachments?: readonly InboxAttachment[] };
 
@@ -42,7 +43,12 @@ export function threadLooksHost(openFile: string | null | undefined, place: Look
       const look = looks[index];
       if (!look || !onOpenInlineImage || lookKindOf(look.src) !== 'recording') return null;
       const captured = place.message.inline_images?.find((image) => image.ref === look.src);
-      return captured ? () => onOpenInlineImage(captured) : null;
+      if (!captured) return null;
+      // At the moment its reason names ("at 0:42"), as Decision mode's viewer opens it.
+      return () => {
+        if (look.at) holdVideoStart(captured.id, look.at);
+        onOpenInlineImage(captured);
+      };
     },
     openIndex: (looks) => {
       if (!openFile) return null;
