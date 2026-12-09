@@ -2398,6 +2398,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               githubRepo={linkRepo?.display}
               repoHost={linkRepo?.host}
               onNavigateAnchor={scrollToAnchor}
+              onExpand={() => setPopoutTable(group.block)}
               onHover={(element) => {
                 if (tableHoverTimeoutRef.current) {
                   clearTimeout(tableHoverTimeoutRef.current);
