@@ -1,6 +1,6 @@
 # Super Threads
 
-Super Threads bring external event streams (Step 1: GitHub notifications, every event, no AI) into the Plannotator Inbox without flooding the main message store or notification channels. Bun-only (no Pi server mirror).
+Super Threads bring external event streams (native GitHub notifications + any trigger-capable Composio app, every event, no AI yet) into the Plannotator Inbox without flooding the main message store or notification channels. Bun-only (no Pi server mirror).
 
 ## Experimental switch
 
@@ -14,9 +14,11 @@ Gated behind the experimental switch `super` (`PLANNOTATOR_EXPERIMENTAL=super`, 
 
 Super Threads grow out of `InboxScheduledThread` in `scheduled.jsonl` by adding optional fields (`packages/core/inbox-super-types.ts`, re-exported through `@plannotator/core/inbox-types` so core's export map stays unchanged):
 
-- `triggers[]`: non-empty list of event triggers (`{ kind: "github", repos?, reasons?, poll_seconds? }`).
-- `reach`: `"every"` in Step 1 (`"needs_me"` is refused with `422 validation_error`).
-- `grouping`: `"rolling" | "per_item" | "per_day"` (default `"per_item"` for GitHub).
+- `triggers[]`: non-empty list of event triggers:
+  - GitHub: `{ kind: "github", repos?, reasons?, poll_seconds? }`
+  - Composio (any app): `{ kind: "composio", toolkit, toolkit_name?, triggers: string[], config?, filters?, poll_seconds? }`
+- `reach`: `"every"` currently (`"needs_me"` is refused with `422 validation_error`).
+- `grouping`: `"rolling" | "per_item" | "per_day"` (default `"per_item"` for GitHub and Composio).
 - `icon?`, `goal?`.
 
 Routines (`packages/server/inbox-scheduled.ts`) and Super Threads (`packages/server/inbox-super.ts`) share `scheduled.jsonl` and the single 30-second clock, but stay strictly isolated by `Array.isArray(record.triggers) && record.triggers.length > 0`: neither lists, reads, or mutates the other's records.
@@ -24,7 +26,13 @@ Routines (`packages/server/inbox-scheduled.ts`) and Super Threads (`packages/ser
 ## Polling, sidecar EventLedger, and pacing firewall
 
 - **GitHub poller (`packages/server/inbox-super-github.ts`)**: resolves credentials asynchronously (`GITHUB_TOKEN` / `GH_TOKEN`, else async `Bun.spawn(["gh", "auth", "token"])` with 4s timeout, 5-min TTL cache, single-flight dedupe, and 401 invalidation). One shared `GET /notifications` fetch per tick fans out to all enabled GitHub Super Threads, sending `If-Modified-Since` (304 spends 0 rate-limit points), `redirect: "manual"`, same-origin `Link: rel="next"` pagination (up to 3 pages), honoring `X-Poll-Interval` without clamping below GitHub's floor, and preserving `Last-Modified` on HTTP or JSON errors. All untrusted GitHub text is escaped before markdown embedding, and URLs are restricted to `https://github.com/`.
+- **Composio "Any App" poller & catalog (`packages/server/inbox-super-composio.ts`, `packages/server/inbox-composio-key.ts`)**:
+  - Uses one Composio project API key stored at `<dataDir>/inbox/composio-key` (`0600`, atomic write, HTTPS required off localhost) with fallback to `COMPOSIO_API_KEY`. Never logged or returned raw over HTTP.
+  - Every Composio HTTPS request sends `x-api-key` with `redirect: "manual"` and surfaces structured states (`key_missing`, `key_rejected` on 401, `quota_exceeded` on 402/billing 403, `rate_limited` on 429 with `retry_at`, `error`).
+  - Persists a stable local `user_id` and active remote trigger instance bindings in `<dataDir>/inbox/super/composio-state.json` (`0600`). Deleting or editing a Composio Super Thread cleans up its tracked trigger instances best-effort.
+  - Supports **any** trigger-capable Composio app out of the box via `/api/inbox/super/sources/composio/toolkits`, `/toolkits/:slug/triggers`, `/connect/:slug` (auto-creates a managed auth config if needed and returns a hosted OAuth Connect Link), and a generic event normalizer. Dedicated formatting and plain-language client-side filters (`mentions_only`, `channels`, `assigned_to`, `teams`, `from_people_only`, `senders`) layer cleanly on top for **Slack**, **Linear**, **Gmail**, and **Jira**.
+  - One shared `POST /api/v3/internal/trigger/logs` poll per tick fans out to all enabled Composio Super Threads, persisting all targets' `pending` queues before advancing `"composio:triggers"` in `sources.json`. All untrusted text is escaped and external URLs are restricted to `https://`.
 - **Per-thread sidecar ledger (`packages/server/inbox-super-ledger.ts`)**: lives under `<dataDir>/inbox/super/<id>/` (`state.json` + `YYYY-MM-DD.jsonl`, 30-day retention) plus `<dataDir>/inbox/super/sources.json` for shared source cursors. Unchanged dedupe hits update `state.json` only (zero JSONL appends). `counts.today` rolls over on the local calendar day. `listQuiet` reads backwards from file tails in 64 KB chunks and defaults to `verdict === "quiet"` only. Deleting a Super Thread removes its ledger directory.
-- **Restart safety**: durable `pending` items are persisted in `state.json` **before** advancing the shared `Last-Modified` cursor and are resumed on boot (`resumePending()`).
+- **Restart safety**: durable `pending` items are persisted in `state.json` **before** advancing the shared source cursor and are resumed on boot (`resumePending()`).
 - **Write-budget pacer (`packages/server/inbox-super-pacer.ts`)**: enforces at most 1 `InboxStore` write every 2 seconds globally and at most 1 write every 10 seconds per Super Thread. `>= 5` distinct queued items for one Super Thread collapse into a single deterministic digest line (capped at 30 entries with `+N more`) without overwriting per-item thread links.
-- **Store & notifications**: `InboxStore.writeSuperLine` writes surfaced events with `super_event` metadata and `author: { kind: "agent", host: "<source>", session: null, name }`. Unbound Super Threads file under a `hidden: true` project named for the event's repo (or source), excluded from `listProjects()` and `inboxProjectLabels` clash resolution. `per_item` threads leave `thread_name` unset so PR/issue titles render directly. Phone pushes (`inboxPushKind` / `inboxPushSummary`) are suppressed for `super_event` messages. `event: super-counts` SSE frames coalesce to at most once every 10 seconds without touching `InboxStore` or `rowsMemo`.
+- **Store & notifications**: `InboxStore.writeSuperLine` writes surfaced events with `super_event` metadata (including `toolkit` and `toolkit_name` for Composio events) and `author: { kind: "agent", host: "<source>", session: null, name }`. Unbound Super Threads file under a `hidden: true` project named for the event's repo or app (never `"super"`), excluded from `listProjects()` and `inboxProjectLabels` clash resolution. `per_item` threads leave `thread_name` unset so PR/issue/message titles render directly. Phone pushes (`inboxPushKind` / `inboxPushSummary`) are suppressed for `super_event` messages. `event: super-counts` SSE frames coalesce to at most once every 10 seconds without touching `InboxStore` or `rowsMemo`.

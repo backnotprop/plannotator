@@ -1,0 +1,1224 @@
+/**
+ * Composio "Any App" client, trigger lifecycle, and event normalizers for Super Threads.
+ *
+ * Local-first over plain HTTPS (`https://backend.composio.dev`) using a single Composio
+ * project API key (`inbox-composio-key.ts`). Supports every trigger-capable Composio app
+ * out of the box via a generic normalizer, with dedicated formatting and plain-language
+ * client-side filters layered on top for Slack, Linear, Gmail, and Jira.
+ *
+ * Security invariants:
+ * - Every request uses `redirect: "manual"` so `x-api-key` is never forwarded across redirects.
+ * - All untrusted external text is escaped via `escapeMarkdownText` / `sanitizePlainText`.
+ * - External URLs are validated strictly to `https://` (dropping `javascript:`, `data:`, `http:`, etc.).
+ */
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type {
+  InboxComposioAccount,
+  InboxComposioConnectLink,
+  InboxComposioToolkit,
+  InboxComposioTriggerType,
+  InboxSuperComposioFilters,
+  InboxSuperComposioTrigger,
+  InboxSuperIncomingEvent,
+  InboxSuperSource,
+} from "@plannotator/core/inbox-types";
+import { escapeMarkdownText, sanitizePlainText } from "./inbox-super-github";
+
+export type ComposioFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export type ComposioErrorCode =
+  | "key_missing"
+  | "key_rejected"
+  | "quota_exceeded"
+  | "rate_limited"
+  | "forbidden"
+  | "redirect"
+  | "network"
+  | "bad_json"
+  | "http_error"
+  | "invalid_toolkit"
+  | "not_connected";
+
+export interface ComposioRawTriggerLog {
+  id: string;
+  trigger_slug: string;
+  toolkit_slug: string;
+  connected_account_id?: string | null;
+  user_id?: string | null;
+  timestamp: string;
+  payload: Record<string, unknown>;
+}
+
+export interface ComposioTriggerLogsResult {
+  ok: boolean;
+  items: ComposioRawTriggerLog[];
+  nextCursor?: string;
+  pollIntervalSeconds: number;
+  unauthorized?: boolean;
+  quotaExceeded?: boolean;
+  rateLimited?: boolean;
+  retryAfterSeconds?: number;
+  errorCode?: ComposioErrorCode;
+  error?: string;
+}
+
+export interface ComposioCallResult<T> {
+  ok: boolean;
+  data?: T;
+  unauthorized?: boolean;
+  quotaExceeded?: boolean;
+  rateLimited?: boolean;
+  retryAfterSeconds?: number;
+  errorCode?: ComposioErrorCode;
+  error?: string;
+}
+
+interface TriggerInstanceBinding {
+  trigger_slug: string;
+  trigger_id: string;
+  toolkit: string;
+  connected_account_id: string;
+}
+
+interface PersistedComposioState {
+  user_id: string;
+  trigger_instances: Record<string, TriggerInstanceBinding[]>;
+}
+
+export const DEFAULT_COMPOSIO_API_BASE = "https://backend.composio.dev";
+export const COMPOSIO_MIN_POLL_SECONDS = 15;
+export const COMPOSIO_DEFAULT_POLL_SECONDS = 30;
+export const COMPOSIO_MAX_POLL_SECONDS = 3_600;
+const FETCH_TIMEOUT_MS = 15_000;
+const CATALOG_TTL_MS = 10 * 60 * 1_000;
+const TITLE_MAX = 160;
+const SNIPPET_MAX = 400;
+
+export const POLISHED_COMPOSIO_TOOLKITS: ReadonlySet<string> = new Set(["slack", "linear", "gmail", "jira"]);
+
+const KNOWN_SOURCES: ReadonlySet<string> = new Set(["github", "sentry", "linear", "jira", "gitlab", "slack", "gmail"]);
+
+const AUTOMATED_SENDER_RE =
+  /\b(no-?reply|do-?not-?reply|mailer-daemon|notifications?|automated|bounce|postmaster|updates?@|newsletter|digest@|alerts?@)/i;
+
+const AUTOMATED_GMAIL_LABELS: ReadonlySet<string> = new Set([
+  "CATEGORY_PROMOTIONS",
+  "CATEGORY_UPDATES",
+  "CATEGORY_FORUMS",
+  "SPAM",
+]);
+
+/** Map any Composio toolkit slug to a first-class `InboxSuperSource` or `"composio"`. */
+export function sourceForToolkit(toolkit: string): InboxSuperSource {
+  const slug = toolkit.trim().toLowerCase();
+  return KNOWN_SOURCES.has(slug) ? (slug as InboxSuperSource) : "composio";
+}
+
+/** Human-friendly display title for a toolkit slug when no explicit name was provided. */
+export function displayNameForToolkit(slug: string, explicit?: string): string {
+  if (explicit && explicit.trim()) return sanitizePlainText(explicit, 80);
+  const clean = slug.trim().toLowerCase();
+  const overrides: Record<string, string> = {
+    github: "GitHub",
+    gitlab: "GitLab",
+    gmail: "Gmail",
+    slack: "Slack",
+    linear: "Linear",
+    jira: "Jira",
+    hubspot: "HubSpot",
+    pagerduty: "PagerDuty",
+    googlecalendar: "Google Calendar",
+    googledrive: "Google Drive",
+    googlesheets: "Google Sheets",
+  };
+  if (overrides[clean]) return overrides[clean]!;
+  return clean
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .join(" ") || "Composio";
+}
+
+/** Validate an external URL strictly to `https://` and encode markdown-breaking characters. */
+export function safeExternalUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return undefined;
+    if (!parsed.hostname) return undefined;
+    return trimmed.replace(/[\x00-\x1f\x7f\s()<>]/g, (ch) => encodeURIComponent(ch));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Validate an optional OAuth callback URL (`https://` or local loopback `http://localhost` / `127.0.0.1`). */
+export function safeCallbackUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:") return parsed.toString();
+    if (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Clamp a Composio poll cadence to `[15, 3600]` seconds. */
+export function computeComposioPollSeconds(requested?: number): number {
+  if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0) return COMPOSIO_DEFAULT_POLL_SECONDS;
+  return Math.min(COMPOSIO_MAX_POLL_SECONDS, Math.max(COMPOSIO_MIN_POLL_SECONDS, Math.floor(requested)));
+}
+
+/** Turn a slug like `STRIPE_PAYMENT_SUCCEEDED` into `"Payment succeeded"`. */
+function humanTriggerLabel(triggerSlug: string, toolkitSlug: string): string {
+  const upperPrefix = `${toolkitSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_`;
+  let rest = triggerSlug.toUpperCase();
+  if (rest.startsWith(upperPrefix)) rest = rest.slice(upperPrefix.length);
+  rest = rest.replace(/_TRIGGER$/i, "");
+  const words = rest.split(/[_-]+/).filter(Boolean);
+  if (words.length === 0) return sanitizePlainText(triggerSlug, 60);
+  const sentence = words.map((w) => w.toLowerCase()).join(" ");
+  return sanitizePlainText(sentence[0]!.toUpperCase() + sentence.slice(1), 60);
+}
+
+function asObj(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function firstStr(...values: unknown[]): string {
+  for (const v of values) {
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return "";
+}
+
+function parseMaybeJsonObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      // Ignore malformed JSON string payload.
+    }
+  }
+  return {};
+}
+
+function normalizeTimestamp(raw: unknown, fallbackIso: string): string {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const ms = raw > 1e12 ? raw : raw * 1000;
+    const d = new Date(ms);
+    if (Number.isFinite(d.getTime())) return d.toISOString();
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const num = Number(raw.trim());
+    if (Number.isFinite(num) && num > 1e9) {
+      const ms = num > 1e12 ? num : num * 1000;
+      const d = new Date(ms);
+      if (Number.isFinite(d.getTime())) return d.toISOString();
+    }
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  return fallbackIso;
+}
+
+function inferToolkitFromTriggerSlug(triggerSlug: string): string {
+  const part = triggerSlug.trim().split(/[_-]/)[0] ?? "";
+  return part.toLowerCase().replace(/[^a-z0-9]/g, "") || "composio";
+}
+
+/** Extract normalized raw trigger log records defensively from Composio trigger log responses. */
+export function parseComposioTriggerLogs(body: unknown, fallbackIso = new Date().toISOString()): {
+  items: ComposioRawTriggerLog[];
+  nextCursor?: string;
+} {
+  const root = asObj(body);
+  const rawList = Array.isArray(body)
+    ? body
+    : Array.isArray(root.data)
+      ? root.data
+      : Array.isArray(root.items)
+        ? root.items
+        : Array.isArray(root.logs)
+          ? root.logs
+          : [];
+
+  const nextCursor = firstStr(root.next_cursor, root.nextCursor, root.cursor) || undefined;
+  const items: ComposioRawTriggerLog[] = [];
+
+  for (const entry of rawList) {
+    const row = asObj(entry);
+    const meta = asObj(row.metadata);
+    const rawPayload = parseMaybeJsonObject(row.payload ?? row.data ?? row.event_data ?? row.response);
+    // Some trigger log rows wrap the actual event under `{ data: { ... } }` inside payload.
+    const nestedData = asObj(rawPayload.data);
+    const payload =
+      Object.keys(nestedData).length > 0 && (rawPayload.type === "composio.trigger.message" || rawPayload.metadata)
+        ? nestedData
+        : rawPayload;
+
+    const triggerSlug = firstStr(
+      row.trigger_slug,
+      row.triggerSlug,
+      row.trigger_name,
+      row.triggerName,
+      meta.trigger_slug,
+      meta.triggerSlug,
+      asObj(rawPayload.metadata).trigger_slug,
+    );
+    if (!triggerSlug) continue;
+
+    const toolkitSlug = (
+      firstStr(
+        row.toolkit_slug,
+        row.toolkitSlug,
+        row.app_name,
+        row.appName,
+        row.app,
+        meta.toolkit_slug,
+        asObj(rawPayload.metadata).toolkit_slug,
+      ) || inferToolkitFromTriggerSlug(triggerSlug)
+    ).toLowerCase();
+
+    const id = firstStr(
+      row.id,
+      row.log_id,
+      row.logId,
+      row.event_id,
+      meta.id,
+      meta.log_id,
+      asObj(rawPayload.metadata).id,
+    );
+    const timestamp = normalizeTimestamp(
+      row.timestamp ?? row.created_at ?? row.createdAt ?? row.time ?? meta.timestamp ?? payload.timestamp ?? payload.ts,
+      fallbackIso,
+    );
+    const resolvedId = id || `${triggerSlug}:${timestamp}:${items.length}`;
+
+    items.push({
+      id: sanitizePlainText(resolvedId, 120),
+      trigger_slug: sanitizePlainText(triggerSlug, 120),
+      toolkit_slug: sanitizePlainText(toolkitSlug, 64).toLowerCase(),
+      connected_account_id:
+        firstStr(row.connected_account_id, row.connectedAccountId, meta.connected_account_id) || null,
+      user_id: firstStr(row.user_id, row.userId, row.entity_id, meta.user_id) || null,
+      timestamp,
+      payload,
+    });
+  }
+
+  return { items, nextCursor };
+}
+
+// ---------------------------------------------------------------------------
+// Polished normalizers & client-side filters (Slack, Linear, Gmail, Jira)
+// + Generic "Any App" normalizer (foundation for every Composio toolkit)
+// ---------------------------------------------------------------------------
+
+function matchesSlackFilters(log: ComposioRawTriggerLog, filters?: InboxSuperComposioFilters): boolean {
+  if (!filters) return true;
+  const p = log.payload;
+  const text = firstStr(p.text, p.message, asObj(p.message).text);
+  const channelId = firstStr(p.channel, p.channel_id, asObj(p.channel).id);
+  const channelName = firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, "");
+  const channelType = firstStr(p.channel_type, p.channelType).toLowerCase();
+  const slugUpper = log.trigger_slug.toUpperCase();
+  const isDm = channelType === "im" || channelType === "mpim" || slugUpper.includes("DIRECT_MESSAGE") || slugUpper.includes("_DM_");
+
+  if (filters.channels && filters.channels.length > 0) {
+    const allowed = new Set(filters.channels.map((c) => c.trim().replace(/^#/, "").toLowerCase()).filter(Boolean));
+    const matched =
+      (channelId && allowed.has(channelId.toLowerCase())) ||
+      (channelName && allowed.has(channelName.toLowerCase()));
+    if (!matched) return false;
+  }
+
+  if (filters.mentions_only) {
+    if (isDm || slugUpper.includes("MENTION")) return true;
+    if (filters.user_id && filters.user_id.trim()) {
+      const uid = filters.user_id.trim();
+      return text.includes(`<@${uid}>`) || text.includes(`<!channel>`) || text.includes(`<!here>`);
+    }
+    return /<@[A-Z0-9]+>|<!channel>|<!here>|@(?:channel|here)\b/i.test(text);
+  }
+  return true;
+}
+
+function normalizeSlackEvent(log: ComposioRawTriggerLog, toolkitName: string): InboxSuperIncomingEvent {
+  const p = log.payload;
+  const msg = asObj(p.message);
+  const text = firstStr(p.text, msg.text, p.body);
+  const channelId = firstStr(p.channel, p.channel_id, asObj(p.channel).id);
+  const channelName = firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, "");
+  const channelType = firstStr(p.channel_type, p.channelType).toLowerCase();
+  const slugUpper = log.trigger_slug.toUpperCase();
+  const isDm = channelType === "im" || slugUpper.includes("DIRECT_MESSAGE") || slugUpper.includes("_DM_");
+  const sender = firstStr(
+    p.user_name,
+    p.username,
+    asObj(p.user).real_name,
+    asObj(p.user).name,
+    p.user,
+    msg.user,
+  );
+  const ts = firstStr(p.ts, msg.ts, log.id);
+  const threadTs = firstStr(p.thread_ts, msg.thread_ts) || ts;
+  const permalink = safeExternalUrl(p.permalink ?? p.url ?? msg.permalink);
+
+  const place = isDm ? "Direct message" : channelName ? `#${channelName}` : channelId ? `#${channelId}` : "Slack";
+  const plainSnippet = sanitizePlainText(text, SNIPPET_MAX);
+  const titleBase = sender
+    ? isDm
+      ? `DM from ${sender}${plainSnippet ? `: ${plainSnippet}` : ""}`
+      : `${sender} in ${place}${plainSnippet ? `: ${plainSnippet}` : ""}`
+    : `${place}${plainSnippet ? `: ${plainSnippet}` : ""}`;
+  const title = sanitizePlainText(titleBase, TITLE_MAX);
+
+  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`, escapeMarkdownText(place, 60)];
+  if (sender) headerParts.push(escapeMarkdownText(sender, 60));
+  const lines = [headerParts.join(" · ")];
+  if (plainSnippet) {
+    lines.push("", escapeMarkdownText(plainSnippet, SNIPPET_MAX));
+  }
+  if (permalink) {
+    lines.push("", `[Open in Slack](${permalink})`);
+  }
+
+  return {
+    source: "slack",
+    toolkit: "slack",
+    toolkit_name: toolkitName,
+    external_key: `composio:slack:${sanitizePlainText(channelId || "dm", 48)}:${sanitizePlainText(threadTs, 48)}`,
+    version: sanitizePlainText(`${ts || log.id}:${log.timestamp}`, 80),
+    title,
+    body: lines.join("\n"),
+    ...(sender ? { author: sanitizePlainText(sender, 80) } : {}),
+    ...(permalink ? { url: permalink } : {}),
+    occurred_at: log.timestamp,
+    reason: log.trigger_slug.toLowerCase(),
+  };
+}
+
+function matchesLinearFilters(log: ComposioRawTriggerLog, filters?: InboxSuperComposioFilters): boolean {
+  if (!filters) return true;
+  const p = log.payload;
+  const issue = asObj(p.issue);
+  const data = Object.keys(issue).length > 0 ? issue : p;
+  const identifier = firstStr(data.identifier, p.identifier);
+  const teamKey = firstStr(asObj(data.team).key, p.team_key, p.teamKey, identifier.split("-")[0]);
+
+  if (filters.teams && filters.teams.length > 0) {
+    const allowed = new Set(filters.teams.map((t) => t.trim().toUpperCase()).filter(Boolean));
+    if (!teamKey || !allowed.has(teamKey.toUpperCase())) return false;
+  }
+
+  if (filters.assigned_to && filters.assigned_to.trim()) {
+    const needle = filters.assigned_to.trim().toLowerCase();
+    const assignee = asObj(data.assignee);
+    const candidates = [
+      firstStr(assignee.name),
+      firstStr(assignee.displayName),
+      firstStr(assignee.email),
+      firstStr(assignee.id),
+      firstStr(data.assignee_name, data.assignee_email, data.assigneeId, p.assignee),
+    ]
+      .filter(Boolean)
+      .map((c) => c.toLowerCase());
+    if (!candidates.some((c) => c === needle || c.includes(needle))) return false;
+  }
+  return true;
+}
+
+function normalizeLinearEvent(log: ComposioRawTriggerLog, toolkitName: string): InboxSuperIncomingEvent {
+  const p = log.payload;
+  const issue = asObj(p.issue);
+  const data = Object.keys(issue).length > 0 ? issue : p;
+  const identifier = firstStr(data.identifier, p.identifier);
+  const issueTitle = firstStr(data.title, p.title, p.summary) || humanTriggerLabel(log.trigger_slug, "linear");
+  const stateName = firstStr(asObj(data.state).name, data.state_name, p.state_name);
+  const assignee = firstStr(asObj(data.assignee).displayName, asObj(data.assignee).name, data.assignee_name);
+  const actor = firstStr(asObj(p.user).displayName, asObj(p.user).name, asObj(p.actor).name, asObj(data.creator).name, assignee);
+  const commentBody = firstStr(asObj(p.comment).body, p.body, data.description);
+  const url = safeExternalUrl(data.url ?? p.url);
+  const itemId = firstStr(identifier, data.id, p.id, log.id);
+
+  const titlePlain = sanitizePlainText(identifier ? `${identifier}: ${issueTitle}` : issueTitle, TITLE_MAX);
+  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`];
+  if (identifier) headerParts.push(escapeMarkdownText(identifier, 32));
+  if (stateName) headerParts.push(escapeMarkdownText(stateName, 40));
+  if (actor) headerParts.push(escapeMarkdownText(actor, 60));
+
+  const lines = [headerParts.join(" · "), ""];
+  const escapedTitle = escapeMarkdownText(issueTitle, TITLE_MAX);
+  lines.push(url ? `[${escapedTitle}](${url})` : `**${escapedTitle}**`);
+  if (commentBody && commentBody !== issueTitle) {
+    lines.push("", escapeMarkdownText(commentBody, SNIPPET_MAX));
+  }
+
+  return {
+    source: "linear",
+    toolkit: "linear",
+    toolkit_name: toolkitName,
+    external_key: `composio:linear:${sanitizePlainText(itemId, 64)}`,
+    version: sanitizePlainText(`${firstStr(data.updatedAt, p.updatedAt, log.timestamp)}:${log.id}`, 96),
+    title: titlePlain,
+    body: lines.join("\n"),
+    ...(actor ? { author: sanitizePlainText(actor, 80) } : {}),
+    ...(url ? { url } : {}),
+    occurred_at: log.timestamp,
+    reason: log.trigger_slug.toLowerCase(),
+  };
+}
+
+function matchesGmailFilters(log: ComposioRawTriggerLog, filters?: InboxSuperComposioFilters): boolean {
+  if (!filters) return true;
+  const p = log.payload;
+  const sender = firstStr(p.sender, p.from, p.from_email, asObj(p.headers).From);
+  const labels = Array.isArray(p.labelIds)
+    ? p.labelIds.filter((l): l is string => typeof l === "string")
+    : Array.isArray(p.labels)
+      ? p.labels.filter((l): l is string => typeof l === "string")
+      : [];
+
+  if (filters.from_people_only) {
+    if (sender && AUTOMATED_SENDER_RE.test(sender)) return false;
+    if (labels.some((l) => AUTOMATED_GMAIL_LABELS.has(l.toUpperCase()))) return false;
+  }
+
+  if (filters.senders && filters.senders.length > 0) {
+    const lowerSender = sender.toLowerCase();
+    const matched = filters.senders.some((s) => {
+      const needle = s.trim().toLowerCase();
+      return needle.length > 0 && lowerSender.includes(needle);
+    });
+    if (!matched) return false;
+  }
+  return true;
+}
+
+function normalizeGmailEvent(log: ComposioRawTriggerLog, toolkitName: string): InboxSuperIncomingEvent {
+  const p = log.payload;
+  const sender = firstStr(p.sender, p.from, p.from_email, asObj(p.headers).From);
+  const subject = firstStr(p.subject, asObj(p.headers).Subject) || "(No subject)";
+  const snippet = firstStr(p.snippet, p.messageText, p.preview, p.body);
+  const threadId = firstStr(p.threadId, p.thread_id, p.messageId, p.message_id, p.id, log.id);
+  const messageId = firstStr(p.messageId, p.message_id, p.id, log.id);
+  const url = safeExternalUrl(p.url ?? p.webLink) ?? (threadId ? safeExternalUrl(`https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(threadId)}`) : undefined);
+
+  const titlePlain = sanitizePlainText(sender ? `${subject} — ${sender}` : subject, TITLE_MAX);
+  const lines = [
+    sender
+      ? `**${escapeMarkdownText(toolkitName, 40)}** · From ${escapeMarkdownText(sender, 80)}`
+      : `**${escapeMarkdownText(toolkitName, 40)}** · New message`,
+    "",
+    url ? `[${escapeMarkdownText(subject, TITLE_MAX)}](${url})` : `**${escapeMarkdownText(subject, TITLE_MAX)}**`,
+  ];
+  if (snippet && snippet !== subject) {
+    lines.push("", escapeMarkdownText(snippet, SNIPPET_MAX));
+  }
+
+  return {
+    source: "gmail",
+    toolkit: "gmail",
+    toolkit_name: toolkitName,
+    external_key: `composio:gmail:${sanitizePlainText(threadId, 80)}`,
+    version: sanitizePlainText(`${messageId}:${log.timestamp}`, 96),
+    title: titlePlain,
+    body: lines.join("\n"),
+    ...(sender ? { author: sanitizePlainText(sender, 80) } : {}),
+    ...(url ? { url } : {}),
+    occurred_at: log.timestamp,
+    reason: log.trigger_slug.toLowerCase(),
+  };
+}
+
+function matchesJiraFilters(log: ComposioRawTriggerLog, filters?: InboxSuperComposioFilters): boolean {
+  if (!filters) return true;
+  const p = log.payload;
+  const issue = asObj(p.issue);
+  const fields = asObj(issue.fields ?? p.fields);
+  const key = firstStr(issue.key, p.key, p.issue_key);
+  const projectKey = firstStr(asObj(fields.project).key, p.project_key, key.split("-")[0]);
+
+  if (filters.teams && filters.teams.length > 0) {
+    const allowed = new Set(filters.teams.map((t) => t.trim().toUpperCase()).filter(Boolean));
+    if (!projectKey || !allowed.has(projectKey.toUpperCase())) return false;
+  }
+
+  if (filters.assigned_to && filters.assigned_to.trim()) {
+    const needle = filters.assigned_to.trim().toLowerCase();
+    const assignee = asObj(fields.assignee ?? p.assignee);
+    const candidates = [
+      firstStr(assignee.displayName),
+      firstStr(assignee.emailAddress),
+      firstStr(assignee.accountId),
+      firstStr(assignee.name),
+      firstStr(p.assignee_name, p.assignee_email),
+    ]
+      .filter(Boolean)
+      .map((c) => c.toLowerCase());
+    if (!candidates.some((c) => c === needle || c.includes(needle))) return false;
+  }
+  return true;
+}
+
+function normalizeJiraEvent(log: ComposioRawTriggerLog, toolkitName: string): InboxSuperIncomingEvent {
+  const p = log.payload;
+  const issue = asObj(p.issue);
+  const fields = asObj(issue.fields ?? p.fields);
+  const key = firstStr(issue.key, p.key, p.issue_key);
+  const summary = firstStr(fields.summary, p.summary, p.title) || humanTriggerLabel(log.trigger_slug, "jira");
+  const status = firstStr(asObj(fields.status).name, p.status);
+  const actor = firstStr(
+    asObj(p.user).displayName,
+    asObj(fields.assignee).displayName,
+    asObj(fields.reporter).displayName,
+    p.author,
+  );
+  const snippet = firstStr(asObj(p.comment).body, fields.description, p.description);
+  const url = safeExternalUrl(p.browseUrl ?? p.url ?? issue.url ?? p.html_url);
+  const itemId = firstStr(key, issue.id, p.id, log.id);
+
+  const titlePlain = sanitizePlainText(key ? `${key}: ${summary}` : summary, TITLE_MAX);
+  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`];
+  if (key) headerParts.push(escapeMarkdownText(key, 32));
+  if (status) headerParts.push(escapeMarkdownText(status, 40));
+  if (actor) headerParts.push(escapeMarkdownText(actor, 60));
+
+  const lines = [headerParts.join(" · "), ""];
+  const escapedSummary = escapeMarkdownText(summary, TITLE_MAX);
+  lines.push(url ? `[${escapedSummary}](${url})` : `**${escapedSummary}**`);
+  if (snippet && snippet !== summary) {
+    lines.push("", escapeMarkdownText(snippet, SNIPPET_MAX));
+  }
+
+  return {
+    source: "jira",
+    toolkit: "jira",
+    toolkit_name: toolkitName,
+    external_key: `composio:jira:${sanitizePlainText(itemId, 64)}`,
+    version: sanitizePlainText(`${firstStr(fields.updated, p.updated, log.timestamp)}:${log.id}`, 96),
+    title: titlePlain,
+    body: lines.join("\n"),
+    ...(actor ? { author: sanitizePlainText(actor, 80) } : {}),
+    ...(url ? { url } : {}),
+    occurred_at: log.timestamp,
+    reason: log.trigger_slug.toLowerCase(),
+  };
+}
+
+/** Generic "Any App" normalizer handling every Composio toolkit cleanly and safely. */
+function normalizeGenericComposioEvent(log: ComposioRawTriggerLog, toolkitName: string): InboxSuperIncomingEvent {
+  const p = log.payload;
+  const triggerLabel = humanTriggerLabel(log.trigger_slug, log.toolkit_slug);
+  const rawTitle =
+    firstStr(
+      p.title,
+      p.subject,
+      p.summary,
+      p.name,
+      p.headline,
+      asObj(p.object).name,
+      asObj(p.object).description,
+      p.event_type,
+      p.type,
+    ) || `${toolkitName}: ${triggerLabel}`;
+  const snippet = firstStr(p.description, p.body, p.text, p.snippet, p.message, asObj(p.object).description);
+  const actor = firstStr(
+    p.author,
+    p.sender,
+    p.user_name,
+    p.actor,
+    p.from,
+    p.customer_email,
+    asObj(p.user).name,
+    asObj(p.creator).name,
+  );
+  const url = safeExternalUrl(
+    p.url ?? p.html_url ?? p.permalink ?? p.web_url ?? p.link ?? p.dashboard_url ?? asObj(p.object).url,
+  );
+  const itemId = firstStr(p.id, p.event_id, p.identifier, p.key, p.object_id, asObj(p.object).id, log.id);
+
+  const titlePlain = sanitizePlainText(rawTitle, TITLE_MAX);
+  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`, escapeMarkdownText(triggerLabel, 60)];
+  if (actor) headerParts.push(escapeMarkdownText(actor, 60));
+
+  const lines = [headerParts.join(" · "), ""];
+  const escapedTitle = escapeMarkdownText(titlePlain, TITLE_MAX);
+  lines.push(url ? `[${escapedTitle}](${url})` : `**${escapedTitle}**`);
+  if (snippet && sanitizePlainText(snippet, TITLE_MAX) !== titlePlain) {
+    lines.push("", escapeMarkdownText(snippet, SNIPPET_MAX));
+  }
+
+  return {
+    source: sourceForToolkit(log.toolkit_slug),
+    toolkit: log.toolkit_slug,
+    toolkit_name: toolkitName,
+    external_key: `composio:${sanitizePlainText(log.toolkit_slug, 48)}:${sanitizePlainText(itemId, 64)}`,
+    version: sanitizePlainText(`${log.id}:${log.timestamp}`, 96),
+    title: titlePlain,
+    body: lines.join("\n"),
+    ...(actor ? { author: sanitizePlainText(actor, 80) } : {}),
+    ...(url ? { url } : {}),
+    occurred_at: log.timestamp,
+    reason: log.trigger_slug.toLowerCase(),
+  };
+}
+
+/** Normalize one raw Composio trigger log item (polished for Slack/Linear/Gmail/Jira, generic for any other app). */
+export function normalizeComposioEvent(log: ComposioRawTriggerLog, explicitToolkitName?: string): InboxSuperIncomingEvent {
+  const toolkitName = displayNameForToolkit(log.toolkit_slug, explicitToolkitName);
+  switch (log.toolkit_slug) {
+    case "slack":
+      return normalizeSlackEvent(log, toolkitName);
+    case "linear":
+      return normalizeLinearEvent(log, toolkitName);
+    case "gmail":
+      return normalizeGmailEvent(log, toolkitName);
+    case "jira":
+      return normalizeJiraEvent(log, toolkitName);
+    default:
+      return normalizeGenericComposioEvent(log, toolkitName);
+  }
+}
+
+/** Filter and normalize shared Composio trigger logs for one Super Thread's `kind: "composio"` trigger. */
+export function filterComposioEvents(
+  logs: readonly ComposioRawTriggerLog[],
+  trigger: InboxSuperComposioTrigger,
+): InboxSuperIncomingEvent[] {
+  const targetToolkit = trigger.toolkit.trim().toLowerCase();
+  const allowedSlugs = new Set(trigger.triggers.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  const out: InboxSuperIncomingEvent[] = [];
+
+  for (const log of logs) {
+    if (log.toolkit_slug.toLowerCase() !== targetToolkit) continue;
+    if (allowedSlugs.size > 0 && !allowedSlugs.has(log.trigger_slug.toLowerCase())) continue;
+
+    if (targetToolkit === "slack" && !matchesSlackFilters(log, trigger.filters)) continue;
+    if (targetToolkit === "linear" && !matchesLinearFilters(log, trigger.filters)) continue;
+    if (targetToolkit === "gmail" && !matchesGmailFilters(log, trigger.filters)) continue;
+    if (targetToolkit === "jira" && !matchesJiraFilters(log, trigger.filters)) continue;
+
+    out.push(normalizeComposioEvent(log, trigger.toolkit_name));
+  }
+
+  out.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Composio HTTPS API client + local persisted state (`composio-state.json`)
+// ---------------------------------------------------------------------------
+
+function ensurePrivateDir(dir: string): void {
+  if (existsSync(dir)) return;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    // Ignore on platforms without POSIX chmod.
+  }
+}
+
+function writeAtomicPrivate(path: string, content: string): void {
+  const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+  try {
+    chmodSync(tmp, 0o600);
+  } catch {
+    // Ignore on platforms without POSIX chmod.
+  }
+  renameSync(tmp, path);
+}
+
+export function createComposioClient(options: {
+  dataDir: string;
+  apiKey: () => string | null;
+  fetchImpl?: ComposioFetch;
+  apiBase?: string;
+  now?: () => number;
+}) {
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const apiBase = (options.apiBase ?? DEFAULT_COMPOSIO_API_BASE).replace(/\/+$/, "");
+  const now = options.now ?? Date.now;
+  const stateDir = join(options.dataDir, "inbox", "super");
+  const statePath = join(stateDir, "composio-state.json");
+
+  let persisted: PersistedComposioState | null = null;
+  let toolkitsCache: { at: number; items: InboxComposioToolkit[] } | null = null;
+  const triggersCache = new Map<string, { at: number; items: InboxComposioTriggerType[] }>();
+
+  const loadState = (): PersistedComposioState => {
+    if (persisted) return persisted;
+    if (existsSync(statePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(statePath, "utf8")) as Partial<PersistedComposioState>;
+        if (parsed && typeof parsed === "object" && typeof parsed.user_id === "string" && parsed.user_id.trim()) {
+          persisted = {
+            user_id: parsed.user_id.trim(),
+            trigger_instances:
+              parsed.trigger_instances && typeof parsed.trigger_instances === "object" && !Array.isArray(parsed.trigger_instances)
+                ? parsed.trigger_instances
+                : {},
+          };
+          return persisted;
+        }
+      } catch {
+        // Recover cleanly from corrupt state file.
+      }
+    }
+    persisted = {
+      user_id: `plannotator_${randomBytes(8).toString("hex")}`,
+      trigger_instances: {},
+    };
+    ensurePrivateDir(stateDir);
+    writeAtomicPrivate(statePath, `${JSON.stringify(persisted, null, 2)}\n`);
+    return persisted;
+  };
+
+  const saveState = (): void => {
+    if (!persisted) return;
+    ensurePrivateDir(stateDir);
+    writeAtomicPrivate(statePath, `${JSON.stringify(persisted, null, 2)}\n`);
+  };
+
+  const requestJson = async (
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    pathAndQuery: string,
+    body?: unknown,
+  ): Promise<ComposioCallResult<unknown>> => {
+    const key = options.apiKey();
+    if (!key) {
+      return {
+        ok: false,
+        errorCode: "key_missing",
+        error: "Add your Composio API key to connect apps.",
+      };
+    }
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "x-api-key": key,
+      "User-Agent": "plannotator-inbox",
+    };
+    let serialized: string | undefined;
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      serialized = JSON.stringify(body);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetchImpl(`${apiBase}${pathAndQuery}`, {
+        method,
+        headers,
+        ...(serialized !== undefined ? { body: serialized } : {}),
+        redirect: "manual",
+        signal: controller.signal,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        errorCode: "network",
+        error: `Composio request failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        ok: false,
+        errorCode: "redirect",
+        error: `Composio returned unexpected redirect (${res.status}).`,
+      };
+    }
+
+    let parsed: unknown = null;
+    const rawText = await res.text().catch(() => "");
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        if (res.ok) {
+          return {
+            ok: false,
+            errorCode: "bad_json",
+            error: "Composio returned unreadable JSON.",
+          };
+        }
+      }
+    }
+
+    if (!res.ok) {
+      const errObj = asObj(parsed);
+      const errMsg = firstStr(errObj.message, errObj.error, asObj(errObj.error).message);
+      const retryAfterRaw = res.headers.get("Retry-After");
+      const retryAfterParsed = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : NaN;
+
+      if (res.status === 401) {
+        return {
+          ok: false,
+          unauthorized: true,
+          errorCode: "key_rejected",
+          error: "Composio API key was rejected (401). Check or replace your key.",
+        };
+      }
+      if (res.status === 402 || (res.status === 403 && /quota|limit|plan|billing|credits/i.test(errMsg))) {
+        return {
+          ok: false,
+          quotaExceeded: true,
+          errorCode: "quota_exceeded",
+          error: "Composio usage limit reached. Check your Composio plan or billing.",
+        };
+      }
+      if (res.status === 429) {
+        const retryAfterSeconds = Number.isFinite(retryAfterParsed) && retryAfterParsed > 0 ? retryAfterParsed : 60;
+        return {
+          ok: false,
+          rateLimited: true,
+          retryAfterSeconds,
+          errorCode: "rate_limited",
+          error: `Composio rate limit reached (429). Retry in ${retryAfterSeconds}s.`,
+        };
+      }
+      if (res.status === 403) {
+        return {
+          ok: false,
+          errorCode: "forbidden",
+          error: "Composio denied access (403). Check your project permissions.",
+        };
+      }
+      return {
+        ok: false,
+        errorCode: "http_error",
+        error: errMsg ? `Composio returned HTTP ${res.status}: ${sanitizePlainText(errMsg, 140)}` : `Composio returned HTTP ${res.status}.`,
+      };
+    }
+
+    return { ok: true, data: parsed };
+  };
+
+  const listConnectedAccounts = async (toolkit?: string): Promise<ComposioCallResult<InboxComposioAccount[]>> => {
+    const userId = loadState().user_id;
+    const params = new URLSearchParams({ user_ids: userId });
+    if (toolkit && toolkit.trim()) params.set("toolkit_slugs", toolkit.trim().toLowerCase());
+    const res = await requestJson("GET", `/api/v3/connected_accounts?${params.toString()}`);
+    if (!res.ok) return res as ComposioCallResult<InboxComposioAccount[]>;
+    const root = asObj(res.data);
+    const list = Array.isArray(res.data) ? res.data : Array.isArray(root.items) ? root.items : Array.isArray(root.data) ? root.data : [];
+    const accounts: InboxComposioAccount[] = [];
+    for (const entry of list) {
+      const row = asObj(entry);
+      const id = firstStr(row.id, row.nanoid);
+      const tk = firstStr(asObj(row.toolkit).slug, row.toolkit_slug, row.appName, row.app_name).toLowerCase();
+      if (!id || !tk) continue;
+      accounts.push({
+        id: sanitizePlainText(id, 120),
+        toolkit: sanitizePlainText(tk, 64),
+        status: sanitizePlainText(firstStr(row.status) || "UNKNOWN", 32).toUpperCase(),
+        created_at: firstStr(row.created_at, row.createdAt) || null,
+      });
+    }
+    return { ok: true, data: accounts };
+  };
+
+  const listToolkits = async (opts: { q?: string; limit?: number; fresh?: boolean } = {}): Promise<ComposioCallResult<InboxComposioToolkit[]>> => {
+    const accountsRes = await listConnectedAccounts();
+    const activeSet = new Set(
+      (accountsRes.ok ? accountsRes.data ?? [] : [])
+        .filter((a) => a.status === "ACTIVE")
+        .map((a) => a.toolkit.toLowerCase()),
+    );
+    if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
+      return accountsRes as unknown as ComposioCallResult<InboxComposioToolkit[]>;
+    }
+
+    let base: InboxComposioToolkit[];
+    if (!opts.fresh && toolkitsCache && now() - toolkitsCache.at < CATALOG_TTL_MS) {
+      base = toolkitsCache.items;
+    } else {
+      const res = await requestJson("GET", "/api/v3/toolkits?limit=500");
+      if (!res.ok) return res as ComposioCallResult<InboxComposioToolkit[]>;
+      const root = asObj(res.data);
+      const list = Array.isArray(res.data) ? res.data : Array.isArray(root.items) ? root.items : Array.isArray(root.data) ? root.data : [];
+      const collected: InboxComposioToolkit[] = [];
+      for (const entry of list) {
+        const row = asObj(entry);
+        const meta = asObj(row.meta);
+        const slug = firstStr(row.slug, row.key).toLowerCase();
+        if (!slug) continue;
+        const triggersCount =
+          typeof meta.triggers_count === "number"
+            ? meta.triggers_count
+            : typeof row.triggers_count === "number"
+              ? row.triggers_count
+              : 0;
+        if (triggersCount <= 0) continue;
+        const logo = safeExternalUrl(meta.logo ?? row.logo);
+        const desc = firstStr(meta.description, row.description);
+        collected.push({
+          slug: sanitizePlainText(slug, 64),
+          name: displayNameForToolkit(slug, firstStr(row.name)),
+          ...(desc ? { description: sanitizePlainText(desc, 160) } : {}),
+          ...(logo ? { logo } : {}),
+          triggers_count: triggersCount,
+          connected: false,
+          polished: POLISHED_COMPOSIO_TOOLKITS.has(slug),
+        });
+      }
+      // Put polished apps first, then alphabetical so the catalog feels curated while keeping every app searchable.
+      collected.sort((a, b) => {
+        if (a.polished !== b.polished) return a.polished ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      toolkitsCache = { at: now(), items: collected };
+      base = collected;
+    }
+
+    const q = (opts.q ?? "").trim().toLowerCase();
+    const limit = Math.max(1, Math.min(200, opts.limit ?? 60));
+    const filtered = base
+      .map((tk) => ({ ...tk, connected: activeSet.has(tk.slug) }))
+      .filter((tk) => {
+        if (!q) return true;
+        return (
+          tk.slug.includes(q) ||
+          tk.name.toLowerCase().includes(q) ||
+          (tk.description ? tk.description.toLowerCase().includes(q) : false)
+        );
+      })
+      .slice(0, limit);
+
+    return { ok: true, data: filtered };
+  };
+
+  const listTriggerTypes = async (toolkit: string, fresh = false): Promise<ComposioCallResult<InboxComposioTriggerType[]>> => {
+    const slug = toolkit.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) {
+      return { ok: false, errorCode: "invalid_toolkit", error: "Invalid toolkit slug." };
+    }
+    const cached = triggersCache.get(slug);
+    if (!fresh && cached && now() - cached.at < CATALOG_TTL_MS) {
+      return { ok: true, data: cached.items };
+    }
+    const res = await requestJson("GET", `/api/v3.1/triggers_types?toolkit_slugs=${encodeURIComponent(slug)}`);
+    if (!res.ok) return res as ComposioCallResult<InboxComposioTriggerType[]>;
+    const root = asObj(res.data);
+    const list = Array.isArray(res.data) ? res.data : Array.isArray(root.items) ? root.items : Array.isArray(root.data) ? root.data : [];
+    const items: InboxComposioTriggerType[] = [];
+    for (const entry of list) {
+      const row = asObj(entry);
+      const triggerSlug = firstStr(row.slug, row.name);
+      if (!triggerSlug) continue;
+      const desc = firstStr(row.description);
+      const configSchema = asObj(row.config);
+      items.push({
+        slug: sanitizePlainText(triggerSlug, 120),
+        name: sanitizePlainText(firstStr(row.name) || humanTriggerLabel(triggerSlug, slug), 120),
+        ...(desc ? { description: sanitizePlainText(desc, 220) } : {}),
+        toolkit: slug,
+        ...(Object.keys(configSchema).length > 0 ? { config_schema: configSchema } : {}),
+      });
+    }
+    triggersCache.set(slug, { at: now(), items });
+    return { ok: true, data: items };
+  };
+
+  const ensureManagedAuthConfig = async (slug: string): Promise<ComposioCallResult<string>> => {
+    const existing = await requestJson("GET", `/api/v3.1/auth_configs?toolkit_slug=${encodeURIComponent(slug)}`);
+    if (!existing.ok) return existing as ComposioCallResult<string>;
+    const root = asObj(existing.data);
+    const list = Array.isArray(existing.data)
+      ? existing.data
+      : Array.isArray(root.items)
+        ? root.items
+        : Array.isArray(root.data)
+          ? root.data
+          : [];
+    for (const entry of list) {
+      const row = asObj(entry);
+      const id = firstStr(row.id);
+      const status = firstStr(row.status).toUpperCase();
+      if (id && (!status || status === "ENABLED" || status === "ACTIVE")) {
+        return { ok: true, data: id };
+      }
+    }
+    const created = await requestJson("POST", "/api/v3.1/auth_configs", {
+      toolkit: { slug },
+      auth_config: {
+        name: `Plannotator ${displayNameForToolkit(slug)}`,
+        type: "use_composio_managed_auth",
+      },
+    });
+    if (!created.ok) return created as ComposioCallResult<string>;
+    const cRoot = asObj(created.data);
+    const authConfigId = firstStr(asObj(cRoot.auth_config).id, cRoot.id);
+    if (!authConfigId) {
+      return { ok: false, errorCode: "http_error", error: "Composio did not return an auth config id." };
+    }
+    return { ok: true, data: authConfigId };
+  };
+
+  const createConnectLink = async (toolkit: string, callbackUrl?: string): Promise<ComposioCallResult<InboxComposioConnectLink>> => {
+    const slug = toolkit.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) {
+      return { ok: false, errorCode: "invalid_toolkit", error: "Invalid toolkit slug." };
+    }
+    const authConfig = await ensureManagedAuthConfig(slug);
+    if (!authConfig.ok || !authConfig.data) return authConfig as unknown as ComposioCallResult<InboxComposioConnectLink>;
+
+    const safeCb = safeCallbackUrl(callbackUrl);
+    const linkRes = await requestJson("POST", "/api/v3/connected_accounts/link", {
+      auth_config_id: authConfig.data,
+      user_id: loadState().user_id,
+      ...(safeCb ? { callback_url: safeCb } : {}),
+    });
+    if (!linkRes.ok) return linkRes as ComposioCallResult<InboxComposioConnectLink>;
+    const root = asObj(linkRes.data);
+    const url = safeExternalUrl(root.redirect_url ?? root.redirectUrl ?? root.url);
+    if (!url) {
+      return { ok: false, errorCode: "http_error", error: "Composio returned an invalid connect link." };
+    }
+    return {
+      ok: true,
+      data: {
+        url,
+        connected_account_id: firstStr(root.connected_account_id, root.connectedAccountId) || null,
+        expires_at: firstStr(root.expires_at, root.expiresAt) || null,
+        toolkit: slug,
+      },
+    };
+  };
+
+  const disconnectAccount = async (accountId: string): Promise<ComposioCallResult<{ disconnected: true }>> => {
+    const clean = accountId.trim();
+    if (!/^[A-Za-z0-9_-]{2,120}$/.test(clean)) {
+      return { ok: false, errorCode: "http_error", error: "Invalid connected account id." };
+    }
+    const res = await requestJson("DELETE", `/api/v3/connected_accounts/${encodeURIComponent(clean)}`);
+    if (!res.ok) return res as ComposioCallResult<{ disconnected: true }>;
+    return { ok: true, data: { disconnected: true } };
+  };
+
+  const ensureTriggerInstances = async (
+    superThreadId: string,
+    trigger: InboxSuperComposioTrigger,
+    connectedAccountId: string,
+    force = false,
+  ): Promise<ComposioCallResult<TriggerInstanceBinding[]>> => {
+    const st = loadState();
+    const existing = st.trigger_instances[superThreadId] ?? [];
+    const existingBySlug = new Map(existing.map((b) => [b.trigger_slug.toLowerCase(), b]));
+    const nextBindings: TriggerInstanceBinding[] = [];
+
+    for (const slug of trigger.triggers) {
+      const prev = existingBySlug.get(slug.toLowerCase());
+      if (!force && prev && prev.connected_account_id === connectedAccountId) {
+        nextBindings.push(prev);
+        continue;
+      }
+      const res = await requestJson("POST", `/api/v3.1/trigger_instances/${encodeURIComponent(slug)}/upsert`, {
+        connected_account_id: connectedAccountId,
+        trigger_config: trigger.config ?? {},
+        user_id: st.user_id,
+      });
+      if (!res.ok) return res as ComposioCallResult<TriggerInstanceBinding[]>;
+      const root = asObj(res.data);
+      const triggerId = firstStr(root.trigger_id, root.triggerId, root.id, asObj(root.data).trigger_id);
+      if (triggerId) {
+        nextBindings.push({
+          trigger_slug: slug,
+          trigger_id: triggerId,
+          toolkit: trigger.toolkit.toLowerCase(),
+          connected_account_id: connectedAccountId,
+        });
+      }
+    }
+
+    st.trigger_instances[superThreadId] = nextBindings;
+    saveState();
+    return { ok: true, data: nextBindings };
+  };
+
+  const removeTriggerInstances = async (superThreadId: string): Promise<void> => {
+    const st = loadState();
+    const existing = st.trigger_instances[superThreadId];
+    if (!existing || existing.length === 0) return;
+    delete st.trigger_instances[superThreadId];
+    saveState();
+    for (const binding of existing) {
+      await requestJson("DELETE", `/api/v3.1/trigger_instances/manage/${encodeURIComponent(binding.trigger_id)}`).catch(() => {});
+    }
+  };
+
+  const fetchTriggerLogs = async (params: {
+    fromMs?: number;
+    cursor?: string;
+    limit?: number;
+    requestedPollSeconds?: number;
+  }): Promise<ComposioTriggerLogsResult> => {
+    const pollIntervalSeconds = computeComposioPollSeconds(params.requestedPollSeconds);
+    const body: Record<string, unknown> = {
+      limit: Math.max(1, Math.min(100, params.limit ?? 50)),
+    };
+    if (params.cursor) body.cursor = params.cursor;
+    if (typeof params.fromMs === "number" && Number.isFinite(params.fromMs) && params.fromMs > 0) {
+      body.from = params.fromMs;
+    }
+    const res = await requestJson("POST", "/api/v3/internal/trigger/logs", body);
+    if (!res.ok) {
+      return {
+        ok: false,
+        items: [],
+        pollIntervalSeconds: res.retryAfterSeconds ?? pollIntervalSeconds,
+        unauthorized: res.unauthorized,
+        quotaExceeded: res.quotaExceeded,
+        rateLimited: res.rateLimited,
+        retryAfterSeconds: res.retryAfterSeconds,
+        errorCode: res.errorCode,
+        error: res.error,
+      };
+    }
+    const parsed = parseComposioTriggerLogs(res.data, new Date(now()).toISOString());
+    return {
+      ok: true,
+      items: parsed.items,
+      nextCursor: parsed.nextCursor,
+      pollIntervalSeconds,
+    };
+  };
+
+  return {
+    userId: () => loadState().user_id,
+    invalidateCaches(): void {
+      toolkitsCache = null;
+      triggersCache.clear();
+    },
+    listConnectedAccounts,
+    listToolkits,
+    listTriggerTypes,
+    createConnectLink,
+    disconnectAccount,
+    ensureTriggerInstances,
+    removeTriggerInstances,
+    fetchTriggerLogs,
+  };
+}
+
+export type ComposioClient = ReturnType<typeof createComposioClient>;

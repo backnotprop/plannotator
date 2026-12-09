@@ -251,6 +251,7 @@ import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
 import { createInboxSuperThreads, type InboxSuperThreads } from "./inbox-super";
+import type { ComposioFetch } from "./inbox-super-composio";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
@@ -691,10 +692,13 @@ export interface InboxServerOptions {
   windowGraceMs?: number;
   /** Tests: the clock (epoch ms) send_message's "not read since" line reads (packages/server/inbox-session-reads.ts). Default: the wall clock. */
   mcpNow?: () => number;
-  /** Tests: injected Super Threads GitHub token/fetch and pacing controls (never run real `gh` or hit GitHub). */
+  /** Tests: injected Super Threads GitHub/Composio fetch and pacing controls (never run real `gh` or hit external APIs). */
   superGithubToken?: GitHubTokenResolver;
   superGithubFetch?: GitHubFetch;
   superGithubApiBase?: string;
+  superComposioFetch?: ComposioFetch;
+  superComposioApiBase?: string;
+  superComposioEnv?: Record<string, string | undefined>;
   superPaceMs?: number;
   superPerThreadGapMs?: number;
   superBurstThreshold?: number;
@@ -6277,6 +6281,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     githubToken: options.superGithubToken,
     githubFetch: options.superGithubFetch,
     githubApiBase: options.superGithubApiBase,
+    composioFetch: options.superComposioFetch,
+    composioApiBase: options.superComposioApiBase,
+    composioEnv: options.superComposioEnv,
     paceMs: options.superPaceMs,
     perThreadGapMs: options.superPerThreadGapMs,
     burstDigestThreshold: options.superBurstThreshold,
@@ -8787,7 +8794,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
-        const answer = await superThreadsRoute(req, path, { superThreads: superThreads!, on: superThreadsOn, serverSession, json, readBody, farWindow });
+        const answer = await superThreadsRoute(req, path, { superThreads: superThreads!, on: superThreadsOn, serverSession, json, readBody, via, farWindow });
         if (answer) return answer;
       }
       // Voice dictation (inbox-voice.ts). A read here can start a `codex`, so another site's is refused too.

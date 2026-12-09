@@ -12,6 +12,24 @@ type Json = (body: unknown, status?: number) => Response;
 
 const VERDICTS: ReadonlySet<string> = new Set(["surfaced", "deduped", "quiet", "digest", "failed"]);
 
+function composioHttpStatus(errorCode: string): number {
+  switch (errorCode) {
+    case "key_missing":
+    case "key_rejected":
+      return 401;
+    case "quota_exceeded":
+      return 402;
+    case "forbidden":
+      return 403;
+    case "invalid_toolkit":
+      return 422;
+    case "rate_limited":
+      return 429;
+    default:
+      return 502;
+  }
+}
+
 export async function superThreadsRoute(
   req: Request,
   path: string,
@@ -21,6 +39,7 @@ export async function superThreadsRoute(
     serverSession: string;
     json: Json;
     readBody: (req: Request) => Promise<Record<string, unknown>>;
+    via?: string;
     farWindow?: (req: Request) => boolean;
   },
 ): Promise<Response | null> {
@@ -33,16 +52,33 @@ export async function superThreadsRoute(
 
   if (req.method === "GET") {
     if (parts.length === 0) {
-      const gh = await superThreads.githubStatus();
+      const [gh, composio] = await Promise.all([superThreads.githubStatus(), superThreads.composioStatus()]);
       return json({
         super: superThreads.list(),
         counts: superThreads.counts(),
-        sources: { github: gh },
+        sources: { github: gh, composio },
       });
     }
     if (parts[0] === "sources" && parts[1] === "github" && parts[2] === "status" && parts.length === 3) {
       const fresh = new URL(req.url).searchParams.get("fresh") === "1";
       return json(await superThreads.githubStatus(fresh));
+    }
+    if (parts[0] === "sources" && parts[1] === "composio") {
+      const url = new URL(req.url);
+      const fresh = url.searchParams.get("fresh") === "1";
+      if (parts[2] === "status" && parts.length === 3) {
+        return json(await superThreads.composioStatus(fresh));
+      }
+      if (parts[2] === "toolkits" && parts.length === 3) {
+        const q = url.searchParams.get("q") ?? undefined;
+        const rawLimit = url.searchParams.get("limit");
+        const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+        return json(await superThreads.listComposioToolkits({ q, limit: Number.isFinite(limit) ? limit : undefined, fresh }));
+      }
+      if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "triggers") {
+        return json(await superThreads.listComposioTriggerTypes(decodeURIComponent(parts[3]!), fresh));
+      }
+      return json({ error: "Not found.", code: "not_found" }, 404);
     }
     if (parts.length === 1) {
       return json({ super: superThreads.get(parts[0]!) });
@@ -76,6 +112,27 @@ export async function superThreadsRoute(
   if (parts.length === 0) {
     const row = await superThreads.create(body);
     return json({ super: row }, 201);
+  }
+
+  if (parts[0] === "sources" && parts[1] === "composio") {
+    if (parts[2] === "key" && parts.length === 3) {
+      if (deps.via && deps.via !== "local" && req.headers.get("x-forwarded-proto") !== "https") {
+        return json({ error: "An API key is accepted only over HTTPS.", code: "https_required" }, 403);
+      }
+      return json(await superThreads.saveComposioKey(body.key));
+    }
+    if (parts[2] === "connect" && parts.length === 4) {
+      const callbackUrl = typeof body.callback_url === "string" ? body.callback_url : undefined;
+      const res = await superThreads.createComposioConnectLink(decodeURIComponent(parts[3]!), callbackUrl);
+      if (!res.ok) return json({ error: res.error, code: res.error_code }, composioHttpStatus(res.error_code));
+      return json(res.link);
+    }
+    if (parts[2] === "disconnect" && parts.length === 4) {
+      const res = await superThreads.disconnectComposioAccount(decodeURIComponent(parts[3]!));
+      if (!res.ok) return json({ error: res.error, code: res.error_code }, composioHttpStatus(res.error_code));
+      return json({ disconnected: true });
+    }
+    return json({ error: "Not found.", code: "not_found" }, 404);
   }
 
   const [id, action] = parts as [string, string | undefined];

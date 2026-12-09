@@ -9140,6 +9140,8 @@ export class InboxStore {
       id: meta.super_id,
       ...(name ? { name } : {}),
       source: meta.source,
+      ...(meta.toolkit ? { toolkit: meta.toolkit } : {}),
+      ...(meta.toolkit_name ? { toolkit_name: meta.toolkit_name } : {}),
       ...(icon ? { icon } : {}),
       ...(meta.key ? { key: meta.key } : {}),
       ...(meta.url ? { url: meta.url } : {}),
