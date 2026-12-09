@@ -25,6 +25,7 @@ import { CodeBlock } from './blocks/CodeBlock';
 import { TableBlock } from './blocks/TableBlock';
 import { TableToolbar } from './blocks/TableToolbar';
 import { TablePopout } from './blocks/TablePopout';
+import { useTablePopoutMarks } from './blocks/tablePopoutMarks';
 import { CodePathValidationContext } from './CodePathValidationContext';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
 import { RefUserLinksContext } from './InlineMarkdown';
@@ -1267,6 +1268,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [isTableToolbarExiting, setIsTableToolbarExiting] = useState(false);
   const tableHoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [popoutTable, setPopoutTable] = useState<Block | null>(null);
+  // The opened table and the inline one show the same highlights: one made in either shows in both.
+  useTablePopoutMarks(containerRef, popoutTable?.id ?? null, onSelectAnnotation);
   // Viewer-specific comment popover state (global comments + code blocks)
   const [viewerCommentPopover, setViewerCommentPopover] = useState<{
     anchorEl: HTMLElement;

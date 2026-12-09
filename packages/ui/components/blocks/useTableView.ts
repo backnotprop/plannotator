@@ -4,9 +4,9 @@ import { chooseTableView, tableNeed, FIT_TOLERANCE_PX, type TableShape, type Tab
 
 /**
  * Where a table that does not fit takes another view (scroll or blocks): below 1024 px, a phone and a tablet. The
- * Inbox keeps a table cell's inline code whole up to the same width (inbox.css, "A tablet too"), so a column of
- * paths can no longer shrink to fit there: this width must not be narrower than that rule's, or a tablet's table
- * runs off the side with no hint (tableCodeWrap.test.ts holds the two together).
+ * Inbox keeps a table cell's inline code whole at every width (inbox.css, "Inline code in a table cell"), so a
+ * column of paths can no longer shrink to fit: below this width the table changes view, above it the grid scrolls
+ * in its own scroller with a fade (TableScroll's useGridEdges); tableCodeWrap.test.ts holds the two together.
  */
 export const TABLE_QUERY = '(max-width: 1023px)';
 

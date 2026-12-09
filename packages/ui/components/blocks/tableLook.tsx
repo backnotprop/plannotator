@@ -42,6 +42,18 @@ const GRID: TableLook = {
   td: () => ({ className: 'px-3 py-2 text-foreground/80' }),
 };
 
+/** The hint that a table has more to its right: a soft shade on the frame's right edge, shown while there is. */
+const END_FADE = "after:pointer-events-none after:absolute after:top-0 after:right-0 after:bottom-[var(--pn-table-foot,0px)] after:z-[5] after:w-7 after:bg-gradient-to-l after:from-foreground/[0.10] after:to-transparent after:transition-opacity after:duration-150 after:content-['']";
+
+/**
+ * The grid wider than its column (a wide window; useGridEdges): it scrolls in its own scroller, and the frame
+ * takes the scrolled table's fade while more of it is off to the right. A grid that fits is GRID itself.
+ */
+function gridLook(edges: TableEdges): TableLook {
+  if (!edges.start && !edges.end) return GRID;
+  return { ...GRID, frame: `${GRID.frame} ${END_FADE} ${edges.end ? 'after:opacity-100' : 'after:opacity-0'}` };
+}
+
 const DASH = /^(—|–|-)$/;
 
 const tableName = (headers: string[]) => {
@@ -102,7 +114,7 @@ function scrollLook(headers: string[], shape: TableShape, long: boolean, edges: 
   const pinned = `sticky left-0 ${edges.start ? 'shadow-[8px_0_8px_-8px_rgba(0,0,0,0.28)]' : ''}`;
   const cls = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' ');
   // The fades sit on the frame (not in the scroller, where they would scroll away), clear of "Open table" below it.
-  const fade = "after:pointer-events-none after:absolute after:top-0 after:right-0 after:bottom-[var(--pn-table-foot,0px)] after:z-[5] after:w-7 after:bg-gradient-to-l after:from-foreground/[0.10] after:to-transparent after:transition-opacity after:duration-150 after:content-['']";
+  const fade = END_FADE;
   const bottomFade = "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-[var(--pn-table-foot,0px)] before:z-[5] before:h-8 before:bg-gradient-to-t before:from-[var(--pn-table-bg,var(--background))] before:to-transparent before:transition-opacity before:duration-150 before:content-['']";
   return {
     frame: cls('relative my-4', fade, edges.end ? 'after:opacity-100' : 'after:opacity-0', long && bottomFade, long && (edges.bottom ? 'before:opacity-100' : 'before:opacity-0')),
@@ -147,5 +159,5 @@ function scrollLook(headers: string[], shape: TableShape, long: boolean, edges: 
 export function tableLook(view: TableView, headers: string[], shape: TableShape, long: boolean, edges: TableEdges): TableLook {
   if (view === 'blocks') return blocksLook(headers);
   if (view === 'scroll') return scrollLook(headers, shape, long, edges);
-  return GRID;
+  return gridLook(edges);
 }
