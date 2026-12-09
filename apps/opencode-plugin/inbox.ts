@@ -470,7 +470,7 @@ interface TurnWait {
   settle: (end: TurnEnd) => void;
 }
 
-/** How long an idle session may show no turn after a command before the command counts as finished. */
+/** How long an idle session may go without starting a turn after a command before the command counts as finished. */
 export const COMMAND_START_WAIT_MS = 10_000;
 
 /** The wakes of the sessions this OpenCode 2 process has seen, and what its events say about them. */

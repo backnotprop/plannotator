@@ -676,7 +676,7 @@ export function registerPiInbox(
 			}
 			return { version, on_disk: onDisk, host: ohMyPi ? ("oh-my-pi" as const) : ("pi" as const) };
 		},
-		// Pi's skills, for the Inbox's `/` list. Never a `run` command: Pi reports no command output.
+		// Pi's skills, for the Inbox's `/` list. Never a `run` command, because Pi doesn't report a command's output.
 		commands: async () => piAgentCommands(pi.getCommands?.()),
 		// A handed-off session (#3539): the sessions it continues, so their replies come here while they are gone.
 		continues: () => continues,

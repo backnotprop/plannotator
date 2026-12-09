@@ -485,7 +485,7 @@ export interface LiveSession extends Pick<InboxComposeSession, 'runtime'> {
   send_now?: boolean;
   /** The session's label (issue #2450): Send to another session's rows. Absent when it has none and from an older Inbox. */
   label?: string;
-  /** The commands its connection offers in the `/` list. Absent when it listed none and from an older Inbox. */
+  /** The commands its connection offers in the `/` list. Absent when it didn't list any or the Inbox is older. */
   commands?: { name: string; description: string; kind: 'skill' | 'run' }[];
 }
 

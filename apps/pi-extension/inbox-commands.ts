@@ -1,7 +1,7 @@
 /**
  * The Pi commands this session offers in the Inbox's `/` list (INBOX_COMMANDS_POLL_FIELD), chosen by a survey of Pi 1.8.0:
  * `getCommands()` lists extension, prompt and skill entries (skills as `skill:<name>`) and no built-ins, and
- * `sendUserMessage` returns nothing, so Pi cannot report a command's output. Only skills are offered, all as `skill`.
+ * `sendUserMessage` doesn't return a value. Pi can't report a command's output. It offers only skills, all as `skill`.
  */
 import { BUNDLED_DIAGRAM_SKILL_PATH, BUNDLED_SKILL_PATH } from "./bundled-skill.ts";
 import type { InboxAgentCommand } from "./generated/inbox/connection.ts";

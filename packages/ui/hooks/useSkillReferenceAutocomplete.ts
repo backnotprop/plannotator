@@ -93,7 +93,7 @@ export function useSkillReferenceAutocomplete(options: {
   onCommand?: (command: SkillCatalogEntry, text: string) => void;
   /**
    * More skills for the catalog (opt-in; the Inbox's recipient's own skills): listed and painted with it, after it. A
-   * catalog skill of the same name stays. Absent: none, as before. Keep its identity stable across renders.
+   * catalog skill of the same name stays. Optional. Keep its identity stable across renders.
    */
   extraCatalog?: readonly SkillCatalogEntry[];
   /**

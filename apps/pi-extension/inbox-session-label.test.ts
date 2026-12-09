@@ -51,7 +51,7 @@ async function until(what: string, check: () => boolean): Promise<void> {
 }
 
 /** The real extension on a fake Pi whose session manager the test controls, polling a recorder. `isStale`: reading the ctx throws, as a stale Pi ctx does. */
-async function startPi(sessionManager: Record<string, unknown>, isStale: () => boolean = () => false, omp = false) {
+async function startPi(sessionManager: Record<string, unknown>, isStale: () => boolean = () => false, omp = false, getCommands: () => unknown[] = () => []) {
 	const dataDir = process.env.PLANNOTATOR_DATA_DIR!;
 	mkdirSync(join(dataDir, "inbox"), { recursive: true });
 	const bodies: Record<string, unknown>[] = [];
@@ -102,7 +102,7 @@ async function startPi(sessionManager: Record<string, unknown>, isStale: () => b
 		getThinkingLevel: () => "medium",
 		setThinkingLevel: () => undefined,
 		setModel: async () => true,
-		getCommands: () => [],
+		getCommands,
 		appendEntry: () => undefined,
 		sendMessage: () => undefined,
 		sendUserMessage: () => undefined,
@@ -180,3 +180,13 @@ describe("Pi's session name", () => {
 		expect(bodies.slice(seen).every((body) => body.label === "Fix login redirect")).toBe(true);
 	}, 30_000);
 });
+
+test("Pi's poll lists its skills for the Inbox's / list and leaves out its own commands", async () => {
+	const listed = [
+		{ name: "skill:review", description: "Review a diff", source: "skill" },
+		{ name: "plannotator-inbox", description: "Open the Inbox", source: "extension" },
+	];
+	const { bodies } = await startPi({ getSessionName: () => undefined }, undefined, false, () => listed);
+	await until("a poll with commands", () => bodies.some((body) => Array.isArray(body.commands)));
+	expect(bodies.find((body) => Array.isArray(body.commands))?.commands).toEqual([{ name: "review", description: "Review a diff", kind: "skill" }]);
+}, 30_000);
