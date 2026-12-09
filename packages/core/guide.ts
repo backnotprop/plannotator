@@ -76,12 +76,39 @@ export interface GuideOverviewDiagram {
   tall?: { source: string; css?: string };
 }
 
+/** How a review on a timeline ended. */
+export type GuideTimelineVerdict = 'approved' | 'changes_requested' | 'commented' | 'dismissed';
+
+/** One commit or review on an overview's timeline (snapshot format version 6). */
+export interface GuideTimelineEntry {
+  /** ISO 8601 with seconds and an offset (RFC 3339): a commit's committer date, a review's submission time. */
+  at: string;
+  kind: 'commit' | 'review';
+  /** Commit subject, or the reviewer's name. Plain text, never markdown. */
+  title: string;
+  author?: string;
+  /** Commit sha; for a review the head it reviewed. Shown as 7 characters. */
+  sha?: string;
+  /** https link: the commit page, or the review. Opens in a new tab. */
+  url?: string;
+  /** Reviews only. */
+  verdict?: GuideTimelineVerdict;
+  /** Inline markdown: emphasis, code, and code:/symbol:/chapter: links. Web links and images show as their words. */
+  detail?: string;
+  /** New since the reader's last review: drawn tinted and named so to a screen reader. */
+  highlight?: boolean;
+}
+
 /** The agent's overview above the chapters: a few sentences on how the change
  *  fits together (markdown, with `code:` / `symbol:` / `chapter:` links) and
  *  optionally one diagram. New in snapshot format version 2. */
 export interface GuideOverview {
   text: string;
   diagram?: GuideOverviewDiagram;
+  /** Optional: the change's commits and reviews, in the order the producer
+   *  gives (newest first), drawn beside the overview's words (snapshot format
+   *  version 6, written only when it has an entry). */
+  timeline?: GuideTimelineEntry[];
 }
 
 export interface CodeGuideOutput {
