@@ -15,6 +15,8 @@ import { getPlanSaveSettings } from "../utils/planSave";
 
 export interface UseArchiveOptions {
   markdown: string;
+  /** The archived HTML plan on screen, when it is one: Copy copies the page. */
+  rawHtml?: string;
   viewerRef: React.RefObject<ViewerHandle | null>;
   linkedDocHook: UseLinkedDocReturn;
   setMarkdown: (md: string) => void;
@@ -64,6 +66,7 @@ export interface UseArchiveReturn {
 export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
   const {
     markdown,
+    rawHtml,
     viewerRef,
     linkedDocHook,
     setMarkdown,
@@ -169,8 +172,8 @@ export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
   }, [setSubmitted]);
 
   const copy = useCallback(() => {
-    void copyTextToClipboard(markdown);
-  }, [markdown]);
+    void copyTextToClipboard(markdown || rawHtml || "");
+  }, [markdown, rawHtml]);
 
   const clearSelection = useCallback(() => {
     setSelectedFile(null);

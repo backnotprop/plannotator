@@ -1737,7 +1737,7 @@ const App: React.FC = () => {
     setHtmlDiffHtml(null);
   }, []);
   const archive = useArchive({
-    markdown, viewerRef, linkedDocHook,
+    markdown, rawHtml: renderAs === 'html' ? rawHtml : undefined, viewerRef, linkedDocHook,
     setMarkdown, setAnnotations, setSelectedAnnotationId, setSubmitted,
     setHtml: showArchivedHtml,
   });

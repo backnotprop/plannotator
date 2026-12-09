@@ -326,6 +326,14 @@ describe.if(hasDom)("App document permissions", () => {
 
     expect(document.querySelector<HTMLIFrameElement>("iframe[srcdoc]")?.getAttribute("srcdoc")).toContain("Archived page sentinel");
     expect(document.body.textContent).not.toContain("<!doctype html>");
+
+    // Copy copies the page, not the (empty) markdown.
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { writes.push(text); } } });
+    const copy = findButton("Copy");
+    expect(copy).toBeTruthy();
+    await act(async () => copy!.click());
+    expect(writes).toEqual([page]);
   });
 
   test("normal annotate remains writable", async () => {
