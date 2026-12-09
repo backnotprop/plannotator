@@ -4721,6 +4721,13 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-body .ib-mediaopen > button::after { content: attr(data-label); }
 .ib-body .ib-mediaopen > button::before { content: ""; position: absolute; inset: -8px; }
 
+/* A tablet too: inline code in a table cell keeps its words whole (a path breaks only where it would overflow).
+   The message's "break anywhere" for code let a column of file paths shrink to two or three characters a line
+   at 768 px, the table giving the column only its narrowest width. */
+@media (max-width: 1023px) {
+  .ib-body :is(th, td) :not(pre) > code { overflow-wrap: break-word; word-break: normal; }
+}
+
 /* The thread on a phone (PHONE_QUERY in phone.ts). */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* A table in a message keeps whole words in its cells and scrolls sideways (TableBlock) rather than standing
