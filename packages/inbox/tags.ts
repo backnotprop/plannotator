@@ -405,13 +405,15 @@ export function sendTagsByTarget(
   options: readonly TagOption[] | null,
   /** The reply box line's mode, for the agents tagged in the words (a comment's tag is an Ask). */
   wordMode: TagMode = 'ask',
+  /** Agents picked under the "to" list's "Add an agent" (thread/replyAddAgent.ts): added, as "Add instead" adds. */
+  added: ReadonlySet<string> = new Set(),
 ): Map<string, TagToSend[]> {
   const out = new Map<string, TagToSend[]>();
   for (const t of targets) out.set(t.id, []);
   const last = targets.at(-1);
   if (!last || !options) return out;
   const ids = [...wordTags, ...targets.flatMap((t) => commentTags.get(t.id) ?? [])];
-  const modes = new Map(wordMode === 'ask' ? [] : wordTags.map((id) => [id, wordMode] as const));
+  const modes = new Map<string, TagMode>([...(wordMode === 'ask' ? [] : wordTags.map((id) => [id, wordMode] as const)), ...[...added].map((id) => [id, 'add'] as const)]);
   out.set(last.id, tagsToSend(ids, options, last.owner, modes));
   return out;
 }
