@@ -18,8 +18,10 @@ import './sentFeedback.css';
 export const FOLD_OVER = 6;
 export const FOLD_SHOWN = 5;
 
-function Row({ row, onOpen }: { row: SentRow; onOpen?: (jump: SentRowJump) => void }) {
+function Row({ row, onOpen, onFile }: { row: SentRow; onOpen?: (jump: SentRowJump) => void; onFile?: boolean }) {
   const anchor = row.quoted ? `“${row.anchor}”` : row.anchor;
+  // A row under a file's heading that has no other place on the file: its words follow the icon on one line, phone too.
+  const bare = onFile === true && !anchor;
   const open = row.jump && onOpen ? () => onOpen(row.jump!) : undefined;
   // A keyboard's focus on the row opens the Tip of what is cut in it (its words, else what it was on), as a hover
   // does: the words a row cuts are reachable without a pointer.
@@ -32,7 +34,7 @@ function Row({ row, onOpen }: { row: SentRow; onOpen?: (jump: SentRowJump) => vo
   };
   return (
     <li>
-      <button type="button" className="ib-sf-row" data-sent-row={row.id} onClick={open} onFocus={onFocus} onBlur={() => setKeyed(null)}>
+      <button type="button" className={bare ? 'ib-sf-row ib-sf-bare' : 'ib-sf-row'} data-sent-row={row.id} onClick={open} onFocus={onFocus} onBlur={() => setKeyed(null)}>
         <span className="ib-sf-ic" aria-hidden="true">
           <Icon name={row.icon} size={13} />
         </span>
@@ -88,14 +90,17 @@ function Group({ group, onOpen }: { group: SentGroup; onOpen?: (jump: SentRowJum
     setUnfolded(true);
   };
   return (
-    <div className="ib-sf-group" role="group" aria-label={group.title} data-sent-group={group.id}>
-      <p className="ib-sf-head">
-        <span className="ib-sf-title">{group.title}</span>
-        <span className="ib-sf-count">{plural(group.rows.length, group.noun)}</span>
-      </p>
+    <div className={group.lone ? 'ib-sf-group ib-sf-lone' : 'ib-sf-group'} role="group" aria-label={group.title} data-sent-group={group.id}>
+      {/* A lone comment on a whole file is its row alone (the row names the file); a file's one comment needs no count. */}
+      {!group.lone && (
+        <p className="ib-sf-head">
+          <span className="ib-sf-title">{group.title}</span>
+          {!(group.file && group.rows.length === 1) && <span className="ib-sf-count">{plural(group.rows.length, group.noun)}</span>}
+        </p>
+      )}
       <ul className="ib-sf-list" ref={listRef}>
         {shown.map((row) => (
-          <Row key={row.id} row={row} onOpen={onOpen} />
+          <Row key={row.id} row={row} onOpen={onOpen} onFile={group.file} />
         ))}
       </ul>
       {rest > 0 && (

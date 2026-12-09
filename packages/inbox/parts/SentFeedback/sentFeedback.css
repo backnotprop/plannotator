@@ -10,6 +10,9 @@
 .ib-sf-count::before { content: "\00b7\00a0"; }
 
 .ib-sf-list { list-style: none; margin: 2px 0 0; padding: 0; }
+/* One comment on a whole file is one row, no heading: such rows in a row sit together as one list. */
+.ib-sf-lone .ib-sf-list { margin-top: 0; }
+.ib-sf-lone + .ib-sf-lone { margin-top: 0; }
 .ib-sf-row { display: flex; align-items: baseline; gap: 8px; width: calc(100% + 8px); margin-inline: -4px; min-height: 30px; padding: 4px !important; border-radius: var(--ib-lr-xs, 6px); }
 .ib-sf-row:hover, .ib-sf-row:focus-visible { background: var(--muted) !important; outline: none; }
 .ib-sf-ic { flex: none; align-self: center; display: inline-flex; color: var(--muted-foreground); }
@@ -31,3 +34,5 @@
 .ib-sf-phone .ib-sf-anchor { flex: 1 1 0; max-width: none; }
 .ib-sf-phone .ib-sf-words { flex: 0 0 100%; padding-inline-start: 21px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ib-sf-phone .ib-sf-row .ib-sf-label { order: 3; margin-inline-start: 21px; }
+/* A row under a file's heading with nothing to say where on the file: its words beside the icon, not under it. */
+.ib-sf-phone .ib-sf-bare .ib-sf-words { flex: 1 1 0; padding-inline-start: 0; }
