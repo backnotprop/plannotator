@@ -1186,7 +1186,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const rcptPicked = rcptAim.restored && rcptKnown ? aimable(rcptKnown, rcptAlone) : rcptKnown;
   const rcptLead = rcptAim.lead ? [rcptAim.lead] : [];
   const cmdFirst = handingTo ? null : pillActive ? (rcptPicked?.[0] ?? rcptAim.lead ?? rcptDefault) : rcptDefault;
-  const cmdSession = cmdFirst && !rcptAgents.find((r) => r.session === cmdFirst)?.start ? (live?.sessions.find((s) => s.session === cmdFirst) ?? null) : null;
+  const cmdSession = cmdFirst && !rcptAgents.find((r) => r.session === cmdFirst)?.start ? (live?.sessions?.find((s) => s.session === cmdFirst) ?? null) : null;
   const cmdCapable = machineTakesCommands(machine);
   const cmdHasFiles = replyFiles.files.length > 0;
   const cmdRows = useMemo(
