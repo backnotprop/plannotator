@@ -214,6 +214,8 @@ export interface InboxCloudWake {
   status?: number;
   /** Why a session's wake or start failed, in the CLI's or the Inbox's own words. */
   words?: string;
+  /** This message starts a new session in an environment pairing. Absent: it wakes the agent named. */
+  starts?: true;
 }
 
 export type InboxCloudWakeState = "held" | "sending" | "started" | "uncertain" | "retrying" | "rate_limited" | "key_rejected" | "failed" | "unpaired";
@@ -332,6 +334,11 @@ export function inboxCloudAnswer(preset: InboxCloudPreset, status: number, retry
   return { kind: "failed", status };
 }
 
+/** What the link to a started wake's page is called. */
+export function inboxCloudRunLinkWords(wake: Pick<InboxCloudWake, "preset">): string {
+  return wake.preset && INBOX_CLOUD_WAKE_ROUTES[wake.preset] === "session" ? "Open the session" : "Open the run";
+}
+
 export function inboxCloudStatusWords(status: number | undefined): string {
   if (status === undefined) return "no answer";
   if (status === 400) return "it refused the request (a paused routine answers this)";
@@ -343,12 +350,26 @@ export function inboxCloudStatusWords(status: number | undefined): string {
 export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => string): string {
   const name = wake.name;
   const preset = wake.preset ?? null;
+  const session = !!preset && INBOX_CLOUD_WAKE_ROUTES[preset] === "session";
+  if (wake.starts) {
+    switch (wake.state) {
+      case "sending":
+        return `Starting a session in ${name}…`;
+      case "started":
+        return `Started a session in ${name}`;
+      case "uncertain":
+        return `${name} did not answer in time. A session may have started; this is not sent again.`;
+      case "retrying":
+        if (wake.words) return `Could not start a session in ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
+    }
+  }
   switch (wake.state) {
     case "held":
       return `Wakes ${name} at ${time(wake.next_at ?? wake.at)}, with your other replies since the last wake.`;
     case "sending":
       return `Waking ${name}…`;
     case "started":
+      if (session) return `Woke ${name}`;
       return preset === "grok-bot" && !wake.run_url ? `Woke ${name} · run started · see Grok Bot's chat` : `Woke ${name} · run started`;
     case "uncertain":
       return `${name} did not answer in time. A run may have started; this is not sent again.`;
@@ -362,7 +383,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "failed":
       return `Could not wake ${name}: ${inboxCloudStatusWords(wake.status)}. Nothing was started.`;
     case "unpaired":
-      return preset && INBOX_CLOUD_WAKE_ROUTES[preset] === "session" ? `Not sent: ${name} ended or was removed.` : `Not sent: ${name} was removed.`;
+      return session ? `Not sent: ${name} ended or was removed.` : `Not sent: ${name} was removed.`;
   }
 }
 

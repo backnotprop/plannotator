@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
+import { inboxCloudWakeLine, type InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
 import { decodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { doorCleanups, doorWorld, until } from "../../tests/helpers/inbox-agent-door-world";
 import { createClaudeCodeSessionWaker, runClaudeAt, type ClaudeCloudRun } from "./inbox-claude-cloud-session";
@@ -333,11 +333,15 @@ describe("an environment that starts sessions", () => {
     expect(e.claude.runs[0]!.args[1]).toContain(`Thread id: ${threadId}`);
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
     expect((await e.w.thread(threadId)).messages[0]!.cloud_wake?.run_url).toBe("https://claude.ai/code/session_01Started0001");
+    expect(inboxCloudWakeLine((await e.w.thread(threadId)).messages[0]!.cloud_wake!, String)).toBe("Started a session in Claude Code (Cloud)");
 
     const root = (await e.w.thread(threadId)).messages[0]!;
     await e.w.call(`/api/inbox/messages/${root.id}/reply`, { words: "Also check the retry path.", idempotency_key: "r1" });
     await until(() => e.claude.runs.length === 2);
     expect(e.claude.runs[1]!.args).toEqual(["-p", "--cloud", "session_01Started0001", "--output-format", "json"]);
+    await until(async () => (await e.w.thread(threadId)).messages.some((m) => m.id !== root.id && m.cloud_wake?.state === "started"));
+    const again = (await e.w.thread(threadId)).messages.find((m) => m.id !== root.id && m.cloud_wake)!.cloud_wake!;
+    expect(inboxCloudWakeLine(again, String)).toMatch(/^Woke /);
 
     // The session's own environment names it cse_…: its first call is the agent the Inbox reserved.
     const started = e.as({ kind: "claude-code", id: "cse_01Started0001", repo: "acme/api", branch: "main" });

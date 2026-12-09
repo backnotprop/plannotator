@@ -159,10 +159,13 @@ export function createInboxCloudWake(options: {
     const at = now();
     const slot = slotOf(threadId, agent.session);
     lastWake.set(slot, at);
-    for (const item of items) setWake(item, agent.session, { state: "sending", name: agent.name, preset: agent.preset, at: iso(at) });
-    const context = store.wakeContext(items[items.length - 1]!, agent.session);
-    const target = cloudAgentLaunches(agent, wakers) ? sessionStartedFor(agent, threadId, thread.thread_name || thread.subject || "") : agent;
+    const launches = cloudAgentLaunches(agent, wakers);
+    const target = launches ? sessionStartedFor(agent, threadId, thread.thread_name || thread.subject || "") : agent;
     const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
+    const starting = launches && (!target || starts) ? { starts: true as const } : {};
+    const wakeName = starting.starts ? agent.name : (target?.name ?? agent.name);
+    for (const item of items) setWake(item, agent.session, { state: "sending", name: wakeName, preset: agent.preset, at: iso(at), ...starting });
+    const context = store.wakeContext(items[items.length - 1]!, agent.session);
     const input = {
       ...(starts ? { started: target.session.slice("cloud.".length) } : {}),
       name: target?.name ?? agent.name,
@@ -195,7 +198,7 @@ export function createInboxCloudWake(options: {
       viaSession !== null ? { kind: "answered", status: 0, retryAfter: null, body: null } : hasCloudWake(agent) ? await postCloudWebhook(agent, inboxCloudWakeBody(agent.preset, input), { fetch: options.fetch, timeoutMs: options.timeoutMs }) : { kind: "unreachable" };
     const done = now();
     const settle = (wake: Omit<InboxCloudWake, "name" | "at">) => {
-      for (const item of items) setWake(item, agent.session, { ...wake, name: agent.name, preset: agent.preset, at: iso(done) } as InboxCloudWake);
+      for (const item of items) setWake(item, agent.session, { ...wake, name: wakeName, preset: agent.preset, at: iso(done), ...starting } as InboxCloudWake);
     };
     const giveBack = () => {
       for (const item of items) store.handover.giveBack(item.id, agent.session);

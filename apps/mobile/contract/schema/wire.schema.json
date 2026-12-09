@@ -2631,6 +2631,10 @@
         },
         "words": {
           "type": "string"
+        },
+        "starts": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
