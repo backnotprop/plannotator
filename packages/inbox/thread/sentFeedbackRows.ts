@@ -61,6 +61,13 @@ export interface SentGroup {
   title: string;
   noun: SentNoun;
   rows: SentRow[];
+  /**
+   * The comments on one file: the heading names the file, so its rows do not say the name again (a row with no
+   * other place on the file has no anchor), and one comment needs no count.
+   */
+  file?: true;
+  /** One comment on a whole file: drawn as its row alone, which names the file (no heading over it). */
+  lone?: true;
 }
 
 /**
@@ -222,7 +229,14 @@ export function commentGroups(records: readonly InboxAnnotationRecord[], message
         return index < 0 ? Number.MAX_SAFE_INTEGER : index;
       };
       const sorted = body ? list.map((r, i) => ({ r, i, at: place(r) })).sort((x, y) => x.at - y.at || x.i - y.i).map((x) => x.r) : list;
-      return { ...group, rows: sorted.map((r) => commentRow(r, r.message ? null : (files.find((f) => f.id === r.attachment_id) ?? null))) };
+      const rows = sorted.map((r) => commentRow(r, r.message ? null : (files.find((f) => f.id === r.attachment_id) ?? null)));
+      if (!group.id.startsWith('a:')) return { ...group, rows };
+      // A file's name is said once: a lone comment on the whole file is one row that names it; otherwise the heading
+      // names it and a row says only where on the file it is (a moment, quoted words), or nothing more.
+      const name = group.title.slice('On '.length);
+      const onWhole = (row: SentRow) => !row.quoted && row.anchor === name;
+      if (rows.length === 1 && onWhole(rows[0]!)) return { ...group, rows, file: true as const, lone: true as const };
+      return { ...group, rows: rows.map((row) => (onWhole(row) ? { ...row, anchor: '' } : row)), file: true as const };
     });
 }
 

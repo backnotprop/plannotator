@@ -349,6 +349,7 @@ packages/inbox/tour.test.tsx
 packages/inbox/tailnetOwner.test.tsx
 packages/inbox/sentReply.test.tsx
 packages/inbox/sentFeedback.test.tsx
+packages/inbox/sentFeedbackFileName.test.tsx
 packages/inbox/skillHighlightSent.test.ts
 packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
