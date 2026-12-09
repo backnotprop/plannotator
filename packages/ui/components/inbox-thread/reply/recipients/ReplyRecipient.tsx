@@ -718,8 +718,11 @@ export function ReplyRecipient({
     // From the chip or pill (the list is portaled away from it, so neither ↓ nor Tab reaches its rows): into the list.
     const names = [...(pillRef.current?.ownerDocument.getElementById(listId) ?? event.currentTarget).querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-more')];
     if (names.length === 0) return;
-    event.preventDefault();
     const at = names.indexOf(event.target as HTMLButtonElement);
+    // Only from a row's name or the chip itself: a rename field or a row's menu inside the list keeps its own ↓ ↑
+    // (taking focus from a rename ends it).
+    if (at < 0 && event.target !== pillRef.current) return;
+    event.preventDefault();
     const next = event.key === 'ArrowDown' ? (at + 1) % names.length : (at <= 0 ? names.length : at) - 1;
     names[next]!.focus();
   }
