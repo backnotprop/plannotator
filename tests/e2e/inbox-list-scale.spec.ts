@@ -427,8 +427,6 @@ test('Show brings in new threads below the view, and the "N new" pill counts the
   await body().evaluate((el) => {
     el.scrollTop = 0;
   });
-  // The pointer on the list: news waits (a list nobody is using takes it at once, listAtRest.ts).
-  await body().hover();
   const project = scratchProject(join(world.root, 'src'), 'harbor-live');
   agent = await SimAgent.connect({ binary, env: world.env, name: 'Claude Code', host: 'claude-code' });
   const fresh: string[] = [];

@@ -312,8 +312,6 @@ test('the first list read fails as the page loads: the list comes by itself and 
   expect(reads()).toBeGreaterThanOrEqual(2);
   // And the page listens from then on: its stream is open, and an agent's new thread waits behind the list's notice.
   await expect.poll(() => world.proxy.openStreams, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-  // The pointer on the list, so the news waits behind the notice (a list nobody is using takes it at once, listAtRest.ts).
-  await page.locator('.ib-lbody [data-thread-id]:visible').first().hover();
   await agentStarts('Pager rota for the rollout');
   await expect(page.locator('[data-inbox-notice]')).toBeVisible({ timeout: 5_000 });
 });

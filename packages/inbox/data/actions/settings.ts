@@ -8,6 +8,7 @@ import { onInboxReconnected } from '../../sessionAdopt';
 import { noteDeletedHere } from '../deletedHere';
 import { setCodeReviewSwitch } from '../../sidebarShow';
 import type { ExperimentalSwitch } from '../../capabilities';
+import { setStraightInAdopter } from './straightIn';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -48,6 +49,7 @@ export function useSettingsSaves(
   // (`event: capabilities`), and no frame replays it, so the settings are read again.
   useEffect(() => onInboxReconnected(() => void refreshSettings()), [refreshSettings]);
   adoptSplitView = (on) => setSettings((s) => (s ? ({ ...s, split_view: { on } } as SettingsModel) : s));
+  setStraightInAdopter((on) => setSettings((s) => (s ? ({ ...s, straight_in: { on } } as SettingsModel) : s)));
   const toggleTool = (host: AgentToolHost, next: boolean) =>
     saveSetting(
       (s) => ({ ...s, inbox_tool: { ...s.inbox_tool, hosts: { ...s.inbox_tool.hosts, [host]: next } } }),

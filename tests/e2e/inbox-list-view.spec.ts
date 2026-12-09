@@ -323,8 +323,6 @@ test('List: news arriving reorders no row; a hover Mark read with news waiting b
 test('grouped: the same hover Mark read keeps the row in its group, not bold, and brings no news in', async () => {
   const { page } = world;
   await chooseView(page, 'grouped');
-  // The pointer on the list: news waits (a list nobody is using takes it at once, listAtRest.ts).
-  await restOn(page, world.threads.new3);
   const held = await agentNews();
   await expect(notice(page)).toBeVisible();
   const target = world.threads.new3;
@@ -404,8 +402,6 @@ test('a 390 px phone: List from the ⋮ sheet; news reorders no row; "N new · S
     await closeMenu(page);
     await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
     await shot(page, 'phone-list');
-    // Focus in the rows (a phone has no pointer over the list): news waits (listAtRest.ts).
-    await page.locator('.ib-listcol .ib-lbody [data-thread-id]:visible').first().focus();
     const before = await rowTops(page);
     const id = await agentNews(world.mobile);
     await expect(notice(page)).toBeVisible();

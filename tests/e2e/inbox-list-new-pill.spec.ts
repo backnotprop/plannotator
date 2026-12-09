@@ -227,8 +227,6 @@ test('at rest the bar covers no row and shows no pill; it stays stuck while the 
     const page = await context.newPage();
     await page.goto(world.url);
     await expect(body(page).locator('[data-thread-id]').first()).toBeVisible();
-    // The pointer on the list: news waits (a list nobody is using takes it at once, listAtRest.ts).
-    await body(page).hover();
     const held = await news();
     await expect(line(page)).toBeInViewport();
     await expect(line(page)).toContainText(/^New from Claude Code: “Fresh update \d+”/);

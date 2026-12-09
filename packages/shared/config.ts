@@ -674,6 +674,13 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
+   * Settings → General → When an agent sends you something → "Put new messages straight into the list" (the owner,
+   * 2026-12-09). Off unless true: off, new agent activity waits behind the list's "N new · Show" line as it always has;
+   * on, it comes straight into the list as Show brings it in. Written by that switch and by the line's one-time tip
+   * (`POST /api/inbox/settings` `{ straight_in: { on } }`), read on every request.
+   */
+  inboxStraightIn?: boolean;
+  /**
    * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
    * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
    * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
@@ -889,6 +896,8 @@ export interface PlannotatorConfig {
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
     swarm_tip?: { shownAt?: string; key?: string };
+    /** The "straight into the list" tip (packages/shared/inbox/held-tip.ts): stamped once when shown, outside the line. */
+    held_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**

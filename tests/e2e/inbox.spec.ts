@@ -534,8 +534,6 @@ test('"N new" waits behind the notice, and the list moves only on an action', as
     })
     .toBe(true);
   const before = await rowOrder(page);
-  // The pointer on the list: news waits (a list nobody is using takes it at once, listAtRest.ts).
-  await page.locator('.ib-lbody [data-thread-id]:visible').first().hover();
   const codex = await agent('Codex', 'codex');
   const news = await codex.send({ project_path: world.docs, body: DEMO_MESSAGES.news });
   await expect(page.locator('[data-inbox-notice]')).toContainText(/^New from Codex: “/);
