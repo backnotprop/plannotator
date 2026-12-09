@@ -73,6 +73,7 @@ async function startClaudeCodeSession(run: ClaudeCloudRun, input: InboxCloudSess
   if (ran.kind === "not_found") return { kind: "failed", words: "Claude Code is not on this computer's PATH." };
   const answer = claudeCloudStartOf(ran.stdout);
   if ("id" in answer) return { kind: "started", id: answer.id, run_url: `https://claude.ai/code/${answer.id}` };
+  if (answer.words === UNTRUSTED) return { kind: "failed", words: `Claude Code hasn’t been opened in ${input.root} yet. Run claude there once and trust the folder.` };
   return { kind: "failed", words: answer.words || `claude exited ${ran.code}.` };
 }
 

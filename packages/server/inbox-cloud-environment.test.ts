@@ -359,6 +359,23 @@ describe("an environment that starts sessions", () => {
     expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
   });
 
+  test("a start that failed is tried again from the folder as it is now, after the person changes it", async () => {
+    const e = await checkout(stubClaude(), { retryMs: 400 });
+    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
+    await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
+    const fixed = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-fixed-")));
+    cleanups.push(() => rmSync(fixed, { recursive: true, force: true }));
+    mkdirSync(join(fixed, ".git"));
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: "Error: not trusted\r\n" }, STARTED);
+    const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { host: "cloud-claude-session", session: e.parent.session }, idempotency_key: "n1" });
+    const threadId = sent.json.thread_id as string;
+    await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "retrying");
+    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: fixed });
+    await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
+    expect(e.claude.runs.map((run) => run.cwd)).toEqual([e.w.project, fixed]);
+    expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
+  });
+
   test("a start that ran out of time is not sent again, and the session it made is that thread's agent when it calls", async () => {
     const e = await starting();
     e.claude.answers.push({ kind: "timeout" });

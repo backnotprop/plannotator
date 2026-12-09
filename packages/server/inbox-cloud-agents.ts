@@ -454,7 +454,13 @@ export function createInboxCloudAgents(options: {
   const reserve = (parent: InboxCloudAgent, threadId: string, root: string, label: string): InboxCloudAgent => {
     const kind = inboxCloudSessionKindOf(parent.preset)!;
     const known = agents.find((candidate) => candidate.parent === parent.session && candidate.launched_for === threadId && !candidate.ended_at);
-    if (known) return known;
+    if (known) {
+      // A start that has not made a session yet runs from the folder as it is now, which the person may have just fixed.
+      if (known.remote?.id || known.launch_root === root) return known;
+      const moved = { ...known, launch_root: root };
+      replace(moved);
+      return moved;
+    }
     const at = now().toISOString();
     const made: InboxCloudAgent = {
       session: `cloud.${randomBytes(6).toString("hex")}`,
