@@ -39,7 +39,19 @@ export function threadRowNames(input: {
   const added = input.added.filter((p) => !out.has(p.session) && !out.has(keyOf(p.session)));
   if (added.length > 0) {
     const all = fallbackNames([...slots, ...added.map((p) => named(p, input.addedFolderOf(p.session)))]);
-    for (const p of added) out.set(p.session, all.get(p.session)!);
+    // An added row never takes a name a thread session already carries (named over everything, a thread session may
+    // read "Claude Code (harbor)" there and plain "Claude Code" on its messages): it takes the next free number.
+    const taken = new Set([...own.values()].map((name) => name.label));
+    for (const p of added) {
+      let name = all.get(p.session)!;
+      if (taken.has(name.label)) {
+        let n = 2;
+        while (taken.has(`${name.label} ${n}`)) n += 1;
+        name = { label: `${name.label} ${n}`, short: `${name.short} ${n}` };
+      }
+      taken.add(name.label);
+      out.set(p.session, name);
+    }
   }
   // A later id of a group the thread knows by its first id only.
   for (const p of input.added) if (!out.has(p.session) && out.has(keyOf(p.session))) out.set(p.session, out.get(keyOf(p.session))!);

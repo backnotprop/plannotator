@@ -63,5 +63,8 @@ export function replyRecipientList(input: {
 
 /** A thread session's folder as its name counts it: never from what comes and goes in the list (threadNames.ts). */
 export function threadFolderOf(session: string, thread: InboxThread, taggable: TaggableModel | null, live: { sessions: readonly { session: string }[] } | null): string | null {
-  return sessionFolder(session, thread, taggable) ?? (live?.sessions.some((s) => s.session === session) ? thread.project.name : null);
+  // A thread session with no folder of its own counts as the thread's project, live or not: a session that was
+  // tagged, never wrote and then ended must not change the folder count, and so the names, of the others.
+  void live;
+  return sessionFolder(session, thread, taggable) ?? thread.project.name;
 }

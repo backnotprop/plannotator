@@ -497,3 +497,20 @@ test.skipIf(!hasDom)('a click on the model after an open head\'s name reaches th
   // A plain labelled name keeps its own pointer, as before.
   expect(pointer(plainName)).toBe('auto');
 });
+
+test('a row the list adds never takes a name a thread session carries: it takes the next free number', async () => {
+  const { threadRowNames } = await import('./thread/threadNames');
+  n = 0;
+  const thread = threadOf([message(claude('ses_a'), 29), message(claude('ses_b'), 30)]);
+  // The added session has no folder the list knows: named over everything it would read plain "Claude Code".
+  const names = threadRowNames({ thread, added: [{ session: 'ses_x', host: 'claude-code', name: null }], folderOf: () => 'harbor', addedFolderOf: () => null });
+  expect([names.get('ses_a')!.label, names.get('ses_b')!.label, names.get('ses_x')!.label]).toEqual(['Claude Code', 'Claude Code 2', 'Claude Code 3']);
+});
+
+test('a thread session with no folder of its own counts as the thread\'s project, live or not, so the others keep their names', async () => {
+  const { threadFolderOf } = await import('./thread/recipientList');
+  n = 0;
+  const thread = threadOf([message(claude('ses_a'), 29), message(claude('ses_b'), 30)]);
+  expect(threadFolderOf('ses_b', thread, null, null)).toBe('harbor');
+  expect(threadFolderOf('ses_b', thread, null, { sessions: [] })).toBe('harbor');
+});
