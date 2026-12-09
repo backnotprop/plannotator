@@ -61,7 +61,9 @@ export function surfaceColor(frame: HTMLElement): string | null {
   let base: Rgba | null = null;
   for (let n = frame.parentElement; n; n = n.parentElement) {
     const c = parseCssColor(getComputedStyle(n).backgroundColor);
-    if (!c || c[3] <= 0) continue;
+    // A fill that cannot be read might be the one the table sits on: guess nothing, let the CSS fall back.
+    if (!c) return null;
+    if (c[3] <= 0) continue;
     if (c[3] >= 1) {
       base = c;
       break;
