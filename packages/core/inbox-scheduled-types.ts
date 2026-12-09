@@ -3,6 +3,7 @@
  * one Inbox thread. The records and the wire shapes the window reads; the routes are in
  * docs/agent-guides/inbox-routines.md. Browser-safe: types only.
  */
+import type { InboxSuperGoal, InboxSuperGrouping, InboxSuperReach, InboxSuperTrigger } from "./inbox-super-types";
 
 /** A cron with its time zone, a one-time date and time with its zone, or null: it runs only when someone runs it. */
 export type InboxScheduledSchedule = { cron: string; tz: string } | { at: string; tz: string } | null;
@@ -63,6 +64,16 @@ export interface InboxScheduledThread {
   done_at?: string;
   /** Delete: the last line, and nothing reads it after. Its thread and past runs stay. */
   deleted_at?: string;
+  /** Super Thread event triggers (absent on classic schedule-only Routines). */
+  triggers?: InboxSuperTrigger[];
+  /** Super Thread delivery mode: every event directly, or only what needs you (absent on classic Routines). */
+  reach?: InboxSuperReach;
+  /** Super Thread thread grouping: one rolling thread, one per item, or one per day. */
+  grouping?: InboxSuperGrouping;
+  /** Optional custom icon identifier chosen for this Super Thread. */
+  icon?: string;
+  /** Optional outcome goal tracked quietly at the top of this Super Thread. */
+  goal?: InboxSuperGoal;
   created_at: string;
   updated_at: string;
 }

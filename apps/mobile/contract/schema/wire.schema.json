@@ -4482,6 +4482,9 @@
           "type": "boolean",
           "const": true
         },
+        "super": {
+          "$ref": "#/$defs/InboxListRowSuper"
+        },
         "combining": {
           "type": "boolean",
           "const": true
@@ -4621,6 +4624,66 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxListRowSuper": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "github",
+            "gitlab",
+            "gmail",
+            "jira",
+            "linear",
+            "schedule",
+            "sentry",
+            "slack",
+            "webhook"
+          ],
+          "x-open": true
+        },
+        "icon": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "reach": {
+          "type": "string",
+          "enum": [
+            "every",
+            "needs_me"
+          ],
+          "x-open": true
+        },
+        "grouping": {
+          "type": "string",
+          "enum": [
+            "per_day",
+            "per_item",
+            "rolling"
+          ],
+          "x-open": true
+        },
+        "event_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-super-types.ts"
     },
     "InboxListSection": {
       "type": "object",
@@ -5404,6 +5467,9 @@
         "scheduled_change": {
           "$ref": "#/$defs/InboxScheduledChange"
         },
+        "super_event": {
+          "$ref": "#/$defs/InboxSuperEventMeta"
+        },
         "named_by": {
           "anyOf": [
             {
@@ -5798,6 +5864,10 @@
         },
         "separated_from": {
           "type": "string"
+        },
+        "hidden": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -7771,6 +7841,68 @@
       ],
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxSuperEventMeta": {
+      "type": "object",
+      "properties": {
+        "super_id": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/InboxSuperSource"
+        },
+        "key": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "digest": {
+          "type": "boolean",
+          "const": true
+        },
+        "name": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "grouping": {
+          "type": "string",
+          "enum": [
+            "per_day",
+            "per_item",
+            "rolling"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "super_id",
+        "source",
+        "key"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-super-types.ts"
+    },
+    "InboxSuperSource": {
+      "type": "string",
+      "enum": [
+        "github",
+        "gitlab",
+        "gmail",
+        "jira",
+        "linear",
+        "schedule",
+        "sentry",
+        "slack",
+        "webhook"
+      ],
+      "x-open": true,
+      "x-source": "packages/core/inbox-super-types.ts"
+    },
     "InboxSupersededBy": {
       "type": "object",
       "properties": {
@@ -8192,6 +8324,10 @@
             },
             "separated_from": {
               "type": "string"
+            },
+            "hidden": {
+              "type": "boolean",
+              "const": true
             },
             "repo": {
               "anyOf": [
@@ -9406,6 +9542,10 @@
         },
         "separated_from": {
           "type": "string"
+        },
+        "hidden": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
