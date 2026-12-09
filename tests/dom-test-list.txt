@@ -480,6 +480,9 @@ packages/ui/components/blocks/QuestionBlock.decisionAnyQuestion.test.tsx
 packages/ui/components/blocks/QuestionBlock.change.test.tsx
 packages/ui/components/blocks/QuestionScenarios.test.tsx
 packages/ui/components/blocks/TableBlock.phone.test.tsx
+packages/ui/components/blocks/tablePopoutMarks.test.tsx
+packages/ui/components/blocks/tablePopoutMeta.test.tsx
+packages/inbox/tableCodeWrapScope.test.tsx
 packages/ui/hooks/useAnnotationHighlighter.questionSkip.test.tsx
 packages/ui/hooks/usePinpoint.question.test.tsx
 packages/ui/hooks/usePinpoint.links.test.tsx

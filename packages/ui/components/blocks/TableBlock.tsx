@@ -2,8 +2,8 @@ import React, { useMemo, useRef } from 'react';
 import type { Block } from '../../types';
 import { LONG_ROWS, tableShape } from './tableShape';
 import { tableLook } from './tableLook';
-import { OpenTableButton, useScrollEdges } from './TableScroll';
-import { useTableView } from './useTableView';
+import { OpenTableButton, useGridEdges, useScrollEdges } from './TableScroll';
+import { TABLE_QUERY, useMediaQuery, useTableView } from './useTableView';
 import { InlineMarkdown } from '../InlineMarkdown';
 import { stripAuthorColor } from '../../utils/authorColor';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
@@ -121,7 +121,11 @@ export const TableBlock: React.FC<TableBlockProps> = ({
   const shape = useMemo(() => tableShape(headers, rows), [headers, rows]);
   // On a phone the table takes the view its shape calls for (tableShape.ts); everywhere else, the grid.
   const view = useTableView(containerRef, tableRef, shape, block.content);
-  const edges = useScrollEdges(view === 'scroll', containerRef, scrollerRef);
+  const scrolled = useScrollEdges(view === 'scroll', containerRef, scrollerRef);
+  // A wide window's grid wider than its column scrolls in its own scroller, with the fade while there is more.
+  const wide = !useMediaQuery(TABLE_QUERY);
+  const gridEdges = useGridEdges(view === 'grid' && wide, scrollerRef, tableRef);
+  const edges = view === 'grid' ? gridEdges : scrolled;
   // One tree for every view, the same elements and the same text in the same order: only classes and roles
   // change, so a comment's highlight (stored by element and text offset) lands on the same words in each view.
   const look = tableLook(view, headers, shape, rows.length > LONG_ROWS, edges);
@@ -135,12 +139,13 @@ export const TableBlock: React.FC<TableBlockProps> = ({
       ref={containerRef}
       className={view === 'scroll' && onExpand ? `${look.frame} [--pn-table-foot:34px]` : look.frame}
       data-block-id={block.id}
+      data-block-type="table"
       data-table-view={view === 'grid' ? undefined : view}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={onLeave}
       {...sourceLineAttrs(block)}
     >
-      <div ref={scrollerRef} {...look.scroller} onScroll={view === 'scroll' ? edges.read : undefined}>
+      <div ref={scrollerRef} {...look.scroller} onScroll={view === 'scroll' || (view === 'grid' && wide) ? edges.read : undefined}>
       <table ref={tableRef} {...look.table}>
         <thead {...look.thead}>
           <tr {...look.headRow}>
