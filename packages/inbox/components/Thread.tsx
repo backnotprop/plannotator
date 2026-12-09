@@ -4540,14 +4540,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         {phone && artifactsOn ? (
           // On a phone Artifacts is a screen of its own: its way back is to the thread (the browser's Back, so the swipe agrees).
           <>
-            <button type="button" className="ib-pback" onClick={() => onArtifacts?.(false)} aria-label="Back to the thread" data-artifacts-phone-back="">
+            <button type="button" className="ib-pback" onClick={() => onArtifacts?.(false)} aria-label="Back to the thread" data-artifacts-phone-back="" data-thread-back="">
               <Icon name="chevL" size={18} />
               <span className="ib-pback-l">Thread</span>
             </button>
             {viewSwitch}
           </>
         ) : phone ? (
-          <button type="button" className="ib-pback" onClick={onClose} aria-label={`Back to ${backLabel}`} data-phone-back="">
+          <button type="button" className="ib-pback" onClick={onClose} aria-label={`Back to ${backLabel}`} data-phone-back="" data-thread-back="">
             <Icon name="chevL" size={18} />
             <span className="ib-pback-l">{backLabel}</span>
           </button>
@@ -4557,7 +4557,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             {stacked && (
               <>
                 <Tip content={`Back to ${backLabel}`}>
-                  <button type="button" className="ib-pback" onClick={onClose} aria-label={`Back to ${backLabel}`} data-stack-back="">
+                  <button type="button" className="ib-pback" onClick={onClose} aria-label={`Back to ${backLabel}`} data-stack-back="" data-thread-back="">
                     <Icon name="chevL" size={16} />
                     <span className="ib-pback-l">{backLabel}</span>
                   </button>
@@ -4570,7 +4570,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             {threadAlone && !stacked && !backBesideFile && (
               <>
                 <Tip content={fullSidebar ? 'Show the sidebar and the list' : 'Show the list'}>
-                  <button type="button" className="ib-pback" onClick={() => onFull?.(false)} aria-label={`Back to ${backLabel}`} data-full-back="">
+                  <button type="button" className="ib-pback" onClick={() => onFull?.(false)} aria-label={`Back to ${backLabel}`} data-full-back="" data-thread-back="">
                     <Icon name="chevL" size={16} />
                     <span className="ib-pback-l">{backLabel}</span>
                   </button>
@@ -4583,7 +4583,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             {backBesideFile && (
               <>
                 <Tip content={openAttachment ? `Close ${openAttachment.name} and show ${fileBackLabel ?? 'the list'}` : `Back to ${fileBackLabel ?? backLabel}`}>
-                  <button type="button" className="ib-pback" onClick={backToList} aria-label={`Back to ${fileBackLabel ?? backLabel}`} data-file-back="">
+                  <button type="button" className="ib-pback" onClick={backToList} aria-label={`Back to ${fileBackLabel ?? backLabel}`} data-file-back="" data-thread-back="">
                     <Icon name="chevL" size={16} />
                     <span className="ib-pback-l">{fileBackLabel ?? backLabel}</span>
                   </button>
@@ -4677,7 +4677,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               <>
                 <span className="ib-vsep" aria-hidden="true" />
                 <Tip content="Close">
-                  <button type="button" className="ib-iconbtn" onClick={onClose} aria-label="Close the thread">
+                  <button type="button" className="ib-iconbtn" onClick={onClose} aria-label="Close the thread" data-thread-close="">
                     <Icon name="x" />
                   </button>
                 </Tip>

@@ -24,6 +24,7 @@ import {
 import {
   longestUsageReportBody,
   USAGE_FACTS,
+  usageFact,
   usageZeroStored,
   type UsageFacts,
   type UsageGroup,
@@ -96,7 +97,7 @@ const report = (groups: UsageGroup[], facts: UsageFacts = {}, day = YESTERDAY) =
 /** A report with every fact of `groups` set to its first non-zero value. */
 function busy(groups: UsageGroup[]): UsageFacts {
   const facts: UsageFacts = {};
-  for (const def of USAGE_FACTS) if (groups.includes(usageFactGroup(def.path))) facts[def.path] = def.kind === "switch" ? 1 : "2-5";
+  for (const def of USAGE_FACTS) if (groups.includes(usageFactGroup(def.path))) facts[def.path] = def.kind === "switch" ? 1 : def.kind === "choice" ? def.values![1]! : "2-5";
   return facts;
 }
 
@@ -110,7 +111,8 @@ describe("POST /usage", () => {
       { day: YESTERDAY, grp: "inbox", n: 1 },
       { day: YESTERDAY, grp: "plan", n: 1 },
     ]);
-    expect([...usage.values()]).toEqual([
+    // Version 3's facts (the look, the pictures) each write one row, zero or fallback included (their own test, below).
+    expect([...usage.values()].filter((r) => usageFact(r.fact)!.since < 3)).toEqual([
       { day: YESTERDAY, fact: "inbox.caps.board", value: "1", n: 1 },
       // Added in version 2: older releases do not send them, so their zero is stored (below).
       { day: YESTERDAY, fact: "inbox.caps.swarm", value: "0", n: 1 },
@@ -131,10 +133,10 @@ describe("POST /usage", () => {
 
   test("every write holds the day and at most one fact: never two facts, never anything from the request but the report", async () => {
     const { db, calls } = fakeDb();
-    await handleRequest(post(report(["inbox", "plan", "annotate", "review"], busy(["inbox", "plan", "annotate", "review"]))), { DB: db }, NOW);
+    await handleRequest(post(report(["inbox", "ui", "plan", "annotate", "review"], busy(["inbox", "ui", "plan", "annotate", "review"]))), { DB: db }, NOW);
     expect(calls.length).toBeGreaterThan(100);
     for (const c of calls) {
-      if (c.sql === USAGE_REPORTS_UPSERT_SQL) expect(c.values).toEqual([YESTERDAY, expect.stringMatching(/^(inbox|plan|annotate|review)$/)]);
+      if (c.sql === USAGE_REPORTS_UPSERT_SQL) expect(c.values).toEqual([YESTERDAY, expect.stringMatching(/^(inbox|ui|plan|annotate|review)$/)]);
       else {
         expect(c.sql).toBe(USAGE_UPSERT_SQL);
         expect(c.values.length).toBe(3);
@@ -168,10 +170,28 @@ describe("POST /usage", () => {
       "{}",
       JSON.stringify({ v: 1, day: YESTERDAY }),
       variant((r) => delete r.v),
-      variant((r) => (r.v = 1)), // an Inbox group with version 2's facts said as version 1
-      variant((r) => (r.v = 3)),
-      variant((r) => (r.v = "2")),
-      variant((r) => delete r.inbox.caps.swarm), // version 2 without a version-2 fact
+      variant((r) => (r.v = 1)), // an Inbox group with version 3's facts said as version 1
+      variant((r) => (r.v = 2)), // ... or as version 2
+      variant((r) => (r.v = 4)),
+      variant((r) => (r.v = "3")),
+      variant((r) => delete r.inbox.caps.swarm), // without a version-2 fact
+      variant((r) => delete r.inbox.rows.small_names), // without a version-3 fact
+      variant((r) => delete r.inbox.look.theme),
+      // A choice is exactly one of its values: never another word, a number, a colour or a size in px.
+      variant((r) => (r.inbox.look.theme = "blue")),
+      variant((r) => (r.inbox.look.theme = "Dark")),
+      variant((r) => (r.inbox.look.theme = "")),
+      variant((r) => (r.inbox.look.theme = 1)),
+      variant((r) => (r.inbox.look.theme = "#1e1e2e")),
+      variant((r) => (r.inbox.look.text_size = "15")),
+      variant((r) => (r.inbox.look.text_size = 15)),
+      variant((r) => (r.inbox.look.text_size = "2-5")),
+      variant((r) => (r.inbox.rows.small_names = "1")),
+      variant((r) => (r.inbox.rows.smallNames = 1)), // the stored name, not the fact's
+      variant((r) => (r.inbox.rows.my_option = 1)),
+      variant((r) => (r.inbox.view.board = 1)),
+      variant((r) => (r.inbox.messages.agent = 7)),
+      variant((r) => (r.inbox.look.font = "Charter")),
       variant((r) => delete r.day),
       variant((r) => (r.day = "2026-12-01")), // today: not a complete day
       variant((r) => (r.day = "2026-12-02")),
@@ -236,8 +256,57 @@ describe("POST /usage", () => {
     expect(rows("inbox.caps.swarm")).toEqual([["1", 1]]);
     expect(rows("inbox.caps.coordinator")).toEqual([["0", 1]]);
     expect(rows("inbox.caps.thread_pane")).toEqual([["0", 1]]);
-    // Only the facts version 2 added store a zero.
-    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
+    // Only the facts added after their group store a zero: the ui group came with version 3, so none of its facts do.
+    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(USAGE_FACTS.filter((f) => f.since > 1 && usageFactGroup(f.path) !== "ui").map((f) => f.path));
+    expect(USAGE_FACTS.filter((f) => f.since === 2).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
+  });
+
+  test("a version-2 Inbox report, exactly as releases before version 3 send it, still counts; a version-3 one beside it stores each look fact whole", async () => {
+    const { db, usage, reports } = fakeDb();
+    const v2 = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "usage-report-v2.json"), "utf-8"));
+    expect(v2.v).toBe(2);
+    const v2Inbox = JSON.stringify({ v: 2, day: YESTERDAY, inbox: v2.inbox });
+    const v3 = report(["inbox"], { "inbox.rows.compact": 1, "inbox.rows.custom": 1, "inbox.look.theme": "dark", "inbox.view.agents": 1, "inbox.messages.agent": "6-20", "inbox.messages.with_picture": "1", "inbox.artifacts.inline_images": "2-5" });
+    expect(JSON.parse(v3).v).toBe(3);
+    for (const body of [v2Inbox, v3, v2Inbox]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(3);
+    const rows = (fact: string) => [...usage.values()].filter((r) => r.fact === fact).map((r) => [r.value, r.n]);
+    // The version-2 reports' facts count as before.
+    expect(rows("inbox.caps.thread_pane")).toEqual([["1", 2], ["0", 1]]);
+    // Each version-3 fact's rows add up to the one report that carried it: zeros and a choice's fallback included.
+    expect(rows("inbox.rows.compact")).toEqual([["1", 1]]);
+    expect(rows("inbox.rows.small_names")).toEqual([["0", 1]]);
+    expect(rows("inbox.look.theme")).toEqual([["dark", 1]]);
+    expect(rows("inbox.look.text_size")).toEqual([["default", 1]]);
+    expect(rows("inbox.view.agents")).toEqual([["1", 1]]);
+    expect(rows("inbox.view.list")).toEqual([["0", 1]]);
+    expect([rows("inbox.messages.agent"), rows("inbox.messages.with_picture"), rows("inbox.artifacts.inline_images")]).toEqual([[["6-20", 1]], [["1", 1]], [["2-5", 1]]]);
+    for (const f of USAGE_FACTS.filter((d) => d.since === 3 && usageFactGroup(d.path) === "inbox")) expect({ fact: f.path, n: rows(f.path).reduce((sum, [, n]) => sum + (n as number), 0) }).toEqual({ fact: f.path, n: 1 });
+  });
+
+  test("a ui report writes its group's count and only its 1s: a 0 is the ui reports minus the 1s; an unknown or hidden control is refused", async () => {
+    const { db, batches, usage, reports } = fakeDb();
+    const one = report(["ui"], { "ui.tmenu.copy_link": 1, "ui.nav.project": 1 });
+    const other = report(["ui"], { "ui.tmenu.copy_link": 1 });
+    for (const body of [one, other]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|ui`)?.n).toBe(2);
+    expect(batches.map((b) => b.length)).toEqual([3, 2]);
+    expect([...usage.values()]).toEqual([
+      { day: YESTERDAY, fact: "ui.nav.project", value: "1", n: 1 },
+      { day: YESTERDAY, fact: "ui.tmenu.copy_link", value: "1", n: 2 },
+    ]);
+    // Skip on a question was used by no report: 2 reports minus 0 ones.
+    expect(usage.get(`${YESTERDAY}|ui.ask.skip|0`)).toBeUndefined();
+    const before = batches.length;
+    const body = JSON.parse(one);
+    for (const bad of [
+      { ...body, ui: { ...body.ui, nav: { ...body.ui.nav, grid: 1 } } },
+      { ...body, ui: { ...body.ui, nav: { ...body.ui.nav, project: 2 } } },
+      { ...body, v: 2 },
+      { ...body, ui: { ...body.ui, head: { ...body.ui.head, thread: "msg_123" } } },
+    ])
+      expect((await handleRequest(post(JSON.stringify(bad)), { DB: db }, NOW)).status).toBe(400);
+    expect(batches.length).toBe(before);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

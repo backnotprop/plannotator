@@ -232,6 +232,8 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    ```
    Do not tag until all five runs succeeded on the bump commit. If one fails, fix it on main and run them again.
 
+   **A new usage report version needs the Worker first.** If the release carries a new usage report version (version 3: #4731 and #4764), do not tag until the telemetry Worker has been deployed from merged main (`apps/telemetry/README.md`, "Report versions"). The deployed Worker answers an unknown version with a 400, and the client never sends a refused report again, so those reports would be lost. The owner or the ops orchestrator deploys it; check with them before tagging.
+
 3. **Create and push the tag:**
    ```bash
    git tag vX.Y.Z

@@ -9,12 +9,13 @@
  *
  * The rules this file enforces:
  *  - One report is one complete UTC day (`day`, YYYY-MM-DD) and nothing finer.
- *  - Only the facts listed in USAGE_FACTS exist. Each is a switch (0 or 1) or
- *    a count in a fixed bucket ("0", "1", "2-5", "6-20", "21+"). There is no
+ *  - Only the facts listed in USAGE_FACTS exist. Each is a switch (0 or 1),
+ *    a count in a fixed bucket ("0", "1", "2-5", "6-20", "21+"), or a choice
+ *    from its own short fixed list (the theme: "light", "dark", …). There is no
  *    free text anywhere: no names, titles, paths, tags, search words, prompts,
  *    message text, model names, host names, versions or times.
- *  - Facts come in groups: `inbox` (what the Inbox saw that day) and one group
- *    per review tool (`plan`, `annotate`, `review`: which annotation-toolbar
+ *  - Facts come in groups: `inbox` (what the Inbox saw that day), `ui` (which
+ *    of the Inbox's buttons and menu items a window used) and one group per review tool (`plan`, `annotate`, `review`: which annotation-toolbar
  *    actions were used). A report carries any non-empty set of groups, and a
  *    group it carries holds every one of that group's facts, so each group's
  *    numbers add up to the same number of reports.
@@ -36,10 +37,15 @@
  * version (apps/telemetry/README.md, "Report versions").
  *  - 1: the first list.
  *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
+ *  - 3: how the Inbox looks (each row option, rows changed from the default, text size, theme, sidebar customized,
+ *    which list views a window had chosen) and the pictures from the computer in agents' messages (agent messages,
+ *    those showing such a picture, such pictures shown in message bodies); what a window did (opened, a thread opened,
+ *    the phone layout, the sidebar folded away) and how many projects there are; and the `ui` group, which of the
+ *    Inbox's buttons and menu items were used (USAGE_USE_FACTS).
  */
-export const USAGE_SCHEMA_VERSION = 2;
+export const USAGE_SCHEMA_VERSION = 3;
 /** Every version the Worker accepts, oldest first. */
-export const USAGE_SCHEMA_VERSIONS = [1, 2] as const;
+export const USAGE_SCHEMA_VERSIONS = [1, 2, 3] as const;
 
 /** The count buckets, smallest first. */
 export const USAGE_BUCKETS = ["0", "1", "2-5", "6-20", "21+"] as const;
@@ -49,7 +55,7 @@ export type UsageBucket = (typeof USAGE_BUCKETS)[number];
 export const USAGE_SWITCH_VALUES = [0, 1] as const;
 export type UsageSwitch = (typeof USAGE_SWITCH_VALUES)[number];
 
-export type UsageFactKind = "switch" | "bucket";
+export type UsageFactKind = "switch" | "bucket" | "choice";
 
 /** A count, in its bucket. Negative or not-a-number counts as 0. */
 export function usageBucket(n: number): UsageBucket {
@@ -64,7 +70,12 @@ export function usageBucket(n: number): UsageBucket {
 export const USAGE_TOOL_GROUPS = ["plan", "annotate", "review"] as const;
 export type UsageToolGroup = (typeof USAGE_TOOL_GROUPS)[number];
 
-export const USAGE_GROUPS = ["inbox", ...USAGE_TOOL_GROUPS] as const;
+/**
+ * `ui`: which of the Inbox's buttons and menu items a window used that day (USAGE_USE_FACTS). Its own group so a "0"
+ * costs nothing: a `ui` report is sent only for a day a window reported something, its count of reports is the
+ * denominator, and only its "1"s are stored (`usageZeroStored`).
+ */
+export const USAGE_GROUPS = ["inbox", "ui", ...USAGE_TOOL_GROUPS] as const;
 export type UsageGroup = (typeof USAGE_GROUPS)[number];
 
 // ── The facts ──
@@ -98,6 +109,50 @@ export type UsageInboxCap = (typeof USAGE_INBOX_CAPS)[number];
 
 /** The report version each Inbox switch arrived in (absent: 1). */
 const CAP_SINCE: Partial<Record<UsageInboxCap, number>> = { swarm: 2, coordinator: 2, thread_pane: 2 };
+
+/**
+ * The Inbox list's row options (core `INBOX_ROWS_OPTIONS`, config.json `inboxRows`), each reported on or off, by its
+ * stored name in snake case. A fixed list: a row option added later is not reported until a new version adds it here
+ * (inbox-usage-facts.test.ts fails until it does), so a version's fact list never changes under the Worker.
+ */
+export const USAGE_ROW_OPTIONS = [
+  "highlight",
+  "compact",
+  "hide_agents",
+  "small_names",
+  "hide_project",
+  "hide_preview",
+  "roomy",
+  "unread_dot",
+  "preview_two",
+  "relative_time",
+  "title_first",
+  "marks_threads",
+  "marks_projects",
+  "mark_inline",
+  "mark_dot",
+  "repo_logo",
+  "github_pictures",
+  "time_below",
+  "dividers",
+  "status_mark",
+  "bold_names",
+  "hide_pulls",
+  "agent_project_icons",
+  "hide_machine_names",
+] as const;
+export type UsageRowOption = (typeof USAGE_ROW_OPTIONS)[number];
+
+/** The Inbox text size, coarse: 14 px (or unset) is `default`, 12 and 13 `smaller`, 15 `larger`. The first is the fallback. */
+export const USAGE_TEXT_SIZES = ["default", "smaller", "larger"] as const;
+/** The theme mode (config.json `theme.mode`): `unset` when never chosen (the browser's cookie, else the OS, decides). The first is the fallback. */
+export const USAGE_THEME_MODES = ["unset", "light", "dark", "system"] as const;
+/**
+ * The list views a window can choose (the ⋮ menu's View: Smart groups, Simple list, Agents), counted when a window had
+ * one chosen that day (whether or not the list was on screen).
+ */
+export const USAGE_LIST_VIEWS = ["grouped", "list", "agents"] as const;
+export type UsageListView = (typeof USAGE_LIST_VIEWS)[number];
 
 /**
  * The agent kinds counted, a fixed list. A kind not listed here counts as
@@ -166,9 +221,44 @@ export interface UsageFactDef {
   readonly label: string;
   /** The report version that added it: a report of an older version does not carry it. */
   readonly since: number;
+  /** A choice's values, the fallback first (a choice only). */
+  readonly values?: readonly string[];
 }
 
 const fact = (path: string, kind: UsageFactKind, label: string, since = 1): UsageFactDef => ({ path, kind, label, since });
+const choice = (path: string, values: readonly string[], label: string, since: number): UsageFactDef => ({ path, kind: "choice", label, since, values });
+
+/** The version that added the Inbox's look and its message pictures. */
+const LOOK_SINCE = 3;
+
+const ROW_LABELS: Record<UsageRowOption, string> = {
+  highlight: "Rows: Highlight thread subject is on",
+  compact: "Rows: Compact rows are on",
+  hide_agents: "Rows: agent icons are hidden",
+  small_names: "Rows: Smaller thread names are on",
+  hide_project: "Rows: the project is hidden",
+  hide_preview: "Rows: no preview line",
+  roomy: "Rows: Roomy density",
+  unread_dot: "Rows: unread shown as a dot",
+  preview_two: "Rows: two-line preview",
+  relative_time: "Rows: relative time (4m, 3h)",
+  title_first: "Rows: the thread name on the first line",
+  marks_threads: "Rows: letter marks on threads",
+  marks_projects: "Rows: letter marks on projects",
+  mark_inline: "Rows: mark style Inline",
+  mark_dot: "Rows: mark style Dot",
+  repo_logo: "Rows: logo from the repo",
+  github_pictures: "Rows: GitHub pictures",
+  time_below: "Rows: the time under the preview",
+  dividers: "Rows: dividers between rows",
+  status_mark: "Rows: one status mark at the row's end",
+  bold_names: "Rows: bold thread names",
+  hide_pulls: "Rows: pull requests hidden",
+  agent_project_icons: "Rows: agent icons from the project name",
+  hide_machine_names: "Rows: computer names on projects hidden",
+};
+
+const LIST_VIEW_NAMES: Record<UsageListView, string> = { grouped: "Smart groups", list: "Simple list", agents: "Agents" };
 
 const CAP_LABELS: Record<UsageInboxCap, string> = {
   board: "Board is on",
@@ -233,6 +323,146 @@ const START_PLACE_NAMES: Record<UsageStartPlace, string> = { inbox: "the Inbox (
 
 const TOOL_NAMES: Record<UsageToolGroup, string> = { plan: "Plan review", annotate: "Annotate", review: "Code review" };
 
+const use = <const P extends string>(path: P, label: string) => ({ path, label });
+
+/**
+ * The `ui` group: which of the Inbox's buttons and menu items a window used at least once that day, each a switch.
+ * Only "used" or "not used": never how often, and never on which thread, project, agent or tag. The window marks them
+ * from a fixed table of controls (packages/inbox/usageMarks.ts) and from the address it writes (packages/inbox/
+ * routeUsage.ts). A control added here needs its row there; a hidden or experimental feature is never listed.
+ */
+export const USAGE_USE_FACTS = [
+  use("ui.nav.search", "Used in the sidebar or the list's header: Search"),
+  use("ui.nav.compose", "Used in the sidebar or the list's header: New message"),
+  use("ui.nav.inbox", "Used in the sidebar: Inbox"),
+  use("ui.nav.board", "Used in the sidebar: Board"),
+  use("ui.nav.routines", "Used in the sidebar: Routines"),
+  use("ui.nav.reviews", "Used in the sidebar: Reviews"),
+  use("ui.nav.artifacts", "Used in the sidebar: Artifacts"),
+  use("ui.nav.drafts", "Used in the sidebar: Drafts"),
+  use("ui.nav.settings", "Used in the sidebar: Settings"),
+  use("ui.nav.help", "Used in the sidebar: Help"),
+  use("ui.nav.help_tour", "Used in the Help menu: Take the tour"),
+  use("ui.nav.help_feedback", "Used in the Help menu: Feedback"),
+  use("ui.nav.theme", "Used in the sidebar: light or dark"),
+  use("ui.nav.pinned", "Used in the sidebar: a starred thread"),
+  use("ui.nav.agent", "Used in the sidebar: an agent"),
+  use("ui.nav.agent_add", "Used in the sidebar: Add agent or Add machine"),
+  use("ui.nav.agent_rename", "Used in an agent's menu: Rename or Reset name"),
+  use("ui.nav.agent_stop", "Used in an agent's menu: Stop"),
+  use("ui.nav.agent_delete", "Used in an agent's menu: Delete session"),
+  use("ui.nav.project", "Used in the sidebar: a project"),
+  use("ui.nav.project_page", "Opened a project's list (from anywhere)"),
+  use("ui.nav.project_new", "Used in the sidebar: a project's +"),
+  use("ui.nav.project_rename", "Used in a project's menu: Rename or Reset name"),
+  use("ui.nav.project_icon", "Used in a project's menu: Set icon or Remove picture"),
+  use("ui.nav.project_read_all", "Used in a project's menu: Mark all as read"),
+  use("ui.nav.project_archive_all", "Used in a project's menu: Archive all"),
+  use("ui.nav.project_combine", "Used in the sidebar: Combine projects"),
+  use("ui.nav.tag", "Used in the sidebar: a tag"),
+  use("ui.nav.tag_menu", "Used in a tag's menu: Rename, Color, Highlight or Delete"),
+  use("ui.nav.tag_new", "Used in the sidebar: New tag"),
+  use("ui.nav.fold", "Used in the sidebar: a section's heading (fold or unfold)"),
+  use("ui.nav.collapse", "Used: the sidebar's toggle"),
+  use("ui.nav.customize", "Used in the sidebar's menu: Show in sidebar"),
+  use("ui.list.filter_open", "Used in the list's header: the filter"),
+  use("ui.list.more", "Used in the list's header: the ⋯ menu"),
+  use("ui.list.select", "Used in the list's menu: Select threads"),
+  use("ui.list.mark_all_read", "Used in the list's menu: Mark all as read"),
+  use("ui.list.show_archived", "Used in the list's menu: Show archived"),
+  use("ui.list.refresh", "Used in the list's menu: Refresh"),
+  use("ui.list.tidy", "Used in the list's menu: Tidy"),
+  use("ui.list.section_fold", "Used in the list: a group's heading (fold or unfold)"),
+  use("ui.list.section_menu", "Used in a group's menu: an item"),
+  use("ui.list.new_pill", "Used in the list: the new threads pill"),
+  use("ui.row.hover_archive", "Used on a row: Archive"),
+  use("ui.row.hover_read", "Used on a row: Mark read or Mark unread"),
+  use("ui.row.hover_snooze", "Used on a row: Snooze"),
+  use("ui.row.menu_pin", "Used in a row's menu: Star or Unstar"),
+  use("ui.row.menu_copy", "Used in a row's menu: a Copy item"),
+  use("ui.row.menu_priority", "Used in a row's menu: Add to or Remove from Priority"),
+  use("ui.row.menu_rename", "Used in a row's menu: Rename"),
+  use("ui.row.menu_read", "Used in a row's menu: Mark read or Mark unread"),
+  use("ui.row.menu_snooze", "Used in a row's menu: Snooze or Unsnooze"),
+  use("ui.row.menu_archive", "Used in a row's menu: Archive or Unarchive"),
+  use("ui.row.menu_open_beside", "Used in a row's menu: Open to the side or in its own tab"),
+  use("ui.picks.archive", "Used with selected threads: Archive"),
+  use("ui.picks.read", "Used with selected threads: Mark read"),
+  use("ui.picks.snooze", "Used with selected threads: Snooze (the bar or their menu)"),
+  use("ui.picks.tag", "Used with selected threads: Add tag"),
+  use("ui.picks.combine", "Used with selected threads: Combine"),
+  use("ui.head.back", "Used in a thread's header: Back"),
+  use("ui.head.artifacts", "Used in a thread's header: Artifacts"),
+  use("ui.head.questions", "Used in a thread's header: Questions only"),
+  use("ui.head.expand", "Used in a thread's header: Expand or fold all messages"),
+  use("ui.head.close", "Used in a thread's header: Close"),
+  use("ui.head.more", "Used in a thread's header: the ⋯ menu"),
+  use("ui.tmenu.rename", "Used in a thread's menu: Rename thread"),
+  use("ui.tmenu.copy_thread", "Used in a thread's or a message's menu: Copy thread"),
+  use("ui.tmenu.copy_link", "Used in a thread's menu: Copy link"),
+  use("ui.tmenu.copy_id", "Used in a thread's menu: Copy thread ID"),
+  use("ui.tmenu.star", "Used in a thread's menu: Star or Unstar"),
+  use("ui.tmenu.priority", "Used in a thread's menu: Add to or Remove from Priority"),
+  use("ui.tmenu.mark_read", "Used in a thread's menu: Mark read"),
+  use("ui.tmenu.mark_unread", "Used in a thread's menu: Mark unread"),
+  use("ui.tmenu.snooze", "Used in a thread's menu: Snooze or Unsnooze"),
+  use("ui.tmenu.archive", "Used in a thread's menu: Archive or Unarchive"),
+  use("ui.tmenu.export", "Used in a thread's menu: Export decisions"),
+  use("ui.tmenu.guide", "Used in a thread's menu: Request guided review"),
+  use("ui.tmenu.add_pull", "Used in a thread's menu: Add a pull request"),
+  use("ui.tmenu.tag", "Used in a thread's menu: Add tag"),
+  use("ui.msg.more", "Used on a message: the ⋯ menu"),
+  use("ui.msg.copy", "Used in a message's menu: Copy message or Copy link to message"),
+  use("ui.msg.reply", "Used on a message: Reply"),
+  use("ui.msg.react", "Used on a message: a reaction (its face, its menu or its tray)"),
+  use("ui.msg.fold", "Used on a message: fold or unfold"),
+  use("ui.msg.download", "Used in an open file's bar: Download"),
+  use("ui.ask.other", "Used on a question: Other"),
+  use("ui.ask.note", "Used on a question: Add note"),
+  use("ui.ask.skip", "Used on a question: Skip"),
+  use("ui.ask.accept", "Used on a question: Accept recommended"),
+  use("ui.ask.action_done", "Used on an action item: Done"),
+  use("ui.ask.action_cant", "Used on an action item: Can't do it"),
+  use("ui.ask.reask", "Used in the open questions' list: Re-ask"),
+  use("ui.foot.reply", "Used in a thread's foot: Reply"),
+  use("ui.foot.looks_good", "Used in a thread's foot: Looks good (the button or the tray's 👍)"),
+  use("ui.foot.tray", "Used in a thread's foot: the reactions tray (a saved emoji, Save an emoji, Any emoji or Edit)"),
+  use("ui.foot.open_questions", "Used in a thread's foot: the open questions"),
+  use("ui.foot.steps", "Used in a thread's foot: Steps"),
+  use("ui.compose.voice", "Used in the reply: the microphone"),
+  use("ui.compose.attach", "Used in the reply: Attach a file"),
+  use("ui.compose.send_elsewhere", "Used in the reply: Send to another session"),
+  use("ui.compose.start_new", "Used in a new message: start an agent"),
+  use("ui.compose.machine", "Used in a new message: the computer"),
+  use("ui.compose.starts_in", "Used in a new message: where the agent starts"),
+  use("ui.settings.prompts", "Opened Settings: Prompts"),
+  use("ui.settings.cloud_agents", "Opened Settings: Cloud agents"),
+  use("ui.settings.accounts", "Opened Settings: Accounts"),
+  use("ui.settings.activity", "Opened Settings: Activity"),
+  use("ui.settings.archived", "Opened Settings: Archived"),
+  use("ui.settings.storage", "Opened Settings: Storage"),
+] as const;
+export type UsageUseFact = (typeof USAGE_USE_FACTS)[number]["path"];
+
+/** What a window did that day, in the `inbox` group: the denominators for the `ui` group's switches. */
+export const USAGE_WINDOW_SEEN = ["inbox.window.opened", "inbox.window.thread_opened", "inbox.window.phone", "inbox.look.sidebar_collapsed"] as const;
+
+/**
+ * Every fact a window may count (POST /api/inbox/usage/count): what only the window sees. The window's type and the
+ * server's accepted set are both this list, so they cannot drift.
+ */
+export const USAGE_WINDOW_FACTS = [
+  "inbox.grid.opened",
+  "inbox.artifacts.opened",
+  "inbox.drafts.discarded",
+  ...USAGE_FILTERS.map((f) => `inbox.filters.${f}` as const),
+  // The list view a window had chosen (each browser's cookie, never on the server).
+  ...USAGE_LIST_VIEWS.map((v) => `inbox.view.${v}` as const),
+  ...USAGE_WINDOW_SEEN,
+  ...USAGE_USE_FACTS.map((f) => f.path),
+] as const;
+export type UsageWindowFact = (typeof USAGE_WINDOW_FACTS)[number];
+
 /** Every fact, in the order a report lists them. */
 export const USAGE_FACTS: readonly UsageFactDef[] = [
   ...USAGE_INBOX_CAPS.map((c) => fact(`inbox.caps.${c}`, "switch", CAP_LABELS[c], CAP_SINCE[c])),
@@ -255,6 +485,9 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   fact("inbox.grid.opened", "bucket", "Times Grid was opened"),
   fact("inbox.grid.nudges", "bucket", "Nudges sent from Grid"),
   ...USAGE_ARTIFACT_KINDS.map((k) => fact(`inbox.artifacts.made_${k}`, "bucket", `Artifacts made: ${ARTIFACT_LABELS[k]}`)),
+  fact("inbox.artifacts.inline_images", "bucket", "Pictures from the computer shown in agents' message bodies", LOOK_SINCE),
+  fact("inbox.messages.agent", "bucket", "Agent messages", LOOK_SINCE),
+  fact("inbox.messages.with_picture", "bucket", "Agent messages that show at least one picture from the computer in their body", LOOK_SINCE),
   fact("inbox.artifacts.opened", "bucket", "Times an artifact was opened"),
   fact("inbox.artifacts.pinned", "bucket", "Pinned artifacts (at report time)"),
   fact("inbox.questions.asked", "bucket", "Questions asked"),
@@ -265,6 +498,18 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   fact("inbox.devices.computers", "bucket", "Other computers linked (at report time)"),
   fact("inbox.devices.phones", "bucket", "Phones paired (at report time)"),
   fact("inbox.devices.phone_used", "switch", "A paired phone was used"),
+  ...USAGE_ROW_OPTIONS.map((o) => fact(`inbox.rows.${o}`, "switch", ROW_LABELS[o], LOOK_SINCE)),
+  fact("inbox.rows.custom", "switch", "The rows look different from the default (at report time)", LOOK_SINCE),
+  choice("inbox.look.text_size", USAGE_TEXT_SIZES, "Text size: default, smaller or larger", LOOK_SINCE),
+  choice("inbox.look.theme", USAGE_THEME_MODES, "Theme mode: light, dark, system, or never chosen", LOOK_SINCE),
+  fact("inbox.look.sidebar_custom", "switch", "The sidebar was customized", LOOK_SINCE),
+  ...USAGE_LIST_VIEWS.map((v) => fact(`inbox.view.${v}`, "switch", `A window had chosen the list view ${LIST_VIEW_NAMES[v]}`, LOOK_SINCE)),
+  fact("inbox.window.opened", "switch", "A window opened the Inbox", LOOK_SINCE),
+  fact("inbox.window.thread_opened", "switch", "A window opened a thread", LOOK_SINCE),
+  fact("inbox.window.phone", "switch", "A window showed the phone layout", LOOK_SINCE),
+  fact("inbox.look.sidebar_collapsed", "switch", "A window opened with the sidebar folded away", LOOK_SINCE),
+  fact("inbox.projects.count", "bucket", "Projects in the sidebar (at report time)", LOOK_SINCE),
+  ...USAGE_USE_FACTS.map((u) => fact(u.path, "switch", u.label, LOOK_SINCE)),
   ...USAGE_TOOL_GROUPS.flatMap((g) => USAGE_TOOL_ACTIONS[g].map((a) => fact(`${g}.${a}`, "bucket", `${TOOL_NAMES[g]}: ${ACTION_LABELS[a]}`))),
 ];
 
@@ -281,20 +526,41 @@ export function usageFactGroup(path: string): UsageGroup {
 
 /** The values a fact may hold, as the strings the Worker stores. */
 export function usageFactValues(def: UsageFactDef): readonly string[] {
+  if (def.kind === "choice") return def.values ?? [];
   return def.kind === "switch" ? ["0", "1"] : USAGE_BUCKETS;
 }
 
-/** The value meaning "nothing" ("0"): the Worker stores no row for it, except for a fact added after version 1 (`usageZeroStored`). */
+/** A fact's "nothing": 0 for a switch, "0" for a count, a choice's fallback (its first value). */
+export function usageFactFallback(def: UsageFactDef): UsageValue {
+  if (def.kind === "choice") return def.values![0]!;
+  return def.kind === "switch" ? 0 : "0";
+}
+
+/** The value meaning "nothing" ("0"): the Worker stores no row for it, except for a fact added after its group (`usageZeroStored`). A choice is never "0": its value is always stored. */
 export const USAGE_ZERO = "0";
 
+/** The version each group first appeared in: the oldest `since` among its facts (`ui`: 3; the others: 1). */
+const GROUP_SINCE: ReadonlyMap<string, number> = (() => {
+  const out = new Map<string, number>();
+  for (const f of USAGE_FACTS) {
+    const g = usageFactGroup(f.path);
+    out.set(g, Math.min(out.get(g) ?? f.since, f.since));
+  }
+  return out;
+})();
+
 /**
- * Whether the Worker stores a fact's "0" too. A fact added after version 1 is
- * missing from older releases' reports of its group, so its zero cannot be
- * read back as the group's reports minus its other values: its rows are
- * stored whole, and their sum is how many reports carried it.
+ * Whether the Worker stores a fact's "0" too. A fact added after its group
+ * first appeared is missing from older releases' reports of its group, so its
+ * zero cannot be read back as the group's reports minus its other values: its
+ * rows are stored whole, and their sum is how many reports carried it. A fact
+ * that came with its group (every version-1 fact; every `ui` fact of version 3)
+ * is in every report of that group, so its "0" is not stored.
  */
 export function usageZeroStored(path: string): boolean {
-  return (FACT_BY_PATH.get(path)?.since ?? 1) > 1;
+  const def = FACT_BY_PATH.get(path);
+  if (!def) return false;
+  return def.since > (GROUP_SINCE.get(usageFactGroup(path)) ?? 1);
 }
 
 /** The facts a report of version `v` carries, in USAGE_FACTS order. */
@@ -311,8 +577,8 @@ export function usageVersionFor(groups: readonly UsageGroup[]): number {
 
 // ── The report ──
 
-/** One fact's value: 0 or 1 for a switch, a bucket string for a count. */
-export type UsageValue = UsageSwitch | UsageBucket;
+/** One fact's value: 0 or 1 for a switch, a bucket string for a count, one of its values for a choice. */
+export type UsageValue = UsageSwitch | UsageBucket | string;
 
 /** A report's facts, flat: path → value. */
 export type UsageFacts = Partial<Record<string, UsageValue>>;
@@ -343,13 +609,16 @@ export function usageReportBody(day: string, groups: readonly UsageGroup[], fact
     const parts = def.path.split(".");
     let node = report as Record<string, unknown>;
     for (const part of parts.slice(0, -1)) node = (node[part] ??= {}) as Record<string, unknown>;
-    node[parts.at(-1)!] = facts[def.path] ?? (def.kind === "switch" ? 0 : "0");
+    node[parts.at(-1)!] = facts[def.path] ?? usageFactFallback(def);
   }
   return report;
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
+
+/** The most keys one counter batch may carry (a window's, a toolbar's); a server reads no more of one. */
+export const USAGE_MAX_BATCH_KEYS = 32;
 
 /** How many days back a report's `day` may be (a computer that was off for a few days still reports them). */
 export const USAGE_MAX_DAYS_BACK = 7;
@@ -402,9 +671,10 @@ export function parseUsageReport(text: string, today: string): ParsedUsageReport
   return { v, day, groups: USAGE_GROUPS.filter((g) => groups.includes(g)), facts };
 }
 
-/** A switch is exactly the number 0 or 1; a count exactly one of the bucket strings. */
+/** A switch is exactly the number 0 or 1; a count exactly one of the bucket strings; a choice exactly one of its values. */
 function usageValueFits(def: UsageFactDef, value: unknown): boolean {
   if (def.kind === "switch") return value === 0 || value === 1;
+  if (def.kind === "choice") return typeof value === "string" && (def.values ?? []).includes(value);
   return typeof value === "string" && (USAGE_BUCKETS as readonly string[]).includes(value);
 }
 
@@ -440,6 +710,6 @@ function collectLeaves(node: unknown, path: string, out: [string, unknown][]): b
 /** The longest body a client can send: every group, every count at its longest bucket. Checked against the Worker's cap in its tests. */
 export function longestUsageReportBody(): string {
   const facts: UsageFacts = {};
-  for (const def of USAGE_FACTS) facts[def.path] = def.kind === "switch" ? 1 : "6-20";
+  for (const def of USAGE_FACTS) facts[def.path] = def.kind === "switch" ? 1 : def.kind === "choice" ? [...def.values!].sort((a, b) => b.length - a.length)[0]! : "6-20";
   return JSON.stringify(usageReportBody("2026-12-31", USAGE_GROUPS, facts));
 }

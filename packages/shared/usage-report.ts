@@ -60,6 +60,7 @@ import { join } from "node:path";
 import {
   USAGE_FACTS,
   USAGE_GROUPS,
+  USAGE_MAX_BATCH_KEYS,
   USAGE_MAX_DAYS_BACK,
   USAGE_TOOL_ACTIONS,
   type UsageFacts,
@@ -68,7 +69,9 @@ import {
   type UsageReport,
   usageBucket,
   usageFact,
+  usageFactFallback,
   usageFactGroup,
+  usageFactValues,
   usageReportBody,
 } from "@plannotator/core/usage-metrics";
 import { doNotTrackSet, loadConfig, parseTelemetryEnvOff, type PlannotatorConfig } from "./config";
@@ -438,8 +441,8 @@ async function writeCounts(dataDir: string, counts: Map<string, Map<string, numb
 /** The review tools' counter route (plan review, annotate, code review; both server runtimes). */
 export const USAGE_TOOL_COUNT_PATH = "/api/usage-count";
 
-/** The most keys one counter batch may carry; the rest are dropped. */
-export const USAGE_MAX_BATCH_KEYS = 32;
+/** The most keys one counter batch may carry; the rest are dropped (core's, so the Inbox window splits its batches at it). */
+export { USAGE_MAX_BATCH_KEYS };
 
 /**
  * A review tool's batch of toolbar counts, `{ counts: { "<action>": n } }`:
@@ -520,8 +523,8 @@ async function writeState(dataDir: string, state: UsageState): Promise<void> {
 
 // ── The report ──
 
-/** Raw numbers per fact (a switch: 0 or 1; a count: any whole number). */
-export type UsageRawFacts = Record<string, number>;
+/** Raw values per fact (a switch: 0 or 1; a count: any whole number; a choice: one of its values, as a string). */
+export type UsageRawFacts = Record<string, number | string>;
 
 /**
  * The report for `day` from the day's counts and, for the `inbox` group, the
@@ -533,6 +536,12 @@ export function buildUsageReport(day: string, groups: readonly UsageGroup[], cou
   for (const def of USAGE_FACTS) {
     const group = usageFactGroup(def.path);
     if (!groups.includes(group)) continue;
+    if (def.kind === "choice") {
+      // A choice comes only from the Inbox's facts, and only as one of its values; anything else is its fallback.
+      const picked = group === "inbox" ? inboxFacts?.[def.path] : undefined;
+      facts[def.path] = typeof picked === "string" && usageFactValues(def).includes(picked) ? picked : usageFactFallback(def);
+      continue;
+    }
     const raw = (counts.get(def.path) ?? 0) + (group === "inbox" ? Number(inboxFacts?.[def.path] ?? 0) || 0 : 0);
     facts[def.path] = def.kind === "switch" ? (raw > 0 ? 1 : 0) : usageBucket(raw);
   }

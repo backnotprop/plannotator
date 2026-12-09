@@ -50,6 +50,7 @@ export function GroupBand({
       aria-expanded={open}
       data-chev={hovered || focusShown ? '' : undefined}
       data-menu={menu ? '' : undefined}
+      data-use="list.section_fold"
       aria-keyshortcuts={keys}
       onClick={(event) => onToggle(event.currentTarget)}
       onPointerEnter={(event) => {

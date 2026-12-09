@@ -641,6 +641,7 @@ export function Sidebar(props: SidebarProps) {
               className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
               onClick={pick(props.onSettings)}
               aria-current={props.page === 'settings' ? 'page' : undefined}
+              data-settings-nav=""
             >
               <Icon name="settings" />
               Settings

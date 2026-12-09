@@ -92,7 +92,7 @@ export function AboutUsage() {
             Send anonymous usage totals
           </span>
           <span className="ib-desc">
-            {envOff ? `Off because ${envOff === 'CI' ? 'a CI variable' : envOff} is set.` : 'Once a day: which features are on and roughly how much each was used. No names, no content, no ID.'}
+            {envOff ? `Off because ${envOff === 'CI' ? 'a CI variable' : envOff} is set.` : 'Once a day: which features are on and which buttons were used, how the Inbox is set to look, and roughly how much each was used. No names, no content, no ID.'}
           </span>
         </span>
         <span className="ib-ctl">

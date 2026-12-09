@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { usageReportBody } from "@plannotator/core/usage-metrics";
+import { USAGE_MAX_BATCH_KEYS, USAGE_USE_FACTS, USAGE_WINDOW_FACTS as USAGE_WINDOW_FACT_LIST } from "@plannotator/core/usage-metrics";
 import { flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
 import { createInboxUsage, INBOX_USAGE_MAX_BODY_BYTES, USAGE_WINDOW_FACTS } from "./inbox-usage";
 
@@ -72,9 +73,49 @@ describe("the window's writes", () => {
     // Server-side facts (drafts sent, searches) are not the window's to count.
     expect(USAGE_WINDOW_FACTS.has("inbox.drafts.sent")).toBe(false);
     expect(USAGE_WINDOW_FACTS.has("inbox.search.uses")).toBe(false);
+    // The list view a window showed is the window's (a browser cookie); how the Inbox looks is the server's, read from config.
+    await send(usage, "/api/inbox/usage/count", { counts: { "inbox.view.agents": 1, "inbox.view.list": 2, "inbox.look.theme": 1, "inbox.rows.compact": 1, "inbox.messages.agent": 1 } });
+    await flushUsage(dataDir);
+    const counted = Object.fromEntries((await readUsageDay(dataDir, today())).counts);
+    expect([counted["inbox.view.agents"], counted["inbox.view.list"], counted["inbox.look.theme"], counted["inbox.rows.compact"], counted["inbox.messages.agent"]]).toEqual([1, 2, undefined, undefined, undefined]);
     // Junk never fails the route.
     const junk = await usage.handle(new Request("http://127.0.0.1:1/api/inbox/usage/count", { method: "POST", body: "{not json" }), new URL("http://127.0.0.1:1/api/inbox/usage/count"));
     expect(junk!.status).toBe(204);
+  });
+
+  test("the buttons and menu items a window used: listed ones count and note the day's ui report; an unknown or hidden one does not, and a batch with nothing counted notes nothing", async () => {
+    const { usage, dataDir } = make();
+    await send(usage, "/api/inbox/usage/count", { counts: { "ui.nav.grid": 1, "ui.nav.harbor": 1, "inbox.look.theme": 1 }, serverSession: SESSION });
+    await flushUsage(dataDir);
+    expect((await readUsageDay(dataDir, today())).groups.has("ui")).toBe(false);
+    await send(usage, "/api/inbox/usage/count", { counts: { "ui.tmenu.copy_link": 1, "ui.nav.project": 1, "inbox.window.opened": 1, "ui.nav.grid": 1 }, serverSession: SESSION });
+    await flushUsage(dataDir);
+    const day = await readUsageDay(dataDir, today());
+    expect(day.groups.has("ui")).toBe(true);
+    expect(Object.fromEntries(day.counts)).toEqual({ "ui.tmenu.copy_link": 1, "ui.nav.project": 1, "inbox.window.opened": 1 });
+    // Every fact the window may send is one this route accepts (core's one list).
+    for (const f of USAGE_WINDOW_FACT_LIST) expect(USAGE_WINDOW_FACTS.has(f)).toBe(true);
+  });
+
+  test("the route reads the first 32 keys of a batch (the window splits a bigger one)", async () => {
+    const { usage, dataDir } = make();
+    const uiFacts = USAGE_USE_FACTS.map((u) => u.path).slice(0, 40);
+    await send(usage, "/api/inbox/usage/count", { counts: Object.fromEntries(uiFacts.map((f) => [f, 1])), serverSession: SESSION });
+    await flushUsage(dataDir);
+    expect((await readUsageDay(dataDir, today())).counts.size).toBe(USAGE_MAX_BATCH_KEYS);
+  });
+
+  test("off: a window's batch does nothing at all (no count, no `ui` note, and no clearing of the day files on each batch)", async () => {
+    const { usage, dataDir, config } = make();
+    config.usageMetrics = false;
+    // Files the off path would remove (what an earlier run left; the switch's own removal is its own test).
+    withDays(dataDir, "@plan\nplan.comment 3\n", [1]);
+    const before = readdirSync(join(dataDir, "usage")).sort();
+    expect((await send(usage, "/api/inbox/usage/count", { counts: { "ui.nav.inbox": 1, "inbox.window.opened": 1 }, serverSession: SESSION }))!.status).toBe(204);
+    await flushUsage(dataDir);
+    await new Promise((done) => setTimeout(done, 30));
+    expect(readdirSync(join(dataDir, "usage")).sort()).toEqual(before);
+    expect((await readUsageDay(dataDir, today())).counts.size).toBe(0);
   });
 
   test("GET ?show=1 answers { on, off, next, last } even when the store throws", async () => {
@@ -118,6 +159,7 @@ function countingStore(clock: { t: number }) {
     artifactPins: () => [],
     threadIds: () => [],
     replyDraft: () => null,
+    listProjects: () => [],
   };
   return { store, reads };
 }

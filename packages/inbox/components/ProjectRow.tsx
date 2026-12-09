@@ -204,6 +204,7 @@ export function ProjectRow(props: ProjectRowProps) {
           className={`ib-proj${props.count === 0 ? ' ib-proj-quiet' : ''}${props.on ? ' ib-on' : ''}`}
           onClick={props.onOpen}
           aria-current={props.on ? 'page' : undefined}
+          data-project-open=""
           data-refreshes={props.refreshes ? '' : undefined}
           data-refreshing={props.refreshSpin != null ? '' : undefined}
         >

@@ -1297,7 +1297,9 @@ function AboutPrivacy() {
       <p>
         Once a day, each Plannotator tool you use (Inbox, plan review, code review, annotate, last) sends one anonymous ping: the tool&apos;s name, the
         version, and how many weeks since this computer first used Plannotator. With usage totals on, Plannotator also sends, a while later, which features
-        were on during a finished day and roughly how much each was used, as counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work:
+        were on during a finished day, which of the Inbox&apos;s buttons and menu items were used (only whether, never how often or on what), how the
+        Inbox is set to look (row options, text size, theme mode, whether the sidebar was customized, and which list views were chosen), and roughly
+        how much each was used, as counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work:
         no names, titles, tags, paths, searches or messages. Our server keeps only daily totals. It helps us see how many people use Plannotator and where to
         put our effort.
       </p>
