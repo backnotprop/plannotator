@@ -137,11 +137,14 @@ describe("plan server revisions (Bun)", () => {
       const before = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
       expect(before.renderAs).toBe("html");
       expect(before.rawHtml).toBe(v1);
+      // Share sends the page itself: plan servers have no /api/share-html.
+      expect(before.shareHtml).toBe(v1);
       expect(before.diffHtml).toBeUndefined();
 
       expect(server.updatePlan(v2)?.unchanged).toBe(false);
       const after = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
       expect(after.rawHtml).toBe(v2);
+      expect(after.shareHtml).toBe(v2);
       expect(after.previousPlan).toBe(v1);
       expect(after.diffHtml).toContain("<ins");
       expect(after.diffHtml).toContain("revised");
@@ -151,6 +154,7 @@ describe("plan server revisions (Bun)", () => {
       const markdown = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
       expect(markdown.renderAs).toBeUndefined();
       expect(markdown.rawHtml).toBeUndefined();
+      expect(markdown.shareHtml).toBeUndefined();
     } finally {
       await server.stop();
     }

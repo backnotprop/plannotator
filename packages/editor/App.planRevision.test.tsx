@@ -79,18 +79,20 @@ const server = {
   decisions: [] as Array<{ endpoint: string; body: Record<string, unknown> }>,
   revisionPolls: 0,
   notes: false,
+  sharing: false,
+  requests: [] as string[],
 };
 
 function planPayload() {
   const html = server.plan.startsWith("<");
   return {
     plan: server.plan,
-    ...(html ? { renderAs: "html", rawHtml: server.plan, ...(server.plan === H2 ? { diffHtml: H2.replace("bravo", "<ins>bravo</ins>") } : {}) } : {}),
+    ...(html ? { renderAs: "html", rawHtml: server.plan, shareHtml: server.plan, ...(server.plan === H2 ? { diffHtml: H2.replace("bravo", "<ins>bravo</ins>") } : {}) } : {}),
     origin: "pi",
     ...(server.revision === undefined ? {} : { planRevision: server.revision }),
     previousPlan: server.plan === V2 ? V1 : server.plan === H2 ? H1 : null,
     versionInfo: { version: server.plan === V2 || server.plan === H2 ? 2 : 1, totalVersions: server.plan === V2 || server.plan === H2 ? 2 : 1, project: "demo" },
-    sharingEnabled: false,
+    sharingEnabled: server.sharing,
     ...(server.notes ? { approvalNotesSupported: true } : {}),
     serverConfig: {},
   };
@@ -101,6 +103,7 @@ function makeFetch(): typeof fetch {
     const rawUrl = input instanceof Request ? input.url : String(input);
     if (rawUrl.startsWith("https://api.github.com/")) return new Response(null, { status: 404 });
     const url = new URL(rawUrl, "http://localhost");
+    server.requests.push(url.pathname);
     if (url.pathname === "/api/plan") return Response.json(planPayload());
     if (url.pathname === "/api/plan/revision") {
       server.revisionPolls += 1;
@@ -180,6 +183,8 @@ afterEach(async () => {
   server.decisions = [];
   server.revisionPolls = 0;
   server.notes = false;
+  server.sharing = false;
+  server.requests = [];
   memory.clear();
   resetStorageBackend();
   if (hasDom) document.body.replaceChildren();
@@ -338,5 +343,29 @@ describe.if(hasDom)("plan revisions and the decision control (#1057)", () => {
     server.plan = H2;
     await waitFor(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel bravo") ?? false, 6000);
     expect(frame()?.getAttribute("srcdoc")).not.toContain("Page sentinel alpha");
+  });
+
+  test("Copy Share Link on a revised HTML plan shares the page without a /api/share-html request", async () => {
+    server.plan = H1;
+    server.sharing = true;
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { writes.push(text); } } });
+    const frame = () => document.querySelector<HTMLIFrameElement>("iframe[srcdoc]");
+    await mountPlan(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel alpha") ?? false);
+    // After a revision too: applying it must keep a page to share.
+    server.revision = 1;
+    server.plan = H2;
+    await waitFor(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel bravo") ?? false, 6000);
+
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "Options");
+    await act(async () => options!.click());
+    await settle();
+    const copy = Array.from(document.querySelectorAll<HTMLElement>("button, [role=menuitem]")).find((b) => b.textContent?.includes("Copy Share Link"));
+    expect(copy).toBeTruthy();
+    await act(async () => copy!.click());
+    await waitUntil(() => writes.length > 0);
+
+    expect(server.requests).not.toContain("/api/share-html");
+    expect(writes[0]).toContain("#");
   });
 });

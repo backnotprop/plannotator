@@ -4612,11 +4612,14 @@ const App: React.FC = () => {
         previousPlan: snapshot.previousPlan,
         versionInfo: snapshot.versionInfo ?? undefined,
       });
+      // Share sends the revised page itself (plan servers have no /api/share-html).
+      setShareHtml(snapshot.rawHtml);
     } else {
       const normalized = snapshot.plan.replace(/\r\n?/g, '\n');
       originalMarkdownRef.current = normalized;
       setRenderAs('markdown');
       setRawHtml('');
+      setShareHtml('');
       setHtmlDiffHtml(null);
       setPreviousPlan(snapshot.previousPlan);
       setVersionInfo(snapshot.versionInfo);
