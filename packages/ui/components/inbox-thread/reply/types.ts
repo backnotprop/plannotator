@@ -138,8 +138,11 @@ export interface RecipientRow {
   state: RecipientState;
   /** It can take the reply alone (be the first recipient). Absent: it can. */
   alone?: boolean;
-  /** A start row: a new session of this agent, in `project`; `asleep`, its computer is away. */
-  start?: { project: string; asleep: boolean };
+  /**
+   * A start row: a new session of this agent, in `project`; `asleep`, its computer is away. With `adds` ("Start a new
+   * one"), it is ticked beside the others; `choose`, a press shows the agents that can start and ticks nothing.
+   */
+  start?: { project: string; asleep: boolean; choose?: boolean };
   /** Its row offers Remove: one of the thread's agents, not the last one there. */
   removable?: boolean;
   /**
@@ -179,6 +182,8 @@ export interface ReplyBoxRecipients {
   section?: HTMLElement | null;
   /** The list picks several by tapping rows (`RecipientPicks`), with more than one to pick (`maxRecipients` over 1). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** A ticked "Start a new one" row's value buttons and menus. Absent: none. */
+  startValues?: RecipientStartValues;
 }
 
 /**
@@ -240,6 +245,21 @@ export interface RecipientControlProps {
   max?: number;
   /** Rows ticked in and out with the list open (`RecipientPicks`). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** A ticked "Start a new one" row's value buttons and their menus (`RecipientStartValues`). Absent: none. */
+  startValues?: RecipientStartValues;
+}
+
+/**
+ * The quiet value buttons a ticked "Start a new one" row carries (the host's own: the Inbox's are New message's, the
+ * agent, "Starts in" and model · effort), and the menu one of them opened, drawn beside the list.
+ */
+export interface RecipientStartValues {
+  /** The row's buttons; `phone`: in a phone's sheet. */
+  buttons: (row: RecipientRow, phone: boolean) => ReactNode;
+  /** The open menu, or null. */
+  menu: () => ReactNode;
+  /** A menu is open: Escape and a press in it are the menu's, never the list's. */
+  open: boolean;
 }
 
 // ── Skills, voice, mentions ───────────────────────────────────────────────────────────────────────────────────────
@@ -823,6 +843,8 @@ export interface ReplyBoxWords {
   recipientTagAnother: string;
   /** The heading over the list's part of agents not in the thread yet (rows with `adds`) and its start row. */
   recipientAddHead: string;
+  /** The last row under it: one more session, started into the thread with the Send. */
+  recipientStartNew: string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;

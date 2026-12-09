@@ -168,11 +168,28 @@ const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOStrin
  * that is still the placeholder or, on an older launch that started, the session. Null when it was moved before any
  * session started, and on a message no launch made.
  */
-export function inboxLaunchedSession(root: { to?: { session: string } | null; launch?: Pick<InboxLaunchRecord, "session" | "session_ref"> | null }): string | null {
+export function inboxLaunchedSession(root: { to?: { session: string } | null; launch?: Pick<InboxLaunchRecord, "session" | "session_ref" | "joins"> & { id?: string } | null }): string | null {
   if (!root.launch) return null;
   if (root.launch.session) return root.launch.session;
+  // A reply's "Start a new one": the session is its joined tag's, the placeholder until it started; never its `to`.
+  if (root.launch.joins) return root.launch.id ? `launch:${root.launch.id}` : null;
   const to = root.to?.session ?? null;
   return to && (to.startsWith("launch:") || root.launch.session_ref) ? to : null;
+}
+
+/**
+ * A launched message as the launch engine reads one: its `to` the session the launch started (or its placeholder), its
+ * `delivery` that session's. The same message for every launch but a reply's "Start a new one" (`launch.joins`), whose
+ * session is its joined tag: there `to` and `delivery` are that tag's, so the engine (run line, respawn, Stop, the
+ * first delivery) follows the added session and never the reply's own recipient.
+ */
+export function inboxLaunchView<T extends { to?: { host: string; session: string; machine?: string } | null; delivery?: unknown; tags?: readonly { host: string | null; session: string; delivery?: unknown }[]; launch?: InboxLaunchRecord | null }>(message: T): T {
+  if (!message.launch?.joins) return message;
+  const session = inboxLaunchedSession(message);
+  const tag = session ? message.tags?.find((t) => t.session === session) : undefined;
+  // Never the reply's own recipient: with no tag (it cannot be, the store writes both at once) the launch has no session.
+  if (!session || !tag) return { ...message, to: null, delivery: null };
+  return { ...message, to: { host: tag.host ?? message.launch.agent, session }, delivery: tag.delivery ?? null };
 }
 
 /**

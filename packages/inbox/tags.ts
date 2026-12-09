@@ -12,7 +12,7 @@
  * two would still read the same.
  */
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxRemovedNow, inboxUnstartedJoin, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
@@ -346,6 +346,20 @@ export function messageTags(message: InboxMessageWire): InboxTag[] {
 }
 
 /**
+ * A reply's "Start a new one" session that has not connected yet: its launch's placeholder (core's
+ * `inboxUnstartedJoin`), or its start returned (the tag holds the real session) while the thread read's `joined_runs`
+ * still says it is starting (not a later "again") and it has not taken the reply. Until then the window claims nothing
+ * for it: no thread session, no "You added", no "tagged", no delivery line; its run line says Starting… alone.
+ */
+export function joinNotConnected(tag: InboxTag, message: InboxMessageWire, thread: Pick<InboxThread, 'joined_runs'>): boolean {
+  if (inboxUnstartedJoin(tag)) return true;
+  const launch = message.launch;
+  if (!tag.joined || !launch?.joins || tag.session !== launch.session || tag.delivery) return false;
+  const run = thread.joined_runs?.[message.id];
+  return run?.state === 'starting' && !run.again;
+}
+
+/**
  * The agent sessions a thread involves, in order of first appearance (the
  * row's `participants`, worked out the same way for the thread head). An
  * agent the person removed is not one until they write to it again (core inbox-removed.ts).
@@ -360,7 +374,8 @@ export function threadParticipants(thread: InboxThread): InboxParticipant[] {
   for (const message of thread.messages) {
     if (message.author.kind === 'agent') add(message.author.host ?? null, message.author.session, message.author.name);
     else if (message.started_by_person && message.to) add(message.to.host, message.to.session);
-    for (const tag of messageTags(message)) add(tag.host, tag.session, tag.name);
+    // A "Start a new one" session that has not connected (`joinNotConnected`) is not one until it does.
+    for (const tag of messageTags(message)) if (!joinNotConnected(tag, message, thread)) add(tag.host, tag.session, tag.name);
   }
   return out;
 }

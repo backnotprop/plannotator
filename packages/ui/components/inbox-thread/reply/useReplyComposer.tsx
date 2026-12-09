@@ -599,7 +599,8 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       ),
       // The host's seams, as it gave them.
       parts: host.parts,
-      words: host.words,
+      // A wired host's view may change a word for now (the Inbox's "Trust and start" on Send), over its own.
+      words: view?.words ? { ...host.words, ...view.words } : host.words,
       textSize: host.textSize,
     };
   };

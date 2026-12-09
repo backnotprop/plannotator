@@ -3937,6 +3937,10 @@
         "session": {
           "type": "string"
         },
+        "joins": {
+          "type": "boolean",
+          "const": true
+        },
         "folder": {
           "type": "string"
         },
@@ -8379,6 +8383,13 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "joined_runs": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/InboxRun"
           }
         },
         "messages": {

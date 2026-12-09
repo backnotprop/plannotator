@@ -120,6 +120,7 @@ import {
   inboxScriptAuthor,
   inboxSessionlessSend,
   inboxTagsOnly,
+  inboxUnstartedJoin,
   inboxWordsDefault,
   inboxRemovedNow,
   inboxCanRemove,
@@ -404,6 +405,12 @@ export interface InboxReplyInput {
   took_over?: boolean;
   /** The new session this reply starts (`to` is its placeholder, `{ agent, launch:<id> }`); the server's `prepare` made it. */
   launch?: InboxLaunchRecord;
+  /**
+   * The additional session this reply starts into a live thread (the "to" list's "Start a new one"): its launch, and
+   * its placeholder `{ host, session: launch:<id> }` with the name the reply box gave it. The reply keeps its own
+   * recipient; the new session rides it as a joined tag, as "Add instead" adds a session (`launch.joins`).
+   */
+  add_launch?: { launch: InboxLaunchRecord; to: { host: string; session: string }; label?: string };
   /**
    * The person's annotations on the thread's attachments, as Plannotator's
    * feedback text (the window exports them), appended after the answers.
@@ -2693,7 +2700,9 @@ export class InboxStore {
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
-    const recipients = lastReal.author.kind === "person" && hasTags(lastReal) ? this.recipientsOf(lastReal) : null;
+    // None left (its only tag a "Start a new one" session not started yet, `inboxUnstartedJoin`): read as untagged.
+    const tagged = lastReal.author.kind === "person" && hasTags(lastReal) ? this.recipientsOf(lastReal) : null;
+    const recipients = tagged && tagged.length > 0 ? tagged : null;
     const taggedChecked = (list: InboxSentRecipient[]): string | null => {
       const awaited = list.filter((r) => r.wakes || r.owner);
       // No owner and nothing that wakes (only agents that read the Inbox through MCP):
@@ -6171,7 +6180,10 @@ export class InboxStore {
     // it tags. A session the person added to the thread ("Add instead") stays a member (the box offers it, and it
     // reads the thread when it next looks), but a later reply reaches it only when the box names it. Through
     // 0.29.3 every later reply carrying words or files was tagged again to each added session.
-    const tags = [...typed, ...notice];
+    // "Start a new one": the session it starts joins the thread, on its placeholder until it started (settleLaunch).
+    const adds = input.add_launch;
+    const started: InboxTag[] = adds ? [{ host: adds.to.host, session: adds.to.session, ...(adds.label ? { label: adds.label } : {}), wakes: true, joined: true }] : [];
+    const tags = [...typed, ...notice, ...started];
     if (composed.stillOpen && body.startsWith(composed.stillOpen, stillOpenAt)) this.stillOpenWritten.set(replyId, { line: composed.stillOpen, at: stillOpenAt });
     const reply: InboxMessage = {
       id: replyId,
@@ -6186,7 +6198,7 @@ export class InboxStore {
       idempotency_key: key,
       ...(to ? { to: { host: to.host, session: to.session, ...(to.machine ? { machine: to.machine } : {}) } } : {}),
       ...(to && input.took_over ? { took_over: true } : {}),
-      ...(input.to && input.launch ? { launch: input.launch } : {}),
+      ...(input.to && input.launch ? { launch: input.launch } : adds ? { launch: { ...adds.launch, joins: true as const } } : {}),
       ...(attachments.length > 0 ? { attachments: attachments.map((attachment) => ({ ...attachment, sent_at: at })) } : {}),
       ...(tags.length > 0 ? { tags } : {}),
       ...(handoff
@@ -8218,6 +8230,8 @@ export class InboxStore {
       out.push({ host: owner.host, session: owner.session, owner: true, wakes, delivered_at: message.delivery?.at ?? read });
     }
     for (const tag of message.tags ?? []) {
+      // A "Start a new one" session that has not started is no recipient until it starts (`inboxUnstartedJoin`).
+      if (inboxUnstartedJoin(tag)) continue;
       out.push({ host: tag.host, session: tag.session, ...(tag.name ? { name: tag.name } : {}), owner: false, wakes: tag.wakes, delivered_at: tag.delivery?.at ?? null });
     }
     return out;
@@ -8244,7 +8258,7 @@ export class InboxStore {
     for (const message of messages) {
       if (message.author.kind === "agent") add(message.author.host ?? null, message.author.session, message.author.name);
       else if (message.started_by_person && message.to) add(message.to.host, message.to.session);
-      for (const tag of message.tags ?? []) add(tag.host, tag.session, tag.name);
+      for (const tag of message.tags ?? []) if (!inboxUnstartedJoin(tag)) add(tag.host, tag.session, tag.name);
     }
     return out;
   }
@@ -8976,6 +8990,7 @@ export class InboxStore {
    * any later reply. Other starts leave such a reply where it is, as before (their session takes its placeholder's).
    */
   private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }): InboxMessage {
+    if (message.launch!.joins) return this.settleJoinedLaunchStarted(message, outcome);
     const placeholder = message.to?.session ?? null;
     const at = this.stamp();
     const to = { host: outcome.to.host, session: outcome.to.session };
@@ -9004,6 +9019,28 @@ export class InboxStore {
         this.appendMessage({ ...rest, to }, this.stamp());
       }
     }
+    return next;
+  }
+
+  /**
+   * Started, for a reply's "Start a new one" (`launch.joins`): the reply keeps its own `to`; its joined tag moves from
+   * the placeholder (or the session it started as before) to the real session, with its delivery when the start put
+   * the reply in as the first turn (`delivered`, T3 Code).
+   */
+  private settleJoinedLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }): InboxMessage {
+    const at = this.stamp();
+    const launch = message.launch!;
+    const was = new Set([launch.session, `launch:${launch.id}`].filter((s): s is string => !!s));
+    const { full_permissions: _full, ...notFull } = launch;
+    const tags = (message.tags ?? []).map((tag) =>
+      was.has(tag.session) ? { ...tag, host: outcome.to.host, session: outcome.to.session, ...(outcome.delivered === true && !tag.delivery ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}) } : tag,
+    );
+    const next: InboxMessage = {
+      ...message,
+      tags,
+      launch: { ...(outcome.not_full ? notFull : launch), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...withPicks(launch, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
+    };
+    this.appendMessage(next, at);
     return next;
   }
 

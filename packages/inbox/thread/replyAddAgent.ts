@@ -10,10 +10,25 @@
  */
 import type { TagOption } from '../tags';
 import type { RecipientPerson, RecipientRow } from '../replyRecipients';
+/** Its last row, "Start a new one" (replyStartNew.ts). */
+export { useReplyStartNew } from './replyStartNew';
 
 /** The sessions "Add an agent" offers, in the `@` list's order; the thread's own are dropped by the list (recipientList.ts). */
 export function addAgentPeople(options: readonly TagOption[] | null | undefined): RecipientPerson[] {
   return (options ?? []).filter((o) => !o.owner && o.wakes && o.taggable).map((o) => ({ host: o.host, session: o.id }));
+}
+
+const NO_ROWS: RecipientRow[] = [];
+
+/**
+ * Whether the reply's "to" pill is drawn, and its rows. Beyond `base` (several agents, an ended one another can take,
+ * a swarm's), a thread with one agent draws it, as that agent's pill, while its list has a row to add ("Add an agent")
+ * or to start ("Start a new one"), so that list can be opened; with neither it stays as it was, no pill. Its `rows`
+ * are read only while the reply box is open (Thread.tsx `pillMay`).
+ */
+export function pillShown(base: boolean, rows: RecipientRow[]): { pillActive: boolean; rcptAgents: RecipientRow[] } {
+  const pillActive = base || rows.some((row) => row.adds === true);
+  return { pillActive, rcptAgents: pillActive ? rows : NO_ROWS };
 }
 
 /** The ids of a Send's other recipients that were picked under "Add an agent": their tags go with `mode: "add"`. */

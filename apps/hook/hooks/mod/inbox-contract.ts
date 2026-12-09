@@ -1591,7 +1591,10 @@ export interface InboxReplyCommand {
    * "inbox-launched-agent-note"). `agent` is the launch's; `project` is true
    * when it started in a project folder (not a scratch folder, one the Send
    * made, or a clone). Absent on every later command and on every session
-   * the Inbox did not launch; an older connection ignores it.
+   * the Inbox did not launch; an older connection ignores it. Also, with
+   * `added`, on the reply that started this session into a live thread (the
+   * "to" list's "Start a new one"): the launched lines come before
+   * INBOX_ADDED_INSTRUCTION.
    */
   launched?: { agent: 'claude-code' | 'pi' | 'codex' | 'opencode' | 'mistral-vibe'; project: boolean }
   /**
@@ -2551,7 +2554,9 @@ export function inboxWakeText(
   if (command.tagged && typeof command.tagged === 'object') {
     const owner = wakeName(command.tagged.owner) || 'another agent'
     if (command.added === true) {
-      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_ADDED_INSTRUCTION}\n${inboxAddedLine(owner, command.id)}${facts}\n\n${body}${closing}`
+      // A session the reply started into the thread ("Start a new one"): the launched lines first, as a launch's wake has them.
+      const started = inboxLaunchedLines(command.launched).map((line) => `${line}\n`).join('')
+      return `Plannotator Inbox: ${subject} (${command.id})\n${started}${INBOX_ADDED_INSTRUCTION}\n${inboxAddedLine(owner, command.id)}${facts}\n\n${body}${closing}`
     }
     return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_TAGGED_INSTRUCTION}\n${inboxTaggedLine(owner, command.id)}${facts}\n\n${body}${closing}`
   }

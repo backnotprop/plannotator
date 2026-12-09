@@ -525,7 +525,9 @@ const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore|
 export function startsAgentThere(route: string, body: Record<string, unknown>): boolean {
   if (LAUNCH_ROUTE.test(route) || ROUTINE_WRITE.test(route)) return true;
   const to = body.to;
-  return LAUNCHES_WITH_TO.test(route) && !!to && typeof to === "object" && "launch" in to;
+  if (LAUNCHES_WITH_TO.test(route) && !!to && typeof to === "object" && "launch" in to) return true;
+  // A reply's "Start a new one" (`add_launch`, inbox-reply-add-launch.ts) starts an agent there too.
+  return /^messages\/[^/]+\/reply$/.test(route) && body.add_launch !== undefined && body.add_launch !== null;
 }
 /** A thread id the window names in `X-Plannotator-Thread`: kept on the outbox entry only, never sent on. */
 const THREAD_HINT = /^[A-Za-z0-9_-]{8,80}$/;

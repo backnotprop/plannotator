@@ -62,7 +62,7 @@ import { ReviewCard } from './ReviewCard';
 import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
 import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenus';
-import { RunLine } from './RunLine';
+import { RunLine, startedTags, withJoinedRun } from '../thread/JoinedRunLine';
 import { CloudWakeLine } from '../cloud/CloudWakeLine';
 import { isInboxCloudHost } from '@plannotator/core/inbox-cloud';
 import { PermissionCard } from './PermissionCard';
@@ -146,7 +146,7 @@ import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
 import { ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
 import { isStartRow, replyStartsOf } from '../thread/replyStart';
-import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
+import { addAgentPeople, addedIds, pillShown, useReplyStartNew } from '../thread/replyAddAgent';
 import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
@@ -161,7 +161,6 @@ import {
   activeHandoff,
   effectiveTagMode,
   handoffName,
-  messageTags,
   namesList,
   readsConnection,
   sendTagsByTarget,
@@ -263,7 +262,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const addresseeName = (host: string, session?: string | null) => (isInboxCloudHost(host) && cloudName ? cloudName : addressedHostName(host, session, thread.messages));
   const asker = startedTo ? addresseeName(startedTo.host, startedTo.session) : threadAskerName(thread.messages);
   // Launch: the person started this agent from New message, or a reply started a new session (packages/server/inbox-launch.ts). A saved reply's Resume not taken yet is no launch here: the saved line speaks for it.
-  const launchedAt = [...thread.messages].reverse().find((m) => !!m.launch && !inboxSavedResume(m.launch)) ?? root;
+  const launchedAt = [...thread.messages].reverse().find((m) => !!m.launch && !inboxSavedResume(m.launch) && !m.launch.joins) ?? root; // "Start a new one": its reply's own line (JoinedRunLine)
   const launched = launchedAt.launch ?? null;
   // Launch is on for this thread (a launched thread whose read carries a run line).
   const launchOn = !!launched && runLine !== undefined;
@@ -1138,19 +1137,19 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const anyOtherLive = asking !== null && othersLive(asking, live).length > 0;
   /** Another session can take an ended session's reply: a live one, or a new one (the start row). */
   const anotherTakes = anyOtherLive || replyStart !== null;
-  // Who gets the reply (approval "inbox-reply-recipient"): in a thread with more than one agent, or one whose only
-  // agent ended while another can take it (it does the old route choice's job).
-  const pillActive = !resolved && (multiAgent || (askerEnded && anotherTakes) || swarmAlso.of(taggable).length > 0);
+  // Who gets the reply (approval "inbox-reply-recipient"): several agents, an ended one another can take (the old route choice), or one agent with one to add or start (`pillShown`).
+  const pillBase = !resolved && (multiAgent || (askerEnded && anotherTakes) || swarmAlso.of(taggable).length > 0), pillMay = pillBase || (!resolved && box.open && participants.length === 1);
   /** Whom the words go to unless the person aims them: the session of the message they answer (wordsMessage). */
   const rcptDefault = wordsSession(wordsMessage(thread));
   /** Send already stopped once to show that the recipient has ended: pressed again, the reply waits for it. */
   const rcptAsked = useRef(false);
   /** Sessions a Send was refused for as not live any more (the race): ended in the list from then on. */
   const [rcptGone, setRcptGone] = useState<ReadonlyMap<string, string | null>>(() => new Map());
-  const rcptAgents = useMemo(
-    (): RecipientRow[] => (pillActive ? replyRecipientList({ participants, also: swarmAlso.of(taggable), thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent'), adds: thread.swarm || tagSeam ? [] : addAgentPeople(tagOpts) }) : []),
-    [pillActive, participants, swarmAlso, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, agentNames, machine, tagSeam, tagOpts],
-  );
+  // "Add an agent"'s last row, "Start a new one" (thread/replyStartNew.ts): not beside the start row an ended asker offers.
+  const startNew = useReplyStartNew({ active: pillMay && !thread.swarm && !tagSeam && !replyStart, machine, thread, phone, saved: replyDraft.draft?.recipients });
+  const rcptRows = useMemo((): RecipientRow[] => (pillMay ? [...replyRecipientList({ participants, also: swarmAlso.of(taggable), thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent'), adds: thread.swarm || tagSeam ? [] : addAgentPeople(tagOpts) }), ...startNew.rows] : []),
+    [pillMay, participants, swarmAlso, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, agentNames, machine, tagSeam, tagOpts, startNew.rows]);
+  const { pillActive, rcptAgents } = pillShown(pillBase, rcptRows);
   /** Whether a session can be the first recipient (a typed tag's, not in the list, is live). */
   const rcptAlone = (id: string) => rcptAgents.find((r) => r.session === id)?.alone !== false;
   const saveOpenDraft = () => {
@@ -1182,7 +1181,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
    * A restored one led by an agent that can't take the reply alone is led by the next that can, else the default.
    */
   const rcptKnown = knownRecipients(rcptAim.picked, (id) => rcptAgents.some((r) => r.session === id) || tagOpts.some((o) => o.id === id));
-  const rcptPicked = rcptAim.restored && rcptKnown ? aimable(rcptKnown, rcptAlone) : rcptKnown;
+  const rcptPicked = startNew.last(rcptAim.restored && rcptKnown ? aimable(rcptKnown, rcptAlone) : rcptKnown, rcptAim.lead ?? rcptDefault); // "Start a new one" never first
   const rcptLead = rcptAim.lead ? [rcptAim.lead] : [];
   const rcptIds: string[] = handingTo ? [handingTo.id] : [...new Set([...(rcptPicked ?? rcptLead), ...taggedIds])];
   const rcptChosen: RecipientRow[] = rcptIds.flatMap((id) => {
@@ -2882,7 +2881,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     setTaggedIds([]);
     setTagMode('ask');
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
-    rcptAim.forget();
+    rcptAim.forget(); startNew.forget(); // and "Start a new one" reads so again
     rcptAsked.current = false;
   };
 
@@ -2974,13 +2973,13 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       options.routed && route.selected && route.selected !== LEAVE && route.selected !== asking?.session
         ? (route.rows.find((row) => row.live.session === route.selected && !row.ended)?.live ?? null)
         : null;
-    const first = pillActive && !handingTo ? (rcptPicked?.[0] ?? rcptAim.lead ?? rcptDefault) : null;
+    const first = pillActive && !handingTo ? (startNew.without(rcptPicked ?? []).at(0) ?? rcptAim.lead ?? rcptDefault) : null;
     const aimed = first !== null && first !== rcptDefault && !isStartRow(first) ? first : null;
     // The message the chip's default answered at the press: an agent writing while the Send is on its way never moves the words.
     const pressWords = pillActive && !handingTo && first !== null && !aimed && !isStartRow(first) ? wordsMessage(thread) : undefined;
     const firstLive = first ? (live?.sessions.find((s) => s.session === first) ?? null) : null;
     const aimedTo = firstLive ? { host: firstLive.host, session: firstLive.session } : isStartRow(first) ? replyStart?.to : undefined;
-    const pillExtra = pillActive && !handingTo && rcptPicked ? rcptPicked.slice(1) : [];
+    const pillExtra = startNew.without(pillActive && !handingTo && rcptPicked ? rcptPicked.slice(1) : []); // "Start a new one" is no tag: `add_launch`, below
     const to = chosen ? { host: chosen.host, session: chosen.session } : aimedTo;
     // live or not as this window last read it. One not live any more is the server's refusal (409), never another agent.
     const aimedHost = aimed
@@ -3224,7 +3223,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           ...(files.length > 0 ? { uploads: files } : {}),
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
-          ...(tags.length > 0 ? { tags } : {}),
+          ...(tags.length > 0 ? { tags } : {}), ...(last && pillActive && !handingTo ? startNew.send(rcptPicked) : {}), // and "Start a new one"'s session, started with it
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}),
           // Only a message an ended session of this Send asked goes to the session picked; an answer to a live session's message still goes to that session. The words aimed with the pill at a session that never wrote here go to it alone.
@@ -3310,7 +3309,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         sectionRef.current?.querySelector<HTMLElement>('[data-reply-button]')?.focus({ preventScroll: true });
       });
     } catch (cause) {
-      failure = cause;
+      failure = cause; startNew.refused(cause); // a "Starts in" place that is gone goes back to its default
       if (isSuperseded(cause)) {
         // The race: the agent replaced a picked question as the person sent.
         // Nothing went; the thread is read again and the panel says why.
@@ -3478,7 +3477,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const ackConnection = ackWaiting && !replySession && pendingLive?.asker?.session === ackSession ? pendingLive.asker.connection : undefined;
   // A reply that tags agents (approval "inbox-tag-agents", Lines): one line per tagged session, each with
   // its own state and Send now, under the owner's line. Their connections are read while one still waits.
-  const lastTags = last.author.kind === 'person' && !isInboxNote(last) ? messageTags(last) : [];
+  const lastTags = last.author.kind === 'person' && !isInboxNote(last) ? startedTags(last, thread) : [];
   // A reply waiting on a gone launched agent can still move: not taken, not archived. The line offers it while another session could take it.
   const waitingCanMove = !!lastTo && !isDelivered(last, thread.messages[0]!) && !resolved;
   const anotherCanTake = (pendingLive?.sessions ?? []).some((s) => s.session !== lastTo?.session && !lastTags.some((tag) => tag.session === s.session && tag.delivery && !tag.handed_away));
@@ -4016,11 +4015,11 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       announce(`This reply goes to ${namesList(to.map((id) => rcptAgents.find((r) => r.session === id)?.label ?? id))}.`);
     },
     // The agents typed with `@` count toward the most one reply goes to.
-    toggle: (row) => toggleRecipient(rcptPicked ?? rcptLead, row.session, RECIPIENTS_MAX - taggedIds.filter((id) => !(rcptPicked ?? rcptLead).includes(id)).length, rcptAlone),
+    toggle: (row) => (startNew.pick(row, rcptPicked ?? rcptLead) ?? toggleRecipient(rcptPicked ?? rcptLead, row.session, RECIPIENTS_MAX - taggedIds.filter((id) => !(rcptPicked ?? rcptLead).includes(id)).length, rcptAlone)),
     ...recipientRowActions({ threadId: thread.thread_id, onToast, changed: onChanged, labels: sessionLabels, folderOf: rcptFolderOf, rows: rcptAgents, picked: rcptPicked, aim: aimReply, field: () => textRef.current, machine, announce }),
     section: sectionRef.current,
     labels: sessionLabels,
-    folderOf: rcptFolderOf,
+    folderOf: rcptFolderOf, startValues: startNew.values, // "Start a new one"'s row: New message's own value buttons
   });
   const routeChoice = asking ? (
     <RouteChoice
@@ -4496,7 +4495,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
       replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,
     },
-    recipients: rcptBox,
+    recipients: rcptBox, words: startNew.words(pillActive && !handingTo ? rcptPicked : null), // Send reads Trust and start ("Start a new one")
     voice: { handle: voice, parts: replyVoiceParts },
     skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: replyCommands },
     errorLine: lineError && errorLine, change: changeReply,
@@ -4906,13 +4905,13 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 </ArmScope>
               </article>,
             );
-            return before;
+            return withJoinedRun(before, message, thread, { local: !phone && remote !== true && !machine, machine, onChanged: onRunChanged });
           }
           const messageFiles = isAgent && (message.attachments?.length ?? 0) > 0 ? attachments.filter((a) => a.message_id === message.id) : [];
           const fileCount = isAgent ? Math.max(message.attachments?.length ?? 0, messageFiles.length) : 0;
           const filesOpen = fileCount > 0 && headerOpen.has(message.id);
           const bandId = `ib-hatts-${message.id}`;
-          const sentTags = messageTags(message).filter((t) => !t.handed_away);
+          const sentTags = startedTags(message, thread).filter((t) => !t.handed_away);
           const ownerOfSent = message.to ?? (askedBy(message)?.author.kind === 'agent' ? askedBy(message)!.author : null);
           const tagNames = sentTags.map((t) => tagName(t, ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;
@@ -5140,7 +5139,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               </ArmScope>
             </article>,
           );
-          return before;
+          return withJoinedRun(before, message, thread, { local: !phone && remote !== true && !machine, machine, onChanged: onRunChanged });
         })}
         {threadMoves.end.map((move) => moveLine(move))}
         {reviewView && <ReviewViewNote view={reviewView} />}

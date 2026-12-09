@@ -23,6 +23,7 @@ export type RecipientWords = Pick<
   | 'recipientAlso'
   | 'recipientTagAnother'
   | 'recipientAddHead'
+  | 'recipientStartNew'
   | 'recipientOptions'
   | 'recipientRename'
   | 'recipientUnknownAgent'

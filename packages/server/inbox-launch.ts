@@ -93,7 +93,8 @@ import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
 import { inboxHostName, inboxId, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
-import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
+import { launchStoreView } from "./inbox-launch-view";
+import { inboxLaunchedSession, inboxRunOf,INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { derivePersonThreadSubject } from "@plannotator/core/inbox-questions";
@@ -397,7 +398,9 @@ export function createInboxLaunch(options: {
   now?: () => number;
   log?: (line: string) => void;
 }) {
-  const { store, json } = options;
+  // A reply's "Start a new one" reads as any launch: its added session's `to` and delivery (inbox-launch-view.ts).
+  const store = launchStoreView(options.store);
+  const { json } = options;
   const now = options.now ?? Date.now;
   /**
    * When this Inbox started: a launch from before it may have been waiting already (`waitedFromBefore`), and a wait
@@ -707,6 +710,13 @@ export function createInboxLaunch(options: {
   /** A thread's launched messages, oldest first: its root, when New message launched it, then each reply sent to a new session. */
   const launchesOf = (threadId: string): InboxMessage[] => store.launchedRoots().filter((m) => m.thread_id === threadId);
   /**
+   * The launches that can be the thread's own (its run line, row, Stop, Copy, `taken_over`): never a reply's "Start a new
+   * one" (`launch.joins`), a session that joined the thread beside its owner; its line is on the reply that started it.
+   */
+  const ownsThread = (m: InboxMessage) => !m.launch?.joins;
+  /** Each thread's own launch (`threadLaunch`'s, a routine's runs aside), for one pass over a list. */
+  const latestByThread = () => new Map(roots().filter(ownsThread).map((m) => [m.thread_id, m]));
+  /**
    * A session that is not launch `launchId`'s to take: another launch (deleted or not) started it, or its first message
    * here (one it wrote, or a person's that went to it) is in another thread than that launch's.
    */
@@ -730,7 +740,25 @@ export function createInboxLaunch(options: {
     return t3LaunchWriterOf(messages, { threadId: root.thread_id, agent: launch.agent, since: Date.parse(launch.started_at), own }, (session) => firsts.get(session)?.id ?? null, (session) => sessionElsewhere(session, launch.id));
   };
   /** The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root. */
-  const threadLaunch = (threadId: string): InboxMessage | undefined => store.scheduledRunOf(threadId) ?? launchesOf(threadId).at(-1) ?? store.message(threadId) ?? undefined;
+  const threadLaunch = (threadId: string): InboxMessage | undefined => store.scheduledRunOf(threadId) ?? launchesOf(threadId).filter(ownsThread).at(-1) ?? store.message(threadId) ?? undefined;
+  /** A launch's run line, with what the window's Trust folder reads (`owner`: the person who may trust it is asking). */
+  const lineWithTrust = (root: InboxMessage, host: LaunchHost, owner: boolean): InboxRun | null => {
+    const runLine = runOfRoot(root);
+    const launch = root.launch!;
+    // Trust that would cover home, or `/`: the how-to says to start in a project with its own repository.
+    // The home folder is never trusted: the how-to says to start in a folder inside it. Home in a repository rooted
+    // there carries both: this window reads the first, and a window from before it, which knows only the second, keeps
+    // that sentence rather than "run it here".
+    const line = !runLine?.untrusted
+      ? runLine
+      : {
+          ...runLine,
+          ...(trustHostOf(launch, host).trustCoversHome?.(launch) ? { trust_covers_home: true as const } : {}),
+          ...(samePlace(launch.folder, options.homeDir) ? { home_folder: true as const } : {}),
+        };
+    const offer = owner && line?.untrusted ? trustHostOf(launch, host).trustOffer?.(launch) : null;
+    return offer ? { ...line!, trust: { warning: offer.read().warning } } : line;
+  };
   /** The thread's root, when it was launched (not deleted) by a host of this Inbox. */
   const rootLaunchOf = (threadId: string): InboxMessage | undefined => {
     const root = store.message(threadId);
@@ -3229,20 +3257,21 @@ ${result.text}`);
         await Promise.race([Promise.all(reads), new Promise<void>((done) => (timer = setTimeout(done, RUN_FIRST_READ_WAIT_MS)))]);
         clearTimeout(timer);
       }
-      const runLine = runOfRoot(store.message(root.id)!);
-      // Trust that would cover home, or `/`: the how-to says to start in a project with its own repository.
-      // The home folder is never trusted: the how-to says to start in a folder inside it. Home in a repository rooted
-      // there carries both: this window reads the first, and a window from before it, which knows only the second, keeps
-      // that sentence rather than "run it here".
-      const line = !runLine?.untrusted
-        ? runLine
-        : {
-            ...runLine,
-            ...(trustHostOf(root.launch, host).trustCoversHome?.(root.launch) ? { trust_covers_home: true as const } : {}),
-            ...(samePlace(root.launch.folder, options.homeDir) ? { home_folder: true as const } : {}),
-          };
-      const offer = owner && line?.untrusted ? trustHostOf(root.launch, host).trustOffer?.(root.launch) : null;
-      return offer ? { ...line!, trust: { warning: offer.read().warning } } : line;
+      return lineWithTrust(store.message(root.id)!, host, owner);
+    },
+
+    /**
+     * The run line of each session a reply's "Start a new one" started into the thread (`launch.joins`), by that reply's
+     * id: Starting…, a failure with Try again, Stop. Never the thread's own line (`runOf`); none while live and idle.
+     */
+    joinedRuns(threadId: string, owner: boolean = false): Record<string, InboxRun> {
+      const runs: Record<string, InboxRun> = {};
+      for (const m of launchesOf(threadId)) {
+        const host = m.launch!.joins && !m.launch!.deleted_at ? hostOf(m.launch!) : null;
+        const line = host ? lineWithTrust(m, host, owner) : null;
+        if (line) runs[m.id] = line;
+      }
+      return runs;
     },
 
     /**
@@ -3388,7 +3417,7 @@ ${result.text}`);
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */
     rowDecorator(): <T extends InboxListRow>(row: T) => T {
       // One pass over the launches per list read, not one per row.
-      const latest = new Map(roots().map((m) => [m.thread_id, m]));
+      const latest = latestByThread();
       const pending = pendingOnePass();
       return (row) => inOnePass(() => decorate(row, latest.get(row.thread_id) ?? null), pending);
     },
@@ -3405,7 +3434,7 @@ ${result.text}`);
      * a hidden thread back). One pass over the launches per list read.
      */
     attentionSince(): (threadId: string) => string | null {
-      const latest = new Map(roots().map((m) => [m.thread_id, m]));
+      const latest = latestByThread();
       return (threadId) => {
         const root = latest.get(threadId);
         const run = root ? runOfRoot(root) : null;

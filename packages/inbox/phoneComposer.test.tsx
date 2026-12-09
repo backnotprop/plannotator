@@ -71,11 +71,14 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
+/** Nothing runs beside the thread's own agent and nothing can start: a one-agent thread draws no control (replyAddAgent.ts `pillShown`). */
+let alone = false;
 
 beforeEach(() => {
   if (!hasDom) return;
   savedFetch = globalThis.fetch;
   posted = [];
+  alone = false;
   setSessionLabels({});
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -87,9 +90,9 @@ beforeEach(() => {
       return Response.json({ questions: [] });
     }
     if (path.endsWith('/draft')) return Response.json({ draft: null });
-    if (path.includes('/taggable')) return Response.json({ serverSession: 's', owner: null, sessions: LIVE });
+    if (path.includes('/taggable')) return Response.json({ serverSession: 's', owner: null, sessions: alone ? LIVE.slice(0, 1) : LIVE });
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
-    if (path.startsWith('/api/inbox/sessions')) return Response.json(COMPOSE_SESSIONS);
+    if (path.startsWith('/api/inbox/sessions')) return Response.json(alone ? { ...COMPOSE_SESSIONS, launch: undefined } : COMPOSE_SESSIONS);
     if (path.includes('/sessions')) {
       const sessions = LIVE.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: true }));
       return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions });
@@ -168,7 +171,8 @@ const replies = () => posted.filter((p) => p.path.endsWith('/reply'));
 
 // ── the reply row, by state ──
 
-test.skipIf(!hasDom)('a phone, one agent: no agent control in the row (the paperclip, Skills, then Send), as on a computer; Send is the arrow', async () => {
+test.skipIf(!hasDom)('a phone, one agent and nothing to add or start: no agent control in the row (the paperclip, Skills, then Send), as on a computer; Send is the arrow', async () => {
+  alone = true;
   await openReply(ONE_AGENT(), true);
   const row = q('[data-reply-row][data-phone]')!;
   const order = [...row.querySelectorAll('[data-reply-attach], [data-reply-skills], [data-recipient], [data-reply-send]')].map((el) => [...el.attributes].find((a) => /^data-(reply-attach|reply-skills|recipient|reply-send)$/.test(a.name))!.name);
@@ -264,7 +268,8 @@ test.skipIf(!hasDom)('a phone: a tap outside the sheet closes it', async () => {
   expect(sheet()).toBeNull();
 });
 
-test.skipIf(!hasDom)('a computer: a one-agent thread has no recipient control, several agents get the chip and its list, and nothing of the phone is drawn', async () => {
+test.skipIf(!hasDom)('a computer: a one-agent thread with nothing to add or start has no recipient control, several agents get the chip and its list, and nothing of the phone is drawn', async () => {
+  alone = true;
   await openReply(ONE_AGENT(), false);
   expect(q('[data-recipient]')).toBeNull();
   expect(q('[data-agent-mark], [data-agent-pill], [data-sheet]')).toBeNull();
@@ -272,6 +277,7 @@ test.skipIf(!hasDom)('a computer: a one-agent thread has no recipient control, s
   expect(q('[data-reply-send] svg')).toBeNull();
   act(() => root?.unmount());
   host?.remove();
+  alone = false;
   await openReply(TWO_AGENTS(), false);
   const pill = q<HTMLButtonElement>('[data-recipient]')!;
   expect(pill.className).toBe('ib-rto-chip');
