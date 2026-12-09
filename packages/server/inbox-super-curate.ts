@@ -418,21 +418,19 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       }
       if (expired.length === 0) continue;
       ledger.setInFlightCurate(record.id, keep);
-      for (const ticket of expired) {
-        expiredCount += 1;
-        if (ticket.launch_id && deps.launcher?.stopEphemeral) {
-          try {
-            await deps.launcher.stopEphemeral(ticket.launch_id);
-          } catch {
-            // Best-effort cleanup on timed-out ephemeral launch.
-          }
-        }
-      }
+      // Brought first, readers stopped after and never waited on: a stop takes seconds (the host's stop, then its
+      // remove), and an Inbox that quit during that wait had taken these events out of flight without bringing them.
       failSafeSurfaceBatch(
         record,
         expired.map((t) => ({ event: t.event, count: t.count, ticketId: t.id })),
         "Reading agent did not decide within 10 minutes — brought as-is.",
       );
+      for (const ticket of expired) {
+        expiredCount += 1;
+        if (ticket.launch_id && deps.launcher?.stopEphemeral) {
+          void Promise.resolve(deps.launcher.stopEphemeral(ticket.launch_id)).catch(() => {});
+        }
+      }
     }
     scheduleNextTimeoutCheck();
     return expiredCount;

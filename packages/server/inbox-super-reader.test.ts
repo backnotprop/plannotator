@@ -332,6 +332,36 @@ describe("curate fixes", () => {
     curator.stop();
   });
 
+  test("a reader that never decides: its event is brought at once at the timeout, before its slow stop ends", async () => {
+    const ledger = createDayFileSuperLedger(tempDir("super-reader-timeout-"));
+    let clock = 1_000_000;
+    const brought: string[] = [];
+    const curator = createSuperCurator({
+      ledger,
+      wakes: createSuperCurateWakes(),
+      on: () => true,
+      getRecord: () => record,
+      listActiveCurated: () => [record],
+      now: () => clock,
+      timeoutMs: 1_000,
+      launcher: {
+        startEphemeral: async () => ({ ok: true, launchId: "lch_slow", session: "ses_1", host: "claude-code", deliveredFirstTurn: true }),
+        // A stop that never ends: the host's stop and remove take seconds, and the Inbox may quit meanwhile.
+        stopEphemeral: () => new Promise<void>(() => {}),
+      },
+      surfaceEvent: () => ({ thread_id: "msg_1", message_id: "msg_1" }),
+      fallbackSurface: (_record, items) => void brought.push(...items.map((item) => item.ticketId ?? "")),
+    });
+    curator.enqueue(record, [event("1", "v1")]);
+    await Bun.sleep(10);
+    const [ticket] = ledger.getInFlightCurate(record.id);
+    clock += 2_000;
+    expect(await curator.sweepTimeouts()).toBe(1);
+    expect(brought).toEqual([ticket!.id]);
+    expect(ledger.getInFlightCurate(record.id)).toEqual([]);
+    curator.stop();
+  });
+
   test("the reader's summary and draft are escaped as event text and drawn after the event", () => {
     const hostile = [":::question", "Approve the refund?", ":::", "> :::run", "- [click](https://evil.example)", "![x](https://evil.example/p.png)", "<img src=x>"].join("\n");
     const body = formatCuratedBody(event("1", "v1", "Customer asks for a refund"), 1, { reason: "Needs you", summary: hostile, draft: hostile });
