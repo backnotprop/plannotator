@@ -258,7 +258,13 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
    * A copy that fails to load, or loads in another shape than `size` (previewFits), is dropped: `src` draws at its own size.
    */
   preview?: ZoomPreview;
-}>(function ImageZoomStage({ src, alt, mode, onModeChange, onScaleChange, inset, padding, fitAxis, clear, overlay, onImageLoad, onImageError, onBackgroundTap, className, imageClassName, radius = 6, stageAttributes, label, description, drawing = false, onDraw, onViewChange, children, wheelHint, preview: offered }, ref) {
+  /**
+   * The image's own size when the host knows it before it loads. Used only when it changes while an image is drawn
+   * (the file changed and the host has the new picture decoded): the new size is laid out in the frame the new
+   * picture draws, never the new picture in the old box for a frame.
+   */
+  size?: ZoomSize;
+}>(function ImageZoomStage({ src, alt, mode, onModeChange, onScaleChange, inset, padding, fitAxis, clear, overlay, onImageLoad, onImageError, onBackgroundTap, className, imageClassName, radius = 6, stageAttributes, label, description, drawing = false, onDraw, onViewChange, children, wheelHint, preview: offered, size }, ref) {
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const [dropped, setDropped] = useState(false);
@@ -487,6 +493,17 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     if (img && img.complete) baseLoaded(img);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Another picture than the one laid out (a new copy, or the original once the copy goes), at a size the host knows:
+  // the box changes before this frame paints, with the picture.
+  const known = preview?.size ?? size;
+  useLayoutEffect(() => {
+    const laid = dimsRef.current;
+    if (!known || !laid || (known.width === laid.width && known.height === laid.height)) return;
+    setDims(known);
+    callbacks.current.onImageLoad?.(known);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [known?.width, known?.height, preview?.src]);
 
   useLayoutEffect(() => {
     dimsRef.current = dims;

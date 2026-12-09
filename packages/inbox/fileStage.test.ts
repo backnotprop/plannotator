@@ -10,6 +10,7 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { DESKTOP_BUDGET, FileStage, SMALL_BUDGET, StageCache, type StageBudget, type StageDeps, type StagedFile } from './fileStage';
 import { viewerCopy } from './fittedImage';
+import { askPicture, forgetPictures, pictureNow } from './pictureNow';
 
 function file(id: string, name: string, kind: string, extra: Partial<InboxAttachmentState> = {}): InboxAttachmentState {
   return {
@@ -51,13 +52,14 @@ interface FakePicture {
 }
 
 /** A stage with every outside thing stood in for: reads counted and held, idle time run by hand. */
-function world(options: { budget?: StageBudget; saveData?: boolean; fitted?: StageDeps['fitted'] } = {}) {
+function world(options: { budget?: StageBudget; saveData?: boolean; fitted?: StageDeps['fitted']; ask?: StageDeps['ask'] } = {}) {
   const requests: { id: string; signal?: AbortSignal; answer(text?: string, sha?: string): void }[] = [];
   const idles: Array<() => void> = [];
   const pictures: FakePicture[] = [];
   const stage = new FileStage({
     budget: options.budget ?? DESKTOP_BUDGET,
     fitted: options.fitted,
+    ask: options.ask,
     saveData: () => options.saveData === true,
     drawReady: async () => {},
     idle: (run) => {
@@ -347,6 +349,37 @@ test('a change while a read is in flight: kept under the hash the Inbox read, an
   expect(drawn).toEqual(['# Plan v2']);
 });
 
+test('a neighbour is asked about before it is read ahead: a file changed on disk since the window heard is read ahead as it is now, and a step there draws that, at its size', async () => {
+  const NEW = 'n'.repeat(64);
+  const realFetch = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method} ${url}`);
+    return new Response(null, { headers: { etag: `"${NEW}"`, 'x-image-width': '2000', 'x-image-height': '3000' } });
+  }) as unknown as typeof fetch;
+  forgetPictures();
+  try {
+    const box = { width: 700, height: 440 };
+    // The window still holds the poster as the bytes sent (3840 x 2160); on disk it is now a 2000 x 3000 picture.
+    const w = world({ fitted: fitted(box, 2), ask: (attachment) => askPicture(`/attachments/${attachment.id}/image`, attachment) });
+    w.stage.open(notes, 'current', [at(big)]);
+    w.stage.shown();
+    await w.idleTime();
+    expect(asked).toEqual(['HEAD /attachments/att_big/image']);
+    // Fit draws it 293 CSS pixels wide (587 at 2x): the new bytes' 800 copy, by their hash, not the old bytes' 1600.
+    const drawn = `/attachments/att_big/image?w=800&h=${NEW}`;
+    expect(w.pictures.map((p) => p.src)).toEqual([drawn]);
+    // The step: the viewer chooses that same decoded copy, laid out at the new size, with no request of its own.
+    expect(viewerCopy('/attachments/att_big/image', big, 'current', box, 2, false)?.src).toBe(drawn);
+    expect(pictureNow(big, 'current')).toEqual({ sha256: NEW, width: 2000, height: 3000 });
+    // Its version sent is still the bytes sent.
+    expect(pictureNow(big, 'sent')).toEqual({ sha256: 's'.repeat(64), width: 3840, height: 2160 });
+  } finally {
+    globalThis.fetch = realFetch;
+    forgetPictures();
+  }
+});
+
 test('with fitted copies a picture is read ahead at the copy the viewer draws, counted at the copy\'s size, and a phone no longer skips a 4K original', async () => {
   // The viewer's box on a 2x desktop (700 x 440 CSS) and on a 3x phone (366 x 600): the same choice the viewer makes.
   const desk = world({ fitted: fitted({ width: 700, height: 440 }, 2) });
@@ -364,7 +397,8 @@ test('with fitted copies a picture is read ahead at the copy the viewer draws, c
   phone.stage.open(notes, 'current', [at(shot), at(big)]);
   phone.stage.shown();
   await phone.idleTime();
-  expect(phone.pictures.map((p) => p.src)).toEqual([`/attachments/att_shot/image?w=800&h=${'s'.repeat(64)}`, `/attachments/att_big/image?w=800&h=${'s'.repeat(64)}`]);
+  // At 3x, 366 CSS pixels are 1098 device pixels: the 1440-wide screenshot draws as itself, the poster from its 1600 copy.
+  expect(phone.pictures.map((p) => p.src)).toEqual(['/attachments/att_shot/image', `/attachments/att_big/image?w=1600&h=${'s'.repeat(64)}`]);
   for (const picture of phone.pictures) picture.finish();
   await phone.idleTime();
   expect(phone.stage.state.pictures).toBe(2);

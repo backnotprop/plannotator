@@ -29,6 +29,7 @@ import type { AttachmentView } from './api';
 import { CODE_HIGHLIGHT_MAX_CHARS, inboxViewKind } from './attachments';
 import type { InboxFileSource } from './fileSource';
 import { viewerCopy } from './fittedImage';
+import { askPicture } from './pictureNow';
 export { viewerImageUrl } from './fittedImage';
 import { isPhone } from './phone';
 import { attachmentDrawReady } from './threadDrawReady';
@@ -197,6 +198,8 @@ export interface StageDeps {
   saveData?(): boolean;
   /** A new picture element. Default: `new Image()`. */
   image?(): HTMLImageElement;
+  /** Asks the Inbox what a picture is now, before it is read ahead (pictureNow.ts askPicture). Default: nothing asked. */
+  ask?(attachment: InboxAttachmentState): Promise<unknown>;
 }
 
 /** A picture drawn from a copy is read ahead up to the Inbox's scaling caps (inbox-image-scale.ts: 32 MiB, 50 MP); past them it would send the original. */
@@ -489,14 +492,23 @@ export class FileStage {
     return entry;
   }
 
-  private startPicture(key: string, { attachment, version }: StagedFile): void {
+  private startPicture(key: string, file: StagedFile): void {
     const img = this.deps.image?.() ?? new Image();
     img.decoding = 'async';
     (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'low';
-    const copy = this.deps.fitted?.(attachment, version) ?? null;
-    img.src = copy?.src ?? this.deps.imageUrl(attachment, version);
     this.loading.set(key, img);
     const generation = this.generation;
+    // The file as it is now first (one HEAD): a file changed on disk since the window heard is read ahead as it is,
+    // and the viewer draws that, at its size, when the person steps there (pictureNow.ts).
+    const asked = file.version === 'current' && this.deps.ask ? this.deps.ask(file.attachment).catch(() => {}) : Promise.resolve();
+    void asked.then(() => {
+      if (this.loading.get(key) === img && generation === this.generation) this.decodePicture(key, file, img, generation);
+    });
+  }
+
+  private decodePicture(key: string, { attachment, version }: StagedFile, img: HTMLImageElement, generation: number): void {
+    const copy = this.deps.fitted?.(attachment, version) ?? null;
+    img.src = copy?.src ?? this.deps.imageUrl(attachment, version);
     const decoded =
       typeof img.decode === 'function'
         ? img.decode()
@@ -536,6 +548,7 @@ export function useFileStage(source: InboxFileSource): FileStage {
         read: (attachment, version, signal) => sourceRef.current.view(attachment, version, signal),
         imageUrl: (attachment, version) => sourceRef.current.imageUrl(attachment, version),
         fitted: (attachment, version) => viewerCopy(sourceRef.current.imageUrl(attachment, version), attachment, version),
+        ask: (attachment) => askPicture(sourceRef.current.imageUrl(attachment, 'current'), attachment),
       }),
   );
   useEffect(() => () => stage.release(), [stage]);

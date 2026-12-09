@@ -1,11 +1,11 @@
 /**
  * The copy of a picture the viewer draws at Fit (and the read-ahead decodes, fileStage.ts): the smallest of the
  * Inbox's scaled widths that still covers the picture's drawn size on this screen (its CSS size at Fit times the
- * device's pixel ratio, at most 2), so a 2880-wide screenshot shown 700 pixels wide decodes about 6 MB instead of
- * 21 MB. The original when no copy is smaller than the picture, when the copy would have to be larger than the
- * picture (never upscaled), for a picture whose size is not recorded or no longer describes the bytes drawn (a file
- * changed on disk since it was sent: recordedSizeHolds), and for anything but a PNG or a JPEG (an SVG
- * stays sharp at any size, a GIF moves). The viewer swaps to the original once a zoom asks for more pixels than the
+ * device's pixel ratio, at most 3: a 3x phone gets every device pixel it shows), so a 2880-wide screenshot shown 700
+ * pixels wide decodes about 6 MB instead of 21 MB. The original when no copy is smaller than the picture, when the
+ * copy would have to be larger than the picture (never upscaled), for a picture whose size is not known (not recorded,
+ * or a file changed on disk the Inbox has not described yet: pictureNow.ts), and for anything but a PNG or a JPEG (an
+ * SVG stays sharp at any size, a GIF moves). The viewer swaps to the original once a zoom asks for more pixels than the
  * copy has (ui's ImageZoomStage `preview`), so Actual size always shows the original's own pixels.
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -14,11 +14,12 @@ import type { FitAxis, ZoomPreview } from '@plannotator/ui/components/ImageZoomS
 import { imageFitAxis } from './attachments';
 import { scaledImageUrl } from './images';
 import { isPhone } from './phone';
+import { askPicture, etagSha, pictureNow } from './pictureNow';
 
 /** The Inbox's copy widths the viewer may draw (packages/server/inbox-image-scale.ts serves them; 1600 and 800 are made when a picture is stored). */
 export const VIEWER_COPY_WIDTHS = [800, 1600] as const;
-/** The pixel ratio a copy is chosen for, at most (a 3x phone draws a 2x copy). */
-export const MAX_COPY_RATIO = 2;
+/** The pixel ratio a copy is chosen for, at most (a 3x phone's copy covers all its device pixels). */
+export const MAX_COPY_RATIO = 3;
 
 export interface FitBox {
   width: number;
@@ -62,15 +63,6 @@ export function fittedImage(url: string, picture: Picture, sha256: string | null
   return { src: sha256 ? `${scaled}&h=${sha256}` : scaled, width };
 }
 
-/**
- * Whether the bytes a version draws are the bytes the recorded width and height describe (read when the picture was
- * sent): the version sent, or the file as it is now while it is still those bytes. A file changed on disk may be
- * another size, so it is drawn as itself, never a copy laid out at the old size.
- */
-export function recordedSizeHolds(attachment: Pick<InboxAttachmentState, 'sent_sha256' | 'current'>, version: 'current' | 'sent'): boolean {
-  return version === 'sent' || (attachment.current !== null && attachment.current.sha256 === attachment.sent_sha256);
-}
-
 function phoneNow(): boolean {
   try {
     return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && isPhone();
@@ -81,44 +73,66 @@ function phoneNow(): boolean {
 
 /**
  * The copy the viewer draws an attachment from at Fit (and the read-ahead decodes, and the swipe's neighbour picture
- * shows), or null for the original: only while the recorded size holds (recordedSizeHolds), chosen for the viewer's
- * Fit axis. The address names the sent bytes' hash (`h`), which are the bytes drawn.
+ * shows), or null for the original: chosen for the viewer's Fit axis from the bytes the version draws and their size
+ * (pictureNow.ts: the recorded size while the file is the bytes sent, else what the Inbox last said of it). The
+ * address names those bytes' hash (`h`).
  */
 export function viewerCopy(url: string, attachment: InboxAttachmentState, version: 'current' | 'sent', box = viewerBox(), ratio = copyRatio(), phone = phoneNow()): { src: string; width: number } | null {
-  const { width, height } = attachment;
-  if (!width || !height || !recordedSizeHolds(attachment, version)) return null;
-  return fittedImage(url, attachment, attachment.sent_sha256, box, ratio, imageFitAxis({ width, height }, phone));
+  const now = pictureNow(attachment, version);
+  if (!now) return null;
+  return fittedImage(url, { name: attachment.name, width: now.width, height: now.height }, now.sha256, box, ratio, imageFitAxis(now, phone));
 }
 
 /** Whether an image route's ETag (`"<sha256>"`) names these bytes. */
 export function etagNames(etag: string | null, sha256: string): boolean {
-  return etag !== null && etag.replace(/^W\//, '').replace(/"/g, '') === sha256;
+  return etagSha(etag) === sha256;
+}
+
+/** What the viewer draws at Fit: the copy (ui's ImageZoomStage `preview`), or none; and the picture's own size when known. */
+export interface ViewerDraw {
+  preview: ZoomPreview | undefined;
+  size: { width: number; height: number } | undefined;
+}
+
+/** Loads and decodes a picture before it is drawn (a failure is left to the viewer). */
+function decoded(url: string): Promise<void> {
+  if (typeof Image === 'undefined') return Promise.resolve();
+  const img = new Image();
+  img.src = url;
+  return typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve();
 }
 
 /**
- * The viewer's preview (ui's ImageZoomStage `preview`) for a picture, chosen once its stage is measured. The file as
- * it is now may have changed on disk without the window hearing (its record refreshes on a thread record or focus,
- * and the copy's address is cached for good): once the picture is `shown`, in idle time, one HEAD of the original
- * asks the Inbox for its hash, and a hash that is not the sent bytes' drops the copy, so the original draws, at its
- * own size. The step itself makes no request for it.
+ * The viewer's copy for a picture, chosen once its stage is measured. The file as it is now may have changed on disk
+ * without the window hearing (its record refreshes on a thread record or focus); a step to a neighbour the read-ahead
+ * asked about already draws what the Inbox said (pictureNow.ts). Once the picture is `shown`, in idle time, one HEAD
+ * of the original asks again; another hash is drawn only once its picture has decoded, and with its size, so the box
+ * and the picture change in one frame (never the new picture in the old box). With no size in the answer, the copy
+ * goes and the original draws at its own size. The step itself makes no request for it.
  */
-export function useViewerCopy(src: string, attachment: InboxAttachmentState, version: 'current' | 'sent', measured: boolean, shown: boolean, phone: boolean): ZoomPreview | undefined {
+export function useViewerCopy(src: string, attachment: InboxAttachmentState, version: 'current' | 'sent', measured: boolean, shown: boolean, phone: boolean): ViewerDraw {
   const [stale, setStale] = useState<string | null>(null);
-  const holds = recordedSizeHolds(attachment, version);
+  const [, heardMore] = useState(0);
+  const now = pictureNow(attachment, version);
   const preview = useMemo<ZoomPreview | undefined>(() => {
-    if (!measured || !attachment.width || !attachment.height) return undefined;
+    if (!measured || !now) return undefined;
     const copy = viewerCopy(src, attachment, version, viewerBox(), copyRatio(), phone);
-    return copy ? { ...copy, size: { width: attachment.width, height: attachment.height }, ratio: copyRatio() } : undefined;
+    return copy ? { ...copy, size: { width: now.width, height: now.height }, ratio: copyRatio() } : undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, measured, holds]);
+  }, [src, measured, now?.sha256, now?.width, now?.height]);
+  const drawn = now?.sha256 ?? null;
+  // An original draws the file as it is now by itself (its address is revalidated); a copy names a hash.
   const recheck = preview !== undefined && version === 'current' && shown;
   useEffect(() => {
-    if (!recheck || typeof fetch !== 'function') return;
+    if (!recheck) return;
     const abort = new AbortController();
     const run = () =>
-      fetch(src, { method: 'HEAD', cache: 'no-store', signal: abort.signal })
-        .then((answer) => {
-          if (answer.ok && answer.headers.get('etag') && !etagNames(answer.headers.get('etag'), attachment.sent_sha256)) setStale(src);
+      askPicture(src, attachment, abort.signal)
+        .then(async (answer) => {
+          if (!answer || answer.sha256 === drawn || abort.signal.aborted) return;
+          if (!answer.size) return setStale(src);
+          await decoded(viewerCopy(src, attachment, version, viewerBox(), copyRatio(), phone)?.src ?? src);
+          if (!abort.signal.aborted) heardMore((n) => n + 1);
         })
         .catch(() => {});
     const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback(run, { timeout: 2000 }) : setTimeout(run, 200);
@@ -127,8 +141,10 @@ export function useViewerCopy(src: string, attachment: InboxAttachmentState, ver
       if (typeof requestIdleCallback === 'function') cancelIdleCallback(idle as number);
       else clearTimeout(idle as ReturnType<typeof setTimeout>);
     };
-  }, [recheck, src, attachment.sent_sha256]);
-  return stale === src ? undefined : preview;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recheck, src, drawn]);
+  if (stale === src) return { preview: undefined, size: undefined };
+  return { preview, size: now ? { width: now.width, height: now.height } : undefined };
 }
 
 /**

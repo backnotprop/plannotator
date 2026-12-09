@@ -164,6 +164,29 @@ test.skipIf(!hasDom)('Actual size swaps to the original, and the copy stays on s
   expect(loads).toEqual([{ width: 2880, height: 1800 }]);
 });
 
+test.skipIf(!hasDom)('a file found changed after it was drawn: the new picture and its box change in the same commit, before any load', async () => {
+  const loads: Array<{ width: number; height: number }> = [];
+  const { copy } = await mount(loads);
+  expect(copy.style.width).toBe('2880px');
+  const swapTo = (preview: ZoomPreview | undefined, size: { width: number; height: number }) =>
+    act(async () =>
+      root!.render(<ImageZoomStage src="/picture.png" preview={preview} size={size} alt="A screenshot" label="Image: a screenshot" mode="fit" onModeChange={() => {}} padding={0} onImageLoad={(s) => loads.push(s)} />),
+    );
+  // A new copy (the host decoded it first): never the new picture in the old 2880 x 1800 box for a frame.
+  await swapTo({ src: '/picture.png?w=800&h=new', width: 800, size: { width: 1000, height: 2000 }, ratio: 2 }, { width: 1000, height: 2000 });
+  expect(copy.getAttribute('src')).toBe('/picture.png?w=800&h=new');
+  expect([copy.style.width, copy.style.height, copy.style.opacity]).toEqual(['1000px', '2000px', '1']);
+  // No copy for the new picture (smaller than any copy): the original at the size the host was told, at once.
+  await swapTo(undefined, { width: 334, height: 669 });
+  expect(copy.getAttribute('src')).toBe('/picture.png');
+  expect([copy.style.width, copy.style.height, copy.style.opacity]).toEqual(['334px', '669px', '1']);
+  expect(loads).toEqual([
+    { width: 2880, height: 1800 },
+    { width: 1000, height: 2000 },
+    { width: 334, height: 669 },
+  ]);
+});
+
 test.skipIf(!hasDom)('an original that fails to load leaves the copy on screen', async () => {
   const { stage, copy } = await mount([]);
   await act(async () => render('actual', []));

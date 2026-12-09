@@ -296,7 +296,7 @@ export function ImageAttachmentView({
     return () => query.removeEventListener?.('change', read);
   }, []);
   // At Fit a copy about the drawn size while the recorded size holds; the original once a zoom needs it (fittedImage.ts).
-  const preview = useViewerCopy(src, attachment, version, pad !== null, natural !== null, phone);
+  const drawn = useViewerCopy(src, attachment, version, pad !== null, natural !== null, phone);
 
   // Ctrl + wheel (a pinch) and Safari's gesture events over the size bar or the
   // chip must not zoom the page; the stage zooms the image from its own listeners.
@@ -540,12 +540,17 @@ export function ImageAttachmentView({
           </div>
         )}
         <div className="ib-imgbar">
-          {natural && <span className="ib-imgsize">{`${natural.width} × ${natural.height}`}</span>}
-          {natural && scale !== null && (
+          {/* Both read-outs keep their room from the first frame (inbox.css), so the bar never moves when the size arrives. */}
+          <span className="ib-imgsize" aria-hidden={natural ? undefined : true} data-image-size="">
+            {natural ? `${natural.width} × ${natural.height}` : ''}
+          </span>
+          {natural && scale !== null ? (
             <span className="ib-imgsize ib-imgzoom" data-image-zoom="">
               <span className="sr-only">Zoom </span>
               {zoomPercent(scale)}
             </span>
+          ) : (
+            <span className="ib-imgsize ib-imgzoom" aria-hidden="true" />
           )}
           <Tip content={mode === 'fit' ? 'Show the image at its own size' : 'Fit the image to the pane'}>
             <button
@@ -571,7 +576,8 @@ export function ImageAttachmentView({
               ref={zoomRef}
               key={src}
               src={src}
-              preview={preview}
+              preview={drawn.preview}
+              size={drawn.size}
               alt={attachment.name}
               label={`Image: ${attachment.name}`}
               mode={mode}

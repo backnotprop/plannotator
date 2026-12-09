@@ -3282,8 +3282,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* A narrow column wraps the Download button under the words instead of squeezing them to a word a line (a phone has its own rule). */
 .ib-view:not(.ib-phone) .ib-att-t.ib-dlcard { flex-wrap: wrap; }
 .ib-view:not(.ib-phone) .ib-att-t.ib-dlcard .ib-att-text { flex: 1 1 240px; }
-.ib-imgbar .ib-imgsize { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 0 8px; font-variant-numeric: tabular-nums; }
-.ib-imgbar .ib-imgzoom { min-width: 4ch; text-align: right; padding: 0 4px 0 0; }
+/* Room for "12345 × 12345" and "800%" from the first frame: the bar keeps its width when the size arrives and as the zoom changes. */
+.ib-imgbar .ib-imgsize { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 0 8px; font-variant-numeric: tabular-nums; min-width: calc(12.5ch + 16px); text-align: center; white-space: nowrap; }
+.ib-imgbar .ib-imgzoom { min-width: calc(5ch + 4px); text-align: right; padding: 0 4px 0 0; }
 
 /* ───────────── Replaced questions (design record, not in this repo; direction A "Quiet") ───────────── */
 /* The old card keeps the answer card's frame (ui QuestionBlock's values) with no controls. */

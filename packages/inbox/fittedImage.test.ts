@@ -6,7 +6,7 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { etagNames, fittedCopyWidth, fittedImage, recordedSizeHolds, viewerCopy, viewerImageUrl } from './fittedImage';
+import { etagNames, fittedCopyWidth, fittedImage, viewerCopy, viewerImageUrl } from './fittedImage';
 
 const picture = (name: string, width?: number, height?: number) => ({ name, width, height }) as Pick<InboxAttachmentState, 'name' | 'width' | 'height'>;
 const screenshot = picture('checkout.png', 2880, 1800);
@@ -19,10 +19,8 @@ const URL_NOW = '/api/inbox/attachments/att_1/image';
 
 test('a copy only while the recorded size describes the bytes drawn: the sent version, or the file still those bytes', () => {
   const box = { width: 700, height: 600 };
-  expect(recordedSizeHolds(attached(SENT), 'current')).toBe(true);
   expect(viewerCopy(URL_NOW, attached(SENT), 'current', box, 2, false)?.src).toBe(`${URL_NOW}?w=1600&h=${SENT}`);
-  // Changed on disk (an overwritten screenshot may be another size): drawn as itself, laid out at its own size.
-  expect(recordedSizeHolds(attached('c'.repeat(64)), 'current')).toBe(false);
+  // Changed on disk (an overwritten screenshot may be another size) and its size not heard: drawn as itself, laid out at its own size.
   expect(viewerCopy(URL_NOW, attached('c'.repeat(64)), 'current', box, 2, false)).toBeNull();
   expect(viewerImageUrl(URL_NOW, attached('c'.repeat(64)), 'current')).toBe(URL_NOW);
   // Its sent version is still the bytes the size was read from.
@@ -55,10 +53,24 @@ test('the smallest copy that covers the drawn size times the pixel ratio', () =>
   // A desktop pane 700 CSS wide: 700 at 1x needs 800; at 2x needs 1400, so 1600.
   expect(fittedCopyWidth(screenshot, { width: 700, height: 600 }, 1)).toBe(800);
   expect(fittedCopyWidth(screenshot, { width: 700, height: 600 }, 2)).toBe(1600);
-  // A phone 366 CSS wide at 3x is chosen for 2x: 732, so 800.
-  expect(fittedCopyWidth(screenshot, { width: 366, height: 700 }, 3)).toBe(800);
+  // A phone 366 CSS wide at 3x covers 1098 device pixels: the 1600 copy, never the 800 upscaled.
+  expect(fittedCopyWidth(screenshot, { width: 366, height: 700 }, 3)).toBe(1600);
   // Fit is bound by the height too: a short box draws the picture narrower.
   expect(fittedCopyWidth(screenshot, { width: 2000, height: 200 }, 2)).toBe(800);
+});
+
+test('a copy is never smaller than the device pixels it covers, up to a pixel ratio of 3', () => {
+  const wide = picture('page.png', 4000, 1000);
+  const box = (width: number) => ({ width, height: 2000 });
+  // At 3x: 266 CSS pixels are 798 device pixels (the 800 copy); 267 are 801 (the 1600); 533 are 1599, 534 are 1602 (the original).
+  expect(fittedCopyWidth(wide, box(266), 3)).toBe(800);
+  expect(fittedCopyWidth(wide, box(267), 3)).toBe(1600);
+  expect(fittedCopyWidth(wide, box(533), 3)).toBe(1600);
+  expect(fittedCopyWidth(wide, box(534), 3)).toBeNull();
+  // A ratio past 3 is chosen for 3: 450 CSS pixels at 4x pick the copy 3x needs (1350: the 1600), not the original.
+  expect(fittedCopyWidth(wide, box(450), 4)).toBe(1600);
+  // A copy as wide as the picture or wider is never asked for: a 1500-wide picture at 3x x 366 draws the original.
+  expect(fittedCopyWidth(picture('narrow.png', 1500, 3000), { width: 366, height: 6000 }, 3)).toBeNull();
 });
 
 test('the original when no copy covers the drawn size, and never a copy as wide as the picture or wider', () => {
