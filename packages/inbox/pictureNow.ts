@@ -59,6 +59,9 @@ export function etagSha(etag: string | null): string | null {
  */
 export async function askPicture(url: string, attachment: Pick<Recorded, 'id' | 'current'>, signal?: AbortSignal): Promise<{ sha256: string; size: boolean } | null> {
   if (typeof fetch !== 'function') return null;
+  // Only a picture the Inbox serves can be asked about: a blob: or data: address (the tour's own pictures, a picture
+  // not yet sent) is the bytes themselves, cannot change under the window, and a browser refuses a HEAD of it.
+  if (/^(blob|data):/i.test(url)) return null;
   const answer = await fetch(url, { method: 'HEAD', cache: 'no-store', signal });
   const sha256 = answer.ok ? etagSha(answer.headers.get('etag')) : null;
   if (!sha256) return null;

@@ -457,3 +457,19 @@ test('releasing the stage (the pane closed) aborts what is in flight and keeps n
   expect(w.stage.state.pictures).toBe(0);
   expect(w.idles).toHaveLength(0);
 });
+
+test("a picture the window holds itself (a blob: or data: address) is never asked about: nothing is sent", async () => {
+  const saved = globalThis.fetch;
+  const sent: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    sent.push(String(input));
+    return new Response(null, { headers: { etag: '"abc"' } });
+  }) as typeof fetch;
+  try {
+    expect(await askPicture('blob:24305c28-f897-405e-b561-472912b051d8', { id: 'att_tour' } as Parameters<typeof askPicture>[1])).toBeNull();
+    expect(await askPicture('data:image/png;base64,AAAA', { id: 'att_data' } as Parameters<typeof askPicture>[1])).toBeNull();
+    expect(sent).toEqual([]);
+  } finally {
+    globalThis.fetch = saved;
+  }
+});
