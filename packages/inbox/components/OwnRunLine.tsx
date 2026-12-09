@@ -33,7 +33,8 @@ export function OwnRunLine({ run, own, machine, onChanged }: { run: InboxRun; ow
   return (
     <div className="ib-run" data-run={run.state} data-run-own={own.link} tabIndex={-1}>
       <span className="ib-run-main">
-        {spinning ? <span className="ib-run-spin" aria-hidden="true" /> : own.link === 'failed' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
+        {/* Connected has no mark: the Inbox can't tell a turn from rest there, and a square would read as a checkbox. */}
+        {spinning ? <span className="ib-run-spin" aria-hidden="true" /> : own.link === 'failed' ? <Icon name="warn" size={14} /> : own.link === 'stopped' ? <span className="ib-run-stopmark" aria-hidden="true" /> : null}
         <span className="ib-run-text" role={own.link === 'failed' ? 'status' : undefined}>
           {inboxOwnRunWords(own.name, own.link, run.cause, own.stop_command)}
         </span>

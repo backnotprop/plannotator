@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxComposeStartIn, InboxDraft, InboxDraftStartPlace, InboxStartIn, InboxStartInPlace, InboxStartPlaces } from '@plannotator/core/inbox-types';
+import { isInboxStartInOwn } from '@plannotator/core/inbox-own-start';
 import { get } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { startInDefault, startInOffered, startInPlace, startInRows, startInRuntime, startInUsable } from './startIn';
@@ -92,6 +93,8 @@ export function useStartsIn(
     });
   };
   return {
+    /** It starts by the person's own start command (config.json `inboxStarts`): no folder of this computer's agent is trusted or started. */
+    own: offered && isInboxStartInOwn(chosen),
     open: offered && open,
     close,
     /** The draft's "Starts in", as one key (a changed one makes the draft dirty). */
