@@ -373,10 +373,12 @@ export const INBOX_THREAD_RULE = "One thread per work stream, unless the person 
  * over-specify it; instructions to a model are kept to the spirit. Fixed
  * text, one wording everywhere: the agent tool's lead, the Inbox's server
  * instructions, the reminder, the note, `plannotator inbox --help` and the
- * skill (tests/inbox-guidance-parity.test.ts).
+ * skill (tests/inbox-guidance-parity.test.ts). Reworded by the owner on
+ * 2026-12-09 (still no ban on progress): say it succinctly and high level,
+ * since the person's attention is limited, and keep the checklist current.
  */
 export const INBOX_FOLLOW_THROUGH_RULE =
-  "Be proactive about Inbox updates and about replying to the person through the Inbox when you think they would want you to. Don't withhold important updates or decisions, and don't batch updates to send later: proactivity is better than procrastination."
+  "Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current."
 
 /** A subagent's results go to the agent that started it, not to the person. Fixed text. */
 export const INBOX_SUBAGENT_RULE = "If another agent started you, report to it instead."
