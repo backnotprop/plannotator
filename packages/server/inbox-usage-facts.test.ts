@@ -138,8 +138,30 @@ describe("inboxUsageFacts", () => {
     expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: true }) })["inbox.caps.checklist"]).toBe(1);
   });
 
+  test("a Super Thread's event lines (hidden experimental `super`) are not agents' messages or pictures", () => {
+    const deps = seeded(11, 6);
+    const before = inboxUsageFacts(DAY, deps);
+    const input = deps.store.decisionDataInput();
+    const line = {
+      id: "msg_super_1",
+      thread_id: "msg_t0",
+      reply_to: "msg_t0",
+      created_at: `${DAY}T15:00:00Z`,
+      resolved_at: null,
+      body: SECRETS[3],
+      author: { kind: "agent", host: "github", session: null, name: SECRETS[0] },
+      inline_images: [{ kind: "image", ref: "a.png" }],
+      super_event: { source: "github", key: SECRETS[5] },
+    } as any;
+    const store: UsageFactsStore = { ...deps.store, decisionDataInput: () => ({ ...input, messages: [...input.messages, line] }) };
+    const after = inboxUsageFacts(DAY, { ...deps, store });
+    for (const fact of ["inbox.messages.agent", "inbox.messages.with_picture", "inbox.artifacts.inline_images"]) {
+      expect({ fact, n: after[fact] }).toEqual({ fact, n: before[fact] });
+    }
+  });
+
   test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
-    // Experimental features waiting on the next usage schema version (#4764 owns v3);
+    // Hidden experimental features not in the report (version 3 does not add them; a later version would);
     // the assertion below fails as soon as one is added to USAGE_INBOX_CAPS so this list stays temporary.
     const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super"];
     const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;
