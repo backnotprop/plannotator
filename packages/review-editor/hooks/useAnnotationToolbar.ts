@@ -96,7 +96,7 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
   /** The chooser is showing (only with `chooser`): nothing of the comment box yet. */
   const [choosing, setChoosing] = useState(false);
   /** The open suggestion box was emptied over selected lines: suggest removing them (#4797). */
-  const removingLines = showSuggestedCode && selectedOriginalCode.length > 0 && suggestedCode.trim().length === 0;
+  const removingLines = showSuggestedCode && selectedOriginalCode.length > 0 && suggestedCode.trim().length === 0 && suggestedCode !== selectedOriginalCode;
   const canSubmit = commentText.trim().length > 0 || suggestedCode.trim().length > 0 || removingLines;
 
   // Refs to avoid stale closures in saveDraft

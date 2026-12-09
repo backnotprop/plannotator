@@ -31,7 +31,7 @@ export const SuggestionModal: React.FC<SuggestionModalProps> = ({
   const language = detectLanguage(filePath);
   const handleTabIndent = useTabIndent(setSuggestedCode);
   // Emptied over selected lines: a removal (#4797), so the original lines show struck out.
-  const removingLines = !!selectedOriginalCode && !suggestedCode.trim();
+  const removingLines = !!selectedOriginalCode && !suggestedCode.trim() && suggestedCode !== selectedOriginalCode;
 
   return (
     <div className="fixed inset-0 z-[2000] flex items-center justify-center">

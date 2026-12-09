@@ -148,7 +148,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   const horizontalInset = toolbarWidth / 2;
   const suggestedCodeRef = useRef<HTMLTextAreaElement>(null);
   // The open suggestion box emptied over selected lines suggests removing them (#4797).
-  const removingLines = showSuggestedCode && !!selectedOriginalCode && !suggestedCode.trim();
+  const removingLines = showSuggestedCode && !!selectedOriginalCode && !suggestedCode.trim() && suggestedCode !== selectedOriginalCode;
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const liveSource = useLiveCommentSource();
   const mention = useMentionAutocomplete({ text: commentText, setText: setCommentText, textareaRef: commentRef, source: liveSource });
