@@ -2882,7 +2882,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     setTaggedIds([]);
     setTagMode('ask');
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
-    rcptAim.forget();
+    rcptAim.forget(); startNew.forget(); // and "Start a new one" reads so again
     rcptAsked.current = false;
   };
 

@@ -187,6 +187,12 @@ test.skipIf(!hasDom)('one agent can start: the row reads "Start a new one" "in h
   expect(body.add_launch).toEqual({ agent: 'claude-code', label: 'Claude Code', model: 'opus', effort: 'high' });
   expect(body.tags).toBeUndefined();
   expect(body.to).toBeUndefined();
+  // Sent: the next reply's list offers "Start a new one" again, nothing picked.
+  await until(() => [...document.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Reply'), 'the Reply button');
+  await click([...document.querySelectorAll('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply')!);
+  await openList();
+  await until(() => startRows().length === 1, 'the list after Send');
+  expect(startRows()[0]!.textContent).toContain('Start a new one');
 });
 
 test.skipIf(!hasDom)('unticked, it is gone from the Send', async () => {

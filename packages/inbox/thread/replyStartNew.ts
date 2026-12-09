@@ -122,6 +122,8 @@ export function useReplyStartNew(input: { active: boolean; machine: MachineView 
       return add ? { add_launch: add } : {};
     },
     without: (ids: readonly string[]) => ids.filter((id) => !isStartNewRow(id)),
+    /** After a Send: nothing picked, the row reads "Start a new one" again. */
+    forget: () => setState({ thread: threadId, picked: null, shown: false }),
     values: place ? startValues : undefined,
     /** Trust and start's reading for the agent picked (`startNewTrust`), or null. */
     trust,
