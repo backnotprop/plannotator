@@ -8385,6 +8385,13 @@
             "type": "string"
           }
         },
+        "joined_runs": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/InboxRun"
+          }
+        },
         "messages": {
           "type": "array",
           "items": {

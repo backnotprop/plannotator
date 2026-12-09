@@ -1,150 +1,19 @@
 /**
- * "Start a new one" in the reply's "to" list (thread/replyStartNew.ts), in the real ThreadPane over a mocked fetch.
- * What this catches: the row showing when nothing can start; one startable agent not picked directly, or several not
- * shown to choose from; a pick that starts something or posts anything before Send, or leaves the list open (or focus
- * off the words) where "Add an agent" closes it; the Send not carrying `add_launch` (or carrying the row as a tag); an
- * untrusted folder without Trust and start or its reading; a refusal losing the words or the pick; the list's keys
- * not reaching the row; a phone's sheet without it.
+ * "Start a new one" in the reply's "to" list (thread/replyStartNew.ts), in the real ThreadPane over a mocked fetch
+ * (replyStartNew.fixture.tsx). What this catches: the row showing when nothing can start; one startable agent not
+ * picked directly, or several not shown to choose from; a pick that starts something or posts anything before Send, or
+ * leaves the list open (or focus off the words) where "Add an agent" closes it; the Send not carrying `add_launch` (or
+ * carrying the row as a tag); an untrusted folder without Trust and start or its reading; a refusal losing the words
+ * or the pick; the list's keys not reaching the row; a phone's sheet without it. More: replyStartNewKeeps.test.tsx.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import type { TaggableSession } from '../api';
-import { setSessionLabels } from '../sessionLabels';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { CLAUDE_AGENT, CODEX_AGENT, M2, PROJECT, click, hasDom, installStartNewWorld, key, launchOf, list, openList, openReply, postedBeyondDrafts, q, replyPost, send, sendButton, settle, startRows, until, world } from './replyStartNew.fixture';
 
-const hasDom = typeof document !== 'undefined';
-const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
-const { replyDraftUnsaved } = (hasDom ? await import('../replyDraft') : {}) as typeof import('../replyDraft');
-
-const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-11-01T10:00:00.000Z' };
-const CLAUDE = { kind: 'agent' as const, host: 'claude-code', session: 'ses_claude', name: null };
-const PI = { kind: 'agent' as const, host: 'pi', session: 'ses_pi', name: null };
-const M1 = 'msg_01M4H6G73M9H3Z32T859E72DPY';
-const M2 = 'msg_01M4H7AAAAAAAAAAAAAAAAAAAA';
-
-function agentMessage(id: string, author: InboxMessageWire['author'], minute: number): InboxMessageWire {
-  return { id, project_id: PROJECT.id, thread_id: M1, reply_to: id === M1 ? null : M1, author, subject: id === M1 ? 'Retry queue' : null, body: `Message ${id.slice(-4)}.`, created_at: `2026-11-01T10:${String(minute).padStart(2, '0')}:00.000Z`, resolved_at: null, idempotency_key: null, wakes: true };
-}
-const TWO_AGENTS = (): InboxThread => ({ thread_id: M1, project: PROJECT, subject: 'Retry queue', thread_name: null, resolved_at: null, messages: [agentMessage(M1, CLAUDE, 41), agentMessage(M2, PI, 45)] });
-function session(id: string, host: string, extra: Partial<TaggableSession> = {}): TaggableSession {
-  return { session: id, host, kind: 'live', name: null, project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, started_at: null, last_at: '2026-11-01T10:50:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false, ...extra };
-}
-const TAGGABLE = [session('ses_claude', 'claude-code', { owner: true, wrote_thread: true }), session('ses_pi', 'pi', { wrote_thread: true })];
-const CLAUDE_AGENT = { agent: 'claude-code', name: 'Claude Code', scratch_trusted: true, choices: { models: ['opus', 'sonnet'], efforts: ['low', 'high'], effort_word: 'Effort', last: { model: 'opus', effort: 'high' } } };
-const CODEX_AGENT = { agent: 'codex', name: 'Codex', scratch_trusted: true };
-const launchOf = (agents: unknown[]) => ({ agents, projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }] });
-
-let launch: unknown = null;
-/** How many reply Sends the mocked server refuses before it takes one. */
-let refusals = 0;
-let root: Root | null = null;
-let host: HTMLElement | null = null;
-let savedFetch: typeof fetch;
-let posted: { path: string; body: Record<string, unknown> }[] = [];
-
-beforeEach(() => {
-  if (!hasDom) return;
-  savedFetch = globalThis.fetch;
-  posted = [];
-  launch = null;
-  refusals = 0;
-  setSessionLabels({});
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
-    if (init?.method === 'POST') {
-      const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
-      posted.push({ path, body });
-      if (path.endsWith('/draft')) return Response.json({ draft: { thread_id: M1, body: body.body, updated_at: new Date(Date.now() + posted.length).toISOString(), ...(body.recipients ? { recipients: body.recipients } : {}) } });
-      if (path.endsWith('/reply') && refusals-- > 0) return Response.json({ error: 'Starting agents from the Inbox is off. Turn it on in Settings → Agents.', code: 'launch_off' }, { status: 409 });
-      if (path.endsWith('/reply')) return Response.json({ reply: {}, questions: [], replayed: false });
-      return Response.json({ questions: [] });
-    }
-    if (path.endsWith('/draft')) return Response.json({ draft: null });
-    if (path.includes('/taggable')) return Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_claude' }, sessions: TAGGABLE });
-    if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
-    if (path.includes('/sessions')) {
-      const sessions = TAGGABLE.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: t.wrote_thread }));
-      return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions, ...(launch ? { launch } : {}) });
-    }
-    if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
-    return Response.json({});
-  }) as typeof fetch;
-});
-
-afterEach(async () => {
-  if (!hasDom) return;
-  act(() => root?.unmount());
-  host?.remove();
-  root = null;
-  host = null;
-  for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-  const left = replyDraftUnsaved();
-  globalThis.fetch = savedFetch;
-  setSessionLabels({});
-  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
-});
-
-const settle = (ms = 0) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
-async function until(check: () => boolean, what: string) {
-  for (let i = 0; i < 150; i++) {
-    if (check()) return;
-    await settle(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-async function openReply(phone: boolean) {
-  host = document.createElement('div');
-  host.className = 'pn-inbox';
-  document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(<ThreadPane thread={TWO_AGENTS()} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} />);
-  });
-  await settle();
-  await settle();
-  const reply = [...host.querySelectorAll('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement;
-  act(() => reply.click());
-  await settle();
-  const text = host.querySelector('textarea') as HTMLTextAreaElement;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Take the dead-letter page.');
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-    text.focus();
-  });
-  return text;
-}
-
-const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
-const list = () => q('[data-recipient-list]');
-const startRows = () => [...document.querySelectorAll<HTMLElement>('[data-recipient-list] [data-recipient-start-new]')];
-const click = async (el: Element | null) => {
-  if (!el) throw new Error('nothing to click');
-  act(() => (el as HTMLElement).click());
-  await settle();
-};
-const key = async (el: EventTarget, name: string) => {
-  act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
-  await settle();
-};
-const send = async () => {
-  await click([...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Send') ?? null);
-  await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the reply');
-};
-const replyPost = () => posted.find((p) => p.path.endsWith('/reply'))!;
-/** Anything posted other than the reply box's own draft saves. */
-const postedBeyondDrafts = () => posted.filter((p) => !p.path.endsWith('/draft'));
-
-async function openList() {
-  await until(() => q('[data-recipient-chip]') !== null, 'the chip');
-  const chip = q<HTMLButtonElement>('[data-recipient-chip]')!;
-  await click(chip);
-  await until(() => list() !== null, 'the list');
-  return chip;
-}
+installStartNewWorld();
 
 test.skipIf(!hasDom)('nothing can start here: no "Start a new one" row', async () => {
   await openReply(false);
@@ -155,7 +24,7 @@ test.skipIf(!hasDom)('nothing can start here: no "Start a new one" row', async (
 });
 
 test.skipIf(!hasDom)('one agent can start: the row reads "Start a new one" "in harbor"; a press ticks it, closes the list as "Add an agent" does, starts nothing, and Send carries add_launch', async () => {
-  launch = launchOf([CLAUDE_AGENT]);
+  world.launch = launchOf([CLAUDE_AGENT]);
   const text = await openReply(false);
   const chip = await openList();
   await until(() => startRows().length === 1, 'the start row');
@@ -196,7 +65,7 @@ test.skipIf(!hasDom)('one agent can start: the row reads "Start a new one" "in h
 });
 
 test.skipIf(!hasDom)('unticked, it is gone from the Send', async () => {
-  launch = launchOf([CLAUDE_AGENT]);
+  world.launch = launchOf([CLAUDE_AGENT]);
   await openReply(false);
   const chip = await openList();
   await until(() => startRows().length === 1, 'the start row');
@@ -212,7 +81,7 @@ test.skipIf(!hasDom)('unticked, it is gone from the Send', async () => {
 });
 
 test.skipIf(!hasDom)('several agents can start: a press shows one row per agent and keeps the list open; a pick ticks that one', async () => {
-  launch = launchOf([CLAUDE_AGENT, CODEX_AGENT]);
+  world.launch = launchOf([CLAUDE_AGENT, CODEX_AGENT]);
   await openReply(false);
   const chip = await openList();
   await until(() => startRows().length === 1, 'the start row');
@@ -229,7 +98,7 @@ test.skipIf(!hasDom)('several agents can start: a press shows one row per agent 
 });
 
 test.skipIf(!hasDom)('keys: ↑ from the chip reaches the row (the last), Enter picks it and focus goes back to the words, Escape closes the list', async () => {
-  launch = launchOf([CLAUDE_AGENT]);
+  world.launch = launchOf([CLAUDE_AGENT]);
   const text = await openReply(false);
   const chip = await openList();
   await until(() => startRows().length === 1, 'the start row');
@@ -249,7 +118,7 @@ test.skipIf(!hasDom)('keys: ↑ from the chip reaches the row (the last), Enter 
 });
 
 test.skipIf(!hasDom)('a phone: the sheet has the row; a tap ticks it and closes the sheet, and Send carries add_launch', async () => {
-  launch = launchOf([CLAUDE_AGENT]);
+  world.launch = launchOf([CLAUDE_AGENT]);
   await openReply(true);
   await until(() => q('[data-reply-row] [data-recipient]') !== null, 'the control');
   await click(q('[data-reply-row] [data-recipient]'));
@@ -263,11 +132,9 @@ test.skipIf(!hasDom)('a phone: the sheet has the row; a tap ticks it and closes 
   expect(replyPost().body.add_launch).toEqual({ agent: 'claude-code', label: 'Claude Code', model: 'opus', effort: 'high' });
 });
 
-const sendButton = () => q<HTMLButtonElement>('[data-reply-send]')!;
-
 test.skipIf(!hasDom)('a folder the agent does not trust yet: Send reads "Trust and start" as New message\'s does, and carries the reading it was pressed on', async () => {
   const facts = ['It has hooks that run when the agent starts.'];
-  launch = launchOf([{ ...CLAUDE_AGENT, untrusted: { [PROJECT.id]: { folder: PROJECT.root, facts } } }]);
+  world.launch = launchOf([{ ...CLAUDE_AGENT, untrusted: { [PROJECT.id]: { folder: PROJECT.root, facts } } }]);
   await openReply(false);
   await openList();
   await until(() => startRows().length === 1, 'the start row');
@@ -276,13 +143,13 @@ test.skipIf(!hasDom)('a folder the agent does not trust yet: Send reads "Trust a
   await click(startRows()[0]!.querySelector('.ib-rpick-name'));
   await until(() => sendButton().textContent?.trim() === 'Trust and start', 'Trust and start');
   await click(sendButton());
-  await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the reply');
+  await until(() => world.posted.some((p) => p.path.endsWith('/reply')), 'the reply');
   expect(replyPost().body.add_launch).toEqual({ agent: 'claude-code', label: 'Claude Code', model: 'opus', effort: 'high', trust: { folder: PROJECT.root, facts } });
 });
 
 test.skipIf(!hasDom)('a refused start: the box says why and keeps the words and the pick; Send again carries add_launch again', async () => {
-  launch = launchOf([CLAUDE_AGENT]);
-  refusals = 1;
+  world.launch = launchOf([CLAUDE_AGENT]);
+  world.refusals = 1;
   const text = await openReply(false);
   const chip = await openList();
   await until(() => startRows().length === 1, 'the start row');
@@ -293,8 +160,8 @@ test.skipIf(!hasDom)('a refused start: the box says why and keeps the words and 
   expect(text.value).toBe('Take the dead-letter page.');
   expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:claude-code');
   await click(sendButton());
-  await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second Send');
-  const [first, second] = posted.filter((p) => p.path.endsWith('/reply'));
+  await until(() => world.posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second Send');
+  const [first, second] = world.posted.filter((p) => p.path.endsWith('/reply'));
   expect(second!.body.add_launch).toEqual(first!.body.add_launch);
   expect(second!.body.add_launch).toEqual({ agent: 'claude-code', label: 'Claude Code', model: 'opus', effort: 'high' });
 });

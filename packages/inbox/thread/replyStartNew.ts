@@ -9,9 +9,9 @@
  * defaulting as New message does; Send reads "Trust and start" where New message's would. The Send carries it all as
  * `add_launch` (the server's inbox-reply-add-launch.ts) in New message's `to.launch` field names.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { InboxComposeLaunch, InboxThread } from '@plannotator/core/inbox-types';
-import type { MachineView } from '../api';
+import { InboxApiError, type MachineView } from '../api';
 import { useReplyLaunchRead } from '../data/replyLaunch';
 import type { RecipientRow } from '../replyRecipients';
 import { REPLY_BOX_WORDS } from '@plannotator/ui/components/inbox-thread/reply';
@@ -56,6 +56,24 @@ export function startNewSend(place: ReturnType<typeof startNewPlace>, ids: reado
   return { agent: agent.agent, label: agent.name, ...choice };
 }
 
+/** The agent a kept choice ticked ("Start a new one" in a restored draft's `recipients`), or null. */
+export function startNewPicked(ids: readonly string[] | null | undefined): string | null {
+  const id = ids?.find((one) => isStartNewRow(one) && one !== PREFIX);
+  return id ? id.slice(PREFIX.length) : null;
+}
+
+/**
+ * The choice with "Start a new one" never first: the first recipient is the session the reply answers, and the new
+ * session is no session yet. With only the tick left, `lead` (the box's own aim, else the default) answers; with no
+ * lead either, the choice stays as it is and the Send reads its tick wherever it is (`startNewSend`).
+ */
+export function startNewLast(ids: readonly string[] | null, lead: string | null): readonly string[] | null {
+  if (!ids || !isStartNewRow(ids[0])) return ids;
+  const others = ids.filter((id) => !isStartNewRow(id));
+  const head = others.length > 0 ? others : lead && !isStartNewRow(lead) ? [lead] : [];
+  return head.length > 0 ? [...head, ...ids.filter(isStartNewRow)] : ids;
+}
+
 /** Trust and start's reading for the agent and project (New message's: the block's `untrusted` entry), or null. */
 export function startNewTrust(agent: Agent | null | undefined, projectId: string | null | undefined): { folder: string; facts: string[] } | null {
   const entry = agent && projectId ? agent.untrusted?.[projectId] : undefined;
@@ -67,9 +85,10 @@ export function startNewTrust(agent: Agent | null | undefined, projectId: string
  * agents, so nothing is ticked), `send` (the Send's `add_launch`, `{}` without one), `without` (the ids a Send's tags
  * take: never these rows), `values` (the ticked row's buttons and menus) and `words` (the Send's "Trust and start").
  */
-export function useReplyStartNew(input: { active: boolean; machine: MachineView | null; thread: InboxThread; phone?: boolean }) {
+export function useReplyStartNew(input: { active: boolean; machine: MachineView | null; thread: InboxThread; phone?: boolean; saved?: readonly string[] | null }) {
   const [state, setState] = useState<{ thread: string; picked: string | null; shown: boolean }>({ thread: '', picked: null, shown: false });
-  const own = state.thread === input.thread.thread_id ? state : { picked: null, shown: false };
+  // A restored draft's tick ("Start a new one" kept in its `recipients`): that agent is picked, with its values and trust reading.
+  const own = state.thread === input.thread.thread_id ? state : { picked: startNewPicked(input.saved), shown: false };
   // Read as New message reads the folder To names once an agent is picked (its trust facts, its default model).
   const first = useReplyLaunchRead(input.active, input.machine);
   const firstPlace = input.active ? startNewPlace(first.block, input.thread) : null;
@@ -94,19 +113,25 @@ export function useReplyStartNew(input: { active: boolean; machine: MachineView 
     phone: input.phone === true,
     onAgents: () => setState({ thread: threadId, picked: own.picked, shown: true }),
   });
-  const pick = useCallback(
-    (row: RecipientRow): boolean => {
-      if (!isStartNewRow(row.session)) return false;
-      if (row.session === PREFIX) {
-        setState({ thread: threadId, picked: null, shown: true });
-        return true;
-      }
-      const next = row.session.slice(PREFIX.length);
-      setState((was) => ({ thread: threadId, picked: was.thread === threadId && was.picked === next && !was.shown ? null : next, shown: false }));
-      return false;
-    },
-    [threadId],
-  );
+  /**
+   * A press on one of its rows: the ids the reply goes to after it (`ids` before it), or null for any other row. The
+   * row that shows the agents changes nothing; an agent among those shown is ticked (the one picked before goes);
+   * the ticked row's own press unticks it. The row's words and its tick always agree.
+   */
+  const pick = (row: RecipientRow, ids: readonly string[]): string[] | null => {
+    if (!isStartNewRow(row.session)) return null;
+    if (row.session === PREFIX) {
+      setState({ thread: threadId, picked: null, shown: true });
+      return [...ids];
+    }
+    const others = ids.filter((id) => !isStartNewRow(id));
+    if (!own.shown && ids.includes(row.session)) {
+      setState({ thread: threadId, picked: null, shown: false });
+      return others;
+    }
+    setState({ thread: threadId, picked: row.session.slice(PREFIX.length), shown: false });
+    return [...others, row.session];
+  };
   const trust = startNewTrust(agent, place?.projectId);
   const startValues: RecipientStartValues = {
     buttons: (row, phone) => (isStartNewRow(row.session) && row.session !== PREFIX ? values.buttons(phone ? 'ib-cp-startlineb' : 'ib-cp-tobtn') : null),
@@ -122,6 +147,10 @@ export function useReplyStartNew(input: { active: boolean; machine: MachineView 
       return add ? { add_launch: add } : {};
     },
     without: (ids: readonly string[]) => ids.filter((id) => !isStartNewRow(id)),
+    /** The choice with its tick never first (`startNewLast`): the reply answers `lead`, the new session rides beside it. */
+    last: (ids: readonly string[] | null, lead: string | null) => startNewLast(ids, lead),
+    /** A refused Send: a "Starts in" place that runtime no longer has goes back to its default (New message's rule). */
+    refused: (cause: unknown) => values.refused(cause instanceof InboxApiError ? cause.code : undefined),
     /** After a Send: nothing picked, the row reads "Start a new one" again. */
     forget: () => setState({ thread: threadId, picked: null, shown: false }),
     values: place ? startValues : undefined,

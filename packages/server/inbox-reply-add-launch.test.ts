@@ -1,113 +1,27 @@
 /**
  * A reply that starts an additional session into a live thread ("Start a new one", inbox-reply-add-launch.ts), on a
- * real launch engine and store over a temp data dir, with the engine's fake host (tests/helpers/fake-launch-host.ts):
- * the reply route's three steps (`prepare`, the store's `sendReply`, `settle`). What each test guards: nothing starts
- * before the reply is written and it starts once, in the thread's project; the reply keeps its own recipient (the
- * live asker) and the new session joins it as a tag, moved to the real session once it started, so the reply is
- * pending for it and it is one of the thread's agents; its wake facts are added + launched and never redirected; a
- * failed start keeps the reply with the failed line; the reply launch's own guards refuse it, and an agent that cannot
- * start or a Trust and start not pressed by the owner in a window, before anything is written; a linked computer's
- * window starts it; the wake built from the written reply has the approved lines in order; and the old `to.launch`
- * is still refused while the asker runs.
+ * real launch engine and store over a temp data dir (tests/helpers/reply-add-launch-world.ts): the reply route's three
+ * steps. What each test guards: nothing starts before the reply is written and it starts once, in the thread's
+ * project; the reply keeps its own recipient (the live asker) and the new session joins it as a tag, moved to the real
+ * session once it started, so the reply is pending for it and it is one of the thread's agents; its wake facts are
+ * added + launched and never redirected; a failed start keeps the reply, with the failed line on the reply (not the
+ * thread's) and its Try again; the reply launch's own guards refuse it, and an agent that cannot start, a bare call
+ * that is no person's press, or a Trust and start not pressed by the owner in a window, before anything is written; a
+ * linked computer's window and a paired device start it; and the old `to.launch` is still refused while the asker runs.
+ * The first message and the thread's own line: inbox-reply-add-launch-thread.test.ts.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { inboxLaunchView } from "@plannotator/core/inbox-run-line";
-import { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_ADDED_INSTRUCTION, INBOX_LAUNCHED_LINE, inboxWakeText } from "@plannotator/shared/inbox/connection";
-import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
-import { createInboxLaunch } from "./inbox-launch";
-import { createInboxReplyAddLaunch, joinedLaunchWake } from "./inbox-reply-add-launch";
-import { createInboxReplyLaunch } from "./inbox-reply-launch";
+import { FAKE } from "../../tests/helpers/fake-launch-host";
+import { cleanUp, replyAddLaunchWorld as setup, starts, until, WINDOW_PRESS } from "../../tests/helpers/reply-add-launch-world";
+import { joinedLaunchWake } from "./inbox-reply-add-launch";
 
-const restore: (() => void)[] = [];
-afterEach(() => {
-  for (const undo of restore.splice(0).reverse()) undo();
-});
-
-function setEnv(name: string, value: string) {
-  const before = process.env[name];
-  process.env[name] = value;
-  restore.push(() => {
-    if (before === undefined) delete process.env[name];
-    else process.env[name] = before;
-  });
-}
-
-function setup() {
-  const root = mkdtempSync(join(tmpdir(), "plannotator-reply-add-launch-"));
-  restore.push(() => rmSync(root, { recursive: true, force: true }));
-  const dataDir = join(root, "data");
-  const home = join(root, "home");
-  const folder = join(root, "harbor");
-  const other = join(root, "fern-api");
-  for (const dir of [dataDir, home, folder, other]) mkdirSync(dir, { recursive: true });
-  setEnv("PLANNOTATOR_DATA_DIR", dataDir);
-  setEnv("PLANNOTATOR_TEST_SANDBOX", "1");
-  const config = (enabled: boolean) => writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled } }));
-  config(true);
-  const clock = { now: Date.parse("2026-12-09T12:00:00.000Z") };
-  const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
-  const project = store.ensureProject({ name: "harbor", root: folder });
-  const elsewhere = store.ensureProject({ name: "fern-api", root: other });
-  const fake = fakeLaunchHost();
-  const launch = createInboxLaunch({
-    store,
-    live: { runStateOf: () => null },
-    dataDir,
-    serverSession: "srv",
-    homeDir: home,
-    platform: "darwin",
-    loginEnv: async () => ({ HOME: home, PATH: "" }),
-    ownEnv: () => ({ HOME: home, PATH: "" }),
-    installDirs: [],
-    displayFolder: (path) => path,
-    readBody: async (req) => (await req.json()) as Record<string, unknown>,
-    json: (body, status = 200) => Response.json(body, { status }),
-    onChange: () => {},
-    selfCommand: ["plannotator"],
-    hosts: () => [fake.host],
-    now: () => clock.now,
-    processListing: async () => "",
-  });
-  restore.push(() => launch.stop());
-  // The session that asked is still running.
-  const liveSessions = new Set<string>(["ses-asker"]);
-  const resolveProject = async () => project;
-  const replyLaunch = createInboxReplyLaunch({ store, launch, live: { askerLive: (session) => liveSessions.has(session) }, resolveProject });
-  const addLaunch = createInboxReplyAddLaunch({ store, launch, resolveProject });
-  const asked = store.sendMessage({
-    project_id: project.id,
-    author: { kind: "agent", host: "claude-code", session: "ses-asker", name: "Claude Code" },
-    body: "Drop the old retry_count column now, or after one release?",
-    subject: "Retry queue for webhook deliveries",
-    wakes: true,
-    idempotency_key: "asked",
-  }).message;
-  /** The reply route's three steps, as inbox.ts runs them. */
-  const send = async (key: string, words: string, extra: Record<string, unknown> = {}) => {
-    const body = { idempotency_key: key, words, add_launch: { agent: FAKE, label: "Fake Agent (harbor)" }, ...extra };
-    const added = await addLaunch.prepare(asked.id, body, null);
-    const result = store.sendReply(asked.id, { words, idempotency_key: key, ...(added ? { add_launch: added.input } : {}) });
-    addLaunch.settle(added, { message: result.reply, replayed: result.replayed });
-    return result;
-  };
-  return { store, clock, project, elsewhere, fake, launch, asked, send, config, addLaunch, replyLaunch };
-}
-
-async function until(check: () => boolean) {
-  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
-  expect(check()).toBe(true);
-}
-
-const starts = (calls: string[]) => calls.filter((call) => call.startsWith("start "));
+afterEach(cleanUp);
 
 describe("a reply that starts one more session into a live thread", () => {
   test("the check before the write starts nothing", async () => {
     const { fake, asked, addLaunch } = setup();
-    await addLaunch.prepare(asked.id, { idempotency_key: "k0", words: "Go.", add_launch: { agent: FAKE } }, null);
+    await addLaunch.prepare(asked.id, { idempotency_key: "k0", words: "Go.", add_launch: { agent: FAKE } }, null, WINDOW_PRESS);
     await Bun.sleep(20);
     expect(starts(fake.calls)).toEqual([]);
   });
@@ -170,7 +84,7 @@ describe("a reply that starts one more session into a live thread", () => {
     expect(store.threadMessageIds(asked.thread_id)).toHaveLength(2);
   });
 
-  test("a start that fails keeps the reply, its words and its recipient, with the failed line", async () => {
+  test("a start that fails keeps the reply, its words and its recipient; the failed line is the reply's, and Try again starts it", async () => {
     const { store, fake, launch, asked, send } = setup();
     fake.faults.untrusted = true;
     const { reply } = await send("k1", "Take the dead-letter page.");
@@ -179,7 +93,17 @@ describe("a reply that starts one more session into a live thread", () => {
     expect(kept.body).toContain("Take the dead-letter page.");
     expect(store.isOwner(kept, "ses-asker")).toBe(true);
     expect(kept.tags![0]!.session).toBe(`launch:${reply.launch!.id}`);
-    expect(await launch.runOf(asked.thread_id)).toMatchObject({ state: "failed", untrusted: true });
+    // Under the reply, never the thread's own line (an agent started this thread: it has none).
+    const failed = launch.joinedRuns(asked.thread_id, true)[reply.id];
+    expect(failed).toMatchObject({ state: "failed", untrusted: true, launch_id: reply.launch!.id });
+    expect(await launch.runOf(asked.thread_id)).toBeUndefined();
+    expect(launch.didNotStart(asked.thread_id)).toBe(false);
+    // Its Try again (the run line's, by launch id) starts it.
+    fake.faults.untrusted = false;
+    const at = `/api/inbox/launch/${reply.launch!.id}/retry`;
+    await launch.route(new Request(`http://127.0.0.1${at}`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), at, "local");
+    await until(() => store.message(reply.id)!.launch!.session_ref === "f1");
+    expect(store.message(reply.id)!.tags![0]!.session).toBe("session-f1");
   });
 
   test("refused by the reply launch's own guards, nothing written or started", async () => {
@@ -187,16 +111,27 @@ describe("a reply that starts one more session into a live thread", () => {
     const body = { idempotency_key: "k1", words: "Go.", add_launch: { agent: FAKE } };
     await expect(addLaunch.prepare(asked.id, body, { from: null, window: false })).rejects.toMatchObject({ code: "window_only" });
     config(false);
-    await expect(addLaunch.prepare(asked.id, body, null)).rejects.toMatchObject({ code: "launch_off" });
-    await expect(addLaunch.prepare(asked.id, { ...body, to: { launch: { agent: FAKE } } }, null)).rejects.toMatchObject({ code: "validation_error" });
+    await expect(addLaunch.prepare(asked.id, body, null, WINDOW_PRESS)).rejects.toMatchObject({ code: "launch_off" });
+    await expect(addLaunch.prepare(asked.id, { ...body, to: { launch: { agent: FAKE } } }, null, WINDOW_PRESS)).rejects.toMatchObject({ code: "validation_error" });
     expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
     await Bun.sleep(20);
     expect(fake.calls).toEqual([]);
   });
 
+  test("a bare call (no window, no paired device) is refused before the write; a paired device's press starts it", async () => {
+    const { store, fake, asked, addLaunch } = setup();
+    const body = { idempotency_key: "k1", words: "Go.", add_launch: { agent: FAKE } };
+    await expect(addLaunch.prepare(asked.id, body, null)).rejects.toMatchObject({ code: "window_only" });
+    await expect(addLaunch.prepare(asked.id, body, null, { window: false, owner: true })).rejects.toMatchObject({ code: "window_only" });
+    expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
+    await Bun.sleep(20);
+    expect(fake.calls).toEqual([]);
+    expect(await addLaunch.prepare(asked.id, body, null, { window: false, owner: false, device: true })).toMatchObject({ input: { launch: { agent: FAKE } } });
+  });
+
   test("an agent that cannot start there is refused before the write: the thread is unchanged and nothing starts", async () => {
     const { store, fake, asked, addLaunch } = setup();
-    await expect(addLaunch.prepare(asked.id, { idempotency_key: "k1", words: "Go.", add_launch: { agent: "no-such-agent" } }, null)).rejects.toMatchObject({ code: "validation_error" });
+    await expect(addLaunch.prepare(asked.id, { idempotency_key: "k1", words: "Go.", add_launch: { agent: "no-such-agent" } }, null, WINDOW_PRESS)).rejects.toMatchObject({ code: "validation_error" });
     expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
     await Bun.sleep(20);
     expect(fake.calls).toEqual([]);
@@ -205,8 +140,9 @@ describe("a reply that starts one more session into a live thread", () => {
   test("Trust and start is a press in a window by this computer's owner, refused otherwise before anything is written", async () => {
     const { store, fake, asked, addLaunch } = setup();
     const body = { idempotency_key: "k1", words: "Go.", add_launch: { agent: FAKE, trust: { folder: "/x", facts: [] } } };
-    // An agent's call (no window) and a window whose person is not the owner (a device door's).
+    // An agent's call (no window), a paired device's, and a window whose person is not the owner (a device door's).
     await expect(addLaunch.prepare(asked.id, body, null, { window: false, owner: true })).rejects.toMatchObject({ code: "window_only" });
+    await expect(addLaunch.prepare(asked.id, body, null, { window: false, owner: false, device: true })).rejects.toMatchObject({ code: "window_only" });
     await expect(addLaunch.prepare(asked.id, body, null, { window: true, owner: false })).rejects.toMatchObject({ code: "owner_only" });
     expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
     await Bun.sleep(20);
@@ -223,23 +159,6 @@ describe("a reply that starts one more session into a live thread", () => {
     const { reply } = store.sendReply(asked.id, { words: "Go.", idempotency_key: "k1", add_launch: added!.input });
     addLaunch.settle(added, { message: reply, replayed: false });
     await until(() => !!store.message(reply.id)!.launch!.session_ref);
-  });
-
-  test("the wake the new session gets: the launched line first, then the added line, then the owner line, from the reply as written", async () => {
-    const { store, asked, send } = setup();
-    const { reply } = await send("k1", "Take the dead-letter page.");
-    await until(() => !!store.message(reply.id)!.launch!.session_ref);
-    const now = store.message(reply.id)!;
-    const wake = inboxWakeText({ type: "reply", id: now.id, thread_id: now.thread_id, subject: "Retry queue for webhook deliveries", body: "Take the dead-letter page.", tagged: { owner: "Claude Code" }, added: true, ...joinedLaunchWake(now, "session-f1") });
-    const lines = wake.split("\n");
-    expect(lines.slice(1, 3)).toEqual([INBOX_LAUNCHED_LINE, INBOX_ADDED_INSTRUCTION]);
-    expect(lines[3]).toStartWith("The thread's owner is Claude Code.");
-    expect(wake).not.toContain("has ended");
-    // The asker's own wake for the same reply carries neither.
-    const asker = inboxWakeText({ type: "reply", id: now.id, thread_id: now.thread_id, subject: "Retry queue for webhook deliveries", body: "Take the dead-letter page.", ...joinedLaunchWake(now, "ses-asker") });
-    expect(asker).not.toContain(INBOX_LAUNCHED_LINE);
-    expect(asker).not.toContain(INBOX_ADDED_INSTRUCTION);
-    expect(asked.thread_id).toBe(now.thread_id);
   });
 
   test("the old to.launch is still refused while the asker runs", async () => {

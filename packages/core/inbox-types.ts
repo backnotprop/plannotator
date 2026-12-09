@@ -2773,6 +2773,11 @@ export interface InboxThread {
    * keys). Its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent otherwise.
    */
   pull_keys?: string[];
+  /**
+   * The window's read only: the run line of each session a reply's "Start a new one" started into this thread, by that
+   * reply's id (`launch.joins`), drawn under the reply. Never the thread's own line (the read's `run`). Absent when none.
+   */
+  joined_runs?: Record<string, InboxRun>;
   messages: InboxMessageWire[];
 }
 

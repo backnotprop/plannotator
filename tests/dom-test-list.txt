@@ -262,6 +262,7 @@ packages/inbox/replyQuote.test.tsx
 packages/inbox/phoneComposer.test.tsx
 packages/inbox/thread/replyAddAgent.test.tsx
 packages/inbox/thread/replyStartNew.test.tsx
+packages/inbox/thread/replyStartNewKeeps.test.tsx
 packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
 packages/inbox/decisionData.test.tsx

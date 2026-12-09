@@ -52,13 +52,15 @@ export function createInboxReplyAddLaunch(options: {
      * `presses`: whether a window made this call and whether its person is this computer's owner; Trust and start
      * (`trust`) needs both, as New message's does (`window_only`, `owner_only`), and is refused before anything else.
      */
-    async prepare(messageId: string, body: Record<string, unknown>, door: ReplyLaunchDoor | null, presses: { window: boolean; owner: boolean } = { window: false, owner: false }): Promise<ReplyAddLaunch | null> {
+    async prepare(messageId: string, body: Record<string, unknown>, door: ReplyLaunchDoor | null, presses: { window: boolean; owner: boolean; device?: boolean } = { window: false, owner: false }): Promise<ReplyAddLaunch | null> {
       if (body.to !== undefined && body.to !== null && typeof body.to === "object" && "launch" in body.to) {
         throw new InboxError("validation_error", "add_launch: not with to.launch.", { field: "add_launch" });
       }
       // The reply launch's own guards, in its order, without its "the session asked still runs": this one runs beside it.
       const refused = replyLaunchRefusal({ door, switchOn: options.launch.enabled(), askerEnded: () => true });
       if (refused) throw refused;
+      // Only a person's press starts it: a window here or on a linked computer, or a paired device. Never a bare call.
+      if (!door?.window && !presses.window && !presses.device) throw new InboxError("window_only", INBOX_WINDOW_ONLY_BODY.error);
       const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
       if (key && options.store.replyByKey(messageId, key)) return null;
       const answered = options.store.message(messageId);
