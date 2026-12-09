@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cleanWindowRecord, debugPageId, debugRoute, isDebugRequestId, pullCloseFields, pullKeyForLog, resolveInboxDebug } from './debug-log';
+import { cleanWindowRecord, debugPageId, debugRoute, debugRouteLabel, isDebugRequestId, pullCloseFields, pullKeyForLog, resolveInboxDebug } from './debug-log';
 import { inboxId } from '@plannotator/core/inbox-types';
 
 const MSG = 'msg_01J9Z3V5K8Q2W4E6R7T8Y9M0NP';
@@ -109,6 +109,40 @@ describe('what may enter the debug log', () => {
     expect(cleanWindowRecord({ t: 1, ev: 'anything else' })).toBeNull();
     expect(cleanWindowRecord({ ev: 'page_load' })).toBeNull();
     expect(cleanWindowRecord('page_load')).toBeNull();
+  });
+
+  test("a slow moment's reads name the kind of read, never the thread or a file; its long frames keep only identifier-shaped names", () => {
+    expect(debugRouteLabel(`/api/inbox/threads/${MSG}?q=salary`)).toBe('threads/id');
+    expect(debugRouteLabel('/api/inbox/embeds/salary-review.pdf')).toBe('embeds/*');
+    const line = cleanWindowRecord({
+      t: 1,
+      ev: 'slow_ui',
+      what: 'record-refresh',
+      ms: 412.6,
+      land: 300,
+      render: 90,
+      paint: 22,
+      pg: 'drafts',
+      vis: true,
+      reads: [{ r: 'threads/id', ms: 280, b: 51234, par: 2, parse: 9 }, { r: `threads/${MSG}`, ms: 4 }, { r: 'salary review', ms: 1 }],
+      fns: [{ f: 'renderThread', k: 'user-callback', ms: 120 }, { f: 'Secret Project', ms: 50 }, { f: 'x', k: 'BUTTON#salary.onclick' }],
+      msgs: 'salary',
+    });
+    expect(line).toEqual({
+      t: 1,
+      side: 'window',
+      ev: 'slow_ui',
+      what: 'record-refresh',
+      ms: 413,
+      land: 300,
+      render: 90,
+      paint: 22,
+      pg: 'drafts',
+      vis: true,
+      reads: [{ r: 'threads/id', ms: 280, b: 51234, par: 2, parse: 9 }],
+      fns: [{ f: 'renderThread', k: 'user-callback', ms: 120 }, { f: 'x' }],
+    });
+    expect(cleanWindowRecord({ t: 1, ev: 'stall', ms: 250, block: 200, pg: 'Secret' })).toEqual({ t: 1, side: 'window', ev: 'stall', ms: 250, block: 200 });
   });
 
   test('on with the env value 1 or the config true, and nothing else', () => {

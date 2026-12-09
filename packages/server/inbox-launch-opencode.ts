@@ -12,7 +12,7 @@ import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCod
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure } from "./inbox-launch-host";
+import { launchNoteText, launchSettingStartOf, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure, type LaunchTurnError } from "./inbox-launch-host";
 import { createOpenCodePermissions, OPENCODE, OPENCODE_NAME, type OpenCodePermissionAsked } from "./inbox-launch-opencode-permission";
 import { readOpenCodeListsOnServer, type OpenCodeListAnswers } from "./inbox-opencode-list-server";
 import { sweepOpenCodeListLeftovers } from "./inbox-opencode-list-sweep";
@@ -85,8 +85,8 @@ export function openCodeSpawnEnv(login: Readonly<LaunchEnv>, dataDir: string | n
   };
 }
 
-function openCodeTerminalRun(bin: string, session: string, dataDir: string | null): string {
-  return `PLANNOTATOR_INBOX_TOOL=1 ${OPENCODE_LAUNCH_SESSION_ENV}=${shellQuote(session)} ${dataDir ? `PLANNOTATOR_DATA_DIR=${shellQuote(dataDir)} ` : ""}${bin} --standalone --session ${shellQuote(session)}`;
+function openCodeTerminalRun(bin: string, session: string, dataDir: string | null, auto = false): string {
+  return `PLANNOTATOR_INBOX_TOOL=1 ${OPENCODE_LAUNCH_SESSION_ENV}=${shellQuote(session)} ${dataDir ? `PLANNOTATOR_DATA_DIR=${shellQuote(dataDir)} ` : ""}${bin} --standalone${auto ? " --auto" : ""} --session ${shellQuote(session)}`;
 }
 
 export function openCodeAttachCommand(bin: string, folder: string, session: string, dataDir: string | null = null): string {
@@ -359,6 +359,13 @@ interface OpenCodeServer {
   exitCode: number | null;
   ending: Ending | null;
   busySince: number | null;
+  /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
+  failed?: LaunchTurnError | null;
+  /**
+   * Since when an item the session took is this server's next turn's (`launchTurnItem`): its spawn, then each turn's
+   * end. The item the session took before a restart is never the new server's.
+   */
+  itemsSince: number;
   stderr: string;
   ended: Promise<number>;
   events: AbortController;
@@ -418,19 +425,28 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     switch (event.type) {
       case "session.execution.started":
         s.busySince ??= Date.now();
+        s.failed = null;
         threads?.onChange();
         return;
       case "session.execution.failed": {
         s.busySince = null;
         const text = openCodeFailedTurnText(data);
         if (existsSync(ctx.launchDir(s.launchId))) ctx.startLog(s.launchId, `opencode ${s.session}: the turn ended with an error: ${text.slice(0, 2000)}`);
-        note(s.launchId, s.session, openCodeTurnErrorNote(text), `opencode-error-${s.launchId}-${Date.now()}-${++notes}`);
+        const at = Date.now();
+        const key = `${at}-${++notes}`;
+        note(s.launchId, s.session, openCodeTurnErrorNote(text), `opencode-error-${s.launchId}-${key}`);
+        // The run line's "couldn't answer" (`turnError`), until the next turn starts; Try again sends the item the
+        // plugin handed it for this turn (`delivered`), if it took one since the turn before.
+        s.failed = { key, text, at, noted: true, item: launchTurnItem(ctx.bridge.runStateOf(s.session), s.itemsSince) };
+        s.itemsSince = Date.now();
         threads?.onChange();
         return;
       }
       case "session.execution.succeeded":
       case "session.execution.interrupted":
         s.busySince = null;
+        s.failed = null;
+        s.itemsSince = Date.now();
         threads?.onChange();
         return;
       case "permission.asked":
@@ -495,7 +511,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: openCodeCause(text), output: text };
     }
-    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
+    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
     s.ended = proc.exited.then((code) => {
       s.exited = true;
       s.exitCode = code;
@@ -836,7 +852,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       return model ? { ...lists, default_model: model } : lists;
     },
 
-    startOf: () => ({ full: false, ownMode: false, bypass: false }),
+    /** Settings → Agents' full permissions switch, once the person turned it on: every ask of the session is allowed once, with no card. */
+    startOf: () => launchSettingStartOf(ctx),
     trusts: () => true,
 
     async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv }) {
@@ -865,7 +882,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       // Its name as found now (an Inbox just restarted has not checked it yet: `opencode2`, or OpenCode 2 as `opencode`).
       const found = binOf(await ctx.environment());
       if (found) binName = basename(found);
-      const command = `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDirArg())}`;
+      // Full permissions: OpenCode's own `--auto` allows what its rules do not deny, as the Inbox does for its background server.
+      const command = `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDirArg(), launch.full_permissions === true)}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },
@@ -883,6 +901,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const s = running(session);
       if (!polled || !s) return polled;
       return { ...polled, busy: s.busySince !== null, busySince: s.busySince };
+    },
+
+    /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */
+    turnError(_launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
+      return running(session)?.failed ?? null;
     },
 
     /** Any OpenCode session resumes as itself: `opencode serve` with its id, and the plugin there watches it. */

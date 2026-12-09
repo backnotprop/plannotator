@@ -74,3 +74,28 @@ export function agentRefusal(body: { platform?: unknown }, presence: (() => Agen
 	const refusal = REFUSALS[answer];
 	return { status: refusal.status, body: { ...refusal.body } };
 }
+
+/**
+ * A host that can bring a stopped agent back before a decision is refused
+ * (`reviveAgent`: a T3 Code thread whose Claude T3 stopped,
+ * apps/hook/server/review-t3-wake.ts). Asked only when Send would be refused;
+ * it resolves once the agent is back or its own time is up, well inside the
+ * page's DECISION_SEND_TIMEOUT_MS, and Send then asks `agentRefusal` again.
+ */
+export type ReviveAgent = () => Promise<void>;
+
+/**
+ * One revive at a time: a Send that arrives while one runs (a double click, a
+ * second tab) waits for that same run. A revive that throws counts as one
+ * that did not bring the agent back.
+ */
+export function oneReviveAtATime(revive: ReviveAgent): ReviveAgent {
+	let running: Promise<void> | null = null;
+	return () =>
+		(running ??= Promise.resolve()
+			.then(revive)
+			.catch(() => undefined)
+			.finally(() => {
+				running = null;
+			}));
+}

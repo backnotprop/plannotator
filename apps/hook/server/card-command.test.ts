@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { readInboxRegistry } from "@plannotator/shared/inbox/registry";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
@@ -34,14 +34,19 @@ afterAll(() => {
 });
 afterEach(async () => {
   await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  for (const root of roots.splice(0)) {
+    // And any not yet tracked: one a card command started after the test last read the registry.
+    await stopInboxesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis();
 
 function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-card-cli-")));
   roots.push(root);
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   const dataDir = join(home, ".plannotator");
   const project = join(root, "projects", "app");

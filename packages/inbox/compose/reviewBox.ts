@@ -1,5 +1,6 @@
 import { inboxPullStacks, type InboxPull, type InboxPullStack, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { handoffStack, inboxPullLabel, openLayers, stackProjects, stackTitle, type PullHandoffAsk } from '../pulls/model';
+import type { ReviewWhere } from './reviewWhereModel';
 
 /**
  * New review (approval "inbox-reviews-page", DESIGN r2 section 2): the New message dialog with rows above To. This is
@@ -29,6 +30,8 @@ export interface ReviewBoxRequest {
    */
   comments?: ReviewBoxComments | null;
   ask?: 'picture_it';
+  /** The review page's worktree, branch by ref or base (reviewWhereModel.ts), with `project` or `branch`; absent: as before. */
+  where?: ReviewWhere | null;
 }
 
 /** The review page's comments as the box carries them: the work they are on, how many, the words they send. */
@@ -128,6 +131,15 @@ export function reviewBoxPull(stack: InboxPullStack, row: Pick<InboxReviewRow, '
   };
 }
 
+/**
+ * The box's pick is in review already: the list (`reviewBoxPulls`) has it with a live review thread, on any of its
+ * layers. Its Send would re-tie that thread's layers to a new one, so the box lets go of it (the picker then offers
+ * that thread). A thread that only named a PR, or whose agent ended, is none.
+ */
+export function reviewPickInReview(pick: Pick<ReviewBoxPull, 'id'>, listed: readonly ReviewBoxPull[] | undefined): boolean {
+  return !!listed?.find((pull) => pull.id === pick.id)?.thread;
+}
+
 /** A link's PR when the picker lists it too: it then goes the picker's way. A stack's merged layer isn't what the stack hands off, so it's reviewed on its own. */
 export function reviewLinkListed(link: Extract<InboxReviewLinkAnswer, { ok: true }>, pulls: readonly ReviewBoxPull[]): ReviewBoxPull | null {
   const key = link.pull.key.toLowerCase();
@@ -166,10 +178,17 @@ export function localReviewAsk(input: { ask?: ReviewBoxRequest['ask']; words: st
   return input.words.trim() ? 'custom' : 'guide';
 }
 
-/** The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here. */
-export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
+/**
+ * The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here.
+ * `folder`: a worktree New review's Branch row picked (not the project's own checkout), named after the branch.
+ */
+export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; folder?: string | null; notOut?: boolean; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
   const where = input.project ? ` in ${input.project}` : '';
-  const on = input.branch ? (input.changes === 'branch' && input.base ? ` (${input.branch}, against ${input.base})` : ` (on ${input.branch})`) : '';
+  // A worktree on no branch (its summary names `HEAD`): "no branch", never a branch called HEAD. A branch that is not
+  // checked out says so, so an agent never reviews its own checkout in its place.
+  const branch = input.folder && input.branch === 'HEAD' ? 'no branch' : input.branch;
+  const tail = input.folder ? `, in ${input.folder}` : input.notOut ? ', not checked out' : '';
+  const on = branch ? (input.changes === 'branch' && input.base ? ` (${branch}, against ${input.base}${tail})` : branch === 'no branch' ? ` (no branch${tail})` : ` (on ${branch}${tail})`) : input.folder ? ` (in ${input.folder})` : '';
   const words = input.words.trim();
   // The person's own comments from the review page come last, as a review's feedback does after its words.
   const feedback = input.feedback?.trim() ?? '';

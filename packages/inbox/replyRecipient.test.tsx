@@ -205,7 +205,7 @@ async function write(el: HTMLElement, words: string) {
 
 const pill = (el: HTMLElement) => el.querySelector('[data-recipient]') as HTMLButtonElement | null;
 const pillName = (el: HTMLElement) => pill(el)?.querySelector('.ib-rto-full')?.textContent ?? null;
-const rows = (el: HTMLElement) => [...el.querySelectorAll('[data-recipient-row]')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-q')?.textContent ?? null]);
+const rows = (el: HTMLElement) => [...el.querySelectorAll('[data-recipient-row]:not([data-recipient-add])')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-q')?.textContent ?? null]);
 const replies = () => posted.filter((p) => p.path.endsWith('/reply'));
 const drafts = () => posted.filter((p) => p.path.endsWith('/draft'));
 async function openList(el: HTMLElement) {
@@ -395,7 +395,7 @@ test.skipIf(!hasDom)('a computer, sessions with titles: the pill and its list na
 
 /** Each row of the list: its name, the line under it, and the name's hover. */
 const named = (el: HTMLElement) =>
-  [...el.querySelectorAll('[data-recipient-row]')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-d')?.textContent, r.querySelector('.ib-rpick-l')?.getAttribute('title') ?? null]);
+  [...el.querySelectorAll('[data-recipient-row]:not([data-recipient-add])')].map((r) => [r.querySelector('.ib-rpick-l')?.textContent, r.querySelector('.ib-rpick-d')?.textContent, r.querySelector('.ib-rpick-l')?.getAttribute('title') ?? null]);
 
 async function withLabels(labels: Record<string, string>, run: () => Promise<void>) {
   try {
@@ -434,7 +434,7 @@ test.skipIf(!hasDom)('two sessions titled alike carry their names after it, on a
     await write(phone, 'Use the old totals.');
     act(() => (phone.querySelector('[data-recipient]') as HTMLButtonElement).click());
     await settle();
-    expect([...document.querySelectorAll('[data-recipient-row] .ib-sheet-t')].map((t) => t.textContent)).toEqual(['Review (Claude Code)', 'Review (Claude Code 2)', 'Pi tidy']);
+    expect([...document.querySelectorAll('[data-recipient-row]:not([data-recipient-add]) .ib-sheet-t')].map((t) => t.textContent)).toEqual(['Review (Claude Code)', 'Review (Claude Code 2)', 'Pi tidy']);
   });
 });
 
@@ -446,7 +446,7 @@ test.skipIf(!hasDom)('two rows that differ only after the shared title: the name
     const el = await render(thread);
     await write(el, 'Use the old totals.');
     await openList(el);
-    const names = [...el.querySelectorAll('[data-recipient-row] .ib-rpick-l')];
+    const names = [...el.querySelectorAll('[data-recipient-row]:not([data-recipient-add]) .ib-rpick-l')];
     expect(names.map(split)).toEqual([
       ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
       ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
@@ -460,7 +460,7 @@ test.skipIf(!hasDom)('two rows that differ only after the shared title: the name
     await write(phone, 'Use the old totals.');
     act(() => (phone.querySelector('[data-recipient]') as HTMLButtonElement).click());
     await settle();
-    expect([...document.querySelectorAll('[data-recipient-row] .ib-sheet-t')].map(split)).toEqual([
+    expect([...document.querySelectorAll('[data-recipient-row]:not([data-recipient-add]) .ib-sheet-t')].map(split)).toEqual([
       ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
       ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
       [null, null, 'Deploy notes (draft)'],
@@ -817,7 +817,7 @@ test.skipIf(!hasDom)('the tag picker and the recipient list render outside the r
 
 /** A phone's sheet (approval "inbox-phone-composer-picker"): each row's session, title, quiet line, and whether it gets the reply. */
 const sheetRows = (el: HTMLElement) =>
-  [...el.querySelectorAll('[data-recipient-list] [data-recipient-row]')].map((r) => [r.getAttribute('data-recipient-row'), r.querySelector('.ib-sheet-t')?.textContent, r.querySelector('.ib-sheet-d')?.textContent ?? null, r.getAttribute('aria-selected')]);
+  [...el.querySelectorAll('[data-recipient-list] [data-recipient-row]:not([data-recipient-add])')].map((r) => [r.getAttribute('data-recipient-row'), r.querySelector('.ib-sheet-t')?.textContent, r.querySelector('.ib-sheet-d')?.textContent ?? null, r.getAttribute('aria-selected')]);
 const sheetRow = (el: HTMLElement, session: string) => el.querySelector(`[data-recipient-list] [data-recipient-row="${session}"]`) as HTMLElement;
 /** The sheet is open: after a close it stays in the DOM for its way out, so the control says it. */
 const sheetOpen = (el: HTMLElement) => pill(el)?.getAttribute('aria-expanded') === 'true';

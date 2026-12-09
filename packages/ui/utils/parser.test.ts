@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { parseMarkdownToBlocks, computeListIndices, extractFrontmatter, exportAnnotations, exportAnnotationEntry, elementContextExportBlock, resolveReferenceLinks } from "./parser";
+import { parseMarkdownToBlocks, computeListIndices, extractFrontmatter, exportAnnotations, exportAnnotationEntry, elementContextExportBlock, resolveReferenceLinks, additionalTargetsExportBlock } from "./parser";
 import { shouldStripFrontmatter } from "@plannotator/core/annotatable";
 import { parseHtmlElementContext as coreParseHtmlElementContext } from "@plannotator/core/html-anchor";
 import { parseHtmlElementContext as uiParseHtmlElementContext } from "../components/html-viewer/useHtmlAnnotation";
@@ -2478,5 +2478,59 @@ describe("exportAnnotations — element context (raw-HTML / live-app pinpoints)"
     // Failure caught: UI keeping a duplicated/diverged hand-mirrored parseHtmlElementContext
     // instead of importing and re-exporting the authoritative core validator.
     expect(uiParseHtmlElementContext).toBe(coreParseHtmlElementContext);
+  });
+});
+
+
+describe("displayed context in HTML feedback", () => {
+  const optIn = { includeDisplayedContext: true };
+  const annotation = {
+    blockId: "", startOffset: 0, endOffset: 0, originalText: "Cart", text: "Clarify this", type: "COMMENT",
+    displayedContext: { entries: [{ key: "screen", value: "cart" }, { key: "state", value: "empty`\n# Heading <img>" }] },
+    htmlAdditionalTargets: [
+      { text: "Cart total", displayedContext: { entries: [{ key: "state", value: "full" }] } },
+      { text: "Untouched" },
+    ],
+  };
+
+  test("primary and extra-target labels stay on escaped lines under their own targets", () => {
+    for (const output of [
+      exportAnnotationEntry(annotation, optIn),
+      exportAnnotations([], [annotation], [], undefined, undefined, optIn),
+    ]) {
+      expect(output).toContain("\n- **Displayed context:** `screen: cart` · `state: empty' # Heading <img>`\n");
+      expect(output).toContain('- "Cart total"\n  - **Displayed context:** `state: full`\n- "Untouched"');
+      expect(output).not.toContain("\n# Heading");
+    }
+  });
+
+  test("global feedback keeps its context; missing or invalid context adds no bytes", () => {
+    const base = { blockId: "", startOffset: 0, endOffset: 0, originalText: "", text: "Cart feedback", type: "GLOBAL_COMMENT" };
+    const global = { ...base, displayedContext: { entries: [{ key: "state", value: "empty" }] } };
+    expect(exportAnnotationEntry(base, optIn)).toBe("General feedback\n> Cart feedback\n");
+    expect(exportAnnotationEntry({ ...base, displayedContext: { entries: [{ key: "state", value: 42 }] } }, optIn))
+      .toBe(exportAnnotationEntry(base, optIn));
+    expect(exportAnnotationEntry(global, optIn)).toContain("> Cart feedback\n\n- **Displayed context:** `state: empty`\n");
+    expect(exportAnnotations([], [global], [], undefined, undefined, optIn))
+      .toContain("> Cart feedback\n\n- **Displayed context:** `state: empty`\n");
+  });
+
+  test("without the opt-in, a displayedContext field exports exactly as if it were absent", () => {
+    const { displayedContext: _, ...plainPrimary } = annotation;
+    const plain = {
+      ...plainPrimary,
+      htmlAdditionalTargets: annotation.htmlAdditionalTargets.map(({ displayedContext: _t, ...target }) => target),
+    };
+    const global = {
+      blockId: "", startOffset: 0, endOffset: 0, originalText: "", text: "Cart feedback", type: "GLOBAL_COMMENT",
+    };
+    const globalWith = { ...global, displayedContext: { entries: [{ key: "state", value: "empty" }] } };
+    // A single copied entry, the grouped export, and the Inbox's extra-target block.
+    expect(exportAnnotationEntry(annotation)).toBe(exportAnnotationEntry(plain));
+    expect(exportAnnotationEntry(annotation, { includeRoute: false })).toBe(exportAnnotationEntry(plain, { includeRoute: false }));
+    expect(exportAnnotationEntry(globalWith)).toBe(exportAnnotationEntry(global));
+    expect(exportAnnotations([], [annotation, globalWith])).toBe(exportAnnotations([], [plain, global]));
+    expect(additionalTargetsExportBlock(annotation)).toBe(additionalTargetsExportBlock(plain));
+    expect(exportAnnotations([], [annotation, globalWith])).not.toContain("Displayed context");
   });
 });

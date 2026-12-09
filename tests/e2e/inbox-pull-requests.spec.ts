@@ -228,6 +228,11 @@ function writeForge(dir: string) {
     'if [ "$1" = api ] && [ "$2" = --hostname ] && [ "$5" = --jq ]; then',
     '  echo "gh head $4" >> "$calls"; n="${4##*/}"; body=null; [ -f "$dir/gh-body-$n.json" ] && body=$(cat "$dir/gh-body-$n.json"); sha=$(printf "%040d" "$n"); [ -f "$dir/gh-head-$n" ] && sha=$(cat "$dir/gh-head-$n"); case "$6" in *tojson*) printf \'{"sha":"%s","body":%s}\\n\' "$sha" "$body";; *) echo "$sha";; esac; exit 0',
     'fi',
+    // The PR as GitHub has it now, a plain read (an approval asks it first, as Merge does), for a PR the spec marks
+    // with `gh-state-<n>`: open, at the head the `--jq` read names.
+    'if [ "$1" = api ] && [ "$2" = --hostname ] && [ $# -eq 4 ] && [ -f "$dir/gh-state-${4##*/}" ]; then',
+    '  echo "gh state $4" >> "$calls"; n="${4##*/}"; sha=$(printf "%040d" "$n"); [ -f "$dir/gh-head-$n" ] && sha=$(cat "$dir/gh-head-$n"); printf \'{"state":"open","draft":false,"head":{"sha":"%s"}}\\n\' "$sha"; exit 0',
+    'fi',
     'if [ "$1" = api ] && [ "$2" = --hostname ]; then',
     '  echo "gh diff $4" >> "$calls"',
     '  f="$dir/gh-$(name "$4").patch"',
@@ -539,6 +544,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   forge.gh('repos/northwind/never-opened/pulls/77', JSON.stringify({ state: 'open', title: 'Never opened', html_url: 'https://github.com/northwind/never-opened/pull/77', head: { ref: 'x', sha: 'b'.repeat(40) }, base: { ref: 'main' }, user: { login: 'tomas' } }));
   forge.gh('repos/northwind/payments/pulls/234', JSON.stringify({ state: 'open', title: 'Yours', html_url: 'https://github.com/northwind/payments/pull/234', head: { ref: 'y', sha: 'd'.repeat(40) }, base: { ref: 'main' }, user: { login: 'dana' } }));
   forge.gh('repos/northwind/payments/pulls/233', JSON.stringify({ state: 'open', title: 'Not yours', html_url: 'https://github.com/northwind/payments/pull/233', head: { ref: 'x', sha: 'c'.repeat(40) }, base: { ref: 'main' }, user: { login: 'tomas' } }));
+  // The PRs approved here: the approval asks the forge for the head first (as Merge does). #880 answers its list's
+  // head; #231's patch read names its link's head, as GitHub would.
+  writeFileSync(join(forgeDir, 'gh-state-880'), '');
+  writeFileSync(join(forgeDir, 'gh-head-231'), 'a'.repeat(40));
   forge.glab(`projects/${encodeURIComponent('northwind/mobile')}/merge_requests/44`, JSON.stringify({ state: 'merged', merged_at: ago(90), title: 'Offline queue', web_url: 'https://gitlab.com/northwind/mobile/-/merge_requests/44', source_branch: 'offline', target_branch: 'main', author: { username: 'priya' } }));
 
   const billingRepo = 'northwind/billing-svc';
@@ -1174,6 +1183,9 @@ test('compact rows: one row with every mark at once in the narrowest list, and a
     await expect(short.locator('.ib-rvr-t')).not.toHaveAttribute('title', /./);
     await expect(short).not.toHaveAttribute('title', /./);
   } finally {
+    // Routes off first, waiting for a handler still running (the list refetches its rows and risk on its own), so none
+    // reads its fetched answer after the context is gone ("Response has been disposed").
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close();
   }
 });

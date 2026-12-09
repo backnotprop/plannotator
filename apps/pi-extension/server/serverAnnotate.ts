@@ -19,7 +19,6 @@ import {
 import { startLiveAppProxyNode } from "../generated/live-proxy-node.ts";
 import type { LiveAppProxy } from "../generated/live-proxy-core.ts";
 
-import { contentHash } from "../generated/draft.ts";
 import { annotateDraftFilePath, annotateSessionHasRootlessDocuments, createAnnotateDraftSession } from "../generated/annotate-draft.ts";
 import { isDocServeAllowed, isPathAllowed } from "../generated/doc-resolve.ts";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "../generated/host-control.ts";
@@ -32,7 +31,7 @@ import { getPlanVersion, getVersionCount, listVersions } from "../generated/stor
 import { computeAnnotateHistory, deriveAnnotateHistorySlug, persistAnnotateSubmission, type AnnotateHistoryResult } from "../generated/annotate-history.ts";
 import { ANNOTATE_LIVE_VERSION_PATH, annotateLiveVersionFilePath, saveAnnotateLiveVersion } from "../generated/annotate-live-version.ts";
 import { htmlDiff } from "../generated/html-diff.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision, type FeedbackSurface } from "../generated/feedback-archive.ts";
 import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
@@ -133,7 +132,7 @@ export interface AnnotateServerResult {
 	liveProxyPort?: number;
 	portSource: "env" | "remote-default" | "random";
 	url: string;
-	waitForDecision: () => Promise<{ feedback: string; annotations: unknown[]; exit?: boolean; approved?: boolean; selectedMessageId?: string; feedbackScope?: "message" | "messages"; closedBy?: "agent"; unsentAnnotations?: number }>;
+	waitForDecision: () => Promise<{ feedback: string; annotations: unknown[]; exit?: boolean; approved?: boolean; selectedMessageId?: string; feedbackScope?: "message" | "messages"; closedBy?: "agent" | "tab"; unsentAnnotations?: number }>;
 	stop: () => void;
 	/** Host-only status and close (packages/shared/host-control.ts), for Pi to call in-process. */
 	hostControl: HostControl;
@@ -400,8 +399,10 @@ export async function startAnnotateServer(options: {
 		feedbackScope?: "message" | "messages";
 		/** A Done with nothing to send (see isNothingToSendFeedbackBody). */
 		nothingToSend?: boolean;
-		/** The host closed the session: an `exit` that keeps the draft. */
-		closedBy?: "agent";
+		/** An `exit` that keeps the draft: the host closed the session ("agent"),
+		 *  or the gate's tab went away with no decision and the client lease
+		 *  expired ("tab"). */
+		closedBy?: "agent" | "tab";
 		/** With `closedBy`: the reviewer's unsent comments kept in the draft. */
 		unsentAnnotations?: number;
 	}) => void;
@@ -414,8 +415,10 @@ export async function startAnnotateServer(options: {
 		feedbackScope?: "message" | "messages";
 		/** A Done with nothing to send (see isNothingToSendFeedbackBody). */
 		nothingToSend?: boolean;
-		/** The host closed the session: an `exit` that keeps the draft. */
-		closedBy?: "agent";
+		/** An `exit` that keeps the draft: the host closed the session ("agent"),
+		 *  or the gate's tab went away with no decision and the client lease
+		 *  expired ("tab"). */
+		closedBy?: "agent" | "tab";
 		/** With `closedBy`: the reviewer's unsent comments kept in the draft. */
 		unsentAnnotations?: number;
 	}>((r) => {
@@ -459,8 +462,9 @@ export async function startAnnotateServer(options: {
 		renderHtml: options.renderHtml,
 		sourceConverted: options.sourceConverted,
 	});
+	// Marked closedBy "tab", as on Bun: an accidental close, not the reviewer's Close.
 	const clientLease = createAnnotateClientLeaseTracker(
-		() => decision.settle({ feedback: "", annotations: [], exit: true }),
+		() => decision.settle({ feedback: "", annotations: [], exit: true, closedBy: "tab" }),
 		{ graceMs: clientLeaseGraceMs },
 	);
 
@@ -479,7 +483,6 @@ export async function startAnnotateServer(options: {
 				: bundleFiles
 					? `bundle:\0${bundlePaths.join("\0")}`
 					: options.renderHtml && options.rawHtml ? options.rawHtml : options.markdown;
-	const draftKey = contentHash(draftSource);
 	// Drafts follow the file as well as its text: mirror of the Bun server
 	// (packages/server/annotate.ts), logic in annotate-draft.ts. Not governed
 	// by PLANNOTATOR_ANNOTATE_HISTORY: drafts are crash recovery.
@@ -494,7 +497,7 @@ export async function startAnnotateServer(options: {
 		filePath: options.filePath,
 	});
 	const annotateDrafts = createAnnotateDraftSession({
-		contentKey: draftKey,
+		draftSource,
 		filePath: draftFilePath,
 		documents:
 			draftFilePath !== null || (options.mode === "annotate-folder" && options.folderPath) || bundleFiles || rootlessDocuments
@@ -1217,7 +1220,7 @@ export async function startAnnotateServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; quickLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -1238,6 +1241,7 @@ export async function startAnnotateServer(options: {
 				// The agent tool switch: boolean only; it applies to the next session.
 				if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
 				if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
+				if (body.quickLabels !== undefined) toSave.quickLabels = body.quickLabels;
 				if (isAgentTerminalSide(body.agentTerminalSide)) toSave.agentTerminalSide = body.agentTerminalSide;
 				if (typeof body.agentTerminalDefaultAgent === "string") toSave.agentTerminalDefaultAgent = body.agentTerminalDefaultAgent;
 				// The cookie switch (#2184): its own write, which never replaces another urlHost;
@@ -1246,6 +1250,8 @@ export async function startAnnotateServer(options: {
 				if (cookieHostWrite && cookieHostWrite.status !== 200) return json(res, cookieHostWrite.body, cookieHostWrite.status);
 				if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) return json(res, { error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, 500);
 				if (agentToolSaveFailed(toSave)) return json(res, { error: "Could not save the setting to config.json." }, 500);
+				// The one-time dialogs seen (#1052), after the settings: a failure only warns, never fails the request.
+				saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen);
 				json(res, cookieHostWrite ? cookieHostWrite.body : { ok: true });
 			} catch {
 				json(res, { error: "Invalid request" }, 400);

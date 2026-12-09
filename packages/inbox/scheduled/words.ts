@@ -1,10 +1,12 @@
 /** The words routines show: times, the list's order, and the lines in a thread. Pure. */
 import type { InboxScheduledOutcome, InboxScheduledRow, InboxScheduledRun, InboxScheduledSchedule, InboxScheduledSkipReason } from '@plannotator/core/inbox-scheduled-types';
-import { plural } from '../format';
+import { inboxScheduleWordsForPerson } from '@plannotator/core/inbox-scheduled-words';
+import { clockTime, monthDay, monthDayTime, plural, weekdayMonthDay, weekdayName } from '../format';
 
-const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
-const MONTH_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+// The person's locale, through the one module (inbox-format.ts).
+const TIME = { format: (d: Date) => clockTime(d) };
+const WEEKDAY = { format: (d: Date) => weekdayName(d) };
+const MONTH_DAY = { format: (d: Date) => monthDay(d) };
 const DAY_MS = 86_400_000;
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -18,7 +20,7 @@ export function timeFrom(iso: string, ref: Date = new Date()): string {
   if (days === 0) return time(d);
   if (days === 1) return `yesterday ${time(d)}`;
   if (days > 1 && days < 7) return `${WEEKDAY.format(d)} ${time(d)}`;
-  return `${MONTH_DAY.format(d)}, ${time(d)}`;
+  return monthDayTime(d);
 }
 
 /** The list's Last run: "Today 11:50 AM", "Yesterday 5:02 PM", else "Fri, Nov 6". */
@@ -36,7 +38,7 @@ export function runWhenWords(iso: string, now: Date = new Date()): string {
   const days = daysBetween(d, now);
   if (days === 0) return `Today ${time(d)}`;
   if (days > 0 && days < 7) return `${WEEKDAY.format(d)} ${time(d)}`;
-  return `${MONTH_DAY.format(d)}, ${time(d)}`;
+  return monthDayTime(d);
 }
 
 /** "In 14 hours", "In 3 days"; "Off", "Done", or "None" with no schedule. */
@@ -84,9 +86,9 @@ export function shortScheduleWords(row: Pick<InboxScheduledRow, 'schedule' | 'sc
     return `Once, ${WEEKDAY.format(when)} ${time(when)}${row.state === 'done' ? ' · Done' : ''}`;
   }
   const m = /^(\d{1,2}) (\*|\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(s.cron.trim());
-  if (!m) return row.schedule_words;
+  if (!m) return inboxScheduleWordsForPerson(s);
   const minute = Number(m[1]);
-  if (m[2] === '*') return m[3] === '*' ? `Hourly at :${String(minute).padStart(2, '0')}` : row.schedule_words;
+  if (m[2] === '*') return m[3] === '*' ? `Hourly at :${String(minute).padStart(2, '0')}` : inboxScheduleWordsForPerson(s);
   const clock = at(Number(m[2]), minute);
   if (m[3] === '*') return `Daily ${clock}`;
   if (m[3] === '1-5') return `Weekdays ${clock}`;
@@ -142,7 +144,7 @@ export function nextWhenWords(iso: string, now: Date = new Date()): string {
   const days = daysBetween(now, d);
   if (days === 0) return time(d);
   if (days > 0 && days < 7) return `${WEEKDAY.format(d)} ${time(d)}`;
-  return `${MONTH_DAY.format(d)}, ${time(d)}`;
+  return monthDayTime(d);
 }
 
 /** The editor's foot: "On · next run today at 7:00 PM" ("tomorrow at", "Wed at", else "Nov 30 at"). */
@@ -156,8 +158,5 @@ export function footNextWords(iso: string, now: Date = new Date()): string {
 /** The editor's "Next run Mon, Nov 16 at 9:00 AM EST", in the schedule's own zone. */
 export function nextRunLine(iso: string, schedule: InboxScheduledSchedule, tzShort: string | null): string {
   const zone = schedule?.tz;
-  const opts = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, zone ? { ...o, timeZone: zone } : o);
-  const d = new Date(iso);
-  const day = opts({ weekday: 'short', month: 'short', day: 'numeric' }).format(d);
-  return `Next run ${day} at ${opts({ hour: 'numeric', minute: '2-digit' }).format(d)}${tzShort ? ` ${tzShort}` : ''}`;
+  return `Next run ${weekdayMonthDay(iso, undefined, zone)} at ${clockTime(iso, undefined, zone)}${tzShort ? ` ${tzShort}` : ''}`;
 }

@@ -17,6 +17,7 @@ import { Viewer } from '@plannotator/ui/components/Viewer';
 import { ImageResolverContext, type ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import type { InboxHealth } from '@plannotator/core/inbox-types';
+import { monthDay, monthDayYear } from '@plannotator/core/inbox-format';
 import type { UpdateCheckFailing, UpdateDetails, UpdateSwitches, WhatsNewModel, WhatsNewReleasesModel } from '../api';
 import { whatsNewImageUrl } from '../data/whatsNewImage';
 import { clockTime, dayWords, formatCount, tildePath, whenTime } from '../format';
@@ -49,7 +50,7 @@ function newerThan(a: string, b: string): boolean {
 function releasedOn(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date);
+  return Number.isNaN(date.getTime()) ? null : monthDay(date);
 }
 
 // ───────────────────────────── The sidebar button ─────────────────────────────
@@ -528,7 +529,7 @@ export function FailedDialog({
 function releasedLong(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
+  return Number.isNaN(date.getTime()) ? null : monthDayYear(date);
 }
 
 const STABLE = /^\d+\.\d+\.\d+$/;

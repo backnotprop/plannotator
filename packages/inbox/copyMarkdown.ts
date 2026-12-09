@@ -34,6 +34,10 @@ import { copyRichTextToClipboard, plainTextClipboardHtml, sanitizeRichHtml } fro
 import { pickWords } from './components/ReplacedQuestion';
 import { isActionRecord } from './actions';
 import { agentName, plural } from './format';
+import { withoutUndrawnNotes } from './thread/drawnMessages';
+
+/** How many messages Copy thread copies (its toast's count). */
+export const threadCopyCount = (thread: InboxThread) => withoutUndrawnNotes(thread).messages.length;
 
 /** The message's author as the thread names it: the agent, or "You". */
 export function copyAuthor(message: InboxMessageWire): string {
@@ -209,7 +213,9 @@ export function messageMarkdown(message: InboxMessageWire): string {
 }
 
 /** The whole thread: the subject, the project and count, then each message under its author and time. */
-export function threadMarkdown(thread: InboxThread): string {
+export function threadMarkdown(whole: InboxThread): string {
+  // The notes the pane never draws (a coordinator watch's note to its agent) are never copied, and never as "You".
+  const thread = withoutUndrawnNotes(whole);
   const out = [`# ${thread.subject ?? '(no subject)'}`, '', `${thread.project.name} · ${plural(thread.messages.length, 'message')}`];
   for (const message of thread.messages) {
     out.push('', '---', '', `**${copyAuthor(message)}** · ${copyTime(message.created_at)}`);

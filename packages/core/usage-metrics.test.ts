@@ -13,6 +13,8 @@ import {
   USAGE_BUCKETS,
   USAGE_FACTS,
   USAGE_GROUPS,
+  USAGE_SCHEMA_VERSION,
+  USAGE_SCHEMA_VERSIONS,
   type UsageFacts,
   type UsageGroup,
   usageBucket,
@@ -80,6 +82,43 @@ describe("usageReportBody", () => {
     const paths = USAGE_FACTS.map((f) => f.path);
     expect(new Set(paths).size).toBe(paths.length);
     for (const p of paths) expect(USAGE_GROUPS).toContain(usageFactGroup(p));
+  });
+});
+
+describe("report versions (a release from before a fact list change keeps counting)", () => {
+  const V1 = join(import.meta.dir, "..", "..", "apps", "telemetry", "test", "fixtures", "usage-report-v1.json");
+  const v1Text = () => readFileSync(V1, "utf-8");
+
+  test("a version-1 report, exactly as released clients send it, is still accepted, and parses to version 1's facts only", () => {
+    const parsed = parseUsageReport(v1Text(), "2026-12-01");
+    expect(parsed?.v).toBe(1);
+    expect(parsed?.groups).toEqual([...USAGE_GROUPS]);
+    const paths = parsed!.facts.map(([p]) => p);
+    expect(paths).not.toContain("inbox.caps.swarm");
+    expect(paths.length).toBe(USAGE_FACTS.filter((f) => f.since === 1).length);
+  });
+
+  test("each version is complete against its own list: version 1 with a newer fact, or version 2 without one, is refused", () => {
+    const v1 = JSON.parse(v1Text());
+    expect(parseUsageReport(JSON.stringify({ ...v1, inbox: { ...v1.inbox, caps: { ...v1.inbox.caps, swarm: 0 } } }), "2026-12-01")).toBeNull();
+    expect(parseUsageReport(JSON.stringify({ ...v1, v: 2 }), "2026-12-01")).toBeNull();
+    const v2 = usageReportBody("2026-11-30", ["inbox"], { "inbox.caps.thread_pane": 1 }) as Record<string, any>;
+    expect(parseUsageReport(JSON.stringify(v2), "2026-12-01")?.facts).toContainEqual(["inbox.caps.thread_pane", "1"]);
+    delete v2.inbox.caps.coordinator;
+    expect(parseUsageReport(JSON.stringify(v2), "2026-12-01")).toBeNull();
+    expect(parseUsageReport(JSON.stringify({ ...v1, v: USAGE_SCHEMA_VERSION + 1 }), "2026-12-01")).toBeNull();
+  });
+
+  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 2", () => {
+    for (const g of ["plan", "annotate", "review"] as const) expect(usageReportBody("2026-11-30", [g], {}).v).toBe(1);
+    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(2);
+    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(2);
+  });
+
+  test("every fact's version is one the Worker accepts, and the newest accepted version is the current one", () => {
+    expect(USAGE_SCHEMA_VERSIONS.at(-1)).toBe(USAGE_SCHEMA_VERSION);
+    for (const f of USAGE_FACTS) expect(USAGE_SCHEMA_VERSIONS as readonly number[]).toContain(f.since);
+    expect(Math.max(...USAGE_FACTS.map((f) => f.since))).toBe(USAGE_SCHEMA_VERSION);
   });
 });
 

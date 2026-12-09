@@ -11,7 +11,9 @@
  * run; a 23- or 25-hour day around a daylight-saving change.
  */
 import { describe, expect, test } from "bun:test";
-import { REVEAL_SPACING_MS, revealAgainAt, revealAsideNow, revealDay, revealLineFree, revealMayClaim, revealNext, type RevealState } from "./reveals";
+import { REVEAL_SPACING_MS, revealDay, revealLineFree, type RevealState } from "./reveals";
+// The intro is off since 2026-12-08 (reveals-off.test.ts); its place in the line is kept for when it is shown again.
+import { revealAgainAt, revealAsideNow, revealMayClaim, revealNext } from "./reveals-as-before.fixtures";
 import { routinesIntroGoodDays, routinesIntroGoodDaysOnce, routinesIntroOpen, routinesIntroSend, routinesIntroWaits, type RoutinesIntroFacts } from "./routines-intro";
 
 const HOUR = 3_600_000;
@@ -209,7 +211,7 @@ describe("the line's gap, both ways, never a day of its own", () => {
 
   test("once shown, the next dialog, the agent note and the star ask wait the gap, then go the same local day", () => {
     // Its claim stamps the line as any offer's does (`revealStamp`, spaced): the clock and the day.
-    const shown = state({ lastShownAt: NOW.toISOString(), dayShownAt: NOW.toISOString(), open: { routines: false, steps: true, star: true } });
+    const shown = state({ lastShownAt: NOW.toISOString(), dayShownAt: NOW.toISOString(), open: { routines: false, board: true, star: true } });
     const inside = later(REVEAL_SPACING_MS - 1);
     expect(revealNext(shown, inside)).toBeNull();
     expect(revealLineFree("setup", shown, inside)).toBe(false);
@@ -217,7 +219,7 @@ describe("the line's gap, both ways, never a day of its own", () => {
     expect(revealAgainAt(shown, NOW)).toBe(NOW.getTime() + REVEAL_SPACING_MS);
     const over = later(REVEAL_SPACING_MS);
     expect(revealDay(over.getTime())).toBe(revealDay(NOW.getTime()));
-    expect(revealNext(shown, over)).toBe("steps");
+    expect(revealNext(shown, over)).toBe("board");
     expect(revealLineFree("setup", shown, over)).toBe(true);
     expect(revealAsideNow({ ...shown, open: { star: true } }, over)).toEqual(["star"]);
   });

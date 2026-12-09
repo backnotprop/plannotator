@@ -66,6 +66,7 @@ export const INBOX_TOOL_ACTIONS = [
   'search',
   'resolve_message',
   'snooze_thread',
+  'rename_thread',
   'thread_pulls',
   'submit_guide',
   'get_guide_brief',
@@ -261,7 +262,7 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
     const open = typeof questions?.open === 'number' && questions.open > 0 ? questions.open : 0
     if (open > 0) parts.push(`${open} open question${open === 1 ? '' : 's'}`)
     if (thread!.unread === true) parts.push('the person wrote something you have not read')
-    // Your steps there (approval "inbox-thread-steps"): the Inbox lists them only while the person has steps on.
+    // Your steps there (approval "inbox-thread-steps"): the Inbox lists them for every agent (not while code review only).
     const steps = thread!.steps as { done?: unknown; total?: unknown } | undefined
     if (typeof steps?.done === 'number' && typeof steps.total === 'number' && steps.total > 0) parts.push(`steps ${steps.done}/${steps.total}`)
     const at = time(thread!.last_at)
@@ -286,6 +287,8 @@ export interface InboxToolInfo {
   name: string
   description: string
   inputSchema: Record<string, unknown>
+  /** Only the writing style's key (INBOX_WRITING_STYLE_META_KEY), when the Inbox names one. */
+  _meta?: Record<string, unknown>
 }
 
 /** The tools in a `tools/list` result that the agent tool can carry, in INBOX_TOOL_ACTIONS order. */
@@ -295,10 +298,16 @@ export function parseInboxToolList(result: unknown): InboxToolInfo[] {
   const byName = new Map<string, InboxToolInfo>()
   for (const item of listed) {
     if (!item || typeof item !== 'object') continue
-    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown }
+    const tool = item as { name?: unknown; description?: unknown; inputSchema?: unknown; _meta?: unknown }
     if (typeof tool.name !== 'string' || !(INBOX_TOOL_ACTIONS as readonly string[]).includes(tool.name)) continue
     const schema = tool.inputSchema && typeof tool.inputSchema === 'object' ? (tool.inputSchema as Record<string, unknown>) : { type: 'object' }
-    byName.set(tool.name, { name: tool.name, description: typeof tool.description === 'string' ? tool.description : '', inputSchema: schema })
+    const style = tool._meta && typeof tool._meta === 'object' ? (tool._meta as Record<string, unknown>)[INBOX_WRITING_STYLE_META_KEY] : undefined
+    byName.set(tool.name, {
+      name: tool.name,
+      description: typeof tool.description === 'string' ? tool.description : '',
+      inputSchema: schema,
+      ...(typeof style === 'string' ? { _meta: { [INBOX_WRITING_STYLE_META_KEY]: style } } : {}),
+    })
   }
   return INBOX_TOOL_ACTIONS.flatMap((name) => {
     const tool = byName.get(name)
@@ -411,7 +420,7 @@ export const INBOX_HELP_REVIEW_ONLY_LINE =
   "On this computer the person uses the Inbox for code review only: use it for a review they ask you for, and to answer them in a review's thread; anything else, ask in the chat."
 
 /** The one-time dialogs that offer a full-Inbox feature: never offered while code review only. */
-export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'steps', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
+export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
 
 /** The agent actions a full-Inbox feature adds (the Board's `card`, the Checklist's `steps`): not listed while code review only, whatever the feature's own switch says. */
 export const INBOX_FULL_INBOX_ACTIONS: readonly string[] = ['card', 'steps']
@@ -509,8 +518,9 @@ export const INBOX_TOOL_BOARD_OFF_NOTE = "The Board (cards for work that outlast
  * approved text word for word, after `steps: `. It rides the `steps` field's
  * description (a field description does not count toward Claude Code's 2,048
  * characters; the owner chose this over a cut description) and is the MCP
- * tool's description. Served only while the person has steps on (config.json
- * `inboxSteps`): off, no agent text carries any of it.
+ * tool's description. Served to every agent whatever the person's Checklist
+ * switch says (config.json `inboxSteps` only hides it in the window); never
+ * while code review only.
  */
 export const INBOX_STEPS_LEAD =
   "The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one."
@@ -594,9 +604,9 @@ function wakePullsChanged(value: unknown): { added: string[]; removed: string[] 
 
 /**
  * The wake's one line when the person's reply answers the receiving session's
- * questions in a thread where that session has no checklist yet, while the
- * person has the checklist on (the owner, 2026-11-09: "when the person answers
- * questions"). Never on a plain reply or a 👍; never once the session has a
+ * questions in a thread where that session has no checklist yet, whatever the
+ * person's Checklist switch says (the owner, 2026-11-09: "when the person
+ * answers questions"). Never on a plain reply or a 👍; never once the session has a
  * list there.
  */
 export const INBOX_STEPS_START_WAKE_LINE = "If these answers start work with several steps, start a checklist here (the steps action). If not, skip it."
@@ -627,7 +637,7 @@ function wakeSteps(value: unknown): { done: number; total: number; doing: string
  * Routines on, its line would pass Claude Code's 2,048 and cut off the
  * `--help` line; `plannotator routine --help` says the rest.
  */
-export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'thread_pulls', 'routine']
+export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'rename_thread', 'thread_pulls', 'routine']
 
 /**
  * Before saying something was never discussed (approved 2026-11-15): the MCP search tool's description and --help's
@@ -667,6 +677,13 @@ export const INBOX_REREAD_RULE = 'Reread the body once before you send; check ea
  * 2,048-character cut would drop its `- [x]` rule; --help and llms.txt carry it after the guide.
  */
 export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would recognise from using the product; decide the rest and say so in one line.'
+
+/**
+ * Right before "Ask only what you cannot decide alone" on the agent tool's body, and before INBOX_ASK_RECOGNISE_RULE
+ * wherever that rule rides (the MCP `body`, --help, llms.txt). The owner's pick "One short sentence", approved
+ * 2026-12-09 (Inbox thread "Questions I shouldn't have to answer").
+ */
+export const INBOX_PROACTIVE_RULE = 'Be proactive: do what you can yourself, and ask only what truly needs the person.'
 
 /**
  * Closing out threads whose questions moved (the owner, 2026-11-20: "if it combines any previous threads, then it
@@ -737,30 +754,127 @@ export const INBOX_ATTACHMENTS_PICTURES_LINE =
   'Screenshots and pictures go in the body instead (`![alt](path)`); attach what the person should open or click through.'
 
 /**
- * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them). While the
- * person has Bro mode on (config.json `inboxBro`) it goes in send_message's `body` field and nowhere else; off, the
- * field is what it was before.
+ * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
+ * default writing style (packages/shared/inbox/writing-style.ts): on for everyone until the person changes or clears
+ * it. An older module or plugin finds it by this exact sentence, so rewording it makes theirs drop it.
  */
 export const INBOX_BRO_LINE =
   "Don't use jargon and speak coherently. State things more simply and concisely, like one human talking to another. Don't drop important details, especially if the user asks for them."
 
-/** A `body` description with the line, right after its first words. */
-export function inboxBodyWithBro(description: string): string {
-  return description.replace('The message, markdown.', `The message, markdown. ${INBOX_BRO_LINE}`)
+/**
+ * The key of send_message's `_meta` in `tools/list` that holds the writing style its `body` carries, exactly: how a
+ * reader finds any text the person wrote, not only the default sentence. Agents never read `_meta`.
+ */
+export const INBOX_WRITING_STYLE_META_KEY = 'ai.plannotator/writing-style'
+
+const BODY_START = 'The message, markdown.'
+
+/** A `body` description with the writing style right after its first words; an empty style leaves it as it is. */
+export function inboxBodyWithStyle(description: string, style: string): string {
+  // A function, so a `$&` or `$1` in the person's text stays as written.
+  return style ? description.replace(BODY_START, () => `${BODY_START} ${style}`) : description
 }
 
 /**
- * A remembered tool list as it reads with Bro mode off: only a running Inbox can say the switch is on, and a list kept
- * from one that had it on must not outlive the person turning it off.
+ * The writing style a listed tool's `body` carries: the text its `_meta` names, else the default sentence (an older
+ * Inbox's Bro mode, or a list that lost its `_meta`), else '' (off).
  */
-export function inboxToolsWithoutBro(tools: InboxToolInfo[]): InboxToolInfo[] {
+export function inboxServedWritingStyle(tool: InboxToolInfo): string {
+  const body = propertiesOf(tool).body?.description
+  if (typeof body !== 'string') return ''
+  const named = tool._meta?.[INBOX_WRITING_STYLE_META_KEY]
+  if (typeof named === 'string' && named !== '' && body.includes(`${BODY_START} ${named}`)) return named
+  return body.includes(`${BODY_START} ${INBOX_BRO_LINE}`) ? INBOX_BRO_LINE : ''
+}
+
+/**
+ * A remembered tool list as it reads with the writing style off: only a running Inbox can say what it is, and a list
+ * kept from one that had it must not outlive the person changing or clearing it.
+ */
+export function inboxToolsWithoutStyle(tools: InboxToolInfo[]): InboxToolInfo[] {
   return tools.map((tool) => {
-    const properties = tool.inputSchema.properties as Record<string, { description?: unknown }> | undefined
-    const body = properties?.body
-    if (typeof body?.description !== 'string' || !body.description.includes(INBOX_BRO_LINE)) return tool
-    const description = body.description.replace(` ${INBOX_BRO_LINE}`, '')
-    return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, body: { ...body, description } } } }
+    const style = inboxServedWritingStyle(tool)
+    const { _meta: _dropped, ...plain } = tool
+    if (!style) return plain
+    const properties = plain.inputSchema.properties as Record<string, { description?: unknown }>
+    const body = properties.body!
+    const description = (body.description as string).replace(`${BODY_START} ${style}`, BODY_START)
+    return { ...plain, inputSchema: { ...plain.inputSchema, properties: { ...properties, body: { ...body, description } } } }
   })
+}
+
+/**
+ * A tool list no running Inbox just served (remembered from a stopped one, or bundled with a host) as it reads with
+ * `style`, this computer's writing style now (`inboxWritingStyleOfConfigText` of its config.json): the text the list
+ * was kept with goes first, so a change or a clear made since holds, and the default is there before the Inbox runs.
+ * Named in `_meta` only when it is not the default sentence, as a running Inbox names it.
+ */
+export function inboxToolsWithStyle(tools: InboxToolInfo[], style: string): InboxToolInfo[] {
+  return inboxToolsWithoutStyle(tools).map((tool) => {
+    const body = propertiesOf(tool).body
+    if (!style || tool.name !== 'send_message' || typeof body?.description !== 'string' || !body.description.includes(BODY_START)) return tool
+    return {
+      ...tool,
+      inputSchema: { ...tool.inputSchema, properties: { ...propertiesOf(tool), body: { ...body, description: inboxBodyWithStyle(body.description, style) } } },
+      ...(style === INBOX_BRO_LINE ? {} : { _meta: { [INBOX_WRITING_STYLE_META_KEY]: style } }),
+    }
+  })
+}
+
+/** The most characters the writing style may hold (a few sentences); a longer one is refused on save and ignored on read. */
+export const INBOX_WRITING_STYLE_MAX = 400
+
+/**
+ * Characters a person cannot see, which have no place in one line of a tool description: controls (`\p{Cc}`), format
+ * characters (`\p{Cf}`: zero-width ones, bidi marks and isolates, the soft hyphen, the byte-order mark, interlinear
+ * annotation marks, musical formatting, tag characters), and the blank or invisible letters `\p{Cf}` leaves out: the
+ * combining grapheme joiner, the Hangul fillers, the Khmer inherent vowels, the Mongolian free variation selectors and
+ * every variation selector. Deliberately, emoji sequences lose their joiner (U+200D) and presentation selector (U+FE0F),
+ * so a family or a red heart shows as its plain parts: acceptable in a line agents read, and the price of keeping every
+ * invisible character out.
+ */
+const INBOX_WRITING_STYLE_HIDDEN = /[\p{Cc}\p{Cf}\u{34F}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{180B}-\u{180F}\u{3164}\u{FE00}-\u{FE0F}\u{FFA0}\u{E0100}-\u{E01EF}]/gu
+
+/**
+ * The person's writing style as agents get it: one paragraph (every run of white space, line breaks too, is one
+ * space), no hidden characters, trimmed, no leading `#` or `:` run (a heading or a `:::` directive) and no `:::`
+ * anywhere. Never longer than it came.
+ */
+export function cleanInboxWritingStyle(text: string): string {
+  // U+FEFF is white space to `\s` but invisible: it goes with the hidden characters, not as a space.
+  let out = text.replace(/[^\S\u{FEFF}]+/gu, ' ').replace(INBOX_WRITING_STYLE_HIDDEN, '').replace(/\s+/g, ' ').trim()
+  // A heading's `#`s or a directive's colons at the start (again after each strip: "# ::: x").
+  for (let before = ''; before !== out; ) {
+    before = out
+    out = out.replace(/^(?:#+|:{2,})\s*/, '')
+  }
+  // A `:::` anywhere in the one line reads as nothing to a markdown parser mid-line, but is never needed: two colons stay.
+  return out.replace(/:{3,}/g, '::')
+}
+
+/**
+ * The writing style in effect (config.json `inboxWritingStyle`): the person's own (an empty string is off) when it is
+ * set and within the cap; otherwise Bro mode's old switch decides once, `false` (turned off on purpose) off; otherwise
+ * the default sentence, on for everyone.
+ */
+export function inboxWritingStyleOf(config: { inboxWritingStyle?: unknown; inboxBro?: unknown } | null | undefined): string {
+  if (typeof config?.inboxWritingStyle === 'string') {
+    const own = cleanInboxWritingStyle(config.inboxWritingStyle)
+    if (own.length <= INBOX_WRITING_STYLE_MAX) return own
+  }
+  return config?.inboxBro === false ? '' : INBOX_BRO_LINE
+}
+
+/** `inboxWritingStyleOf` from config.json's text, for a host that reads the file itself: one that does not parse sets nothing. */
+export function inboxWritingStyleOfConfigText(text: string | null | undefined): string {
+  let config: unknown = null
+  try {
+    // As the real loader does (config.ts): a file saved "UTF-8 with BOM" must read the same stopped as running.
+    config = text ? JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) : null
+  } catch {
+    config = null
+  }
+  return inboxWritingStyleOf(config && typeof config === 'object' && !Array.isArray(config) ? (config as Record<string, unknown>) : null)
 }
 
 /**
@@ -770,7 +884,8 @@ export function inboxToolsWithoutBro(tools: InboxToolInfo[]): InboxToolInfo[] {
  * only what an agent needs to call it well, and `plannotator inbox --help`
  * keeps the rest. Keyed by action, then field: applied only to a field that
  * action of the running Inbox offers (a field several actions share is
- * described once, from the first action that has it, `send_message` for `body`).
+ * described once, from the first action that has it, `send_message` for `body`;
+ * one in INBOX_AGENT_FIELDS_PER_ACTION, by each action).
  */
 export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   send_message: {
@@ -790,7 +905,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       'Holds up: sync release',
       ':::',
       '',
-      'Your recommendation goes on the `Recommended:` line, never in a choice label. Keep the choices in their natural order; never move yours first. `:::question-multi` takes several choices, `:::question-text` free text. The person can always answer Other, add a note or skip, so never add an Other choice yourself. `Stopped: <why>` only when you cannot go on until it is answered (never `Stopped: no`); `Holds up: <work>` names work that waits while you go on. Ask only what you cannot decide alone, about 8 a round at most. ' + INBOX_ASK_RECOGNISE_RULE + ' Answers come back in the reply under "Answers to your questions".',
+      'Your recommendation goes on the `Recommended:` line, never in a choice label. Keep the choices in their natural order; never move yours first. `:::question-multi` takes several choices, `:::question-text` free text. The person can always answer Other, add a note or skip, so never add an Other choice yourself. `Stopped: <why>` only when you cannot go on until it is answered (never `Stopped: no`); `Holds up: <work>` names work that waits while you go on. ' + INBOX_PROACTIVE_RULE + ' Ask only what you cannot decide alone, about 8 a round at most. ' + INBOX_ASK_RECOGNISE_RULE + ' Answers come back in the reply under "Answers to your questions".',
       '',
       INBOX_SHOWING_RULE,
       INBOX_PICTURES_RULE,
@@ -823,6 +938,15 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
     snapshot: 'Instead of guide and patch: a complete Plannotator guide snapshot, as an object or its JSON.',
   },
 }
+
+/**
+ * The fields that mean something else per action (`name`: rename_thread's new thread name, routine's few words the
+ * person knows it by; `subject`: rename_thread's new subject, send_message's and submit_guide's for a new thread):
+ * the actions that say the same words share them, and each set of words follows its actions ("(rename_thread) …
+ * (routine) …"). Where every action says the same, it reads as any field ("(send_message, submit_guide) …"). Every
+ * other shared field is described once, from its first action.
+ */
+export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name', 'subject']
 
 /**
  * The one-line reminder a session that has `plannotator_inbox` gets once, at
@@ -998,9 +1122,26 @@ export function inboxAgentTool(
     action: { type: 'string', enum: tools.map((tool) => tool.name), description: 'Which Inbox tool to call.' },
   }
   const usedBy = new Map<string, string[]>()
+  const perAction = new Map<string, Map<string, string[]>>()
+  const describe = (tool: InboxToolInfo, name: string, schema: Record<string, unknown>): string => {
+    // The agent tool's own short words where the Inbox's are long; the rest is the Inbox's.
+    const own = INBOX_AGENT_FIELD_DESCRIPTIONS[tool.name]?.[name]
+    const served = typeof schema.description === 'string' ? schema.description : ''
+    // The running Inbox says what the writing style is by carrying it in the field these words stand in for.
+    return (own === undefined ? served : inboxBodyWithStyle(own, name === 'body' ? inboxServedWritingStyle(tool) : '')).trim()
+  }
   for (const tool of tools) {
     for (const [name, schema] of Object.entries(propertiesOf(tool))) {
       if ((isFilled(name) && name !== INBOX_AGENT_PROJECT_PATH) || name === 'action') continue
+      // No steps here (code review only): send_message's field goes with the action, as the Inbox's own list leaves it out
+      // (a host falling back to its bundled list, which carries it, would offer it otherwise).
+      if (name === 'steps' && !words.action('steps')) continue
+      if (INBOX_AGENT_FIELDS_PER_ACTION.includes(name)) {
+        const said = perAction.get(name) ?? new Map<string, string[]>()
+        const text = describe(tool, name, schema)
+        said.set(text, [...(said.get(text) ?? []), tool.name])
+        perAction.set(name, said)
+      }
       const users = usedBy.get(name)
       if (users) {
         users.push(tool.name)
@@ -1012,16 +1153,20 @@ export function inboxAgentTool(
         properties[name] = { type: 'string', description: INBOX_AGENT_PROJECT_PATH_DESCRIPTION }
         continue
       }
-      // The agent tool's own short words where the Inbox's are long; the rest is the Inbox's.
-      const own = INBOX_AGENT_FIELD_DESCRIPTIONS[tool.name]?.[name]
-      const served = typeof schema.description === 'string' ? schema.description : ''
-      // The running Inbox says Bro mode is on by carrying the line in the field these words stand in for.
-      properties[name] = { ...schema, description: (own === undefined ? served : served.includes(INBOX_BRO_LINE) ? inboxBodyWithBro(own) : own).trim() }
+      properties[name] = { ...schema, description: describe(tool, name, schema) }
     }
   }
   for (const [name, users] of usedBy) {
     const schema = properties[name]!
-    properties[name] = { ...schema, description: `(${users.join(', ')}) ${schema.description}`.trim() }
+    // A field that means something else per action: each set of words after the actions that say it.
+    const said = perAction.get(name)
+    properties[name] = {
+      ...schema,
+      description:
+        said && said.size > 1
+          ? [...said].map(([text, actions]) => `(${actions.join(', ')}) ${text}`.trim()).join(' ')
+          : `(${users.join(', ')}) ${schema.description}`.trim(),
+    }
   }
   return { name: INBOX_TOOL_NAME, description, inputSchema: { type: 'object', properties, required: ['action'], additionalProperties: false } }
 }
@@ -1493,7 +1638,7 @@ export interface InboxReplyCommand {
    * made, or a clone). Absent on every later command and on every session
    * the Inbox did not launch; an older connection ignores it.
    */
-  launched?: { agent: 'claude-code' | 'pi' | 'codex' | 'opencode'; project: boolean }
+  launched?: { agent: 'claude-code' | 'pi' | 'codex' | 'opencode' | 'mistral-vibe'; project: boolean }
   /**
    * The person pressed Send now in the Inbox: deliver it at once, into the
    * running turn when one runs (Claude Code: `$.session.append`; Pi: a
@@ -1535,6 +1680,12 @@ export interface InboxReplyCommand {
    * connection that does not know it words the notice the moved way.
    */
   notice?: string
+  /**
+   * With `moved`, the Inbox's own lines that open the body, before the words someone wrote (a coordinator's first
+   * message, coordinator-words.ts): the body starts with them and a blank line, so a connection that does not know
+   * the field words them as body. A wake that names the tools its own way (codexWakeText) words them as its own lines.
+   */
+  lead?: string
   /**
    * On a reply handed to a session the person tagged with `@` that does not
    * own the thread (approval "inbox-tag-agents"): the owning session's agent,
@@ -1610,8 +1761,8 @@ export interface InboxReplyCommand {
   tidy?: boolean
   /**
    * The receiving session's steps in this thread (approval
-   * "inbox-thread-steps"), only while the person has steps on and the session
-   * keeps a list there: the wake adds `inboxStepsWakeLine`. Absent otherwise;
+   * "inbox-thread-steps"), while the session keeps a list there (whatever the
+   * person's Checklist switch says): the wake adds `inboxStepsWakeLine`. Absent otherwise;
    * an older connection ignores it.
    */
   steps?: { done: number; total: number; doing: string | null }
@@ -1624,7 +1775,7 @@ export interface InboxReplyCommand {
   pulls_changed?: { added: string[]; removed: string[] }
   /**
    * The person's reply answers the receiving session's questions in a thread
-   * where it keeps no checklist, while the person has steps on: the wake adds
+   * where it keeps no checklist: the wake adds
    * INBOX_STEPS_START_WAKE_LINE. Absent otherwise (and always with `steps`);
    * an older connection ignores it.
    */
@@ -1743,7 +1894,7 @@ export function inboxHandedAwayLine(to: string): string {
  * Every name in core's INBOX_HOST_NAMES must be here (this contract may not
  * import it); `connection-tags.test.ts` fails when one is missing.
  */
-export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server']
+export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server']
 
 /** An agent name a wake line carries: one of INBOX_WAKE_AGENT_NAMES (spacing folded), else '' (the caller says "another agent"). */
 function wakeName(value: unknown): string {
@@ -1825,6 +1976,19 @@ export function inboxStartsOff(value: unknown): boolean {
  * never sends it.
  */
 export const INBOX_CONTINUES_POLL_FIELD = 'continues'
+
+/**
+ * The poll field by which a connection says which ids of its `continues`
+ * (INBOX_CONTINUES_POLL_FIELD) the host itself handed over to this
+ * conversation (a list): Claude Code's `continued-in` record in the old
+ * transcript names this session (or a nearer one of its line), and no turn
+ * followed it there. Set by the host from its own records, never by the
+ * model. Such an id's waiting items are this session's even while that id
+ * still polls; every other id keeps the `continues` rule. An older Inbox
+ * ignores it (the `continues` rule holds); an older connection never sends
+ * it.
+ */
+export const INBOX_HANDED_OVER_POLL_FIELD = 'handed_over'
 
 /**
  * The poll field by which a connection says where its session lives: the ids

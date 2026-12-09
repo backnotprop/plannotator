@@ -5,12 +5,19 @@
  *  - a comment whose code still reads the same marked outdated after an unrelated edit elsewhere;
  *  - the agent getting the comments in another shape than a review's feedback (a heading, then the review app's
  *    sections: global comments, one section per file, line numbers and the commented code), or an outdated one unsaid;
- *  - the address's work read as another kind (a branch as uncommitted, the last commit as uncommitted).
+ *  - the address's work read as another kind (a branch as uncommitted, the last commit as uncommitted);
+ *  - a write naming other work than its read (a worktree's saved on the main checkout's, a detached worktree's Whole
+ *    branch refused every time, a base picked mixed with the default base's).
  */
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { CodeAnnotation } from '@plannotator/ui/types';
+import { inboxPullSafeBranch } from '@plannotator/core/inbox-types';
+import { createInboxLocalReviews, localReviewCommentsRoute } from '../../server/inbox-local-review';
 import { reviewFiles } from './reviewFiles';
-import { anchoredComment, localCommentHere, localReviewFeedback, localReviewWorkOf, patchStamp, placeLocalComments } from './localReviewComments';
+import { anchoredComment, keepLocalReviewComments, localCommentHere, localReviewFeedback, localReviewWorkOf, patchStamp, placeLocalComments, readLocalReviewComments, type LocalReviewWork } from './localReviewComments';
 import { localReviewMessage, yourReviewWords } from '../compose/reviewBox';
 
 const patchWith = (low: string, other: string) => `diff --git a/src/berths.ts b/src/berths.ts
@@ -110,5 +117,58 @@ describe('comments on local work', () => {
     expect(localReviewWorkOf({ project: 'prj_harbor', branch: null })).toEqual({ project: 'prj_harbor', changes: 'uncommitted', branch: null });
     expect(localReviewWorkOf({ project: 'prj_harbor', branch: null, changes: 'last' })).toEqual({ project: 'prj_harbor', changes: 'last', branch: null });
     expect(localReviewWorkOf({ project: 'prj_harbor', branch: 'charlie/berths' })).toEqual({ project: 'prj_harbor', changes: 'branch', branch: 'charlie/berths' });
+  });
+});
+
+/**
+ * The page's own reads and writes, through the real route and store (inbox-local-review.ts) on a temp data folder: a
+ * write lands on the very work the page read, so a worktree's comments never mix with the project's own checkout's.
+ */
+describe("a worktree's comments, read and written by the page", () => {
+  const TREE = '/work/harbor-release-notes';
+  const DETACHED = '/work/harbor-bisect';
+  let saved: typeof fetch;
+  let posted: Record<string, unknown>[] = [];
+  beforeEach(() => {
+    saved = globalThis.fetch;
+    posted = [];
+    const store = createInboxLocalReviews(mkdtempSync(join(tmpdir(), 'local-review-page-')));
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://127.0.0.1');
+      const write = init?.method === 'POST';
+      const asked = write ? (JSON.parse(String(init!.body)) as Record<string, unknown>) : Object.fromEntries(url.searchParams);
+      if (write) posted.push(asked);
+      const answer = localReviewCommentsRoute(store, asked, write, () => true, inboxPullSafeBranch);
+      return Response.json(answer.body, { status: answer.status });
+    }) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = saved;
+  });
+  const note = (id: string, text: string) => ({ id, type: 'comment', scope: 'general', text, createdAt: 1 }) as unknown as CodeAnnotation;
+  const keep = async (work: LocalReviewWork, text: string) => keepLocalReviewComments(work, [note(text, text)], (await readLocalReviewComments(work)).rev);
+  const read = async (work: LocalReviewWork) => (await readLocalReviewComments(work)).comments.map((c) => c.text);
+
+  test("a worktree's write carries its folder, and its comments stay off the main checkout's page and back", async () => {
+    const own = localReviewWorkOf({ project: 'prj_harbor', branch: null });
+    const tree = localReviewWorkOf({ project: 'prj_harbor', branch: null, folder: TREE, changes: 'uncommitted' });
+    await keep(tree, 'On the worktree.');
+    expect(posted[0]).toMatchObject({ project: 'prj_harbor', changes: 'uncommitted', folder: TREE });
+    await keep(own, 'On the main checkout.');
+    expect(posted[1]).not.toHaveProperty('folder');
+    expect([await read(own), await read(tree)]).toEqual([['On the main checkout.'], ['On the worktree.']]);
+    // The worktree's Last commit is not its Uncommitted.
+    expect(await read(localReviewWorkOf({ project: 'prj_harbor', branch: null, folder: TREE, changes: 'last' }))).toEqual([]);
+  });
+
+  test("a worktree on no branch: its Whole branch's comments are kept and read back; a base picked is other work", async () => {
+    const whole = localReviewWorkOf({ project: 'prj_harbor', branch: null, folder: DETACHED, changes: 'branch' });
+    await keep(whole, 'Whole of the bisect.');
+    expect(await read(whole)).toEqual(['Whole of the bisect.']);
+    const since = localReviewWorkOf({ project: 'prj_harbor', branch: null, folder: DETACHED, changes: 'branch', base: 'release/0.9' });
+    expect(await read(since)).toEqual([]);
+    await keep(since, 'Since release/0.9.');
+    expect(posted[1]).toMatchObject({ folder: DETACHED, base: 'release/0.9' });
+    expect([await read(whole), await read(since)]).toEqual([['Whole of the bisect.'], ['Since release/0.9.']]);
   });
 });

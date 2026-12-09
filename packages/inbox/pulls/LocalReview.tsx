@@ -28,16 +28,18 @@ import { useSheetEscape } from '../shortcuts/useSheetEscape';
 import { onPageReturn, registerReloadFlush } from '../stalePage';
 import type { ReviewBoxComments } from '../compose/reviewBox';
 import { RailFilesHead } from './RailFilesHead';
+import { ReviewRail, useReviewRail } from './ReviewRail';
 import { reviewFiles } from './reviewFiles';
-import { readLocalDiff } from './localWork';
-import { anchoredComment, localCommentHere, localReviewFeedback, localReviewWorkOf, patchStamp, placeLocalComments } from './localReviewComments';
+import { readLocalDiffOf } from './localWork';
+import { inboxLocalFolderName } from '@plannotator/core/inbox-types';
+import { anchoredComment, localCommentHere, localReviewFeedback, localReviewWorkKey, localReviewWorkOf, patchStamp, placeLocalComments } from './localReviewComments';
 import { createLocalReviewKeeper, dropComments, notKeptWords, placedComments, putComment, type LocalCommentsChange } from './localReviewKeep';
 import type { LocalOpen } from './localRoute';
 
 const GuideReader = GuideReaderPart.Part;
 const NO_VIEWED: ReadonlySet<string> = new Set();
 const NO_BLOCKS: never[] = [];
-/** The rail (280 px) beside the diff only from this width of the page's body up. */
+/** The rail (280 px, 180 to 480 by its handle) beside the diff only from this width of the page's body up. */
 const RAIL_BELOW = 760;
 
 export interface LocalReviewProps {
@@ -59,7 +61,7 @@ export function LocalReview(props: LocalReviewProps) {
 }
 
 function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalReviewProps) {
-  const work = useMemo(() => localReviewWorkOf(open), [open.project, open.branch, open.changes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const work = useMemo(() => localReviewWorkOf(open), [open.project, open.branch, open.changes, open.folder, open.base]); // eslint-disable-line react-hooks/exhaustive-deps
   const [diff, setDiff] = useState<InboxLocalDiffAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The kept comments (localReviewKeep.ts): read, then placed on the diff read now (lines gone: marked, never dropped).
@@ -72,7 +74,8 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   const [saveError, setSaveError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    readLocalDiff(work.project, work.branch, controller.signal, null, work.changes === 'last').then(setDiff, (cause: unknown) => {
+    // The address as it is: a row's work, or what New review's Branch row picked (a worktree's changes, a base).
+    readLocalDiffOf(open, controller.signal).then(setDiff, (cause: unknown) => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'The diff could not be read.');
     });
     keeper.read(controller.signal).then(
@@ -125,6 +128,8 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   // Beside the list the page can be narrow: under RAIL_BELOW its rail folds away and the files read one after another.
   const [splitRef, railFolded] = useNarrowerThan<HTMLDivElement>(RAIL_BELOW, true, !!diff);
   const railFold = phone || railFolded;
+  // The file rail's kept width (ReviewRail.tsx, a PR's review page's too).
+  const railSize = useReviewRail();
   const [sheet, setSheet] = useState(false);
   useEffect(() => setSheet(false), [folded]);
   const sheetId = useId();
@@ -174,7 +179,7 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
     if (phone) setSheet(false);
   };
   const readerComments = placed
-    ? { annotations: here, selectedId, onSelect: setSelectedId, onSave: save, onDelete: remove, scrollTarget, draftScope: `local:${work.project}:${work.changes}:${work.branch ?? ''}`, onShowGlobalComment: (id: string) => (setSelectedId(id), setSheet(true)) }
+    ? { annotations: here, selectedId, onSelect: setSelectedId, onSave: save, onDelete: remove, scrollTarget, draftScope: `local:${localReviewWorkKey(work)}`, onShowGlobalComment: (id: string) => (setSelectedId(id), setSheet(true)) }
     : undefined;
 
   const snapshot = useMemo(
@@ -196,6 +201,7 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   const facts = (
     <>
       {projectName && <span className="ib-lr-fact">{projectName}</span>}
+      {open.folder && <span className="ib-lr-fact" data-local-folder="">{inboxLocalFolderName(open.folder)}</span>}
       {diff?.kind === 'branch' && typeof diff.ahead === 'number' && diff.ahead > 0 && <span className="ib-lr-fact" data-local-ahead="">{`${plural(diff.ahead, 'commit')} not on ${diff.base}`}</span>}
       {size && (
         <span className="ib-lr-fact">
@@ -221,6 +227,7 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
     <section
       ref={paneRef}
       className={`ib-pane ib-viewer ib-wlayer ib-review ib-prreview ib-local-review${folded ? ' ib-fold' : ''}${folded && sheet ? ' ib-panel-open' : ''}${!folded && !sheet ? ' ib-prr-panel-shut' : ''}${railFold ? ' ib-railfold' : ''}${phone ? '' : ' ib-prr-wide'}`}
+      style={railSize.style}
       aria-label={`Review ${label}`}
       data-local-page={work.changes}
     >
@@ -254,11 +261,11 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
         )}
       </div>
       <div ref={splitRef} className="ib-rsplit">
-        <nav className="ib-rrail" aria-label="Changed files">
+        <ReviewRail rail={railSize} resizable={!railFold}>
           <PanePart loading={<div className="ib-prp-files" />}>
             <PullChangesTreePart.Part files={files} viewed={NO_VIEWED} showViewed={false} comments={comments} activePath={reveal?.path ?? null} head={<RailFilesHead files={files} viewed={NO_VIEWED} />} onSelect={(path) => setReveal((was) => ({ path, token: (was?.token ?? 0) + 1 }))} />
           </PanePart>
-        </nav>
+        </ReviewRail>
         <div className="ib-gbody">
           {phone && diff && (
             <p className="ib-pr-meta ib-lr-facts" data-local-facts="">

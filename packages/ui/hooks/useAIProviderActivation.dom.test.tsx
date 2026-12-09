@@ -18,9 +18,9 @@ afterEach(() => {
   host = null;
 });
 
-function mount(providers: AIProviderOption[] | undefined): (id: string) => void {
+function mount(providers: AIProviderOption[] | undefined): (id: string, activation?: { picked?: boolean }) => void {
   const { useAIProviderActivation } = hookModule!;
-  let activate: ((id: string) => void) | null = null;
+  let activate: ((id: string, activation?: { picked?: boolean }) => void) | null = null;
   function Harness() {
     activate = useAIProviderActivation({ providers, onCapabilities: () => {} });
     return null;
@@ -29,7 +29,7 @@ function mount(providers: AIProviderOption[] | undefined): (id: string) => void 
   document.body.appendChild(host);
   root = createRoot(host);
   act(() => root!.render(<Harness />));
-  return (id) => activate!(id);
+  return (id, activation) => activate!(id, activation);
 }
 
 function recordFetches(): string[] {
@@ -60,6 +60,18 @@ describe.if(hasDom)('useAIProviderActivation', () => {
     activate('codex-sdk');
     activate('session-bridge');
     expect(urls).toEqual(['/api/ai/capabilities?activate=session-bridge']);
+  });
+
+  // A session-bridge server lists the SDK providers beside the bridge (#4693)
+  // but selects the bridge: the saved cookie's id, still selected for one
+  // render, must not start that provider's discovery. Picking it does.
+  test('beside a bridge, activates a listed provider only when the person picked it', () => {
+    const urls = recordFetches();
+    const activate = mount([...bridgeOnly, { id: 'codex-sdk', name: 'codex-sdk', models: [] }]);
+    activate('codex-sdk');
+    expect(urls).toEqual([]);
+    activate('codex-sdk', { picked: true });
+    expect(urls).toEqual(['/api/ai/capabilities?activate=codex-sdk']);
   });
 
   test('without a providers list it activates any id, as before', () => {

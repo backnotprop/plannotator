@@ -1,5 +1,9 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import type { Block } from '../../types';
+import { LONG_ROWS, tableShape } from './tableShape';
+import { tableLook } from './tableLook';
+import { OpenTableButton, useGridEdges, useScrollEdges } from './TableScroll';
+import { TABLE_QUERY, useMediaQuery, useTableView } from './useTableView';
 import { InlineMarkdown } from '../InlineMarkdown';
 import { stripAuthorColor } from '../../utils/authorColor';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
@@ -15,6 +19,8 @@ interface TableBlockProps {
   onImageClick?: (src: string, alt: string) => void;
   githubRepo?: string;
   repoHost?: string;
+  /** Opens the table full screen (the Viewer's TablePopout): "Open table" under a phone's scrolled table. */
+  onExpand?: () => void;
 }
 
 // Parse pipe-delimited markdown table content into headers + rows.
@@ -26,20 +32,31 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
 
   // Trim first: a table nested under a list item arrives indented, and the
   // outer pipes must be stripped from every row alike, header included.
+  // As on GitHub, a `|` right after a backslash is an escaped pipe, at the end
+  // of a row as in the middle, so `| B\\|` is one cell that renders "B|".
   const parseRow = (line: string): string[] =>
     line
       .trim()
       .replace(/^\|/, '')
-      .replace(/\|$/, '')
+      .replace(/(?<!\\)\|$/, '') // Strip only an unescaped closing pipe.
       .split(/(?<!\\)\|/)
       .map((cell) => cell.trim().replace(/\\\|/g, '|'));
 
   const headers = parseRow(lines[0]);
+  const separator = lines[1] ? parseRow(lines[1]) : [];
+  // Loose pipe blocks can have no GFM delimiter; keep all their cells.
+  const hasTableDelimiter = separator.length === headers.length &&
+    separator.every((cell) => /^:?-+:?$/.test(cell));
   const rows: string[][] = [];
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
-    if (/^[\|\-:\s]+$/.test(line)) continue; // separator row
-    rows.push(parseRow(line));
+    if (i === 1 && /^[\|\-:\s]+$/.test(line)) continue; // separator row
+    const cells = parseRow(line);
+    if (hasTableDelimiter) {
+      if (cells.length > headers.length) cells.length = headers.length;
+      while (cells.length < headers.length) cells.push('');
+    }
+    rows.push(cells);
   }
   return { headers, rows };
 };
@@ -95,9 +112,23 @@ export const TableBlock: React.FC<TableBlockProps> = ({
   onImageClick,
   githubRepo,
   repoHost,
+  onExpand,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { headers, rows } = parseTableContent(block.content);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const { headers, rows } = useMemo(() => parseTableContent(block.content), [block.content]);
+  const shape = useMemo(() => tableShape(headers, rows), [headers, rows]);
+  // On a phone the table takes the view its shape calls for (tableShape.ts); everywhere else, the grid.
+  const view = useTableView(containerRef, tableRef, shape, block.content);
+  const scrolled = useScrollEdges(view === 'scroll', containerRef, scrollerRef);
+  // A wide window's grid wider than its column scrolls in its own scroller, with the fade while there is more.
+  const wide = !useMediaQuery(TABLE_QUERY);
+  const gridEdges = useGridEdges(view === 'grid' && wide, scrollerRef, tableRef);
+  const edges = view === 'grid' ? gridEdges : scrolled;
+  // One tree for every view, the same elements and the same text in the same order: only classes and roles
+  // change, so a comment's highlight (stored by element and text offset) lands on the same words in each view.
+  const look = tableLook(view, headers, shape, rows.length > LONG_ROWS, edges);
 
   const handleMouseEnter = () => {
     if (containerRef.current && onHover) onHover(containerRef.current);
@@ -106,18 +137,20 @@ export const TableBlock: React.FC<TableBlockProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative my-4"
+      className={view === 'scroll' && onExpand ? `${look.frame} [--pn-table-foot:34px]` : look.frame}
       data-block-id={block.id}
+      data-block-type="table"
+      data-table-view={view === 'grid' ? undefined : view}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={onLeave}
       {...sourceLineAttrs(block)}
     >
-      <div className="overflow-x-auto">
-      <table className="min-w-full border-collapse text-sm [overflow-wrap:normal]">
-        <thead>
-          <tr className="border-b border-border">
+      <div ref={scrollerRef} {...look.scroller} onScroll={view === 'scroll' || (view === 'grid' && wide) ? edges.read : undefined}>
+      <table ref={tableRef} {...look.table}>
+        <thead {...look.thead}>
+          <tr {...look.headRow}>
             {headers.map((header, i) => (
-              <th key={i} className="px-3 py-2 text-left font-semibold text-foreground/90 bg-muted/30">
+              <th key={i} {...look.th(i)}>
                 <InlineMarkdown
                   imageBaseDir={imageBaseDir}
                   onImageClick={onImageClick}
@@ -132,11 +165,11 @@ export const TableBlock: React.FC<TableBlockProps> = ({
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody {...look.tbody}>
           {rows.map((row, rowIdx) => (
-            <tr key={rowIdx} className="border-b border-border/50 hover:bg-muted/20">
+            <tr key={rowIdx} {...look.row}>
               {row.map((cell, cellIdx) => (
-                <td key={cellIdx} className="px-3 py-2 text-foreground/80">
+                <td key={cellIdx} {...look.td(cellIdx, cell)}>
                   <InlineMarkdown
                     imageBaseDir={imageBaseDir}
                     onImageClick={onImageClick}
@@ -154,6 +187,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
         </tbody>
       </table>
       </div>
+      {view === 'scroll' && onExpand && <OpenTableButton onOpen={onExpand} />}
     </div>
   );
 };

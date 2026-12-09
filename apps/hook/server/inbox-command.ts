@@ -94,7 +94,7 @@ import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
 import { agyPrintRunAbove } from "./inbox-antigravity-command";
-import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
@@ -104,6 +104,8 @@ import { inboxStartTrace } from "./inbox-start-trace";
 import { inboxPairedRouteFetch } from "./inbox-call-command";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
+import { detachedInboxArgv } from "./inbox-own-scope";
+import { keepServingThroughStrayRejections } from "./inbox-stray-rejection";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
 export const INBOX_LOG_FILE = "inbox.log";
@@ -132,13 +134,17 @@ export function selfCommand(): string[] {
   return [process.execPath];
 }
 
-/** Spawn `plannotator inbox --no-open` in its own session, output to inbox/inbox.log. Answers its pid. */
+/**
+ * Spawn `plannotator inbox --no-open` in its own session (on Linux outside a
+ * login session, its own systemd scope too: inbox-own-scope.ts), output to
+ * inbox/inbox.log. Answers the pid it spawned.
+ */
 function spawnDetachedInbox(dataDir: string, tailscale: boolean): number | undefined {
   const dir = inboxDir(dataDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = openSync(join(dir, INBOX_LOG_FILE), "a", 0o600);
-  const [command, ...rest] = selfCommand();
-  const child = spawn(command!, [...rest, "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], {
+  const [command, ...args] = detachedInboxArgv([...selfCommand(), "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], dir);
+  const child = spawn(command!, args, {
     detached: true,
     // Never the starter's folder: a long-lived process would hold the agent's
     // project as its working directory (on Windows that blocks deleting or
@@ -176,6 +182,12 @@ const launchdFor = (dataDir: string) => inboxLaunchdHere(dataDir, loginCommandWi
  * that came with it. The Inbox outlives the agent, and its restarts, "Open
  * in" terminals and Codex wakes would otherwise hand them to the person's
  * real sessions. Without the marker, both switches pass through as before.
+ *
+ * Never the address for agents' links (`PLANNOTATOR_INBOX_PUBLIC_URL`): an
+ * agent's command can start this Inbox, and its environment (a project's
+ * agent settings) must not choose the host every agent then hands the person.
+ * config.json `inboxPublicUrl`, or the variable of an Inbox the person runs in
+ * the foreground, sets it.
  */
 export function detachedInboxEnv(env: Readonly<Record<string, string | undefined>>, dataDir: string): Record<string, string | undefined> {
   // Not the Rex pane it was started from (`withoutRexPane`): the Inbox outlives it, and its agents are not in it.
@@ -184,6 +196,7 @@ export function detachedInboxEnv(env: Readonly<Record<string, string | undefined
   // the Inbox's own name: only a socket on this computer, and never the pane's ids.
   const rexServer = inboxRexServerSocket(env.REX_SERVER);
   if (rexServer && !out[INBOX_REX_SERVER_ENV]) out[INBOX_REX_SERVER_ENV] = rexServer;
+  delete out.PLANNOTATOR_INBOX_PUBLIC_URL;
   if (isAskAiChild(env)) {
     delete out.PLANNOTATOR_ASK_AI_CHILD;
     delete out.PLANNOTATOR_INBOX_TOOL;
@@ -550,6 +563,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
   } finally {
     release?.();
   }
+  // Serving now: a stray unhandled rejection goes to inbox.log and the Inbox keeps running (inbox-stray-rejection.ts).
+  keepServingThroughStrayRejections(join(inboxDir(dataDir), INBOX_LOG_FILE));
   trace.step("serving", { port: inbox.port });
   const shutdown = (code: number) => {
     inbox.stop();
@@ -883,11 +898,13 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     const unknown = args.slice(1).find((arg) => arg !== "--t3");
     if (unknown !== undefined) usageError(`Unknown inbox mcp option: ${unknown}`);
     assertTestHome();
+    const hostSession = inboxHostSessionFromEnv(process.env);
     await runInboxMcpShim({
       dataDir,
       cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
       ensureRunning: () => ensureInboxRunning(dataDir),
-      hostSession: inboxHostSessionFromEnv(process.env),
+      hostSession,
+      antigravityStarted: inboxAntigravityStarted(hostSession, process.env),
       claude: inboxClaudeMcpSessionFromEnv(process.env),
       sessionProject: inboxSessionProjectFromEnv(process.env),
       qwen: inboxQwenShimContext(process.env, homedir(), process.cwd(), process.ppid),

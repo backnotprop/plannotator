@@ -18,10 +18,11 @@ import { OpenInCodeSpans } from '../../components/OpenIn';
 import { readsServedFor, useLinkedReadsRev } from '../../linkedReads';
 import { FileRefCodeSpans } from '../../components/FileRefSpan';
 import { InlineReuseLayer } from '../../reuse';
-import { SentAnswers, ReplyActions } from '../../components/ReplyAnswers';
 import { SkillsLine } from '../../components/SkillsLine';
 import { noteSkillOpener } from '../../skillOpener';
 import { SkillChips } from './SkillChips';
+import { AsSentLink, SentFeedbackRows, SentRawText } from '../SentFeedback/SentFeedback';
+import { useSentRows } from './useSentRows';
 import { PullDetailsLine } from '../../pulls/PullDetailsLine';
 import { HostMark } from '../../icons';
 import type { MessageBodyProps } from './types';
@@ -34,10 +35,13 @@ import { useFileRefs } from './useFileRefs';
 import { useQuestionCards } from './useQuestionCards';
 import { diagramFileReader } from '../../components/DiagramFileReader';
 import { useDiagramQuestionRoutes } from '../../ask/DiagramThreadScope';
-import { diagramAsk, messageSideSource } from '../../ask/sideSource';
+import { messageSideSource } from '../../ask/sideSource';
+import { diagramPartActions } from '../../ask/diagramPartActions';
 import { useBodyComments } from './useBodyComments';
 import { useMentionLink } from '../../mentionLinks';
 import { useCommentPictures } from '../../commentPictures';
+import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkContext';
+import { threadRefLinkMatch } from '../../threadRefs/text';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -65,6 +69,8 @@ export function MessageBody({
   sentAnswers,
   sentActions,
   onJumpQuestion,
+  sentComments,
+  onOpenSentRow,
   imageBase,
   onImage,
   pictureBadge,
@@ -76,9 +82,10 @@ export function MessageBody({
 }: MessageBodyProps) {
   const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
+  const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
   const refUserLink = useMentionLink(message.author, refRepo);
-  const { side: diagramSide, reply: diagramReply, threadId: diagramThreadId } = useDiagramQuestionRoutes(message.id);
+  const { side: diagramSide, quote: diagramQuote, threadId: diagramThreadId } = useDiagramQuestionRoutes(message.id);
   // The body's pictures are drawn whole in a box; a very long one shows its top with "Show all"
   // (images.ts fitMessageImage, inbox.css). A click on a picture still opens it in the viewer.
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -114,6 +121,8 @@ export function MessageBody({
   const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate } = useBodyComments({ comments, message, blocks, onPick, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
   const annotatableEmbeds = useMemo(() => (embedAnnotate ? { ...htmlEmbeds, annotate: embedAnnotate } : htmlEmbeds), [htmlEmbeds, embedAnnotate]);
+  // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.
+  const { sent, raw, toggleRaw, openRow } = useSentRows({ ownReply, replyParts, actionsSent, feedbackShown, sentAnswers, sentActions, sentComments, onOpenSentRow, onJumpQuestion });
 
   /** The sent reply's parts after the words (the rest, the feedback): read-only text. */
   const readOnlyViewer = (parts: Block[], markdown: string) => (
@@ -174,11 +183,15 @@ export function MessageBody({
     {/* The body fits its pictures itself (images.ts, `.ib-body img[data-ib-fit]`): no image rows from ui. */}
     <ImageRowsContext.Provider value={false}>
     <SoftLineBreaksContext.Provider value={ownReply}>
+    {/* An agent's links to threads come to the link resolver too (threadRefs/). */}
+    <LocalLinkMatchContext.Provider value={refMatch}>
     <OpenInCodeSpans scope={{ thread: message.thread_id, message: message.id }} on={codeHovers}>
     <FileRefCodeSpans on={refsOn} hover={codeHovers} scope={{ thread: message.thread_id, message: message.id }} openRef={openFileRefRef}>
     <div className="ib-body" data-message-id={message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
       {refCard}
       {tagPeek.node}
+      {/* "What <agent> got": the stored text in place of everything drawn; the link below stays the same button. */}
+      {raw ? <SentRawText body={message.body} /> : <>
       {(!(replyParts || actionsSent || feedbackShown) || shown !== '') && (
       <Viewer
         ref={viewerRef}
@@ -196,8 +209,11 @@ export function MessageBody({
         textDeletions={comments !== undefined && message.author.kind === 'agent'}
         questionTextComments={comments !== undefined}
         suggestComment={comments?.suggest}
-        onAskDiagramAI={diagramAsk(message.id, context => messageSideSource(message,
-          { selected: context.text ?? '', blockId: '', blocks, annotations: commentList }), comments?.onSide ?? diagramSide, diagramReply)}
+        // In a thread a drawing is a poster that opens large, where its parts' cards are small (the owner, 2026-12-02).
+        nativeDiagramPoster nativeDiagramCompactCard
+        diagramPartActions={diagramPartActions('', { quote: diagramQuote, side: comments?.onSide ?? diagramSide, sideButton },
+          // As before: the source names the person's comments on the part's words (main's diagramAsk, context.text).
+          scope => messageSideSource(message, { selected: scope.text, blockId: '', blocks, annotations: commentList }))}
         renderExpandedDiagramFile={diagramFileReader(diagramThreadId, message.id)}
         onOpenDiagramFile={refsOn ? (ref) => openFileRefRef.current?.({ from: 'root', path: ref.path, line: ref.start, lineEnd: ref.end }) : undefined}
         onSide={comments?.onSide ? side : undefined}
@@ -248,13 +264,15 @@ export function MessageBody({
       )}
       {/* Right after the words: the chips' buttons come in the words' order, before the names on the skills line. */}
       {skills && openSkill && <SkillChips bodyRef={bodyRef} messageId={message.id} skills={skills.skills} onOpen={openSkill} />}
-      {replyParts && sentAnswers && sentAnswers.length > 0 && <SentAnswers groups={sentAnswers} onJump={onJumpQuestion} />}
-      {actionsSent && <ReplyActions actions={sentActions!} sent onJump={onJumpQuestion} />}
       {replyParts && restShown && <div data-sent-rest="">{readOnlyViewer(restBlocks, restShown)}</div>}
-      {feedbackShown && <div data-reply-feedback="">{readOnlyViewer(feedbackBlocks, feedbackShown)}</div>}
-      {pullDetails && <PullDetailsLine details={pullDetails} />}
-      {skills && <SkillsLine split={skills} onOpen={openSkill} />}
-      {tagLabels && (
+      {/* The answers, action items and comments it carried, one row each (useSentRows); comments not drawn from their records stay text, whole. */}
+      {sent && <SentFeedbackRows groups={sent.groups} onOpen={openRow} />}
+      {!sent?.commentsAsRows && feedbackShown && <div data-reply-feedback="">{readOnlyViewer(feedbackBlocks, feedbackShown)}</div>}
+      </>}
+      {sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
+      {!raw && pullDetails && <PullDetailsLine details={pullDetails} />}
+      {!raw && skills && <SkillsLine split={skills} onOpen={openSkill} />}
+      {!raw && tagLabels && (
         <div className="ib-tg-marks" ref={tagLayerRef} aria-hidden="true" data-tag-marks="">
           {tagMarks.map((mark, index) => (
             <span key={index} className="ib-tg-mark" style={{ left: mark.left, top: mark.top, width: mark.size, height: mark.size }}>
@@ -268,6 +286,7 @@ export function MessageBody({
     </div>
     </FileRefCodeSpans>
     </OpenInCodeSpans>
+    </LocalLinkMatchContext.Provider>
     </SoftLineBreaksContext.Provider>
     </ImageRowsContext.Provider>
     </PictureRetry>

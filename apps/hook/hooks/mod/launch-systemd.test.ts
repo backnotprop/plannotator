@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawn as spawnChild } from 'node:child_process'
 import { NO_BROWSER } from '../../../../tests/helpers/no-browser'
+import { EXPANDING_SYSTEMD_RUN, HOSTILE_WORDS } from './testing/fake-systemd-run'
 import { cleanupArgv, launchArgv } from './launch'
 
 const systemd = process.platform === 'linux' ? Bun.which('systemd-run') : null
@@ -96,11 +98,224 @@ describe.skipIf(process.platform !== 'linux')('detached launch without a usable 
   })
 })
 
+const setsidBin = process.platform === 'win32' ? null : Bun.which('setsid')
+
+// T3 Code starts its Claude as a process-group leader and, when it stops the
+// thread, kills that whole group (`kill -KILL 0`) as well as stopping its scope.
+describe.skipIf(!setsidBin)('detached launch from an agent whose process group is killed', () => {
+  test("the server and its exit waiter survive a SIGKILL to the agent's process group", async () => {
+    const { root, dir } = sandbox()
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'uname'), '#!/bin/sh\necho Linux\n')
+    // `systemd-run --scope` runs its command in its own process, as this exec does.
+    writeFileSync(join(bin, 'systemd-run'), '#!/bin/sh\nshift 5\nexec "$@"\n')
+    writeFileSync(join(bin, 'setsid'), `#!/bin/sh\nexec '${setsidBin}' "$@"\n`)
+    for (const name of ['uname', 'systemd-run', 'setsid']) chmodSync(join(bin, name), 0o755)
+    const worker = ['/bin/sh', '-c', 'i=0; while [ ! -e "$1/release" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; echo done; exit 7', 'worker', root]
+    // The agent: a process-group leader that runs the launch and stays.
+    const agent = spawnChild('/bin/sh', ['-c', '"$@"; sleep 60', 'agent', ...launchArgv(dir, worker)], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, PLANNOTATOR_DATA_DIR: root, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_MOD_CGROUP_FILE: cgroupFile(root, AGENT_SCOPE) },
+    })
+    try {
+      await waitFor(join(dir, 'scope-started'))
+      await waitFor(join(dir, 'pid'))
+      process.kill(-agent.pid!, 'SIGKILL')
+      writeFileSync(join(root, 'release'), '')
+      await waitFor(join(dir, 'exit'))
+      expect(readFileSync(join(dir, 'exit'), 'utf8').trim()).toBe('7')
+      expect(readFileSync(join(dir, 'stdout'), 'utf8').trim()).toBe('done')
+    } finally {
+      writeFileSync(join(root, 'release'), '')
+      try { process.kill(-agent.pid!, 'SIGKILL') } catch {}
+    }
+  }, 20_000)
+})
+
+const perlBin = process.platform === 'win32' ? null : Bun.which('perl')
+const perlSetsid = !!perlBin && Bun.spawnSync([perlBin, '-MPOSIX', '-e', 'POSIX::setsid() or exit 1'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0
+const psBin = process.platform === 'win32' ? null : Bun.which('ps')
+
+interface AgentLaunch {
+  root: string
+  dir: string
+  /** The agent's pid, which is also its process group. */
+  agent: number
+  /** The pid the launch's pid file names. */
+  pid: number
+  /** The stand-in CLI's own pid and process group, as it saw them. */
+  self: number
+  pgid: number
+}
+
+/**
+ * A launch from an agent that, like T3 Code's Claude, leads its own process
+ * group. PATH holds only `bin` (made by `tools`) and, with `systemPath`, the
+ * system's folders. The stand-in CLI records its pid and group, then waits for
+ * `release`.
+ */
+async function launchFromAgent(o: { uname: string; systemPath: boolean; tools: (bin: string) => void; cgroup?: string }): Promise<AgentLaunch> {
+  const { root, dir } = sandbox()
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'uname'), `#!/bin/sh\necho '${o.uname}'\n`)
+  chmodSync(join(bin, 'uname'), 0o755)
+  o.tools(bin)
+  const worker = ['/bin/sh', '-c', 'echo $$ > "$1/self"; "$2" -o pgid= -p $$ > "$1/pgid"; i=0; while [ ! -e "$1/release" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; echo done; exit 7', 'worker', root, psBin!]
+  const agent = spawnChild('/bin/sh', ['-c', '"$@"; sleep 60', 'agent', ...launchArgv(dir, worker)], {
+    detached: true,
+    stdio: 'ignore',
+    env: {
+      ...process.env,
+      PATH: o.systemPath ? `${bin}:/usr/bin:/bin` : bin,
+      PLANNOTATOR_DATA_DIR: root,
+      PLANNOTATOR_BROWSER: NO_BROWSER,
+      ...(o.cgroup ? { PLANNOTATOR_MOD_CGROUP_FILE: cgroupFile(root, o.cgroup) } : {}),
+    },
+  })
+  launched.push({ root, agent: agent.pid! })
+  await waitFor(join(dir, 'pid'))
+  const number = (path: string) => Number(readFileSync(path, 'utf8').trim())
+  // Known for the cleanup before anything else can throw: the stand-in is in a session of its own by now.
+  launched[launched.length - 1]!.pid = number(join(dir, 'pid'))
+  await waitFor(join(root, 'pgid'))
+  await Bun.sleep(50)
+  const launch = { root, dir, agent: agent.pid!, pid: number(join(dir, 'pid')), self: number(join(root, 'self')), pgid: number(join(root, 'pgid')) }
+  launched[launched.length - 1]!.pid = launch.pid
+  return launch
+}
+
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function gone(pid: number): Promise<boolean> {
+  const deadline = Date.now() + 5_000
+  while (running(pid) && Date.now() < deadline) await Bun.sleep(25)
+  return !running(pid)
+}
+
+// Each launch's agent group and stand-in, ended by exact pid whatever a test did.
+const launched: Array<{ root: string; agent: number; pid?: number }> = []
+afterEach(() => {
+  for (const launch of launched.splice(0)) {
+    try { process.kill(-launch.agent, 'SIGKILL') } catch {}
+    if (launch.pid && running(launch.pid)) { try { process.kill(launch.pid, 'SIGKILL') } catch {} }
+  }
+})
+
+/** A `setsid` that is there but cannot help (BusyBox's has no --wait): the launch must go on to perl. */
+function failingSetsid(bin: string): void {
+  writeFileSync(join(bin, 'setsid'), '#!/bin/sh\nexit 1\n')
+  chmodSync(join(bin, 'setsid'), 0o755)
+}
+
+/** Only what the plain launch and the stand-ins need besides `uname`: no setsid, no perl. */
+function bareTools(bin: string): void {
+  for (const name of ['nohup', 'mv', 'sleep', 'cat']) symlinkSync(Bun.which(name)!, join(bin, name))
+}
+
+// macOS has no setsid but ships /usr/bin/perl: the plain launch starts the CLI
+// in a session of its own through perl, so T3 Code's `kill -KILL 0` misses it.
+describe.skipIf(!perlSetsid || !psBin)('the plain launch from an agent whose process group is killed', () => {
+  test("through perl, the server and its exit waiter outlive a SIGKILL to the agent's process group, and its pid file names it", async () => {
+    const launch = await launchFromAgent({ uname: 'Darwin', systemPath: true, tools: failingSetsid })
+    expect(launch.pid).toBe(launch.self)
+    expect(launch.pgid).not.toBe(launch.agent)
+    process.kill(-launch.agent, 'SIGKILL')
+    await Bun.sleep(200)
+    expect(running(launch.pid)).toBe(true)
+    writeFileSync(join(launch.root, 'release'), '')
+    await waitFor(join(launch.dir, 'exit'))
+    expect(readFileSync(join(launch.dir, 'exit'), 'utf8').trim()).toBe('7')
+    expect(readFileSync(join(launch.dir, 'stdout'), 'utf8').trim()).toBe('done')
+    expect(await gone(launch.pid)).toBe(true)
+  }, 20_000)
+
+  test.skipIf(!setsidBin)('through setsid (Linux in a login session or without systemd), the same', async () => {
+    const launch = await launchFromAgent({ uname: 'Linux', systemPath: true, tools: () => {}, cgroup: LOGIN_SESSION })
+    expect(launch.pid).toBe(launch.self)
+    expect(launch.pgid).not.toBe(launch.agent)
+    process.kill(-launch.agent, 'SIGKILL')
+    await Bun.sleep(200)
+    expect(running(launch.pid)).toBe(true)
+    writeFileSync(join(launch.root, 'release'), '')
+    await waitFor(join(launch.dir, 'exit'))
+    expect(readFileSync(join(launch.dir, 'exit'), 'utf8').trim()).toBe('7')
+  }, 20_000)
+
+  test('Git Bash keeps the launch in its own process group, as before, even with perl there', async () => {
+    const launch = await launchFromAgent({ uname: 'MINGW64_NT-10.0-19045', systemPath: true, tools: failingSetsid })
+    expect(launch.pid).toBe(launch.self)
+    expect(launch.pgid).toBe(launch.agent)
+  }, 20_000)
+})
+
+describe.skipIf(process.platform === 'win32' || !psBin)('the plain launch with neither setsid nor perl', () => {
+  test("starts the server as before: in the agent's process group, which takes it along", async () => {
+    const launch = await launchFromAgent({ uname: 'Darwin', systemPath: false, tools: bareTools })
+    expect(launch.pid).toBe(launch.self)
+    expect(launch.pgid).toBe(launch.agent)
+    process.kill(-launch.agent, 'SIGKILL')
+    expect(await gone(launch.pid)).toBe(true)
+  }, 20_000)
+})
+
+/** A plain launch of `cliArgv` (no agent group): waits for its exit file. */
+async function plainLaunch(tools: (bin: string) => void, systemPath: boolean, cliArgv: (root: string) => string[]): Promise<{ root: string; dir: string; exit: string }> {
+  const { root, dir } = sandbox()
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'uname'), '#!/bin/sh\necho Darwin\n')
+  chmodSync(join(bin, 'uname'), 0o755)
+  tools(bin)
+  const child = Bun.spawn(launchArgv(dir, cliArgv(root)), {
+    env: { ...process.env, PATH: systemPath ? `${bin}:/usr/bin:/bin` : bin, PLANNOTATOR_DATA_DIR: root, PLANNOTATOR_BROWSER: NO_BROWSER },
+    stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
+  })
+  expect(await child.exited).toBe(0)
+  await waitFor(join(dir, 'exit'))
+  return { root, dir, exit: readFileSync(join(dir, 'exit'), 'utf8').trim() }
+}
+
+describe.skipIf(process.platform === 'win32')('what reaches the CLI through the plain launch', () => {
+  const ways = [
+    { name: 'through perl', tools: failingSetsid, systemPath: true, skip: !perlSetsid },
+    { name: 'with neither setsid nor perl', tools: bareTools, systemPath: false, skip: false },
+  ]
+  for (const way of ways) {
+    test.skipIf(way.skip)(`${way.name}: stdin, the exit code and words full of quotes and $ arrive unchanged`, async () => {
+      const piped = await plainLaunch(way.tools, way.systemPath, () => ['/bin/sh', '-c', 'cat; exit 7'])
+      expect(piped.exit).toBe('7')
+      expect(readFileSync(join(piped.dir, 'stdout'), 'utf8')).toBe('test input\n')
+
+      const words = await plainLaunch(way.tools, way.systemPath, (root) => dumpArgv(root, HOSTILE_WORDS))
+      expect(words.exit).toBe('0')
+      expect(dumped(words.root).argv).toEqual(HOSTILE_WORDS)
+      expect(existsSync(join(words.root, 'pwned'))).toBe(false)
+      expect(existsSync(join(words.dir, 'pwned'))).toBe(false)
+    }, 20_000)
+
+    test.skipIf(way.skip)(`${way.name}: a CLI that is not there exits 127 and says so on stderr`, async () => {
+      const missing = await plainLaunch(way.tools, way.systemPath, (root) => [join(root, 'no-such-plannotator'), 'review'])
+      expect(missing.exit).toBe('127')
+      expect(readFileSync(join(missing.dir, 'stderr'), 'utf8')).toContain('no-such-plannotator')
+    }, 20_000)
+  }
+})
+
 describe.skipIf(!supportsScope)('detached launch inside a systemd user scope', () => {
   test('server and its exit waiter survive the old scope stopping', async () => {
     const { root, dir } = sandbox()
     const unit = `plannotator-mod-test-${process.pid}-${crypto.randomUUID()}`
-    const worker = ['/bin/sh', '-c', 'while [ ! -e "$1/release" ]; do sleep 0.05; done; echo done; exit 7', 'worker', root]
+    const worker = ['/bin/sh', '-c', 'i=0; while [ ! -e "$1/release" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; echo done; exit 7', 'worker', root]
     const parent = Bun.spawn([systemd!, '--user', '--scope', '--quiet', '--unit', unit, '--', '/bin/sh', '-c', '"$@"; sleep 60', 'parent', ...launchArgv(dir, worker)], {
       env: { ...process.env, PLANNOTATOR_DATA_DIR: root, PLANNOTATOR_BROWSER: NO_BROWSER },
       stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
@@ -160,51 +375,6 @@ function dumpArgv(root: string, words: readonly string[]): string[] {
 function dumped(root: string): { argv: string[]; leaked: string[] } {
   return JSON.parse(readFileSync(join(root, 'argv.json'), 'utf8'))
 }
-
-// A systemd-run that does what `systemd-run --scope` does with its command
-// (systemd's replace_env_argv, then exec): a word that is `$NAME` becomes the
-// variable split on whitespace (or nothing), `${NAME}` inside a word becomes
-// the variable, and `$$` becomes `$`.
-const EXPANDING_SYSTEMD_RUN = [
-  "const { appendFileSync } = require('node:fs')",
-  "const { spawnSync } = require('node:child_process')",
-  "appendFileSync(process.env.FAKE_CALLS, 'called\\n')",
-  'const env = process.env',
-  'const valid = (n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)',
-  'function inWord(w) {',
-  "  let out = ''",
-  '  for (let i = 0; i < w.length;) {',
-  "    if (w[i] === '$' && w[i + 1] === '$') { out += '$'; i += 2; continue }",
-  "    if (w[i] === '$' && w[i + 1] === '{') {",
-  "      const end = w.indexOf('}', i + 2)",
-  '      const name = end < 0 ? null : w.slice(i + 2, end)',
-  "      if (name !== null && !name.includes(':')) { out += env[name] ?? ''; i = end + 1; continue }",
-  '    }',
-  '    out += w[i]; i += 1',
-  '  }',
-  '  return out',
-  '}',
-  'const args = process.argv.slice(2)',
-  "const command = args.slice(args.indexOf('--') + 1)",
-  'const run = []',
-  'for (const w of command) {',
-  "  if (w[0] === '$' && w[1] !== '{' && w[1] !== '$') {",
-  '    const name = w.slice(1)',
-  '    if (valid(name) && env[name] !== undefined) run.push(...env[name].split(/\\s+/).filter(Boolean))',
-  '    continue',
-  '  }',
-  '  run.push(inWord(w))',
-  '}',
-  "process.exit(spawnSync(run[0], run.slice(1), { stdio: 'inherit', env }).status ?? 1)",
-].join('\n')
-
-// Words a person can type into a file name or a request, each of which some
-// layer between the mod and the CLI has mangled at one time or another.
-const HOSTILE_WORDS = [
-  '$HOME', '$TODO.md', 'a$$b', '${HOME}/x', '$', '$$', 'price-$5', '$(touch pwned)', '`touch pwned`',
-  "it's", '"quoted"', 'two words', 'line\nbreak', 'trailing\n', '', '-x', '--', '--version',
-  '%n %u %h', 'naïve 文字 🚀', '\\back\\slash', 'tab\there', '*', '~', ';', '|',
-]
 
 interface FakeLaunch {
   /** What the fake `uname -s` prints. */

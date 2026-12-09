@@ -4,7 +4,9 @@
 /* A draft's window above the minimized chat's circle (Ask's layer, z 41) if it is dragged onto it: the circle never
    draws over it or takes its clicks. Ask's window is minimized whenever the circle shows. */
 .ib-rf-layer[data-rf-over-circle] { z-index: 42; }
-.ib-rf-layer button { font: inherit; color: inherit; }
+/* Not the rows of a `/`, `#`, `@` or `[[` list a phone draws in this layer (`.ib-skanchor`): they keep their own
+   size, as in the thread's reply box. `:where` keeps this rule's weight, so the ib-rf- classes still win over it. */
+.ib-rf-layer button:where(:not(.ib-skanchor button)) { font: inherit; color: inherit; }
 .ib-rf-stack, .ib-rf-layer > .ib-rf-round { position: absolute; pointer-events: auto; transition: right 180ms cubic-bezier(0.23, 1, 0.32, 1), bottom 180ms cubic-bezier(0.23, 1, 0.32, 1); }
 
 /* The corner owns a column at the foot's right end, level with Send: the foot gives it room (closed row and open T6
@@ -23,7 +25,7 @@
 .ib-rf-badge { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 9px; background: var(--foreground); color: var(--background); font-size: var(--ib-fs-11, 11px); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 3; }
 
 /* A phone's corner button. */
-.pn-inbox .ib-rf-round { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--popover); color: var(--foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 6px 16px -8px rgb(0 0 0 / 0.25)); cursor: pointer; pointer-events: auto; transition: background-color 120ms ease-out, transform 120ms ease-out; }
+.pn-inbox .ib-rf-round { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--popover); color: var(--foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 6px 16px -8px rgb(0 0 0 / 0.25)); cursor: pointer; pointer-events: auto; transition: transform 120ms ease-out; }
 .pn-inbox .ib-rf-round:hover { background: color-mix(in oklch, var(--popover) 92%, var(--foreground)); }
 .pn-inbox .ib-rf-round:active { transform: scale(0.96); }
 .pn-inbox .ib-rf-round .ib-ic, .pn-inbox .ib-rf-round svg { width: 20px; height: 20px; }
@@ -137,7 +139,7 @@
 .pn-inbox .ib-askbox .ib-rtext:disabled { cursor: default; }
 /* Ask's button: a quiet return arrow at the row's right end, icon only, no fill. Grey while the box is empty
    (disabled), the accent once there are words; hover lays a light Ask tint under it. Never the thread's Send pill. */
-.pn-inbox .ib-askq { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; width: 32px; height: 32px; margin-left: auto; margin-right: 2px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out; }
+.pn-inbox .ib-askq { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; width: 32px; height: 32px; margin-left: auto; margin-right: 2px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; transition: opacity 120ms ease-out; }
 .pn-inbox .ib-askq svg.ib-ic { width: 20px; height: 20px; }
 .pn-inbox .ib-askq[data-ask-stop] svg.ib-ic { width: 14px; height: 14px; }
 .pn-inbox .ib-askq:disabled { opacity: 0.6; cursor: default; }

@@ -146,6 +146,8 @@ interface PinGeometry {
   unread: boolean;
   /** The class of the pin's line (or the wide row's pin cell), null without a pin. */
   line: string | null;
+  /** A three-line row with no preview: two lines, line 3's end at the end of the title's line (`.ib-lend`). */
+  twoLines: boolean;
   pinLeft: number;
   pinRight: number;
   pinTop: number;
@@ -195,6 +197,7 @@ async function measure(page: Page, shape: Shape): Promise<PinGeometry[]> {
           id,
           unread: row.classList.contains('ib-u'),
           line: line ? line.className.split(' ')[0]! : null,
+          twoLines: !!row.querySelector(':scope > .ib-l2 > .ib-lend'),
           pinLeft: pin ? box(pin).left : 0,
           pinRight: pin ? box(pin).right : 0,
           pinTop: pin ? box(pin).top : 0,
@@ -249,7 +252,7 @@ function expectPinsRight(rows: PinGeometry[], shape: Shape, label: string) {
       expect(r.m3Shown, `${name}: no line 3 for the pin alone`).toBe(false);
       continue;
     }
-    expect(r.line, `${name}: the pin's line`).toBe(shape === 'narrow' ? 'ib-l3' : 'ib-m3');
+    expect(r.line, `${name}: the pin's line`).toBe(shape === 'narrow' ? (r.twoLines ? 'ib-lend' : 'ib-l3') : 'ib-m3');
     if (r.nextLeft !== null) {
       // Before the counts or the words, one 8 px gap from them.
       expect(r.after.every((p) => ['action', 'count', 'words'].includes(p)), `${name}: after the pin: ${r.after}`).toBe(true);
@@ -345,6 +348,8 @@ async function everyLook(context: BrowserContext, page: Page, shape: Shape, stat
     // line 1; read, "Read" gives it a line 3.
     const bare = rows.find((r) => r.id === pins.bare)!;
     if (shape === 'phone') expect(bare.line, `${label}: the bare row's pin line`).toBe(state === 'unread' ? 'ib-m1' : 'ib-m3');
+    // Beside a thread the bare row (no preview) is two lines, its pin at the end of the title's line; compact rows keep line 3.
+    if (shape === 'narrow') expect(bare.twoLines, `${label}: the bare row two lines`).toBe(!cookies.includes('compact'));
     for (const r of rows) if (r.id !== pins.bare) expect(r.line, `${label}: ${nameOf(r.id)}: only the bare row keeps its pin on line 1`).not.toBe('ib-m1');
     if (wideShape(shape)) {
       const cq = await expectWideGrid(page, label);
@@ -391,9 +396,10 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
       const b = button.getBoundingClientRect();
       const pin = rw.querySelector('[data-pin-mark]')!.getBoundingClientRect();
       const hit = (x: number, y: number) => button.contains(document.elementFromPoint(x, y));
-      return { gap: b.left - pin.right, painted: hit(b.left + 2, (b.top + b.bottom) / 2) && hit((b.left + b.right) / 2, (b.top + b.bottom) / 2) && hit(b.right - 2, (b.top + b.bottom) / 2) };
+      // The row's actions (Archive, Snooze, Mark read) all start right of the pin.
+      return { gap: rw.querySelector('.ib-racts')!.getBoundingClientRect().left - pin.right, painted: hit(b.left + 2, (b.top + b.bottom) / 2) && hit((b.left + b.right) / 2, (b.top + b.bottom) / 2) && hit(b.right - 2, (b.top + b.bottom) / 2) };
     }, pins.short);
-    expect(wide.gap, 'Mark read starts right of the pin').toBeGreaterThan(0);
+    expect(wide.gap, 'the actions start right of the pin').toBeGreaterThan(0);
     expect(wide.painted, 'Mark read is on top across its width').toBe(true);
     await page.screenshot({ path: join(proofDir, 'wide-hover-mark-read.png') });
 

@@ -13,7 +13,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { perfFirstList, perfStart, perfUntilNextFrame } from './perfMarks';
+import { perfFirstList, perfListBack, perfRecordHeard, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -24,13 +24,14 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
-import { pruneThreads, readThread, staleThreads } from './data/queries/thread';
+import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { putList, readListTaking, useListModel } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
-import { applyStreamRecord } from './data/apply/stream';
+import { applyStreamRecord, staleMachineRecord } from './data/apply/stream';
+import { hearMachines } from './data/machineStates';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
@@ -105,7 +106,7 @@ import {
 } from './settle';
 import { ReviewWelcome, reviewWelcomeClear, useReviewOnly, useReviewWelcome } from './reviewOnly';
 import { plural, shortAgentName, tildePath } from './format';
-import { copyMarkdown, threadMarkdown } from './copyMarkdown';
+import { copyMarkdown, threadCopyCount, threadMarkdown } from './copyMarkdown';
 import { shellLine, type ConnectContext } from './harnesses';
 import { Sidebar } from './components/Sidebar';
 import { UsagePeek } from './components/Usage';
@@ -117,7 +118,7 @@ import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';
 import { isNewTabClick } from '@plannotator/ui/components/LocalLinkContext';
-import { inboxLinkHash } from './links';
+import { adoptInboxAddresses, inboxAddresses, inboxLinkHash } from './links';
 import { SearchHost, type SearchLanding } from './components/SearchHost';
 import { onOpenSearchKey } from './search/searchShortcut';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
@@ -152,6 +153,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
+import { useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -167,7 +169,7 @@ import { adoptVoiceSettings } from './voice';
 import { useVoiceIntro, VOICE_INTRO_MIN_WORDS, VOICE_INTRO_MOMENT_MS } from './voiceIntro';
 import { SnoozeIntro } from './components/SnoozeIntro';
 import { oneTimeDialogShownThisLoad, snoozeIntroBlockedBy, useSnoozeIntro } from './snoozeIntro';
-import { useLineLatch, viewChoiceRevealClear, viewChoiceRevealLeaveCounts, viewChoiceRevealMayClaim, viewChoiceWanted, idleClockArmed, noteRevealThread, openThreadAsks, revealArmed, broRevealIdleCounts, broRevealLeaveCounts, grillMeTipIdleCounts, grillMeTipLeaveCounts, REVEAL_TIMES, starRevealLeaveCounts, useBoardReveal, useLineReveal, useStepsReveal, useStarReveal } from './reveal';
+import { useLineLatch, viewChoiceRevealClear, viewChoiceRevealLeaveCounts, viewChoiceRevealMayClaim, viewChoiceWanted, idleClockArmed, noteRevealThread, openThreadAsks, revealArmed, broRevealIdleCounts, broRevealLeaveCounts, grillMeTipIdleCounts, grillMeTipLeaveCounts, REVEAL_TIMES, starRevealLeaveCounts, useBoardReveal, useLineReveal, useStarReveal } from './reveal';
 import { useIdleClock } from './idleClock';
 import { launchTipDue } from './compose/launchTip';
 import { useLaunchTipClaim } from './data/actions/launchTip';
@@ -212,7 +214,7 @@ import { agentDeleteThreads } from './agents/agentDelete';
 import { type RowMenuAction } from './rowMenu';
 import { copyRowLink } from './app/rowCopy';
 import { movePin, sameMachinePins, unpinnedWhere } from './pins';
-import { noteStarred } from './starPop';
+import { saveStar } from './starPop';
 import type { PinnedAction } from './components/PinnedRow';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { newBatchId, projectAllArchived, projectBatchToast, type ProjectAction } from './projectMenu';
@@ -227,7 +229,7 @@ import { ListColumnEdge } from './shell/ListColumnEdge';
 import { backTo, settleLanding } from './history';
 import { adoptSavedTheme, useInboxThemePick } from './theme';
 import { adoptSavedReviewSettings } from './reviewAnalysis';
-import { adoptSavedTextSize } from './textSize';
+import { adoptSavedType } from './inboxFont';
 import { adoptSavedFavicon, chooseFavicon, useInboxFavicon, useInboxFaviconBadgeHref, useInboxFaviconHref } from './faviconChoice';
 import { adoptSavedReactions, hearReactionsEvent, onSavedReactionsFailed, reactionsReadMark } from './reactions';
 import type { SettingsSection } from './settingsRoute';
@@ -257,9 +259,9 @@ import { BoardIntro } from './board/BoardIntro';
 import { BroIntro } from './components/BroIntro';
 import { GrillMeTip } from './components/GrillMeTip';
 import { ListViewIntro } from './components/ListViewIntro';
-import { ChecklistIntro } from './steps/ChecklistIntro';
 import { RulesIntro } from './components/RulesIntro';
 import { useRoutinesReveal } from './components/useRoutinesReveal';
+import { useGridNoticeReveal } from './grid/GridNotice';
 import { revealFeatureSave } from './revealSaves';
 import { PersonalAgentsIntro, usePersonalAgentsBanner } from './components/PersonalAgentsIntro';
 import { usePriorityReveal } from './components/usePriorityReveal';
@@ -283,11 +285,12 @@ import { machineLaunchesKept } from './compose/useMachineLaunches';
 import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
-import { inboxTabCount, setAppBadge, useTabCount } from './tabCount';
+import { inboxTabCount, setAppBadge, useOpenThreadName, useTabCount } from './tabCount';
+import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
-import { askArrivalFocus, listOrder as drawnOrder, threadStep } from './threadStep';
+import { askArrivalFocus, listStep } from './threadStep';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
 import { useInboxAsk } from './ask/useInboxAsk';
@@ -298,8 +301,9 @@ import { setSessionLabels } from './sessionLabels';
 import { setSessionTitles } from './sessionTitles';
 import { setReviewSkillsDiagrams } from './skills';
 import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
-import { layerClosed, readRoute, routeOf, type Route } from './app/route';
+import { guideRoute, layerClosed, pictureRoute, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
+import { useCombinedHead } from './app/useCombinedHead';
 import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripStrayMsg, stripClickSignal, settleReviewsAlias } from './app/boot';
@@ -421,7 +425,7 @@ function Inbox() {
   const faviconBadgeHref = useInboxFaviconBadgeHref();
   const faviconInUse = useInboxFavicon();
   const tabCount = useMemo(() => (latest ? inboxTabCount(latest.sections) : 0), [latest]);
-  useTabCount(tabCount, faviconHref, faviconBadgeHref);
+  useTabCount(tabCount, faviconHref, faviconBadgeHref, useOpenThreadName(route.thread ?? null));
   // The installed app's badge is shared by every window: only a window that has read a list writes it.
   useEffect(() => {
     if (latest) setAppBadge(tabCount);
@@ -718,15 +722,15 @@ function Inbox() {
   const { observe: observeEvent, flush: flushNotifications, setReach: setNotifyReach, windowReport, reportWindow } = notifications;
 
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  // The addresses this Inbox advertises are kept where links are read without Settings in hand (links.ts).
+  settingsRef.current = adoptInboxAddresses(settings);
   /**
    * How a link to this Inbox opens in this window (links.ts), or null when it does not: the same history as a row or
    * a search result, so Back and a phone's stack treat it as one. The thread already open replaces its entry (once
    * `msg=` drops, a new one would equal the last and the first Back would do nothing).
    */
   const inboxLink = useCallback((href: string): (() => void) | null => {
-    const now = settingsRef.current;
-    const hash = inboxLinkHash(href, { origin: window.location.origin, addresses: [now?.url, now?.tailscale?.url] });
+    const hash = inboxLinkHash(href, { origin: window.location.origin, addresses: inboxAddresses() });
     if (hash === null) return null;
     return () => {
       searchLanding.current = null;
@@ -1111,7 +1115,7 @@ function Inbox() {
       const sidebarMark = sidebarLayoutReadMark();
       const next = await (takeSettingsAtLoad() ?? inboxApi.settings());
       adoptSavedTheme(next.theme);
-      adoptSavedTextSize(next.text_size);
+      adoptSavedType(next);
       adoptSavedFavicon(next.favicon);
       adoptSavedReactions(next.reactions, next.reactions_rev, reactionsMark);
       adoptSavedRows(next.rows, next.rows_rev, mark);
@@ -1415,13 +1419,13 @@ function Inbox() {
      * once, the records still waiting their pause too (a run of saves that just ended: its reads were held already).
      */
     /** When the last record was heard (debug log on only, perfMarks.ts), for pn:record-refresh. */
-    let heard: ReturnType<typeof perfStart> = null;
+    let heard: ReturnType<typeof perfRecordHeard> = null;
     const readAfterRecord = (event: InboxEvent | null, how: { own?: string; now?: boolean; applied?: boolean; files?: boolean } = {}) => {
       // Every answer this window's saves brought back so far is covered by the read about to start (ownSaves.ts).
       if (how.now) ownSaves.readsStarted();
       if (how.own) noteOwnRecord(batch, how.own);
       else noteRecord(batch, event, how.applied, how.files);
-      heard = perfStart();
+      heard = perfRecordHeard();
       pause.ask(how.now === true);
     };
     /** One read for the records of a pause (data/apply/recordPause.ts); a look of this window joins it. */
@@ -1727,17 +1731,16 @@ function Inbox() {
           if (!live) staleThreads(queryClient);
           setStreamDead(!live);
         },
-        // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync after a
-        // reconnect never does), and the open thread follows when it is that machine's. Its row moves once this Inbox
-        // has read that machine's list again, which the `machines` frame says.
+        // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync never does); the held copies and threads on screen it concerns follow.
         onMachine: (frame) => {
           if (frame.live && frame.record) observeEvent(frame.record);
-          shownReads.machineFrame(frame.machine);
+          staleMachineRecord(queryClient, frame.machine, frame.seq, frame.record);
+          shownReads.machineFrame(frame.machine, frame.record);
         },
         onMachines: (next) => {
           machineViewsGate.frame(next);
-          // A machine's state or its list moved: read the merged list. Only while a machine is (or just was) linked,
-          // so an Inbox that never links reads nothing more than before.
+          for (const machine of hearMachines(queryClient, next)) paneReads.machineBack(machine);
+          // A machine's state or its list moved: read the merged list, only while a machine is (or just was) linked (an Inbox that never links reads no more).
           const linked = next.some((m) => !m.self);
           if (linked) {
             // The held writes, whole: a snapshot follows every reconnect, and an `outbox` frame may have been missed. One
@@ -1764,8 +1767,8 @@ function Inbox() {
         },
         onOutbox: (entry) => {
           setOutbox((current) => new Map(current).set(entry.key, entry));
-          // Delivered: the reply is in that machine's thread now; the open thread shows it there.
-          if (entry.state === 'delivered') void shownReads.onMachines(new Set([entry.machine]));
+          // Delivered: the reply is in that machine's thread now (its held copies go stale); the open thread shows it there.
+          if (entry.state === 'delivered') void (staleMachineThreads(queryClient, entry.machine), shownReads.onMachines(new Set([entry.machine])));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.
           const lead = `Not sent to ${entry.machine_name}: it is no longer linked.`;
           if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && toastNow.current?.lead !== lead) {
@@ -1830,14 +1833,13 @@ function Inbox() {
     trackLook(threadId, look);
   });
 
-  // When the list on screen catches up as the route changes (settle.ts).
-  // Another page or folder: the list there is drawn as it is now. A thread
-  // opening, or replacing another: nothing moves (a slide still playing
-  // stops). The thread closing: the person's own reads and actions settle, a
-  // beat after the list has widened (at once under reduced motion, with no
-  // slide); where the thread covered the list, COVERED_LIST_SETTLES decides.
-  // After a keyboard close, focus that the closed pane took with it goes to
-  // the thread's row.
+  // When the list on screen catches up as the route changes (settle.ts). Another page or folder: the list there is
+  // drawn as it is now. A thread opening, or replacing another: nothing moves (a slide still playing stops). The
+  // thread closing: the person's own reads and actions settle, a beat after the list has widened (at once under
+  // reduced motion, with no slide); where the thread covered the list, COVERED_LIST_SETTLES decides. After a
+  // keyboard close, focus that the closed pane took with it goes to the thread's row. A close is timed with the
+  // debug log on (pn:list-back, perfMarks.ts): from the route's change to the next frame drawn after this commit,
+  // the list's swap back to the wide rows included.
   const lastRoute = useRef({ page: route.page, project: route.project ?? null, machine: route.machine ?? null, agent: route.agent ?? null, tag: route.tag ?? null, thread: route.thread });
   /** The docked sidebar is held closed beside a file (#1871); the close gives it back, so the settle waits for its spring. */
   const sidebarHeldNow = useRef(false);
@@ -1861,6 +1863,7 @@ function Inbox() {
     }
     const closed = before.thread;
     if (!closed) return;
+    perfListBack();
     // Closed by clicking Inbox: the refresh's read is adopted whole (refreshInbox), so nothing settles here.
     if (refreshPending.current) {
       closing.current = null;
@@ -2226,12 +2229,12 @@ function Inbox() {
       {
         icon: 'check',
         // A launch (New <agent> session) starts the agent; its thread's run line says the rest.
-        lead: sent.launched ? `Starting ${hostLabel(sent.host)}` : `Sent to ${hostLabel(sent.host)}`,
+        lead: sent.launched ? `Starting ${hostLabel(sent.host, sent.runtime)}` : `Sent to ${hostLabel(sent.host, sent.runtime)}`,
         // The thread's own line says Queued / Sending / Delivered. A long project name is cut on screen (Toast.tsx), never in speech.
         detail: `in ${sent.projectName}`,
         speech: sent.launched
-          ? `Starting ${hostLabel(sent.host)} in ${sent.projectName}. Your message is its first turn.`
-          : `Sent to ${hostLabel(sent.host)} in ${sent.projectName}. It takes it as its next turn.`,
+          ? `Starting ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. Your message is its first turn.`
+          : `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
         action: { label: 'Open', onPress: () => {
           dismissToast();
           go({ page: 'inbox', project: routeRef.current.page === 'inbox' ? routeRef.current.project : null, thread: sent.threadId });
@@ -2357,11 +2360,10 @@ function Inbox() {
   // A window too narrow for two panes (an iPad in portrait, a narrow desktop window): the pane on top covers the one under it (stack.ts).
   // The docked sidebar folded on screen for room, the person's choice unchanged (‹ Inbox from a file, leaving full screen, Open to the side): panes/sidebarHold.ts.
   const { held: sidebarHeld, setHeld: setSidebarHeld, holdIfTight: holdSidebarIfTight } = useSidebarHold(rootRef, routeRef, route, windowPanes.columns, sidebarOpen);
-  // The thread in full screen (a click on the list column's edge, or Enter on it): the sidebar and the list hide, without
-  // writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a
-  // notification, a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts
-  // as full screen (`full` below), so widening it again returns to full screen.
-  const [threadFull, setThreadFull] = useState(false);
+  // The thread in full screen (a click on the list column's edge, or Enter on it; a thread's own tab opens in it, threadTab.ts): the sidebar and the
+  // list hide, without writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a notification,
+  // a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts as full screen (`full` below), so widening it returns to it.
+  const [threadFull, setThreadFull] = useThreadTabFull(route.thread ?? null);
   useEffect(() => {
     if (!route.thread) setThreadFull(false);
   }, [route.thread]);
@@ -2966,15 +2968,13 @@ function Inbox() {
     const pinnedAt = index >= 0 ? (own[index]!.pinned_at ?? null) : null;
     // Where it still is, from the pinned row (an archived thread has none in the list) or the list.
     const listed = (latestRef.current?.pins ?? []).find((pin) => pin.thread_id === row.thread_id) ?? rowOf(row.thread_id) ?? (threadRow?.thread_id === row.thread_id ? threadRow : null);
-    if (pinned) noteStarred(row.thread_id);
-    // The star is drawn as pressed (rowActions.ts); the list read after the write brings the Pinned row itself.
+    // The star is drawn as pressed (rowActions.ts), its pop waits for the save; the list read after the write brings the Pinned row itself.
     const drawing = rowWrites.draw(row.thread_id, { pin: pinned });
     const unpatch = () => drawing.done();
     try {
-      await inboxApi.pin(row.thread_id, pinned);
+      await saveStar(row.thread_id, pinned, () => inboxApi.pin(row.thread_id, pinned));
     } catch (cause) {
       drawing.failed();
-      if (pinned) noteStarred(null);
       showError(cause);
       return;
     }
@@ -3001,11 +3001,9 @@ function Inbox() {
    * back a pin another tab removed meanwhile.
    */
   const restorePin = async (restore: { thread_id: string; index: number; pinned_at: string }, subject: string) => {
-    noteStarred(restore.thread_id);
     try {
-      await inboxApi.pinRestore(restore);
+      await saveStar(restore.thread_id, true, () => inboxApi.pinRestore(restore));
     } catch (cause) {
-      noteStarred(null);
       showError(cause);
       return;
     }
@@ -3062,7 +3060,7 @@ function Inbox() {
     let count = 0;
     const read = thread?.thread_id === row.thread_id ? Promise.resolve(thread) : inboxApi.thread(row.thread_id).then((model) => model.thread);
     const markdown = read.then((open) => {
-      count = open.messages.length;
+      count = threadCopyCount(open);
       return threadMarkdown(open);
     });
     void copyMarkdown(markdown).then((ok) =>
@@ -3247,7 +3245,7 @@ function Inbox() {
       }
       // The open thread's row may have left the list (E moved it to folded Quiet): step from the slot it had.
       const slot = openSlot.current?.thread === now.thread ? openSlot.current.order : [];
-      const step = threadStep(drawnOrder(body), now.thread, dir, slot);
+      const step = listStep(body, now.thread, dir, slot); // By the list's whole order: a phone's draws the row first.
       if (!step) return say('This thread is not in the list on screen.');
       if ('end' in step) return say(step.end === 'last' ? 'Last thread' : 'First thread');
       const fromList = !!keyTarget(event)?.closest('.ib-main .ib-lbody');
@@ -3517,23 +3515,19 @@ function Inbox() {
     };
   }, [whatsNewVersion, whatsNewRetry]);
 
-  const { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
+  const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
   const plansOn = usePlansOn(settings, showToast);
   const gridOn = useGridOn(settings, refreshList);
-
+  useExperimentalSwitches(settings);
   const projects = latest?.projects ?? [];
   /**
    * This Inbox's own projects, not a linked machine's: Settings → Activity reads its own store, and the Board's cards
    * are made in it (no forward route makes one in another machine's project).
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
-  // A project that was combined (here, in another window, by an agent) has no page of its own: its link opens the project it went into.
-  const combinedHead = route.project ? projects.find((project) => project.combined?.some((member) => member.id === route.project))?.id : undefined;
-  useEffect(() => {
-    if (combinedHead) writeRoute({ ...route, project: combinedHead }, { replace: true });
-  }, [combinedHead]);
+  useCombinedHead(route, projects);
   const { recentEmpty, listSortShown, latestSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
     latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
@@ -3755,21 +3749,10 @@ function Inbox() {
     on: settings?.board?.on === true,
     onBoardOn: () => setSettings((current) => (current ? { ...current, board: { on: true } } : current)),
   });
-  // The Checklist reveal (approval "inbox-checklist-reveal"): the Board's moment; the claim only stamps it, then
-  // ChecklistIntro offers it.
-  const stepsReveal = useStepsReveal({
-    due: lineLatch?.next === 'steps',
-    listLoaded: lineLatch !== null,
-    firstRun,
-    ...revealAt,
-    idle: pageIdle,
-    on: settings?.steps?.on === true,
-    onStepsOn: () => setSettings((current) => (current ? { ...current, steps: { on: true } } : current)),
-  });
-  // The Bro mode offer (approval "bro-mode"), registered with the line (approval "inbox-one-time-dialogs"; reveal.ts
-  // `useLineReveal`): the queue gives it to heavy use only, never on day 0 or 1. Its moment: back on the list from a
-  // thread whose last agent message has 150 words or more, after 20 s or more on it (`broRevealLeaveCounts`). The claim
-  // only stamps it; BroIntro offers it.
+  // The Bro mode offer (approval "bro-mode"): unreachable since the writing style replaced Bro mode (`BRO_OFFER_SHOWN`
+  // turns its entry off in the queue, so `lineLatch.next` is never 'bro' and a claim shows nothing). Kept as it was: its moment
+  // was back on the list from a thread whose last agent message has 150 words or more, after 20 s or more on it
+  // (`broRevealLeaveCounts`); the claim only stamped it; BroIntro offered it.
   const broReveal = useLineReveal({
     id: 'bro',
     due: lineLatch?.next === 'bro',
@@ -3778,7 +3761,7 @@ function Inbox() {
     idle: pageIdle,
     idleCounts: broRevealIdleCounts,
     mayClaim: () => true,
-    holds: () => settingsRef.current?.bro?.on !== true,
+    holds: () => true,
   });
   // The grill-me tip (shared/inbox/grill-me-tip.ts), beside the line (settings `reveal.aside`; reveals.ts `lastResort`:
   // only when the line has nothing else, so it moves no one): the Inbox gives it to someone who answered 3 question
@@ -3807,6 +3790,9 @@ function Inbox() {
   const openCapabilities = () => void (window.location.hash = '#settings/capabilities');
   // The Routines intro (components/useRoutinesReveal.tsx): three good days of sends, the line's gap from any other dialog.
   const { reveal: routinesReveal, dialog: routinesDialog } = useRoutinesReveal({ due: lineLatch?.next === 'routines', revealAt, idle: pageIdle, listLoaded: lineLatch !== null, firstRun, phone, settings: () => settingsRef.current, setSettings, showToast, dismissToast, refreshSettings, openSettings: openCapabilities });
+  const { reveal: workDecisionsReveal, dialog: workDecisionsDialog } = useWorkDecisionsIntro({ latch: lineLatch, revealAt, firstRun, phone, settings: () => settingsRef.current, turnOn: (close) => turnOnFromReveal('thread_pane', close) });
+  // Grid's removal notice (grid/GridNotice.tsx; held back while reveals.ts `GRID_REMOVAL_NOTICE_ON` is false): Grid on here.
+  const { reveal: gridNoticeReveal, dialog: gridNoticeDialog } = useGridNoticeReveal({ due: lineLatch?.next === 'grid_notice', revealAt, idle: pageIdle, listLoaded: lineLatch !== null, firstRun, phone, gridOn: () => settingsRef.current?.experimental?.grid?.on === true, openFeedback: () => setFeedbackOpen('message') });
   // Personal agents (core/inbox-personal-agents.ts): the Inbox names it only while none is connected. Its banner is
   // loaded before the claim, so the dialog opens with it or, offline, without it, and never changes while open.
   const personalAgentsDue = lineLatch?.next === 'personal_agents';
@@ -3881,7 +3867,7 @@ function Inbox() {
   // The "Star the repo" ask (approval "star-ask"): beside the line, never in its order (settings `reveal.aside`), at the
   // same calm moment (a thread read and left, 60 s into the page) while no other reveal is showing or claiming; its
   // claim runs the already-starred check, then the corner card shows.
-  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, stepsReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
+  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
   const starReveal = useStarReveal({
     due: lineLatch?.aside.includes('star') === true,
     listLoaded: lineLatch !== null,
@@ -3929,21 +3915,14 @@ function Inbox() {
     (!voiceIntro.wanted || voiceIntro.decided || !voiceMoment) &&
     voiceIntro.stage !== 'open' &&
     voiceIntro.stage !== 'claimed' &&
-    snoozeIntro.stage !== 'open' &&
-    snoozeIntro.stage !== 'claimed' &&
-    boardReveal.stage !== 'open' &&
-    boardReveal.stage !== 'claimed' &&
-    stepsReveal.stage !== 'open' &&
-    stepsReveal.stage !== 'claimed' &&
-    broReveal.stage !== 'open' &&
-    broReveal.stage !== 'claimed' &&
-    agentRulesReveal.stage !== 'open' &&
-    agentRulesReveal.stage !== 'claimed' &&
+    snoozeIntro.stage !== 'open' && snoozeIntro.stage !== 'claimed' &&
+    boardReveal.stage !== 'open' && boardReveal.stage !== 'claimed' &&
+    broReveal.stage !== 'open' && broReveal.stage !== 'claimed' &&
+    agentRulesReveal.stage !== 'open' && agentRulesReveal.stage !== 'claimed' &&
     routinesReveal.stage !== 'open' && routinesReveal.stage !== 'claimed' &&
-    personalAgentsReveal.stage !== 'open' &&
-    personalAgentsReveal.stage !== 'claimed' &&
-    priorityReveal.stage !== 'open' &&
-    priorityReveal.stage !== 'claimed' &&
+    gridNoticeReveal.stage !== 'open' && gridNoticeReveal.stage !== 'claimed' &&
+    personalAgentsReveal.stage !== 'open' && personalAgentsReveal.stage !== 'claimed' &&
+    priorityReveal.stage !== 'open' && priorityReveal.stage !== 'claimed' &&
     grillMeTipReveal.stage !== 'open' &&
     grillMeTipReveal.stage !== 'claimed' &&
     starReveal.stage !== 'open' &&
@@ -3988,9 +3967,9 @@ function Inbox() {
   // The board in Reviews' pane: Open or Merged, Grid or Table, kept while the Inbox is open (Reviews' address has no room for them).
   const [paneView, setPaneView] = useState<SheetView>('open');
   const [paneLayout, setPaneLayout] = useState<SheetLayout>('grid');
-  const { project: boardProject, board: boardModel, head: sheetHead, name: boardProjectLabel } = useBoardInProject(sheetPulls.model, route, projectNames, projects);
+  const { project: boardProject, docket: boardDocket, board: boardModel, head: sheetHead, name: boardProjectLabel } = useBoardInProject(sheetPulls.model, route, projectNames, projects);
   // What the board shares in Reviews' pane and on its own page; a review thread opens beside Reviews.
-  const sheetShared = { model: boardModel, project: boardProject, projectName: boardProjectLabel, error: sheetPulls.error, loading: sheetPulls.loading, phone, onMerged: sheetPulls.refresh, onToast: showToast, machineName: (id: string) => machineViews?.find((m) => m.id === id)?.name ?? null, onOpenThread: (id: string) => go({ page: 'inbox', reviews: reviewsScope(), project: null, thread: id }) };
+  const sheetShared = { model: boardModel, project: boardProject, projectName: boardProjectLabel, docket: boardDocket, error: sheetPulls.error, loading: sheetPulls.loading, phone, onMerged: sheetPulls.refresh, onToast: showToast, machineName: (id: string) => machineViews?.find((m) => m.id === id)?.name ?? null, onOpenThread: (id: string) => go({ page: 'inbox', reviews: reviewsScope(), project: null, thread: id }) };
   // The list a thread from the box opens beside: the one the box opened over.
   const reviewsScope = () => (route.page === 'reviews' ? { project: route.project, view: route.view ?? pullFilterOf(null) } : (route.reviews ?? { project: null, view: pullFilterOf(null) }));
   const reviewPulls = useMemo(() => reviewBoxPulls(pulls.reviews, new Map((projects ?? []).map((p) => [p.id, p.name]))), [pulls.reviews, projects]);
@@ -4387,7 +4366,7 @@ function Inbox() {
   const reviewWelcome = useReviewWelcome({ ...offerMoment, due: lineLatch?.next === 'review_welcome', clear: reviewWelcomeClear(route, { search: searchOpen, compose: compose !== null }) && updateDialog === null && !restarting, on: reviewOnly });
   const offerLinesFree = linesFree && ![codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'open' || stage === 'claimed');
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
-  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, stepsReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
+  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
     (stage) => stage === 'claimed' || stage === 'open',
   );
   useEffect(() => setLineStagesBusy(stagesBusy), [stagesBusy]);
@@ -4734,7 +4713,7 @@ function Inbox() {
   // Remote launch: where the person last started an agent on each machine, from the merged list's launched rows.
   // The rows the window has: where the sidebar's Agents section finds each agent's thread, and the last agent started.
   const composeLastAgent = useMemo(() => lastLaunchAgent(windowRows), [windowRows]);
-  useComposerOpener(openCompose, composeLastAgent);
+  useComposerOpener(openCompose, composeLastAgent, showToast);
   // "+" on project rows (F1-F7): on while launch is on. This computer's launch block says
   // which rows can start anything (agents, the folder still there): read when "+" comes on, when the tab is shown, and
   // when the projects change; never on a timer.
@@ -4795,7 +4774,7 @@ function Inbox() {
               firstRun
               soundOn={sound.settings.enabled}
               movedFrom={null}
-              onTurnOn={() => void notifications.turnOn()}
+              onTurnOn={notifications.turnOn}
               onNotNow={() => setTourAskHidden(true)}
               // The last step: Settings → General, where notifications are, and the tour counts as finished.
               onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
@@ -4819,7 +4798,7 @@ function Inbox() {
                 firstRun
                 soundOn={sound.settings.enabled}
                 movedFrom={settings?.notifications.allowed_origin ?? null}
-                onTurnOn={() => void notifications.turnOn()}
+                onTurnOn={notifications.turnOn}
                 onNotNow={notifications.notNow}
                 onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
               />
@@ -4874,18 +4853,18 @@ function Inbox() {
       }}
       onOpenCard={boardEnabled ? (cardId) => go({ page: 'board', project: null, thread: null, board: 'lanes', card: cardId }) : undefined}
       onNewReview={(pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener)} onReviewLocal={(review, opener) => openCompose({ review }, opener)}
-      onOpenGuide={(id, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, guide: messageId })} onOpenPicture={(id, attachmentId, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, ...(attachmentId ? { file: { id: attachmentId, version: 'current', focus: null, view: 'side' } } : { msg: messageId }) })}
+      onOpenGuide={(id, messageId) => go(guideRoute({ project, view }, id, messageId))} onOpenPicture={(id, attachmentId, messageId) => go(pictureRoute({ project, view }, id, attachmentId, messageId))}
       prsSummary={sheetHead}
       onToast={showToast}
-      onPullRequests={() => go({ page: 'prs', project, thread: null })}
+      onPullRequests={() => go({ page: 'prs', project, view, thread: null })}
       prBoard={
         <SheetPage
           mode="pane"
           {...sheetShared}
           view={paneView}
           onView={setPaneView}
-          onOpenPull={(pull, stack) => go(boardPull(pull, stack, { page: 'prs', project, thread: null, stack: stack.id, layer: pull.key, scope: 'layer', prsFrom: 'reviews' }))}
-          onOpenStack={(stack) => go({ page: 'prs', project, thread: null, stack: stack.id, layer: null })}
+          onOpenPull={(pull, stack) => go(boardPull(pull, stack, { page: 'prs', project, view, thread: null, stack: stack.id, layer: pull.key, scope: 'layer', prsFrom: 'reviews' }))}
+          onOpenStack={(stack) => go({ page: 'prs', project, view, thread: null, stack: stack.id, layer: null })}
           layout={paneLayout}
           onLayout={setPaneLayout}
         />
@@ -4901,13 +4880,13 @@ function Inbox() {
   /** A board tile's click: a single open PR Reviews lists opens its launchpad; anything else `view`, the PR view. */
   const boardPull = (pull: InboxPull, stack: InboxPullStack, view: Route): Route => {
     const opens = tileOpens(pull, stack, pulls.model);
-    return opens === 'pull' ? view : { page: 'reviews', project: view.project ?? null, thread: null, stack: opens.launchpad, layer: null };
+    return opens === 'pull' ? view : { page: 'reviews', project: view.project ?? null, view: view.view === 'docket' ? 'docket' : undefined, thread: null, stack: opens.launchpad, layer: null };
   };
   /** Where the board is: its own page on a phone, Reviews' right pane on a desktop. */
-  const prsHome = (from: Route): Route => (phone ? { page: 'prs', project: from.project ?? null, thread: null, prsView: from.prsView } : { page: 'reviews', project: from.project ?? null, thread: null });
+  const prsHome = (from: Route): Route => (phone ? { page: 'prs', project: from.project ?? null, view: from.view, thread: null, prsView: from.prsView } : { page: 'reviews', project: from.project ?? null, view: from.view, thread: null });
   /** A PR's Back, opened from the board in Reviews, from the board, or from a stack's page. */
   const prsBack = (from: Route): Route =>
-    from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
+    from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, view: from.view, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
   let main: ReactNode;
   if (tourOn && !tourFixture) {
     main = <TourLoading />;
@@ -4944,7 +4923,6 @@ function Inbox() {
         onToggleBoard={(next) => void toggleBoard(next)}
         onToggleSteps={(next) => void toggleSteps(next)}
         onToggleScheduled={(next) => void toggleScheduled(next)}
-        onToggleBro={(next) => void toggleBro(next)}
         onToggleFloatDrafts={(next) => void toggleFloatDrafts(next)}
         onToggleMarkReadWarning={(next) => void toggleMarkReadWarning(next)}
         onToggleCodeReview={(next) => void toggleCodeReview(next)}
@@ -4965,7 +4943,7 @@ function Inbox() {
         onToggleTailscale={(next, replaceExposed) => void toggleTailscale(next, replaceExposed)}
         tailscaleBusy={tailscaleBusy}
         permission={notifications.permission}
-        onToggleNotifications={(next) => void notifications.setEnabled(next)}
+        onToggleNotifications={notifications.setEnabled}
         notifyReach={notifications.reach}
         onTestNotification={notifications.sendTest}
         onDeleteThread={deleteThread}
@@ -5169,10 +5147,10 @@ function Inbox() {
     const stack = stacks.find((s) => s.id === route.stack || s.layers.some((l) => l.key === route.stack)) ?? null;
     main = (
       <StackPage
-        stack={stack && stack.layers.some(inboxPullIsOpen) ? stack : null} id={route.stack}
-        loading={!sheetPulls.model} board={sheetPulls.model}
+        stack={stack && stack.layers.some(inboxPullIsOpen) ? stack : null} id={route.stack} loading={!sheetPulls.model} board={sheetPulls.model} phone={phone}
         repoLabel={stack ? (repoLabels(stacks).get(`${stack.host}/${stack.repo}`.toLowerCase()) ?? stack.repo) : null}
-        phone={phone}
+        review={{ onNewReview: (pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener), onOpenThread: sheetShared.onOpenThread, onAsked: sheetPulls.reload, reviews: pulls.reviews,
+          onOpenGuide: (id, guide) => go(guideRoute(reviewsScope(), id, guide)), onOpenPicture: (id, file, msg) => go(pictureRoute(reviewsScope(), id, file, msg)) }}
         onBack={() => close(prsHome(route))}
         onOpenLayer={(pull, scope) => go({ ...route, layer: pull.key, scope: scope ?? 'layer', prsFrom: 'stack' })}
       />
@@ -5185,7 +5163,7 @@ function Inbox() {
         onView={(prsView) => writeRoute({ ...route, prsView }, { replace: true })}
         layout={route.prsLayout}
         onLayout={(prsLayout) => writeRoute({ ...route, prsLayout }, { replace: true })}
-        onBack={() => close({ page: 'reviews', project: route.project ?? null, thread: null })}
+        onBack={() => close({ page: 'reviews', project: route.project ?? null, view: route.view, thread: null })}
         onOpenPull={(pull, stack) => go(boardPull(pull, stack, { ...route, stack: stack.id, layer: pull.key, scope: 'layer', prsFrom: 'sheet' }))}
         onOpenStack={(stack) => go({ ...route, stack: stack.id, layer: null })}
       />
@@ -5327,7 +5305,7 @@ function Inbox() {
                   kind={notifications.ask}
                   soundOn={sound.settings.enabled}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => void notifications.turnOn()}
+                  onTurnOn={notifications.turnOn}
                   onNotNow={notifications.notNow}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />
@@ -5388,7 +5366,7 @@ function Inbox() {
             ) : filterTag ? (
               <div className="ib-empty-list" data-tag-empty="">
                 <b dir="auto">Nothing tagged {filterTag.name} yet</b>
-                Right-click a thread and choose Add tag.
+                {threadTagsHost?.unused ? 'Open a thread, then choose Add tag in its ⋯ menu.' : 'Right-click a thread and choose Add tag.'}
               </div>
             ) : projectAllArchived(filterProject) ? (
               <div className="ib-empty-list" data-project-archived="">
@@ -5752,16 +5730,6 @@ function Inbox() {
       )}
       {reviewWelcome.stage === 'open' && <ReviewWelcome fullInbox={settings?.full_inbox?.on === true} phone={phone} onClose={reviewWelcome.close} />}
       {codeReviewOffer.stage === 'open' && <CodeReviewOfferOpen phone={phone} close={codeReviewOffer.close} onTurnOn={() => turnOnFromReveal('code_review', codeReviewOffer.close)} />}
-      {stepsReveal.stage === 'open' && (
-        <ChecklistIntro
-          phone={phone}
-          onClose={() => {
-            void inboxApi.revealNotNow('steps');
-            stepsReveal.close();
-          }}
-          onTurnOn={() => turnOnFromReveal('steps', stepsReveal.close)}
-        />
-      )}
       {agentRulesReveal.stage === 'open' && (
         <RulesIntro
           phone={phone}
@@ -5776,7 +5744,8 @@ function Inbox() {
           }}
         />
       )}
-      {routinesDialog}
+      {routinesDialog}{workDecisionsDialog}
+      {gridNoticeDialog}
       {personalAgentsReveal.stage === 'open' && (
         <PersonalAgentsIntro phone={phone} banner={personalAgentsBanner === true} close={personalAgentsReveal.close} />
       )}
@@ -5789,7 +5758,7 @@ function Inbox() {
             void inboxApi.revealNotNow('bro');
             broReveal.close();
           }}
-          onTurnOn={() => turnOnFromReveal('bro', broReveal.close)}
+          onTurnOn={broReveal.close /* Bro mode's switch is gone (the server refuses it): nothing to save. */}
         />
       )}
       {grillMeTipReveal.stage === 'open' && (
@@ -5886,7 +5855,7 @@ function Inbox() {
           line={notificationLine(settings.notifications.enabled, notifications.permission)}
           playing={sound.playing}
           onPlay={() => sound.preview()}
-          onTurnOnNotifications={() => void notifications.setEnabled(true)}
+          onTurnOnNotifications={() => notifications.setEnabled(true)}
           onKeep={() => setSoundDialog('shown')}
           onTurnOff={() => {
             setSoundDialog('shown');
@@ -5950,9 +5919,9 @@ function Inbox() {
             showToast(
               {
                 icon: 'check',
-                lead: `Sent to ${hostLabel(sent.host)}`,
+                lead: `Sent to ${hostLabel(sent.host, sent.runtime)}`,
                 detail: `in ${sent.projectName}`,
-                speech: `Sent to ${hostLabel(sent.host)} in ${sent.projectName}. It takes it as its next turn.`,
+                speech: `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
                 action: {
                   label: 'Open',
                   onPress: () => {
@@ -6020,7 +5989,7 @@ function Inbox() {
             onForward={forwardTour}
             nudge={tourNudge}
             onSkip={() => dispatchTour({ type: 'next' }, { focusCoach: true })}
-            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
+            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'appearance' })}
             settingsReady={settings !== null || settingsReadFailed}
           />
         </div>
@@ -6067,7 +6036,7 @@ function Inbox() {
             const asked = machineAskCompose.current;
             if (asked && asked.request === compose && sent.machine === asked.machine) {
               machineAskCompose.current = null;
-              void inboxApi.machineUpdateAsked(asked.machine, sent.threadId, hostLabel(sent.host)).catch(() => {});
+              void inboxApi.machineUpdateAsked(asked.machine, sent.threadId, hostLabel(sent.host, sent.runtime)).catch(() => {});
             }
             // A New review opens beside the list, where it shows as Curating.
             if (compose.review) {

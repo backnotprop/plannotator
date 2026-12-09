@@ -22,7 +22,10 @@
  * the guard does not refuse (no guard, or a call that repeats nothing). When the guard refuses the launch, the mod passes the call
  * on instead: the session decides it (its rules, its mode, auto mode's
  * classifier, a prompt), and the mod opens it at `tool.run`, where the guard
- * has forgotten the call. It never answers a permission question and never
+ * has forgotten the call, when the companion plugin `plannotator-run`
+ * (apps/hook-run) hands it over; without the companion nothing opens it there
+ * (the tool gets "no hook answered this call", a Bash command runs as
+ * written). It never answers a permission question and never
  * reads its own `tool.check` hook, which the guard sends its re-checks past
  * ("its tool.check hook was skipped").
  */
@@ -63,18 +66,15 @@ export function answerAtRun<A extends object>(answer: A | { deny: string }): A |
 
 /**
  * A plugin tool named `plannotator` as the engine names it (`mcp__<server>__plannotator`);
- * the hook still checks the call names the mod's own registered tool.
+ * the mod still checks the call names its own registered tool.
  */
 const MOD_TOOL = /^mcp__.+__plannotator$/
 
 /**
- * The calls the `tool.run` hook may serve: Claude Code's shell (the take-over)
- * and the mod's `plannotator` tool. Never every tool: a hook that may match a
- * tool is in that tool's chain.
+ * Whether the companion plugin's `tool.run` hook (apps/hook-run, matched on
+ * Claude Code's shell and the mod's `plannotator` tool) hears calls to `tool`,
+ * so a call passed on there can be served.
  */
-export const RUN_MATCHER = { tool: [SHELL_TOOL, MOD_TOOL] }
-
-/** Whether the `tool.run` hook hears calls to `tool` (RUN_MATCHER), so a call passed on there is served. */
 export function isServedAtRun(tool: unknown): boolean {
   return typeof tool === 'string' && (tool === SHELL_TOOL || MOD_TOOL.test(tool))
 }

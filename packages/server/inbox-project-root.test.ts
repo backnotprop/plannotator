@@ -103,13 +103,14 @@ describe("resolveInboxProjectRoot", () => {
 
   test("a linked worktree, and any folder in it, folds into the main repository", async () => {
     const { main, worktree } = repoWithWorktree(tempRoot());
-    expect(await resolveInboxProjectRoot(worktree)).toEqual({ root: main, name: "api", folder: worktree, worktree, settled: true });
+    expect(await resolveInboxProjectRoot(worktree)).toEqual({ root: main, name: "api", folder: worktree, worktree, linked: true, settled: true });
     mkdirSync(join(worktree, "src", "deep"), { recursive: true });
     expect(await resolveInboxProjectRoot(join(worktree, "src", "deep"))).toEqual({
       root: main,
       name: "api",
       folder: join(worktree, "src", "deep"),
       worktree,
+      linked: true,
       settled: true,
     });
   });
@@ -118,7 +119,7 @@ describe("resolveInboxProjectRoot", () => {
     const { main } = repoWithWorktree(tempRoot());
     const agent = join(main, ".claude", "worktrees", "agent-aa0c12ba3edf0ee3f");
     git(main, "worktree", "add", "-q", agent, "-b", "agent");
-    expect(await resolveInboxProjectRoot(agent)).toEqual({ root: main, name: "api", folder: agent, worktree: agent, settled: true });
+    expect(await resolveInboxProjectRoot(agent)).toEqual({ root: main, name: "api", folder: agent, worktree: agent, linked: true, settled: true });
   });
 
   test("symlinks on either side: the worktree reached through a link, and a main repository reached through one", async () => {
@@ -174,7 +175,7 @@ describe("resolveInboxProjectRoot", () => {
     writeFileSync(join(container, ".git"), "gitdir: ./.bare\n");
     const branch = join(container, "main");
     git(container, "worktree", "add", "-q", branch, "main");
-    expect(await resolveInboxProjectRoot(branch)).toEqual({ root: container, name: "tool", folder: branch, worktree: branch, settled: true });
+    expect(await resolveInboxProjectRoot(branch)).toEqual({ root: container, name: "tool", folder: branch, worktree: branch, linked: true, settled: true });
   });
 
   test("a main repository that was moved: the worktree is its own project until `git worktree repair`", async () => {

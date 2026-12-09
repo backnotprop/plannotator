@@ -4,6 +4,7 @@ import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { accountsFailure, SELF, useAccounts, type AccountsFailure, type AccountSwitch, type AccountsView, type SwitchLine } from '../useAccounts';
 import { CodeBox } from './ConnectPicker';
+import { clockTime, monthDay, weekdayName } from '../format';
 
 export const FAILURE_TEXT: Record<AccountsFailure, string> = {
   timed_out: 'claude-swap timed out.',
@@ -131,18 +132,18 @@ function noReadingReason(account: InboxAccount): string {
   }
   const reason = usageErrorText(account.usageError);
   const retry = account.usageRetryAt ? new Date(account.usageRetryAt) : null;
-  return retry && retry.getTime() > Date.now() ? `${reason}. Try again after ${retry.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : reason;
+  return retry && retry.getTime() > Date.now() ? `${reason}. Try again after ${clockTime(retry)}` : reason;
 }
 
 /** When a limit resets, in the person's own clock: a time today, a weekday this week, else a date. */
 function resetText(window: InboxUsageWindow): string | null {
   const at = window.resetsAt ? new Date(window.resetsAt) : null;
   if (at && !Number.isNaN(at.getTime())) {
-    const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const time = clockTime(at);
     const now = new Date();
     if (at.toDateString() === now.toDateString()) return time;
-    if (at.getTime() - now.getTime() < 6 * 86_400_000) return `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-    return `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+    if (at.getTime() - now.getTime() < 6 * 86_400_000) return `${weekdayName(at)} ${time}`;
+    return `${monthDay(at)} ${time}`;
   }
   return window.clock ?? (window.countdown ? `in ${window.countdown}` : null);
 }

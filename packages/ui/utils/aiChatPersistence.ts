@@ -46,7 +46,7 @@ function validQuestion(value: unknown): value is AIQuestion {
 function validResponse(value: unknown): value is AIResponse {
   return record(value) && typeof value.questionId === 'string' && typeof value.text === 'string'
     && typeof value.isStreaming === 'boolean' && typeof value.createdAt === 'number'
-    && optionalStrings(value, ['error', 'errorCode', 'notice'])
+    && optionalStrings(value, ['error', 'errorCode', 'notice', 'providerId', 'model'])
     && (value.status === undefined || value.status === 'waiting' || value.status === 'interrupting');
 }
 

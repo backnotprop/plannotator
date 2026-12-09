@@ -82,6 +82,7 @@ import {
   handleReviewImageRequest,
   handleReviewImageSizesRequest,
   readPRImageSide,
+  createLocalLfsImageReader,
   reviewImageSizesAdvert,
 } from "@plannotator/shared/review-image";
 import {
@@ -89,7 +90,7 @@ import {
   handleReviewMarkdownImageRequest,
 } from "@plannotator/shared/review-markdown-image";
 import type { DiffSide, FileBytesRead } from "@plannotator/shared/review-core";
-import { listGitSideFiles, readDiffSideBytes, compareRepoPaths, type RepoFileListing } from "@plannotator/shared/review-core";
+import { listGitSideFiles, readDiffSideBytes, resolveDiffSideSources, compareRepoPaths, type RepoFileListing } from "@plannotator/shared/review-core";
 import {
   REPO_FILE_ENDPOINT,
   REPO_FILES_ENDPOINT,
@@ -154,6 +155,7 @@ import {
 import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "./guide/guide-review";
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "./guide/guide-share";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "@plannotator/shared/guide-store";
+import { assertReviewGuide, reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
 import {
   buildGuideSnapshot,
@@ -178,7 +180,7 @@ import {
   extractMarkerNonce,
   type MarkerEngineId,
 } from "./marker-review";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGitRemoteCheck, resolveReviewProgress } from "./config";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGitRemoteCheck, resolveReviewProgress } from "./config";
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "@plannotator/shared/feedback-archive";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
@@ -201,7 +203,7 @@ import { createReviewLiveRoute } from "./review-live-route";
 import type { ReviewLiveTarget } from "@plannotator/shared/review-live";
 import { refuseTailnetPeer, sessionTailnetAudience, sessionTailnetGate } from "./session-tailnet";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "@plannotator/shared/host-control";
-import { agentRefusal, type AgentPresence } from "@plannotator/shared/review-agent-gone";
+import { agentRefusal, oneReviveAtATime, type AgentPresence, type ReviveAgent } from "@plannotator/shared/review-agent-gone";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 import { isAIEndpointPath, isLongLivedAIEndpointPath, type AIEndpoints, type SessionBridge } from "@plannotator/ai";
 import { isWSL } from "./browser";
@@ -307,6 +309,12 @@ export interface ReviewServerOptions {
    * deliberately not persisted.
    */
   openStatePinned?: boolean;
+  /**
+   * `review --guide <id>`: a guide saved for this review. Checked at start
+   * (`ReviewGuideError` when it is not on this review's shelf); the URL
+   * `onReady` gets then carries `?guide=<id>`, the returned `url` stays bare.
+   */
+  guide?: string;
   /** Freshness token captured atomically with the initial provider patch. */
   initialFingerprint?: string;
   initialFileIdentities?: Record<string, string>;
@@ -325,7 +333,7 @@ export interface ReviewServerOptions {
   approvalNotesSupported?: boolean;
   /** Custom base URL for share links (default: https://share.plannotator.ai) */
   shareBaseUrl?: string;
-  /** Called when server starts with the URL, remote status, and port */
+  /** Called when server starts with the URL the reader opens, remote status, and port */
   onReady?: (url: string, isRemote: boolean, port: number) => void | Promise<void>;
   /** OpenCode client for querying available agents (OpenCode only) */
   opencodeClient?: OpencodeClient;
@@ -374,6 +382,12 @@ export interface ReviewServerOptions {
    * Absent: the host cannot tell, and every decision is taken as before.
    */
   agentPresence?: () => AgentPresence;
+  /**
+   * A host that can bring its stopped agent back (a T3 Code thread whose
+   * Claude T3 stopped): asked once before Send or Approve is refused, then
+   * `agentPresence` is asked again (packages/shared/review-agent-gone.ts).
+   */
+  reviveAgent?: ReviveAgent;
 }
 
 export interface ReviewServerResult {
@@ -465,6 +479,7 @@ export async function startReviewServer(
   // cannot list, a listing that failed); the tree then says why.
   const repoFilesSupported = !isStaticPatchMode && gitContext?.vcsType !== "p4";
   const runImageRead = createConcurrencyLimiter(REVIEW_IMAGE_READ_CONCURRENCY);
+  const readLocalLfsImage = createLocalLfsImageReader(gitRuntime);
   const sourceKindAdvert = isStaticPatchMode
     ? ({ sourceKind: "patch" } as const)
     : ({} as Record<string, never>);
@@ -477,6 +492,10 @@ export async function startReviewServer(
   const isWorkspaceMode = !!workspace;
   const hasLocalAccess = !!gitContext;
   const sessionVcsType = gitContext?.vcsType;
+  // Git LFS previews read the local LFS object store: a PR checkout and a
+  // workspace's child repositories are always git, even when the launch repo
+  // is jj. Same condition as the Pi server.
+  const lfsImagePreviewSupported = imagePreviewSupported && (isPRMode || !!workspace || !sessionVcsType || sessionVcsType === "git");
   let clientGitContext = gitContext;
   const liveRoute = createReviewLiveRoute({
     ...(options.liveReviewDataDir ? { dataDir: options.liveReviewDataDir } : {}),
@@ -569,6 +588,18 @@ export async function startReviewServer(
   let originalPRGitRef = options.gitRef;
   let originalPRError = options.error;
   let currentPRDiffScope: PRDiffScope = "layer";
+  // `--guide <id>`: a wrong id stops the start before anything listens, and
+  // gives back what the caller prepared (a PR's temp worktree). It runs after
+  // the diff state above: the store's key getters read currentDiffType, so the
+  // lookup uses the same shelf the running review lists.
+  if (options.guide !== undefined) {
+    try {
+      await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
+    } catch (error) {
+      try { await options.onCleanup?.(); } catch { /* best effort */ }
+      throw error;
+    }
+  }
   // Draft keys for the displayed snapshot (#1590). PR and local Git reviews
   // have stable targets; local identity is captured with the snapshot so a
   // subsequent checkout cannot silently redirect draft writes.
@@ -1685,8 +1716,8 @@ export async function startReviewServer(
         // at parse time so echoed/quoted bare tags can't be mistaken for the payload.
         const nonce = makeMarkerNonce();
         const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
-        const { command } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
-        return { command, prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
+        const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
+        return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
       }
 
       return null;
@@ -1969,6 +2000,7 @@ export async function startReviewServer(
 
   // Decision promise
   let reviewDecided = false;
+  const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
   let resolveDecision: (result: {
     approved: boolean;
     feedback: string;
@@ -2166,11 +2198,31 @@ export async function startReviewServer(
     }
     return { kind: "unavailable" };
   };
+  const readReviewLfs: NonNullable<Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"]> = async (pointer, side, filePath, oldPath, signal) => {
+    if (workspace) {
+      const target = workspace.resolveFileTarget(filePath, oldPath);
+      const sources = await resolveDiffSideSources(gitRuntime, target.diffType, target.defaultBranch, target.filePath, target.oldPath, target.cwd);
+      return readLocalLfsImage({ cwd: sources?.cwd ?? target.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+    }
+    if (isPRMode) {
+      const cwd = resolvePRLocalCwd();
+      if (!cwd) return { kind: "missing" };
+      const head = side === "new" ? await gitRuntime.runGit(["rev-parse", "HEAD"], { cwd }) : null;
+      return readLocalLfsImage({ cwd, pointer, worktreePath: head?.stdout.trim() === prMetadata?.headSha ? filePath : undefined, signal });
+    }
+    const sources = await resolveDiffSideSources(gitRuntime, currentDiffType as DiffType, currentBase, filePath, oldPath, gitContext?.cwd);
+    return readLocalLfsImage({ cwd: sources?.cwd ?? gitContext?.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+  };
+  // One function for the session: the image sizes keep the LFS objects it verified by it.
+  const readLfsSide: Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"] = lfsImagePreviewSupported
+    ? (pointer, side, path, oldPath, signal) => runImageRead(() => readReviewLfs(pointer, side, path, oldPath, signal), signal)
+    : undefined;
   const imageSizesAdvert = (patch: string) =>
     reviewImageSizesAdvert({
       available: imagePreviewSupported,
       patch,
       readSide: (side, filePath, oldPath, maxBytes, signal) => runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
+      readLfsSide,
     });
 
   // Package changes under package.json and lockfile diffs. The server reads
@@ -2592,6 +2644,7 @@ export async function startReviewServer(
 
               serverSession,
               imagePreviewSupported,
+              lfsImagePreviewSupported,
               ...(await imageSizesAdvert(servedPatch)),
               markdownPreviewSupported,
               repoFilesSupported,
@@ -3011,6 +3064,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3191,6 +3245,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3260,6 +3315,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3325,6 +3381,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3381,6 +3438,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3518,6 +3576,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3667,6 +3726,7 @@ export async function startReviewServer(
               patch: currentPatch,
               isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
               signal: req.signal,
+              readLfsSide,
               readSide: (side, filePath, oldPath, maxBytes, signal) =>
                 runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
             });
@@ -3681,6 +3741,7 @@ export async function startReviewServer(
               patch: currentPatch,
               isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
               signal: req.signal,
+              readLfsSide,
               readSide: (side, filePath, oldPath, maxBytes, signal) =>
                 runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
             });
@@ -4111,6 +4172,8 @@ export async function startReviewServer(
               if (cookieHostWrite && cookieHostWrite.status !== 200) return Response.json(cookieHostWrite.body, { status: cookieHostWrite.status });
               if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) return Response.json({ error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, { status: 500 });
               if (agentToolSaveFailed(toSave)) return Response.json({ error: "Could not save the setting to config.json." }, { status: 500 });
+              // The one-time dialogs seen (#1052), after the settings: a failure only warns, never fails the request.
+              saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen);
               return Response.json(cookieHostWrite ? cookieHostWrite.body : { ok: true });
             } catch {
               return Response.json({ error: "Invalid request" }, { status: 400 });
@@ -4398,7 +4461,13 @@ export async function startReviewServer(
               // draft, or answer ok for feedback nobody will receive.
               if (reviewDecided) return reviewAlreadyDecided();
               // Nobody left to receive it: keep the draft, archive nothing.
-              const refusal = agentRefusal(body, options.agentPresence);
+              // A host that can bring it back tries first, once at a time.
+              let refusal = agentRefusal(body, options.agentPresence);
+              if (refusal && reviveAgent) {
+                await reviveAgent();
+                if (reviewDecided) return reviewAlreadyDecided();
+                refusal = agentRefusal(body, options.agentPresence);
+              }
               if (refusal) return Response.json(refusal.body, { status: refusal.status });
 
               // Archive BEFORE the draft delete: a failed write keeps the
@@ -4527,8 +4596,10 @@ export async function startReviewServer(
                 filePaths: string[];
                 viewed: boolean;
               };
-              await markPRFilesViewed(prRef!, prNodeId, body.filePaths, body.viewed);
-              return Response.json({ ok: true });
+              // `failed`: the files GitHub did not change (the rest did).
+              const { failed } = await markPRFilesViewed(prRef!, prNodeId, body.filePaths, body.viewed);
+              if (failed.length > 0) console.error(`[plannotator] /api/pr-viewed: GitHub did not change ${failed.length} of ${body.filePaths.length} files`);
+              return Response.json({ ok: true, failed });
             } catch (err) {
               const message =
                 err instanceof Error ? err.message : "Failed to update viewed state";
@@ -4659,7 +4730,8 @@ export async function startReviewServer(
   // loopback server keeps listening and the session hangs forever.
   if (onReady) {
     try {
-      await onReady(serverUrl, isRemote, port);
+      // The reader's URL (with `?guide=` when asked); the returned url stays bare.
+      await onReady(reviewReaderUrl(serverUrl, options.guide), isRemote, port);
     } catch (error) {
       stop();
       throw error;

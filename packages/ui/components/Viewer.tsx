@@ -25,11 +25,13 @@ import { CodeBlock } from './blocks/CodeBlock';
 import { TableBlock } from './blocks/TableBlock';
 import { TableToolbar } from './blocks/TableToolbar';
 import { TablePopout } from './blocks/TablePopout';
+import { useTablePopoutMarks } from './blocks/tablePopoutMarks';
 import { CodePathValidationContext } from './CodePathValidationContext';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
 import { RefUserLinksContext } from './InlineMarkdown';
 import { useValidatedCodePaths } from '../hooks/useValidatedCodePaths';
 import { AnnotationToolbar } from './AnnotationToolbar';
+import { TouchSelectionToolbar } from './TouchSelectionToolbar';
 import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
 
 /**
@@ -45,6 +47,8 @@ import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
  */
 const MermaidBlock = lazy(async () => ({ default: (await import('./MermaidBlock')).MermaidBlock }));
 const GraphvizBlock = lazy(async () => ({ default: (await import('./GraphvizBlock')).GraphvizBlock }));
+/** A whole `.excalidraw` file, drawn only where a host registered its drawing (`utils/excalidraw`). */
+const ExcalidrawBlock = lazy(async () => ({ default: (await import('./ExcalidrawBlock')).ExcalidrawBlock }));
 /** ```html and ```svg fences drawn, for a host that opts in (`htmlEmbeds`); loaded only then. */
 const HtmlEmbedBlock = lazy(async () => ({ default: (await import('./html-embed/HtmlEmbedBlock')).HtmlEmbedBlock }));
 const SvgFenceBlock = lazy(async () => ({ default: (await import('./html-embed/SvgFenceBlock')).SvgFenceBlock }));
@@ -87,8 +91,10 @@ import type { DiagramReopenRequest } from './diagram/reopen';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { NativeDiagramBlockContext } from './diagram/nativeDiagramEnabled';
 import type { NativeDiagramFileReference } from './diagram/nativeDiagramDrawing';
+import type { NativeDiagramBlockPartAction } from './diagram/NativeDiagramBlock';
 import { nativeDiagramSpecId, type NativeDiagramFence } from './diagram/nativeDiagramSpecId';
-import { isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
+import { isExcalidrawLanguage, isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
+import { excalidrawDrawingsOn } from '../utils/excalidraw';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
 import { getIdentity } from '../utils/identity';
@@ -101,7 +107,8 @@ import { PinpointOverlay } from './PinpointOverlay';
 import { usePinpoint } from '../hooks/usePinpoint';
 import { useClickWord } from '../hooks/useClickWord';
 import { getClickAWord } from '../utils/clickAWordPolicy';
-import { useAnnotationHighlighter, type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
 import { CommentDraftBadges } from './CommentDraftBadges';
@@ -229,6 +236,18 @@ export interface ViewerProps {
   onOpenCodeFile?: (path: string) => void;
   /** A host with a diagram-specific question action, such as an Inbox thread's Side. */
   onAskDiagramAI?: CommentAskAIHandler;
+  /**
+   * Opt-in: a host's own actions on a native diagram's part, in its card after Comment (an Inbox thread's Reply that
+   * quotes the part). With them the document's Ask AI is not offered on the diagram; `onAskDiagramAI` still is.
+   */
+  diagramPartActions?: readonly NativeDiagramBlockPartAction[];
+  /**
+   * Opt-in: a native diagram on the page is a poster, one clean picture that opens the drawing large on a press,
+   * where all of its work happens (`NativeDiagramBlock`'s `poster`). Absent: the interactive frame, as before.
+   */
+  nativeDiagramPoster?: boolean;
+  /** Opt-in: a native diagram part's card is a small popover (`NativeDiagramBlock`'s `compactCard`). Absent: as before. */
+  nativeDiagramCompactCard?: boolean;
   /** Opt-out: `false` keeps the page still when a Mermaid or Graphviz diagram's comment is selected (`DiagramBlock`'s `scrollOnSelect`). Absent: it scrolls into view, as before. */
   diagramScrollOnSelect?: boolean;
   /** Opens a diagram's repository-relative source reference in this document's host. */
@@ -1026,7 +1045,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   maxWidth,
   onOpenLinkedDoc,
   onOpenCodeFile,
-  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramScrollOnSelect,
+  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramPartActions, nativeDiagramPoster, nativeDiagramCompactCard, diagramScrollOnSelect,
   nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
   onNativeDiagramHostDraft,
   resolveLocalLink,
@@ -1249,6 +1268,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [isTableToolbarExiting, setIsTableToolbarExiting] = useState(false);
   const tableHoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [popoutTable, setPopoutTable] = useState<Block | null>(null);
+  // The opened table and the inline one show the same highlights: one made in either shows in both.
+  useTablePopoutMarks(containerRef, popoutTable?.id ?? null, onSelectAnnotation);
   // Viewer-specific comment popover state (global comments + code blocks)
   const [viewerCommentPopover, setViewerCommentPopover] = useState<{
     anchorEl: HTMLElement;
@@ -1302,7 +1323,10 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     };
   }, []);
 
-  // Shared annotation infrastructure via hook
+  // Shared annotation infrastructure via hook. Today's `useAnnotationHighlighter`
+  // unless the hidden touch-select switch picked the second way for this page
+  // (hooks/pickAnnotationHighlighter: decided once, never changes between renders).
+  const useHighlighter = pickAnnotationHighlighter();
   const {
     toolbarState,
     commentPopover: hookCommentPopover,
@@ -1326,7 +1350,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     reopenCommentDraft,
     reopenComment: hookReopenComment,
     peekComment: peekSelectionComment,
-  } = useAnnotationHighlighter({
+    touchSelectionOffer,
+  } = useHighlighter({
     containerRef,
     annotations,
     // `commentsReadOnly`: a selection only ever opens the Copy-only toolbar
@@ -2298,7 +2323,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onDeleteAnnotation={selectionCommentsOn ? onDeleteAnnotation : undefined}
                   onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
                   onHostDraft={nativeHostDraft}
-                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn ? onAskAI : undefined)} sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn && !diagramPartActions ? onAskAI : undefined)} partActions={diagramPartActions}
+                  poster={nativeDiagramPoster} compactCard={nativeDiagramCompactCard}
+                  sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
                   match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
                   onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}
                   renderExpandedAside={renderNativeDiagramAside && ((close) => renderNativeDiagramAside({
@@ -2310,6 +2337,25 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             <LazyBlockBoundary key={group.block.id} fallback={(notice) => <DiagramBlockPending block={group.block} kind="mermaid" notice={notice} />}>
               <Suspense fallback={<DiagramBlockPending block={group.block} kind="mermaid" />}>
                 <MermaidBlock
+                  block={group.block}
+                  annotations={annotations}
+                  reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
+                  onComposerAnchor={onDiagramComposer}
+                  scrollOnSelect={diagramScrollOnSelect}
+                  selectedAnnotationId={selectedAnnotationId}
+                  onSelectAnnotation={onSelectAnnotation}
+                  onAddAnnotation={selectionCommentsOn ? onAddAnnotation : undefined}
+                  readOnly={!selectionCommentsOn}
+                  onRestoreReport={onRestoreReport}
+                  onAskAI={selectionCommentsOn ? onAskAI : undefined}
+                  askAISourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                />
+              </Suspense>
+            </LazyBlockBoundary>
+          ) : group.block.type === 'code' && isExcalidrawLanguage(group.block.language) && group.block.diagramSourceLineOffset === 0 && excalidrawDrawingsOn() ? (
+            <LazyBlockBoundary key={group.block.id} fallback={(notice) => <DiagramBlockPending block={group.block} kind="excalidraw" notice={notice} />}>
+              <Suspense fallback={<DiagramBlockPending block={group.block} kind="excalidraw" />}>
+                <ExcalidrawBlock
                   block={group.block}
                   annotations={annotations}
                   reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
@@ -2355,6 +2401,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               githubRepo={linkRepo?.display}
               repoHost={linkRepo?.host}
               onNavigateAnchor={scrollToAnchor}
+              onExpand={() => setPopoutTable(group.block)}
               onHover={(element) => {
                 if (tableHoverTimeoutRef.current) {
                   clearTimeout(tableHoverTimeoutRef.current);
@@ -2525,6 +2572,23 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               // Copy-only (`commentsReadOnly`): the Copy button is the toolbar.
               hideCopyButton={!isTouchDevice && !commentsLocked}
               closeOnScrollOut
+            />
+          </ToolbarErrorBoundary>
+        )}
+
+        {/* The second way to select with a finger (off by default): the same toolbar, above the selection while it is still the system's */}
+        {selectionMarksOn && !hostComposes && touchSelectionOffer && (
+          <ToolbarErrorBoundary>
+            <TouchSelectionToolbar
+              offer={touchSelectionOffer}
+              commentsReadOnly={commentsLocked || undefined}
+              commentOnly={textCommentsOnly || undefined}
+              showDelete={textCommentsOnly && textDeletions ? true : undefined}
+              selectionActions={selectionActions}
+              selectionActionsIcon={selectionActionsIcon}
+              onSide={onSide}
+              sideButton={sideButton}
+              quickLabels={quickLabels}
             />
           </ToolbarErrorBoundary>
         )}

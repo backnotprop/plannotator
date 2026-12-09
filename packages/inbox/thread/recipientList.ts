@@ -14,6 +14,8 @@ import type { ReplyStart } from './replyStart';
  */
 export function replyRecipientList(input: {
   participants: readonly RecipientPerson[];
+  /** More sessions to offer after the thread's agents: a swarm's members no message names. Never a Remove row. */
+  also?: readonly RecipientPerson[];
   thread: InboxThread;
   askerEnded: boolean;
   asking: AskingSession | null;
@@ -26,14 +28,18 @@ export function replyRecipientList(input: {
   givenNameOf?: (session: string) => string | null;
   /** The thread's machine takes Remove (this Inbox's own thread, or a linked one with the `remove-agent` mark). */
   removeOn?: boolean;
+  /** "Add an agent": running sessions the `@` list offers that are not in the thread (thread/replyAddAgent.ts). Drawn after the thread's agents. */
+  adds?: readonly RecipientPerson[];
 }): RecipientRow[] {
   const { thread, askerEnded, asking, live, taggable, gone, rcptDefault } = input;
   const people: RecipientPerson[] = [...input.participants];
   // An agent the person removed is in no row until they write to it again (core inbox-removed.ts).
   const removed = inboxRemovedNow(thread.messages);
-  const add = (host: string | null, session: string) => {
-    if (!removed.has(session) && !people.some((p) => p.session === session)) people.push({ host, session });
+  const add = (host: string | null, session: string, name?: string | null) => {
+    if (!removed.has(session) && !people.some((p) => p.session === session)) people.push({ host, session, ...(name ? { name } : {}) });
   };
+  // A swarm thread's other members a reply can reach (swarm/useThreadSwarm.tsx `useSwarmParticipants`), after its agents.
+  for (const p of input.also ?? []) add(p.host, p.session, p.name);
   /** Remove on a row (approval "inbox-remove-agent-from-thread"): one of the thread's agents, never the last one. */
   const removable = (session: string) =>
     !!input.removeOn && input.participants.length > 1 && input.participants.some((p) => p.session === session) && inboxCanRemove(thread.messages, session);
@@ -44,12 +50,19 @@ export function replyRecipientList(input: {
   // One that ended as a Send went to it stays in the list, ended.
   for (const [session, host] of gone) add(host, session);
   const ended = new Set([...(askerEnded && asking ? [asking.session] : []), ...gone.keys()]);
-  const rows = recipientRows(
-    people,
-    // A live session of the project's list that the `@` list has not read: the thread's folder (the list is its project's).
-    (session) => sessionFolder(session, thread, taggable) ?? (gone.has(session) || live?.sessions.some((s) => s.session === session) ? thread.project.name : null),
-    (session) => recipientState(session, taggable, ended),
-    input.givenNameOf,
-  ).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
-  return askerEnded && input.start ? [...rows, input.start.row] : rows;
+  const named = (list: readonly RecipientPerson[]) =>
+    recipientRows(
+      list,
+      // A live session of the project's list that the `@` list has not read: the thread's folder (the list is its project's).
+      (session) => sessionFolder(session, thread, taggable) ?? (gone.has(session) || live?.sessions.some((s) => s.session === session) ? thread.project.name : null),
+      (session) => recipientState(session, taggable, ended),
+      input.givenNameOf,
+    );
+  const rows = named(people).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
+  // "Add an agent": running sessions not in the thread (a removed one too: adding it brings it back, as an `@` tag does).
+  // The thread's own keep their names; each added one is named beside them ("Claude Code (fern-api)"). It never leads
+  // the reply: it rides it as an added agent, as the `@` tag's "Add instead" does.
+  const fresh = (input.adds ?? []).filter((p) => !people.some((own) => own.session === p.session));
+  const adds = fresh.length === 0 ? [] : named([...people, ...fresh]).filter((row) => fresh.some((p) => p.session === row.session)).map((row) => ({ ...row, alone: false, adds: true }));
+  return askerEnded && input.start ? [...rows, ...adds, input.start.row] : [...rows, ...adds];
 }

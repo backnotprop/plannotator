@@ -13,6 +13,7 @@
  */
 
 import { isInboxId, type InboxDecision } from "@plannotator/core/inbox-types";
+import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 
 /** The mark a linked computer's list carries when its door answers `GET decisions` and its reasons' comment drafts. */
 export const DECISIONS_MARK = "decisions";
@@ -97,7 +98,10 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
           return;
         }
         if (!response.ok) return;
-        kept.set(peer.id, farDecisionsOf(peer.id, await response.json()));
+        const text = await readCapped(response, FAR_READ_MAX_BYTES);
+        // Past the cap decoded, read as a failed read: what it last gave stands.
+        if (text === null) return;
+        kept.set(peer.id, farDecisionsOf(peer.id, JSON.parse(text)));
       } catch {
         // Away, slow or broken: what it last gave stands.
       } finally {

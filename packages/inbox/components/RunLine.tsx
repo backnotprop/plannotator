@@ -350,9 +350,11 @@ export function RunLine({
               `${name} is still running. Your reply waits for it.`
             : run.stopped_by_person && run.since
               ? `You stopped ${name} at ${whenTime(run.since)}. Your reply starts it again.`
-              : run.cause
-                ? `${name} stopped. ${run.cause}`
-                : `${name} stopped. Your reply starts it again.`;
+              : run.held === 'may_run'
+                ? `${name} may still be running. Your reply waits for it to connect, or starts it again in a minute or two.`
+                : run.cause
+                  ? `${name} stopped. ${run.cause}`
+                  : `${name} stopped. Your reply starts it again.`;
       break;
     case 'failed':
       icon = 'warn';
@@ -366,7 +368,8 @@ export function RunLine({
             {kept}
           </>
         );
-        actions = retry('Try again');
+        // A turn for nothing Try again may send again (a Ship note, another thread's item, a refusal): no button.
+        actions = run.no_retry ? null : retry('Try again');
         break;
       }
       // E10: a cloned repo that brings hooks, MCP servers or settings starts once the person trusts it (decision 4a).

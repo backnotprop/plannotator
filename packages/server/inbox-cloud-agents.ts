@@ -9,6 +9,7 @@ import {
   inboxCloudSetup,
   inboxCloudStatusWords,
   inboxCloudTestBody,
+  INBOX_CLOUD_PLACES_DIR,
   isInboxCloudPreset,
   isInboxCloudSession,
   type InboxCloudAgentView,
@@ -25,7 +26,8 @@ import { writeAgentFileAtomic } from "./agent-files";
 import { postCloudWebhook } from "./inbox-cloud-post";
 
 export const INBOX_CLOUD_AGENTS_FILE = "cloud-agents.json";
-export const INBOX_CLOUD_PLACES_DIR = "cloud-agents";
+// Each agent's own place: the window reads a thread's project as that place by the same name (core `isInboxCloudOwnPlace`).
+export { INBOX_CLOUD_PLACES_DIR };
 
 export interface InboxCloudAgent {
   session: string;

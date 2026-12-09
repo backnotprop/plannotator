@@ -30,6 +30,7 @@ import type {
 } from "./pr-types";
 import { getPlannotatorDataDir } from "./data-dir";
 import { FORGE_REF_BODY_MAX, type ForgeRefCardData, type ForgeRefChecks } from "@plannotator/core/forge-ref-card";
+import { patchFileStarts, splitPatchFiles } from "@plannotator/core/diff-paths";
 import {
   loadConfig,
   resolveBitbucketApiUrl,
@@ -424,9 +425,13 @@ async function resolveCommit(ctx: BbContext, fullName: string, hash: string): Pr
   }
 }
 
-/** Number of files in a git-style patch. */
-function countPatchFiles(patch: string): number {
-  return (patch.match(/^diff --git /gm) ?? []).length;
+/**
+ * Number of files in a git-style patch. A file starts only after a `\n`, so a
+ * changed line holding `diff --git ` after a lone CR, U+2028 or U+2029 cannot
+ * make a short diff look complete. Exported for tests.
+ */
+export function countPatchFiles(patch: string): number {
+  return patchFileStarts(patch).length;
 }
 
 export async function fetchBbPR(
@@ -531,8 +536,10 @@ export function bitbucketDiffHunk(
   side: "LEFT" | "RIGHT",
   line: number,
 ): string | undefined {
-  const files = patch.split(/^(?=diff --git )/m);
-  for (const file of files) {
+  // `\n`-started files only: a changed line's `diff --git ` after a lone CR,
+  // U+2028 or U+2029 must not cut its file's hunks short.
+  const { prefix, files } = splitPatchFiles(patch);
+  for (const file of [prefix, ...files]) {
     const header = file.slice(0, file.indexOf("\n@@") === -1 ? file.length : file.indexOf("\n@@"));
     const names = [...header.matchAll(/^(?:---|\+\+\+) (?:a\/|b\/)?(.+)$/gm)].map((m) => m[1]);
     if (!names.includes(path)) continue;

@@ -10,6 +10,7 @@
  * window: the Agents data (is the agent live, is it at work), the outbox (a nudge already held) and the clocks.
  */
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { agentClockTime } from '@plannotator/core/inbox-format';
 import { gridNudgeWords } from '../shared/inbox/grid-nudge';
 import { gridNudgeKeyRead } from '../shared/inbox/grid-nudge-key';
 import { rowNudgeOf, type GridNudgePress } from '../shared/inbox/grid-nudge-row';
@@ -104,7 +105,8 @@ export function listNudgeRule(machines: MachinesModel | undefined, outbox: Reado
   const model = machines ?? { self: null, all: [], linked: [], names: new Map(), away: new Set() };
   const agentOf = nudgeAgents(inboxAgentsNow(), model);
   const held = heldNudgeThreads(outbox);
-  const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  // The nudge's words go to the agent: its fixed en-US clock, whatever the person's locale.
+  const at = agentClockTime;
   return (row) => {
     const session = row.grid_nudge?.agent?.session;
     const agent = session ? agentOf(nudgeMachine(row, model), session) : null;

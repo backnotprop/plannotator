@@ -6,8 +6,10 @@
  */
 
 import { childEnv } from "@plannotator/shared/child-env";
+import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { refRunnerKill } from "@plannotator/shared/ref-cards";
 import { loadConfig, resolveForgejoToken } from "@plannotator/shared/config";
+import { writeInputAndClose } from "./child-input";
 import type {
   PRRef,
   PRMetadata,
@@ -57,9 +59,11 @@ const bunCommandRuntime: PRRuntime = {
     const signal = options?.signal;
     // With a signal, its own process group (POSIX), so an abort also ends what the command started.
     const group = !!signal && process.platform !== "win32";
-    const proc = Bun.spawn([cmd, ...args], {
-      // The live env, plus (never replacing it) another gh account's token (#2157).
-      env: childEnv(options?.env),
+    // The live env, plus (never replacing it) another gh account's token (#2157). gh / glab by absolute path, also
+    // from a folder this process's PATH lacks (packages/shared/cli-lookup.ts).
+    const { command, env: forgeEnv } = forgeCliSpawn(cmd, childEnv(options?.env));
+    const proc = Bun.spawn([command, ...args], {
+      env: forgeEnv,
       stdout: "pipe",
       stderr: "pipe",
       detached: group,
@@ -83,16 +87,16 @@ const bunCommandRuntime: PRRuntime = {
   },
 
   async runCommandWithInput(cmd, args, input, options) {
-    const proc = Bun.spawn([cmd, ...args], {
-      env: childEnv(options?.env),
+    const { command, env: forgeEnv } = forgeCliSpawn(cmd, childEnv(options?.env));
+    const proc = Bun.spawn([command, ...args], {
+      env: forgeEnv,
       stdout: "pipe",
       stderr: "pipe",
       stdin: "pipe",
       windowsHide: true,
     });
 
-    proc.stdin.write(input);
-    proc.stdin.end();
+    writeInputAndClose(proc.stdin, input);
 
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),
@@ -201,7 +205,7 @@ export function markPRFilesViewed(
   prNodeId: string,
   filePaths: string[],
   viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
   return markPRFilesViewedCore(runtime, ref, prNodeId, filePaths, viewed);
 }
 

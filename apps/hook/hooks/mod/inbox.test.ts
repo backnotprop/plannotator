@@ -17,7 +17,7 @@ import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_MESSAGE_I
 import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
 import { stubbedAgentClis } from '../../../../tests/helpers/agent-cli-guard'
-import { inboxEntryOf, isAlive, mustSignalInbox, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
+import { inboxEntryOf, isAlive, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
 import { INBOX_DISCOVER_TIMEOUT_MS, STORE_INBOX_TOOLS } from './inbox'
 
 const entry = resolve(import.meta.dir, '../../server/index.ts')
@@ -35,14 +35,26 @@ afterAll(() => {
   removeStubbedHtml(stubs)
 })
 afterEach(async () => {
-  for (const session of sessions.splice(0)) session.quit()
-  for (const root of roots.splice(0)) {
-    // Only an Inbox proven to be the one this world started (tests/helpers/inbox-process.ts).
-    const entry = inboxEntryOf(join(root, 'home', '.plannotator'))
-    if (entry) await stopProvenInboxes([{ entry, root }], { signal: 'SIGKILL' })
-    rmSync(root, { recursive: true, force: true })
+  try {
+    for (const session of sessions.splice(0)) {
+      try {
+        session.quit()
+      } catch {
+        // The world's Inbox is stopped below either way.
+      }
+    }
+  } finally {
+    for (const root of roots.splice(0)) {
+      // Only an Inbox proven to be the one this world started (tests/helpers/inbox-process.ts).
+      const entry = inboxEntryOf(join(root, 'home', '.plannotator'))
+      if (entry) await stopProvenInboxes([{ entry, root }], { signal: 'SIGKILL' })
+      // And any the registry does not name now: one the mod's tool call was still starting
+      // (`plannotator inbox --background` from `$.process.run`, which quit() does not end), or one it replaced.
+      await stopInboxesUnder(root)
+      rmSync(root, { recursive: true, force: true })
+    }
   }
-})
+}, 30_000)
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis()
 
@@ -66,6 +78,8 @@ interface World {
 function world(name: string): World {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-inbox-mod-')))
   roots.push(root)
+  // Its Inboxes run detached, in their own session: if this runner is killed before afterEach, they are stopped then.
+  stopInboxesUnderWhenGone(root)
   const home = join(root, 'home')
   const dataDir = join(home, '.plannotator')
   const project = join(root, 'refund-service')
@@ -198,7 +212,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const w = world('01-registry-and-tool-list')
     const silent = await open(w, 'session-silent')
     // Before this computer ever ran the Inbox: the list bundled with the mod (pinned to a real Inbox by inbox-default-tools.test.ts).
-    expect(silent.inboxTools?.map((tool) => tool.name)).toEqual(INBOX_TOOL_ACTIONS.filter((name) => name !== 'card' && name !== 'steps' && name !== 'routine'))
+    expect(silent.inboxTools?.map((tool) => tool.name)).toEqual(INBOX_TOOL_ACTIONS.filter((name) => name !== 'card' && name !== 'routine'))
     expect(silent.mod.inbox).not.toBeNull()
     await Bun.sleep(2_500)
     expect(silent.host.fetches).toEqual([])
@@ -541,6 +555,28 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect((await thread(w, plainSent.thread_id)).project.root).toBe(w.project)
     expect(plainSent.attachments.map((a) => [a.name, a.kind])).toEqual([['minutes.md', 'markdown']])
     w.proof(`project_path "../refund-service" from ${notes} landed in ${w.project}; without it, also in ${w.project} (the session's folder), with notes/minutes.md attached`)
+
+    // Claude Code's guard (early-run.ts) refuses any process whose argv repeats a text of a call that has not run.
+    // A project_path is such a text. The mod checks it with `$.fs.stat` and doesn't start a process for it.
+    for (const given of ['../refund-service', w.project, '.']) {
+      session.host.onRun = (argv) => {
+        if (argv.includes(given)) throw new Error('plannotator: $.process.run: this repeats a Bash call that is not allowed; serve an allowed call at tool.run')
+      }
+      const guarded = await session.callInbox({ action: 'send_message', body: `Filed as ${given}.`, project_path: given }, given === '.' ? w.project : notes)
+      if ('deny' in guarded) throw new Error(guarded.deny)
+      const guardedSent = JSON.parse(guarded.text.slice(guarded.text.indexOf('{'))) as { thread_id: string }
+      expect((await thread(w, guardedSent.thread_id)).project.root, given).toBe(w.project)
+    }
+    session.host.onRun = () => undefined
+    w.proof(`behind the guard, project_path "../refund-service", "${w.project}" and "." all landed in ${w.project}`)
+
+    // An engine that will not look is reported as that, never as a missing folder.
+    session.host.onStat = () => {
+      throw new Error('plannotator: $.fs.stat: not allowed failed: DENIED')
+    }
+    const unchecked = await session.callInbox({ action: 'send_message', body: 'x', project_path: '../refund-service' }, notes)
+    expect('deny' in unchecked && unchecked.deny).toContain('could not check project_path ../refund-service')
+    session.host.onStat = () => undefined
 
     expect(await killInbox(w)).toBe(first.pid)
     for (const bad of ['../missing', join(w.project, 'replay.sh'), 'two\nlines']) {

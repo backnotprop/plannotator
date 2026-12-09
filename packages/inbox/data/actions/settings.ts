@@ -7,6 +7,7 @@ import { saveFullInbox } from './fullInbox';
 import { onInboxReconnected } from '../../sessionAdopt';
 import { noteDeletedHere } from '../deletedHere';
 import { setCodeReviewSwitch } from '../../sidebarShow';
+import type { ExperimentalSwitch } from '../../capabilities';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -63,7 +64,6 @@ export function useSettingsSaves(
 
   const toggleBoard = (next: boolean) => saveSetting((s) => ({ ...s, board: { on: next } }), () => inboxApi.saveBoard(next), (s, saved) => ({ ...s, board: saved.board }));
 
-  const toggleBro = (next: boolean) => saveSetting((s) => ({ ...s, bro: { on: next } }), () => inboxApi.saveBro(next), (s, saved) => ({ ...s, bro: saved.bro }));
 
   const toggleFloatDrafts = (next: boolean) =>
     saveSetting((s) => ({ ...s, float_drafts: { on: next } }), () => inboxApi.saveFloatDrafts(next), (s, saved) => ({ ...s, float_drafts: saved.float_drafts }));
@@ -107,11 +107,11 @@ export function useSettingsSaves(
   const toggleDecisionMode = (next: boolean) =>
     saveSetting((s) => ({ ...s, decision_mode: { ...s.decision_mode, on: next } }), () => inboxApi.saveDecisionMode(next), (s, saved) => ({ ...s, decision_mode: { ...s.decision_mode, ...saved.decision_mode } }));
 
-  /** The one experimental switch with a row: Grid (approval "inbox-agent-grid"). */
-  const toggleExperimental = (next: boolean, _feature: 'grid' = 'grid') =>
+  /** One experimental switch: Grid (approval "inbox-agent-grid"), Swarm, Work and decisions or Coordinator; the others keep what they were. */
+  const toggleExperimental = (next: boolean, feature: ExperimentalSwitch = 'grid') =>
     saveSetting(
-      (s) => ({ ...s, experimental: { ...s.experimental, grid: { on: next, env: s.experimental?.grid?.env ?? null } } }),
-      () => inboxApi.saveExperimental({ grid: next }),
+      (s) => ({ ...s, experimental: { ...s.experimental, [feature]: { on: next, env: s.experimental?.[feature]?.env ?? null } } }),
+      () => inboxApi.saveExperimental({ [feature]: next }),
       (s, saved) => ({ ...s, experimental: saved.experimental }),
     );
 
@@ -153,7 +153,7 @@ export function useSettingsSaves(
     }
     await refreshList(true);
   };
-  return { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
+  return { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
 }
 
 /** App's settings take a saved thread panes switch through this (set where App runs `useSettingsSaves`). */

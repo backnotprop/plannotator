@@ -16,7 +16,7 @@ import { packApp } from "@plannotator/shared/packed-app";
 import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-diff-assets";
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
 import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
@@ -495,11 +495,12 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     }
     // The Inbox-only `Stopped:` / `Holds up:` lines ride send_message's `body`
     // field (a field description reaches the model whole).
-    const bodySchema = (tools.tools.find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
+    // (The person's writing style, on by default, rides there too: taken out, the field is the off words.)
+    const bodySchema = (inboxToolsWithoutStyle(parseInboxToolList(tools)).find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
     expect(bodySchema.description).toBe(SEND_BODY_DESCRIPTION);
     // The `plannotator_inbox` tool words `body` shortly (Pi and OpenCode send it with every request): a
     // question block the store reads, the Inbox-only lines, and `plannotator inbox --help` for the rest.
-    const agentTool = inboxAgentTool(parseInboxToolList({ tools: tools.tools }))!;
+    const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
     for (const part of [":::question-multi", ":::question-text", "never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work>`", "Recommended:"]) expect(agentBody).toContain(part);
@@ -780,6 +781,24 @@ describe("the window's routes: settings, restart, favicon", () => {
     }
   });
 
+  test("an MCP command override (inboxMcpCommand) is its own field: mcp_command, which the window shows people, stays this CLI", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxMcpCommand: ["/opt/wrap/bin/inbox", "--sandbox"] }));
+      const server = await start(dataDir, { selfCommand: ["/opt/tools dir/plannotator"] });
+      const settings = await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings?store=0`)).json();
+      expect(settings.mcp_command).toEqual(["/opt/tools dir/plannotator", "inbox", "mcp"]);
+      expect(settings.mcp_entry).toEqual({ command: ["/opt/wrap/bin/inbox", "--sandbox"], source: "config" });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
   test("the knob saves per host into config.json, behind the same-origin and serverSession guards", async () => {
     const root = tempRoot();
     const dataDir = join(root, "data");
@@ -831,8 +850,31 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxNotifications).toEqual({
         dismissed: true,
         enabled: false,
+      });
+      expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8")).inboxNotifications).toEqual({
         allowedOrigin: origin,
       });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("turning notifications off saves when the origin is already in state.json and config.json has no record yet", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      // The record loads as the settings first, then the origin: a save that adds `enabled` must still be confirmed.
+      const origin = "http://localhost:51234";
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "state.json"), JSON.stringify({ inboxNotifications: { allowedOrigin: origin } }));
+      const server = await start(dataDir);
+      const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, notifications: { enabled: false } });
+      expect(saved.status).toBe(200);
+      expect((await saved.json()).notifications).toEqual({ enabled: false, dismissed: false, allowed_origin: origin });
+      expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxNotifications).toEqual({ enabled: false });
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -908,6 +950,49 @@ describe("the window's routes: settings, restart, favicon", () => {
       const other = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, theme: { mode: "light" } });
       expect((await other.json()).text_size).toBe(13);
       expect(onDisk().inboxTextSize).toBe(13);
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("the window's font saves into config.json `inboxFont`: '' (the theme's) unless chosen, a name kept clean, a non-string refused", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      // A value no build ever wrote reads as the default.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxFont: 7, theme: { mode: "dark" } }));
+      const server = await start(dataDir);
+      const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json()).font;
+      const onDisk = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { inboxFont?: unknown; theme?: unknown };
+      expect(await read()).toBe("");
+      for (const bad of [13, null, true, { name: "serif" }, ["serif"]]) {
+        const refused = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: bad });
+        expect(refused.status).toBe(422);
+        expect((await refused.json()).code).toBe("validation_error");
+      }
+      const mixed = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, theme: { mode: "light" }, font: 3 });
+      expect(mixed.status).toBe(422);
+      expect(onDisk().theme).toEqual({ mode: "dark" });
+      const cross = await post(server, "/api/inbox/settings", { font: "serif" }, { Origin: "https://evil.example" });
+      expect(cross.status).toBe(403);
+      expect(onDisk().inboxFont).toBe(7);
+
+      for (const [sent, kept] of [["serif", "serif"], ["  Iowan Old Style\n", "Iowan Old Style"], ["x".repeat(300), "x".repeat(200)], ["", ""]] as const) {
+        const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: sent });
+        expect(saved.status).toBe(200);
+        expect((await saved.json()).font).toBe(kept);
+        expect(onDisk().inboxFont).toBe(kept);
+        expect(await read()).toBe(kept);
+      }
+      await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: "monospace" });
+      // Another setting's save keeps the font and answers it.
+      const other = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, text_size: 13 });
+      expect((await other.json()).font).toBe("monospace");
+      expect(onDisk().inboxFont).toBe("monospace");
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;

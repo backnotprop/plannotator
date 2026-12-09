@@ -78,7 +78,7 @@ export function OpenedCard({
     return () => {
       alive = false;
     };
-  }, [card.id, card.heard_at]);
+  }, [card.id, card.heard_at, card.priority_at]);
   const refKey = (card.refs ?? []).map((r) => r.url).join(' ') || card.prs.map((p) => p.url).join(' ');
   useEffect(() => {
     let alive = true;
@@ -142,7 +142,7 @@ export function OpenedCard({
       canAsk={askTarget !== null}
       askNote={
         askTarget && agentSession && askTarget.session !== agentSession
-          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host)} session in ${askTarget.project.name}.`
+          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host, askTarget.runtime)} session in ${askTarget.project.name}.`
           : null
       }
       rowOf={rowOf}

@@ -37,6 +37,7 @@ import { flushSync } from 'react-dom';
 import { GuideReaderPart, PanePart, PullAllFilesPart, PullChangesTreePart, PullRepoFilePart, ReaderPart, ReviewKeysHere } from '../lazyParts';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
 import { patchBlobIds, type DiffFile } from '@plannotator/core/diff-files';
+import { patchHasIndexLine } from './patchIndexLine';
 import { anchorStillMatches, captureAnchor } from '@plannotator/ui/utils/codeAnnotationAnchor';
 import type { KeptComment } from '../guide/platform-post-types';
 import { inboxPullIsOpen, inboxPullRepoKey, type InboxPullDiffAnswer, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
@@ -67,6 +68,7 @@ import { FileTreeMark } from './fileTreeMark';
 import { TooltipEscapePassesThrough } from '@plannotator/ui/components/Tooltip';
 import { RailStack } from './RailStack';
 import { RailFilesHead } from './RailFilesHead';
+import { ReviewRail, useReviewRail } from './ReviewRail';
 import type { PullChangesTreeHandle } from '../guide/pullRepoTypes';
 import { DetailsButton, DetailsTitle, PullDetails, usePullDetails } from './PullDetails';
 import { FILE_BAND_HEIGHT, FILE_BAND_HEIGHT_PHONE, FileThread, fileThreadOpen, LineThread, ThreadMemory } from './LineThreads';
@@ -98,8 +100,6 @@ import { shutWord } from './stateWord';
 import { useUnsentPaneWords } from './paneWords';
 
 // `#guide-reader` is packages/inbox/guide/GuideReader.tsx (package.json `imports`).
-/** The file rail's width: dragged and kept. */
-const RAIL_WIDTH = { key: 'plannotator-inbox-pull-rail-width', initial: 280, min: 180, max: 480 };
 const GuideReader = GuideReaderPart.Part;
 
 export interface PullReviewProps {
@@ -484,7 +484,7 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
       if (headMoved) return { oldContent: null, newContent: null };
       const ids = patchBlobIds(patch);
       if (ids) return inboxApi.pullFile(layerKey, on!.scope, path, ids, signal, on!.from);
-      return patchHead && !/^index /m.test(patch) ? inboxApi.pullFile(layerKey, on!.scope, path, { head: patchHead }, signal, on!.from) : { oldContent: null, newContent: null };
+      return patchHead && !patchHasIndexLine(patch) ? inboxApi.pullFile(layerKey, on!.scope, path, { head: patchHead }, signal, on!.from) : { oldContent: null, newContent: null };
     },
     [layerKey, on?.scope, on?.from, headMoved, patchHead], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -532,23 +532,8 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
   const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   // A phone's Power Up face (GuideReader's PowerUpMark), in the row under the bar beside Files and the gear.
   const [powerUpHost, setPowerUpHost] = useState<HTMLSpanElement | null>(null);
-  const [railWidth, setRailWidth] = useState(() => {
-    try {
-      const kept = Number(window.localStorage.getItem(RAIL_WIDTH.key));
-      return kept >= RAIL_WIDTH.min && kept <= RAIL_WIDTH.max ? kept : RAIL_WIDTH.initial;
-    } catch {
-      return RAIL_WIDTH.initial;
-    }
-  });
-  const dragRail = (next: number) => {
-    const width = Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, Math.round(next)));
-    setRailWidth(width);
-    try {
-      window.localStorage.setItem(RAIL_WIDTH.key, String(width));
-    } catch {
-      // Storage full or off: this visit only.
-    }
-  };
+  // The file rail's kept width (ReviewRail.tsx, the local review page's too).
+  const railSize = useReviewRail();
   // The bar's Collapse all (DiffControls): every file's diff, this view only.
   const [collapseAll, setCollapseAll] = useState<CollapseAllState | null>(null);
   // The comments panel, open or not, at every width: closed at first, as in the review app; from REVIEW_FOLD_PANEL_BELOW
@@ -1005,7 +990,7 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
     <section
       ref={paneRef}
       className={`ib-viewer ib-wlayer ib-review ib-prreview${folded ? ' ib-fold' : ''}${folded && sheet ? ' ib-panel-open' : ''}${!folded && !sheet ? ' ib-prr-panel-shut' : ''}${phone ? '' : ' ib-prr-wide'}${phone ? ' ib-railfold' : ''}${filesSheet ? ' ib-files-open' : ''}`}
-      style={{ '--ib-rail-w': `${railWidth}px` } as React.CSSProperties}
+      style={railSize.style}
       aria-label={`Review ${label}`}
       data-pull-review={layer.key}
       data-pull-scope={scope}
@@ -1145,39 +1130,9 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
             ) : undefined}
           />
         )}
-        <nav className="ib-rrail" id={filesSheetId} ref={railRef} aria-label="Changed files" {...sheetKeys}>
+        <ReviewRail rail={railSize}resizable={!phone} id={filesSheetId} navRef={railRef} {...sheetKeys}>
           {rail}
-        </nav>
-        {!phone && (
-          <div
-            className="ib-prp-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Width of the file rail"
-            aria-valuemin={RAIL_WIDTH.min}
-            aria-valuemax={RAIL_WIDTH.max}
-            aria-valuenow={railWidth}
-            tabIndex={0}
-            onDoubleClick={() => dragRail(RAIL_WIDTH.initial)}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft') dragRail(railWidth - 16);
-              if (event.key === 'ArrowRight') dragRail(railWidth + 16);
-            }}
-            onPointerDown={(event) => {
-              const from = event.clientX - railWidth;
-              const handle = event.currentTarget;
-              handle.setPointerCapture(event.pointerId);
-              const moved = (e: PointerEvent) => dragRail(e.clientX - from);
-              const up = () => {
-                handle.removeEventListener('pointermove', moved);
-                handle.removeEventListener('pointerup', up);
-              };
-              handle.addEventListener('pointermove', moved);
-              handle.addEventListener('pointerup', up);
-            }}
-            data-pull-rail-handle=""
-          />
-        )}
+        </ReviewRail>
         <div className="ib-gbody" data-repo-open={repoOpen && repoSha ? '' : undefined}>
           {unreadNote}
           {repoOpen && repoSha && (

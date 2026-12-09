@@ -9,7 +9,12 @@
  * The header's icons keep their 44 px. When the row is short it gives way in
  * this order, trying each way in turn and keeping the first that fits:
  *   tight  the way back's end padding gets smaller
- *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name)
+ *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too
+ *   pane   the thread pane's header button leaves the bar for the ⋯ sheet (threadPane/PaneMenuItem.tsx): the bar is
+ *          then the one it was before that button came, so every rule above holds as it did
+ *   questions  the questions view's switch leaves the bar for the ⋯ sheet the same way (thread/QuestionsOnlyMenuItem.tsx),
+ *          after the experimental pane's button and before "Inbox": at 320 px a bar with both keeps "Inbox" whole
+ *          and the subject its floor
  *   back   the way back shows its chevron alone ("Back to Inbox" stays its name)
  * A way fits when nothing is past the edge, the way back's label shows whole
  * or at least its floor, and the subject has room to be read (`SUBJECT_FLOOR`).
@@ -29,13 +34,32 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** One way the header gives way. */
-export type PhoneHeadStep = 'tight' | 'count' | 'back';
+export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'back';
 
 /**
  * The ways to try, best first, as the header's `data-fit` tokens: the count
- * goes before the way back's label, which goes last.
+ * goes, then the thread pane's button, then the questions switch, before the way back's label, which goes last.
  */
-export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [[], ['tight'], ['tight', 'count'], ['tight', 'count', 'back']];
+export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
+  [],
+  ['tight'],
+  ['tight', 'count'],
+  ['tight', 'count', 'pane'],
+  ['tight', 'count', 'pane', 'questions'],
+  ['tight', 'count', 'pane', 'questions', 'back'],
+];
+
+/**
+ * The ways a bar tries: a bar with no thread pane button (the switch off, or a thread that does not offer the pane)
+ * has no `pane` step, and one with no questions switch (nothing open and the view off) no `questions` step, so it gives
+ * way, and says so in `data-fit`, exactly as before that button came.
+ */
+export function headFitsFor(paneButton: boolean, questionsSwitch = false): readonly (readonly PhoneHeadStep[])[] {
+  if (paneButton && questionsSwitch) return PHONE_HEAD_FITS;
+  const absent = new Set<PhoneHeadStep>([...(paneButton ? [] : ['pane' as const]), ...(questionsSwitch ? [] : ['questions' as const])]);
+  // A way whose last step is an absent button's is the way before it again: left out.
+  return PHONE_HEAD_FITS.filter((fit) => fit.length === 0 || !absent.has(fit[fit.length - 1]!)).map((fit) => fit.filter((step) => !absent.has(step)));
+}
 
 /** The least of a long way-back label (a project's name) shown before it goes: about six letters at 16 px. */
 export const BACK_LABEL_FLOOR = 56;
@@ -76,8 +100,13 @@ function floorOf(subject: HTMLElement | null): number {
 
 // ── DOM ──
 
-/** The header's subject: a thread's (`.ib-phsubj`), or another bar's that gives way the same (`[data-fit-subject]`). */
-const SUBJECT = '.ib-phsubj, [data-fit-subject]';
+/**
+ * The header's subject: one that names itself (`[data-fit-subject]`: another bar's that gives way the same, or what
+ * stands in a thread's title's place, a coordinator's face and name, unless it is not drawn), else a thread's title
+ * (`.ib-phsubj`).
+ */
+const subjectOf = (head: HTMLElement) =>
+  [...head.querySelectorAll<HTMLElement>('[data-fit-subject]')].find((el) => getComputedStyle(el).display !== 'none') ?? head.querySelector<HTMLElement>('.ib-phsubj');
 
 function measure(head: HTMLElement): PhoneHeadMeasure {
   const box = head.getBoundingClientRect();
@@ -89,7 +118,7 @@ function measure(head: HTMLElement): PhoneHeadMeasure {
   }
   const label = head.querySelector<HTMLElement>('.ib-pback-l');
   const drawn = label !== null && label.getBoundingClientRect().width > 1;
-  const subject = head.querySelector<HTMLElement>(SUBJECT);
+  const subject = subjectOf(head);
   return {
     overflow: right - end,
     label: drawn ? { shown: label.clientWidth, whole: label.scrollWidth } : null,
@@ -111,16 +140,17 @@ function draw(head: HTMLElement, fit: readonly PhoneHeadStep[]): void {
 export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null {
   if (head.getBoundingClientRect().width <= 0) return null;
   head.removeAttribute('data-subject-off');
+  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null);
   const tryEach = (withSubject: boolean) =>
-    PHONE_HEAD_FITS.find((candidate) => {
+    fits.find((candidate) => {
       draw(head, candidate);
       const measured = measure(head);
       return phoneHeadFits(withSubject ? measured : { ...measured, subject: null });
     });
   // No way leaves the subject room: it is not drawn, and the controls keep the most they can ("Inbox" whole).
-  const fit = tryEach(true) ?? tryEach(false) ?? PHONE_HEAD_FITS[PHONE_HEAD_FITS.length - 1]!;
+  const fit = tryEach(true) ?? tryEach(false) ?? fits[fits.length - 1]!;
   draw(head, fit);
-  const subject = head.querySelector<HTMLElement>(SUBJECT);
+  const subject = subjectOf(head);
   head.toggleAttribute('data-subject-off', subject !== null && !subjectHasRoom(subject.getBoundingClientRect().width, floorOf(subject)));
   return fit;
 }

@@ -330,13 +330,14 @@ const BODY_SLOT = "\u0000PLANNOTATOR_BODY\u0000";
  * The wake text as Codex reads it: `inboxWakeText`, with the tools named as
  * Codex lists them (`send_message`, `read_thread` of the plannotator-inbox
  * MCP server, not the `plannotator_inbox` tool of Plannotator's own
- * connections). The person's words are never touched.
+ * connections). The person's words are never touched; the Inbox's own lines that open a body (`lead`) are worded too.
  */
 export function codexWakeText(command: InboxReplyCommand): string {
   const { body } = inboxWakeCommand(command);
+  const lead = command.moved && typeof command.lead === "string" && command.lead !== "" && body.startsWith(`${command.lead}\n\n`) ? `${command.lead}\n\n` : "";
   // Worded now and held by the host from here (Codex, Qwen, T3 Code): `queued`, so it never says "nothing open".
-  const template = inboxWakeText({ ...command, body: BODY_SLOT }, Date.now(), { queued: true }).split(`${INBOX_TOOL_NAME} `).join("");
-  return template.replace(BODY_SLOT, () => body);
+  const template = inboxWakeText({ ...command, body: `${lead}${BODY_SLOT}` }, Date.now(), { queued: true }).split(`${INBOX_TOOL_NAME} `).join("");
+  return template.replace(BODY_SLOT, () => body.slice(lead.length));
 }
 
 /** The wake text, cut to INBOX_CODEX_MESSAGE_MAX_BYTES with a pointer to the thread when the reply is longer. */
@@ -371,7 +372,7 @@ export function createInboxCodexWake(options: {
   /** The wake command for an item and the session it goes to (the bridge's `replyCommand`). */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** A launched session's host, asked before `codex queue` (the launch engine's `deliver`): `queue` lets the CLI carry it. */
-  deliver?: (session: string, text: string) => Promise<LaunchDelivery>;
+  deliver?: (session: string, text: string, item: string) => Promise<LaunchDelivery>;
   /** Whether a launch of this Inbox owns the session (its host can take an item with no Codex CLI that queues). */
   launched?: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
@@ -567,7 +568,7 @@ export function createInboxCodexWake(options: {
     const flight = { at, session, itemId: id, taken: false };
     inFlight.set(key, flight);
     // A launched session: its host puts it in as a turn now (delivered), or leaves it to `codex queue`.
-    const own = options.deliver ? await options.deliver(session, text).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
+    const own = options.deliver ? await options.deliver(session, text, id).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
     if (own === "delivered") {
       inFlight.delete(key);
       retryAt.delete(key);
@@ -871,7 +872,8 @@ export function createInboxCodexWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       // A Codex message that wakes: also a moment to look again (a reply that waited for a Codex CLI to appear).
       if (message.wakes !== true || message.author.host !== INBOX_CODEX_HOST || !message.author.session) return;
       knownSessions().add(message.author.session);

@@ -109,6 +109,18 @@ function config(): { inboxNotifications?: Record<string, unknown> } {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 }
 
+/** Machine state (state.json, beside config.json): where `inboxNotifications.allowedOrigin` is saved (#3779). */
+function state(): { inboxNotifications?: Record<string, unknown> } {
+  const file = join(world.dataDir, 'state.json');
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+}
+
+/** The origin notifications were last turned on at: state.json's, else a copy an older version left in config.json. */
+function savedOrigin(): unknown {
+  const saved = state().inboxNotifications;
+  return saved && 'allowedOrigin' in saved ? saved.allowedOrigin : config().inboxNotifications?.allowedOrigin;
+}
+
 function startInbox(): string {
   const started = spawnSync(binary, ['inbox', '--background'], { env: world.env, encoding: 'utf8', timeout: 60_000 });
   // Each start's pid, for the teardown (inbox-scratch.ts): the registry names only the latest.
@@ -377,7 +389,10 @@ test('Settings shows the status, a test and the reach; after a port change "move
   await expect.poll(() => config().inboxNotifications?.enabled).toBe(false);
   await main.click();
   await expect(main).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(() => config().inboxNotifications).toEqual({ dismissed: false, enabled: true, allowedOrigin: new URL(world.url).origin });
+  // The settings stay in config.json; the origin is machine state in state.json.
+  await expect
+    .poll(() => ({ settings: config().inboxNotifications, origin: savedOrigin() }))
+    .toEqual({ settings: { dismissed: false, enabled: true }, origin: new URL(world.url).origin });
   await page.locator('.ib-spage').evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await shot('7.2-settings-notifications');
 
@@ -405,7 +420,7 @@ test('Settings shows the status, a test and the reach; after a port change "move
   await expect.poll(() => page.evaluate(() => window.__notifications.prompts)).toEqual([new URL(url).origin]);
   await context.grantPermissions(['notifications'], { origin: new URL(url).origin });
   await expect(page.locator('[data-notification-ask]')).toHaveCount(0);
-  await expect.poll(() => config().inboxNotifications?.allowedOrigin).toBe(new URL(url).origin);
+  await expect.poll(() => savedOrigin()).toBe(new URL(url).origin);
 });
 
 test('an Inbox restart forgets the windows; the open tab reconnects and reports its permission as it is now', async () => {

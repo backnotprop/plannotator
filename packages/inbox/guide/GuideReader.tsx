@@ -361,6 +361,7 @@ function Reader({
   comments,
   mode = 'walkthrough',
   reveal = null,
+  revealChapter = null,
   viewed,
   fileOpenIn,
   selectionActions,
@@ -758,6 +759,7 @@ function Reader({
       DiffRenderer: GuideDiff,
       getDiffRendererProps: rendererProps,
       ...(revealFile ? { revealFile } : {}),
+      ...(revealChapter ? { revealChapter } : {}),
       ...(phone || asItIs || hostDiffControls ? {} : { renderSectionTab }),
       // A walkthrough's chapter can be words alone: nothing is missing, so it says that and not "out of date".
       ...(asItIs && { renderSectionEmpty: () => <p className="ib-rv-nocode" data-section-no-code="">No code in this chapter.</p> }),
@@ -775,7 +777,7 @@ function Reader({
       ...(bare ? { flushFiles: true, keepsFileOrder: true } : {}),
       ...(collapseAll ? { collapseAll } : {}),
     }),
-    [files, asItIs, rendererProps, revealFile, phone, hostDiffControls, renderSectionTab, drawOverviewDiagram, drawChapterDiagram, chapterDiagramsFolded, renderOverviewFigure, renderHeadActions, globalComments, savedDiffStyle, fetchFileContent, collapseAll, bare],
+    [files, asItIs, rendererProps, revealFile, revealChapter, phone, hostDiffControls, renderSectionTab, drawOverviewDiagram, drawChapterDiagram, chapterDiagramsFolded, renderOverviewFigure, renderHeadActions, globalComments, savedDiffStyle, fetchFileContent, collapseAll, bare],
   );
 
   // The window's wrap for a code span, for the viewer's own inline parser.

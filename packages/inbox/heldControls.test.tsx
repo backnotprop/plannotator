@@ -616,6 +616,9 @@ test.skipIf(!hasDom)("a thread's PRs held, its landing seen only through a whole
   pullsRead = addedPull();
   const listed = () => scoped(outbox, <PullsCard threadId={THREAD} answer={addedPull()} onAnswer={(next) => void answers.push(next)} sheet={false} onClose={() => {}} />);
   await mount(listed);
+  // With a PR listed, the field is the row's ⋯ › Add a PR.
+  await click('[data-pr-more]');
+  await click('[data-pr-menu-add]');
   await typeRef('harbor/fern-api#13');
   await click('[data-pr-add]');
   expect(statusWith(SENDING)).toBe(1);

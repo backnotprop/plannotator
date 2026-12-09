@@ -1,0 +1,24 @@
+/**
+ * The agents a coordinator's `start` may start (docs/agent-guides/inbox-coordinator.md): every kind New message can
+ * launch (`start` goes through the same launch engine). The server checks `--agent` against it, the chat's `@` offers
+ * these kinds, the page's "Starts new threads with" offers them, and `--help` names them. Its own small file, so the
+ * window's `@` list reads it without loading the record's field rules (coordinator-fields.ts re-exports it).
+ * A launch kind added to core and in neither this list nor the one below fails to typecheck.
+ */
+import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
+
+export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe"] as const satisfies readonly InboxLaunchAgent[];
+/**
+ * Launch kinds a coordinator starts only while New message offers them (their host's `offered()`: Antigravity's
+ * testing switch, PLANNOTATOR_ANTIGRAVITY_LAUNCH=1), never a routine (inbox-scheduled.ts). Antigravity: not yet
+ * verified on a real install.
+ */
+export const COORDINATOR_WHEN_OFFERED = ["antigravity"] as const satisfies readonly InboxLaunchAgent[];
+const everyLaunchKind: [Exclude<InboxLaunchAgent, (typeof COORDINATOR_START_AGENTS)[number] | (typeof COORDINATOR_WHEN_OFFERED)[number]>] extends [never] ? true : never = true;
+void everyLaunchKind;
+export const isCoordinatorStartAgent = (agent: string): agent is (typeof COORDINATOR_START_AGENTS)[number] => (COORDINATOR_START_AGENTS as readonly string[]).includes(agent);
+/**
+ * The kinds a coordinator's `start` takes now, in the order its words name them: the fixed ones, then each of
+ * COORDINATOR_WHEN_OFFERED that `offered` says New message offers now. With none offered: COORDINATOR_START_AGENTS.
+ */
+export const coordinatorStartAgents = (offered: (agent: string) => boolean): string[] => [...COORDINATOR_START_AGENTS, ...COORDINATOR_WHEN_OFFERED.filter((agent) => offered(agent))];

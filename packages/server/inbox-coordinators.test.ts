@@ -1,0 +1,390 @@
+/**
+ * The `coordinator` switch's file (inbox-coordinators.ts): `inbox/coordinators.json` under a temp data dir. What
+ * regresses if one fails: the record readable by other users (mode), lost on a restart, an Inbox that will not start
+ * or a record written over because a file could not be read, a file written while nothing was made, a second
+ * coordinator on one thread, or a window not told of a change.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import { COORDINATOR_PASS_STALE_MS, coordinatorPassState, passOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_CLEARED_MAX, summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
+import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function dataDir(): string {
+  const root = mkdtempSync(join(tmpdir(), "plannotator-coordinators-"));
+  roots.push(root);
+  return root;
+}
+const fileOf = (dir: string) => join(dir, "inbox", INBOX_COORDINATORS_FILE);
+const codeOf = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch (error) {
+    return error instanceof InboxError ? error.code : String(error);
+  }
+  return null;
+};
+
+describe("the file", () => {
+  test("nothing is written until a coordinator is made; then 0600, and a new store reads it back", () => {
+    const dir = dataDir();
+    const first = createInboxCoordinators(dir);
+    expect(first.list()).toEqual([]);
+    expect(first.get("coo_00000000000000000000000000")).toBeNull();
+    expect(existsSync(fileOf(dir))).toBe(false);
+
+    const made = first.make({ thread_id: "msg_chat", name: "Release" }, new Date("2026-12-03T10:00:00.000Z"));
+    expect(made).toMatchObject({ thread_id: "msg_chat", name: "Release", managed: [], created_at: "2026-12-03T10:00:00.000Z" });
+    expect(made.id).toMatch(/^coo_[0-9A-HJKMNP-TV-Z]{26}$/);
+    first.add(made.id, { thread_id: "msg_work", how: "started", from_message_id: "msg_say" });
+    // A thread it sent to an agent already running is kept across a restart too (it counts toward its caps).
+    first.add(made.id, { thread_id: "msg_sent", how: "sent", from_message_id: null });
+    expect(statSync(fileOf(dir)).mode & 0o777).toBe(0o600);
+    // No temp file is left behind.
+    expect(readdirSync(join(dir, "inbox")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+    const again = createInboxCoordinators(dir);
+    expect(again.list()).toEqual(first.list());
+    expect(again.get(made.id)?.managed).toEqual([expect.objectContaining({ thread_id: "msg_work", how: "started", from_message_id: "msg_say" }), expect.objectContaining({ thread_id: "msg_sent", how: "sent" })]);
+    // The rules hold across the restart too.
+    expect(codeOf(() => again.make({ thread_id: "msg_chat", name: null }))).toBe("already_coordinator");
+  });
+
+  test("a file that cannot be read is empty, without a throw, and is moved aside, never written over", () => {
+    for (const text of ["{ not json", JSON.stringify({ v: 2, coordinators: [] }), JSON.stringify({ v: 1, coordinators: "x" }), "null"]) {
+      const dir = dataDir();
+      mkdirSync(join(dir, "inbox"), { recursive: true });
+      writeFileSync(fileOf(dir), text);
+      const store = createInboxCoordinators(dir);
+      expect(store.list()).toEqual([]);
+      const aside = readdirSync(join(dir, "inbox")).filter((name) => name.startsWith(`${INBOX_COORDINATORS_FILE}.unreadable-`));
+      expect(aside.length).toBe(1);
+      expect(readFileSync(join(dir, "inbox", aside[0]!), "utf8")).toBe(text);
+      // It still works.
+      store.make({ thread_id: "msg_chat", name: null });
+      expect(createInboxCoordinators(dir).list().length).toBe(1);
+    }
+  });
+
+  test("an entry that is not well formed is dropped; the rest are kept", () => {
+    const dir = dataDir();
+    mkdirSync(join(dir, "inbox"), { recursive: true });
+    const good = { id: "coo_1", thread_id: "msg_chat", name: null, managed: [{ thread_id: "msg_w", how: "adopted", from_message_id: null, added_at: "2026-12-03T10:00:00.000Z" }, { thread_id: "msg_bad", how: "stolen", added_at: "x" }], created_at: "2026-12-03T10:00:00.000Z" };
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [good, { id: 5 }, null] }));
+    const list = createInboxCoordinators(dir).list();
+    expect(list.map((c) => c.id)).toEqual(["coo_1"]);
+    expect(list[0]!.managed.map((m) => m.thread_id)).toEqual(["msg_w"]);
+  });
+
+  test("fields this build does not know are kept on write, a retired setting (before_start) is dropped; a field that is wrong reads as absent or its default", () => {
+    const dir = dataDir();
+    mkdirSync(join(dir, "inbox"), { recursive: true });
+    const at = "2026-12-03T10:00:00.000Z";
+    const entry = { thread_id: "msg_w", how: "adopted", from_message_id: null, added_at: at, later_field: { x: 1 }, status_line: { text: 7, at }, flagged: [{ question_id: "q", at }, { question_id: "q2", why: "Moved.", at, decision: "maybe" }] };
+    const c = { id: "coo_1", thread_id: "msg_chat", name: null, managed: [entry], created_at: at, newer: "kept", settings: { max_open: 99, before_start: "proposes", extra: true }, summary: { text: "  ", at }, activity: [{ kind: "nope", text: "x", at }, { kind: "woke", text: "Woke.", at }], pointed: { thread_id: 3 } };
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [c] }));
+    const store = createInboxCoordinators(dir);
+    const read = store.list()[0]!;
+    expect(read.settings).toEqual({ extra: true, starts_with: null, max_open: 4, looks_after: "all" } as never);
+    expect([read.summary, read.pointed, read.managed[0]!.status_line]).toEqual([undefined, undefined, undefined]);
+    expect(read.activity?.map((a) => a.kind)).toEqual(["woke"]);
+    expect(read.managed[0]!.flagged).toEqual([{ question_id: "q2", why: "Moved.", question: null, from_message_id: null, at, decision: null, decided_at: null }]);
+    store.setSummary("coo_1", "Shipped the guide links.");
+    const written = JSON.parse(readFileSync(fileOf(dir), "utf8")).coordinators[0];
+    expect(written.newer).toBe("kept");
+    expect(written.settings).toEqual({ extra: true, starts_with: null, max_open: 4, looks_after: "all" });
+    expect(written.managed[0].later_field).toEqual({ x: 1 });
+    expect(written.summary.text).toBe("Shipped the guide links.");
+  });
+});
+
+describe("make, add, release, done, end", () => {
+  test("one coordinator per thread; ending one lets go of what it held", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const a = store.make({ thread_id: "msg_a", name: null });
+    const b = store.make({ thread_id: "msg_b", name: null });
+    expect(codeOf(() => store.make({ thread_id: "msg_a", name: null }))).toBe("already_coordinator");
+    store.add(a.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    // Again: nothing changes.
+    store.add(a.id, { thread_id: "msg_w", how: "adopted", from_message_id: "msg_x" });
+    expect(store.get(a.id)!.managed.length).toBe(1);
+    expect(codeOf(() => store.add(b.id, { thread_id: "msg_w", how: "adopted", from_message_id: null }))).toBe("thread_held");
+    expect(codeOf(() => store.add(b.id, { thread_id: "msg_a", how: "adopted", from_message_id: null }))).toBe("already_coordinator");
+    expect(codeOf(() => store.make({ thread_id: "msg_w", name: null }))).toBe("thread_held");
+
+    const ended = store.end(a.id, new Date("2026-12-03T11:00:00.000Z"))!;
+    expect(ended.ended_at).toBe("2026-12-03T11:00:00.000Z");
+    expect(ended.managed[0]!.released_at).toBe("2026-12-03T11:00:00.000Z");
+    // Ending it again changes nothing; an unknown one is null.
+    expect(store.end(a.id, new Date("2026-12-03T12:00:00.000Z"))!.ended_at).toBe("2026-12-03T11:00:00.000Z");
+    expect(store.end("coo_nope")).toBeNull();
+    // Freed: another coordinator may hold it, and the chat may have a new coordinator.
+    store.add(b.id, { thread_id: "msg_w", how: "adopted", from_message_id: null });
+    expect(store.make({ thread_id: "msg_a", name: null }).id).not.toBe(a.id);
+    expect(codeOf(() => store.add(a.id, { thread_id: "msg_z", how: "adopted", from_message_id: null }))).toBe("coordinator_ended");
+  });
+
+  test("release and done let go once; a thread released can be held again", () => {
+    const store = createInboxCoordinators(dataDir());
+    const c = store.make({ thread_id: "msg_a", name: null });
+    store.add(c.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    expect(store.release(c.id, "msg_w")?.released_at).toEqual(expect.any(String));
+    expect(store.release(c.id, "msg_w")).toBeNull();
+    store.add(c.id, { thread_id: "msg_w", how: "adopted", from_message_id: null });
+    expect(store.done(c.id, "msg_w")?.done_at).toEqual(expect.any(String));
+    expect(store.done(c.id, "msg_other")).toBeNull();
+    expect(store.get(c.id)!.managed.map((m) => [m.how, !!m.released_at, !!m.done_at])).toEqual([
+      ["started", true, false],
+      ["adopted", false, true],
+    ]);
+  });
+
+  test("listeners hear each change and nothing else; a copy handed out changes nothing kept", () => {
+    const store = createInboxCoordinators(dataDir());
+    let heard = 0;
+    const stop = store.subscribe(() => heard++);
+    const c = store.make({ thread_id: "msg_a", name: null });
+    store.add(c.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    store.add(c.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    store.release(c.id, "msg_nope");
+    expect(heard).toBe(2);
+    c.managed.push({ thread_id: "msg_fake", how: "adopted", from_message_id: null, added_at: "x" });
+    store.list()[0]!.name = "changed";
+    expect(store.get(c.id)!.managed.length).toBe(1);
+    expect(store.get(c.id)!.name).toBeNull();
+    stop();
+    store.end(c.id);
+    expect(heard).toBe(2);
+  });
+});
+
+describe("its pass", () => {
+  test("a pass is checking only while it runs and is fresh; ended, it is up to date from its end; kept across a new store", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const c = store.make({ thread_id: "msg_chat", name: null });
+    // An hour ago, to the second: a pass read back must not lie ahead of this clock.
+    const t0 = new Date(Math.floor(Date.now() / 1000) * 1000 - 60 * 60_000);
+    // Ending a pass never begun changes nothing and writes nothing new.
+    let heard = 0;
+    store.subscribe(() => heard++);
+    expect(store.setPass(c.id, false).pass).toBeUndefined();
+    expect(heard).toBe(0);
+
+    const running = store.setPass(c.id, { threads: 13 }, t0).pass!;
+    expect(coordinatorPassState(running, t0.getTime() + 60_000)).toEqual({ kind: "checking", threads: 13 });
+    // A pass that never ended stops reading as checking: no arc turns for a pass that died.
+    expect(coordinatorPassState(running, t0.getTime() + COORDINATOR_PASS_STALE_MS)).toBeNull();
+
+    const end = new Date(t0.getTime() + 90_000);
+    const ended = store.setPass(c.id, false, end).pass!;
+    expect(coordinatorPassState(ended, end.getTime() + 4 * 60_000)).toEqual({ kind: "checked", at: end.getTime() });
+    expect(createInboxCoordinators(dir).get(c.id)!.pass).toEqual({ started_at: t0.toISOString(), threads: 13, ended_at: end.toISOString() });
+
+    // A new pass reads as checking again; a pass on the file that is not one reads as none.
+    expect(coordinatorPassState(store.setPass(c.id, { threads: 2 }, end).pass, end.getTime() + 1000)).toEqual({ kind: "checking", threads: 2 });
+    // It keeps when the last one ended: never ended, once stale it reads as that last look, never as checking.
+    const again = createInboxCoordinators(dir).get(c.id)!.pass!;
+    expect(again.last_ended_at).toBe(end.toISOString());
+    expect(coordinatorPassState(again, end.getTime() + COORDINATOR_PASS_STALE_MS + 60_000)).toEqual({ kind: "checked", at: end.getTime() });
+    // A last end after this pass began is not believed.
+    expect(passOf({ ...again, last_ended_at: new Date(end.getTime() + 1000).toISOString() }, end.getTime())).toEqual({ started_at: again.started_at, threads: 2, ended_at: null });
+    expect(coordinatorPassState(null, end.getTime())).toBeNull();
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...store.get(c.id)!, pass: { started_at: "soon", threads: 3 } }] }));
+    expect(createInboxCoordinators(dir).get(c.id)!.pass).toBeUndefined();
+    // A pass that begins more than a minute ahead of this clock (it would say "checking" for as long), or that ended
+    // before it began, is no pass; a start a few seconds ahead (another clock's skew) still is.
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const passes = [
+      { started_at: at(5 * 60_000), threads: 3, ended_at: null },
+      { started_at: at(-60_000), threads: 3, ended_at: at(-120_000) },
+      { started_at: at(20_000), threads: 3, ended_at: null },
+    ];
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: passes.map((pass, i) => ({ ...store.get(c.id)!, id: `${c.id.slice(0, -1)}${i}`, thread_id: `msg_chat${i}`, pass })) }));
+    expect(createInboxCoordinators(dir).list().map((k) => k.pass ?? null)).toEqual([null, null, passes[2]!]);
+    // The window reads a pass from the wire as the file does: no state for either.
+    expect(passes.map((pass) => coordinatorPassState(pass, Date.now())?.kind ?? null)).toEqual([null, null, "checking"]);
+  });
+});
+
+// The coordinator's own parts, as its commands' route writes them (inbox-coordinator-agent.ts); once the window's temporary dev route's.
+describe("the coordinator's parts", () => {
+  test("cleaned and cut at their caps; a thread it does not hold is refused; an ended coordinator takes no writes", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    store.add(id, { thread_id: "msg_b", how: "adopted", from_message_id: null });
+    expect(store.setStatusLine(id, "msg_a", `tests red\nsince 08:50\u0000 ${"x".repeat(200)}`)?.status_line?.text.startsWith("tests red since 08:50 x")).toBe(true);
+    expect(Array.from(store.get(id)!.managed[0]!.status_line!.text).length).toBe(120);
+    expect(store.setSummary(id, Array.from({ length: 12 }, (_, i) => `Line ${i}`).join("\n")).summary!.text.split("\n")).toHaveLength(8);
+    for (let i = 0; i < 105; i++) store.log(id, { kind: "status", thread_id: "msg_a", text: `Rewrote ${i}` });
+    expect(store.get(id)!.activity).toHaveLength(100);
+    expect(store.get(id)!.activity![0]!.text).toBe("Rewrote 5");
+    expect(store.point(id, "msg_b")?.pointed).toEqual({ thread_id: "msg_b", at: expect.any(String) });
+    expect(store.setStatusLine(id, "msg_z", "x")).toBeNull();
+    expect(store.point(id, "msg_z")).toBeNull();
+    expect(store.flag(id, "msg_z", { question_id: "msg_q/q-1", why: "x" })).toBeNull();
+    expect(codeOf(() => store.log(id, { kind: "hack" as "note", thread_id: null, text: "x" }))).toBe("validation_error");
+    store.end(id);
+    expect(codeOf(() => store.setSummary(id, "x"))).toBe("coordinator_ended");
+    expect(codeOf(() => store.unflag(id, "msg_a", "msg_q/q-1"))).toBe("coordinator_ended");
+  });
+
+  test("unflag takes a flag back, the person's answer with it; a flag it never made is false", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    store.flag(id, "msg_a", { question_id: "msg_q/q-1", why: "Moved on." });
+    store.flag(id, "msg_a", { question_id: "msg_q/q-2", why: "Moved on too." });
+    expect(store.unflag(id, "msg_a", "msg_q/q-9")).toBe(false);
+    expect(store.unflag(id, "msg_a", "msg_q/q-1")).toBe(true);
+    expect(store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(["msg_q/q-2"]);
+    expect(store.unflag(id, "msg_a", "msg_q/q-2")).toBe(true);
+    expect(store.get(id)!.managed[0]!.flagged).toBeUndefined();
+  });
+
+  test("an 11th flag waiting on the person is refused, and none of them falls off; answered flags do not count", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    for (let i = 0; i < 10; i++) store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." });
+    expect(codeOf(() => store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." }))).toBe("flags_full");
+    expect(store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(Array.from({ length: 10 }, (_, i) => `msg_q/q-${i}`));
+    // Flagging one already there again still works; taking one back makes room (every counted flag can be taken back).
+    expect(store.flag(id, "msg_a", { question_id: "msg_q/q-5", why: "Moved further." })?.why).toBe("Moved further.");
+    expect(store.unflag(id, "msg_a", "msg_q/q-9")).toBe(true);
+    expect(store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." })?.question_id).toBe("msg_q/q-10");
+    // Once the person answers some, they no longer fill the thread: ten decided flags leave room for new ones.
+    for (let i = 0; i < 10; i++) store.decideFlag(id, "msg_a", store.get(id)!.managed[0]!.flagged![i]!.question_id, i % 2 ? "kept" : "dismissed");
+    for (let i = 11; i < 21; i++) expect(store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." })?.question_id).toBe(`msg_q/q-${i}`);
+    const kept = store.get(id)!.managed[0]!.flagged!;
+    expect([kept.length, kept.filter((f) => f.decision).length]).toEqual([20, 10]);
+    expect(codeOf(() => store.flag(id, "msg_a", { question_id: "msg_q/q-21", why: "One more." }))).toBe("flags_full");
+  });
+
+  test("past 40 flags in a thread the oldest answered ones fall off, never one still waiting, and the file stays bounded", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    const t0 = Date.parse("2026-12-01T00:00:00Z");
+    // 35 answered, each a minute apart (decided in order), then 5 waiting.
+    for (let i = 0; i < 35; i++) {
+      store.flag(id, "msg_a", { question_id: `msg_q/d-${i}`, why: "Moved on." }, new Date(t0 + i * 60_000));
+      store.decideFlag(id, "msg_a", `msg_q/d-${i}`, "dismissed", new Date(t0 + i * 60_000 + 1));
+    }
+    for (let i = 0; i < 5; i++) store.flag(id, "msg_a", { question_id: `msg_q/w-${i}`, why: "Moved on." });
+    expect(store.get(id)!.managed[0]!.flagged!).toHaveLength(40);
+    // Five more waiting: the five answered longest ago go; every waiting one stays.
+    for (let i = 5; i < 10; i++) store.flag(id, "msg_a", { question_id: `msg_q/w-${i}`, why: "Moved on." });
+    const ids = store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id);
+    expect(ids).toHaveLength(40);
+    expect(ids.filter((q) => q.startsWith("msg_q/w-"))).toEqual(Array.from({ length: 10 }, (_, i) => `msg_q/w-${i}`));
+    expect(ids.filter((q) => q.startsWith("msg_q/d-"))).toEqual(Array.from({ length: 30 }, (_, i) => `msg_q/d-${i + 5}`));
+    // Read back from the file: the same 40.
+    expect(createInboxCoordinators(dir).get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(ids);
+  });
+});
+
+describe("the summary lines the person cleared", () => {
+  const SUMMARY = "Merged: harbor docs links, #212\nStuck: ledger rounding, tests red\nWaiting on you: fern-api schema question";
+  const shown = (store: ReturnType<typeof createInboxCoordinators>, id: string) => {
+    const c = store.get(id)!;
+    return summaryLinesShown(c.summary, c.cleared);
+  };
+
+  test("clear one: that line is not drawn, the others are; kept across a new store, with when", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.setSummary(id, SUMMARY);
+    const at = new Date("2026-12-03T09:00:00Z");
+    store.clearLines(id, ["Stuck: ledger rounding, tests red"], at);
+    expect(shown(store, id)).toEqual(["Merged: harbor docs links, #212", "Waiting on you: fern-api schema question"]);
+    expect(createInboxCoordinators(dir).get(id)!.cleared).toEqual([{ text: "Stuck: ledger rounding, tests red", at: at.toISOString() }]);
+    // The summary itself is the coordinator's: clearing never rewrites it.
+    expect(store.get(id)!.summary!.text).toBe(SUMMARY);
+  });
+
+  test("clear all: every line it shows; then nothing is drawn", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.setSummary(id, SUMMARY);
+    store.clearLines(id, SUMMARY.split("\n"));
+    expect(shown(store, id)).toEqual([]);
+    expect(store.get(id)!.cleared).toHaveLength(3);
+  });
+
+  test("stays cleared across rewrites that keep the line (case, spacing and Unicode form aside); different words show", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.setSummary(id, `${SUMMARY}\nCafé menu: draft ready`);
+    store.clearLines(id, ["Stuck: ledger rounding, tests red", "Café menu: draft ready"]);
+    store.setSummary(id, "stuck:   Ledger rounding,\ttests RED\nStuck: ledger rounding, tests red since 08:50\nMerged: harbor docs links, #212\nCafé menu: draft ready");
+    expect(shown(store, id)).toEqual(["Stuck: ledger rounding, tests red since 08:50", "Merged: harbor docs links, #212"]);
+    store.setSummary(id, "Stuck: ledger rounding, tests red\nMerged: harbor docs links, #212");
+    expect(shown(store, id)).toEqual(["Merged: harbor docs links, #212"]);
+    expect(store.get(id)!.cleared!.map((c) => c.text)).toEqual(["Stuck: ledger rounding, tests red"]);
+  });
+
+  test("a clear goes with its line: dropped from the summary, the same words written later show; no summary, no clears", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.setSummary(id, SUMMARY);
+    store.clearLines(id, ["Stuck: ledger rounding, tests red", "Merged: harbor docs links, #212"]);
+    // The coordinator drops the stuck line, then writes it again (something new happened): it shows.
+    store.setSummary(id, "Merged: harbor docs links, #212");
+    expect(store.get(id)!.cleared!.map((c) => c.text)).toEqual(["Merged: harbor docs links, #212"]);
+    store.setSummary(id, "Merged: harbor docs links, #212\nStuck: ledger rounding, tests red");
+    expect(shown(store, id)).toEqual(["Stuck: ledger rounding, tests red"]);
+    // The summary removed: every clear goes, in the file too.
+    store.setSummary(id, null);
+    expect(store.get(id)!.cleared).toBeUndefined();
+    expect(JSON.parse(readFileSync(fileOf(dir), "utf8")).coordinators[0].cleared).toBeUndefined();
+    store.setSummary(id, "Merged: harbor docs links, #212");
+    expect(shown(store, id)).toEqual(["Merged: harbor docs links, #212"]);
+  });
+
+  test("an ended coordinator takes no clears; the same line cleared twice is kept once, with the later time", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.setSummary(id, SUMMARY);
+    store.clearLines(id, ["Stuck: ledger rounding, tests red"], new Date("2026-12-03T09:00:00Z"));
+    store.clearLines(id, ["STUCK: ledger rounding, tests red"], new Date("2026-12-03T10:00:00Z"));
+    expect(store.get(id)!.cleared).toEqual([{ text: "STUCK: ledger rounding, tests red", at: "2026-12-03T10:00:00.000Z" }]);
+    store.end(id);
+    expect(codeOf(() => store.clearLines(id, ["Merged: harbor docs links, #212"]))).toBe("coordinator_ended");
+  });
+
+  test("bounded at 40: the oldest whose line is gone from the summary fall off first, never one hiding a line shown now; the file too", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    const t0 = Date.parse("2026-12-01T00:00:00Z");
+    // The first two cleared lines are in the summary now; 43 more were cleared after, from summaries long gone.
+    store.setSummary(id, "Line 0\nLine 1");
+    store.clearLines(id, ["Line 0", "Line 1"], new Date(t0));
+    for (let i = 2; i < 45; i++) store.clearLines(id, [`Line ${i}`], new Date(t0 + i * 60_000));
+    const texts = store.get(id)!.cleared!.map((c) => c.text);
+    expect(texts).toHaveLength(COORDINATOR_CLEARED_MAX);
+    expect(texts.slice(0, 2)).toEqual(["Line 0", "Line 1"]);
+    expect(texts.slice(2)).toEqual(Array.from({ length: 38 }, (_, i) => `Line ${i + 7}`));
+    expect(shown(store, id)).toEqual([]);
+    // A file edited past the cap by hand reads back bounded the same way.
+    const file = JSON.parse(readFileSync(fileOf(dir), "utf8"));
+    file.coordinators[0].cleared = Array.from({ length: 60 }, (_, i) => ({ text: `Old ${i}`, at: new Date(t0 + i).toISOString() })).concat([{ text: 5, at: "x" } as never]);
+    writeFileSync(fileOf(dir), JSON.stringify(file));
+    const again = createInboxCoordinators(dir).get(id)!.cleared!.map((c) => c.text);
+    expect(again).toEqual(Array.from({ length: 40 }, (_, i) => `Old ${i + 20}`));
+  });
+});

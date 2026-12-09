@@ -1,0 +1,67 @@
+/* Picking Reviews' rows (pulls/reviewPicks.tsx, ReviewsPickBar.tsx). While picking (`[data-reviews-picking]`) a row's
+   box takes its PR icon's 15px slot, so no title moves (the docket's and the Reviewed marks take the same place); a
+   picked row is filled with the open row's fill, never outlined, as the thread list's (picks.css); the header is the
+   picks' bar. */
+.ib-rvr-mark > .ib-pick-mark { width: 15px; height: 15px; border-radius: 4px; }
+.ib-prlist[data-reviews-picking] .ib-prrow { user-select: none; }
+.ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow.ib-sel:not(.ib-picked)::before { background: transparent !important; }
+.ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow:not(.ib-picked):hover::before { background: var(--ib-hover) !important; }
+.ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow.ib-picked::before { background: var(--ib-sel) !important; }
+.ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow.ib-picked:hover::before { background: var(--ib-sel-hover) !important; }
+.ib-prlist[data-reviews-picking] .ib-mrow.ib-prrow.ib-sel:not(.ib-picked) { background: none; }
+.ib-prlist[data-reviews-picking] .ib-mrow.ib-prrow.ib-picked { background: var(--ib-sel); }
+
+/* A pick a run left out, or one the forge refused: Ship's stuck look (ship.css), sand over the row and its words in
+   the sand's ink between the title and the row's end, cut with "…" past their share (the whole words are its title). */
+.ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]::before,
+.ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]:hover::before { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%) !important; }
+.ib-prlist[data-reviews-picking] .ib-mrow.ib-prrow[data-reviews-failed] { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%); }
+.ib-rvr-fail { display: block; flex: 0 1 auto; min-width: 3em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ib-sand-ink); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; }
+/* The title keeps at least half the row; past that the words give way, cut with "…" (the whole words are their title). */
+.ib-prrow[data-reviews-failed] .ib-rvr-t { flex-shrink: 1; min-width: 50%; }
+.ib-prrow[data-reviews-failed] .ib-rvr-end { margin-left: 0; }
+
+/* An open group's box, over its heading's left in the rows' box column; its label then starts where the titles do. */
+.ib-prlist[data-reviews-picking] .ib-rvr-grp { position: relative; }
+.ib-rvr-grp > .ib-pick-box { position: absolute; left: var(--ib-rvr-pad, 12px); top: 6px; z-index: 3; width: 15px; height: 15px; }
+.ib-rvr-grp:has(> .ib-pick-box) > .ib-rvr-gl { padding-left: calc(var(--ib-rvr-pad, 12px) + 24px); }
+.pn-inbox .ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldbtn,
+.ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldhead > .ib-pr-foldbtn { padding-left: calc(var(--ib-rvr-pad, 12px) + 21px); }
+
+/* The bar: the list header's place and height, one row ("4", Docket, Approve, Merge, ⋯, Done). */
+.ib-prlist .ib-lhead.ib-rvpick { position: relative; gap: 6px; }
+.ib-rvpick .ib-pick-n { flex-shrink: 0; margin: 0 4px 0 2px; }
+.ib-rvpick .ib-pick-btn[aria-pressed='true'] { background: var(--ib-sel); color: var(--primary); }
+.ib-rvpick .ib-pick-btn:disabled { opacity: 0.5; cursor: default; }
+:is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
+:is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm]:hover { background: color-mix(in oklch, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
+.ib-pm .ib-pmi.ib-rvpick-danger { color: var(--destructive); }
+/* Approve and Merge are as wide as the wider of their word and "Confirm" from the start (a hidden, zero-high second
+   line, out of the button's name), so arming moves nothing: a second press where the first was is Confirm. */
+.ib-rvpick .ib-pick-btn[data-size-as] { flex-direction: column; gap: 0; }
+.ib-rvpick .ib-pick-btn[data-size-as]::after { content: attr(data-size-as); content: attr(data-size-as) / ''; height: 0; overflow: hidden; visibility: hidden; }
+/* One row however narrow (useBarFit's steps, measured on the bar): Docket goes into the ⋯ first, then the buttons and
+   the gaps draw tighter. */
+.ib-prlist .ib-lhead.ib-rvpick:not([data-fit='full']) .ib-pick-btn[data-reviews-bulk='docket'] { display: none; }
+.ib-prlist .ib-lhead.ib-rvpick:is([data-fit='review'], [data-fit='icon']) { gap: 4px; }
+.ib-prlist .ib-lhead.ib-rvpick:is([data-fit='review'], [data-fit='icon']) .ib-pick-btn:not(.ib-pick-ico) { padding: 0 8px; }
+.ib-prlist .ib-lhead.ib-rvpick:is([data-fit='review'], [data-fit='icon']) .ib-pick-n { margin: 0 2px; }
+
+/* Approve's and Merge's confirm: a note floating under the bar, over the rows, until the second click or any other. */
+.ib-rvpick-note { position: absolute; top: calc(100% - 2px); left: 8px; right: 8px; z-index: 20; display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.35)); max-height: min(50vh, 340px); overflow-y: auto; overscroll-behavior: contain; }
+.ib-rvpick-say { margin: 0; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.4; color: var(--muted-foreground); }
+.ib-rvpick-say > b { color: var(--foreground); font-weight: 600; }
+.ib-rvpick-note .ib-prs-mlist { font-size: var(--ib-fs-12-5, 12.5px); }
+
+/* A phone: the note over the actions in the sheet at the bottom edge. */
+.ib-rvpick-sheet { flex-direction: column; }
+.ib-rvpick-sheet > .ib-rvpick-note { position: static; padding: 4px 6px 6px; box-shadow: none; background: none; }
+.ib-rvpick-tools { display: flex; gap: 6px; }
+.ib-rvpick-sheet > .ib-prs-merging { padding: 14px 8px; text-align: center; }
+
+/* A row a Merge from the picks just took (pulls/mergedHere.ts, mergedTurn.ts): a hint of the merged ink over its pill
+   as its icon turns, fading in 600 ms, a row answered with others a beat behind them (`--ib-merged-delay`). Only a
+   colour fades, so reduced motion keeps it (as `ib-lit`); hover and the selection paint over it. */
+@keyframes ib-merged-tint { from { background-color: color-mix(in oklch, var(--ib-merged-ink) 14%, transparent); } to { background-color: transparent; } }
+.ib-nrow.ib-prrow[data-merged-here]::before,
+.ib-mrow.ib-prrow[data-merged-here] { animation: ib-merged-tint 600ms ease-out var(--ib-merged-delay, 0ms) backwards; }

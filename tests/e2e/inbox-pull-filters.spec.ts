@@ -449,7 +449,7 @@ test('1440: "Reviews" and the filter mark; the menu; a view and a project narrow
 
   await trigger.click();
   await expect(page.locator(MENU)).toBeVisible();
-  expect(await menuRows(page, '[data-pulls-filter]')).toEqual(['All 14 ✓', 'Mine 4', 'To review 4', 'Others 6']);
+  expect(await menuRows(page, '[data-pulls-filter]')).toEqual(['Docket 0', 'All 14 ✓', 'Mine 4', 'To review 4', 'Others 6']);
   expect(await menuRows(page, '[data-pulls-filter-project-option]')).toEqual(['All projects 14 ✓', 'billing-svc 4', 'web-app 6', 'ledger 3', `${LONG} 1`]);
   await expect(page.locator(`${MENU} [data-pulls-filter-clear-item]`)).toHaveCount(0);
   await page.mouse.move(1438, 898);
@@ -501,10 +501,11 @@ test('1440, the keys: the mark says its name on keyboard focus; Enter opens, the
   const menu = page.locator(MENU);
   await expect(menu).toBeVisible();
   await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);
-  // The keys walk the rows: from the first, two down is To review.
-  await expect(menu.locator('[data-highlighted]')).toHaveAttribute('data-pulls-filter', 'all');
+  // The keys walk the rows: from the first (Docket), three down is To review.
+  await expect(menu.locator('[data-highlighted]')).toHaveAttribute('data-pulls-filter', 'docket');
   // The first row has focus before the first key (the menu moves focus in after it draws).
-  await expect(menu.locator('[data-pulls-filter="all"]')).toBeFocused();
+  await expect(menu.locator('[data-pulls-filter="docket"]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await expect(menu.locator('[data-highlighted]')).toHaveAttribute('data-pulls-filter', 'review');

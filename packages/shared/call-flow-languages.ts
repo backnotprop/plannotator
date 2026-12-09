@@ -1,4 +1,4 @@
-import { parseDiffFilePathLines, parseDiffGitHeader } from "./diff-paths";
+import { parseDiffFilePathLines, parseDiffGitHeader, splitPatchFiles } from "./diff-paths";
 
 /** Stable identifier for one CallDiff language family. */
 export type CallFlowLanguageId =
@@ -103,8 +103,9 @@ export function getCallFlowLanguageForPath(filePath: string): CallFlowLanguageDe
 /** Extract both sides of every patch file, including quoted and renamed paths. */
 export function getCallFlowPatchFiles(rawPatch: string): string[] {
   const files = new Set<string>();
-  for (const chunk of rawPatch.split(/(?=^diff --git )/m)) {
-    if (!chunk.startsWith("diff --git ")) continue;
+  // Files start only after a `\n`: a changed line's `diff --git a/x b/y` after
+  // a lone CR, U+2028 or U+2029 is content, not two more paths.
+  for (const chunk of splitPatchFiles(rawPatch).files) {
     const lines = chunk.split("\n");
     const header = parseDiffGitHeader(lines[0]);
     const fileLines = parseDiffFilePathLines(lines);

@@ -164,6 +164,20 @@ for (const [w, scheme] of [...WIDTHS.map((w) => [w, 'light'] as const), [WIDTHS[
       expect(await shapes(page)).toEqual([]);
       const cell = await page.locator('section.ib-pane .ib-body td').first().evaluate((el) => el.getBoundingClientRect().width);
       expect(cell, 'a table cell keeps a word whole').toBeGreaterThan(40);
+      if (w.name === 'phone') {
+        const tables = page.locator('section.ib-pane .ib-body table');
+        const decision = await tables.filter({ hasText: '决定保留旧行为还是切换到新行为' })
+          .getByRole('cell', { name: '决定保留旧行为还是切换到新行为' })
+          .evaluate((el) => el.getBoundingClientRect().width / parseFloat(getComputedStyle(el).fontSize));
+        expect(decision, 'the decision column fits several CJK characters on each line').toBeGreaterThanOrEqual(6);
+
+        const scrollLeft = await tables.first().evaluate((table) => {
+          const scroller = table.parentElement!;
+          scroller.scrollLeft = scroller.scrollWidth;
+          return scroller.scrollLeft;
+        });
+        expect(scrollLeft, 'the wide metrics table scrolls independently of the pane').toBeGreaterThan(0);
+      }
       // A full-page capture (390 by 4000) shows its top down to 70% of the window (never under 320 px); "Show all" opens it in place.
       const img = page.locator('section.ib-pane .ib-body img[data-ib-cut]');
       await expect(img).toHaveCount(1);
@@ -398,8 +412,8 @@ async function openFile(page: Page, thread: string, name: string): Promise<void>
   await page.waitForTimeout(500);
 }
 
-// 932: the narrowest window with a file beside its thread (a 440 px thread, a 480 px file, the panes' 4 px left gutter and 8 px gap).
-for (const width of [932, 1024, 1180, 1280]) {
+// 930: the narrowest window with a file beside its thread (a 440 px thread, a 480 px file, the panes' 4 px left gutter and 6 px gap).
+for (const width of [930, 1024,1180, 1280]) {
   test(`${width}: a file beside the thread keeps a readable column; the comments fold into a button below 1280 (rows 45 to 47, 50)`, async ({ browser }) => {
     const { context, page } = await open(browser, { name: String(width), width, height: 800 });
     try {

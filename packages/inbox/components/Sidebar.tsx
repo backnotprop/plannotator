@@ -9,9 +9,10 @@ import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '.
 import type { ProjectFolder } from '../api';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { formatCount } from '../format';
+import { CoordinatorNav, useCoordinatorChatOpen } from '../coordinator/CoordinatorNav';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
-import { starPopping } from '../starPop';
+import { useStarPop } from '../starPop';
 import type { MachinesModel } from '../machines';
 import { AgentsSection, GogglesMark } from '../agents/AgentsSection';
 import { TagsSection, type TagsSectionProps } from './TagsSection';
@@ -25,6 +26,7 @@ import { shownProjects, type ProjectAction } from '../projectMenu';
 import { projectSortControl, setProjectSort, sortProjects, useProjectSort, type ProjectSort } from '../projectSort';
 import { selfMachineId } from '../inboxUrl';
 import { ProjectRow } from './ProjectRow';
+import type { ProjectIconPick } from '../projectPictures';
 import { newSessionTip } from '../compose/model';
 import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
@@ -47,7 +49,7 @@ import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
-  /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Experimental → Grid is on. */
+  /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
   onGrid?: () => void;
   /** Plans: the row second under Inbox, only while Plans is on (config.json `inboxPlans`); no row, menu item or Customize entry while off. */
   onPlans?: () => void;
@@ -130,8 +132,11 @@ export interface SidebarProps {
    * machine's projects only (names stay per machine). Resolves true once the list shows the new name.
    */
   onProjectRename?: (projectId: string, name: string | null) => Promise<boolean>;
-  /** The project menu's Set picture… (letter marks): an image as a data: URL, or null to take it away. This machine's projects only. */
-  onProjectPicture?: (projectId: string, file: File | null) => Promise<boolean>;
+  /**
+   * The project menu's Set icon… (letter marks): a picture file, null to take it away, or `{ look }`, an icon picked in
+   * its dialog. This machine's projects only.
+   */
+  onProjectPicture?: (projectId: string, pick: ProjectIconPick) => Promise<boolean>;
   /** One step of combining: `from` into `into`. Resolves true once the list shows it. */
   onProjectCombine?: (pair: { from: string; into: string; intoName: string }) => Promise<boolean>;
   /** "+" on a project row (approval "launch-create-clone", F1-F7): New message with a new session there. Absent: no "+". */
@@ -289,6 +294,8 @@ export function Sidebar(props: SidebarProps) {
     [props.projects, props.projectNames, held, projectSort, activity],
   );
   const pins = props.pins ?? [];
+  // The Starred section's star pops once a star from this window is saved (starPop.ts).
+  const starPop = useStarPop();
   // Pinned and Projects close like folders; closed, a section still shows where the person is (the open pinned thread, the project the list shows).
   const sections = useSidebarSections(props.rememberSections !== false);
   // "Keep starred above the list" (starredPills.ts): on, the starred threads are the list's pills and no section here.
@@ -341,6 +348,9 @@ export function Sidebar(props: SidebarProps) {
     next?.focus({ preventScroll: true });
   });
   const inboxRef = useRef<HTMLButtonElement>(null);
+  // A coordinator's chat open: its own entry is the current one, as another destination would be.
+  const coordinatorChatOpen = useCoordinatorChatOpen(props.openThreadId);
+  const inboxOn = props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId && !coordinatorChatOpen;
   const inboxRefreshes = props.refreshes === true && props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId;
   const spinOf = (scope: string | null) => (props.refreshSpin && props.refreshSpin.scope === scope ? props.refreshSpin.key : null);
   const refreshHintId = useId();
@@ -521,9 +531,9 @@ export function Sidebar(props: SidebarProps) {
         <button
           ref={inboxRef}
           type="button"
-          className={`ib-nav ib-nav-inbox${props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId ? ' ib-on' : ''}`}
+          className={`ib-nav ib-nav-inbox${inboxOn ? ' ib-on' : ''}`}
           onClick={pick(props.onInbox)}
-          aria-current={props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId ? 'page' : undefined}
+          aria-current={inboxOn ? 'page' : undefined}
           aria-describedby={inboxRefreshes ? refreshHintId : undefined}
           data-refreshes={inboxRefreshes ? '' : undefined}
           data-refreshing={spinOf(null) != null ? '' : undefined}
@@ -540,6 +550,8 @@ export function Sidebar(props: SidebarProps) {
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>
+      {/* The `coordinator` switch's chats (coordinator/CoordinatorNav.tsx): nothing while it is off. */}
+      <CoordinatorNav wrap={pick} />
           </>
         );
       case 'board':
@@ -714,6 +726,8 @@ export function Sidebar(props: SidebarProps) {
         <div className="ib-sidescroll-top" data-scroll-top="" aria-hidden="true" />
         {/* A phone's sheet has one scroll: the places scroll with the sections. */}
         {phone && stack(layout.top)}
+        {/* Two or more coordinators (the `coordinator` switch): their group, first under the places. Nothing while it is off. */}
+        <CoordinatorNav wrap={pick} place="group" />
         {starredShown && pins.length > 0 && !starredAbove && sheetSection('pinned',
           <>
             {sheetHeading(
@@ -724,7 +738,7 @@ export function Sidebar(props: SidebarProps) {
               label="Starred"
               icon="star"
               iconClass="ib-star-on"
-              pop={starPopping()}
+              pop={starPop}
               open={!pinnedClosed}
               count={pinsWaiting}
               total={phone ? pins.length : undefined}
@@ -795,6 +809,7 @@ export function Sidebar(props: SidebarProps) {
             // Delete asks in a dialog over the list: on a phone the sheet closes for it.
             onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
             announce={props.announce}
+            rememberFolds={props.rememberSections !== false}
           />
         )}
         {tagsShown && props.tags && sheetSection('tags',
@@ -903,7 +918,7 @@ export function Sidebar(props: SidebarProps) {
                       : undefined
                   }
                   // A picture is kept by the Inbox that has the project: this machine's projects only.
-                  onPicture={props.onProjectPicture && local(project) ? (file) => props.onProjectPicture!(project.id, file) : undefined}
+                  onPicture={props.onProjectPicture && local(project) ? (pick) => props.onProjectPicture!(project.id, pick) : undefined}
                   newSession={
                     props.onProjectNewSession
                       ? (() => {

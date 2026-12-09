@@ -46,11 +46,12 @@ import { resolve } from "node:path";
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { decodeInboxAgentPairing, INBOX_AGENT_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE, INBOX_AGENT_ROUTE, INBOX_AGENT_UPLOAD_FINISH, INBOX_AGENT_UPLOAD_PIECE, type InboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { callInboxThroughRelay, inboxAgentSignalUrl, type InboxAgentRelayOutcome } from "@plannotator/shared/inbox/agent-relay-client";
-import { INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, INBOX_VIBE_HOST, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
 import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inboxOffRefuses, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
+import { INBOX_LONG_MESSAGE_TEXT } from "@plannotator/shared/inbox/long-message";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import type { InboxQuestionToCheck } from "@plannotator/core/inbox-questions";
 import { questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
@@ -69,7 +70,7 @@ const PIECE_WAIT_MS = 60_000;
 const IDENTITY_FIELDS = ["agent_session", "agent_host", "agent_name"] as const;
 
 /** Each variable that names a host session, read on its own by the shim's own rule. */
-const SESSION_VARIABLES = ["PLANNOTATOR_SESSION_TAG", INBOX_T3_THREAD_ENV, "PI_SESSION_ID", "CODEX_THREAD_ID", INBOX_QWEN_SESSION_ENV, "DSH_SESSION_ID"] as const;
+const SESSION_VARIABLES = ["PLANNOTATOR_SESSION_TAG", INBOX_T3_THREAD_ENV, "PI_SESSION_ID", "CODEX_THREAD_ID", INBOX_QWEN_SESSION_ENV, INBOX_VIBE_SESSION_ENV, "DSH_SESSION_ID"] as const;
 
 /**
  * The hosts that mark the shells they start (`detectOrigin`), each here for a
@@ -82,6 +83,8 @@ const SESSIONLESS_HOSTS: readonly { variable: string; name: string; host?: strin
   { variable: "OMPCODE", name: "Oh My Pi", host: "pi" },
   { variable: "QWEN_CODE", name: "Qwen Code", host: "qwen" },
   { variable: "OPENCODE", name: "OpenCode", host: "opencode" },
+  { variable: "VIBE_SESSION", name: INBOX_VIBE_NAME, host: INBOX_VIBE_HOST },
+  { variable: "VIBE_CLI", name: INBOX_VIBE_NAME, host: INBOX_VIBE_HOST },
   { variable: "GEMINI_CLI", name: "Gemini CLI" },
   { variable: "COPILOT_CLI", name: "Copilot CLI" },
   { variable: "CURSOR_AGENT", name: "Cursor" },
@@ -90,7 +93,7 @@ const SESSIONLESS_HOSTS: readonly { variable: string; name: string; host?: strin
 
 /**
  * The agent a shell that names no session belongs to, by its marker (`SESSIONLESS_HOSTS`: GEMINI_CLI, COPILOT_CLI,
- * CURSOR_AGENT, OPENCODE, CLAUDECODE, OMPCODE, QWEN_CODE, DSH_SHELL): its name, and its host when it has one. A
+ * CURSOR_AGENT, OPENCODE, CLAUDECODE, OMPCODE, QWEN_CODE, VIBE_SESSION, VIBE_CLI, DSH_SHELL): its name, and its host when it has one. A
  * message it sends then reads as that agent's, never as a script's (`inboxSessionlessSend`). With two markers the
  * shell was started inside another agent: Claude Code's `CLAUDECODE` is taken as the outer one, then the table's
  * order decides, so the post still carries a name. Null for a shell with no marker (cron, launchd, a plain terminal).
@@ -133,7 +136,9 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
     variables.push(variable === "DSH_SESSION_ID" && found.session !== env.DSH_SESSION_ID ? INBOX_DSH_ROOT_SESSION_ENV : variable);
     if (!named.some((other) => other.host === found.host && other.session === found.session)) named.push(found);
   }
-  const sessionless = SESSIONLESS_HOSTS.filter(({ variable, host }) => env[variable] && !named.some((other) => other.host === host));
+  const sessionless = SESSIONLESS_HOSTS.filter(({ variable, host }) => env[variable] && !named.some((other) => other.host === host)).filter(
+    (entry, index, all) => all.findIndex((other) => (other.host ?? other.name) === (entry.host ?? entry.name)) === index,
+  );
   if (flag !== null) {
     const caller = callerOfFlag(flag);
     if (!caller) return { ok: false, usage: true, code: "invalid_session", message: `--session takes <host>:<id> or <id>, as your Tidy's wake gives it, not ${JSON.stringify(flag)}.` };
@@ -183,8 +188,9 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
   }
   const [action, json, ...more] = positional;
   if (action === undefined) return { ok: false, code: "usage", error: "inbox call needs an action." };
-  // `steps` is left out of the list, as in the usage: it is served only while the person has thread steps on (and the
-  // switch is the Inbox's, not known here), so an agent with them off reads no word of it.
+  // `steps` is left out of the list, as in the usage: the guide's steps section names it (and `plannotator inbox steps`),
+  // and it is not served while code review only (the Inbox's setting, not known here). This list was always the same
+  // with the Checklist on, the words every agent gets since 2026-12-04.
   if (!actions.includes(action)) {
     // A paired agent's list (INBOX_AGENT_CALL_ACTIONS) names them all, as its usage does.
     const named = actions === INBOX_CALL_ACTIONS || actions === INBOX_LOCAL_CALL_ACTIONS ? actions.filter((name) => name !== "steps" && name !== "routine" && name !== INBOX_AGENT_FETCH_FILE) : actions;
@@ -546,6 +552,8 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
       // A malformed list (never from this Inbox) prints no advice; the result below still does.
     }
   }
+  // A long message (send_message's `long_message`): the result text's note, on stderr too.
+  if (result?.structuredContent?.long_message === true) err(`${INBOX_LONG_MESSAGE_TEXT}\n`);
   // A quiet hint (send_message's `hint`): the result text's last line, on stderr too.
   const hint = result?.structuredContent?.hint;
   if (typeof hint === "string" && hint) err(`${hint}\n`);

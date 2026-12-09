@@ -40,7 +40,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
-  knownKind, lastPassedSha, listsCheckout, nativeAppFile, pathReasons, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
+  knownKind, lastPassedSha, listsCheckout, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
   type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { HEAVY_LANES, domList, laneNames } from './ci-test-lane';
@@ -171,18 +171,16 @@ describe('rules', () => {
   test('every rule glob matches a tracked file', () => {
     const globs = new Set([
       ...RUN_ALL.map((r) => r.glob), ...HEAVY_FAIL_SAFE, ...Object.values(GATES).flat().flatMap(gatePaths),
-      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml', 'mobile-ios.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
+      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
     ]);
     const dead = [...globs].filter((g) => !tracked.some((f) => new Bun.Glob(g).match(f)));
-    // The picker is in the tree once this lands; until then the guard runs from a branch. The app contract's
-    // generated Swift arrives with the contract kit (docs/agent-guides/mobile.md); mobile-ios.yml names it already.
-    expect(dead.filter((g) => g !== 'scripts/ci-affected.ts' && g !== 'apps/mobile/contract/generated/swift/**')).toEqual([]);
+    // The picker is in the tree once this lands; until then the guard runs from a branch.
+    expect(dead.filter((g) => g !== 'scripts/ci-affected.ts')).toEqual([]);
   });
 
   test('every tracked top-level entry and every tracked file kind is known to the picker', () => {
     expect([...new Set(tracked.map((f) => f.split('/')[0]!))].filter((t) => !KNOWN_TOP.includes(t))).toEqual([]);
-    // The native app's files are left out of every plan instead (nativeAppFile).
-    expect(tracked.filter((f) => !knownKind(f) && !nativeAppFile(f))).toEqual([]);
+    expect(tracked.filter((f) => !knownKind(f))).toEqual([]);
   });
 
   test('the test-file gates name files the workflow runs', () => {
@@ -322,6 +320,19 @@ describe('plan', () => {
     expect(run([ch('packages/c/heavy.ts')]).unit.lanes).toEqual(['heavy-mod', 'unit-1']);
   });
 
+  test('a file naming a test by its path (a lane list) is reached by a change to that test, not by what the test reaches', () => {
+    const g = graph();
+    g.graph['scripts/lanes.ts'] = N([], { refs: ['packages/a/mid.test.ts'] });
+    g.graph['scripts/lanes.test.ts'] = N(['scripts/lanes.ts']);
+    g.files.push('scripts/lanes.ts', 'scripts/lanes.test.ts');
+    const picks = (path: string) => plan(g, { changes: [ch(path)], docsOnly: false }).tests.map((t) => t.path);
+    expect(picks('packages/a/src.ts')).toContain('packages/a/mid.test.ts');
+    expect(picks('packages/a/src.ts')).not.toContain('scripts/lanes.test.ts');
+    expect(picks('packages/a/mid.test.ts')).toContain('scripts/lanes.test.ts');
+    // A data file a test reads by path still reaches it, as before.
+    expect(picks('packages/a/data.json')).toContain('scripts/reads.test.ts');
+  });
+
   test('a tree-scanning test alone starts no job; a reached test does', () => {
     const g = graph();
     g.graph['tests/entry-assets.test.ts'] = N([], { listsRepo: true });
@@ -404,44 +415,10 @@ describe('a website-only change', () => {
   });
 });
 
-describe('the native app (apps/mobile)', () => {
-  const lanesOf = (p: ReturnType<typeof plan>) => ({ mode: p.mode, tests: p.tests, unit: p.unit, dom: p.dom, gates: p.gates, semgrep: p.semgrep });
-
-  test('a PR that changes only the app\'s Swift, Xcode or Gradle files plans no lane, no Checks and no gated job', () => {
-    for (const paths of [['apps/mobile/ios/App.swift'], ['apps/mobile/ios/Inbox.xcodeproj/project.pbxproj', 'apps/mobile/ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json', 'apps/mobile/android/app/build.gradle.kts', 'apps/mobile/android/app/src/main/res/values/strings.xml']]) {
-      // docsOnly false: the picker decides this alone, whatever scripts/ci-docs-only.sh says.
-      const p = run(paths.map((f) => ch(f, 'A')));
-      expect(p.mode, paths[0]).toBe('docs');
-      expect(p.tests).toEqual([]);
-      expect([...p.unit.lanes, ...p.dom.lanes]).toEqual([]);
-      expect(p.gates.some((d) => d.run)).toBe(false);
-      expect(pathReasons(paths.map((f) => ch(f))), 'the other workflows\' gates').toEqual([]);
-    }
-    expect(Object.values(Object.fromEntries(decideGates('security.yml', 'subset', [], [ch('apps/mobile/ios/App.swift')]).map((d) => [d.key, d.run])))).toEqual([false, false]);
-    expect(semgrepPlan('subset', [ch('apps/mobile/ios/App.swift'), ch('apps/mobile/ios/ci.sh')]), 'Semgrep still scans its shell').toMatchObject({ mode: 'files', files: ['apps/mobile/ios/ci.sh'] });
-  });
-
-  test('the app\'s files add nothing to an ordinary change, and its code files keep the ordinary rules', () => {
-    expect(lanesOf(run([ch('packages/a/src.ts'), ch('apps/mobile/ios/App.swift')]))).toEqual(lanesOf(run([ch('packages/a/src.ts')])));
-    // The app's own ignore file (Swift's and Xcode's build output) is one of the native kinds; one anywhere else is not.
-    for (const f of ['apps/mobile/ios/App/.gitignore', 'apps/mobile/ios/InboxCore/.gitignore']) expect(nativeAppFile(f), f).toBe(true);
-    for (const f of ['.gitignore', 'apps/mobile/.gitignore', 'apps/mobile/contract/.gitignore', 'apps/mobile/ios/x.gitignore.ts']) expect(nativeAppFile(f), f).toBe(false);
-    for (const f of ['apps/mobile/ios/tool.ts', 'apps/mobile/ios/x.test.ts', 'apps/mobile/ios/package.json', 'apps/mobile/ios/ci.sh', 'apps/mobile/ios/tsconfig.json', 'apps/mobile/ios/bunfig.toml', 'apps/mobile/ios/tool.py', 'apps/mobile/ios/x.yml', 'apps/mobile/ios/InboxCore/Package.resolved', 'apps/mobile/android/build.sh', 'apps/mobile/android/x.json']) {
-      expect(nativeAppFile(f), f).toBe(false);
-    }
-  });
-
-  test('a file of another kind under the app keeps the ordinary rules: skipping is the risky direction', () => {
-    expect(run([ch('apps/mobile/ios/x.sh', 'A')]).mode, 'a shell script alone').not.toBe('docs');
-    expect(run([ch('apps/mobile/ios/App.swift', 'A')]).mode, 'a Swift file alone').toBe('docs');
-    expect(run([ch('apps/mobile/ios/tsconfig.json')]).mode, 'a tsconfig under ios/').toBe(run([ch('packages/x/tsconfig.json')]).mode);
-    expect(run([ch('apps/mobile/ios/InboxCore/Package.resolved')]).mode, 'a Swift lockfile: data, not skipped and not everything').toBe('subset');
-    expect(run([ch('apps/mobile/other/Thing.swift')]).mode, 'Swift outside ios/ and the contract').toBe('all');
-  });
-
-  test('a contract file reaches only the tests that name it; generated Swift and the contract number are data', () => {
+describe('the phone contract (apps/mobile/contract)', () => {
+  test('a contract file reaches only the tests that name it; the contract number is data', () => {
     const g = graph();
-    const data = ['apps/mobile/contract/vectors/x.json', 'apps/mobile/contract/generated/swift/Wire.swift', 'apps/mobile/contract/VERSION'];
+    const data = ['apps/mobile/contract/vectors/x.json', 'apps/mobile/contract/VERSION'];
     g.graph['tests/mobile-x.test.ts'] = N([], { refs: data });
     g.files.push('tests/mobile-x.test.ts', ...data);
     for (const f of data) {
@@ -451,51 +428,17 @@ describe('the native app (apps/mobile)', () => {
     }
   });
 
-  test('no Bun code reads the app\'s ios/ or android/ files, so dropping them from a plan skips no test', () => {
-    const r = Bun.spawnSync(['git', 'grep', '-l', '-E', 'apps/mobile/(ios|android)', '--', '*.ts', '*.tsx', '*.js', '*.mjs', '*.cjs', ':!scripts/ci-affected*', ':!scripts/ci-docs-only*'], { cwd: repoRoot });
-    expect(r.stdout.toString().split('\n').filter(Boolean)).toEqual([]);
-  });
-
-  test('mobile-ios.yml stays apart: its own paths, a group per job, a pinned macOS, and no other workflow builds the app', () => {
-    const wf = workflow('mobile-ios.yml') as Workflow & { concurrency?: unknown; on: Record<string, { paths?: string[]; branches?: string[] } | null> };
-    const paths = ['apps/mobile/ios/**', 'apps/mobile/contract/generated/swift/**', '.github/workflows/mobile-ios.yml'];
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths });
-    expect(wf.on.push).toEqual({ branches: ['main'], paths });
-    // No workflow-wide group: a pull request's run (its job skipped or not) never cancels the nightly.
-    expect(wf.concurrency).toBeUndefined();
-    const jobs = wf.jobs as Record<string, Job & { 'timeout-minutes'?: number; concurrency?: unknown }>;
-    expect(jobs.ios!.concurrency, 'a push cancels only its own branch\'s older run').toEqual({ group: 'mobile-ios-${{ github.ref }}', 'cancel-in-progress': true });
-    expect(jobs['ios-nightly']!.concurrency, 'the nightly never cancels and is never cancelled').toEqual({ group: 'mobile-ios-nightly', 'cancel-in-progress': false });
-    expect(Object.values(jobs).map((j) => j['runs-on'])).toEqual(['macos-15', 'macos-15']);
-    expect(jobs.ios!['timeout-minutes']).toBe(20);
-    expect(jobs['ios-nightly']!['timeout-minutes']).toBe(60);
-    expect(jobs.ios!.if).toContain("vars.MOBILE_CI != 'nightly'");
-    for (const file of files.filter((f) => f !== 'mobile-ios.yml')) {
-      const text = readFileSync(join(WF_DIR, file), 'utf8');
-      // mobile-contract.yml checks the contract's files and builds nothing.
-      if (file !== 'mobile-contract.yml') expect(text, file).not.toContain('apps/mobile');
-      expect(text, file).not.toMatch(/xcodebuild|swift (build|test)/);
-    }
-  });
-
-  test("the contract check and the ledger's clock run only in mobile-contract.yml, never in a `bun test` or on an Inbox pull request", () => {
-    // A mobile debt must never turn the Inbox's checks, main's full run or a release red: the clock is a script
-    // (bun test runs only *.test.ts), one job runs it, and no test file reads the ledger's dates.
+  test('the contract check runs only in mobile-contract.yml, on ubuntu, for the contract and its scripts', () => {
     const runners = (script: string) => files.flatMap((file) =>
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => ((job.steps ?? []).some((s) => s.run?.includes(script)) ? [`${file} ${id}`] : [])),
     );
-    expect(runners('parity-debts')).toEqual(['mobile-contract.yml ledger']);
     expect(runners('scripts/mobile/check.ts')).toEqual(['mobile-contract.yml contract']);
     const wf = workflow('mobile-contract.yml') as Workflow & { on: Record<string, { paths?: string[]; branches?: string[] } | null> };
-    expect(wf.jobs.ledger!.steps!.map((s) => s.run).filter(Boolean)).toEqual(['bun scripts/mobile/parity-debts.ts']);
-    expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04', 'ubuntu-24.04']);
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
-    const testFiles = tracked.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$|_(test|spec)\.[cm]?[jt]sx?$/.test(f));
-    expect(testFiles.filter((f) => f.includes('debts'))).toEqual(['tests/mobile-parity-debts.test.ts']);
-    expect(readFileSync(join(repoRoot, 'tests/mobile-parity-debts.test.ts'), 'utf8')).not.toContain('ledger.json');
+    expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04']);
+    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'packages/core/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
   });
 
-  test('an Inbox pull request starts no mobile job, and a ledger row starts no macOS build', () => {
+  test('an Inbox pull request starts no mobile job', () => {
     const started = (changed: string[], pick: (file: string, job: Job) => boolean) => files.flatMap((file) => {
       const wf = workflow(file);
       const pr = wf.on.pull_request;
@@ -513,8 +456,6 @@ describe('the native app (apps/mobile)', () => {
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => (job.steps ?? []).filter((st) => st.run?.includes('scripts/mobile/')).map(() => `${file} ${id}`)),
     );
     expect(runsMobile, 'a workflow other than mobile-*.yml running scripts/mobile/').toEqual([]);
-    const macos = (_: string, job: Job) => String(job['runs-on'] ?? '').includes('macos');
-    expect(started(['apps/mobile/contract/parity/ledger.json', 'apps/mobile/contract/parity/surface.json', ...inbox], macos), 'a ledger row').toEqual([]);
   });
 });
 
@@ -522,14 +463,12 @@ describe('the Inbox\'s tests and the mobile contract', () => {
   /**
    * The only scripts/mobile/ modules a test may import, each with why. Each imports nothing but node: builtins and
    * the others here, so no Inbox change can break a test through it. Everything else there (the generators, door.ts,
-   * schema.ts, words.ts, ledger.ts, rules.ts, check.ts) reads the live product against tables only the mobile scripts
+   * schema.ts, words.ts, rules.ts, check.ts) reads the live product against tables only the mobile scripts
    * keep: that is scripts/mobile/check.ts's, in the mobile-contract workflow.
    */
   const ALLOWED: Record<string, string> = {
     'scripts/mobile/lib.ts': "paths, JSON text and emit, which a test runs on a temp folder",
     'scripts/mobile/tokens.ts': 'the color conversions, on fixed values (its CSS read is buildTokens, which a test never calls)',
-    'scripts/mobile/parity.ts': 'the ledger rules, on fixed ledgers',
-    'scripts/mobile/parity-debts.ts': 'the clock, on fixed dates',
     'scripts/mobile/flows.ts': 'the list of flow files: tests/mobile-flows.test.ts checks their citation form, and only a mobile pull request edits a flow',
   };
   /** What a test that imports one of them must not call: a generator or builder, a contract path, a read of the checkout, a check of committed files. */
@@ -545,6 +484,17 @@ describe('the Inbox\'s tests and the mobile contract', () => {
     return [['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((c) => trackedSet.has(c)) ?? base];
   });
   const testFiles = tracked.filter((f) => /\.test\.[cm]?[jt]sx?$/.test(f));
+  /** Where the generated contract lives: the phone's own folder, and the shared files the phone installs from @plannotator/core. */
+  const CONTRACT_DIRS = ['apps/mobile/contract/', 'packages/core/contract/'];
+  /** A test names a contract file by its repository path, or, inside the folder that holds `contract/`, by a relative one (`contract/door.json`, `./contract/…`, `../contract/…`). */
+  const namesContract = (f: string, src: string) => CONTRACT_DIRS.some((dir) => src.includes(dir) || (f.startsWith(dir.slice(0, -'contract/'.length)) && /['"`](?:\.{1,2}\/)*contract\//.test(src)));
+  /**
+   * The tests allowed to read a contract file, each with why. A reader here must only check that a file loads and
+   * holds one top-level key, never its generated contents, so a wire change that regenerates the contract cannot fail it.
+   */
+  const CONTRACT_READERS: Record<string, string> = {
+    'packages/core/phone-client-imports.test.ts': "resolves the phone's data paths through @plannotator/core's exports map and checks each loads as JSON with one key",
+  };
 
   test('a test imports from scripts/mobile/ only the modules that read nothing of the product, and reads no contract file', () => {
     const reaching = testFiles.flatMap((f) => importsOf(f).filter((i) => i.startsWith('scripts/mobile/') && !(i in ALLOWED)).map((i) => `${f} imports ${i}`));
@@ -556,14 +506,22 @@ describe('the Inbox\'s tests and the mobile contract', () => {
     expect(users.filter((f) => LIVE.test(code(f))), 'a test calling a generator or reading a contract file through the allowed modules').toEqual([]);
     // The picker's own tests name contract paths as changes to plan, never read them.
     const picker = (f: string) => /^scripts\/ci-[\w-]+\.test\.ts$/.test(f);
-    expect(testFiles.filter((f) => !picker(f) && code(f).includes('apps/mobile/contract/')), 'a test naming a contract file').toEqual([]);
+    expect(testFiles.filter((f) => !picker(f) && !(f in CONTRACT_READERS) && namesContract(f, code(f))), 'a test naming a contract file').toEqual([]);
+    for (const f of Object.keys(CONTRACT_READERS)) expect(namesContract(f, code(f)), `${f} is listed as a contract reader but names no contract file`).toBe(true);
   });
 
   test('the guard sees what it guards: a forbidden import, a generator call and a check of committed files', () => {
     expect(LIVE.test("expect(emit(generateDoor(), true)).toEqual([])")).toBe(true);
     expect(LIVE.test("emit(outputs, true, dir)")).toBe(false);
     expect(LIVE.test("readRepoText(OUT.schema)")).toBe(true);
-    expect(importsOf('tests/mobile-parity.test.ts')).toContain('scripts/mobile/parity.ts');
+    expect(importsOf('tests/mobile-vectors.test.ts')).toContain('scripts/mobile/lib.ts');
+    // A contract file named from anywhere by its repository path, or from inside its own package by a relative one.
+    expect(namesContract('tests/x.test.ts', "readFileSync('packages/core/contract/door.json')")).toBe(true);
+    expect(namesContract('tests/x.test.ts', "readFileSync('apps/mobile/contract/VERSION')")).toBe(true);
+    expect(namesContract('packages/core/x.test.ts', 'import door from "./contract/door.json";')).toBe(true);
+    expect(namesContract('packages/core/sub/x.test.ts', "readFileSync(new URL('../contract/words.json', import.meta.url))")).toBe(true);
+    expect(namesContract('apps/mobile/x.test.ts', "readFileSync('contract/tokens.json')")).toBe(true);
+    expect(namesContract('packages/ui/x.test.ts', "const s = 'contract/door.json';")).toBe(false);
   });
 });
 
@@ -671,10 +629,10 @@ describe('a push to main', () => {
   });
 
   test('only the marketing site, the docs and root Markdown are light; product code, skills, workflows and manifests are not', () => {
-    for (const f of ['apps/marketing/src/styles/spaces/page.css', 'apps/marketing/src/pages/index.astro', 'apps/marketing/public/assets/x.png', 'docs/agent-guides/inbox.md', 'adr/0001-x.md', 'README.md', 'AGENTS.md', 'LICENSE-MIT', '.github/assets/shot.png', 'apps/mobile/ios/App.swift']) {
+    for (const f of ['apps/marketing/src/styles/spaces/page.css', 'apps/marketing/src/pages/index.astro', 'apps/marketing/public/assets/x.png', 'docs/agent-guides/inbox.md', 'adr/0001-x.md', 'README.md', 'AGENTS.md', 'LICENSE-MIT', '.github/assets/shot.png']) {
       expect(pushLight(f), f).toBe(true);
     }
-    for (const f of ['packages/server/inbox.ts', 'apps/hook/server/index.ts', 'apps/skills/core/plannotator/SKILL.md', 'apps/opencode-plugin/commands/plannotator-review.md', 'packages/ui/README.md', '.github/workflows/test.yml', 'bun.lock', 'package.json', 'scripts/ci-affected.ts', 'apps/portal/index.html', 'apps/mobile/ios/ci.sh']) {
+    for (const f of ['packages/server/inbox.ts', 'apps/hook/server/index.ts', 'apps/skills/core/plannotator/SKILL.md', 'apps/opencode-plugin/commands/plannotator-review.md', 'packages/ui/README.md', '.github/workflows/test.yml', 'bun.lock', 'package.json', 'scripts/ci-affected.ts', 'apps/portal/index.html']) {
       expect(pushLight(f), f).toBe(false);
     }
   });
@@ -835,19 +793,14 @@ describe('the real graph', () => {
     expect(smoke('apps/marketing/src/pages/index.astro')).toBe(false);
   });
 
-  test('an ordinary Inbox change plans exactly as before beside an app change; an app change alone plans nothing', () => {
-    const keep = (p: ReturnType<typeof plan>) => ({ mode: p.mode, tests: p.tests, unit: p.unit, dom: p.dom, gates: p.gates });
-    const inbox = plan(g, { changes: [ch('packages/core/inbox-types.ts')], docsOnly: false });
-    expect(inbox.mode).toBe('subset');
-    expect(keep(plan(g, { changes: [ch('packages/core/inbox-types.ts'), ch('apps/mobile/ios/App.swift', 'A')], docsOnly: false }))).toEqual(keep(inbox));
-    const app = plan(g, { changes: [ch('apps/mobile/ios/App.swift', 'A')], docsOnly: false });
-    expect([app.mode, app.tests.length, app.unit.lanes.length, app.dom.lanes.length]).toEqual(['docs', 0, 0, 0]);
-  });
-
   test("no mobile test runs for a wire change, the window's code or the shared UI's (the contract's check is the mobile-contract workflow)", () => {
     // Picked at all: a tree-scanning mobile test would run on every pull request. tests/mobile-flows.test.ts may run
     // (the flows name the window's files it cites), but it reads only the flow files, which only a mobile PR edits.
-    const picks = (path: string) => plan(g, { changes: [ch(path)], docsOnly: false }).tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
+    // Without apps/pi-extension/generated (no vendor.sh run here), plan() adds every Pi test, which tips a change to a
+    // packages/ file over the full-lanes threshold. That fallback is not what this case is about, so then it plans on
+    // the same graph marked as vendored; the missing copies' edges reach only Pi's own tests, never tests/mobile-*.
+    const wg: Graph = generated ? g : { ...g, files: [...g.files, 'apps/pi-extension/generated/(not vendored here)'] };
+    const picks = (path: string) => plan(wg, { changes: [ch(path)], docsOnly: false }).tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
     for (const changed of ['packages/core/inbox-wire-models.ts', 'packages/core/inbox-types.ts', 'packages/core/inbox-scheduled-types.ts', 'packages/server/inbox-devices.ts', 'packages/core/inbox-delivery-line.ts', 'packages/inbox/api.ts', 'packages/inbox/sharedEvents.ts', 'packages/inbox/components/Thread.tsx', 'packages/ui/components/Viewer.tsx']) {
       expect(picks(changed), changed).toEqual([]);
     }

@@ -56,7 +56,14 @@ export const GuideGlobalCommentList: React.FC<{ globalComments: GuideGlobalComme
         {comments.map((comment) => {
           const selected = comment.id === selectedId;
           const body = (
-            <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">{comment.text}</p>
+            <>
+              {comment.quote && (
+                <p data-guide-global-comment-quote="" className="mb-1 text-xs italic text-muted-foreground line-clamp-2">
+                  {comment.quote}
+                </p>
+              )}
+              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">{comment.text}</p>
+            </>
           );
           return (
             <li key={comment.id} data-guide-global-comment={comment.id}>

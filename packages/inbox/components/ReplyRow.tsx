@@ -4,9 +4,9 @@
  */
 import type { ComponentProps } from 'react';
 import { ReplyRow as SharedReplyRow } from '@plannotator/ui/components/inbox-thread/reply/ReplyRow';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 
 export function ReplyRow(props: Omit<ComponentProps<typeof SharedReplyRow>, 'textSize'>) {
-  const textSize = useInboxTextSize();
+  const textSize = useInboxTypeKey();
   return <SharedReplyRow {...props} textSize={textSize} />;
 }

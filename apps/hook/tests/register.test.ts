@@ -645,8 +645,8 @@ describe('register', () => {
 
     expect(w.tools.map((t) => t.name)).toEqual(['plannotator_inbox', 'plannotator'])
     const registered = w.tools.find((t) => t.name === 'plannotator_inbox')
-    // Every action a real Inbox offers, in the contract's order (INBOX_TOOL_ACTIONS).
-    expect(registered?.inputSchema.properties.action.enum).toEqual(['send_message', 'read_thread', 'search', 'resolve_message', 'snooze_thread', 'thread_pulls', 'submit_guide', 'get_guide_brief'])
+    // Every action a real Inbox offers, in the contract's order (INBOX_TOOL_ACTIONS); `steps` is every agent's (2026-12-04).
+    expect(registered?.inputSchema.properties.action.enum).toEqual(['send_message', 'read_thread', 'search', 'resolve_message', 'snooze_thread', 'rename_thread', 'thread_pulls', 'submit_guide', 'get_guide_brief', 'steps'])
     expect(calls).toEqual([])
     expect([...w.files.keys()].filter((path) => path.includes('/inbox') && path !== TURNED_ON)).toEqual([])
     expect(w.runs.filter((argv) => argv.includes('inbox'))).toEqual([])
@@ -1460,6 +1460,31 @@ describe('register', () => {
     expect(second?.body.params._meta).toEqual({ 'ai.plannotator/inbox-wakes': true })
   })
 
+  // #4443. A project_path is checked with `$.fs.stat`, never a process (Claude Code's guard refuses an argv that
+  // repeats a call's text). The stat answered here has no `realPath`, as on an engine that does not know `resolve`:
+  // the folder still goes through as named, and an engine that will not look is never reported as a missing folder.
+  test('an agent-named project_path is checked in the engine: a folder goes through, a refused stat is not "missing"', async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls) })
+    let refuse = false
+    on('fs.stat', ($: any, e: any) => {
+      if (refuse) return { deny: 'not allowed' }
+      return String(e.path).replace(/\\/g, '/').endsWith('/work/api') ? { value: { kind: 'dir', size: 64, mtimeMs: 1, isLink: false } } : { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }
+    })
+    await $.session.start(SESSION)
+
+    const answer = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(answer.deny).toBeUndefined()
+    const sent = calls.find((c) => c.body?.method === 'tools/call')
+    expect(sent?.body.params.arguments.project_path).toBe('/work/api')
+    expect(w.runs.some((argv) => argv.includes('/work/api'))).toBe(false)
+
+    refuse = true
+    const refused = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(refused.deny).toContain('could not check project_path /work/api')
+    expect(refused.deny).not.toContain('is not an existing folder')
+  })
+
   test("the person's Send arrives as one plugin turn: the stable header, the fixed line, the reply verbatim, then acknowledged", async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []
     let delivered = false
@@ -1683,9 +1708,10 @@ describe('register', () => {
 // Claude Code 2.1.326 added an early-run rule to its built-in guard (cc-plugin-sec-default, Team and Enterprise
 // logins): it holds each call the model makes until the call reaches tool.run, and refuses a person's mod's process
 // run that repeats a held call (hooks/mod/early-run.ts). The mod passes such a call on at tool.call and opens it at
-// tool.run. Two plugins hear tool.run: the mod's `tool.*` hook (2.1.326-2.1.328; from 2.1.329 a glob is not raised
-// for tool.run, #3915) and the companion plugin `plannotator-run`'s hook by that name, which opens the call through
-// the mod's `$.plannotatorRun.open`. The mod names no tool.run, so this file runs on every engine; the companion,
+// tool.run. One plugin hears tool.run: the companion plugin `plannotator-run`, whose hook by that name opens the call
+// through the mod's `$.plannotatorRun.open`. The mod hooks neither tool.run (#3915) nor a `tool.*` glob (#4752: the
+// glob heard tool.run on 2.1.326-2.1.328 only, and made Claude Code report it skipped behind the guard). The mod
+// names no tool.run, so this file runs on every engine; the companion,
 // and the stand-in guards (which hook tool.run by name), are loaded from 2.1.326 only, since the kit fails a test
 // whose inline plugin an older engine refuses. scripts/test-claude-code-mod.sh checks that refusal with
 // `claude plugin validate`.
@@ -1698,8 +1724,6 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
   }
   /** The engine raises tool.run (2.1.326+); an unknown version is taken to. */
   const ENGINE_HAS_RUN = CLAUDE_CODE_VERSION ? atLeast(CLAUDE_CODE_VERSION, '2.1.326') : true
-  /** A `tool.*` hook still hears tool.run (2.1.326-2.1.328); undefined when the version is unknown. */
-  const GLOB_HEARS_RUN = CLAUDE_CODE_VERSION ? ENGINE_HAS_RUN && !atLeast(CLAUDE_CODE_VERSION, '2.1.329') : undefined
   /** The companion plugin as the marketplace ships it (apps/hook-run). */
   const COMPANION = { name: 'plannotator-run', register: companionRegister }
   /** A test's inline plugins, where the engine has tool.run; none before (the mod alone). */
@@ -1767,8 +1791,7 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
   // tool.call hooks, classic.PreToolUse, the permission check, the plugins' tool.run hooks, then the test's own
   // tool.call hook, which stands for the tool itself. The stand-in holds the call from its tool.call to its tool.run
   // and refuses any start that repeats it meanwhile, so one refused start and then one launch prove that the mod
-  // passed the call on at tool.call and opened it at tool.run, once, though on 2.1.326-2.1.328 both the mod's
-  // `tool.*` hook and the companion hear it.
+  // passed the call on at tool.call and the companion's hand-over opened it at tool.run, once.
   test('held by the guard, both plugins: refused once at tool.call and passed on, then opened once at tool.run; the tool and a taken-over Bash command', { plugins: fromRun(EARLY_RUN_GUARD, COMPANION) }, async ($: any, on: any) => {
     const w = world(on)
     const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
@@ -1859,10 +1882,11 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     )
   })
 
-  // The control: the same held calls with the mod alone (a person who has only the main plugin). On 2.1.326-2.1.328
-  // the mod's `tool.*` hook opens each once; from 2.1.329 nothing of the mod hears tool.run and the call reaches the
-  // tool itself (#3915), which is why the companion is needed there, and why the tests above prove it opened them.
-  test('held by the guard, the mod alone: opened once by its tool.* hook on 2.1.326-2.1.328, not opened from 2.1.329', { plugins: fromRun(EARLY_RUN_GUARD) }, async ($: any, on: any) => {
+  // The control: the same held calls with the mod alone (a person who has only the main plugin). Nothing of the mod
+  // hears tool.run on any engine (no glob since #4752, an accepted cost on 2.1.326-2.1.328), so the call reaches the
+  // tool itself: the tool's "no hook answered", the Bash command run as written. That is why the companion is
+  // needed, and why the tests above prove it opened them.
+  test('held by the guard, the mod alone: never opened at tool.run, on any engine', { plugins: fromRun(EARLY_RUN_GUARD) }, async ($: any, on: any) => {
     const w = world(on)
     const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').length
     if (!raisesToolRun($)) return
@@ -1877,26 +1901,25 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     const taken = await $.tool.call({ tool: 'Bash', command: 'plannotator annotate todo.md --gate' })
     const tool = typeof opened.result === 'string' && opened.result.includes('Opened notes.md')
     const bash = String(taken.result?.stdout ?? '').includes('Opened todo.md')
-    if (GLOB_HEARS_RUN === undefined) return
     expect(`the mod alone on ${CLAUDE_CODE_VERSION}: tool opened ${tool}, Bash opened ${bash}, launches ${launches()}, reached the tool ${ran.length}`).toBe(
-      GLOB_HEARS_RUN
-        ? `the mod alone on ${CLAUDE_CODE_VERSION}: tool opened true, Bash opened true, launches 2, reached the tool 0`
-        : `the mod alone on ${CLAUDE_CODE_VERSION}: tool opened false, Bash opened false, launches 0, reached the tool 2`,
+      `the mod alone on ${CLAUDE_CODE_VERSION}: tool opened false, Bash opened false, launches 0, reached the tool 2`,
     )
   })
 
-  // Review M2. The engine picks a module's hooks for an event by pattern, so a `tool.*` hook is in the chain of every
-  // tool.* event, and a guard that sends one past the user tier makes Claude Code report that hook skipped there,
-  // matcher or not (as #2243 found for classic hooks). The real guard does so with an organization's tools'
-  // tool.describe (and tool.offer, after 2.1.327). The mod's run hook is such a glob (`tool.*` on RUN_MATCHER, so
-  // that Claude Code 2.1.287-2.1.325 load the module), so it is reported too, as the probe is: a `tool.*` hook whose
-  // matcher names a key the event lacks (`tool_use_id`). The companion's `tool.run` hook is not in that chain.
+  // #4752 (reversing review M2's decision to keep the glob, owner, 2026-12-08). The engine picks a module's hooks for
+  // an event by pattern, so a `tool.*` hook is in the chain of every tool.* event, and a guard that sends one past the
+  // user tier makes Claude Code report that hook skipped there, matcher or not (as #2243 found for classic hooks).
+  // The real guard does so with an organization's tools' tool.describe and tool.offer, so with the mod's old run glob
+  // every session on a Team or Enterprise login printed "plannotator: its tool.offer hook was skipped" and "its
+  // tool.describe hook was skipped". The probe shows the report still happens for a glob: a `tool.*` hook whose
+  // matcher names a key the event lacks (`tool_use_id`). The mod has no glob now, and the companion's `tool.run` hook
+  // is not in that chain, so neither is reported.
   const DESCRIBE_GUARD = {
     name: 'describe-standin',
     tier: 'prepend' as const,
     register(on: any) {
       on('tool.*', async ($: any, e: any, next: any) => {
-        if (next.event !== 'tool.describe') return next(e)
+        if (next.event !== 'tool.describe' && next.event !== 'tool.offer') return next(e)
         const result = await next.to(e, 'append')
         for (const link of next.trace) if (link.outcome === 'skipped') await $.ui.log(`passed by: ${link.plugin} ${next.event}`)
         return result
@@ -1910,7 +1933,7 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     },
   }
 
-  test("a guard that sends an organization tool's tool.describe past the user tier reports each tool.* hook skipped, the mod's among them, and not the companion", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE, ...fromRun(COMPANION)] }, async ($: any, on: any) => {
+  test("a guard that sends an organization tool's tool.describe past the user tier reports the probe's glob skipped, not the mod nor the companion", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE, ...fromRun(COMPANION)] }, async ($: any, on: any) => {
     const w = world(on)
     // `$.tool.describe` is among the engine's own calls from 2.1.318 at the latest: there the case must run.
     const describes = typeof $.tool?.describe === 'function'
@@ -1921,12 +1944,24 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
 
     await $.tool.describe({ tool: 'mcp__org_tools__lookup', description: 'Looks a record up.', provider: { plugin: 'matcher-probe', tier: 'user' } })
 
-    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.describe', 'passed by: plannotator tool.describe'])
+    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.describe'])
+  })
+
+  test("a guard that sends an organization tool's tool.offer past the user tier reports the probe's glob skipped, not the mod nor the companion", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE, ...fromRun(COMPANION)] }, async ($: any, on: any) => {
+    const w = world(on)
+    // Engines without `$.tool.offer` cannot raise the event, so there is nothing to report.
+    if (typeof $.tool?.offer !== 'function') return
+    on('tool.offer', () => ({ isOffered: true }))
+    await $.session.start(SESSION)
+
+    await $.tool.offer({ tool: 'mcp__org_tools__lookup', provider: { plugin: 'matcher-probe', tier: 'user' } })
+
+    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.offer'])
   })
 })
 
 // What waits on the person where the session runs (hooks/mod/terminal-prompts.ts), for the Inbox's Agents list. The
-// mod reads it only from hooks it has anyway (tool.call, the Bash-matched tool.check, the matched run hook),
+// mod reads it only from hooks it has anyway (tool.call, the Bash-matched tool.check, the companion's run hand-over),
 // never with a wildcard or a hook on another tool's permission (an engine refuses two matcherless `tool.*` hooks, and
 // a hook there changes how other tools' prompts behave). The failures this guards on each engine of test.yml's
 // matrix: a question's answer, a Bash call's result or a Bash verdict reaching the caller changed (the mod only

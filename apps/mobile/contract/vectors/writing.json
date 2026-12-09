@@ -586,7 +586,11 @@
     {
       "text": "@Café",
       "caret": 5,
-      "trigger": null
+      "trigger": {
+        "query": "café",
+        "from": 0,
+        "to": 5
+      }
     },
     {
       "text": "two @ats @a@b",

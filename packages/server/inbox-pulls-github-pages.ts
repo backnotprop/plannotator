@@ -321,3 +321,27 @@ export function createDetailsKeep(max: number = GH_DETAILS_KEPT) {
     },
   };
 }
+
+/** PRs read by number in one call (`readGithubPullsByNumber`). */
+export const GH_BY_NUMBER_MAX = 50;
+const REPO_PART = /^[A-Za-z0-9_.-]{1,100}$/;
+
+/**
+ * Open PRs read by repository and number (`GH_PULL_ROW`), at most `GH_BY_NUMBER_MAX`: the ones the person chose that
+ * no list search reads. A PR GitHub no longer finds is left out; `failed`: the call had no answer.
+ */
+export async function readGithubPullsByNumber(call: (args: string[]) => Promise<RefCommandResult>, host: string, refs: readonly { repo: string; number: number }[]): Promise<{ nodes: Json[]; failed: RefCommandResult | null }> {
+  const asked = refs
+    .filter(({ repo, number }) => Number.isSafeInteger(number) && number > 0 && repo.split("/").length === 2 && repo.split("/").every((part) => REPO_PART.test(part)))
+    .slice(0, GH_BY_NUMBER_MAX);
+  if (asked.length === 0) return { nodes: [], failed: null };
+  const vars = asked.flatMap((_, i) => [`$o${i}: String!`, `$n${i}: String!`]).join(", ");
+  const body = asked.map(({ number }, i) => `\n  k${i}: repository(owner: $o${i}, name: $n${i}) { pullRequest(number: ${number}) { ${GH_PULL_ROW} } }`).join("");
+  const query = `query InboxPullsKept(${vars}) {\n  viewer { login }\n  rateLimit { cost remaining resetAt }${body}\n}`;
+  const args = ["api", "graphql", "--hostname", host, "-f", `query=${query}`, ...asked.flatMap(({ repo }, i) => ["-f", `o${i}=${repo.split("/")[0]}`, "-f", `n${i}=${repo.split("/")[1]}`])];
+  const result = await call(args).catch((): RefCommandResult => ({ stdout: "", stderr: "threw", exitCode: 1 }));
+  const answer = answerOf(result);
+  if (!answer) return { nodes: [], failed: result };
+  const nodes = asked.map((_, i) => obj(obj(answer.data[`k${i}`]).pullRequest)).filter((node) => node.state === "OPEN");
+  return { nodes, failed: null };
+}

@@ -1,4 +1,5 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { RowActsContext, type RowActs } from './rowActs';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
@@ -233,16 +234,49 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   // one it opens on): a row the trigger refuses leaves the next right-click at the menu.
   const request = props.snoozeRequest;
   const seenRequest = useRef(request?.n ?? 0);
+  /** The row's menu opened at its Snooze times, at a point (H: under the row's start; a hover's clock: under the clock). */
+  const openTimes = (id: string, at?: { x: number; y: number }, times = true) => {
+    const button = buttonFor(id);
+    if (!button) return;
+    const rect = button.getBoundingClientRect();
+    const point = at ?? { x: rect.left + 24, y: rect.bottom };
+    const opened = !button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: point.x, clientY: point.y }));
+    if (opened && times) setSnoozeView('times');
+  };
   useEffect(() => {
     if (!request || request.n === seenRequest.current) return;
     seenRequest.current = request.n;
-    const button = buttonFor(request.id);
-    if (!button) return;
-    const rect = button.getBoundingClientRect();
-    const opened = !button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: rect.left + 24, clientY: rect.bottom }));
-    if (opened) setSnoozeView('times');
+    openTimes(request.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request?.id, request?.n]);
+  // The rows' hover actions (rowActs.ts): what this menu offers a row, its Archive, and its Snooze times.
+  const latestActs = useRef({ props, follow: menu.follow, openTimes });
+  useLayoutEffect(() => {
+    latestActs.current = { props, follow: menu.follow, openTimes };
+  });
+  const rowActs = useMemo<RowActs>(
+    () => ({
+      offers: (row) => {
+        const p = latestActs.current.props;
+        if (p.disabled) return { archive: false, snooze: false };
+        const canSnooze = p.onSnooze !== undefined && ((p.snoozesOf?.(row) ?? true) || !!p.snoozeBlockedOf?.(row));
+        const offered = rowMenuActions(row, p.canMarkRead, null, p.sectionOf?.(row.thread_id) ?? null, canSnooze, false);
+        return { archive: offered.includes('archive'), snooze: offered.includes('snooze') };
+      },
+      archive: (row) => {
+        // The row leaves at once even beside an open thread (archiveLeave.ts), and no menu close puts focus back:
+        // focus that fell with the button goes to the row in its slot.
+        latestActs.current.follow(row.thread_id, true);
+        latestActs.current.props.onAction(row, 'archive');
+      },
+      snooze: (row, from) => {
+        // A row whose machine must update first: the menu itself, whose Snooze says so (as a right-click shows it).
+        const rect = from.getBoundingClientRect();
+        latestActs.current.openTimes(row.thread_id, { x: rect.left, y: rect.bottom + 4 }, !latestActs.current.props.snoozeBlockedOf?.(row));
+      },
+    }),
+    [],
+  );
   // Hide pull request names how many (and "merge request" on GitLab).
   const labelOf = (action: RowMenuAction) => (action === 'hide-pulls' && target ? hideKeysWords(target.hide_pulls ?? []) : LABELS[action].label);
   const item = (action: RowMenuAction) =>
@@ -288,7 +322,9 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
           menu.trigger.onPointerDown?.(event);
           pressRow(event);
         }}>
-        <RowDragHelp.Provider value={dragOff ? null : THREAD_DRAG_HELP_ID}>{props.children}</RowDragHelp.Provider>
+        <RowActsContext.Provider value={rowActs}>
+          <RowDragHelp.Provider value={dragOff ? null : THREAD_DRAG_HELP_ID}>{props.children}</RowDragHelp.Provider>
+        </RowActsContext.Provider>
       </ContextMenu.Trigger>
       <ListDrops body={body} rowOf={props.rowOf} sectionOf={props.sectionOf} canMarkRead={props.canMarkRead} prioritizesOf={props.prioritizesOf} onAction={props.onAction} picks={props.picks} follow={menu.follow} off={dragOff} />
       <ContextMenu.Portal container={portal ?? undefined}>
@@ -405,7 +441,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                 )}
                 {/* Pin thread first, then Add to Priority, then Add tag (and Remove from, in a tag's list), in their own group. */}
                 {pinning.map(item)}
-                {target && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}
+                {/* Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). */}
+                {target && !tags?.unused && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}
                 {removable && target && (
                   <Menu.Item className="ib-pmi" label={`Remove from ${removable.name}`} onClick={() => {
                       // Out of the tag's list: focus goes to the row now in its slot.
@@ -418,7 +455,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                     </span>
                   </Menu.Item>
                 )}
-                {(pinning.length > 0 || (target && tags?.can(target.thread_id))) && <Menu.Separator className="ib-pm-sep" />}
+                {(pinning.length > 0 || (target && !tags?.unused && tags?.can(target.thread_id))) && <Menu.Separator className="ib-pm-sep" />}
                 {/* Mention in reply (approval "inbox-drag-threads"): first in the group on a phone's sheet, last on a computer. */}
                 {props.phone && target && <MentionMenuItem rows={[target]} phone />}
                 {/* Rename… leads the copies, as in the thread's ⋯ (CopyMenus.tsx), where the thread's machine takes it. */}

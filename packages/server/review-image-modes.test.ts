@@ -8,7 +8,8 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -191,6 +192,70 @@ describe('image diffs read both sides in each review mode', () => {
       expect(await read(server.url, payload.snapshotId, 'old')).toEqual(MAIN);
       expect(await read(server.url, payload.snapshotId, 'new')).toEqual(BRANCH);
       expect(fake.calls.some((c) => c.args.some((a) => a.includes(`/contents/shot.png?ref=${head}`)))).toBe(true);
+    }, 30_000);
+
+    test(`${runtime}: a PR's Git LFS image reads both sides from the local checkout's LFS cache`, async () => {
+      await environment();
+      const repo = tempDir('plannotator-image-modes-lfs-');
+      git(repo, ['init', '-q']);
+      git(repo, ['branch', '-M', 'main']);
+      git(repo, ['config', 'user.email', 'test@example.com']);
+      git(repo, ['config', 'user.name', 'Test']);
+      // What `git lfs` leaves behind: a pointer in git, the bytes in .git/lfs/objects.
+      const cache = (bytes: Uint8Array) => {
+        const oid = createHash('sha256').update(bytes).digest('hex');
+        const dir = join(repo, '.git', 'lfs', 'objects', oid.slice(0, 2), oid.slice(2, 4));
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, oid), bytes);
+        return `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${bytes.length}\n`;
+      };
+      writeFileSync(join(repo, 'shot.png'), cache(MAIN));
+      git(repo, ['add', '-A']);
+      git(repo, ['commit', '-q', '-m', 'main']);
+      const base = git(repo, ['rev-parse', 'HEAD']).trim();
+      git(repo, ['checkout', '-q', '-b', 'feature']);
+      writeFileSync(join(repo, 'shot.png'), cache(BRANCH));
+      git(repo, ['add', '-A']);
+      git(repo, ['commit', '-q', '-m', 'feature']);
+      const head = git(repo, ['rev-parse', 'HEAD']).trim();
+      const fake = createFakePRRuntime();
+      setRuntime(fake.runtime);
+      const prMetadata: PRMetadata = {
+        platform: 'github',
+        host: 'github.invalid',
+        owner: 'acme',
+        repo: 'widgets',
+        number: 8,
+        title: 'LFS screenshot',
+        author: 'someone',
+        baseBranch: 'main',
+        headBranch: 'feature',
+        baseSha: base,
+        headSha: head,
+        mergeBaseSha: base,
+        url: 'https://github.invalid/acme/widgets/pull/8',
+      };
+      // A PR review with a local checkout (`--local`): no gitContext, the
+      // checkout is agentCwd, and it is always git.
+      const server = await start({
+        rawPatch: git(repo, ['diff', base, head]),
+        gitRef: 'PR #8',
+        htmlContent: '<html></html>',
+        prMetadata,
+        agentCwd: repo,
+      });
+      stops.push(() => server.stop());
+      const payload = (await fetch(`${server.url}/api/diff`).then((r) => r.json())) as { snapshotId: string; lfsImagePreviewSupported?: boolean; imageSizes?: Record<string, unknown> };
+      expect(payload.lfsImagePreviewSupported).toBe(true);
+      // The card reserves the pictures' real size before they load, as for any image.
+      const sizes = { old: { bytes: MAIN.length, width: 4, height: 4 }, new: { bytes: BRANCH.length, width: 6, height: 4 } };
+      expect(payload.imageSizes?.['shot.png']).toEqual(sizes);
+      const route = await fetch(`${server.url}/api/review-image-sizes?snapshot=${encodeURIComponent(payload.snapshotId)}`).then((r) => r.json()) as { sizes: Record<string, unknown> };
+      expect(route.sizes['shot.png']).toEqual(sizes);
+      expect(await read(server.url, payload.snapshotId, 'old')).toEqual(MAIN);
+      expect(await read(server.url, payload.snapshotId, 'new')).toEqual(BRANCH);
+      // Read from the local cache: nothing was fetched from the platform.
+      expect(fake.calls.some((c) => c.args.some((a) => a.includes('/contents/shot.png')))).toBe(false);
     }, 30_000);
   }
 });
