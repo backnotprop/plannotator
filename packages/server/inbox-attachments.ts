@@ -59,6 +59,7 @@ import { byteRangeResponse, decideByteRange, handleRangeStream } from "./inbox-b
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { deleteOldArchived, oldArchivedPreview } from "./inbox-old-archived";
 import { createHtmlAssetRegistry } from "./html-assets";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
@@ -717,6 +718,19 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (body instanceof Response) return body;
       store.deleteProject(deleteProject[1]!);
       return json({ ok: true, store: store.diskUsage() });
+    }
+
+    // Settings → Storage's "Delete old archived threads" (inbox-old-archived.ts): what each age would delete, then the delete.
+    if (path === "/api/inbox/settings/storage/old-archived") {
+      if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
+      return json(oldArchivedPreview(store, Date.now()));
+    }
+    if (path === "/api/inbox/settings/storage/old-archived/delete") {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      return json({ ok: true, ...deleteOldArchived(store, body.days, Date.now()), store: store.diskUsage() });
     }
 
     return null;

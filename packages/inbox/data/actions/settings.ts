@@ -48,6 +48,7 @@ export function useSettingsSaves(
   // (`event: capabilities`), and no frame replays it, so the settings are read again.
   useEffect(() => onInboxReconnected(() => void refreshSettings()), [refreshSettings]);
   adoptSplitView = (on) => setSettings((s) => (s ? ({ ...s, split_view: { on } } as SettingsModel) : s));
+  oldArchivedHost = { adoptStore, readStore, refreshList, setError: setSettingsError };
   const toggleTool = (host: AgentToolHost, next: boolean) =>
     saveSetting(
       (s) => ({ ...s, inbox_tool: { ...s.inbox_tool, hosts: { ...s.inbox_tool.hosts, [host]: next } } }),
@@ -158,6 +159,34 @@ export function useSettingsSaves(
 
 /** App's settings take a saved thread panes switch through this (set where App runs `useSettingsSaves`). */
 let adoptSplitView: ((on: boolean) => void) | null = null;
+
+/** What "Delete old archived threads" hands its answer to, as Delete from Inbox does (set where App runs `useSettingsSaves`). */
+let oldArchivedHost: {
+  adoptStore: (store: InboxStorageModel) => void;
+  readStore: () => void;
+  refreshList: (adopt: boolean) => Promise<unknown>;
+  setError: (error: string | null) => void;
+} | null = null;
+
+/**
+ * Settings → Storage's "Delete old archived threads" (#4776): the archived threads whose last message is older than
+ * `days`, in every project, through the server's own thread delete. Then exactly what Delete from Inbox does after one
+ * thread: the sizes from the answer, the list read again, a failure said in Settings' error line with the sizes read
+ * again.
+ */
+export async function deleteOldArchived(days: number): Promise<void> {
+  const host = oldArchivedHost;
+  host?.setError(null);
+  try {
+    const answer = await post<{ thread_ids: string[]; store: InboxStorageModel }>(inboxUrl('/settings/storage/old-archived/delete'), { days });
+    for (const thread of answer.thread_ids) noteDeletedHere({ thread });
+    host?.adoptStore(answer.store);
+  } catch (cause) {
+    host?.setError(cause instanceof Error ? cause.message : String(cause));
+    host?.readStore();
+  }
+  await host?.refreshList(true);
+}
 
 /**
  * Settings → General → Appearance → thread panes (config.json `inboxSplitView`, off by default). The save's own answer
