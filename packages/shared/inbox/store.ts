@@ -120,6 +120,7 @@ import {
   inboxScriptAuthor,
   inboxSessionlessSend,
   inboxTagsOnly,
+  inboxUnstartedJoin,
   inboxWordsDefault,
   inboxRemovedNow,
   inboxCanRemove,
@@ -2699,7 +2700,9 @@ export class InboxStore {
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
-    const recipients = lastReal.author.kind === "person" && hasTags(lastReal) ? this.recipientsOf(lastReal) : null;
+    // None left (its only tag a "Start a new one" session not started yet, `inboxUnstartedJoin`): read as untagged.
+    const tagged = lastReal.author.kind === "person" && hasTags(lastReal) ? this.recipientsOf(lastReal) : null;
+    const recipients = tagged && tagged.length > 0 ? tagged : null;
     const taggedChecked = (list: InboxSentRecipient[]): string | null => {
       const awaited = list.filter((r) => r.wakes || r.owner);
       // No owner and nothing that wakes (only agents that read the Inbox through MCP):
@@ -8227,6 +8230,8 @@ export class InboxStore {
       out.push({ host: owner.host, session: owner.session, owner: true, wakes, delivered_at: message.delivery?.at ?? read });
     }
     for (const tag of message.tags ?? []) {
+      // A "Start a new one" session that has not started is no recipient until it starts (`inboxUnstartedJoin`).
+      if (inboxUnstartedJoin(tag)) continue;
       out.push({ host: tag.host, session: tag.session, ...(tag.name ? { name: tag.name } : {}), owner: false, wakes: tag.wakes, delivered_at: tag.delivery?.at ?? null });
     }
     return out;
@@ -8253,7 +8258,7 @@ export class InboxStore {
     for (const message of messages) {
       if (message.author.kind === "agent") add(message.author.host ?? null, message.author.session, message.author.name);
       else if (message.started_by_person && message.to) add(message.to.host, message.to.session);
-      for (const tag of message.tags ?? []) add(tag.host, tag.session, tag.name);
+      for (const tag of message.tags ?? []) if (!inboxUnstartedJoin(tag)) add(tag.host, tag.session, tag.name);
     }
     return out;
   }

@@ -6,11 +6,11 @@
  * draws no session before it started; its run line under the reply (JoinedRunLine.tsx) says Starting… or the failure.
  * Once it started, the three read as for any session the person added.
  */
-import type { InboxMessageWire, InboxTag } from '@plannotator/core/inbox-types';
+import { inboxUnstartedJoin, type InboxMessageWire, type InboxTag } from '@plannotator/core/inbox-types';
 import { messageTags } from '../tags';
 
-/** A joined tag whose session has not started (its launch's placeholder). */
-export const unstartedJoin = (tag: Pick<InboxTag, 'joined' | 'session'>): boolean => tag.joined === true && tag.session.startsWith('launch:');
+/** A joined tag whose session has not started (its launch's placeholder): core's `inboxUnstartedJoin`. */
+export const unstartedJoin = inboxUnstartedJoin;
 
 /** The person's message's tags as its header and delivery lines read them: without a session not started yet. */
 export function startedTags(message: InboxMessageWire): InboxTag[] {

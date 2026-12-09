@@ -272,6 +272,16 @@ export function inboxTagsOnly(
   return !(answers?.author.kind === "agent" && answers.author.session);
 }
 
+/**
+ * A reply's "Start a new one" tag before its session started (still starting, or its start failed): its joined tag
+ * still holds the launch's placeholder, `launch:<id>`, until the store moves it to the real session. Until then it is
+ * no thread session and no recipient: the thread's sessions (the window's and the row's), the To list and a Sent
+ * row's "N of M delivered" all pass it over, so a session that never starts never counts or holds a tick open.
+ */
+export function inboxUnstartedJoin(tag: { joined?: boolean; session: string }): boolean {
+  return tag.joined === true && tag.session.startsWith("launch:");
+}
+
 /** What a person reads for a script's post (`inboxScriptAuthor`): the window, and the phone's push. Agents read "An agent". */
 export const INBOX_SCRIPT_AUTHOR_NAME = "Script";
 

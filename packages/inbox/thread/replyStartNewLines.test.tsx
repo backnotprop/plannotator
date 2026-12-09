@@ -3,7 +3,8 @@
  * (replyStartNew.fixture.tsx). What this catches: the closed box saying "2 agents" where Send also starts a session
  * (the pill names the new one by its row's name; a phone shows its "+" mark), or keeping that face once it is unticked;
  * a session still starting, or whose start failed, read as one that exists: a "Queued …" line for it under the reply,
- * "You added" above it, "tagged" in its header (thread/joinedStart.ts); and, once it started, any of the three missing.
+ * "You added" above it, "tagged" in its header (thread/joinedStart.ts); once it started, any of the three missing; and,
+ * once it stopped, its "stopped" line kept under the old reply for good (JoinedRunLine.tsx).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -66,7 +67,7 @@ function joinedReply(session: string): InboxMessageWire {
     launch: { id: LAUNCH, agent: 'codex', joins: true, folder: PROJECT.root, session_ref: started ? 'ref' : null, started_at: AT, ...(started ? { session } : {}) },
   } as unknown as InboxMessageWire;
 }
-const runOf = (state: 'starting' | 'failed') => ({ launch_id: LAUNCH, agent: 'codex', state, since: '2026-11-01T10:50:01.000Z', project: 'harbor', cause: null }) as unknown as InboxRun;
+const runOf = (state: 'starting' | 'failed' | 'stopped') => ({ launch_id: LAUNCH, agent: 'codex', state, since: '2026-11-01T10:50:01.000Z', project: 'harbor', cause: null }) as unknown as InboxRun;
 
 for (const state of ['starting', 'failed'] as const) {
   test.skipIf(!hasDom)(`a joined session that ${state === 'starting' ? 'is still starting' : 'did not start'}: its run line only; no delivery line, "You added" or "tagged" for it`, async () => {
@@ -93,4 +94,12 @@ test.skipIf(!hasDom)('once it started and took the reply: "You added Codex", "ta
   expect(article.querySelector('[data-tagged-names]')?.textContent).toContain('Codex');
   await until(() => article.querySelector('[data-tag-line="ses_codex"]') !== null, 'its line');
   expect(article.querySelector('[data-tag-line="ses_codex"]')!.textContent).toContain('Delivered to Codex');
+});
+
+test.skipIf(!hasDom)('once it started and later stopped, its reply draws no line for it: an old reply never says it stopped for good', async () => {
+  world.thread = () => ({ ...TWO_AGENTS(), messages: [...TWO_AGENTS().messages, joinedReply('ses_codex')], joined_runs: { [JOINED]: runOf('stopped') } });
+  await openThread(false, null);
+  await until(() => q(`[data-message-article="${JOINED}"]`) !== null, 'the reply');
+  await until(() => q('[data-tag-line="ses_codex"]') !== null, 'its delivery line');
+  expect(q(`[data-joined-run="${JOINED}"]`)).toBeNull();
 });
