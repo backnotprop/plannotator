@@ -327,12 +327,16 @@ test.skipIf(!hasDom)('a pane too narrow for its comments column waits folded, as
     expect(held.classList.contains('ib-fold')).toBe(true);
     expect(held.querySelector('.ib-apanel')).toBeNull();
     const waitingHead = headControls(held.querySelector('.ib-vhead')!);
+    // The from line too: in a tight head its width squeezes the controls, so the held one is the pane's own words.
+    const waitingFrom = held.querySelector('[data-header-from]')!.textContent;
+    expect(waitingFrom).not.toBe('');
 
     await act(async () => answerFiles!());
     await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
     const pane = document.querySelector<HTMLElement>('[data-attachment-pane]')!;
     expect(pane.classList.contains('ib-fold')).toBe(true);
     expect(headControls(pane.querySelector('.ib-vhead')!)).toEqual(waitingHead);
+    expect(pane.querySelector('[data-header-from]')!.textContent).toBe(waitingFrom);
   } finally {
     restore();
   }

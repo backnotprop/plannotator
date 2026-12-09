@@ -1,6 +1,6 @@
 import { HtmlSurfaceControls } from '@plannotator/ui/components/HtmlSurfaceControls';
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
-import type { InboxAttachment, InboxAttachmentState, InboxInlineImage } from '@plannotator/core/inbox-attachments';
+import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type InboxInlineImage } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
 import { ArtifactPinButton } from '../components/ArtifactPinButton';
@@ -13,6 +13,7 @@ import { Tip } from '../components/Tip';
 import { ViewHead } from '../components/ViewHead';
 import { fileDraftKey } from '../fileCommentDrafts';
 import { useInboxFileSource } from '../fileSource';
+import { whenTime } from '../format';
 import { Icon } from '../icons';
 import { useNarrowerThan } from '../narrower';
 import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
@@ -80,6 +81,9 @@ export interface FilePanePendingProps {
   exitCloses: boolean;
   messages: readonly InboxMessageWire[];
   fileId: string;
+  /** Who the thread's files are from and where (the pane's `agent`, `projectName`): the head's from line, as the pane draws it. */
+  agent: string;
+  projectName: string;
   pin: { threadId: string; key: string };
   /** The pane's Open in (Thread.tsx `openIn`). */
   openIn: OpenInSurface | undefined;
@@ -163,6 +167,8 @@ export function FilePanePending(props: FilePanePendingProps) {
       {node}
     </span>
   );
+  // The head's from line, as AttachmentPane words it (a tight head shrinks its controls around it: the same width now).
+  const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${message.author.kind === 'person' ? 'You' : props.agent} · ${whenTime(record.sent_at)}` : `from ${props.agent} in ${props.projectName}`);
   const pin = <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={record.name} surface="bar" big={phone && full} />;
   const downloadName = `Download ${record.name}`;
   // The picture's or the film's comment row, where its view draws it: in full screen's composer (AttachmentPane gives
@@ -213,7 +219,7 @@ export function FilePanePending(props: FilePanePendingProps) {
           pending
         />
       ) : (
-        <ViewHead name={record.name} showName={!multi} from="" folded={folded} fullLocked={locked} onKeepView={props.onSide} onFull={props.onFull} onClose={props.onClose}>
+        <ViewHead name={record.name} showName={!multi} from={fromWords} folded={folded} fullLocked={locked} onKeepView={props.onSide} onFull={props.onFull} onClose={props.onClose}>
           {/* The file's own controls, in their places from the first frame (AttachmentPane's head), inert until it comes. */}
           {waiting(
             <>
