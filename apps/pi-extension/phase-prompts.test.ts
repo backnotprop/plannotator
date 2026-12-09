@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HISTORY_HOSTS, historyAnswer, type HistoryHost } from "../../tests/helpers/pi-session-history.ts";
-import { saveConfig } from "./generated/config.ts";
 import plannotator, { PROJECT_TRUST_CAPABILITY_WARNING } from "./index.ts";
 
 type Handler = (event: unknown, context: ReturnType<typeof createContext>) => unknown;
@@ -964,12 +963,8 @@ for (const history of HISTORY_HOSTS) {
 	});
 }
 
-describe("HTML plans (displayOptions.planFormat)", () => {
-	afterEach(() => {
-		saveConfig({ displayOptions: { planFormat: "markdown" } });
-	});
-
-	async function planningRuntime() {
+describe("HTML plans", () => {
+	test("the planning gate takes .html and .htm plans as well as markdown, and names them when it refuses", async () => {
 		const cwd = makeWorkspace();
 		const runtime = createRuntime();
 		const context = createContext({ cwd });
@@ -979,28 +974,7 @@ describe("HTML plans (displayOptions.planFormat)", () => {
 			(await runtime.run("tool_call", context, { toolName: "write", input: { path } }))[0] as
 				| { block: true; reason: string }
 				| undefined;
-		return { runtime, context, gate };
-	}
 
-	test("off: planning asks for markdown and the gate refuses an HTML plan", async () => {
-		saveConfig({ displayOptions: { planFormat: "markdown" } });
-		const { runtime, context, gate } = await planningRuntime();
-
-		expect((await startAgent(runtime, context))?.message?.content).not.toContain("HTML PLANS ON");
-		expect(await gate("PLAN.md")).toBeUndefined();
-		const blocked = await gate("plans/x.html");
-		expect(blocked?.block).toBe(true);
-		expect(blocked?.reason).toContain("markdown files (.md, .mdx)");
-	});
-
-	test("on: planning asks for a self-contained HTML page and the gate takes .html and .md", async () => {
-		saveConfig({ displayOptions: { planFormat: "html" } });
-		const { runtime, context, gate } = await planningRuntime();
-
-		const content = (await startAgent(runtime, context))?.message?.content ?? "";
-		expect(content).toContain("[PLANNOTATOR - PLANNING PHASE]");
-		expect(content).toContain("HTML PLANS ON");
-		expect(content).toContain('<input type="checkbox">');
 		expect(await gate("plans/x.html")).toBeUndefined();
 		expect(await gate("PLAN.htm")).toBeUndefined();
 		expect(await gate("PLAN.md")).toBeUndefined();

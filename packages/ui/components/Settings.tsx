@@ -679,20 +679,6 @@ function HtmlAnnotateStartupSetting() {
   );
 }
 
-function HtmlPlansSetting() {
-  const format = useConfigValue('planFormat');
-  return (
-    <div data-plan-format-setting>
-      <ToggleSwitch
-        checked={format === 'html'}
-        onChange={(on) => configStore.set('planFormat', on ? 'html' : 'markdown')}
-        label="Write plans as HTML"
-        description="Plan mode asks the agent for a self-contained HTML page instead of markdown. Markdown plans still open as markdown."
-      />
-    </div>
-  );
-}
-
 export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange, onIdentityChange, origin, mode = 'plan', annotateParity = false, onUIPreferencesChange, onPermissionModeChange, externalOpen, externalTab, externalSection, onExternalClose, aiProviders = [], gitUser, autoUpdateSetting, updateCheckSetting, cookieHostSetting, packageChangesSetting, agentToolSetting, onAgentToolChange, sinceBaseUnavailable, isCompactTouchLayout = false, onDetectObsidianVaults, agentTerminalAvailable = false, webmcpAvailable = false, hideEnterSavesComment = false, hideRepoOwnerSetting = false, showDocumentTextSize = false, showDocumentFont = false, showHtmlAnnotateStartup = false }) => {
   const webmcpTools = useWebMcpToolsEnabled();
   const autoUpdate = useConfigValue('autoUpdate');
@@ -1328,14 +1314,6 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                             />
                           </button>
                         </div>
-                      </>
-                    )}
-
-                    {/* HTML plans (Pi only for now) */}
-                    {origin === 'pi' && mode === 'plan' && (
-                      <>
-                        <div className="border-t border-border" />
-                        <HtmlPlansSetting />
                       </>
                     )}
 

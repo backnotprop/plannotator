@@ -1214,7 +1214,6 @@ const DISPLAY_OPTION_TYPES = {
   taterMode: "boolean",
   inputMethod: "string",
   htmlAnnotateOnStartup: "boolean",
-  planFormat: "string",
 } as const satisfies Record<keyof DisplayOptions, "number" | "string" | "boolean">;
 
 /**
@@ -1235,13 +1234,6 @@ export function parseDisplayOptionsConfig(value: unknown): DisplayOptions | unde
 /** Whether HTML pages and live apps start in Interact ("Start in Annotate mode" turned off). */
 export function resolveHtmlStartsInInteract(config: PlannotatorConfig): boolean {
   return parseDisplayOptionsConfig(config.displayOptions)?.htmlAnnotateOnStartup === false;
-}
-
-export type PlanFormat = "markdown" | "html";
-
-/** What plan mode asks the agent to write. Only an explicit `html` turns HTML plans on. */
-export function resolvePlanFormat(config: PlannotatorConfig): PlanFormat {
-  return parseDisplayOptionsConfig(config.displayOptions)?.planFormat === "html" ? "html" : "markdown";
 }
 
 /** PLANNOTATOR_PACKAGE_LOOKUP: `0` / `false` / `off` / `disabled` is a hard off; anything else decides nothing. */

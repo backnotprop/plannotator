@@ -46,7 +46,6 @@ import {
   parseReviewAnalysisConfig,
   parseDisplayOptionsConfig,
   resolveHtmlStartsInInteract,
-  resolvePlanFormat,
   loadConfig,
   loadConfigOrNull,
   saveConfig,
@@ -223,7 +222,6 @@ describe("parseDisplayOptionsConfig", () => {
       taterMode: true,
       inputMethod: "pinpoint",
       htmlAnnotateOnStartup: false,
-      planFormat: "html",
     };
     expect(parseDisplayOptionsConfig(all)).toEqual(all);
     expect(parseDisplayOptionsConfig({ textSize: "19", showGrid: 1, extra: true, planWidth: "wide" })).toEqual({ planWidth: "wide" });
@@ -241,16 +239,6 @@ describe("resolveHtmlStartsInInteract (the live bridge's start mode)", () => {
     expect(resolveHtmlStartsInInteract({ displayOptions: { htmlAnnotateOnStartup: true } })).toBe(false);
     expect(resolveHtmlStartsInInteract({})).toBe(false);
     expect(resolveHtmlStartsInInteract({ displayOptions: { htmlAnnotateOnStartup: "false" } } as unknown as PlannotatorConfig)).toBe(false);
-  });
-});
-
-describe("resolvePlanFormat (what plan mode asks the agent to write)", () => {
-  test("only an explicit html writes HTML plans; unset or unknown stays markdown", () => {
-    expect(resolvePlanFormat({ displayOptions: { planFormat: "html" } })).toBe("html");
-    expect(resolvePlanFormat({ displayOptions: { planFormat: "markdown" } })).toBe("markdown");
-    expect(resolvePlanFormat({})).toBe("markdown");
-    expect(resolvePlanFormat({ displayOptions: { planFormat: "HTML" } })).toBe("markdown");
-    expect(resolvePlanFormat({ displayOptions: { planFormat: true } } as unknown as PlannotatorConfig)).toBe("markdown");
   });
 });
 

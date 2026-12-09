@@ -144,12 +144,11 @@ describe("plannotator submit device path gate", () => {
 });
 
 describe("HTML plan paths", () => {
-	test("HTML plan files pass the gate only when HTML plans are on", () => {
-		expect(isPlanWritePathAllowed("plans/x.html", "/r")).toBe(false);
-		expect(isPlanWritePathAllowed("plans/x.html", "/r", true)).toBe(true);
-		expect(isPlanWritePathAllowed("PLAN.HTM", "/r", true)).toBe(true);
-		expect(isPlanWritePathAllowed("PLAN.md", "/r", true)).toBe(true);
-		expect(isPlanWritePathAllowed("/tmp/x.html", "/r", true)).toBe(false);
+	test("HTML plan files pass the gate inside cwd, like markdown", () => {
+		expect(isPlanWritePathAllowed("plans/x.html", "/r")).toBe(true);
+		expect(isPlanWritePathAllowed("PLAN.HTM", "/r")).toBe(true);
+		expect(isPlanWritePathAllowed("/tmp/x.html", "/r")).toBe(false);
+		expect(isPlanWritePathAllowed("../x.html", "/r")).toBe(false);
 	});
 
 	test("only .html and .htm render as HTML", () => {

@@ -19,7 +19,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveConfig } from "./generated/config.ts";
 import { samePlanText } from "./generated/storage.ts";
 import plannotator, { type PlannotatorExtensionDeps } from "./index.ts";
 import type { PlanReviewDecision } from "./plannotator-browser.ts";
@@ -380,42 +379,28 @@ describe("non-blocking plan review", () => {
 	});
 
 	test("HTML plans: the page is reviewed as HTML and its checkbox steps drive execution without touching the file", async () => {
-		saveConfig({ displayOptions: { planFormat: "html" } });
-		try {
-			const { cwd, harness } = await plannedSession();
-			const html = `<!doctype html><html><head><title>Plan</title></head><body><h1>Plan</h1><ul><li><input type="checkbox"> Build the thing</li><li><input type="checkbox"> Verify the thing</li></ul></body></html>`;
-			writeFileSync(join(cwd, "plan.html"), html);
-			expect(await harness.writeAttempt("plan.html")).toBeUndefined();
-
-			await harness.submit("plan.html");
-			expect(harness.reviews[0]!.renderAs).toBe("html");
-			harness.reviews[0]!.decide({ approved: true, plan: html });
-			await harness.settle(() => harness.sentUserMessages.length > 0);
-
-			const framing = (await harness.beforeAgentStart()).map((result) => result?.message?.content ?? "").join("\n");
-			expect(framing).toContain("Build the thing");
-			expect(framing).toContain("Verify the thing");
-
-			const done = await harness.markDone(1);
-			expect(done.details).toMatchObject({ completed: true, step: 1 });
-			// The agent's page is never rewritten with progress.
-			expect(readFileSync(join(cwd, "plan.html"), "utf-8")).toBe(html);
-
-			// A markdown plan in the same mode is still reviewed as markdown.
-			const md = await plannedSession();
-			await md.harness.submit("PLAN.md");
-			expect(md.harness.reviews[0]!.renderAs).toBe("markdown");
-		} finally {
-			saveConfig({ displayOptions: { planFormat: "markdown" } });
-		}
-	});
-
-	test("HTML plans off: an .html plan is refused at submit", async () => {
-		saveConfig({ displayOptions: { planFormat: "markdown" } });
 		const { cwd, harness } = await plannedSession();
-		writeFileSync(join(cwd, "plan.html"), "<h1>Plan</h1>");
-		const result = await harness.submit("plan.html");
-		expect(result.content[0].text).toContain("markdown files (.md, .mdx)");
-		expect(harness.reviews).toHaveLength(0);
+		const html = `<!doctype html><html><head><title>Plan</title></head><body><h1>Plan</h1><ul><li><input type="checkbox"> Build the thing</li><li><input type="checkbox"> Verify the thing</li></ul></body></html>`;
+		writeFileSync(join(cwd, "plan.html"), html);
+		expect(await harness.writeAttempt("plan.html")).toBeUndefined();
+
+		await harness.submit("plan.html");
+		expect(harness.reviews[0]!.renderAs).toBe("html");
+		harness.reviews[0]!.decide({ approved: true, plan: html });
+		await harness.settle(() => harness.sentUserMessages.length > 0);
+
+		const framing = (await harness.beforeAgentStart()).map((result) => result?.message?.content ?? "").join("\n");
+		expect(framing).toContain("Build the thing");
+		expect(framing).toContain("Verify the thing");
+
+		const done = await harness.markDone(1);
+		expect(done.details).toMatchObject({ completed: true, step: 1 });
+		// The agent's page is never rewritten with progress.
+		expect(readFileSync(join(cwd, "plan.html"), "utf-8")).toBe(html);
+
+		// A markdown plan is still reviewed as markdown.
+		const md = await plannedSession();
+		await md.harness.submit("PLAN.md");
+		expect(md.harness.reviews[0]!.renderAs).toBe("markdown");
 	});
 });
