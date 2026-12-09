@@ -797,15 +797,18 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     // 1. Rich GitHub status distinguishes gh_missing -> signed_out -> ok -> token_rejected -> rate_limited.
     expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "gh_missing", via: null });
     ghInstalled = true;
-    clock += 31_000;
-    expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "signed_out", via: null });
-    token = { token: "gho_valid", via: "gh" };
-    clock += 31_000;
-    expect(await engine.githubStatus()).toMatchObject({ connected: true, state: "ok", via: "gh" });
+    expect(await engine.githubStatus(true)).toMatchObject({ connected: false, state: "signed_out", via: null });
 
     const row = await engine.create({ name: "App PRs", triggers: [{ kind: "github" }], grouping: "per_item" });
 
+    // Poll while signed out records `signed_out`, then signing in immediately flips `githubStatus(true)` to "ok" (never stale "error").
+    await engine.pollNow(row.id);
+    expect(engine.ledger.counts(row.id).last_error_code).toBe("signed_out");
+    token = { token: "gho_valid", via: "gh" };
+    expect(await engine.githubStatus(true)).toMatchObject({ connected: true, state: "ok", via: "gh" });
+
     // 401 sets token_rejected & last_error_code.
+    clock += 65_000;
     fetchMode = "401";
     const p401 = await engine.pollNow(row.id);
     expect(p401.error_code).toBe("token_rejected");
@@ -820,12 +823,12 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     expect(p403.error).toContain("notifications");
     expect(await engine.githubStatus()).toMatchObject({ state: "error" });
 
-    // 429 sets rate_limited with retry_at; dryRun respects cooldown without calling GitHub;
+    // 429 during dryRun persists retry_at and blocks subsequent dryRun/poll without hitting GitHub again;
     // once retry_at passes, status clears back to "ok" (not stuck on "error").
     clock += 65_000;
     fetchMode = "429";
-    const p429 = await engine.pollNow(row.id);
-    expect(p429.error_code).toBe("rate_limited");
+    const dry429 = await engine.dryRun(row.id);
+    expect(dry429.error_code).toBe("rate_limited");
     const rlStatus = await engine.githubStatus();
     expect(rlStatus.state).toBe("rate_limited");
     expect(typeof rlStatus.retry_at).toBe("string");
@@ -833,12 +836,13 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     const rlDry = await engine.dryRun(row.id);
     expect(rlDry.error_code).toBe("rate_limited");
     expect(fetchCalls).toBe(callsBeforeDry);
-    // Turning a Super Thread on does NOT reset the poll cooldown.
+    // Turning a Super Thread on while rate-limited keeps waiting.
     engine.setOn(row.id, true);
     expect((await engine.pollNow(row.id)).polled).toBe(false);
-    // Once cooldown passes, status returns "ok".
+    // Once cooldown passes, status returns "ok" and setOn(true) lets it poll immediately.
     clock += 125_000;
     expect((await engine.githubStatus()).state).toBe("ok");
+    engine.setOn(row.id, true);
 
     // 2. Poll succeeds -> n1 surfaces, n2 stays pending; polling again while n2 is pending does NOT double-count!
     fetchMode = "ok";

@@ -140,7 +140,17 @@ export function createSuperPacer(deps: {
 
   const tick = () => {
     if (stopped) return;
-    if (deps.canEmit && !deps.canEmit()) return;
+    if (deps.canEmit && !deps.canEmit()) {
+      // Keep a periodic re-check armed so hand-editing config.json off then back on still drains waiting items.
+      if (!timer && rrOrder.length > 0) {
+        timer = setTimeout(() => {
+          timer = null;
+          tick();
+        }, Math.max(minIntervalMs, 5_000));
+        if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref();
+      }
+      return;
+    }
     const currentNow = now();
     const next = popNextReady(currentNow, false);
     if (!next) {

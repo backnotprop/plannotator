@@ -116,6 +116,7 @@ async function runAsyncGhAuthToken(env: NodeJS.ProcessEnv): Promise<string | nul
       stdout: "pipe",
       stderr: "ignore",
       stdin: "ignore",
+      windowsHide: true,
     });
     const exited = Promise.race([
       proc.exited.then((code) => ({ timedOut: false as const, code })),
