@@ -10,7 +10,7 @@
  */
 
 import { parseDiffToFiles } from "./diff-files";
-import type { CodeGuideOutput, GuideDiffRef, GuideOverview, GuideOverviewDiagram, GuideOverviewDiagramKind, GuideSection, GuideTimelineEntry, GuideTimelineVerdict } from "./guide";
+import type { CodeGuideOutput, GuideDiffRef, GuideOverview, GuideOverviewDiagram, GuideOverviewDiagramKind, GuideSection } from "./guide";
 import { readGuideDiffNotes, type GuideDiffNote } from "./guide-notes";
 
 /** Discriminator for a portable guided-review snapshot. */
@@ -58,15 +58,6 @@ export const GUIDE_SNAPSHOT_NOTES_VERSION = 4 as const;
  */
 export const GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION = 5 as const;
 
-/**
- * Format version 6 adds a timeline beside the overview's words:
- * `guide.overview.timeline`, the change's commits and reviews (newest first,
- * as the producer orders them). A snapshot carries version 6 exactly when the
- * timeline has an entry, so a version-5 reader (strict) never meets one;
- * everything version 5 allows is allowed with it.
- */
-export const GUIDE_SNAPSHOT_TIMELINE_VERSION = 6 as const;
-
 /** Every snapshot version the current parser reads. */
 export const GUIDE_SNAPSHOT_VERSIONS = [
   GUIDE_SNAPSHOT_VERSION,
@@ -74,7 +65,6 @@ export const GUIDE_SNAPSHOT_VERSIONS = [
   GUIDE_SNAPSHOT_DRAWN_VERSION,
   GUIDE_SNAPSHOT_NOTES_VERSION,
   GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION,
-  GUIDE_SNAPSHOT_TIMELINE_VERSION,
 ] as const;
 
 /** The drawn-picture keys of an overview diagram (format version 3). */
@@ -87,19 +77,6 @@ export function guideDiagramIsDrawn(diagram: GuideOverviewDiagram | undefined): 
 export type GuideSnapshotVersion = (typeof GUIDE_SNAPSHOT_VERSIONS)[number];
 
 const OVERVIEW_DIAGRAM_KINDS: readonly GuideOverviewDiagramKind[] = ["mermaid", "html"];
-const TIMELINE_KINDS: readonly GuideTimelineEntry["kind"][] = ["commit", "review"];
-const TIMELINE_VERDICTS: readonly GuideTimelineVerdict[] = ["approved", "changes_requested", "commented", "dismissed"];
-const TIMELINE_OPTIONAL_KEYS = ["author", "sha", "url", "verdict", "detail", "highlight"] as const satisfies readonly (keyof GuideTimelineEntry)[];
-/** The most entries one timeline may carry, and the longest title, author, url and detail in characters. */
-export const MAX_GUIDE_TIMELINE_ENTRIES = 500;
-const TIMELINE_TITLE_MAX = 500;
-const TIMELINE_AUTHOR_MAX = 200;
-const TIMELINE_DETAIL_MAX = 2000;
-const TIMELINE_URL_MAX = 2000;
-const TIMELINE_SHA_MAX = 64;
-const HEX_SHA = /^[0-9a-f]{7,}$/i;
-const HREF_SAFE_URL = /^https:\/\/\S+$/i;
-const RFC3339_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** DOM id of the inert `<script type="application/json">` carrying the snapshot inside an exported HTML file. */
 export const GUIDE_SNAPSHOT_SCRIPT_ID = "plannotator-guided-review";
@@ -192,22 +169,15 @@ export type GuideSnapshotV5 = GuideSnapshot & { readonly version: typeof GUIDE_S
 
 /** Whether a version keeps notes on lines (4 and up). */
 function versionHasNotes(version: GuideSnapshotVersion): boolean {
-  return version >= GUIDE_SNAPSHOT_NOTES_VERSION;
+  return version === GUIDE_SNAPSHOT_NOTES_VERSION || version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
 }
 
-/** The version a guide is written as: 6 with a timeline, else 5 with a chapter diagram, else 4 with a note, else 3 with a drawn overview, 2 with an overview, else 1. */
+/** The version a guide is written as: 5 with a chapter diagram, else 4 with a note, else 3 with a drawn overview, 2 with an overview, else 1. */
 export function guideSnapshotVersionFor(guide: Pick<CodeGuideOutput, "overview" | "sections">): GuideSnapshotVersion {
-  if ((guide.overview?.timeline?.length ?? 0) > 0) return GUIDE_SNAPSHOT_TIMELINE_VERSION;
-  const fromSections = sectionsSnapshotVersion(guide.sections);
-  if (fromSections) return fromSections;
+  if (guide.sections.some((section) => section.diagram !== undefined)) return GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
+  if (guide.sections.some((section) => section.diffs.some((ref) => (ref.notes?.length ?? 0) > 0))) return GUIDE_SNAPSHOT_NOTES_VERSION;
   if (!guide.overview) return GUIDE_SNAPSHOT_VERSION;
   return guideDiagramIsDrawn(guide.overview.diagram) ? GUIDE_SNAPSHOT_DRAWN_VERSION : GUIDE_SNAPSHOT_OVERVIEW_VERSION;
-}
-
-function sectionsSnapshotVersion(sections: readonly GuideSection[]): GuideSnapshotVersion | undefined {
-  if (sections.some((section) => section.diagram !== undefined)) return GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
-  if (sections.some((section) => section.diffs.some((ref) => (ref.notes?.length ?? 0) > 0))) return GUIDE_SNAPSHOT_NOTES_VERSION;
-  return undefined;
 }
 
 /**
@@ -289,7 +259,7 @@ function snapshotSections(sections: GuideSection[], version: GuideSnapshotVersio
   const kept = versionHasNotes(version) ? sections : withoutNotes(sections);
   if (!kept.some((section) => "diagram" in section)) return kept;
   return kept.map(({ diagram, ...section }) =>
-    version >= GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION && diagram ? { ...section, diagram: copyDiagram(diagram) } : section,
+    version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION && diagram ? { ...section, diagram: copyDiagram(diagram) } : section,
   );
 }
 
@@ -299,20 +269,11 @@ function withoutNotes(sections: GuideSection[]): GuideSection[] {
   return sections.map((section) => ({ ...section, diffs: section.diffs.map(({ notes: _notes, ...ref }) => ref) }));
 }
 
+/** Only `{ text, diagram? }` travels (a drawn diagram's own keys with it): stray producer fields never reach a snapshot. */
 function copyOverview(overview: GuideOverview): GuideOverview {
   const d = overview.diagram;
-  const timeline = overview.timeline ?? [];
-  return {
-    text: overview.text,
-    ...(d && { diagram: copyDiagram(d) }),
-    ...(timeline.length > 0 && { timeline: timeline.map(copyTimelineEntry) }),
-  };
-}
-
-function copyTimelineEntry(e: GuideTimelineEntry): GuideTimelineEntry {
-  const copy: GuideTimelineEntry = { at: e.at, kind: e.kind, title: e.title };
-  for (const key of TIMELINE_OPTIONAL_KEYS) if (e[key] !== undefined) Object.assign(copy, { [key]: e[key] });
-  return copy;
+  if (!d) return { text: overview.text };
+  return { text: overview.text, diagram: copyDiagram(d) };
 }
 
 /** A diagram's own keys, and nothing else. */
@@ -400,13 +361,6 @@ function optNum(record: Record<string, unknown>, key: string, path: string): Par
   return { ok: true, value: input };
 }
 
-function optBool(record: Record<string, unknown>, key: string, path: string): Parsed<boolean | undefined> {
-  const input = record[key];
-  if (input === undefined) return { ok: true, value: undefined };
-  if (typeof input !== "boolean") return fail(`${path}.${key}`, "Expected a boolean");
-  return { ok: true, value: input };
-}
-
 function parseDiffRef(input: unknown, path: string, version: GuideSnapshotVersion): Parsed<GuideDiffRef> {
   const object = asRecord(input, path);
   if (isFail(object)) return object;
@@ -436,8 +390,8 @@ function parseDiffRef(input: unknown, path: string, version: GuideSnapshotVersio
 function parseSection(input: unknown, path: string, version: GuideSnapshotVersion): Parsed<GuideSection> {
   const object = asRecord(input, path);
   if (isFail(object)) return object;
-  // A chapter's diagram exists from version 5: an older document stays as strict as every reader of its version.
-  const s = strict(object.value, version >= GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION ? ["title", "overview", "diffs", "diagram"] : ["title", "overview", "diffs"], path);
+  // A chapter's diagram exists only in version 5: an older document stays as strict as every reader of its version.
+  const s = strict(object.value, version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION ? ["title", "overview", "diffs", "diagram"] : ["title", "overview", "diffs"], path);
   if (isFail(s)) return s;
   const title = str(s.value.title, `${path}.title`, { nonEmpty: true });
   if (isFail(title)) return title;
@@ -462,105 +416,14 @@ function parseSection(input: unknown, path: string, version: GuideSnapshotVersio
 function parseOverview(input: unknown, path: string, version: GuideSnapshotVersion): Parsed<GuideOverview> {
   const object = asRecord(input, path);
   if (isFail(object)) return object;
-  // The timeline exists from version 6: an older document stays as strict as every reader of its version.
-  const s = strict(object.value, version >= GUIDE_SNAPSHOT_TIMELINE_VERSION ? ["text", "diagram", "timeline"] : ["text", "diagram"], path);
+  const s = strict(object.value, ["text", "diagram"], path);
   if (isFail(s)) return s;
   const text = str(s.value.text, `${path}.text`, { nonEmpty: true });
   if (isFail(text)) return text;
-  const overview: GuideOverview = { text: text.value };
-  if (s.value.diagram !== undefined) {
-    const diagram = parseDiagram(s.value.diagram, `${path}.diagram`, version);
-    if (isFail(diagram)) return diagram;
-    overview.diagram = diagram.value;
-  }
-  if (s.value.timeline !== undefined) {
-    const timeline = parseTimeline(s.value.timeline, `${path}.timeline`);
-    if (isFail(timeline)) return timeline;
-    if (timeline.value.length > 0) overview.timeline = timeline.value;
-  }
-  return { ok: true, value: overview };
-}
-
-function parseTimeline(input: unknown, path: string): Parsed<GuideTimelineEntry[]> {
-  if (!Array.isArray(input)) return fail(path, "Expected an array");
-  if (input.length > MAX_GUIDE_TIMELINE_ENTRIES) return fail(path, `Timeline exceeds the ${MAX_GUIDE_TIMELINE_ENTRIES}-entry limit`);
-  const entries: GuideTimelineEntry[] = [];
-  for (let i = 0; i < input.length; i++) {
-    const entry = parseTimelineEntry(input[i], `${path}[${i}]`);
-    if (isFail(entry)) return entry;
-    entries.push(entry.value);
-  }
-  return { ok: true, value: entries };
-}
-
-function optCapped(record: Record<string, unknown>, key: string, path: string, max: number): Parsed<string | undefined> {
-  const value = optStr(record, key, path);
-  if (isFail(value) || value.value === undefined || value.value.length <= max) return value;
-  return fail(`${path}.${key}`, `Expected at most ${max} characters`);
-}
-
-function optMatching(record: Record<string, unknown>, key: string, path: string, max: number, pattern: RegExp, message: string): Parsed<string | undefined> {
-  const value = optCapped(record, key, path, max);
-  if (isFail(value) || value.value === undefined || pattern.test(value.value)) return value;
-  return fail(`${path}.${key}`, message);
-}
-
-function parseTimelineEntry(input: unknown, path: string): Parsed<GuideTimelineEntry> {
-  const object = asRecord(input, path);
-  if (isFail(object)) return object;
-  const s = strict(object.value, ["at", "kind", "title", ...TIMELINE_OPTIONAL_KEYS], path);
-  if (isFail(s)) return s;
-  const head = timelineHead(s.value, path);
-  if (isFail(head)) return head;
-  const link = timelineLink(s.value, path);
-  if (isFail(link)) return link;
-  const review = timelineReview(s.value, head.value.kind, path);
-  if (isFail(review)) return review;
-  return { ok: true, value: copyTimelineEntry({ ...head.value, ...link.value, ...review.value }) };
-}
-
-function isTimelineKind(value: unknown): value is GuideTimelineEntry["kind"] {
-  return TIMELINE_KINDS.some((kind) => kind === value);
-}
-
-function isOptionalVerdict(value: unknown): value is GuideTimelineVerdict | undefined {
-  return value === undefined || TIMELINE_VERDICTS.some((verdict) => verdict === value);
-}
-
-function timelineHead(r: Record<string, unknown>, path: string): Parsed<Pick<GuideTimelineEntry, "at" | "kind" | "title">> {
-  const at = str(r.at, `${path}.at`, { nonEmpty: true });
-  if (isFail(at)) return at;
-  if (!RFC3339_TIMESTAMP.test(at.value) || !Number.isFinite(Date.parse(at.value))) {
-    return fail(`${path}.at`, "Expected ISO 8601 with seconds and an offset (2026-12-02T09:14:00+01:00)");
-  }
-  const kind = r.kind;
-  if (!isTimelineKind(kind)) return fail(`${path}.kind`, `Expected one of ${TIMELINE_KINDS.join(", ")}`);
-  const title = str(r.title, `${path}.title`, { nonEmpty: true });
-  if (isFail(title)) return title;
-  if (title.value.length > TIMELINE_TITLE_MAX) return fail(`${path}.title`, `Expected at most ${TIMELINE_TITLE_MAX} characters`);
-  return { ok: true, value: { at: at.value, kind, title: title.value } };
-}
-
-function timelineLink(r: Record<string, unknown>, path: string): Parsed<Pick<GuideTimelineEntry, "author" | "sha" | "url">> {
-  const author = optCapped(r, "author", path, TIMELINE_AUTHOR_MAX);
-  if (isFail(author)) return author;
-  const sha = optMatching(r, "sha", path, TIMELINE_SHA_MAX, HEX_SHA, "Expected a commit sha (7 to 64 hex digits)");
-  if (isFail(sha)) return sha;
-  const url = optMatching(r, "url", path, TIMELINE_URL_MAX, HREF_SAFE_URL, "Expected an https URL");
-  if (isFail(url)) return url;
-  return { ok: true, value: { author: author.value, sha: sha.value, url: url.value } };
-}
-
-function timelineReview(r: Record<string, unknown>, kind: GuideTimelineEntry["kind"], path: string): Parsed<Pick<GuideTimelineEntry, "verdict" | "detail" | "highlight">> {
-  const verdict = r.verdict;
-  if (!isOptionalVerdict(verdict) || (verdict !== undefined && kind !== "review")) {
-    return fail(`${path}.verdict`, `Expected a review's verdict: one of ${TIMELINE_VERDICTS.join(", ")}`);
-  }
-  const detail = optCapped(r, "detail", path, TIMELINE_DETAIL_MAX);
-  if (isFail(detail)) return detail;
-  const highlight = optBool(r, "highlight", path);
-  if (isFail(highlight)) return highlight;
-  return { ok: true, value: { verdict, detail: detail.value, highlight: highlight.value } };
+  if (s.value.diagram === undefined) return { ok: true, value: { text: text.value } };
+  const diagram = parseDiagram(s.value.diagram, `${path}.diagram`, version);
+  if (isFail(diagram)) return diagram;
+  return { ok: true, value: { text: text.value, diagram: diagram.value } };
 }
 
 /** An overview's or a chapter's diagram: `{ kind, source }`, plus the drawn keys from version 3 (html only). */
@@ -568,7 +431,7 @@ function parseDiagram(input: unknown, dpath: string, version: GuideSnapshotVersi
   const dobj = asRecord(input, dpath);
   if (isFail(dobj)) return dobj;
   // The drawn keys exist from version 3: a version-2 document stays as strict as every version-2 reader.
-  const drawnVersion = version >= GUIDE_SNAPSHOT_DRAWN_VERSION;
+  const drawnVersion = version === GUIDE_SNAPSHOT_DRAWN_VERSION || versionHasNotes(version);
   const d = strict(dobj.value, drawnVersion ? ["kind", "source", ...DRAWN_DIAGRAM_KEYS] : ["kind", "source"], dpath);
   if (isFail(d)) return d;
   const kind = d.value.kind;
@@ -826,7 +689,7 @@ export interface GuideSnapshotParseOptions {
   readonly versions?: readonly GuideSnapshotVersion[];
 }
 
-/** Parse an unknown value into a snapshot (version 1 to 6). Never throws. */
+/** Parse an unknown value into a snapshot (version 1 to 5). Never throws. */
 export function parseGuideSnapshot(input: unknown, options: GuideSnapshotParseOptions = {}): GuideSnapshotParseResult {
   const object = asRecord(input, "$");
   if (isFail(object)) return object;
@@ -869,7 +732,7 @@ export function parseGuideSnapshot(input: unknown, options: GuideSnapshotParseOp
   };
 }
 
-/** Parse serialized JSON into a snapshot (version 1 to 6). Never throws. */
+/** Parse serialized JSON into a snapshot (version 1 to 5). Never throws. */
 export function parseGuideSnapshotJson(text: string, options: GuideSnapshotParseOptions = {}): GuideSnapshotParseResult {
   let input: unknown;
   try {
