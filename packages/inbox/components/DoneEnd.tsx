@@ -3,7 +3,7 @@
  * this week") and how a row ended, quietly, where the row's PR mark sits ("Merged #214", "Closed #219", "3 of 3
  * steps"). A row that is not done keeps its PR mark alone, as before.
  */
-import { INBOX_DONE_BAND, inboxDoneCounts, inboxRowBackFromDone, inboxRowInDone, type InboxRowDone } from '@plannotator/core/inbox-done';
+import { INBOX_DONE_BAND, inboxDoneCounts, inboxRowBackFromDone, inboxRowInDone, type InboxRowDone } from '@plannotator/core/inbox-types';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { Icon } from '../icons';

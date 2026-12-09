@@ -8,7 +8,7 @@
 
 import { INBOX_PRIORITY_GROUP, inboxGroupWaitsOnPerson, inboxRowInPriority, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
-import { INBOX_DONE_BAND, inboxDoneOrder, inboxRowInDone } from '@plannotator/core/inbox-done';
+import { INBOX_DONE_BAND, inboxDoneOrder, inboxRowInDone } from '@plannotator/core/inbox-types';
 
 /**
  * What the list draws from a read: the Priority group, the sections without

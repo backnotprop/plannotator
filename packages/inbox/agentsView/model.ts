@@ -32,7 +32,7 @@
 import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
-import { INBOX_DONE_BAND } from '@plannotator/core/inbox-done';
+import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
 import { agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
 import type { MachinesModel } from '../machines';
 import type { ListSort } from '../listView';

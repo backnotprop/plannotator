@@ -22,7 +22,7 @@
 import { useSyncExternalStore } from 'react';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
-import { INBOX_DONE_BAND } from '@plannotator/core/inbox-done';
+import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 
 export type ListView = 'grouped' | 'list' | 'agents';

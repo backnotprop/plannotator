@@ -4,7 +4,7 @@
  * person reads; a row that came back returns to its group; Simple list's run leaves Done rows out; the band's words.
  */
 import { describe, expect, test } from 'bun:test';
-import type { InboxRowDone } from '@plannotator/core/inbox-done';
+import type { InboxRowDone } from '@plannotator/core/inbox-types';
 import type { InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
 import { listGroups, settleOwn, settlesOnBack } from './held';
 import { flatRows } from './listView';

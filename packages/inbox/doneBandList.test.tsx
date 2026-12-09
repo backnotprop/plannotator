@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxRowDone } from '@plannotator/core/inbox-done';
+import type { InboxRowDone } from '@plannotator/core/inbox-types';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { listGroups } from './held';
 
