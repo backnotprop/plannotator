@@ -47,6 +47,12 @@ import {
   type SkillRoot,
   skillsInside,
 } from "./skill-dirs";
+import {
+  NO_REVIEW_SUBJECT,
+  type ReviewSubject,
+  type SkillSource,
+  sourcesFor,
+} from "@plannotator/shared/skill-sources";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import {
   BUILTIN_DEFAULT_PROFILE,
@@ -133,8 +139,10 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
 // ---------------------------------------------------------------------------
 
 /**
- * Discover skills across the global roots, then skills from installed harness
- * plugins. A skill is any directory containing a SKILL.md. A global skill's
+ * Discover skills from the sources a review of `subject` may read
+ * (@plannotator/shared/skill-sources decides which; this only reads them). Today that is the
+ * global roots, then skills from installed harness plugins, for every subject.
+ * A skill is any directory containing a SKILL.md. A global skill's
  * `name` is its directory name. A plugin skill's is spelled the way its
  * harness invokes it (plugin-skills.ts).
  *
@@ -147,26 +155,32 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
  * universal → claude.ai-synced → plugins, so a person's own skill hides a plugin skill of the
  * same plain name.
  */
-export function discoverSkills(): DiscoveredSkill[] {
-  const byName = new Map<string, DiscoveredSkill>();
-  const add = (skill: DiscoveredSkill) => {
-    if (!byName.has(skill.name)) byName.set(skill.name, skill);
-  };
+export function discoverSkills(subject: ReviewSubject): DiscoveredSkill[] {
+  return firstByName(sourcesFor(subject, resolveGlobalSkillRoots()).flatMap(skillsFrom));
+}
 
-  for (const { dir: rootDir, root } of resolveGlobalSkillRoots()) {
-    if (!existsSync(rootDir)) continue;
-    for (const dir of skillsInside(rootDir)) {
-      add({
+/** Keep the first skill of each name, in order: an earlier source wins a clash. */
+function firstByName(skills: readonly DiscoveredSkill[]): DiscoveredSkill[] {
+  const byName = new Map<string, DiscoveredSkill>();
+  for (const skill of skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
+  return [...byName.values()];
+}
+
+/** Read the skills in one source. A missing or unreadable source has none. */
+function skillsFrom(source: SkillSource): DiscoveredSkill[] {
+  switch (source.kind) {
+    case "root": {
+      if (!existsSync(source.dir)) return [];
+      return skillsInside(source.dir).map((dir) => ({
         name: dir.replace(/^.*[\\/]/, ""),
         sourcePath: dir,
         skillMdPath: join(dir, "SKILL.md"),
-        root,
-      });
+        root: source.root,
+      }));
     }
+    case "plugins":
+      return discoverPluginSkills();
   }
-  for (const skill of discoverPluginSkills()) add(skill);
-
-  return [...byName.values()];
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +421,7 @@ export function listReferenceSkills(): ReferenceSkill[] {
   const skills: ReferenceSkill[] = [];
   // Sort BEFORE capping: readdir order is filesystem-dependent, so slicing
   // first would make which 500 survive nondeterministic across machines.
-  const discovered = discoverSkills()
+  const discovered = discoverSkills(NO_REVIEW_SUBJECT)
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, MAX_REFERENCE_SKILLS);
   for (const skill of discovered) {
@@ -482,7 +496,7 @@ export interface ReferenceSkillContent {
  */
 export function readReferenceSkillContent(name: string): ReferenceSkillContent | null {
   if (!name || name === "." || name === "..") return null;
-  const skill = discoverSkills().find((s) => s.name === name);
+  const skill = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === name);
   if (!skill) return null;
 
   const head = readFileHead(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);
@@ -587,7 +601,7 @@ export interface CatalogSkill {
  */
 export function listAllSkills(): CatalogSkill[] {
   const enabled = readCuratedSkillNames() ?? new Set<string>();
-  return discoverSkills().map((s) => ({
+  return discoverSkills(NO_REVIEW_SUBJECT).map((s) => ({
     name: s.name,
     root: s.root,
     sourcePath: s.sourcePath,
@@ -605,7 +619,7 @@ export function listAllSkills(): CatalogSkill[] {
  * with a clean one (it was already being ignored).
  */
 export function enableReviewSkill(name: string): { enabled: string[] } {
-  const known = new Set(discoverSkills().map((s) => s.name));
+  const known = new Set(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name));
   if (!known.has(name)) {
     throw new Error(`No skill named "${name}" found in any global skill root.`);
   }
@@ -686,7 +700,7 @@ export function discoverCuratedSkills(): DiscoveredSkill[] {
   const enabled = readCuratedSkillNames();
   if (!enabled || enabled.size === 0) return [];
 
-  const discovered = discoverSkills();
+  const discovered = discoverSkills(NO_REVIEW_SUBJECT);
   const byName = new Map(discovered.map((s) => [s.name, s]));
 
   const curated: DiscoveredSkill[] = [];

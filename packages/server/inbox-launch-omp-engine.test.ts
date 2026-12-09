@@ -34,7 +34,8 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup() {
+/** `full`: Settings → Agents' "Start new sessions with full permissions" as the person set it (absent: never set). */
+function setup(options: { full?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-omp-engine-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -42,7 +43,7 @@ function setup() {
   const dataDir = join(root, "data");
   const folder = join(root, "harbor");
   for (const dir of [home, bin, dataDir, folder]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.full !== undefined ? { fullPermissions: options.full } : {}) } }));
   // The engine reads launch's switch from this data dir's config.json.
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
@@ -90,6 +91,9 @@ function setup() {
   return { store, project, folder, dataDir, pi, fake, bridge, launch, clock, makeLaunch };
 }
 
+/** The config overlay a launch's Oh My Pi gets: `omp.yml` in the launch's own folder. */
+const ompConfigOf = (store: InboxStore, root: { launch?: { id: string } }) => join(store.dir, "launch", root.launch!.id, "omp.yml");
+
 describe("Oh My Pi through the launch engine, against the fake omp", () => {
   test("To offers Oh My Pi as its own row beside Pi once omp and the extension's plugin record are there, and not before", async () => {
     const { launch } = setup();
@@ -119,7 +123,9 @@ describe("Oh My Pi through the launch engine, against the fake omp", () => {
 
     const session = await until("the session", () => store.message(root.id)!.launch!.session_ref);
     const [start] = fake.starts();
-    expect(start!.argv).toEqual(["--mode", "rpc", "--allow-home"]);
+    // Its own Inbox tool allowed through the launch's config overlay; never set, the switch is off for Oh My Pi.
+    expect(start!.argv).toEqual(["--mode", "rpc", "--allow-home", "--config", ompConfigOf(store, root)]);
+    expect(store.message(root.id)!.launch!.full_permissions).toBeUndefined();
     expect(start!.cwd).toBe(folder);
     expect(store.message(root.id)!.to).toEqual({ host: "pi", session });
     expect(pi.starts()).toEqual([]);
@@ -148,7 +154,7 @@ describe("Oh My Pi through the launch engine, against the fake omp", () => {
     const { reply } = t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
     // The server sweeps every second; here the test does (the bridge still reads the old omp live for two seconds).
     const again = await until("a second start", () => (after.sweep(true), t.fake.starts()[1]));
-    expect(again.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session]);
+    expect(again.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session, "--config", ompConfigOf(t.store, root)]);
     const moved = await until("the thread moved", () => {
       const ref = t.store.message(root.id)!.launch!.session_ref;
       return ref !== session ? ref : null;
@@ -236,4 +242,45 @@ describe("Oh My Pi through the launch engine, against the fake omp", () => {
     expect(t.fake.cancelled()).toEqual([]);
     expect(t.store.message(reply.id)!.delivery).toBeUndefined();
   }, 40_000);
+
+  test("full permissions on: --approval-mode yolo on the start and on a resume, the overlay allows only the Inbox tool, and the thread says Full permissions", async () => {
+    const t = setup({ full: true });
+    const target = t.launch.target({ launch: { agent: "oh-my-pi", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy the readme", body: "Tidy the readme.", resolveProject: async () => t.project });
+    expect(prepared.launch.full_permissions).toBe(true);
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy the readme", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    const session = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    const file = ompConfigOf(t.store, root);
+    expect(t.fake.starts()[0]!.argv).toEqual(["--mode", "rpc", "--allow-home", "--config", file, "--approval-mode", "yolo"]);
+    expect(readFileSync(file, "utf8")).toBe("tools:\n  approval:\n    plannotator_inbox: allow\n");
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    // A resume keeps them: stopped with the Inbox, then a reply starts it again.
+    await until("the session saved", () => t.fake.sessionFiles().some((f) => f.endsWith(`_${session}.jsonl`) && readFileSync(f, "utf8").split("\n").filter(Boolean).length >= 3));
+    await t.launch.stop();
+    await until("the first omp ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
+    const after = t.makeLaunch();
+    t.clock.ahead = 120_000;
+    await after.runOf(root.id);
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    const again = await until("a second start", () => (after.sweep(true), t.fake.starts()[1]));
+    expect(again.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session, "--config", file, "--approval-mode", "yolo"]);
+  }, 30_000);
+
+  test("an Oh My Pi that refuses the launch's flags is started again without them: the start never fails because of them", async () => {
+    const t = setup({ full: true });
+    t.fake.configure({ refuseArgs: ["--approval-mode"] });
+    const target = t.launch.target({ launch: { agent: "oh-my-pi", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "Tidy the readme.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.fake.starts().map((s) => s.argv)).toEqual([
+      ["--mode", "rpc", "--allow-home", "--config", ompConfigOf(t.store, root), "--approval-mode", "yolo"],
+      ["--mode", "rpc", "--allow-home"],
+    ]);
+    expect(t.store.message(root.id)!.launch!.error ?? null).toBeNull();
+    // It runs as the person's own settings say: the thread no longer says Full permissions.
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+  }, 30_000);
 });

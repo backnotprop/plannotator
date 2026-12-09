@@ -109,6 +109,31 @@ describe("Codex, OpenCode and Pi in T3 Code reach the Inbox under their own sess
     });
   }
 
+  test("full permissions on: an agent T3 Code starts with its own settings is never marked Full permissions", async () => {
+    for (const agent of ["codex", "opencode"] as const) {
+      const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES, fullPermissions: true });
+      const root = await t.send("Tighten the checkout copy.", agent);
+      await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+      expect(t.store.message(root.id)!.launch!.t3).toBeDefined();
+      expect(t.store.message(root.id)!.to!.host).toBe("t3");
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+      expect(t.background).toEqual([]);
+    }
+  });
+
+  test("full permissions on, T3 Code not open: the agent starts in the background with full permissions and stays marked so", async () => {
+    for (const agent of ["codex", "opencode"] as const) {
+      const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES, fullPermissions: true });
+      t.t3!.setState("down");
+      const root = await t.send("Tighten the checkout copy.", agent);
+      await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+      expect(t.store.message(root.id)!.launch!.t3).toEqual({ unavailable: true });
+      // Its own host got the launch as full (its flags), and the thread still says Full permissions.
+      expect(t.background.map((b) => [b.agent, b.launch.full_permissions])).toEqual([[agent, true]]);
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    }
+  });
+
   test("another session of the same agent in the same folder is not taken for it: one that wrote in another thread first, or one the person brought into this thread", async () => {
     const t = t3LaunchSetup(cleanup, { used: USED });
     const root = await t.send("Tighten the checkout copy.", "codex");

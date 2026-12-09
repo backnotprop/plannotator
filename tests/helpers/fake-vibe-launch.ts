@@ -4,7 +4,8 @@
  * Mistral Vibe 3.1.3 answers it: `initialize`, `session/new` (its model select, current value from
  * `VIBE_ACTIVE_MODEL`), `session/load`, `session/prompt` (answered when the turn ends; a second prompt during a turn
  * is refused), `session/cancel`, `session/close`. A turn whose text holds `APPROVE` sends a `bash` tool call and asks
- * `session/request_permission` first, waiting for the answer (`ASKOLD`: see `history`); one holding `SLOW` runs until it is cancelled. Every
+ * `session/request_permission` first, waiting for the answer (`ASKOLD`: see `history`; `INBOXTOOL`: an MCP call, see
+ * `inboxToolName`); one holding `SLOW` runs until it is cancelled. Every
  * start, call, answer and stop goes to `calls.jsonl`. The real Vibe is never run, and nothing reads `~/.vibe`.
  *
  * Runs under Bun and node. POSIX only.
@@ -35,6 +36,8 @@ export interface FakeVibeLaunchState {
    * `session/request_permission` for its id with no new `tool_call` update, as a counter that starts over would.
    */
   history?: { toolCallId: string; command: string };
+  /** The `_meta.tool_name` of the MCP call an `INBOXTOOL` turn asks permission for (default `plannotator-inbox_send_message`). */
+  inboxToolName?: string;
 }
 
 export type FakeVibeLaunchCall =
@@ -111,6 +114,13 @@ async function runTurn(turn) {
     const result = await ask("session/request_permission", { sessionId: session, toolCall: { toolCallId }, options });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
     update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId && result.outcome.optionId.startsWith("allow") ? "completed" : "failed" });
+  }
+  if (turn.text.includes("INBOXTOOL")) {
+    const toolCallId = "mcp-" + hex(8);
+    const tool = state().inboxToolName || "plannotator-inbox_send_message";
+    update({ sessionUpdate: "tool_call", toolCallId, title: tool, kind: "other", status: "in_progress", rawInput: { body: "Done." }, _meta: { tool_name: tool } });
+    await ask("session/request_permission", { sessionId: session, toolCall: { toolCallId }, options });
+    if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
   }
   if (turn.text.includes("ASKOLD")) {
     await ask("session/request_permission", { sessionId: session, toolCall: { toolCallId: state().history.toolCallId }, options });

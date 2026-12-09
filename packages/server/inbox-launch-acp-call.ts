@@ -7,8 +7,8 @@
  *   runs (`acpOneCommand`); otherwise the card shows the whole input, never a part of it.
  * - That command's card is in the tool call's own folder when its input names one the card's "in" line shows whole; every
  *   other card is in the launch folder.
- * - A tool the card does not draw in its own way is named by ACP's `kind` and the agent's title (`acpCardName`), never
- *   by a name the card treats specially.
+ * - A tool the card does not draw in its own way is named by ACP's `kind` and the agent's title (`acpCardName`), or for
+ *   an Antigravity MCP call by agy's own `mcp_<server>_<tool>` name; never by a name the card treats specially.
  */
 
 import { isAbsolute, resolve } from "node:path";
@@ -23,6 +23,8 @@ export interface AcpCall {
   kind?: unknown;
   rawInput?: unknown;
   locations?: unknown;
+  /** Not ACP's: Antigravity's own tool name (`mcp_<server>_<tool>` for an MCP tool, `call_mcp_tool`, `run_command`). */
+  name?: unknown;
   _meta?: { tool_name?: unknown };
 }
 
@@ -49,8 +51,8 @@ function canonical(value: unknown): string {
 
 const given = (value: unknown) => value !== undefined && value !== null;
 
-/** The fields of a tool call that say what it does. */
-const FIELDS = ["kind", "title", "rawInput", "locations"] as const;
+/** The fields of a tool call that say what it does (`name`: Antigravity's tool name, which names an MCP tool). */
+const FIELDS = ["kind", "title", "rawInput", "locations", "name"] as const;
 
 /**
  * The tool call a request is for: the request's own `toolCall` laid over the updates seen before it (`cached`), so the
@@ -82,13 +84,24 @@ export interface AcpCommand {
   folder: string | null;
 }
 
-/** Keys beside the command and folder that never change what runs: a numeric timeout and a text description. */
-const quiet = (key: string, value: unknown) => (key === "timeout" && typeof value === "number") || (key === "description" && typeof value === "string");
+/** The input keys whose text says what a command is for (the card's "Purpose:"), the first one set winning. */
+const PURPOSE_KEYS: readonly string[] = ["description", "toolSummary"];
+
+/**
+ * Keys beside the command and folder that never change what runs: a numeric timeout, a text description, and
+ * Antigravity's own (agy 1.5.26 sends `{ CommandLine, WaitMsBeforeAsync, toolSummary }` on every command): a numeric
+ * `WaitMsBeforeAsync` (how long agy waits before it goes on), a text `toolSummary`, and a boolean `SafeToAutoRun`.
+ */
+const quiet = (key: string, value: unknown) =>
+  ((key === "timeout" || key === "WaitMsBeforeAsync") && typeof value === "number") ||
+  (PURPOSE_KEYS.includes(key) && typeof value === "string") ||
+  (key === "SafeToAutoRun" && typeof value === "boolean");
 
 /**
  * The command, when the input is one command and nothing else that changes what runs: exactly one command key (a
- * string that is not blank), a folder the card's "in" line shows whole, a timeout and a description. A key whose value
+ * string that is not blank), a folder the card's "in" line shows whole, and the quiet keys above. A key whose value
  * is null or missing is unset and changes nothing. Null otherwise: the card shows the whole input, in the launch folder.
+ * The purpose is the first of `description`, `toolSummary` that is not blank.
  */
 export function acpOneCommand(input: Record<string, unknown>, cwd: string | null): AcpCommand | null {
   const set = Object.entries(input).filter(([, value]) => given(value));
@@ -98,7 +111,8 @@ export function acpOneCommand(input: Record<string, unknown>, cwd: string | null
   if (typeof command !== "string" || !command.trim()) return null;
   const folder = callFolder(set.filter(([key]) => ACP_FOLDER_KEYS.includes(key)).map(([, value]) => value), cwd);
   if (folder === undefined) return null;
-  return { command, description: typeof input.description === "string" ? input.description : null, folder };
+  const purpose = PURPOSE_KEYS.map((key) => input[key]).find((value): value is string => typeof value === "string" && value.trim() !== "");
+  return { command, description: purpose ?? null, folder };
 }
 
 /**

@@ -123,10 +123,12 @@ async function turn(session, text, command) {
   log({ event: "turn", session, text });
   s.busy = true;
   emit("session.execution.started", { sessionID: session });
+  // "APPROVE": a shell command's ask; "APPROVE:<tool>": the ask before a call of that tool (its action is the tool's id).
+  const tool = /APPROVE:([\w-]+)/.exec(text);
   if (text.includes("APPROVE")) {
     const id = "per_" + Math.random().toString(36).slice(2, 12);
     const decided = new Promise((resolve) => permissions.set(id, resolve));
-    emit("permission.asked", { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] });
+    emit("permission.asked", tool ? { id, sessionID: session, action: tool[1], resources: ["*"], save: ["*"] } : { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] });
     const decision = await decided;
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }

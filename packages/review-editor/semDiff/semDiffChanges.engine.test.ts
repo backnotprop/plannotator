@@ -354,8 +354,9 @@ describe('rows from the engine', () => {
       lines(...z, '', 'export function b() {', ...helper.map((row) => `  ${row}`), '  return helper(1);', '}'))).toEqual([['function', null, 'b', 'modified']]);
     // Function a's local helper moved to module level and a deleted: the engine reports a's first line apart, but helper
     // was declared before (as a local), so it is helper moved and a deleted, not `a -> helper`.
+    // b is added: since sem-jiff 0.2.4 (rule EDIT_WHOLE) the engine drops an edit pairing b with a line helper's move owns.
     expect(await named('src/a.ts',
       lines(...others, '', 'export function a() {', ...helper.map((row) => `  ${row}`), '  return helper(2);', '}'),
-      lines(...helper, '', ...others, '', 'export const b = helper(2);'))).toEqual([['variable', null, 'helper', 'moved & edited'], ['function', null, 'a', 'deleted'], ['variable', null, 'b', 'modified']]);
+      lines(...helper, '', ...others, '', 'export const b = helper(2);'))).toEqual([['variable', null, 'helper', 'moved & edited'], ['function', null, 'a', 'deleted'], ['variable', null, 'b', 'added']]);
   });
 });
