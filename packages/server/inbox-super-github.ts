@@ -103,7 +103,8 @@ export function escapeMarkdownText(input: string, maxLen = TITLE_MAX_LEN): strin
   return plain
     .replace(/([\\*_`[\]~!.#>+\-|{}$&])/g, "\\$1")
     .replace(/</g, "&lt;")
-    .replace(/:{3,}/g, (run) => run.split("").join("\u200b"));
+    .replace(/:{3,}/g, (run) => run.split("").join("\u200b"))
+    .replace(/:\/\//g, ":\u200b//");
 }
 
 /** Allow only safe `https://github.com/...` URLs in markdown link destinations. */

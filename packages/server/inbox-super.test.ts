@@ -423,7 +423,7 @@ describe("GitHub poller safety (token cache/401, redirects, pagination, X-Poll-I
     // Raw unescaped `![](https://...)` must NOT appear in rendered markdown body,
     // and colons / parens / `<` must not leave stray backslashes (`\:`, `\<`, `\(`).
     expect(normalized.body).not.toContain("![pixel](https://evil.example/track.png)");
-    expect(normalized.body).toContain("\\!\\[pixel\\](https://evil\\.example/track\\.png)");
+    expect(normalized.body).toContain("\\!\\[pixel\\](https:\u200b//evil\\.example/track\\.png)");
     const cleanTitle = normalizeGitHubNotification({
       id: "clean_1",
       unread: true,
