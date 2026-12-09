@@ -81,7 +81,7 @@ export type GuideTimelineVerdict = 'approved' | 'changes_requested' | 'commented
 
 /** One commit or review on an overview's timeline (snapshot format version 6). */
 export interface GuideTimelineEntry {
-  /** ISO 8601 with offset: a commit's committer date, a review's submission time. */
+  /** ISO 8601 with seconds and an offset (RFC 3339): a commit's committer date, a review's submission time. */
   at: string;
   kind: 'commit' | 'review';
   /** Commit subject, or the reviewer's name. Plain text, never markdown. */
@@ -93,9 +93,9 @@ export interface GuideTimelineEntry {
   url?: string;
   /** Reviews only. */
   verdict?: GuideTimelineVerdict;
-  /** Inline markdown with code:/chapter:/https links, rendered like overview prose. */
+  /** Inline markdown: emphasis, code, and code:/symbol:/chapter: links. Web links and images show as their words. */
   detail?: string;
-  /** Drawn emphasised (e.g. commits since the reader's last review). */
+  /** New since the reader's last review: drawn tinted and named so to a screen reader. */
   highlight?: boolean;
 }
 

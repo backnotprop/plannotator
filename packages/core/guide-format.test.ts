@@ -492,9 +492,20 @@ describe("format version 6: the overview's timeline", () => {
     ["an overlong url", { url: `https://github.com/${"a".repeat(2000)}` }, "url"],
     ["an unknown kind", { kind: "push" }, "kind"],
     ["a time that is not a date", { at: "yesterday" }, "at"],
+    // A date-only value reads as UTC midnight: west of UTC it lands on the previous day.
+    ["a date without a time", { at: "2026-12-02" }, "at"],
+    ["a time without an offset", { at: "2026-12-02T09:14:00" }, "at"],
+    ["a time without seconds", { at: "2026-12-02T09:14+01:00" }, "at"],
+    ["a time Date.parse reads but ISO 8601 does not", { at: "Wed, 02 Dec 2026 09:14:00 GMT" }, "at"],
+    ["a time past its cap", { at: `2026-12-02T09:14:00.${"0".repeat(10)}Z` }, "at"],
+    ["an impossible month", { at: "2026-13-02T09:14:00Z" }, "at"],
     ["a verdict on a commit", { verdict: "approved" }, "verdict"],
     ["an unknown verdict", { kind: "review", verdict: "lgtm" }, "verdict"],
     ["a sha that is not hex", { sha: "HEAD~1" }, "sha"],
+    ["a sha past its cap", { sha: "a".repeat(65) }, "sha"],
+    ["a sha under 7 digits", { sha: "abc123" }, "sha"],
+    ["an author past its cap", { author: "x".repeat(201) }, "author"],
+    ["a detail past its cap", { detail: "x".repeat(2001) }, "detail"],
     ["an empty title", { title: " " }, "title"],
     ["a title past its cap", { title: "x".repeat(501) }, "title"],
     ["a highlight that is not a boolean", { highlight: "yes" }, "highlight"],
@@ -509,4 +520,19 @@ describe("format version 6: the overview's timeline", () => {
       if (!parsed.ok) expect(parsed.error.path).toBe(`$.guide.overview.timeline[0]${key ? `.${key}` : ""}`);
     });
   }
+
+  test("takes UTC, fractional seconds and every field at its cap", () => {
+    const full = { ...commit, at: "2026-12-02T08:14:00.123456Z", title: "t".repeat(500), author: "a".repeat(200), sha: "f".repeat(64), url: `https://x.y/${"u".repeat(1988)}`, detail: "d".repeat(2000) };
+    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(build({ text: "x", timeline: [full] }))));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.guide.overview!.timeline).toEqual([full]);
+  });
+
+  test("refuses a timeline past 500 entries", () => {
+    const doc = JSON.parse(JSON.stringify(build({ text: "x", timeline: [commit] })));
+    doc.guide.overview.timeline = Array.from({ length: 501 }, () => commit);
+    const parsed = parseGuideSnapshot(doc);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.error.path).toBe("$.guide.overview.timeline");
+  });
 });

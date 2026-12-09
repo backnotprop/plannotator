@@ -29,6 +29,8 @@ const URL_DESTINATION = String.raw`(https?:\/\/(?:[^()\s]|\([^()\s]*\))*)(?:[ \t
 export interface InlineMarkdownOptions {
   renderLink?: GuideLinkRenderer;
   resolveImageSrc?: (src: string) => string;
+  /** `false`: a web link shows as its label, an image as its alt text, a bare URL as text. Default `true`. */
+  webLinks?: boolean;
 }
 
 /**
@@ -95,6 +97,8 @@ function renderInline(text: string, startKey: number, opts?: InlineMarkdownOptio
       const rendered = opts?.renderLink?.(match[6], label, key);
       nodes.push(rendered ?? <span key={key} data-guide-link={match[6]}>{label}</span>);
       key++;
+    } else if (opts?.webLinks === false && (match[3] !== undefined || token.startsWith('http'))) {
+      nodes.push(match[2] ?? token);
     } else if (match[1] && match[2] && match[3]) {
       if (isImage) {
         // Markdown image: ![alt](url). Broken sources hide themselves.

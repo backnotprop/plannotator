@@ -222,7 +222,7 @@ describe('guide overview timeline (format version 6)', () => {
   // Local wall-clock times, so the day grouping holds in any time zone.
   const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 5).toISOString();
   const timeline: GuideTimelineEntry[] = [
-    { at: at(8, 16), kind: 'commit', title: 'fix: sync after restart', author: 'ana', sha: 'e43d8dd0123', url: 'https://github.com/o/r/commit/e43d8dd', detail: 'See [the call](code:src/deliver.ts#L2).', highlight: true },
+    { at: at(8, 16), kind: 'commit', title: 'fix: sync after restart', author: 'ana', sha: 'e43d8dd0123', url: 'https://github.com/o/r/commit/e43d8dd', detail: 'See [the call](code:src/deliver.ts#L2) and [the log](http://t.example/x) ![p](https://t.example/p.gif).', highlight: true },
     { at: at(8, 11), kind: 'commit', title: 'refactor: gate the scope', author: 'ana', sha: '7a91c04', highlight: true },
     { at: at(7, 10), kind: 'review', title: 'bo', sha: 'bea3cd6', verdict: 'changes_requested' },
     { at: at(4, 15), kind: 'commit', title: 'chore: bump', author: 'ana', sha: 'bea3cd6' },
@@ -235,12 +235,14 @@ describe('guide overview timeline (format version 6)', () => {
     await mount(<View guide={guide} value={hostValue({ onRevealFile: (...args) => revealed.push(args) })} />);
     await act(async () => void (await import('./GuideTimeline')));
     expect(timelineEl().querySelector('ol')!.getAttribute('aria-label')).toBeTruthy();
-    const titles = [...timelineEl().querySelectorAll('[data-guide-timeline-entry]')].map((e) => e.querySelector('.font-medium')!.textContent);
+    const titles = [...timelineEl().querySelectorAll('[data-guide-timeline-entry]')].map((e) => e.querySelector('[data-guide-timeline-title]')!.textContent);
     expect(titles).toEqual(timeline.map((e) => e.title));
     const days = [...timelineEl().querySelectorAll('[data-guide-timeline-day]')].map((d) => d.querySelectorAll('[data-guide-timeline-entry]').length);
     expect(days).toEqual([2, 1, 1]);
     const entries = [...timelineEl().querySelectorAll('[data-guide-timeline-entry]')];
     expect(entries.map((e) => e.hasAttribute('data-highlight'))).toEqual([true, true, false, false]);
+    // The highlight is named in words as well as drawn: a screen reader hears it before the title.
+    expect(entries.map((e) => e.querySelector('.sr-only')?.textContent ?? null)).toEqual(['New since your last review. ', 'New since your last review. ', null, null]);
     expect(entries[2]!.getAttribute('data-guide-timeline-entry')).toBe('review');
     expect(entries[2]!.textContent).toContain('Changes requested');
     expect(entries[0]!.querySelector('time')!.getAttribute('dateTime')).toBe(timeline[0]!.at);
@@ -248,8 +250,34 @@ describe('guide overview timeline (format version 6)', () => {
     expect(sha.textContent).toBe('e43d8dd');
     expect(sha.getAttribute('href')).toBe('https://github.com/o/r/commit/e43d8dd');
     expect(sha.getAttribute('target')).toBe('_blank');
+    // A detail's web link and image show as their words: no request leaves the page for them.
+    expect([...entries[0]!.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://github.com/o/r/commit/e43d8dd']);
+    expect(entries[0]!.querySelector('img')).toBeNull();
+    expect(entries[0]!.textContent).toContain('the log p.');
     await act(async () => (entries[0]!.querySelector('button[data-guide-link="code:src/deliver.ts#L2"]') as HTMLButtonElement).click());
     expect(revealed).toEqual([['src/deliver.ts', { start: 2, end: 2 }]]);
+  });
+
+  test.skipIf(!hasDom)('a long timeline shows the newest 8 entries until Show all', async () => {
+    const long: GuideTimelineEntry[] = Array.from({ length: 11 }, (_, i) => ({ at: at(20 - i, 9), kind: 'commit', title: `commit ${i}` }));
+    await mount(<View guide={{ ...GUIDE, overview: { text: 'How it fits.', timeline: long } }} value={hostValue()} />);
+    await act(async () => void (await import('./GuideTimeline')));
+    const titles = () => [...timelineEl().querySelectorAll('[data-guide-timeline-title]')].map((e) => e.textContent);
+    const more = () => timelineEl().querySelector('button[data-guide-timeline-more]') as HTMLButtonElement;
+    expect(titles()).toEqual(long.slice(0, 8).map((e) => e.title));
+    expect(more().textContent).toBe('Show all 11');
+    expect(more().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => more().click());
+    expect(titles()).toEqual(long.map((e) => e.title));
+    expect(more().getAttribute('aria-expanded')).toBe('true');
+    await act(async () => more().click());
+    expect(titles()).toHaveLength(8);
+  });
+
+  test.skipIf(!hasDom)('a timeline of 8 entries or fewer has no Show all', async () => {
+    await mount(<View guide={guide} value={hostValue()} />);
+    await act(async () => void (await import('./GuideTimeline')));
+    expect(timelineEl().querySelector('[data-guide-timeline-more]')).toBeNull();
   });
 });
 

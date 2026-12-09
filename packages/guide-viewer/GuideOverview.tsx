@@ -52,7 +52,7 @@ const OverviewWords: React.FC<{ overview: GuideOverviewData; renderLink: GuideLi
   const drawn = diagram ? host.renderOverviewDiagram?.(diagram) ?? null : null;
   return (
     <>
-      {!plain && <h2 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground/70">Overview</h2>}
+      {!plain && <h2 className="text-[12px] font-medium text-muted-foreground">Overview</h2>}
       <GuideProse where={{ kind: 'overview' }}>
         <div className={plain ? 'gv-prose' : 'mt-2 max-w-[72ch] space-y-2.5'}>{renderMarkdownProse(overview.text, { renderLink })}</div>
       </GuideProse>
