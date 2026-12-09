@@ -4594,6 +4594,7 @@
         "source": {
           "type": "string",
           "enum": [
+            "composio",
             "github",
             "gitlab",
             "gmail",
@@ -4605,6 +4606,12 @@
             "webhook"
           ],
           "x-open": true
+        },
+        "toolkit": {
+          "type": "string"
+        },
+        "toolkit_name": {
+          "type": "string"
         },
         "icon": {
           "type": "string"
@@ -7807,6 +7814,12 @@
         "source": {
           "$ref": "#/$defs/InboxSuperSource"
         },
+        "toolkit": {
+          "type": "string"
+        },
+        "toolkit_name": {
+          "type": "string"
+        },
         "key": {
           "type": "string"
         },
@@ -7847,6 +7860,7 @@
     "InboxSuperSource": {
       "type": "string",
       "enum": [
+        "composio",
         "github",
         "gitlab",
         "gmail",
