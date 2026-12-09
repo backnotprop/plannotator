@@ -96,50 +96,12 @@ function renderInline(text: string, startKey: number, opts?: InlineMarkdownOptio
       const label = renderInline(match[5], 0, undefined, true);
       const rendered = opts?.renderLink?.(match[6], label, key);
       nodes.push(rendered ?? <span key={key} data-guide-link={match[6]}>{label}</span>);
-      key++;
-    } else if (opts?.webLinks === false && (match[3] !== undefined || token.startsWith('http'))) {
-      nodes.push(match[2] ?? token);
-    } else if (match[1] && match[2] && match[3]) {
-      if (isImage) {
-        // Markdown image: ![alt](url). Broken sources hide themselves.
-        nodes.push(
-          <img
-            key={key++}
-            src={opts?.resolveImageSrc?.(match[3]) ?? match[3]}
-            alt={match[2]}
-            loading="lazy"
-            className="max-w-full h-auto rounded my-1"
-            onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
-          />
-        );
-      } else {
-        // Markdown link: [text](url)
-        nodes.push(
-          <a key={key++} href={match[3]} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
-            {match[2]}
-          </a>
-        );
-      }
-    } else if (token.startsWith('`')) {
-      // A span inside a guide link's label is that link's words: the link decides what a click does.
-      const code = <code className="inline-code">{token.slice(1, -1)}</code>;
-      nodes.push(inLink ? <React.Fragment key={key++}>{code}</React.Fragment> : <GuideCodeSpan key={key++} text={token.slice(1, -1)}>{code}</GuideCodeSpan>);
-    } else if (token.startsWith('**')) {
-      nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
-    } else if (token.startsWith('_')) {
-      const italicText = match[4];
-      nodes.push(<em key={key++}>{italicText}</em>);
-    } else if (token.startsWith('*')) {
-      nodes.push(<em key={key++}>{token.slice(1, -1)}</em>);
-    } else if (token.startsWith('http')) {
-      // Bare URL. Marked as a ref written in prose (`@plannotator/ui` utils/refCardClick's REF_CARD_PROSE_ATTR): with
-      // click to pin on, a click on a pasted issue / PR URL opens its card; any other link follows its href.
-      nodes.push(
-        <a key={key++} href={token} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline break-all" data-ref-card-prose="">
-          {token}
-        </a>
-      );
+    } else if (match[3] !== undefined || token.startsWith('http')) {
+      nodes.push(webNode(match, isImage, key, opts));
+    } else {
+      nodes.push(styledNode(token, match[4], key, inLink));
     }
+    key++;
 
     lastIndex = match.index + token.length;
   }
@@ -150,4 +112,48 @@ function renderInline(text: string, startKey: number, opts?: InlineMarkdownOptio
   }
 
   return nodes;
+}
+
+/** A markdown link, image or bare URL; with `webLinks: false`, its label, alt text or URL as text. */
+function webNode(match: RegExpExecArray, isImage: boolean, key: number, opts?: InlineMarkdownOptions): React.ReactNode {
+  const token = match[0];
+  if (opts?.webLinks === false) return match[2] ?? token;
+  if (match[3] === undefined) {
+    // Bare URL. Marked as a ref written in prose (`@plannotator/ui` utils/refCardClick's REF_CARD_PROSE_ATTR): with
+    // click to pin on, a click on a pasted issue / PR URL opens its card; any other link follows its href.
+    return (
+      <a key={key} href={token} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline break-all" data-ref-card-prose="">
+        {token}
+      </a>
+    );
+  }
+  if (isImage) {
+    // Markdown image: ![alt](url). Broken sources hide themselves.
+    return (
+      <img
+        key={key}
+        src={opts?.resolveImageSrc?.(match[3]) ?? match[3]}
+        alt={match[2]}
+        loading="lazy"
+        className="max-w-full h-auto rounded my-1"
+        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+      />
+    );
+  }
+  return (
+    <a key={key} href={match[3]} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+      {match[2]}
+    </a>
+  );
+}
+
+/** Inline code, bold or italic. `italic` is the `_text_` capture. */
+function styledNode(token: string, italic: string | undefined, key: number, inLink: boolean): React.ReactNode {
+  if (token.startsWith('`')) {
+    // A span inside a guide link's label is that link's words: the link decides what a click does.
+    const code = <code className="inline-code">{token.slice(1, -1)}</code>;
+    return inLink ? <React.Fragment key={key}>{code}</React.Fragment> : <GuideCodeSpan key={key} text={token.slice(1, -1)}>{code}</GuideCodeSpan>;
+  }
+  if (token.startsWith('**')) return <strong key={key}>{token.slice(2, -2)}</strong>;
+  return <em key={key}>{token.startsWith('_') ? italic : token.slice(1, -1)}</em>;
 }
