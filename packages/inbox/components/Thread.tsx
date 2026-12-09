@@ -19,7 +19,7 @@ import { useMessageRefRepos } from '../messageRefRepo';
 import { InboxApiError, InboxHeldError, inboxApi, type OutboxView, type TagMode, type ThreadModel } from '../api';
 import { createHeldPicks, heldPickLostWords } from '../heldPicks';
 import { ThreadSessions } from './ThreadSessions';
-import { useSuperLine, useSwarmParticipants, useSwarmReply, useThreadSwarm } from '../swarm/useThreadSwarm';
+import { useSuperLine, useSwarmAddLink, useSwarmParticipants, useSwarmReply, useThreadSwarm } from '../swarm/useThreadSwarm';
 import { snoozeBackAbove } from '../snoozeBack';
 import { FootLine } from './FootLine';
 import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
@@ -1083,6 +1083,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const agentNames = useAgentNames();
   const tagOpts: TagOption[] = useMemo(() => (tagSeam ?? ((o: TagOption[]) => o))(namedTagOptions(tagOptions(taggable, tagOwner, thread.project.id, whenTime), agentNames)), [taggable, tagOwner, thread.project.id, agentNames, tagSeam]); // a coordinator's chat: its own list
   // Until the list is read (or from an older Inbox) `@` is plain text.
+  const swarmAdd = useSwarmAddLink(thread, participants, onChanged, (error) => onToast?.({ icon: 'warn', lead: 'Not made a swarm', detail: error })); // Swarm on: the add line's Make this a swarm
   const composerTags = useMemo(
     () =>
       taggable
@@ -1091,10 +1092,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             onChange: onTagsChange,
             // One line under the box (approval "inbox-tag-handoff", A2): "Asks X · Add instead · Hand off instead".
             note: tagSeam ? undefined : ({ id, tagged, focusField }: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => (
-              <TagModeNote
-                id={id}
-                tagged={tagged}
-                mode={tagMode}
+              <TagModeNote id={id} tagged={tagged} mode={tagMode} swarm={swarmAdd.link}
                 onMode={(mode) => {
                   setTagMode(mode);
                   // The link pressed is gone once the line switches: focus goes back to the field, so Mod+Enter still sends.
@@ -1104,7 +1102,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             ),
           }
         : undefined,
-    [taggable, tagOpts, onTagsChange, tagMode],
+    [taggable, tagOpts, onTagsChange, tagMode, swarmAdd.link],
   );
   // The mode a Send of the words uses now, and who it hands the thread to.
   const wordTagged = taggedIds.flatMap((id) => tagOpts.filter((o) => o.id === id));
@@ -3277,6 +3275,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       if (!options.stayFull && here()) setFull(false);
       // The answer brought the thread with the reply in it: drawn now, no read of the thread after it.
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
+      await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       drawing.landed();
       await reloadFiles();
       requestAnimationFrame(() => {
@@ -4776,7 +4775,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         {(!one || !!swarmUi.row) && !reviewView && (
           <div className="ib-tmeta" data-thread-meta="" data-sessions={sessions.length > 1 || swarmUi.row ? '' : undefined}>
             {/* Two or more sessions: who at the start, the count and time at the end. A swarm thread: its summary row there (swarm/). */}
-            {swarmUi.row ?? (sessions.length > 1 && <ThreadSessions sessions={sessions} phone={phone} agentFilter={agentFilter} onAgentFilter={onAgentFilter} />)}
+            {swarmUi.row ?? (sessions.length > 1 && <ThreadSessions sessions={sessions} phone={phone} agentFilter={agentFilter} onAgentFilter={onAgentFilter} foot={swarmUi.make} />)}
             <span className="ib-tmeta-rest" data-thread-meta-rest="">
                 <span>{plural(thread.messages.length, 'message')}</span>
                 <span className="ib-tdot" aria-hidden="true" />

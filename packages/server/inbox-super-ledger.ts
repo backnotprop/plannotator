@@ -91,6 +91,8 @@ export interface InboxSuperEventLedger {
   notePoll(superThreadId: string, at: string, error: string | null, errorCode?: string | null): void;
   lookupKey(superThreadId: string, externalKey: string): InboxSuperKeyState | null;
   linkSurfaced(superThreadId: string, externalKey: string, threadId: string, messageId: string, version?: string): void;
+  /** Record that `(externalKey, version)` was seen without bumping counters, appending JSONL, or altering thread links. */
+  markSeen(superThreadId: string, externalKey: string, version: string, occurredAt: string): void;
   getPending(superThreadId: string): InboxSuperPendingEntry[];
   setPending(superThreadId: string, entries: readonly InboxSuperPendingEntry[]): void;
   /** Delete the entire per-thread ledger directory and in-memory state (on Super Thread delete). */
@@ -399,6 +401,19 @@ export function createDayFileSuperLedger(
         last_at: prev?.last_at ?? new Date(now()).toISOString(),
         thread_id: threadId,
         message_id: messageId,
+      });
+      persistState(superThreadId, state);
+    },
+
+    markSeen(superThreadId, externalKey, version, occurredAt) {
+      const state = loadState(superThreadId);
+      const prev = state.keys[externalKey];
+      setKey(state, externalKey, {
+        version,
+        count: prev?.count ?? 1,
+        last_at: prev && prev.last_at > occurredAt ? prev.last_at : occurredAt,
+        thread_id: prev?.thread_id ?? null,
+        message_id: prev?.message_id ?? null,
       });
       persistState(superThreadId, state);
     },

@@ -45,7 +45,8 @@ export async function superThreadsRoute(
       });
     }
     if (parts[0] === "sources" && parts[1] === "github" && parts[2] === "status" && parts.length === 3) {
-      return json(await superThreads.githubStatus());
+      const fresh = new URL(req.url).searchParams.get("fresh") === "1";
+      return json(await superThreads.githubStatus(fresh));
     }
     if (parts.length === 1) {
       return json({ super: superThreads.get(parts[0]!) });

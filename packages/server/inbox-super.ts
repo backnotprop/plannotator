@@ -23,15 +23,18 @@ import {
   type InboxMessage,
   type InboxProject,
   type InboxSuperCountEntry,
+  type InboxSuperDryRunResult,
   type InboxSuperGitHubStatus,
   type InboxSuperGoal,
   type InboxSuperGrouping,
   type InboxSuperIncomingEvent,
+  type InboxSuperPollResult,
   type InboxSuperQuietPage,
   type InboxSuperReach,
   type InboxSuperTrigger,
   type InboxSuperVerdict,
 } from "@plannotator/core/inbox-types";
+export type { InboxSuperDryRunResult, InboxSuperPollResult };
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createDayFileSuperLedger, type InboxSuperEventLedger } from "./inbox-super-ledger";
@@ -65,33 +68,6 @@ export interface InboxSuperCreateInput {
 
 export interface InboxSuperRow extends InboxScheduledThread {
   counts: InboxSuperCountEntry;
-}
-
-export interface InboxSuperPollResult {
-  polled: boolean;
-  queued: number;
-  deduped: number;
-  not_modified: boolean;
-  error: string | null;
-  error_code: string | null;
-  retry_at?: string | null;
-}
-
-export interface InboxSuperDryRunResult {
-  dry_run: true;
-  github: InboxSuperGitHubStatus;
-  total_fetched: number;
-  matched: number;
-  sample: Array<{
-    key: string;
-    title: string;
-    reason: string;
-    url?: string;
-    repo?: string;
-    at: string;
-  }>;
-  error: string | null;
-  error_code: string | null;
 }
 
 const NAME_MAX = 80;
@@ -138,8 +114,10 @@ export function createInboxSuperThreads(deps: {
   let githubPollInflight: Promise<
     Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }>
   > | null = null;
-  let githubNextPollAt = 0;
-  let githubRateLimitedUntil = 0;
+  const savedCursor = ledger.sourceCursor(GITHUB_SOURCE_KEY);
+  const savedRetryMs = savedCursor.retry_at ? Date.parse(savedCursor.retry_at) : NaN;
+  let githubRateLimitedUntil = Number.isFinite(savedRetryMs) && savedRetryMs > now() ? savedRetryMs : 0;
+  let githubNextPollAt = githubRateLimitedUntil;
   let lastPruneAt = 0;
   let pendingResumed = false;
 
@@ -294,6 +272,12 @@ export function createInboxSuperThreads(deps: {
             occurred_at: item.event.occurred_at,
           });
         }
+      } else {
+        // Even on a replayed digest, mark every item's version as seen so GitHub's next poll
+        // does not re-ingest them.
+        for (const item of emission.events) {
+          ledger.markSeen(record.id, item.event.external_key, item.event.version ?? item.event.occurred_at, item.event.occurred_at);
+        }
       }
       return message;
     }
@@ -362,8 +346,8 @@ export function createInboxSuperThreads(deps: {
   };
 
   const pacer: InboxSuperPacer = createSuperPacer({
+    canEmit: () => deps.on(),
     emit: (emission) => {
-      if (!deps.on()) return;
       surfaceEmission(emission);
     },
     onPendingChange: (superThreadId, entries) => {
@@ -696,7 +680,8 @@ export function createInboxSuperThreads(deps: {
     };
   };
 
-  const githubStatus = async (): Promise<InboxSuperGitHubStatus> => {
+  const githubStatus = async (fresh = false): Promise<InboxSuperGitHubStatus> => {
+    if (fresh) tokenCache.invalidate();
     const probe = await tokenCache.probe();
     if (!probe.ok) {
       return {
@@ -711,6 +696,10 @@ export function createInboxSuperThreads(deps: {
       };
     }
     const cur = ledger.sourceCursor(GITHUB_SOURCE_KEY);
+    // Token now resolves: ignore stale signed_out / gh_missing errors from before sign-in completed.
+    if (cur.last_error_code === "signed_out" || cur.last_error_code === "gh_missing") {
+      return { connected: true, state: "ok", via: probe.via, retry_at: null, error: null };
+    }
     if (cur.last_error_code === "token_rejected") {
       return {
         connected: false,
@@ -720,14 +709,18 @@ export function createInboxSuperThreads(deps: {
         error: cur.last_error ?? "GitHub sign-in expired or token was rejected (401).",
       };
     }
-    if (cur.last_error_code === "rate_limited" && cur.retry_at && Date.parse(cur.retry_at) > now()) {
-      return {
-        connected: true,
-        state: "rate_limited",
-        via: probe.via,
-        retry_at: cur.retry_at,
-        error: cur.last_error ?? "GitHub rate limit reached.",
-      };
+    if (cur.last_error_code === "rate_limited") {
+      if (cur.retry_at && Date.parse(cur.retry_at) > now()) {
+        return {
+          connected: true,
+          state: "rate_limited",
+          via: probe.via,
+          retry_at: cur.retry_at,
+          error: cur.last_error ?? "GitHub rate limit reached.",
+        };
+      }
+      // Cooldown has passed: clear the stale rate-limit warning instead of flipping to "error".
+      return { connected: true, state: "ok", via: probe.via, retry_at: null, error: null };
     }
     if (cur.last_error_code && cur.last_error) {
       return {
@@ -758,6 +751,19 @@ export function createInboxSuperThreads(deps: {
         error_code: gh.state === "ok" ? null : gh.state,
       };
     }
+    if (now() < githubRateLimitedUntil) {
+      const retryAt = new Date(githubRateLimitedUntil).toISOString();
+      const error = "GitHub rate limit reached; wait before retrying.";
+      return {
+        dry_run: true,
+        github: { connected: true, state: "rate_limited", via: probe.via, retry_at: retryAt, error },
+        total_fetched: 0,
+        matched: 0,
+        sample: [],
+        error,
+        error_code: "rate_limited",
+      };
+    }
     const res = await fetchGitHubNotifications({
       token: probe.token,
       requestedPollSeconds: ghTrigger.poll_seconds,
@@ -768,7 +774,17 @@ export function createInboxSuperThreads(deps: {
     if (res.unauthorized) tokenCache.invalidate();
     if (res.error) {
       const state = res.unauthorized ? "token_rejected" : res.rateLimited ? "rate_limited" : "error";
-      const retryAt = res.retryAfterSeconds ? new Date(now() + res.retryAfterSeconds * 1000).toISOString() : null;
+      const retryAtMs = res.retryAfterSeconds ? now() + res.retryAfterSeconds * 1000 : 0;
+      const retryAt = retryAtMs ? new Date(retryAtMs).toISOString() : null;
+      if (res.rateLimited && retryAtMs > now()) {
+        githubRateLimitedUntil = retryAtMs;
+        githubNextPollAt = Math.max(githubNextPollAt, retryAtMs);
+        ledger.saveSourceCursor(GITHUB_SOURCE_KEY, {
+          last_error: res.error,
+          last_error_code: "rate_limited",
+          retry_at: retryAt,
+        });
+      }
       return {
         dry_run: true,
         github: { connected: !res.unauthorized, state, via: probe.via, retry_at: retryAt, error: res.error },
@@ -917,6 +933,7 @@ export function createInboxSuperThreads(deps: {
         approved_at: on ? (prev.approved_at ?? at) : prev.approved_at,
         updated_at: at,
       });
+      // Turning a Super Thread on should check GitHub soon unless GitHub is actively rate-limiting us.
       if (on && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
       return rowOf(saved);
     },

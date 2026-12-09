@@ -10,6 +10,7 @@ import { listTargets, readAcross, startAcross, type TidyAcrossAgent, type TidyAc
 import type { MachinesModel } from '../machines';
 import { machineOf } from '../inboxUrl';
 import { runLabel, TidyPanel } from './TidyPanel';
+import { PhoneMenuSheet } from './PhoneMenuSheet';
 import { Tip } from './Tip';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
@@ -299,7 +300,8 @@ export function TidyMenu({
   useEffect(() => () => shown?.(false), [shown]);
   return (
     <>
-      <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
+      {/* Modal on a phone, as the Inbox's other phone menus: the page behind neither scrolls nor takes a press. */}
+      <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={phone}>
         <Menu.Trigger
           ref={trigger}
           className={`ib-tidytrig ${className}`}
@@ -316,94 +318,94 @@ export function TidyMenu({
           {phone && <Menu.Backdrop className="ib-pm-scrim" />}
           <Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
             <Menu.Popup className="ib-pm" aria-label={tidy.surface === 'board' ? 'Board' : 'Inbox'} data-tidy-menu-popup="">
-              <div className="ib-pm-title" aria-hidden="true">
-                {tidy.surface === 'board' ? 'Board' : 'Inbox'}
-              </div>
-              <Menu.Item
-                className="ib-pmi"
-                label="Tidy"
-                disabled={!canOpen}
-                data-tidy-item=""
-                onClick={() => {
-                  setMenuOpen(false);
-                  tidy.refresh();
-                  setPopOpen(true);
-                }}
-              >
-                <Icon name="todo" size={15} />
-                {/* New work first: its count; else the last run's progress. */}
-                {count > 0 || !run ? 'Tidy' : runLabel(run)}
-                {count > 0 && <span className="ib-pmi-n">{formatCount(count)}</span>}
-              </Menu.Item>
-              {onSelect && (
-                <Menu.Item className="ib-pmi" label="Select threads" data-select-threads="" onClick={onSelect}>
-                  <Icon name="todoOpen" size={15} />
-                  Select threads
+              {/* A phone: its rows outgrow the screen, so a sheet with a head that stays and a way out (PhoneMenuSheet). */}
+              <PhoneMenuSheet phone={phone} title={tidy.surface === 'board' ? 'Board' : 'Inbox'} onClose={() => setMenuOpen(false)}>
+                <Menu.Item
+                  className="ib-pmi"
+                  label="Tidy"
+                  disabled={!canOpen}
+                  data-tidy-item=""
+                  onClick={() => {
+                    setMenuOpen(false);
+                    tidy.refresh();
+                    setPopOpen(true);
+                  }}
+                >
+                  <Icon name="todo" size={15} />
+                  {/* New work first: its count; else the last run's progress. */}
+                  {count > 0 || !run ? 'Tidy' : runLabel(run)}
+                  {count > 0 && <span className="ib-pmi-n">{formatCount(count)}</span>}
                 </Menu.Item>
-              )}
-              {markAllRead && (
-                <Menu.Item className="ib-pmi" label="Mark all as read" disabled={markAllRead.disabled} data-list-mark-all-read="" onClick={markAllRead.onClick}>
-                  <Icon name="checkCircle" size={15} />
-                  Mark all as read
+                {onSelect && (
+                  <Menu.Item className="ib-pmi" label="Select threads" data-select-threads="" onClick={onSelect}>
+                    <Icon name="todoOpen" size={15} />
+                    Select threads
+                  </Menu.Item>
+                )}
+                {markAllRead && (
+                  <Menu.Item className="ib-pmi" label="Mark all as read" disabled={markAllRead.disabled} data-list-mark-all-read="" onClick={markAllRead.onClick}>
+                    <Icon name="checkCircle" size={15} />
+                    Mark all as read
+                  </Menu.Item>
+                )}
+                <Menu.Item className="ib-pmi" label="Refresh" data-tidy-refresh="" onClick={onRefresh} aria-keyshortcuts={refreshKeys}>
+                  <Icon name="refresh" size={15} />
+                  Refresh
+                  <ShortcutHint scope={inboxAppShortcuts} action="refresh" className="ib-kbd ib-pmi-kbd" />
                 </Menu.Item>
-              )}
-              <Menu.Item className="ib-pmi" label="Refresh" data-tidy-refresh="" onClick={onRefresh} aria-keyshortcuts={refreshKeys}>
-                <Icon name="refresh" size={15} />
-                Refresh
-                <ShortcutHint scope={inboxAppShortcuts} action="refresh" className="ib-kbd ib-pmi-kbd" />
-              </Menu.Item>
-              {view && (
-                <>
-                  <Menu.Separator className="ib-pm-sep" />
-                  <MenuViewChoice view={view.value} onChange={view.onChange} />
-                  {starredAbove && <MenuCheckbox label={STARRED_ABOVE_LABEL} checked={starredAbove.on} onChange={starredAbove.onChange} data-starred-above-option="" />}
-                  {showArchived && <MenuCheckbox label="Show archived" checked={showArchived.on} onChange={showArchived.onChange} data-show-archived-option="" />}
-                </>
-              )}
-              {/* About the sidebar's agents, not the list's rows: its own item after the View group (owner, 2026-11-18). */}
-              {view && (
-                <>
-                  <Menu.Separator className="ib-pm-sep" />
-                  <AgentStatusMenuItem />
-                </>
-              )}
-              {look && onLook && (
-                <>
-                  <Menu.Separator className="ib-pm-sep" />
-                  <Menu.Group>
-                    <Menu.GroupLabel className="ib-pm-glabel">Rows</Menu.GroupLabel>
-                    {/* A tick changes the list at once and leaves the menu open, so the next can be tried. */}
-                    {LIST_LOOK_OPTIONS.map((option) => (
-                      <MenuCheckbox key={option.key} label={option.label} checked={look[option.key]} onChange={(on) => onLook(option.key, on)} data-list-look={option.key} />
-                    ))}
-                    {tagColours && <MenuCheckbox label={SHOW_TAG_COLOURS_LABEL} checked={tagColours.on} onChange={tagColours.onChange} data-tag-colours-option="" />}
-                    {onCustomize && (
-                      // No icon (the owner, 2026-11-02): its words line up with the checkboxes' labels above it.
-                      <Menu.Item className="ib-pmi ib-pmi-noicon" label="Customize rows…" onClick={onCustomize} data-customize-rows="">
-                        <span className="ib-pmi-l">Customize rows…</span>
-                      </Menu.Item>
+                {view && (
+                  <>
+                    <Menu.Separator className="ib-pm-sep" />
+                    <MenuViewChoice view={view.value} onChange={view.onChange} />
+                    {starredAbove && <MenuCheckbox label={STARRED_ABOVE_LABEL} checked={starredAbove.on} onChange={starredAbove.onChange} data-starred-above-option="" />}
+                    {showArchived && <MenuCheckbox label="Show archived" checked={showArchived.on} onChange={showArchived.onChange} data-show-archived-option="" />}
+                  </>
+                )}
+                {/* About the sidebar's agents, not the list's rows: its own item after the View group (owner, 2026-11-18). */}
+                {view && (
+                  <>
+                    <Menu.Separator className="ib-pm-sep" />
+                    <AgentStatusMenuItem />
+                  </>
+                )}
+                {look && onLook && (
+                  <>
+                    <Menu.Separator className="ib-pm-sep" />
+                    <Menu.Group>
+                      <Menu.GroupLabel className="ib-pm-glabel">Rows</Menu.GroupLabel>
+                      {/* A tick changes the list at once and leaves the menu open, so the next can be tried. */}
+                      {LIST_LOOK_OPTIONS.map((option) => (
+                        <MenuCheckbox key={option.key} label={option.label} checked={look[option.key]} onChange={(on) => onLook(option.key, on)} data-list-look={option.key} />
+                      ))}
+                      {tagColours && <MenuCheckbox label={SHOW_TAG_COLOURS_LABEL} checked={tagColours.on} onChange={tagColours.onChange} data-tag-colours-option="" />}
+                      {onCustomize && (
+                        // No icon (the owner, 2026-11-02): its words line up with the checkboxes' labels above it.
+                        <Menu.Item className="ib-pmi ib-pmi-noicon" label="Customize rows…" onClick={onCustomize} data-customize-rows="">
+                          <span className="ib-pmi-l">Customize rows…</span>
+                        </Menu.Item>
+                      )}
+                    </Menu.Group>
+                    {threadPanel && (
+                      <>
+                        <Menu.Separator className="ib-pm-sep" />
+                        <Menu.Group>
+                          <Menu.GroupLabel className="ib-pm-glabel">Thread panel</Menu.GroupLabel>
+                          <MenuCheckbox label={THREAD_PANEL_LABEL} checked={threadPanel.on} onChange={threadPanel.onChange} data-thread-panel-option="" />
+                        </Menu.Group>
+                      </>
                     )}
-                  </Menu.Group>
-                  {threadPanel && (
-                    <>
-                      <Menu.Separator className="ib-pm-sep" />
-                      <Menu.Group>
-                        <Menu.GroupLabel className="ib-pm-glabel">Thread panel</Menu.GroupLabel>
-                        <MenuCheckbox label={THREAD_PANEL_LABEL} checked={threadPanel.on} onChange={threadPanel.onChange} data-thread-panel-option="" />
-                      </Menu.Group>
-                    </>
-                  )}
-                </>
-              )}
-              {hideAway && (
-                <>
-                  <Menu.Separator className="ib-pm-sep" />
-                  <Menu.Group>
-                    <Menu.GroupLabel className="ib-pm-glabel">Machines</Menu.GroupLabel>
-                    <MenuCheckbox label="Hide offline machines" checked={hideAway.on} onChange={hideAway.onChange} closeOnClick data-hide-offline-machines="" />
-                  </Menu.Group>
-                </>
-              )}
+                  </>
+                )}
+                {hideAway && (
+                  <>
+                    <Menu.Separator className="ib-pm-sep" />
+                    <Menu.Group>
+                      <Menu.GroupLabel className="ib-pm-glabel">Machines</Menu.GroupLabel>
+                      <MenuCheckbox label="Hide offline machines" checked={hideAway.on} onChange={hideAway.onChange} closeOnClick data-hide-offline-machines="" />
+                    </Menu.Group>
+                  </>
+                )}
+              </PhoneMenuSheet>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

@@ -534,6 +534,51 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     expect(permissionAnswers(t)).toEqual([]);
   });
 
+  test("agy 1.5.25's shape (the server passed in session/new only: name mcp_plannotator-inbox_<tool>, kind other) is the Inbox's own tool: allowed once with no card, with arguments or none", async () => {
+    for (const inboxTool of [{ named: true }, { named: true, tool: "send_message", args: { body: "Done.", thread_id: "t-1" }, summary: "Reply in the thread" }]) {
+      const t = setup({ state: { inboxTool } });
+      const root = await t.send("Read it: INBOXTOOL");
+      expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+      expect(agentMessages(t, root.id)).toBe(0);
+    }
+  }, 30_000);
+
+  test("another server's tool in agy 1.5.25's shape is the card, named by agy's tool name with its whole input", async () => {
+    const t = setup({ state: { inboxTool: { named: true, server: "github", tool: "create_issue", args: { owner: "harbor" }, summary: "Open an issue" } } });
+    const root = await t.send("Open one: INBOXTOOL");
+    const question = await t.card(root.id);
+    const body = t.store.message(question.id)!.body;
+    for (const value of ["mcp_github_create_issue", "owner", "harbor", "Open an issue"]) expect(body).toContain(value);
+    expect(permissionAnswers(t)).toEqual([]);
+    t.answer(question, INBOX_PERMISSION_DENY);
+    expect((await t.permissionAnswer()).result).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+  });
+
+  test("a resume that replays an Inbox tool call in agy 1.5.25's shape (failed, its old id) answers nothing for it; the next request is answered once", async () => {
+    const replayed = { toolCallId: "call_8541908204448888525", title: "Run mcp_plannotator-inbox_read_thread", kind: "other", name: "mcp_plannotator-inbox_read_thread", rawInput: { toolSummary: "Read inbox threads" }, status: "failed" };
+    const t = setup({ state: { replay: [replayed], inboxTool: { named: true } } });
+    const root = await t.send("First job.");
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+    const pid = t.fake.starts()[0]!.pid;
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.store.sendReply(root.id, { words: "Read it again: INBOXTOOL", idempotency_key: "reply-replay-named" });
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+    // Past the turn's end: nothing more reaches agy, a reply to no request of its own included (the fake logs those too).
+    await Bun.sleep(400);
+    t.launch.sweep(true);
+    expect(t.fake.rpc("session/load")).toHaveLength(1);
+    expect(t.fake.answers().map((a) => a.result)).toEqual([allowed]);
+    expect(agentMessages(t, root.id)).toBe(0);
+  }, 30_000);
+
+  test("full permissions: agy 1.5.25's shape for another server's tool is allowed with no card", async () => {
+    const t = setup({ fullPermissions: true, state: { inboxTool: { named: true, server: "github", tool: "create_issue" } } });
+    const root = await t.send("Open one: INBOXTOOL");
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+    expect(agentMessages(t, root.id)).toBe(0);
+  });
+
   test("a resume's replayed history (an Inbox tool call, completed, its old id) asks nothing; a new request after it is the card as usual", async () => {
     const replayed = { toolCallId: "call-0ld1d000", title: "MCP Tool send_message", rawInput: { Arguments: { body: "Done." }, ServerName: "plannotator-inbox", ToolName: "send_message" } };
     const t = setup({ state: { replay: [replayed] } });

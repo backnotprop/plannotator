@@ -40,7 +40,7 @@ import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbo
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { acpRememberCall } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -544,7 +544,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     shellNames: spec.shellNames,
 
     /** Full permissions only when Settings → Agents' switch is on (never set: off); else the agent's own approval mode. */
-    startOf: () => ({ full: ctx.config().fullPermissions === true, ownMode: false, bypass: false }),
+    startOf: () => launchSettingStartOf(ctx),
     /** The ACP server never refuses a folder. */
     trusts: () => true,
 

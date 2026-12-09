@@ -100,7 +100,6 @@ export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv
     swarm: resolveExperimental(config, "swarm", env),
     coordinator: resolveExperimental(config, "coordinator", env),
     thread_pane: resolveExperimental(config, "thread-pane", env),
-    super: resolveExperimental(config, "super", env),
     canvas: inboxCanvasOn(config),
     decision_mode: inboxDecisionModeOn(config, env),
     // The writing style replaced Bro mode: 1 while any text is on (the default included), so `bro` still means plain writing on.

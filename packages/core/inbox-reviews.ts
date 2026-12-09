@@ -250,6 +250,8 @@ export interface InboxReviewStart {
   pull?: InboxReviewLinkPull;
   branch: string | null;
   base: string | null;
+  /** Local only: the worktree folder New review's Branch row picked, when it is not the project's own checkout. */
+  folder?: string;
   /**
    * The words decide: none is a guided review, the person's own make it a custom curation. `comments` (local only): the
    * person sent their own comments on the diff for the agent to act on; it asked for no review, so nobody is curating.
@@ -278,7 +280,8 @@ export function inboxReviewStartOf(value: unknown, where: Pick<InboxReviewStart,
   if (review.kind === "walkthrough") return { kind: "walkthrough", changes: null, branch: null, base: null, ask: "custom", ...where };
   if (review.kind !== "local" || (review.changes !== "uncommitted" && review.changes !== "last" && review.changes !== "branch")) return null;
   const ref = (ref: unknown) => (typeof ref === "string" && ref.length > 0 && ref.length <= 200 ? ref : null);
-  return { kind: "local", changes: review.changes, branch: ref(review.branch), base: ref(review.base), ask: review.ask === "custom" || review.ask === "picture_it" || review.ask === "comments" ? review.ask : "guide", ...where };
+  const folder = typeof review.folder === "string" && review.folder.length > 0 && review.folder.length <= 4096 ? review.folder : null;
+  return { kind: "local", changes: review.changes, branch: ref(review.branch), base: ref(review.base), ...(folder ? { folder } : {}), ask: review.ask === "custom" || review.ask === "picture_it" || review.ask === "comments" ? review.ask : "guide", ...where };
 }
 
 /**

@@ -44,6 +44,7 @@ export type GitHubFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type GitHubFetchErrorCode =
   | "token_rejected"
+  | "forbidden"
   | "rate_limited"
   | "redirect"
   | "network"
@@ -115,6 +116,7 @@ async function runAsyncGhAuthToken(env: NodeJS.ProcessEnv): Promise<string | nul
       stdout: "pipe",
       stderr: "ignore",
       stdin: "ignore",
+      windowsHide: true,
     });
     const exited = Promise.race([
       proc.exited.then((code) => ({ timedOut: false as const, code })),
@@ -368,14 +370,27 @@ export async function fetchGitHubNotifications(params: {
       };
     }
     if (!res.ok) {
-      const rateLimited = res.status === 403 || res.status === 429;
       const retryAfterRaw = res.headers.get("Retry-After");
+      const remainingRaw = res.headers.get("X-RateLimit-Remaining");
+      const resetRaw = res.headers.get("X-RateLimit-Reset");
+      // Only treat 403 as rate-limited when GitHub signals exhausted rate limit or Retry-After;
+      // otherwise 403 indicates missing token scope/permissions (e.g. `notifications` scope).
+      const rateLimited =
+        res.status === 429 || (res.status === 403 && (remainingRaw === "0" || retryAfterRaw !== null));
       const retryAfterParsed = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : NaN;
+      const resetParsed = resetRaw ? Number.parseInt(resetRaw, 10) : NaN;
+      const resetWait =
+        Number.isFinite(resetParsed) && resetParsed > Math.floor(Date.now() / 1000)
+          ? resetParsed - Math.floor(Date.now() / 1000)
+          : NaN;
       const retryAfterSeconds = rateLimited
         ? Number.isFinite(retryAfterParsed) && retryAfterParsed > 0
           ? retryAfterParsed
-          : Math.max(pollIntervalSeconds, 180)
+          : Number.isFinite(resetWait) && resetWait > 0
+            ? resetWait
+            : Math.max(pollIntervalSeconds, 180)
         : undefined;
+      const forbidden = res.status === 403 && !rateLimited;
       return {
         notModified: false,
         items: [],
@@ -384,13 +399,22 @@ export async function fetchGitHubNotifications(params: {
         unauthorized: res.status === 401,
         rateLimited,
         retryAfterSeconds,
-        errorCode: res.status === 401 ? "token_rejected" : rateLimited ? "rate_limited" : "http_error",
+        errorCode:
+          res.status === 401
+            ? "token_rejected"
+            : rateLimited
+              ? "rate_limited"
+              : forbidden
+                ? "forbidden"
+                : "http_error",
         error:
           res.status === 401
             ? "GitHub sign-in expired or token was rejected (401)."
             : rateLimited
               ? `GitHub rate limit reached (${res.status}).`
-              : `GitHub returned HTTP ${res.status}.`,
+              : forbidden
+                ? "GitHub token lacks permission to read notifications (403). Check the token's notifications scope or run `gh auth refresh -s notifications`."
+                : `GitHub returned HTTP ${res.status}.`,
       };
     }
 

@@ -124,8 +124,9 @@ interface Options {
   gridNotice?: boolean;
   /**
    * The line's entries shown or not (the Inbox's `revealShown` test option). Default: the Board's and Routines' offers
-   * shown, as before 2026-12-08, so these cases keep them as the line's examples; `{}` is the release's own line, where
-   * both are off ("the Board's and Routines' offers are off" below).
+   * shown, as before 2026-12-08, so these cases keep them as the line's examples, and Work and decisions' offer off;
+   * `{}` is the release's own line, where both are off and Work and decisions' is on ("the Board's and Routines' offers
+   * are off" and "Work and decisions' offer" below).
    */
   revealShown?: Partial<Record<RevealId, boolean>>;
   /**
@@ -246,7 +247,9 @@ async function world(options: Options = {}) {
     version: options.version ?? RELEASE,
     ...(options.codeReviewOffer === undefined ? {} : { codeReviewOffer: options.codeReviewOffer }),
     ...(options.gridNotice === undefined ? {} : { gridNotice: options.gridNotice }),
-    revealShown: options.revealShown ?? { board: true, routines: true },
+    // By default Work and decisions' offer (`thread_pane`, `ahead`) is off too: these worlds' cases are about the others.
+    // A case that names `revealShown` gets the release's own table for every entry it does not name, this one included.
+    revealShown: options.revealShown ?? { board: true, routines: true, thread_pane: false },
     ...(options.tailnet ? { tailscale: fakeTailscale(options.tailnet === "tagged") } : {}),
     ...(options.upMs === undefined ? {} : { startedAtMs: Date.now() - options.upMs }),
     agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: agentEnv }),
@@ -784,7 +787,8 @@ describe("Routines: after three good days of sends, once, opt-in", () => {
   test("off since 2026-12-08 (the release's own line): three good days and never decided, yet never next or claimed, not even by a page whose key an earlier claim kept; Settings still turns Routines on", async () => {
     middayZone();
     const w = await world({ config: decided, sends: goodDays(), revealShown: {} });
-    expect(await w.next()).toBeNull();
+    // The release's line: Work and decisions' offer (`ahead`, never decided here) is what is next, never Routines.
+    expect(await w.next()).toBe("thread_pane");
     expect((await w.claim("routines", "rt-key-1")).show).toBe(false);
     expect(w.saved().inboxReveals?.routines).toBeUndefined();
     // Before the next world: a world points the data folder at itself, so this one's save would land in the later one's.
@@ -834,6 +838,76 @@ describe("the Board's offer is off (the owner, 2026-12-08: \"Stop showing the in
     expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: true });
     expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: false });
   });
+});
+
+describe("Work and decisions' offer (reveals.ts `thread_pane`)", () => {
+  const offer = { revealShown: { thread_pane: true } };
+
+  test("the release's own line: next when nothing else is, armed ahead beside the offer that is, and retired 14 days after it was first armed", async () => {
+    const w = await world({ revealShown: {} });
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.settings()).reveal.ahead ?? []).not.toContain("thread_pane");
+    // Its wait starts with that read, for the retirement.
+    expect(w.saved().inboxReveals.waitingSince.thread_pane).toBeString();
+    // Ten days and ten threads: "Set the rules" is next, and Work and decisions is armed beside it, ahead.
+    const beside = await world({ days: 10, threads: 10, revealShown: {} });
+    expect(await beside.next()).toBe("agent_rules");
+    expect((await beside.settings()).reveal.ahead).toContain("thread_pane");
+    expect((await beside.claim("thread_pane", "wd-key-ahead")).show).toBe(true);
+    // Armed 14 days ago and never claimed: retired without a word; it no longer stands ahead, and is never claimed.
+    const armedAt = new Date(Date.now() - 14 * DAY).toISOString();
+    const retired = await world({ days: 20, threads: 10, revealShown: {}, config: { inboxReveals: { waitingSince: { thread_pane: armedAt } } } });
+    expect(await retired.next()).toBe("agent_rules");
+    expect((await retired.settings()).reveal.ahead ?? []).not.toContain("thread_pane");
+    expect((await retired.claim("thread_pane")).show).toBe(false);
+    expect(retired.saved().inboxReveals.thread_pane).toBeUndefined();
+    const alone = await world({ days: 20, revealShown: {}, config: { inboxReveals: { waitingSince: { thread_pane: armedAt } } } });
+    expect(await alone.next()).toBeNull();
+  });
+
+  test("never set, no environment variable: next at day 4; the claim stamps it and turns nothing on; Not now holds the next offer", async () => {
+    const w = await world(offer);
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.claim("thread_pane", "wd-key-0001")).show).toBe(true);
+    expect(w.saved().inboxReveals.thread_pane.shownAt).toBeString();
+    expect(w.saved().experimental).toBeUndefined();
+    expect((await w.settings()).experimental.thread_pane).toEqual({ on: false, env: null });
+    expect((await w.claim("thread_pane", "other-tab-key")).show).toBe(false);
+    expect((await w.post("/api/inbox/reveal", { id: "thread_pane", answer: "not_now" })).ok).toBe(true);
+    expect(w.saved().inboxReveals.notNowAt).toBeString();
+    expect(w.saved().experimental).toBeUndefined();
+  });
+
+  for (const [name, saved] of [
+    ["the person turned it on", true],
+    ["the person turned it off", false],
+  ] as const) {
+    test(`closed once ${name} (config.json, as Settings or a linked computer's flip writes it)`, async () => {
+      const w = await world({ ...offer, config: { experimental: { threadPane: saved } } });
+      expect(await w.next()).toBeNull();
+      expect((await w.settings()).reveal.ahead ?? []).not.toContain("thread_pane");
+      expect((await w.claim("thread_pane")).show).toBe(false);
+      expect(w.saved().inboxReveals?.thread_pane).toBeUndefined();
+    });
+  }
+
+  test("closed as soon as the switch is set in Settings, before its moment came", async () => {
+    const w = await world(offer);
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.post("/api/inbox/settings", { experimental: { thread_pane: false } })).ok).toBe(true);
+    expect(await w.next()).toBeNull();
+    expect((await w.claim("thread_pane")).show).toBe(false);
+  });
+
+  for (const value of ["thread-pane", "-thread-pane"]) {
+    test(`closed while PLANNOTATOR_EXPERIMENTAL=${value} decides it`, async () => {
+      const w = await world(offer);
+      setEnv("PLANNOTATOR_EXPERIMENTAL", value);
+      expect(await w.next()).toBeNull();
+      expect((await w.claim("thread_pane")).show).toBe(false);
+      expect(w.saved().inboxReveals?.thread_pane).toBeUndefined();
+    });
+  }
 });
 
 describe("over the tailnet", () => {

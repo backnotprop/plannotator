@@ -50,6 +50,8 @@
 @source not "../../packages/ui/components/frame/**/*.test.tsx";
 
 @import "../../packages/ui/theme.css";
+/* No 150 ms colour fade (theme.css `*`) anywhere in this window, menus and dialogs on <body> too; this sheet ships nowhere else. */
+* { transition-property: none; }
 /* The shared page frame (top bar, rail, page card, versions panel, phone sheets): after the theme, as its README asks. */
 @import "../../packages/ui/components/frame/frame.css";
 /* A document's contents rail (its own sheet: not in theme.css). */
@@ -92,6 +94,8 @@
 @import "../../packages/inbox/swarm/swarmPlan.css";
 /* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
 @import "../../packages/inbox/threadPane/threadPane.css";
+/* The one-time offer of Work and decisions (threadPane/WorkDecisionsIntro.tsx). */
+@import "../../packages/inbox/threadPane/workDecisionsIntro.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
 /* `:::run` and `:::secret` cards (packages/inbox/parts/RunBlocks/). */

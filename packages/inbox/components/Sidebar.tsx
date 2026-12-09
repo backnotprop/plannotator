@@ -810,6 +810,7 @@ export function Sidebar(props: SidebarProps) {
             // Delete asks in a dialog over the list: on a phone the sheet closes for it.
             onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
             announce={props.announce}
+            rememberFolds={props.rememberSections !== false}
           />
         )}
         {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
