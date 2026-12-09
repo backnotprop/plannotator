@@ -189,7 +189,9 @@ for (const phone of [
         await expect(body(page).locator('[data-thread-id]').first()).toBeVisible();
         await expect(indicator(page)).toHaveAttribute('aria-hidden', 'true');
 
-        // An agent writes while the person reads: held behind "New from …".
+        // An agent writes while the person reads (focus in the rows; a list nobody is using takes it at once,
+        // listAtRest.ts): held behind "New from …".
+        await body(page).locator('[data-thread-id]:visible').first().focus();
         const late = await agentWrites(`Release notes (${tag})`);
         await expect(notice(page)).toContainText(/^New from .+: “/);
         await expect(row(page, late)).toHaveCount(0);

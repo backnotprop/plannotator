@@ -153,6 +153,8 @@ async function newsWhileReading(page: Page, phone: boolean): Promise<string> {
   sent += 1;
   const subject = `${SURVEY}, round ${sent}`;
   await world.agent.send({ project_path: world.long, subject, body: 'The survey results are in.', agent_session: `ses_long_${sent}` } as Parameters<SimAgent['send']>[0]);
+  // Held while the thread is open (the list under it is drawn, hidden on a phone): Back only after it is held.
+  if (phone) await expect(page.locator('[data-inbox-notice]').first()).toBeAttached();
   if (phone) await page.locator('[data-phone-back]').click();
   await expect(page.locator('[data-inbox-notice]')).toContainText(`“${subject}”`);
   await expect(page.locator('[data-inbox-notice]')).toContainText(/^New from .+: “/);

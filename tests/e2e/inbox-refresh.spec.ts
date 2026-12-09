@@ -85,6 +85,8 @@ const turning = (page: Page, sel: string) =>
   page.locator(sel).evaluate((el) => el.getAnimations().some((a) => a.playState === 'running'));
 
 async function heldArrival(page: Page, subject: string): Promise<string> {
+  // Focus in the rows, so the news waits (a list nobody is using takes it at once, listAtRest.ts).
+  await page.locator('.ib-lbody [data-thread-id]:visible').first().focus();
   const id = await agentWrites(subject);
   await expect(notice(page)).toContainText(/^New from .+: “/);
   await expect(row(page, id)).toHaveCount(0);

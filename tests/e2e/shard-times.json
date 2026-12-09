@@ -125,6 +125,7 @@
   "inbox-link-through.spec.ts": 13,
   "inbox-linked-reads-machines.spec.ts": 13,
   "inbox-links-in-place.spec.ts": 336,
+  "inbox-list-at-rest.spec.ts": 8,
   "inbox-list-header-flush.spec.ts": 2,
   "inbox-list-intro.spec.ts": 227,
   "inbox-list-new-pill.spec.ts": 26,

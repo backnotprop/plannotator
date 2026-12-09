@@ -36,6 +36,7 @@ import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
 import { useListShown } from './app/useListView';
+import { listAtRestNow, useTakeHeldOnReturn } from './app/listAtRest';
 import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
@@ -906,10 +907,6 @@ function Inbox() {
   /** A thread on screen was not here, and the list names the machine that holds it: its pane opens it there. */
   const retryMissingThread = () => shownReads.shown().forEach(paneReads.retryMissing);
   /**
-   * Read the list; `adopt` puts it on screen (an action, Show, or nothing on
-   * screen yet), sliding the rows to their places when `slide` says so.
-   */
-  /**
    * A record the list took in place (data/apply/list.ts: an archive, a rename): held at once, and the rows on screen
    * follow it as a list read's would (an archived row leaves with the settle's slide). The list read after the
    * record still comes, and brings the rest.
@@ -928,6 +925,7 @@ function Inbox() {
     },
     [armSlide, queryClient],
   );
+  // Read the list; `adopt` puts it on screen (an action, Show, nothing on screen yet), sliding the rows when `slide` says.
   const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean }) => {
     try {
       const machinesMark = machineViewsGate.mark();
@@ -954,6 +952,7 @@ function Inbox() {
         listTidyRead.current?.();
         return held;
       }
+      adopt ||= listAtRestNow(routeRef.current); // A list nobody is using takes the news as it lands (listAtRest.ts).
       // The release the Inbox ran at the page's first list read, the one its session is from (sessionAdopt.ts).
       if (!firstList.current!.done) loadedVersion.current = typeof next.version === 'string' ? next.version : null;
       setPageSession(next.serverSession);
@@ -3544,6 +3543,7 @@ function Inbox() {
       },
     },
   });
+  useTakeHeldOnReturn((notice?.count ?? 0) > 0, route, () => settleList('all', false));
   const { decisionModeOn, decideInThread, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
   const snoozeBack = useSnoozeBack({ thread, route, listedOpenRow, looking, openThreadCovered, lookRef: paneReads.activeLook, trackLook, refreshList, snoozed: latest?.snoozed, refreshSnoozes, seen: inboxApi.seen });
   // The list's Archived group (approval "inbox-archived-group") and Settings → Archived's Unarchive.

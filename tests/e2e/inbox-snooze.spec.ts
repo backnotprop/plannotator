@@ -345,7 +345,9 @@ test('the return at its time: back in its own section (Quiet comes back as New),
   await snoozeFromPage(page, threads.webhook, new Date(Date.now() + 12_000).toISOString());
   await expect(bandButton(page)).toContainText('Snoozed 1');
   // No reload, no agent: the server's timer tells the window at the time. The list never moves under the
-  // reader: the return waits behind "1 new", as an agent's message does, and Show brings it in.
+  // reader: the return waits behind "1 new", as an agent's message does, and Show brings it in. The pointer is on the
+  // list (a list nobody is using takes it at once, listAtRest.ts).
+  await page.locator('.ib-listcol .ib-lbody').hover();
   const notice = page.locator('[data-inbox-notice]');
   await expect(notice).toContainText('1 new', { timeout: 30_000 });
   await notice.click();
