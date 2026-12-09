@@ -76,6 +76,7 @@ test('pair a routine, send a test, write to it from New message: the thread says
   const section = page.locator('[data-settings-cloud]');
   await section.locator('[data-cloud-pair-start]').click();
   const form = section.locator('[data-cloud-pair-form]');
+  await form.locator('[data-cloud-way="claude-routine"]').click();
   await form.locator('[data-cloud-name]').fill('Nightly fixer');
   if (shotsDir) await page.screenshot({ path: join(shotsDir, 'e2e-01-pair-form.png') });
   await form.locator('[data-cloud-pair-submit]').click();

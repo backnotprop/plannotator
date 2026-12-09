@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { childEnv } from "@plannotator/shared/child-env";
 import { inboxCloudSessionFromEnv, inboxRepoOfRemote, type InboxCloudSessionIdentity } from "@plannotator/core/inbox-cloud";
 
 /** Runs git in `cwd` and returns its trimmed stdout, or null when it fails. */
@@ -6,7 +7,7 @@ export type GitRead = (args: string[], cwd: string) => string | null;
 
 const readGit: GitRead = (args, cwd) => {
   try {
-    const ran = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
+    const ran = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore", env: childEnv(), windowsHide: true });
     const text = ran.exitCode === 0 ? ran.stdout.toString().trim() : "";
     return text || null;
   } catch {

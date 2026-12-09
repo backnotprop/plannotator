@@ -1,4 +1,5 @@
 import { tmpdir } from "node:os";
+import { childEnv, childPath } from "@plannotator/shared/child-env";
 import type { InboxCloudSessionSend, InboxCloudSessionStart, InboxCloudSessionStartInput, InboxCloudSessionWaker } from "./inbox-cloud-session-wakers";
 
 export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number, cwd?: string, terminal?: boolean) => Promise<{ kind: "exited"; code: number; stdout: string } | { kind: "timeout" } | { kind: "not_found" }>;
@@ -91,6 +92,8 @@ async function runOnTerminal(command: string[], timeoutMs: number, cwd: string |
   function spawnOnTerminal() {
     return Bun.spawn(command, {
     ...(cwd ? { cwd } : {}),
+    env: childEnv(),
+    windowsHide: true,
     terminal: {
       cols: 250,
       rows: 50,
@@ -125,7 +128,7 @@ export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async 
   if (terminal) return runOnTerminal([path, ...args], timeoutMs, cwd);
   let child: Bun.Subprocess<Blob, "pipe", "ignore">;
   try {
-    child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "ignore", ...(cwd ? { cwd } : {}) });
+    child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "ignore", ...(cwd ? { cwd } : {}), env: childEnv(), windowsHide: true });
   } catch (error) {
     return spawnFailed(error);
   }
@@ -142,11 +145,11 @@ export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async 
   }
 };
 
-export const runClaude = runClaudeAt(() => Bun.which("claude"));
+export const runClaude = runClaudeAt(() => Bun.which("claude", { PATH: childPath() }));
 
 /** Whether `claude` is on the Inbox's PATH, looked up each time, so installing it takes effect at the next wake. */
 export function claudeOnPath(): boolean {
-  return Bun.which("claude") !== null;
+  return Bun.which("claude", { PATH: childPath() }) !== null;
 }
 
 export function createClaudeCodeSessionWaker(options: { run?: ClaudeCloudRun; onPath?: () => boolean } = {}): InboxCloudSessionWaker {
