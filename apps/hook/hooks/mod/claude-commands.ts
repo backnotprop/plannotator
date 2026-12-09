@@ -19,7 +19,7 @@ export class CommandHeld extends Error {
   }
 }
 
-const HELD_REASON = /stop|interrupt|input|limit|turn|busy|queue/i
+const HELD_REASON = /\b(?:stop\w*|interrupt\w*|input|limit\w*|turns?|busy|queue\w*)\b/i
 
 interface ListedCommand {
   name: string

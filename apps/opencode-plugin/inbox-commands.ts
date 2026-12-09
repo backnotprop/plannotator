@@ -52,7 +52,7 @@ export function lastAssistantText(context: unknown, before: ReadonlySet<string>)
   return "";
 }
 
-const HELD_REASON = /stop|interrupt|busy|running|queue|limit/i;
+const HELD_REASON = /\b(?:stop\w*|interrupt\w*|busy|running|queue\w*|limit\w*)\b/i;
 
 export function isHeldCommandError(error: unknown): boolean {
   return HELD_REASON.test(error instanceof Error ? error.message : String(error));

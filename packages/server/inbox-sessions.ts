@@ -629,7 +629,7 @@ export function createInboxLiveSessions(options: {
       for (const item of pending) {
         clocks ??= new Map();
         const clock = clocks.get(item.id) ?? { since: t, autoSince: null };
-        if (clock.autoSince === null && entry.sendNow) clock.autoSince = t;
+        if (clock.autoSince === null && entry.sendNow && !item.command) clock.autoSince = t;
         clocks.set(item.id, clock);
       }
     }

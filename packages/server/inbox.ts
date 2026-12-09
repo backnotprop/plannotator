@@ -5204,8 +5204,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * result never came: the person sees why in the thread, and the reply stops waiting.
    */
   const settleCommands = () => {
+    const unsettled = (reply: InboxMessage, error: unknown) =>
+      process.stderr.write(`Inbox: /${reply.command!.name} (${reply.id}) was not settled: ${error instanceof Error ? error.message : String(error)}\n`);
     for (const reply of store.commandsAwaitingResult(INBOX_COMMAND_RESULT_WAIT_MS)) {
-      store.writeCommandResult(reply.id, commandAuthor(reply.delivery!.host, reply.delivery!.session), { ok: false, text: `No result came back from /${reply.command!.name}.` });
+      try {
+        store.writeCommandResult(reply.id, commandAuthor(reply.delivery!.host, reply.delivery!.session), { ok: false, text: `No result came back from /${reply.command!.name}.` });
+      } catch (error) {
+        unsettled(reply, error);
+      }
     }
     for (const reply of store.undeliveredCommands()) {
       const session = reply.to?.session ?? recipientOf(reply);
@@ -5214,8 +5220,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (known.state === "unknown" || (known.state === "known" && known.run.has(reply.command!.name))) continue;
       const asker = reply.reply_to ? store.message(reply.reply_to)?.author : undefined;
       const host = reply.to?.host ?? (asker?.kind === "agent" ? asker.host : null) ?? "agent";
-      store.recordDelivery(reply.id, { host, session });
-      store.writeCommandResult(reply.id, commandAuthor(host, session), { ok: false, text: `This session can't run /${reply.command!.name} anymore.` });
+      try {
+        store.recordDelivery(reply.id, { host, session });
+        store.writeCommandResult(reply.id, commandAuthor(host, session), { ok: false, text: `This session can't run /${reply.command!.name} anymore.` });
+      } catch (error) {
+        unsettled(reply, error);
+      }
     }
   };
   const recipientOf = (reply: InboxMessage): string | null => {

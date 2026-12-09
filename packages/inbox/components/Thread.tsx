@@ -3222,7 +3222,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       sentKeys = { keys: sendKeys.current, contents };
       const tailPart = parts[parts.length - 1]!;
       const wordsSession = tailPart.wordsTo?.session ?? (tailPart.target.message.author.kind === 'agent' ? (tailPart.target.message.author.session ?? null) : null);
-      const sendCommand = commandToSend({ mark: commandMarks.get(sendThread) ?? (commandMarks.wasRestored(sendThread) ? restoredCommand(words, wordsSession, cmdRows.runNames) : null), words, recipient: wordsSession, runNames: cmdRows.runNames, onlyWords: uploads.length === 0 && !parts.some((p) => p.own.length > 0) });
+      const sendCommand = commandToSend({ mark: commandMarks.get(sendThread) ?? (commandMarks.wasRestored(sendThread) ? restoredCommand(words, wordsSession, cmdRows.runNames) : null), words, recipient: wordsSession, runNames: cmdRows.runNames, onlyWords: uploads.length === 0 && !parts.some((p) => p.own.length > 0) && tailPart.target.questions.length === 0 && tailPart.target.skip.length === 0 && tailPart.target.actions.length === 0 && (sendTags.get(lastKey) ?? []).length === 0 });
       // The words and the annotations ride the last reply, after its picks;
       // a comment on another session's message rides the reply to it. The
       // skills each reply's words and comments reference ride it too, as one
