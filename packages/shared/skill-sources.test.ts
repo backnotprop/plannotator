@@ -14,7 +14,8 @@ const ownSources: SkillSource[] = [
 
 describe("sourcesFor", () => {
   test.each<[string, ReviewSubject]>([
-    ["a repository review", { kind: "repo", repo: "/work/repo", protectedBranch: "origin/main" }],
+    ["local work", { kind: "local", repo: "/work/repo" }],
+    ["a pull request", { kind: "pr", repo: "/work/repo", base: "origin/main" }],
     ["no repository", { kind: "none" }],
   ])("%s reads only the person's own skills, roots before plugins", (_, subject) => {
     expect(sourcesFor(subject, roots)).toEqual(ownSources);

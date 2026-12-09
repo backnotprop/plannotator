@@ -10,8 +10,8 @@
  * Today every subject reads the person's own skills only (global roots, then
  * user-installed plugins). Nothing from the project under review is read: a
  * pull request from a fork could otherwise put instructions into the reviewer.
- * Repository skills will be read from the repository's protected branch
- * (#3727), which a pull request cannot change without being merged.
+ * Repository skills come next (#3727): a local review reads the working tree,
+ * a pull request reads its base branch, never the branch under review.
  * See docs/custom-reviews.md.
  */
 
@@ -23,13 +23,14 @@ export type SkillRoot = "claude" | "codex" | "universal" | "opencode" | "gemini"
  * review may trust, so a new kind is a compile error in `sourcesFor`.
  */
 export type ReviewSubject =
+  /** The person's own changes in `repo`: its working tree is theirs to trust. */
+  | { kind: "local"; repo: string }
   /**
-   * A review in the git repository at `repo`, of local work or of a pull
-   * request alike. `protectedBranch` is the remote-tracking branch the work
-   * merges into (`origin/main`), never the branch under review: only merged
-   * skills are trusted.
+   * A pull request or remote branch in `repo`. Skills may come only from
+   * `base`, the branch it merges into (`origin/main`), so a pull request cannot
+   * change its own reviewer.
    */
-  | { kind: "repo"; repo: string; protectedBranch: string }
+  | { kind: "pr"; repo: string; base: string }
   /** No repository: plan review, annotate, the Inbox catalog. */
   | { kind: "none" };
 
@@ -58,7 +59,9 @@ export function sourcesFor(
     { kind: "plugins" },
   ];
   switch (subject.kind) {
-    case "repo":
+    case "local":
+      return own;
+    case "pr":
       return own;
     case "none":
       return own;

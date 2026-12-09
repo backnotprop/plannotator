@@ -521,8 +521,12 @@ describe("trust gating — global roots only", () => {
     writeSkill(join(repo, ".claude", "skills"), "repo-claude-skill");
     writeSkill(join(home, ".claude", "skills"), "global-skill");
 
-    const subject = { kind: "repo", repo, protectedBranch: "origin/main" } as const;
-    expect(discoverSkills(subject).map((s) => s.name)).toEqual(["global-skill"]);
+    for (const subject of [
+      { kind: "local", repo },
+      { kind: "pr", repo, base: "origin/main" },
+    ] as const) {
+      expect(discoverSkills(subject).map((s) => s.name)).toEqual(["global-skill"]);
+    }
   });
 });
 
