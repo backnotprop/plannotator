@@ -106,7 +106,7 @@ beforeEach(() => {
     if (path.endsWith('/sources/github/sign-in')) return signInAnswer();
     if (path.endsWith('/test')) return dryAnswer();
     if (path.endsWith('/poll')) return Response.json(pollAnswer);
-    if (path.endsWith('/sources/github/status')) return Response.json(github);
+    if (path.includes('/sources/github/status')) return Response.json(github);
     if (path.includes('/quiet?')) return Response.json({ items: [], next: null, counts: counts() });
     if (path.startsWith('/api/inbox/super')) return Response.json({ super: [record(HARBOR, 'harbor PRs')], counts: { [HARBOR]: counts(lastCode) }, sources: { github } });
     return Response.json({});
@@ -204,7 +204,8 @@ test.skipIf(!hasDom)('Check again: a new one reads the connection again; a saved
   await click(document.querySelector('[data-super-source="github"]'));
   github = { connected: true, state: 'ok', via: 'gh' };
   await click(document.querySelector('[data-super-check]'));
-  expect(superCalls().some((c) => c.method === 'GET' && c.path.endsWith('/sources/github/status'))).toBe(true);
+  // Asked fresh: the server must not answer from what it held before the sign-in.
+  expect(superCalls().some((c) => c.method === 'GET' && c.path.endsWith('/sources/github/status?fresh=1'))).toBe(true);
   expect(superCalls().some((c) => c.path.endsWith('/poll'))).toBe(false);
   expect(document.querySelector('[data-super-github="ok"]')?.textContent).toContain(W.ghViaCli);
 
@@ -221,7 +222,7 @@ test.skipIf(!hasDom)('Check again: a new one reads the connection again; a saved
   expect(line.textContent).not.toContain(W.ghRejectedEnv);
 });
 
-const statusReads = () => superCalls().filter((c) => c.method === 'GET' && c.path.endsWith('/sources/github/status')).length;
+const statusReads = () => superCalls().filter((c) => c.method === 'GET' && c.path.includes('/sources/github/status')).length;
 
 test.skipIf(!hasDom)('Sign in asks the Inbox to open the sign-in once and nothing else; back in front, the window reads it signed in', async () => {
   adoptSuperOn(true);
@@ -414,7 +415,7 @@ test.skipIf(!hasDom)('a check that starts failing while the settings are open ch
   await draw(<SuperDialogHost />);
   await openEdit();
   expect(document.querySelector('[data-super-github="ok"]')).not.toBeNull();
-  const before = superCalls().filter((c) => c.path.endsWith('/sources/github/status')).length;
+  const before = superCalls().filter((c) => c.path.includes('/sources/github/status')).length;
   github = { connected: false, state: 'signed_out', via: null };
   await act(async () => superCountsFrame(JSON.stringify({ counts: { [HARBOR]: counts('signed_out') } })));
   await settle(50);
@@ -422,7 +423,7 @@ test.skipIf(!hasDom)('a check that starts failing while the settings are open ch
   // The same failure heard again asks nothing more.
   await act(async () => superCountsFrame(JSON.stringify({ counts: { [HARBOR]: counts('signed_out') } })));
   await settle(50);
-  expect(superCalls().filter((c) => c.path.endsWith('/sources/github/status')).length).toBe(before + 1);
+  expect(superCalls().filter((c) => c.path.includes('/sources/github/status')).length).toBe(before + 1);
 });
 
 test.skipIf(!hasDom)('the held bar: a super event says the new-thread form, or the count when its title is its own name; off, as before', async () => {

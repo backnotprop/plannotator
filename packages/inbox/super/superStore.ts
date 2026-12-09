@@ -141,10 +141,14 @@ export const deleteSuperThread = (id: string) => write<{ deleted: true }>(`/supe
 /** Ask GitHub now for this super thread (and its siblings). Throttled: `polled: false` with `retry_at`. */
 export const pollSuperThread = (id: string) => write<SuperPollResult>(`/super/${encodeURIComponent(id)}/poll`, {});
 
-/** The GitHub connection read again (the dialog's "Check again"); the store's `github` takes it. */
+/**
+ * The GitHub connection read again (the dialog's "Check again", the watch after Sign in, a check that turned); the
+ * store's `github` takes it. Always asked fresh (`?fresh=1`): the server otherwise answers from what it held for up
+ * to half a minute, so a sign-in just finished would still read as signed out.
+ */
 export async function readGitHubStatus(): Promise<void> {
   try {
-    emit({ github: await get<InboxSuperGitHubStatus>(inboxUrl('/super/sources/github/status')) });
+    emit({ github: await get<InboxSuperGitHubStatus>(inboxUrl('/super/sources/github/status?fresh=1')) });
   } catch (error) {
     emit({ error: error instanceof Error ? error.message : String(error) });
   }
