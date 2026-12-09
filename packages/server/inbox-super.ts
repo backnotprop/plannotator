@@ -106,6 +106,7 @@ const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
 const COMPOSIO_ACCOUNTS_CACHE_MS = 6 * 60 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
 const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
+const COMPOSIO_CURSOR_HOLD_MAX_MS = 60 * 60 * 1000;
 const COMPOSIO_MAX_BACKOFF_SECONDS = 1_800;
 const GITHUB_SOURCE_KEY = "github:notifications";
 const COMPOSIO_SOURCE_KEY = "composio:triggers";
@@ -948,10 +949,11 @@ export function createInboxSuperThreads(deps: {
       }
 
       // Ensure remote trigger instances per target; surface errors cleanly instead of swallowing them.
-      // Track only transient upsert failures (never unconnected apps) so an unconnected app can never
-      // stall cursor advancement or events for healthy connected apps.
+      // Track only transient upsert failures (5xx, timeout/network, 429) for bounded cursor hold;
+      // permanent failures (e.g. 400 bad config / retired trigger) and unconnected apps never stall healthy apps.
       const readyTargets: InboxScheduledThread[] = [];
       const upsertFailedToolkits = new Set<string>();
+      const transientUpsertFailedToolkits = new Set<string>();
       for (const record of compTargets) {
         const trigger = composioTriggerOf(record)!;
         const toolkitLower = trigger.toolkit.toLowerCase();
@@ -963,10 +965,25 @@ export function createInboxSuperThreads(deps: {
           outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "not_connected" });
           continue;
         }
-        const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id);
+        const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id, false, () => {
+          const latest = store.scheduledThread(record.id);
+          if (!latest || !latest.enabled || latest.deleted_at) return "inactive";
+          return JSON.stringify(composioTriggerOf(latest)) === JSON.stringify(trigger) ? "current" : "stale";
+        });
         if (!deps.on()) return outcomes;
+        // Deleted, switched off or edited mid-upsert: skip it this poll (no ingest, no poll note); an edit is set up next poll.
+        if (upsertRes.errorCode === "inactive" || upsertRes.errorCode === "stale") {
+          if (upsertRes.errorCode === "stale") upsertFailedToolkits.add(toolkitLower);
+          continue;
+        }
         if (!upsertRes.ok) {
           upsertFailedToolkits.add(toolkitLower);
+          const isTransient =
+            upsertRes.rateLimited === true ||
+            upsertRes.errorCode === "network" ||
+            upsertRes.errorCode === "rate_limited" ||
+            (typeof upsertRes.httpStatus === "number" && (upsertRes.httpStatus >= 500 || upsertRes.httpStatus === 408 || upsertRes.httpStatus === 425));
+          if (isTransient) transientUpsertFailedToolkits.add(toolkitLower);
           const errorCode = upsertRes.errorCode ?? "upsert_failed";
           const error = upsertRes.error ?? `Could not activate triggers for ${trigger.toolkit}.`;
           if (upsertRes.unauthorized) {
@@ -987,24 +1004,39 @@ export function createInboxSuperThreads(deps: {
       }
 
       const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
+      const backlog = composioClient.backlogCursor();
       const savedFromMs = cur.last_modified ? Date.parse(cur.last_modified) : NaN;
       // First poll looks back 5 minutes; subsequent polls overlap by 3 minutes so clock skew never skips events
       // (already-seen logs in that overlap are deduped cleanly by `seen_log_ids` and each thread's EventLedger).
+      // When a previous burst exceeded 1,000 events (`backlog`), resume paging from `backlog.cursor` first.
       const fromMs = Number.isFinite(savedFromMs)
         ? Math.max(0, savedFromMs - COMPOSIO_CLOCK_SKEW_LOOKBACK_MS)
         : !cur.last_modified
           ? Math.max(0, now() - COMPOSIO_FIRST_POLL_LOOKBACK_MS)
           : NaN;
-      const result = await composioClient.fetchTriggerLogs({
-        ...(Number.isFinite(fromMs) ? { fromMs } : cur.last_modified ? { cursor: cur.last_modified } : {}),
-        requestedPollSeconds: requestedMin,
-      });
+      const result = await composioClient.fetchTriggerLogs(
+        backlog
+          ? { cursor: backlog.cursor, requestedPollSeconds: requestedMin, ...(backlog.floor_ms !== undefined ? { floorMs: backlog.floor_ms } : {}) }
+          : {
+              ...(Number.isFinite(fromMs) ? { fromMs } : cur.last_modified ? { cursor: cur.last_modified } : {}),
+              requestedPollSeconds: requestedMin,
+            },
+      );
       if (!deps.on()) return outcomes;
 
       if (!result.ok || result.error) {
         if (result.unauthorized) {
           composioAccountsCache = null;
           composioAuthBlocked = true;
+        }
+        // Composio rejected the backlog cursor itself (stale, expired, another project's): drop it and resume
+        // from the burst's high-water mark, so this one poll shows the error and the next proceeds normally.
+        const status = result.httpStatus;
+        if (backlog && typeof status === "number" && status >= 400 && status < 500 && ![401, 402, 408, 425, 429].includes(status) && !result.quotaExceeded) {
+          composioClient.setBacklogCursor(null);
+          if (backlog.high_water_iso > (cur.last_modified ?? "")) {
+            ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, { last_modified: backlog.high_water_iso });
+          }
         }
         const errorCode = result.errorCode ?? "poll_error";
         const error = result.error ?? "Composio poll failed.";
@@ -1056,22 +1088,54 @@ export function createInboxSuperThreads(deps: {
         });
       }
 
-      // Only mark log IDs seen for toolkits without a failed upsert (so transient upsert failures
-      // recover cleanly within the clock-skew overlap), and always advance the shared cursor for
-      // healthy connected apps so an unconnected app can never stall them.
+      // Only mark log IDs seen for toolkits without a failed upsert.
       composioClient.markLogIdsSeen(
         freshLogs.filter((item) => !upsertFailedToolkits.has(item.toolkit_slug.toLowerCase())).map((item) => item.id),
       );
 
+      let batchMaxIso = "";
+      for (const item of result.items) {
+        if (item.timestamp > batchMaxIso) batchMaxIso = item.timestamp;
+      }
+
+      // Bounded transient-only cursor hold: hold at most 1 hour while a connected app hits 5xx/network/429
+      // during trigger setup. Permanent 4xx setup errors never freeze other apps' cursor. The start is saved
+      // with the cursor so restarts never reset the hour; a start in the future (clock moved back) counts from now.
+      let holdCursorForTransient = false;
+      let holdSince: string | null = null;
+      if (transientUpsertFailedToolkits.size > 0) {
+        const nowMs = now();
+        const savedSinceMs = cur.hold_since ? Date.parse(cur.hold_since) : NaN;
+        const sinceMs = Number.isFinite(savedSinceMs) && savedSinceMs <= nowMs ? savedSinceMs : nowMs;
+        holdCursorForTransient = nowMs - sinceMs < COMPOSIO_CURSOR_HOLD_MAX_MS;
+        holdSince = new Date(sinceMs).toISOString();
+      }
+
       let nextCursor = cur.last_modified;
-      if (result.items.length > 0) {
-        let maxIso = cur.last_modified ?? "";
-        for (const item of result.items) {
-          if (item.timestamp > maxIso) maxIso = item.timestamp;
+      if (result.truncated && result.nextCursor && result.nextCursor !== backlog?.cursor) {
+        // Burst exceeded 10 pages (1,000 events): persist the backlog cursor so the next poll drains
+        // the remaining older pages before advancing `last_modified` to the burst's high-water mark.
+        const prevHigh = backlog?.high_water_iso ?? cur.last_modified ?? "";
+        const highWater = batchMaxIso > prevHigh ? batchMaxIso : prevHigh || polledAt;
+        // The drain's floor: the `from` in force when it began, kept while it continues.
+        const floorMs = backlog ? backlog.floor_ms : Number.isFinite(fromMs) ? fromMs : undefined;
+        composioClient.setBacklogCursor({
+          cursor: result.nextCursor,
+          high_water_iso: highWater,
+          ...(floorMs !== undefined ? { floor_ms: floorMs } : {}),
+        });
+      } else {
+        if (backlog) composioClient.setBacklogCursor(null);
+        if (!holdCursorForTransient) {
+          let maxIso = cur.last_modified ?? "";
+          if (backlog?.high_water_iso && backlog.high_water_iso > maxIso) maxIso = backlog.high_water_iso;
+          if (batchMaxIso > maxIso) maxIso = batchMaxIso;
+          if (maxIso) nextCursor = maxIso;
+          else if (!nextCursor) nextCursor = polledAt;
+        } else if (!nextCursor && Number.isFinite(fromMs)) {
+          // Anchor the first poll's lookback window so `now() - 5m` doesn't slide past missed events while holding.
+          nextCursor = new Date(fromMs).toISOString();
         }
-        if (maxIso) nextCursor = maxIso;
-      } else if (!nextCursor) {
-        nextCursor = polledAt;
       }
 
       ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
@@ -1081,6 +1145,7 @@ export function createInboxSuperThreads(deps: {
         last_error: null,
         last_error_code: null,
         retry_at: null,
+        hold_since: holdSince,
       });
       return outcomes;
     })().finally(() => {
@@ -1312,6 +1377,8 @@ export function createInboxSuperThreads(deps: {
     const key = await composioKey.save(rawKey);
     composioAccountsCache = null;
     composioClient.invalidateCaches();
+    // A backlog cursor belongs to the old key's project: the new key would only have it rejected.
+    composioClient.setBacklogCursor(null);
     composioRateLimitedUntil = 0;
     composioNextPollAt = 0;
     composioAuthBlocked = false;
