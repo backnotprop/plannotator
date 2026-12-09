@@ -21,6 +21,7 @@ import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
+import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
 import type { InboxInitiative } from "./inbox-initiatives";
@@ -1755,6 +1756,12 @@ export interface InboxRun {
    * this computer). Absent: not an Orca start. Additive.
    */
   orca?: { started?: true; unavailable?: true; refused?: true; missing?: true };
+  /**
+   * Started by the person's own start command (`to.launch.start_in: "own:<name>"`, server inbox-own-start.ts): `link`
+   * says where it is, `stop_command` whether Stop runs one; `cause` (failed) is the command's last stderr line;
+   * `launch_id` is the start's own id (`own_…`), stopped through `/api/inbox/own-starts/<id>/stop`. Additive.
+   */
+  own?: { name: string; link: InboxOwnRunLink; stop_command: boolean };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
@@ -4638,11 +4645,13 @@ export interface InboxComposeLaunch {
  * message's "Starts in" for one message (`POST /api/inbox/messages` `to.launch.start_in`; a draft's `start_in`).
  * `inbox`: in the background.
  */
-export type InboxStartIn = "inbox" | InboxStartInPlace;
+export type InboxStartIn = "inbox" | InboxStartInPlace | InboxStartInOwn;
 export type InboxStartInPlace = "orca" | "rex" | "t3";
+export type { InboxStartInOwn } from "./inbox-own-start";
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
-export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value);
+/** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */
+export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value) || isInboxStartInOwn(value);
 
 /**
  * `InboxComposeLaunch.start_in`: the machine's own choice in Settings → Agents (`default`), and each place with the
@@ -4655,6 +4664,8 @@ export interface InboxComposeStartIn {
   places: { id: InboxStartInPlace; agents: InboxLaunchAgent[]; here: boolean | null }[];
   /** This Inbox lists each runtime's own places when asked (`GET /api/inbox/launch/places`). Absent from an older Inbox: New message offers only the default place. */
   lists?: true;
+  /** config.json's `inboxStarts` (issue #4209): the person's own start commands, by name, for any agent. Absent: none. */
+  own?: { id: InboxStartInOwn; name: string }[];
 }
 
 /**

@@ -4,7 +4,9 @@ import { OrcaIcon, T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
-import { START_IN_NAMES, START_IN_NOTHING, startInButtonName, type StartInRow } from './startIn';
+import { inboxOwnStartName, isInboxStartInOwn } from '@plannotator/core/inbox-own-start';
+import { LetterMark } from '../letterMarks';
+import { startInButtonName, startInName, startInNothing, startInRuntime, type StartInRow } from './startIn';
 import type { StartPlacesRead } from './startPlaces';
 import { PlaceFirstLevel, PlaceList } from './StartsInPlaces';
 
@@ -19,8 +21,12 @@ export interface StartsInPlaces {
   pick: (pick: { place: InboxStartPlace; name: string } | null) => void;
 }
 
-/** A runtime's own logo (Orca's, Rex's, T3 Code's); the background has none: its name alone, its slot empty. */
+/**
+ * A runtime's own logo (Orca's, Rex's, T3 Code's); a start command from config.json has a letter tile of its name; the
+ * background has none: its name alone, its slot empty.
+ */
 function StartInLogo({ id }: { id: InboxStartIn }) {
+  if (isInboxStartInOwn(id)) return <LetterMark name={inboxOwnStartName(id)} seed={inboxOwnStartName(id)} size={16} solid className="ib-cp-sinlogo" />;
   if (id === 't3') return <T3Icon className="ib-cp-sinlogo" />;
   if (id === 'orca') return <OrcaIcon className="ib-cp-sinlogo" />;
   if (id === 'rex') return <AppIcon id="rex" className="ib-cp-sinlogo" />;
@@ -38,7 +44,7 @@ export function StartsInButton({ id, place, open, className, onToggle }: { id: I
           {/* The spaces keep the words whole when read or copied; a flex row draws none of them. */}
           <span className="ib-cp-sinq">Starts in</span> <StartInLogo id={id} />
           <span className="ib-cp-sinn">
-            {START_IN_NAMES[id]}
+            {startInName(id)}
             {place && <> · {place}</>}
           </span>
         </>
@@ -131,7 +137,7 @@ export function StartsInMenu({
     if (wasOpen.current && !listOpen) ref.current?.querySelector<HTMLButtonElement>('[data-compose-starts-in-choose]')?.focus();
     wasOpen.current = listOpen;
   }, [listOpen]);
-  const runtime = chosen === 'inbox' ? null : chosen;
+  const runtime = startInRuntime(chosen);
   // A phone shows one level at a time: the list of places is its own sheet, with Back to the first.
   const phoneList = phone && listOpen;
   return (
@@ -188,7 +194,7 @@ export function StartsInMenu({
           ) : (
             <div className="ib-cp-opt ib-cp-fnotice" role="menuitem" aria-disabled="true">
               <Icon name="info" size={15} />
-              <span className="ib-cp-op">{START_IN_NOTHING}</span>
+              <span className="ib-cp-op">{startInNothing(chosen)}</span>
             </div>
           )}
         </div>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxComposeStartIn, InboxDraft, InboxDraftStartPlace, InboxStartIn, InboxStartInPlace, InboxStartPlaces } from '@plannotator/core/inbox-types';
 import { get } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import { startInDefault, startInOffered, startInPlace, startInRows, startInUsable } from './startIn';
+import { startInDefault, startInOffered, startInPlace, startInRows, startInRuntime, startInUsable } from './startIn';
 import { startInKeptKey, startPlaceFor, startPlaceName, type StartPlacesRead } from './startPlaces';
 import { RunsInWords, StartsInButton, StartsInMenu } from './StartsIn';
 
@@ -63,7 +63,7 @@ export function useStartsIn(
   useEffect(() => {
     if (place && start?.block && !startPlaceFor(place, chosen)) setPlace(null);
   }, [place, chosen, !!start?.block]);
-  const runtime = chosen === 'inbox' ? null : chosen;
+  const runtime = startInRuntime(chosen);
   // A computer whose Inbox lists no places (an older one) takes no place either: the button shows its default then.
   const takesPlace = !!start && start.listable !== false && start.block?.lists === true;
   const placed = offered && takesPlace && startPlaceFor(place, chosen) ? place : null;

@@ -301,6 +301,7 @@ import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-an
 import { INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
+import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
 import { DIFF_FONT_SOURCES } from "@plannotator/shared/diff-fonts";
 import { personalAgentConnectedHere } from "./inbox-personal-agents";
@@ -5894,10 +5895,38 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const cloudAgents = createInboxCloudAgents({
     store,
     dataDir,
-    onChange: (agents) => cloudWake.agentsChanged(agents),
+    onChange: (agents) => {
+      cloudWake.agentsChanged(agents);
+      // An own start's agent called in: its run line says Connected.
+      if (agents.some((agent) => agent.started)) ownStartsChanged();
+    },
     ...(options.cloudWake?.timeoutMs ? { timeoutMs: options.cloudWake.timeoutMs } : {}),
     devices: () => phones?.agentDevices ?? null,
     relayUp: () => relay?.reachable() ?? null,
+  });
+  // New message's own start commands (issue #4209, inbox-own-start.ts): config.json's `inboxStarts`, read live. A bad
+  // entry is logged once per wording; a run line that moves tells the windows as a launch's does.
+  const ownStartsLogged = new Set<string>();
+  const ownStartsChanged = () => {
+    for (const listener of deliveryListeners) listener(false, true, false, true);
+  };
+  const ownStarts = createInboxOwnStarts({
+    dataDir,
+    store,
+    cloudAgents,
+    entries: () =>
+      readInboxStarts(loadConfig({ quiet: true }).inboxStarts, (line) => {
+        if (ownStartsLogged.has(line)) return;
+        ownStartsLogged.add(line);
+        process.stderr.write(`${line}\n`);
+      }),
+    onChange: ownStartsChanged,
+  });
+  // Archived: its start ends as on Stop (the pairing goes, the stop command runs).
+  const unsubscribeOwnStarts = store.subscribe((line) => {
+    if (line.kind !== "message" || !ownStarts.openFor(line.record.thread_id)) return;
+    const row = store.listRow(line.record.thread_id);
+    if (!row || inboxRowArchived(row)) void ownStarts.threadEnded(line.record.thread_id);
   });
   const cloudPollsItself = (session: string): boolean => {
     const agent = cloudAgents.agent(session);
@@ -6705,6 +6734,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     json,
     boardOn,
+    ownStarts,
     onReviewStart: (threadId, review, where) => {
       const start = codeReviewOn() ? inboxReviewStartOf(review, where) : null;
       if (!start) return;
@@ -7263,7 +7293,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     // `run` (additive, launch only): the launched thread's run line; null while the agent rests.
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
-    const run = await launch.runOf(thread.thread_id, true);
+    // An own start's thread (inbox-own-start.ts) has its line from there: no launch record of the engine's.
+    const run = ownStarts.runOf(thread.thread_id) ?? (await launch.runOf(thread.thread_id, true));
     const listed = store.listRow(thread.thread_id);
     // Its `tags` too, as the list's rows have them: an archived thread's header line reads them (approval "inbox-thread-tags").
     const tags = listed ? store.allThreadTags().get(thread.thread_id) : undefined;
@@ -8489,8 +8520,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (path === "/api/inbox/cloud-agents" || path.startsWith("/api/inbox/cloud-agents/")) {
         if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-        const cloudView = () => ({ agents: cloudAgents.list().map(cloudAgents.view) });
-        if (path === "/api/inbox/cloud-agents" && req.method === "GET") return json({ ...cloudView(), available: await cloudGate.available(cloudAgents.list().length) });
+        // An own start's agents are the thread's, never Settings' list.
+        const cloudView = () => ({ agents: cloudAgents.listed().map(cloudAgents.view) });
+        if (path === "/api/inbox/cloud-agents" && req.method === "GET") return json({ ...cloudView(), available: await cloudGate.available(cloudAgents.listed().length) });
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
@@ -9069,6 +9101,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // Launch: Stop, Open in Terminal, Delete, Try again, Trust folder and its settings (404 while `inboxLaunch.enabled` is off, but for the settings route).
       const door = fromDeviceDoor.get(req) ?? null;
+      // An own start's Stop (inbox-own-start.ts), on the run line's own route: its command ends, its pairing ends, its stop command runs.
+      const ownStop = /^\/api\/inbox\/launch\/(own_[0-9a-f]{16})\/stop$/.exec(path);
+      if (ownStop) {
+        if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        return json({ run: await ownStarts.stop(ownStop[1]!) });
+      }
       const launched = await launch.route(req, path, via, door);
       if (launched) return launched;
       // Compose: live sessions in every project, a new thread, Send to another session, drafts and uploads.
@@ -10456,6 +10497,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launch.stop();
     rex.close();
     unsubscribeLaunchTip();
+    unsubscribeOwnStarts();
     unsubscribeConnectPill();
     unsubscribeAgentWork();
     // Every `:::run` still running stops with the Inbox: no command outlives it.

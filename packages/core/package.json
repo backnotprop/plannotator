@@ -103,6 +103,7 @@
     "./inbox-scheduled-words": "./inbox-scheduled-words.ts",
     "./inbox-launch-choice": "./inbox-launch-choice.ts",
     "./inbox-start-place": "./inbox-start-place.ts",
+    "./inbox-own-start": "./inbox-own-start.ts",
     "./inbox-launch-ready": "./inbox-launch-ready.ts",
     "./inbox-scratch": "./inbox-scratch.ts",
     "./inbox-git-url": "./inbox-git-url.ts",

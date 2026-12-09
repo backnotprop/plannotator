@@ -3459,7 +3459,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const replySession = lastTo?.session ?? askedSession;
   // The run line speaks for the session the launch started. Words "your reply starts it again" and "your reply is
   // waiting" are not about a reply waiting on another session, or a root that moved: that reply's own line says.
-  const runSpeaks = !runLine || (runLine.state !== 'stopped' && runLine.state !== 'missing') || (replySession ?? root.to?.session ?? null) === inboxLaunchedSession(launchedAt);
+  const runSpeaks = !runLine || !!runLine.own || (runLine.state !== 'stopped' && runLine.state !== 'missing') || (replySession ?? root.to?.session ?? null) === inboxLaunchedSession(launchedAt);
   const shownRun = runSpeaks ? runLine : null;
   const replyWaiting = !!replySession && !last.delivery && !(lastTo === null && sent?.checked_at);
   // A 👍 the Inbox sent through to a waking session and that session has not taken yet (the person's reply
