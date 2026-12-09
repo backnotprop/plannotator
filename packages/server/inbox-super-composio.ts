@@ -67,6 +67,8 @@ export interface ComposioTriggerLogsResult {
   ok: boolean;
   items: ComposioRawTriggerLog[];
   nextCursor?: string;
+  /** True when the safety page cap was reached with a full page and another cursor still remaining. */
+  truncated?: boolean;
   pollIntervalSeconds: number;
   unauthorized?: boolean;
   quotaExceeded?: boolean;
@@ -110,8 +112,8 @@ const LOGO_FETCH_TIMEOUT_MS = 8_000;
 const CATALOG_TTL_MS = 15 * 60 * 1_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_LOGO_BYTES = 64 * 1024;
-const MAX_LOG_PAGES = 3;
-const MAX_SEEN_LOG_IDS = 500;
+const MAX_LOG_PAGES = 10;
+const MAX_SEEN_LOG_IDS = 1_000;
 const MIN_RETRY_AFTER_SECONDS = 5;
 const MAX_RETRY_AFTER_SECONDS = 3_600;
 const TITLE_MAX = 160;
@@ -199,6 +201,19 @@ export function safeExternalUrl(raw: unknown): string | undefined {
     if (parsed.protocol !== "https:") return undefined;
     if (!parsed.hostname) return undefined;
     return trimmed.replace(/[\x00-\x1f\x7f\s()<>]/g, (ch) => encodeURIComponent(ch));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Validate a Composio toolkit logo URL strictly to `https://` on Composio's own hosts (`composio.dev`, `*.composio.dev`). */
+export function safeComposioLogoUrl(raw: unknown): string | undefined {
+  const safe = safeExternalUrl(raw);
+  if (!safe) return undefined;
+  try {
+    const host = new URL(safe).hostname.toLowerCase();
+    if (host === "composio.dev" || host.endsWith(".composio.dev")) return safe;
+    return undefined;
   } catch {
     return undefined;
   }
@@ -1428,6 +1443,18 @@ export function createComposioClient(options: {
     const existingBySlug = new Map(existing.map((b) => [b.trigger_slug.toLowerCase(), b]));
     const nextBindings: TriggerInstanceBinding[] = [];
 
+    const persistBindings = (bindings: TriggerInstanceBinding[]) => {
+      if (bindings.length === 0) return;
+      const bySlug = new Map<string, TriggerInstanceBinding>();
+      for (const b of existing) bySlug.set(b.trigger_slug.toLowerCase(), b);
+      for (const b of bindings) bySlug.set(b.trigger_slug.toLowerCase(), b);
+      const merged = [...bySlug.values()];
+      const activeIds = new Set(merged.map((b) => b.trigger_id));
+      st.pending_delete_trigger_ids = st.pending_delete_trigger_ids.filter((id) => !activeIds.has(id));
+      st.trigger_instances[superThreadId] = merged;
+      saveState();
+    };
+
     for (const slug of trigger.triggers) {
       const prev = existingBySlug.get(slug.toLowerCase());
       if (!force && prev && prev.connected_account_id === connectedAccountId) {
@@ -1439,10 +1466,15 @@ export function createComposioClient(options: {
         trigger_config: trigger.config ?? {},
         user_id: st.user_id,
       });
-      if (!res.ok) return res as ComposioCallResult<TriggerInstanceBinding[]>;
+      if (!res.ok) {
+        // Save any triggers already created before failing so nothing is orphaned at Composio.
+        persistBindings(nextBindings);
+        return res as ComposioCallResult<TriggerInstanceBinding[]>;
+      }
       const root = asObj(res.data);
       const triggerId = firstStr(root.trigger_id, root.triggerId, root.id, asObj(root.data).trigger_id);
       if (!triggerId) {
+        persistBindings(nextBindings);
         return {
           ok: false,
           errorCode: "bad_shape",
@@ -1494,7 +1526,8 @@ export function createComposioClient(options: {
       const catalog = await listToolkits({ q: slug, limit: 20, activeToolkits: new Set() });
       if (catalog.ok && catalog.data) logoUrl = catalog.data.find((tk) => tk.slug === slug)?.logo;
     }
-    const safeUrl = safeExternalUrl(logoUrl);
+    // Strictly restrict logo fetches to Composio's own hosts (`composio.dev`, `*.composio.dev`).
+    const safeUrl = safeComposioLogoUrl(logoUrl);
     if (!safeUrl) return null;
 
     const controller = new AbortController();
@@ -1550,13 +1583,14 @@ export function createComposioClient(options: {
   }): Promise<ComposioTriggerLogsResult> => {
     const pollIntervalSeconds = computeComposioPollSeconds(params.requestedPollSeconds);
     const maxPages = Math.max(1, Math.min(MAX_LOG_PAGES, params.maxPages ?? MAX_LOG_PAGES));
-    const pageLimit = Math.max(1, Math.min(100, params.limit ?? 50));
+    const pageLimit = Math.max(1, Math.min(100, params.limit ?? 100));
     const userId = loadState().user_id;
 
     const collected: ComposioRawTriggerLog[] = [];
     const pageSeenIds = new Set<string>();
     let cursor = params.cursor;
     let lastNextCursor: string | undefined;
+    let truncated = false;
 
     for (let page = 0; page < maxPages; page++) {
       const body: Record<string, unknown> = {
@@ -1600,19 +1634,22 @@ export function createComposioClient(options: {
         collected.push(item);
       }
 
-      // Stop paging on a short page or when no new cursor is returned (keeps normal polls to 1 call).
+      // Stop paging on a short page or when no new cursor is returned (keeps normal polls to 1 call),
+      // but keep paging across full pages even if a page contained already-seen overlap items.
       if (parsed.items.length < pageLimit || !parsed.nextCursor || parsed.nextCursor === cursor) {
         lastNextCursor = parsed.nextCursor;
         break;
       }
       cursor = parsed.nextCursor;
       lastNextCursor = parsed.nextCursor;
+      if (page === maxPages - 1) truncated = true;
     }
 
     return {
       ok: true,
       items: collected,
       nextCursor: lastNextCursor,
+      ...(truncated ? { truncated: true } : {}),
       pollIntervalSeconds,
     };
   };

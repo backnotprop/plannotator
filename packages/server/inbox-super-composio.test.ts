@@ -1023,4 +1023,218 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     await new Promise((r) => setTimeout(r, 30));
     expect(deletedIds).toContain("ti_slack_retry");
   });
+
+  test("post-merge polish: holds cursor on partial upsert failure, saves partial trigger upserts, pages past 150-event bursts, and restricts logo hosts to composio.dev", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    const keyStore = createComposioKeyStore({ dataDir: dir, vault });
+    await keyStore.save("cmp_polish_123456");
+
+    let upsertStep = 0;
+    const deletedIds: string[] = [];
+    let logoFetchedFromExternal = false;
+    let pageCalls = 0;
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      if (url.includes("/api/v3/toolkits")) {
+        return jsonResponse({
+          items: [
+            { slug: "goodapp", name: "Good", meta: { triggers_count: 1, logo: "https://logos.composio.dev/api/goodapp" } },
+            { slug: "foreign", name: "Foreign", meta: { triggers_count: 1, logo: "https://evil.example/logo.png" } },
+          ],
+        });
+      }
+      if (url === "https://logos.composio.dev/api/goodapp") {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url === "https://evil.example/logo.png") {
+        logoFetchedFromExternal = true;
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        upsertStep += 1;
+        if (upsertStep === 1) return jsonResponse({ trigger_id: "ti_first_created" });
+        return jsonResponse({ message: "boom" }, 500);
+      }
+      if (url.includes("/api/v3.1/trigger_instances/manage/") && init.method === "DELETE") {
+        deletedIds.push(decodeURIComponent(url.split("/manage/")[1]!));
+        return jsonResponse({ deleted: true });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        pageCalls += 1;
+        // 4 full pages of 50 (200 events > old 150 cap) + short 5th page of 10.
+        const count = pageCalls < 5 ? 50 : 10;
+        const items = Array.from({ length: count }, (_, idx) => ({
+          id: `log_p${pageCalls}_${idx}`,
+          trigger_slug: "SLACK_CHANNEL_MESSAGE_RECEIVED",
+          toolkit_slug: "slack",
+          timestamp: `2026-12-09T12:${String(pageCalls).padStart(2, "0")}:${String(idx).padStart(2, "0")}.000Z`,
+          payload: { text: `msg ${pageCalls}-${idx}` },
+        }));
+        return jsonResponse({
+          data: items,
+          ...(pageCalls < 5 ? { next_cursor: `cur_${pageCalls}` } : {}),
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const client = createComposioClient({ dataDir: dir, apiKey: () => keyStore.apiKey(), fetchImpl: fakeFetch });
+
+    // Item 4: logo host restricted strictly to composio.dev / *.composio.dev (foreign host never even fetched!).
+    expect(await client.fetchToolkitLogo("goodapp")).not.toBeNull();
+    expect(await client.fetchToolkitLogo("foreign")).toBeNull();
+    expect(logoFetchedFromExternal).toBe(false);
+
+    // Item 2: partial upsert failure (1st succeeds, 2nd fails) persists `ti_first_created` so delete cleans it up!
+    const partialRes = await client.ensureTriggerInstances(
+      "sch_partial",
+      { kind: "composio", toolkit: "slack", triggers: ["SLACK_FIRST", "SLACK_SECOND"] },
+      "ca_1",
+    );
+    expect(partialRes.ok).toBe(false);
+    await client.removeTriggerInstances("sch_partial");
+    expect(deletedIds).toContain("ti_first_created");
+
+    // Item 3: >150-event burst across 5 pages fetches ALL 210 events cleanly without stopping at 3 pages!
+    const logsRes = await client.fetchTriggerLogs({ limit: 50 });
+    expect(logsRes.ok).toBe(true);
+    expect(logsRes.items.length).toBe(210);
+    expect(logsRes.truncated).toBeUndefined();
+    expect(pageCalls).toBe(5);
+
+    // Item 1: cursor stays held when one connected app's upsert fails while another connected app succeeds!
+    const dir2 = makeTempDir();
+    const vault2 = memoryVault("keychain");
+    const ks2 = createComposioKeyStore({ dataDir: dir2, vault: vault2 });
+    await ks2.save("cmp_cursor_123456");
+    let nowMs = Date.parse("2026-12-09T14:00:00.000Z");
+    let failLinearUpsert = true;
+    let capturedUid = "";
+    const fromStamps: number[] = [];
+
+    const fetch2: ComposioFetch = async (url, init) => {
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUid = u;
+        return jsonResponse({
+          items: [
+            { id: "ca_slack", toolkit: { slug: "slack" }, status: "ACTIVE" },
+            { id: "ca_linear", toolkit: { slug: "linear" }, status: "ACTIVE" },
+          ],
+        });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/LINEAR_ISSUE_CREATED/upsert")) {
+        return failLinearUpsert ? jsonResponse({ message: "502" }, 502) : jsonResponse({ trigger_id: "ti_lin" });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        return jsonResponse({ trigger_id: "ti_slk" });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        if (typeof (body as { from?: number } | undefined)?.from === "number") {
+          fromStamps.push((body as { from: number }).from);
+        }
+        return jsonResponse({
+          data: [
+            {
+              id: "ev_slk_ok",
+              trigger_slug: "SLACK_DIRECT_MESSAGE_RECEIVED",
+              toolkit_slug: "slack",
+              user_id: capturedUid,
+              connected_account_id: "ca_slack",
+              timestamp: "2026-12-09T13:59:00.000Z",
+              payload: { channel: "D1", channel_type: "im", user_name: "Ana", text: "Hi", ts: "1.1" },
+            },
+            {
+              id: "ev_lin_missed",
+              trigger_slug: "LINEAR_ISSUE_CREATED",
+              toolkit_slug: "linear",
+              user_id: capturedUid,
+              connected_account_id: "ca_linear",
+              timestamp: "2026-12-09T13:59:30.000Z",
+              payload: { identifier: "ENG-99", title: "Recover after upsert fail", url: "https://linear.app/a/issue/ENG-99" },
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+    const srv = await startInboxServer({
+      port: 0,
+      host: "127.0.0.1",
+      dataDir: dir2,
+      superComposioVault: vault2,
+      superComposioFetch: fetch2,
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings?store=0`)).json()) as { serverSession: string };
+    const winHeaders = {
+      "Content-Type": "application/json",
+      Host: new URL(srv.url).host,
+      Origin: srv.url,
+      "Sec-Fetch-Site": "same-origin",
+    };
+
+    const s1 = (await (
+      await fetch(`${srv.url}/api/inbox/super`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({
+          serverSession: settings.serverSession,
+          name: "Slack",
+          triggers: [{ kind: "composio", toolkit: "slack", triggers: ["SLACK_DIRECT_MESSAGE_RECEIVED"] }],
+        }),
+      })
+    ).json()) as { super: { id: string } };
+    await fetch(`${srv.url}/api/inbox/super`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({
+        serverSession: settings.serverSession,
+        name: "Linear",
+        triggers: [{ kind: "composio", toolkit: "linear", triggers: ["LINEAR_ISSUE_CREATED"] }],
+      }),
+    });
+
+    // Poll 1: Linear upsert fails (502), Slack succeeds -> shared cursor MUST NOT advance to 13:59:30!
+    await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(fromStamps.length).toBe(1);
+
+    // Poll 2 (10 minutes later): Linear recovers -> cursor was NOT pushed past 13:59:30, so Linear's event is recovered,
+    // while Slack's already-seen event is NOT duplicated!
+    failLinearUpsert = false;
+    nowMs += 610_000;
+    const poll2 = await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(poll2.status).toBe(200);
+    nowMs += 20;
+    await new Promise((r) => setTimeout(r, 50));
+    const subjects = srv.store.listRows().map((r) => r.subject);
+    expect(subjects.some((s) => s.includes("ENG-99"))).toBe(true);
+    expect(subjects.filter((s) => s.includes("Ana")).length).toBe(1);
+  });
 });

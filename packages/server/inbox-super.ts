@@ -1056,22 +1056,29 @@ export function createInboxSuperThreads(deps: {
         });
       }
 
-      // Only mark log IDs seen for toolkits without a failed upsert (so transient upsert failures
-      // recover cleanly within the clock-skew overlap), and always advance the shared cursor for
-      // healthy connected apps so an unconnected app can never stall them.
+      // Only mark log IDs seen for toolkits without a failed upsert, and hold the shared cursor
+      // whenever any connected app's upsert failed (so its events are never skipped past on recovery).
+      // Unconnected apps (`not_connected`) are NOT in `upsertFailedToolkits` and never stall the cursor.
       composioClient.markLogIdsSeen(
         freshLogs.filter((item) => !upsertFailedToolkits.has(item.toolkit_slug.toLowerCase())).map((item) => item.id),
       );
 
       let nextCursor = cur.last_modified;
-      if (result.items.length > 0) {
-        let maxIso = cur.last_modified ?? "";
-        for (const item of result.items) {
-          if (item.timestamp > maxIso) maxIso = item.timestamp;
+      const truncatedDescending =
+        result.truncated === true &&
+        result.items.length >= 2 &&
+        result.items[0]!.timestamp > result.items[result.items.length - 1]!.timestamp;
+
+      if (upsertFailedToolkits.size === 0 && !truncatedDescending) {
+        if (result.items.length > 0) {
+          let maxIso = cur.last_modified ?? "";
+          for (const item of result.items) {
+            if (item.timestamp > maxIso) maxIso = item.timestamp;
+          }
+          if (maxIso) nextCursor = maxIso;
+        } else if (!nextCursor) {
+          nextCursor = polledAt;
         }
-        if (maxIso) nextCursor = maxIso;
-      } else if (!nextCursor) {
-        nextCursor = polledAt;
       }
 
       ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
