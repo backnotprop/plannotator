@@ -135,6 +135,7 @@
     "./this-machine-reader": "./this-machine-reader.ts",
     "./plan-review-lifecycle": "./plan-review-lifecycle.ts",
     "./review-profiles": "./review-profiles.ts",
+    "./skill-sources": "./skill-sources.ts",
     "./agent-program": "./agent-program.ts",
     "./commit-avatars": "./commit-avatars.ts",
     "./generated-files": "./generated-files.ts",
