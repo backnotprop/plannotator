@@ -44,7 +44,7 @@ export function claudeAgentCommands(listed: unknown): InboxAgentCommand[] {
 }
 
 export interface ClaudeCommandEngine {
-  command: { run(input: { command: string; args?: string }): Promise<{ text?: string } | null | undefined> }
+  command: { run(input: { command: string; args?: string }): Promise<{ text?: string; context?: readonly string[] } | null | undefined> }
   session: { compact(input?: { instructions?: string }): Promise<unknown> }
 }
 
@@ -61,7 +61,9 @@ export async function runClaudeCommand($: ClaudeCommandEngine, command: { name: 
       return skipped ? 'A hook stopped the compaction. The conversation is unchanged.' : 'Compacted the conversation.'
     }
     const result = await $.command.run({ command: command.name, args: command.args })
-    return result?.text?.trim() || `/${command.name} printed nothing.`
+    // An interactive session draws `/context` as a panel and returns its table only as the model's notes.
+    const printed = result?.text?.trim() || (result?.context ?? []).join('\n\n').trim()
+    return printed || `/${command.name} printed nothing.`
   } catch (error) {
     const reason = reasonOf(error)
     if (HELD_REASON.test(reason)) throw new CommandHeld(reason)
