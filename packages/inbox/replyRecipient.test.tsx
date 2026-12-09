@@ -222,7 +222,8 @@ async function send(el: HTMLElement) {
   await settle();
 }
 
-test.skipIf(!hasDom)('one agent: nothing new, no pill and no label above the box; a computer saves silently, and the bin sits in Send\'s row', async () => {
+test.skipIf(!hasDom)('one agent, nothing to add or start: nothing new, no pill and no label above the box; a computer saves silently, and the bin sits in Send\'s row', async () => {
+  taggable = [tagged('ses_claude', 'claude-code')]; // with another running, "Add an agent" would draw the pill (replyAddAgent.ts `pillShown`)
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, CLAUDE, 45)));
   const text = await write(el, 'Ship it.');
   await settle(1100);
@@ -911,7 +912,8 @@ test.skipIf(!hasDom)('a phone, a tagged agent that ended and never wrote here: i
   expect(pill(el)!.getAttribute('data-recipient-chosen')).toBe('ses_claude');
 });
 
-test.skipIf(!hasDom)('a phone, one agent: nothing new, as on a computer: no control in the row and no sheet; the draft names no recipient', async () => {
+test.skipIf(!hasDom)('a phone, one agent, nothing to add or start: nothing new, as on a computer: no control in the row and no sheet; the draft names no recipient', async () => {
+  taggable = [tagged('ses_claude', 'claude-code')];
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, CLAUDE, 45)), true);
   const text = await write(el, 'Ship it.');
   expect(pill(el)).toBeNull();

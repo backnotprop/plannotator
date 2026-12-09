@@ -2,7 +2,7 @@
  * Remove an agent from a thread, in the window (approval "inbox-remove-agent-from-thread", proposal B with D and E).
  * The reply's "to" list: an agent's row has "Remove" between its name and its circle (in the Tab order between them),
  * one press and no dialog. A phone's sheet row slides left over "Remove". After it: the toast "Removed Pi" with Undo,
- * the line "You removed Pi from this thread", and a one-agent thread again (no chip), whose reply goes to the agent
+ * the line "You removed Pi from this thread", and a one-agent thread again (no chip unless one runs to add), whose reply goes to the agent
  * still in it even though the removed one wrote last. The failure this catches: Remove on the wrong row or the last
  * one, a press that sends the wrong request, a removed agent still offered or still the default, Undo that does not go.
  *
@@ -187,8 +187,8 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   expect(toasts).toHaveLength(1);
   expect(toasts[0]).toMatchObject({ lead: 'Removed Pi', phoneLead: 'Removed' });
   expect(typeof toasts[0]!.onUndo).toBe('function');
-  // A one-agent thread again: no chip, the line in the thread, and the reply goes to Claude Code though Pi wrote last.
-  expect(chip(el)).toBeNull();
+  // A one-agent thread again (its chip stays, Claude Code's: Pi still runs, so "Add an agent" offers it), the line in the thread, and the reply goes to Claude Code though Pi wrote last.
+  expect(chip(el)!.getAttribute('data-recipient-chosen')).toBe('ses_claude');
   const line = el.querySelector('[data-thread-move="removed"]') as HTMLElement;
   expect(line.textContent).toContain('You removed Pi from this thread');
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).getAttribute('aria-label')).toBe('Reply to Claude Code');
@@ -220,7 +220,7 @@ test.skipIf(!hasDom)('Undo puts the person\'s pick back: they picked Claude Code
   await settle();
   await settle();
   expect(removes()).toEqual([{ path: `/api/inbox/threads/${M1}/remove-agent`, body: { session: 'ses_claude' } }]);
-  expect(chip(el)).toBeNull();
+  expect(chip(el)!.getAttribute('data-recipient-chosen')).toBe('ses_pi');
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).getAttribute('aria-label')).toBe('Reply to Pi');
   await act(async () => toasts[0]!.onUndo!());
   await settle();

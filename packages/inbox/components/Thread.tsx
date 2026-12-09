@@ -146,7 +146,7 @@ import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
 import { ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
 import { isStartRow, replyStartsOf } from '../thread/replyStart';
-import { addAgentPeople, addedIds, useReplyStartNew } from '../thread/replyAddAgent';
+import { addAgentPeople, addedIds, pillShown, useReplyStartNew } from '../thread/replyAddAgent';
 import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
@@ -1137,9 +1137,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const anyOtherLive = asking !== null && othersLive(asking, live).length > 0;
   /** Another session can take an ended session's reply: a live one, or a new one (the start row). */
   const anotherTakes = anyOtherLive || replyStart !== null;
-  // Who gets the reply (approval "inbox-reply-recipient"): in a thread with more than one agent, or one whose only
-  // agent ended while another can take it (it does the old route choice's job).
-  const pillActive = !resolved && (multiAgent || (askerEnded && anotherTakes) || swarmAlso.of(taggable).length > 0);
+  // Who gets the reply (approval "inbox-reply-recipient"): several agents, an ended one another can take (the old route choice), or one agent with one to add or start (`pillShown`).
+  const pillBase = !resolved && (multiAgent || (askerEnded && anotherTakes) || swarmAlso.of(taggable).length > 0), pillMay = pillBase || (!resolved && box.open && participants.length === 1);
   /** Whom the words go to unless the person aims them: the session of the message they answer (wordsMessage). */
   const rcptDefault = wordsSession(wordsMessage(thread));
   /** Send already stopped once to show that the recipient has ended: pressed again, the reply waits for it. */
@@ -1147,9 +1146,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** Sessions a Send was refused for as not live any more (the race): ended in the list from then on. */
   const [rcptGone, setRcptGone] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   // "Add an agent"'s last row, "Start a new one" (thread/replyStartNew.ts): not beside the start row an ended asker offers.
-  const startNew = useReplyStartNew({ active: pillActive && !thread.swarm && !tagSeam && !replyStart, machine, thread, phone, saved: replyDraft.draft?.recipients });
-  const rcptAgents = useMemo((): RecipientRow[] => (pillActive ? [...replyRecipientList({ participants, also: swarmAlso.of(taggable), thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent'), adds: thread.swarm || tagSeam ? [] : addAgentPeople(tagOpts) }), ...startNew.rows] : []),
-    [pillActive, participants, swarmAlso, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, agentNames, machine, tagSeam, tagOpts, startNew.rows]);
+  const startNew = useReplyStartNew({ active: pillMay && !thread.swarm && !tagSeam && !replyStart, machine, thread, phone, saved: replyDraft.draft?.recipients });
+  const rcptRows = useMemo((): RecipientRow[] => (pillMay ? [...replyRecipientList({ participants, also: swarmAlso.of(taggable), thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent'), adds: thread.swarm || tagSeam ? [] : addAgentPeople(tagOpts) }), ...startNew.rows] : []),
+    [pillMay, participants, swarmAlso, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, agentNames, machine, tagSeam, tagOpts, startNew.rows]);
+  const { pillActive, rcptAgents } = pillShown(pillBase, rcptRows);
   /** Whether a session can be the first recipient (a typed tag's, not in the list, is live). */
   const rcptAlone = (id: string) => rcptAgents.find((r) => r.session === id)?.alone !== false;
   const saveOpenDraft = () => {
@@ -3477,7 +3477,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const ackConnection = ackWaiting && !replySession && pendingLive?.asker?.session === ackSession ? pendingLive.asker.connection : undefined;
   // A reply that tags agents (approval "inbox-tag-agents", Lines): one line per tagged session, each with
   // its own state and Send now, under the owner's line. Their connections are read while one still waits.
-  const lastTags = last.author.kind === 'person' && !isInboxNote(last) ? startedTags(last) : [];
+  const lastTags = last.author.kind === 'person' && !isInboxNote(last) ? startedTags(last, thread) : [];
   // A reply waiting on a gone launched agent can still move: not taken, not archived. The line offers it while another session could take it.
   const waitingCanMove = !!lastTo && !isDelivered(last, thread.messages[0]!) && !resolved;
   const anotherCanTake = (pendingLive?.sessions ?? []).some((s) => s.session !== lastTo?.session && !lastTags.some((tag) => tag.session === s.session && tag.delivery && !tag.handed_away));
@@ -4911,7 +4911,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           const fileCount = isAgent ? Math.max(message.attachments?.length ?? 0, messageFiles.length) : 0;
           const filesOpen = fileCount > 0 && headerOpen.has(message.id);
           const bandId = `ib-hatts-${message.id}`;
-          const sentTags = startedTags(message).filter((t) => !t.handed_away);
+          const sentTags = startedTags(message, thread).filter((t) => !t.handed_away);
           const ownerOfSent = message.to ?? (askedBy(message)?.author.kind === 'agent' ? askedBy(message)!.author : null);
           const tagNames = sentTags.map((t) => tagName(t, ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;

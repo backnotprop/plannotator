@@ -2,7 +2,7 @@
  * The world of the "Start a new one" DOM tests (replyStartNew*.test.tsx): the real ThreadPane over a mocked fetch, a
  * two-agent thread (Claude Code asked, Pi wrote last) in harbor. `world` is what a test sets: the launch block the
  * sessions read carries (`launch`), the reply box's kept draft (`draft`), how many reply Sends are refused and with
- * which code (`refusals`, `refusal`), and the thread it opens (`thread`). `installStartNewWorld` registers the hooks.
+ * which code (`refusals`, `refusal`), the thread it opens (`thread`) and the running sessions (`taggable`). `installStartNewWorld` registers the hooks.
  */
 import { afterEach, beforeEach } from 'bun:test';
 import { act } from 'react';
@@ -41,6 +41,8 @@ export const world = {
   refusal: LAUNCH_OFF as { error: string; code: string },
   draft: null as Partial<InboxReplyDraft> | null,
   thread: TWO_AGENTS,
+  /** The running sessions (`/taggable`, `/sessions`): Claude Code (the thread's owner) and Pi. */
+  taggable: TAGGABLE,
   posted: [] as { path: string; body: Record<string, unknown> }[],
 };
 let root: Root | null = null;
@@ -51,7 +53,7 @@ export function installStartNewWorld() {
   beforeEach(() => {
     if (!hasDom) return;
     savedFetch = globalThis.fetch;
-    Object.assign(world, { launch: null, refusals: 0, refusal: LAUNCH_OFF, draft: null, thread: TWO_AGENTS, posted: [] });
+    Object.assign(world, { launch: null, refusals: 0, refusal: LAUNCH_OFF, draft: null, thread: TWO_AGENTS, taggable: TAGGABLE, posted: [] });
     setSessionLabels({});
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
@@ -64,10 +66,10 @@ export function installStartNewWorld() {
         return Response.json({ questions: [] });
       }
       if (path.endsWith('/draft')) return Response.json({ draft: world.draft ? { thread_id: M1, updated_at: '2026-11-01T10:50:00.000Z', ...world.draft } : null });
-      if (path.includes('/taggable')) return Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_claude' }, sessions: TAGGABLE });
+      if (path.includes('/taggable')) return Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_claude' }, sessions: world.taggable });
       if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
       if (path.includes('/sessions')) {
-        const sessions = TAGGABLE.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: t.wrote_thread }));
+        const sessions = world.taggable.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: t.wrote_thread }));
         return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions, ...(world.launch ? { launch: world.launch } : {}) });
       }
       if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });

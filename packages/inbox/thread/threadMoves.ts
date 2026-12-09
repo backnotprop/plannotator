@@ -44,8 +44,8 @@ export function threadMovesOf(
     if (m.author.kind !== 'person') continue;
     const handed = !!(m.handoff && !m.handoff.undone_at && m.to);
     if (handed) put(m.id, { kind: 'handoff', names: nameOf(m.to!.session, handoffName(m), 'handoff'), host: m.to!.host });
-    // A session "Start a new one" has not started yet (starting, or it failed) is added to nothing yet (joinedStart.ts).
-    const added = messageTags(m).filter((t) => t.joined && !unstartedJoin(t) && !joined.has(t.session));
+    // A session "Start a new one" has not connected yet (starting, or it failed) is added to nothing yet (joinedStart.ts).
+    const added = messageTags(m).filter((t) => t.joined && !unstartedJoin(t, m, thread) && !joined.has(t.session));
     for (const t of added) joined.add(t.session);
     // One line per reply: a hand-off's says it, an add's only when it handed nothing.
     if (added.length > 0 && !handed) put(m.id, { kind: 'added', names: namesList(added.map((t) => nameOf(t.session, t.label || agentName(t.host, t.name), 'added'))), host: added[0]!.host });

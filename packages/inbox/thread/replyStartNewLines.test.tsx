@@ -2,7 +2,7 @@
  * What a reply whose "Start a new one" is ticked or was sent says, in the real ThreadPane over a mocked fetch
  * (replyStartNew.fixture.tsx). What this catches: the closed box saying "2 agents" where Send also starts a session
  * (the pill names the new one by its row's name; a phone shows its "+" mark), or keeping that face once it is unticked;
- * a session still starting, or whose start failed, read as one that exists: a "Queued …" line for it under the reply,
+ * a session still starting (its placeholder, or started but not connected yet), or whose start failed, read as one that exists: a "Queued …" line for it under the reply,
  * "You added" above it, "tagged" in its header (thread/joinedStart.ts); once it started, any of the three missing; and,
  * once it stopped, its "stopped" line kept under the old reply for good (JoinedRunLine.tsx).
  *
@@ -10,7 +10,7 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxMessageWire, InboxRun } from '@plannotator/core/inbox-types';
-import { CLAUDE_AGENT, M1, PROJECT, TWO_AGENTS, click, hasDom, installStartNewWorld, launchOf, openList, openReply, openThread, q, startRows, until, world } from './replyStartNew.fixture';
+import { CLAUDE_AGENT, M1, PROJECT, TWO_AGENTS, click, hasDom, installStartNewWorld, launchOf, openList, openReply, openThread, q, settle, startRows, until, world } from './replyStartNew.fixture';
 
 installStartNewWorld();
 
@@ -57,13 +57,16 @@ const JOINED = 'msg_01M4H8BBBBBBBBBBBBBBBBBBBB';
 const LAUNCH = 'lch_01M4H8CCCCCCCCCCCCCCCCCCCC';
 const AT = '2026-11-01T10:50:00.000Z';
 
-/** A reply to Pi (delivered) whose "Start a new one" started Codex: `session` its joined tag's, the placeholder until it started. */
-function joinedReply(session: string): InboxMessageWire {
+/**
+ * A reply to Pi (delivered) whose "Start a new one" started Codex: `session` its joined tag's, the placeholder until
+ * it started; `took`: Codex connected and took the reply (its tag delivered), once it started unless said.
+ */
+function joinedReply(session: string, took = !session.startsWith('launch:')): InboxMessageWire {
   const started = !session.startsWith('launch:');
   return {
     id: JOINED, project_id: PROJECT.id, thread_id: M1, reply_to: M1, author: { kind: 'person' }, subject: null, body: 'Take the dead-letter page.', created_at: AT, resolved_at: null, idempotency_key: 'k1', wakes: true,
     to: { host: 'pi', session: 'ses_pi' }, delivery: { state: 'delivered', host: 'pi', session: 'ses_pi', at: AT },
-    tags: [{ host: 'codex', session, wakes: true, joined: true, ...(started ? { delivery: { state: 'delivered', host: 'codex', session, at: '2026-11-01T10:51:00.000Z' } } : {}) }],
+    tags: [{ host: 'codex', session, wakes: true, joined: true, ...(took ? { delivery: { state: 'delivered', host: 'codex', session, at: '2026-11-01T10:51:00.000Z' } } : {}) }],
     launch: { id: LAUNCH, agent: 'codex', joins: true, folder: PROJECT.root, session_ref: started ? 'ref' : null, started_at: AT, ...(started ? { session } : {}) },
   } as unknown as InboxMessageWire;
 }
@@ -85,8 +88,22 @@ for (const state of ['starting', 'failed'] as const) {
   });
 }
 
-test.skipIf(!hasDom)('once it started and took the reply: "You added Codex", "tagged Codex" and its delivered line', async () => {
-  world.thread = () => ({ ...TWO_AGENTS(), messages: [...TWO_AGENTS().messages, joinedReply('ses_codex')] });
+test.skipIf(!hasDom)('started but not connected yet (its run line still starting): Starting… alone; no "Queued for" line, "You added" or "tagged" for it', async () => {
+  world.thread = () => ({ ...TWO_AGENTS(), messages: [...TWO_AGENTS().messages, joinedReply('ses_codex', false)], joined_runs: { [JOINED]: runOf('starting') } });
+  await openThread(false, null);
+  await until(() => q(`[data-joined-run="${JOINED}"]`) !== null, 'the joined line');
+  expect(q(`[data-joined-run="${JOINED}"]`)!.textContent).toContain('Starting Codex');
+  const article = q(`[data-message-article="${JOINED}"]`)!;
+  await settle(50);
+  expect(article.querySelector('[data-tag-line="ses_codex"]')).toBeNull();
+  expect(article.textContent).not.toContain('Queued for Codex');
+  expect(article.querySelector('[data-tagged-names]')).toBeNull();
+  expect(q('[data-thread-move="added"]')).toBeNull();
+  expect(article.textContent).toContain('Delivered to Pi');
+});
+
+for (const run of [undefined, 'starting'] as const) test.skipIf(!hasDom)(`once it started and took the reply${run ? ' (its run line not read again yet)' : ''}: "You added Codex", "tagged Codex" and its delivered line`, async () => {
+  world.thread = () => ({ ...TWO_AGENTS(), messages: [...TWO_AGENTS().messages, joinedReply('ses_codex')], ...(run ? { joined_runs: { [JOINED]: runOf(run) } } : {}) });
   await openThread(false, null);
   await until(() => q(`[data-message-article="${JOINED}"]`) !== null, 'the reply');
   const article = q(`[data-message-article="${JOINED}"]`)!;

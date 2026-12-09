@@ -3,7 +3,8 @@
  * (replyStartNew.fixture.tsx). What this catches: a session still starting, or whose start failed, counted as one of
  * the thread's (its joined tag still holds the launch's placeholder, core's `inboxUnstartedJoin`): the header's
  * "3 sessions", an ended row for it in the reply's To list, and the real rows named apart from it by folder
- * ("Claude Code (harbor)"); once it started, it not counted.
+ * ("Claude Code (harbor)"); the same once it started but has not connected (its run line still starting); once it
+ * connected, it not counted.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -44,6 +45,16 @@ for (const state of ['starting', 'failed'] as const) {
     expect(rowName('ses_pi')).toBe('Pi');
   });
 }
+
+test.skipIf(!hasDom)('started but not connected yet (its run line still starting): still no thread session and no To row', async () => {
+  world.thread = () => ({ ...TWO_AGENTS(), messages: [...TWO_AGENTS().messages, joinedReply('ses_new')], joined_runs: { [JOINED]: runOf('starting') } });
+  await openThread(false);
+  await until(() => q(`[data-joined-run="${JOINED}"]`) !== null, 'the joined line');
+  expect(sessionsCount()).toBe('2');
+  await openList();
+  await until(() => rowName('ses_claude') !== null, 'the To rows');
+  expect(q('[data-recipient-list] [data-recipient-row="ses_new"]')).toBeNull();
+});
 
 test.skipIf(!hasDom)('once it started, it is one of the thread\'s sessions and has its To row', async () => {
   world.thread = () => ({ ...TWO_AGENTS(), messages: [...TWO_AGENTS().messages, joinedReply('ses_new')] });

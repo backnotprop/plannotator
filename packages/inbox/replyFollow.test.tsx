@@ -407,7 +407,8 @@ test.skipIf(!hasDom)('an agent that ended is still followed (the chip says it en
   expect(named(el)).toBe('Codex');
 });
 
-test.skipIf(!hasDom)('one agent: no chip and no indent, before or after it writes again; the reply goes to its newest message', async () => {
+test.skipIf(!hasDom)('one agent, nothing to add or start: no chip and no indent, before or after it writes again; the reply goes to its newest message', async () => {
+  live = [tagged('ses_claude', 'claude-code')]; // with another running, "Add an agent" would draw the chip (replyAddAgent.ts `pillShown`)
   const t = growing(message(M1, CLAUDE, 41), message(M2, CLAUDE, 45));
   const el = await render(t.thread);
   await openBox(el);
@@ -423,6 +424,7 @@ test.skipIf(!hasDom)('one agent: no chip and no indent, before or after it write
 });
 
 test.skipIf(!hasDom)('a second agent writes into a one-agent thread while the person types: the chip appears on the agent the words were going to, and Send answers it', async () => {
+  live = [tagged('ses_claude', 'claude-code')]; // nothing to add yet: no chip until Pi writes
   const t = growing(message(M1, CLAUDE, 41), message(M2, CLAUDE, 45));
   const el = await render(t.thread);
   await write(el, 'Use the old totals.');
