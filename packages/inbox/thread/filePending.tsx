@@ -148,7 +148,8 @@ export function FilePanePending(props: FilePanePendingProps) {
     const section = sectionRef.current;
     return () => {
       const active = document.activeElement;
-      const selector = section && active && section.contains(active) ? controlSelector(active) : null;      if (!selector) return;
+      const selector = section && active && section.contains(active) ? controlSelector(active) : null;
+      if (!selector) return;
       queueMicrotask(() => {
         const now = document.activeElement;
         if (now && now !== document.body && now.isConnected) return;
