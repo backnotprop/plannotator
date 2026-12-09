@@ -20,8 +20,14 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from "node:path";
 import type {
   InboxComposioAccount,
+  InboxComposioAccountState,
+  InboxComposioConfigField,
+  InboxComposioConfigFieldKind,
+  InboxComposioConnectionState,
   InboxComposioConnectLink,
+  InboxComposioScopeOption,
   InboxComposioToolkit,
+  InboxComposioToolkitOptions,
   InboxComposioTriggerType,
   InboxSuperComposioFilters,
   InboxSuperComposioTrigger,
@@ -46,7 +52,8 @@ export type ComposioErrorCode =
   | "response_too_large"
   | "http_error"
   | "invalid_toolkit"
-  | "not_connected";
+  | "not_connected"
+  | "connection_expired";
 
 export interface ComposioRawTriggerLog {
   id: string;
@@ -106,10 +113,13 @@ export const COMPOSIO_MIN_POLL_SECONDS = 60;
 export const COMPOSIO_DEFAULT_POLL_SECONDS = 600;
 export const COMPOSIO_MAX_POLL_SECONDS = 3_600;
 const FETCH_TIMEOUT_MS = 15_000;
+const OPTIONS_FETCH_TIMEOUT_MS = 10_000;
 const LOGO_FETCH_TIMEOUT_MS = 8_000;
 const CATALOG_TTL_MS = 15 * 60 * 1_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_LOGO_BYTES = 64 * 1024;
+const MAX_CONFIG_FIELDS = 20;
+const MAX_SCOPE_OPTIONS = 100;
 const MAX_LOG_PAGES = 3;
 const MAX_SEEN_LOG_IDS = 500;
 const MIN_RETRY_AFTER_SECONDS = 5;
@@ -245,6 +255,234 @@ function humanTriggerLabel(triggerSlug: string, toolkitSlug: string): string {
   if (words.length === 0) return sanitizePlainText(triggerSlug, 60);
   const sentence = words.map((w) => w.toLowerCase()).join(" ");
   return sanitizePlainText(sentence[0]!.toUpperCase() + sentence.slice(1), 60);
+}
+
+const EXPIRED_ACCOUNT_STATUSES: ReadonlySet<string> = new Set(["EXPIRED", "FAILED", "INACTIVE", "REVOKED", "DISABLED"]);
+const PENDING_ACCOUNT_STATUSES: ReadonlySet<string> = new Set(["INITIATED", "INITIALIZING", "PENDING"]);
+
+/** Map a Composio connected account `status` string to normalized connection health. */
+export function classifyComposioAccountStatus(rawStatus: string): InboxComposioAccountState {
+  const upper = rawStatus.trim().toUpperCase();
+  if (upper === "ACTIVE") return "connected";
+  if (EXPIRED_ACCOUNT_STATUSES.has(upper)) return "expired";
+  if (PENDING_ACCOUNT_STATUSES.has(upper)) return "pending";
+  return "disconnected";
+}
+
+const SAFE_ACCOUNT_LABEL_KEYS = [
+  "account_label",
+  "accountLabel",
+  "account_name",
+  "accountName",
+  "workspace_name",
+  "workspaceName",
+  "team_name",
+  "teamName",
+  "organization_name",
+  "organizationName",
+  "org_name",
+  "orgName",
+  "business_name",
+  "businessName",
+  "company_name",
+  "companyName",
+  "display_name",
+  "displayName",
+  "user_email",
+  "userEmail",
+  "email",
+  "username",
+  "user_name",
+  "userName",
+  "name",
+  "subdomain",
+  "domain",
+] as const;
+
+/** Extract a safe non-secret account/workspace label from a Composio connected account row. */
+export function extractComposioAccountLabel(row: Record<string, unknown>, toolkit: string): string | undefined {
+  const containers = [
+    row,
+    asObj(row.meta),
+    asObj(row.data),
+    asObj(row.state),
+    asObj(asObj(row.state).val),
+    asObj(row.account_info),
+    asObj(row.connectionParams),
+    asObj(row.params),
+  ];
+  let base = "";
+  for (const obj of containers) {
+    for (const key of SAFE_ACCOUNT_LABEL_KEYS) {
+      const val = obj[key];
+      if (typeof val === "string" && val.trim()) {
+        base = val.trim();
+        break;
+      }
+    }
+    if (base) break;
+  }
+  if (!base) return undefined;
+
+  if (toolkit.trim().toLowerCase() === "stripe") {
+    let livemode: boolean | undefined;
+    for (const obj of containers) {
+      if (typeof obj.livemode === "boolean") {
+        livemode = obj.livemode;
+        break;
+      }
+      if (typeof obj.mode === "string") {
+        const mode = obj.mode.trim().toLowerCase();
+        if (mode === "live") {
+          livemode = true;
+          break;
+        }
+        if (mode === "test") {
+          livemode = false;
+          break;
+        }
+      }
+    }
+    if (livemode === true && !/\blive\b/i.test(base)) base = `${base} live`;
+    else if (livemode === false && !/\btest\b/i.test(base)) base = `${base} test`;
+  }
+
+  return sanitizePlainText(base, 80) || undefined;
+}
+
+const SKIPPED_CONFIG_FIELD_KEYS: ReadonlySet<string> = new Set([
+  "connected_account_id",
+  "connectedAccountId",
+  "user_id",
+  "userId",
+  "entity_id",
+  "entityId",
+  "webhook_url",
+  "webhookUrl",
+  "trigger_id",
+  "triggerId",
+]);
+
+const CONFIG_FIELD_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
+  calendar_id: "Calendar",
+  calendar_ids: "Calendars",
+  channel_id: "Channel",
+  channel_ids: "Channels",
+  view_id: "View",
+  project_key: "Project",
+  project_id: "Project",
+  team_id: "Team",
+  team_key: "Team",
+  account_id: "Account",
+  repo: "Repository",
+  repository: "Repository",
+  repository_name: "Repository",
+  owner: "Owner",
+  board_id: "Board",
+  queue_id: "Queue",
+  label_ids: "Labels",
+  label_id: "Label",
+  folder_id: "Folder",
+};
+
+function humanConfigFieldLabel(key: string): string {
+  const lower = key.trim().toLowerCase();
+  if (CONFIG_FIELD_LABEL_OVERRIDES[lower]) return CONFIG_FIELD_LABEL_OVERRIDES[lower]!;
+  const stripped = lower.replace(/_(?:id|key)$/i, "");
+  const words = stripped.split(/[_-]+/).filter(Boolean);
+  if (words.length === 0) return sanitizePlainText(key, 60);
+  const sentence = words.join(" ");
+  return sanitizePlainText(sentence[0]!.toUpperCase() + sentence.slice(1), 60);
+}
+
+/** Parse a Composio trigger's JSON Schema `config_schema` into UI-ready `InboxComposioConfigField[]`. */
+export function parseTriggerConfigFields(configSchema: Record<string, unknown>): InboxComposioConfigField[] {
+  const properties = asObj(configSchema.properties);
+  const propEntries = Object.entries(properties);
+  if (propEntries.length === 0) return [];
+  const requiredSet = new Set(
+    Array.isArray(configSchema.required)
+      ? configSchema.required.filter((k): k is string => typeof k === "string")
+      : [],
+  );
+
+  const fields: InboxComposioConfigField[] = [];
+  for (const [rawKey, rawSchema] of propEntries) {
+    if (fields.length >= MAX_CONFIG_FIELDS) break;
+    const key = sanitizePlainText(rawKey, 80);
+    if (!key || SKIPPED_CONFIG_FIELD_KEYS.has(key)) continue;
+    const schema = asObj(rawSchema);
+    const title = firstStr(schema.title);
+    const label = title ? sanitizePlainText(title, 60) : humanConfigFieldLabel(key);
+    const desc = firstStr(schema.description);
+
+    let kind: InboxComposioConfigFieldKind = "string";
+    let options: string[] | undefined;
+    if (Array.isArray(schema.enum)) {
+      const enumVals = schema.enum
+        .filter((v): v is string | number => typeof v === "string" || typeof v === "number")
+        .map((v) => sanitizePlainText(String(v), 80))
+        .filter(Boolean)
+        .slice(0, 50);
+      if (enumVals.length > 0) {
+        kind = "enum";
+        options = [...new Set(enumVals)];
+      }
+    }
+    if (kind !== "enum") {
+      const rawType = Array.isArray(schema.type)
+        ? schema.type.find((t) => typeof t === "string" && t !== "null")
+        : schema.type;
+      if (rawType === "boolean") kind = "boolean";
+      else if (rawType === "number" || rawType === "integer") kind = "number";
+      else if (rawType === "array") kind = "string_list";
+      else kind = "string";
+    }
+
+    let defaultVal: string | number | boolean | string[] | undefined;
+    const rawDef = schema.default;
+    if (typeof rawDef === "string") defaultVal = sanitizePlainText(rawDef, 120);
+    else if (typeof rawDef === "number" && Number.isFinite(rawDef)) defaultVal = rawDef;
+    else if (typeof rawDef === "boolean") defaultVal = rawDef;
+    else if (Array.isArray(rawDef) && rawDef.every((v) => typeof v === "string")) {
+      defaultVal = rawDef.map((v) => sanitizePlainText(v, 80)).filter(Boolean).slice(0, 20);
+    }
+
+    fields.push({
+      key,
+      label,
+      ...(desc ? { description: sanitizePlainText(desc, 180) } : {}),
+      kind,
+      ...(requiredSet.has(rawKey) ? { required: true } : {}),
+      ...(defaultVal !== undefined ? { default: defaultVal } : {}),
+      ...(options ? { options } : {}),
+    });
+  }
+  return fields;
+}
+
+/** Merge `config_fields` across all triggers of one toolkit into a deduplicated ordered list. */
+export function mergeTriggerConfigFields(triggers: readonly InboxComposioTriggerType[]): InboxComposioConfigField[] {
+  const byKey = new Map<string, InboxComposioConfigField>();
+  const order: string[] = [];
+  for (const tr of triggers) {
+    for (const field of tr.config_fields ?? []) {
+      const existing = byKey.get(field.key);
+      if (!existing) {
+        byKey.set(field.key, { ...field, ...(field.options ? { options: [...field.options] } : {}) });
+        order.push(field.key);
+      } else {
+        if (field.required) existing.required = true;
+        if (!existing.description && field.description) existing.description = field.description;
+        if (existing.default === undefined && field.default !== undefined) existing.default = field.default;
+        if (field.options && field.options.length > 0) {
+          existing.options = [...new Set([...(existing.options ?? []), ...field.options])].slice(0, 50);
+          existing.kind = "enum";
+        }
+      }
+    }
+  }
+  return order.map((k) => byKey.get(k)!).slice(0, MAX_CONFIG_FIELDS);
 }
 
 function asObj(value: unknown): Record<string, unknown> {
@@ -463,6 +701,9 @@ function normalizeSlackEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     lines.push("", `[Open in Slack](${permalink})`);
   }
 
+  const entityId = isDm ? sender || channelId : channelId || channelName;
+  const entityLabel = isDm ? sender || "Direct message" : place;
+
   return {
     source: "slack",
     toolkit: "slack",
@@ -475,6 +716,12 @@ function normalizeSlackEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     ...(permalink ? { url: permalink } : {}),
     occurred_at: log.timestamp,
     reason: log.trigger_slug.toLowerCase(),
+    ...(entityId
+      ? {
+          entity_key: `composio:slack:${isDm ? "dm" : "channel"}:${sanitizePlainText(entityId.toLowerCase(), 64)}`,
+          entity_label: sanitizePlainText(entityLabel, 80),
+        }
+      : {}),
   };
 }
 
@@ -540,6 +787,10 @@ function normalizeLinearEvent(log: ComposioRawTriggerLog, toolkitName: string): 
     lines.push("", quoteUntrustedSnippet(commentBody));
   }
 
+  const teamObj = asObj(data.team);
+  const teamKey = firstStr(teamObj.key, p.team_key, p.teamKey, identifier.includes("-") ? identifier.split("-")[0] : "");
+  const teamName = firstStr(teamObj.name, p.team_name, teamKey);
+
   return {
     source: "linear",
     toolkit: "linear",
@@ -552,6 +803,12 @@ function normalizeLinearEvent(log: ComposioRawTriggerLog, toolkitName: string): 
     ...(url ? { url } : {}),
     occurred_at: log.timestamp,
     reason: log.trigger_slug.toLowerCase(),
+    ...(teamKey
+      ? {
+          entity_key: `composio:linear:team:${sanitizePlainText(teamKey.toLowerCase(), 48)}`,
+          entity_label: sanitizePlainText(teamName || teamKey, 80),
+        }
+      : {}),
   };
 }
 
@@ -604,6 +861,12 @@ function normalizeGmailEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     lines.push("", quoteUntrustedSnippet(snippet));
   }
 
+  const emailMatch = sender.match(/<([^<>\s]+@[^<>\s]+)>/);
+  const senderEmail = (emailMatch ? emailMatch[1] : sender.includes("@") ? sender : "").trim().toLowerCase();
+  const senderDisplay = emailMatch ? sender.slice(0, emailMatch.index).replace(/^["']|["']$/g, "").trim() : "";
+  const entityId = senderEmail || sender.toLowerCase();
+  const entityLabel = senderDisplay || senderEmail || sender;
+
   return {
     source: "gmail",
     toolkit: "gmail",
@@ -616,6 +879,12 @@ function normalizeGmailEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     ...(url ? { url } : {}),
     occurred_at: log.timestamp,
     reason: log.trigger_slug.toLowerCase(),
+    ...(entityId
+      ? {
+          entity_key: `composio:gmail:sender:${sanitizePlainText(entityId, 80)}`,
+          entity_label: sanitizePlainText(entityLabel, 80),
+        }
+      : {}),
   };
 }
 
@@ -679,6 +948,10 @@ function normalizeJiraEvent(log: ComposioRawTriggerLog, toolkitName: string): In
     lines.push("", quoteUntrustedSnippet(snippet));
   }
 
+  const projectObj = asObj(fields.project);
+  const projectKey = firstStr(projectObj.key, p.project_key, key.includes("-") ? key.split("-")[0] : "");
+  const projectName = firstStr(projectObj.name, p.project_name, projectKey);
+
   return {
     source: "jira",
     toolkit: "jira",
@@ -691,12 +964,202 @@ function normalizeJiraEvent(log: ComposioRawTriggerLog, toolkitName: string): In
     ...(url ? { url } : {}),
     occurred_at: log.timestamp,
     reason: log.trigger_slug.toLowerCase(),
+    ...(projectKey
+      ? {
+          entity_key: `composio:jira:project:${sanitizePlainText(projectKey.toLowerCase(), 48)}`,
+          entity_label: sanitizePlainText(projectName || projectKey, 80),
+        }
+      : {}),
   };
+}
+
+/** Extract a stable customer/organization/contact/calendar/account entity for `grouping: "per_entity"`. */
+function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string; entity_label: string } | null {
+  const p = log.payload;
+  const obj = asObj(p.object);
+  const dataObj = asObj(asObj(p.data).object);
+  const ticket = asObj(p.ticket);
+  const record = Object.keys(dataObj).length > 0 ? dataObj : Object.keys(obj).length > 0 ? obj : Object.keys(ticket).length > 0 ? ticket : p;
+  const slug = sanitizePlainText(log.toolkit_slug, 48).toLowerCase();
+
+  // 1. Customer (Stripe payments/disputes/subscriptions, billing, e-commerce, support)
+  const custObj = asObj(record.customer ?? p.customer);
+  const billingObj = asObj(record.billing_details ?? p.billing_details);
+  const customerId = firstStr(
+    record.customer_id,
+    typeof record.customer === "string" ? record.customer : "",
+    custObj.id,
+    p.customer_id,
+    typeof p.customer === "string" ? p.customer : "",
+  );
+  const customerName = firstStr(
+    record.customer_name,
+    custObj.name,
+    billingObj.name,
+    p.customer_name,
+  );
+  const customerEmail = firstStr(
+    record.customer_email,
+    custObj.email,
+    billingObj.email,
+    record.receipt_email,
+    p.customer_email,
+  );
+  if (customerId || customerEmail || customerName) {
+    const keyPart = (customerId || customerEmail || customerName).toLowerCase();
+    const label = customerName || customerEmail || customerId;
+    return {
+      entity_key: `composio:${slug}:customer:${sanitizePlainText(keyPart, 80)}`,
+      entity_label: sanitizePlainText(label, 80),
+    };
+  }
+
+  // 2. Organization / Company / Account (Zendesk, HubSpot, Salesforce, Intercom, CRM)
+  const orgObj = asObj(record.organization ?? p.organization ?? record.company ?? p.company ?? record.account ?? p.account);
+  const orgId = firstStr(
+    record.organization_id,
+    p.organization_id,
+    record.company_id,
+    p.company_id,
+    record.account_id,
+    p.account_id,
+    orgObj.id,
+  );
+  const orgName = firstStr(
+    record.organization_name,
+    p.organization_name,
+    record.company_name,
+    p.company_name,
+    record.account_name,
+    p.account_name,
+    orgObj.name,
+    orgObj.domain,
+  );
+  if (orgId || orgName) {
+    const keyPart = (orgId || orgName).toLowerCase();
+    return {
+      entity_key: `composio:${slug}:org:${sanitizePlainText(keyPart, 80)}`,
+      entity_label: sanitizePlainText(orgName || orgId, 80),
+    };
+  }
+
+  // 3. Requester / Contact / Lead / Client (Zendesk, Intercom, HubSpot, Freshdesk)
+  const contactObj = asObj(record.requester ?? p.requester ?? record.contact ?? p.contact ?? record.lead ?? p.lead ?? record.client ?? p.client);
+  const contactId = firstStr(
+    record.requester_id,
+    p.requester_id,
+    record.contact_id,
+    p.contact_id,
+    contactObj.id,
+  );
+  const contactName = firstStr(
+    record.requester_name,
+    p.requester_name,
+    record.contact_name,
+    p.contact_name,
+    contactObj.name,
+    contactObj.full_name,
+  );
+  const contactEmail = firstStr(
+    record.requester_email,
+    p.requester_email,
+    record.contact_email,
+    p.contact_email,
+    contactObj.email,
+  );
+  if (contactId || contactEmail || contactName) {
+    const keyPart = (contactId || contactEmail || contactName).toLowerCase();
+    return {
+      entity_key: `composio:${slug}:contact:${sanitizePlainText(keyPart, 80)}`,
+      entity_label: sanitizePlainText(contactName || contactEmail || contactId, 80),
+    };
+  }
+
+  // 4. Calendar / Organizer (Google Calendar, Outlook Calendar)
+  const organizerObj = asObj(record.organizer ?? p.organizer ?? record.creator ?? p.creator);
+  const calendarId = firstStr(record.calendar_id, record.calendarId, p.calendar_id, p.calendarId);
+  const calendarName = firstStr(record.calendar_name, record.calendarName, p.calendar_name, p.calendarName);
+  const organizerName = firstStr(organizerObj.displayName, organizerObj.name, organizerObj.email);
+  if (calendarId || calendarName || organizerName) {
+    const keyPart = firstStr(calendarId, organizerObj.email, calendarName, organizerName).toLowerCase();
+    return {
+      entity_key: `composio:${slug}:calendar:${sanitizePlainText(keyPart, 80)}`,
+      entity_label: sanitizePlainText(calendarName || organizerName || calendarId, 80),
+    };
+  }
+
+  // 5. Project / Workspace / Team / Repository fallback
+  const containerObj = asObj(record.project ?? p.project ?? record.team ?? p.team ?? record.workspace ?? p.workspace ?? record.repository ?? p.repository);
+  const containerId = firstStr(
+    record.project_key,
+    record.project_id,
+    p.project_key,
+    p.project_id,
+    record.team_id,
+    p.team_id,
+    record.workspace_id,
+    p.workspace_id,
+    containerObj.key,
+    containerObj.id,
+  );
+  const containerName = firstStr(
+    record.project_name,
+    p.project_name,
+    record.team_name,
+    p.team_name,
+    record.workspace_name,
+    p.workspace_name,
+    containerObj.name,
+    containerObj.full_name,
+  );
+  if (containerId || containerName) {
+    const keyPart = (containerId || containerName).toLowerCase();
+    return {
+      entity_key: `composio:${slug}:scope:${sanitizePlainText(keyPart, 80)}`,
+      entity_label: sanitizePlainText(containerName || containerId, 80),
+    };
+  }
+
+  return null;
+}
+
+/** Client-side scope matching for `filters.scope_values` (calendars, views, channels, projects, teams, accounts). */
+function matchesScopeValues(log: ComposioRawTriggerLog, scopeValues?: readonly string[]): boolean {
+  if (!scopeValues || scopeValues.length === 0) return true;
+  const allowed = new Set(scopeValues.map((v) => v.trim().replace(/^#/, "").toLowerCase()).filter(Boolean));
+  if (allowed.size === 0) return true;
+
+  const p = log.payload;
+  const obj = asObj(p.object);
+  const issue = asObj(p.issue);
+  const fields = asObj(issue.fields ?? p.fields);
+  const candidates = [
+    log.connected_account_id ?? "",
+    firstStr(p.calendar_id, p.calendarId, obj.calendar_id),
+    firstStr(p.calendar_name, p.calendarName, obj.calendar_name),
+    firstStr(p.view_id, p.viewId, obj.view_id),
+    firstStr(p.view_name, p.viewName, obj.view_name),
+    firstStr(p.channel, p.channel_id, asObj(p.channel).id),
+    firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, ""),
+    firstStr(p.project_key, p.project_id, asObj(fields.project).key, asObj(fields.project).id, asObj(p.project).key, asObj(p.project).id),
+    firstStr(p.project_name, asObj(fields.project).name, asObj(p.project).name),
+    firstStr(p.team_id, p.team_key, asObj(issue.team).id, asObj(issue.team).key, asObj(p.team).id, asObj(p.team).key),
+    firstStr(p.team_name, asObj(issue.team).name, asObj(p.team).name),
+    firstStr(p.account_id, p.account, obj.account_id, obj.account),
+    firstStr(p.organization_id, p.organization_name, asObj(p.organization).id, asObj(p.organization).name),
+    firstStr(p.workspace_id, p.workspace_name, asObj(p.workspace).id, asObj(p.workspace).name),
+    firstStr(p.board_id, p.queue_id, p.repository, p.repo),
+  ]
+    .map((c) => c.trim().toLowerCase())
+    .filter(Boolean);
+
+  return candidates.some((c) => allowed.has(c));
 }
 
 /** Generic "Any App" normalizer handling every Composio toolkit cleanly and safely. */
 function normalizeGenericComposioEvent(log: ComposioRawTriggerLog, toolkitName: string): InboxSuperIncomingEvent {
   const p = log.payload;
+  const obj = asObj(p.object);
   const triggerLabel = humanTriggerLabel(log.trigger_slug, log.toolkit_slug);
   const rawTitle =
     firstStr(
@@ -705,12 +1168,12 @@ function normalizeGenericComposioEvent(log: ComposioRawTriggerLog, toolkitName: 
       p.summary,
       p.name,
       p.headline,
-      asObj(p.object).name,
-      asObj(p.object).description,
+      obj.name,
+      obj.description,
       p.event_type,
       p.type,
     ) || `${toolkitName}: ${triggerLabel}`;
-  const snippet = firstStr(p.description, p.body, p.text, p.snippet, p.message, asObj(p.object).description);
+  const snippet = firstStr(p.description, p.body, p.text, p.snippet, p.message, obj.description);
   const actor = firstStr(
     p.author,
     p.sender,
@@ -718,13 +1181,15 @@ function normalizeGenericComposioEvent(log: ComposioRawTriggerLog, toolkitName: 
     p.actor,
     p.from,
     p.customer_email,
+    obj.customer_email,
     asObj(p.user).name,
     asObj(p.creator).name,
   );
   const url = safeExternalUrl(
-    p.url ?? p.html_url ?? p.permalink ?? p.web_url ?? p.link ?? p.dashboard_url ?? asObj(p.object).url,
+    p.url ?? p.html_url ?? p.permalink ?? p.web_url ?? p.link ?? p.dashboard_url ?? obj.url,
   );
-  const itemId = firstStr(p.id, p.event_id, p.identifier, p.key, p.object_id, asObj(p.object).id, log.id);
+  const itemId = firstStr(p.id, p.event_id, p.identifier, p.key, p.object_id, obj.id, log.id);
+  const entity = extractGenericEntity(log);
 
   const titlePlain = sanitizePlainText(rawTitle, TITLE_MAX);
   const headerParts = [`**${escapeComposioMarkdown(toolkitName, 40)}**`, escapeComposioMarkdown(triggerLabel, 60)];
@@ -749,6 +1214,7 @@ function normalizeGenericComposioEvent(log: ComposioRawTriggerLog, toolkitName: 
     ...(url ? { url } : {}),
     occurred_at: log.timestamp,
     reason: log.trigger_slug.toLowerCase(),
+    ...(entity ? entity : {}),
   };
 }
 
@@ -799,6 +1265,7 @@ export function filterComposioEvents(
     if (targetToolkit === "linear" && !matchesLinearFilters(log, trigger.filters)) continue;
     if (targetToolkit === "gmail" && !matchesGmailFilters(log, trigger.filters)) continue;
     if (targetToolkit === "jira" && !matchesJiraFilters(log, trigger.filters)) continue;
+    if (!matchesScopeValues(log, trigger.filters?.scope_values)) continue;
 
     out.push(normalizeComposioEvent(log, trigger.toolkit_name));
   }
@@ -910,6 +1377,205 @@ function writeAtomicBinaryPrivate(path: string, bytes: Uint8Array): void {
   renameSync(tmp, path);
 }
 
+interface ReadOnlyScopeFetcher {
+  /** Strictly allowlisted read-only Composio tool slug. */
+  toolSlug: string;
+  label: string;
+  configKey: string;
+  extract: (payload: unknown) => InboxComposioScopeOption[];
+}
+
+function unwrapExecuteData(payload: unknown): Record<string, unknown> {
+  const root = asObj(payload);
+  const data = asObj(root.data);
+  if (Object.keys(data).length > 0) {
+    const inner = asObj(data.response_data ?? data.data ?? data.result);
+    return Object.keys(inner).length > 0 ? inner : data;
+  }
+  const respData = asObj(root.response_data ?? root.result);
+  return Object.keys(respData).length > 0 ? respData : root;
+}
+
+function arrayField(obj: Record<string, unknown>, ...keys: string[]): unknown[] {
+  for (const key of keys) {
+    const val = obj[key];
+    if (Array.isArray(val)) return val;
+  }
+  return [];
+}
+
+function cleanScopeOptions(raw: InboxComposioScopeOption[]): InboxComposioScopeOption[] {
+  const seen = new Set<string>();
+  const out: InboxComposioScopeOption[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_SCOPE_OPTIONS) break;
+    const value = sanitizePlainText(item.value, 120);
+    const label = sanitizePlainText(item.label, 120);
+    if (!value || !label || seen.has(value)) continue;
+    seen.add(value);
+    const detail = item.detail ? sanitizePlainText(item.detail, 80) : "";
+    out.push({
+      value,
+      label,
+      ...(detail ? { detail } : {}),
+      ...(item.is_default ? { is_default: true } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Strictly allowlisted read-only Composio actions for populating per-app scope pickers
+ * (never executes arbitrary or mutating tools).
+ */
+const READ_ONLY_SCOPE_FETCHERS: Readonly<Record<string, ReadOnlyScopeFetcher>> = {
+  googlecalendar: {
+    toolSlug: "GOOGLECALENDAR_LIST_CALENDARS",
+    label: "Calendar",
+    configKey: "calendar_id",
+    extract(payload) {
+      const obj = unwrapExecuteData(payload);
+      const list = Array.isArray(payload) ? payload : arrayField(obj, "items", "calendars", "data");
+      const raw: InboxComposioScopeOption[] = [];
+      for (const entry of list) {
+        const row = asObj(entry);
+        const id = firstStr(row.id, row.calendarId);
+        const summary = firstStr(row.summaryOverride, row.summary, row.name, id);
+        if (!id) continue;
+        const primary = row.primary === true;
+        const role = firstStr(row.accessRole);
+        raw.push({
+          value: id,
+          label: summary,
+          ...(primary ? { detail: "Primary", is_default: true } : role ? { detail: role } : {}),
+        });
+      }
+      return cleanScopeOptions(raw);
+    },
+  },
+  zendesk: {
+    toolSlug: "ZENDESK_LIST_VIEWS",
+    label: "View",
+    configKey: "view_id",
+    extract(payload) {
+      const obj = unwrapExecuteData(payload);
+      const list = Array.isArray(payload) ? payload : arrayField(obj, "views", "items", "data");
+      const raw: InboxComposioScopeOption[] = [];
+      for (const entry of list) {
+        const row = asObj(entry);
+        const id = typeof row.id === "number" ? String(row.id) : firstStr(row.id);
+        const title = firstStr(row.title, row.name, id);
+        if (!id) continue;
+        const desc = firstStr(row.description);
+        raw.push({
+          value: id,
+          label: title,
+          ...(desc ? { detail: desc } : {}),
+        });
+      }
+      return cleanScopeOptions(raw);
+    },
+  },
+  slack: {
+    toolSlug: "SLACK_LIST_ALL_CHANNELS",
+    label: "Channel",
+    configKey: "channel_id",
+    extract(payload) {
+      const obj = unwrapExecuteData(payload);
+      const list = Array.isArray(payload) ? payload : arrayField(obj, "channels", "items", "data");
+      const raw: InboxComposioScopeOption[] = [];
+      for (const entry of list) {
+        const row = asObj(entry);
+        const id = firstStr(row.id, row.channel_id);
+        const name = firstStr(row.name, id).replace(/^#/, "");
+        if (!id) continue;
+        raw.push({
+          value: id,
+          label: name ? `#${name}` : id,
+          detail: row.is_private === true ? "Private" : "Public",
+        });
+      }
+      return cleanScopeOptions(raw);
+    },
+  },
+  jira: {
+    toolSlug: "JIRA_GET_ALL_PROJECTS",
+    label: "Project",
+    configKey: "project_key",
+    extract(payload) {
+      const obj = unwrapExecuteData(payload);
+      const list = Array.isArray(payload) ? payload : arrayField(obj, "values", "projects", "items", "data");
+      const raw: InboxComposioScopeOption[] = [];
+      for (const entry of list) {
+        const row = asObj(entry);
+        const key = firstStr(row.key, row.id);
+        const name = firstStr(row.name, key);
+        if (!key) continue;
+        raw.push({
+          value: key,
+          label: name,
+          ...(name !== key ? { detail: key } : {}),
+        });
+      }
+      return cleanScopeOptions(raw);
+    },
+  },
+  linear: {
+    toolSlug: "LINEAR_LIST_LINEAR_TEAMS",
+    label: "Team",
+    configKey: "team_id",
+    extract(payload) {
+      const obj = unwrapExecuteData(payload);
+      const teamsObj = asObj(obj.teams);
+      const list = Array.isArray(payload)
+        ? payload
+        : Array.isArray(teamsObj.nodes)
+          ? teamsObj.nodes
+          : arrayField(obj, "teams", "nodes", "items", "data");
+      const raw: InboxComposioScopeOption[] = [];
+      for (const entry of list) {
+        const row = asObj(entry);
+        const id = firstStr(row.key, row.id);
+        const name = firstStr(row.name, id);
+        if (!id) continue;
+        const key = firstStr(row.key);
+        raw.push({
+          value: id,
+          label: name,
+          ...(key && key !== name ? { detail: key } : {}),
+        });
+      }
+      return cleanScopeOptions(raw);
+    },
+  },
+  stripe: {
+    toolSlug: "STRIPE_RETRIEVE_ACCOUNT",
+    label: "Account",
+    configKey: "account_id",
+    extract(payload) {
+      const obj = unwrapExecuteData(payload);
+      const acct = Object.keys(asObj(obj.account)).length > 0 ? asObj(obj.account) : obj;
+      const id = firstStr(acct.id);
+      const displayName = firstStr(
+        asObj(asObj(acct.settings).dashboard).display_name,
+        asObj(acct.business_profile).name,
+        acct.email,
+        id,
+      );
+      if (!id && !displayName) return [];
+      const mode = acct.livemode === true ? "Live" : acct.livemode === false ? "Test" : "";
+      return cleanScopeOptions([
+        {
+          value: id || displayName,
+          label: mode && !new RegExp(`\\b${mode}\\b`, "i").test(displayName) ? `${displayName} ${mode.toLowerCase()}` : displayName,
+          ...(mode ? { detail: mode } : {}),
+          is_default: true,
+        },
+      ]);
+    },
+  },
+};
+
 export function createComposioClient(options: {
   dataDir: string;
   apiKey: () => Promise<string | null> | string | null;
@@ -927,6 +1593,7 @@ export function createComposioClient(options: {
   let persisted: PersistedComposioState | null = null;
   let toolkitsCache: { at: number; items: InboxComposioToolkit[] } | null = null;
   const triggersCache = new Map<string, { at: number; items: InboxComposioTriggerType[] }>();
+  const optionsCache = new Map<string, { at: number; data: InboxComposioToolkitOptions }>();
 
   const loadState = (): PersistedComposioState => {
     if (persisted) return persisted;
@@ -983,6 +1650,7 @@ export function createComposioClient(options: {
     method: "GET" | "POST" | "PATCH" | "DELETE",
     pathAndQuery: string,
     body?: unknown,
+    timeoutMs = FETCH_TIMEOUT_MS,
   ): Promise<ComposioCallResult<unknown>> => {
     let key: string | null;
     try {
@@ -1014,7 +1682,7 @@ export function createComposioClient(options: {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
     let bounded: { ok: true; text: string } | { ok: false; reason: "too_large" | "aborted" | "read_error" };
     try {
@@ -1145,10 +1813,15 @@ export function createComposioClient(options: {
       const id = firstStr(row.id, row.nanoid);
       const tk = firstStr(asObj(row.toolkit).slug, row.toolkit_slug, row.appName, row.app_name).toLowerCase();
       if (!id || !tk) continue;
+      const status = sanitizePlainText(firstStr(row.status) || "UNKNOWN", 32).toUpperCase();
+      const connectionState = classifyComposioAccountStatus(status);
+      const accountLabel = extractComposioAccountLabel(row, tk);
       accounts.push({
         id: sanitizePlainText(id, 120),
         toolkit: sanitizePlainText(tk, 64),
-        status: sanitizePlainText(firstStr(row.status) || "UNKNOWN", 32).toUpperCase(),
+        status,
+        connection_state: connectionState,
+        ...(accountLabel ? { account_label: accountLabel } : {}),
         created_at: firstStr(row.created_at, row.createdAt) || null,
       });
     }
@@ -1156,20 +1829,44 @@ export function createComposioClient(options: {
   };
 
   const listToolkits = async (
-    opts: { q?: string; limit?: number; fresh?: boolean; activeToolkits?: ReadonlySet<string> } = {},
+    opts: {
+      q?: string;
+      limit?: number;
+      fresh?: boolean;
+      activeToolkits?: ReadonlySet<string>;
+      expiredToolkits?: ReadonlySet<string>;
+      accountLabels?: ReadonlyMap<string, string>;
+    } = {},
   ): Promise<ComposioCallResult<InboxComposioToolkit[]>> => {
     let activeSet = opts.activeToolkits;
+    let expiredSet = opts.expiredToolkits;
+    let labelMap = opts.accountLabels;
     if (!activeSet) {
       const accountsRes = await listConnectedAccounts();
       if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
         return accountsRes as unknown as ComposioCallResult<InboxComposioToolkit[]>;
       }
-      activeSet = new Set(
-        (accountsRes.ok ? accountsRes.data ?? [] : [])
-          .filter((a) => a.status === "ACTIVE")
-          .map((a) => a.toolkit.toLowerCase()),
-      );
+      const rows = accountsRes.ok ? accountsRes.data ?? [] : [];
+      const nextActive = new Set<string>();
+      const nextExpired = new Set<string>();
+      const nextLabels = new Map<string, string>();
+      for (const acc of rows) {
+        const slug = acc.toolkit.toLowerCase();
+        const state = acc.connection_state ?? classifyComposioAccountStatus(acc.status);
+        if (state === "connected") {
+          nextActive.add(slug);
+          if (acc.account_label) nextLabels.set(slug, acc.account_label);
+        } else if (state === "expired") {
+          nextExpired.add(slug);
+          if (acc.account_label && !nextLabels.has(slug)) nextLabels.set(slug, acc.account_label);
+        }
+      }
+      activeSet = nextActive;
+      expiredSet = nextExpired;
+      labelMap = nextLabels;
     }
+    const resolvedExpired = expiredSet ?? new Set<string>();
+    const resolvedLabels = labelMap ?? new Map<string, string>();
 
     let base: InboxComposioToolkit[];
     if (!opts.fresh && toolkitsCache && now() - toolkitsCache.at < CATALOG_TTL_MS) {
@@ -1210,6 +1907,7 @@ export function createComposioClient(options: {
           ...(logo ? { logo } : {}),
           triggers_count: triggersCount,
           connected: false,
+          connection_state: "not_connected",
           polished: POLISHED_COMPOSIO_TOOLKITS.has(slug),
         });
       }
@@ -1224,7 +1922,21 @@ export function createComposioClient(options: {
     const q = (opts.q ?? "").trim().toLowerCase();
     const limit = Math.max(1, Math.min(200, opts.limit ?? 60));
     const filtered = base
-      .map((tk) => ({ ...tk, connected: activeSet!.has(tk.slug) }))
+      .map((tk) => {
+        const connected = activeSet!.has(tk.slug);
+        const connectionState: InboxComposioConnectionState = connected
+          ? "connected"
+          : resolvedExpired.has(tk.slug)
+            ? "expired"
+            : "not_connected";
+        const label = resolvedLabels.get(tk.slug);
+        return {
+          ...tk,
+          connected,
+          connection_state: connectionState,
+          ...(label ? { account_label: label } : {}),
+        };
+      })
       .filter((tk) => {
         if (!q) return true;
         return (
@@ -1267,16 +1979,116 @@ export function createComposioClient(options: {
       if (!triggerSlug) continue;
       const desc = firstStr(row.description);
       const configSchema = asObj(row.config);
+      const configFields = parseTriggerConfigFields(configSchema);
       items.push({
         slug: sanitizePlainText(triggerSlug, 120),
         name: sanitizePlainText(firstStr(row.name) || humanTriggerLabel(triggerSlug, slug), 120),
         ...(desc ? { description: sanitizePlainText(desc, 220) } : {}),
         toolkit: slug,
         ...(Object.keys(configSchema).length > 0 ? { config_schema: configSchema } : {}),
+        ...(configFields.length > 0 ? { config_fields: configFields } : {}),
       });
     }
     triggersCache.set(slug, { at: now(), items });
     return { ok: true, data: items };
+  };
+
+  /**
+   * Fetch live selectable scope options (calendars, views, channels, projects, teams, Stripe account)
+   * using strictly allowlisted read-only Composio actions. Cached 15 minutes per `(toolkit, accountId)`.
+   * Apps without a read-only fetcher return `{ supported: false, options: [], error: null }` gracefully.
+   */
+  const listToolkitScopeOptions = async (
+    toolkit: string,
+    account: InboxComposioAccount | null,
+    opts: { fresh?: boolean; expired?: boolean } = {},
+  ): Promise<ComposioCallResult<InboxComposioToolkitOptions>> => {
+    const slug = toolkit.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) {
+      return { ok: false, errorCode: "invalid_toolkit", error: "Invalid toolkit slug." };
+    }
+    const fetcher = READ_ONLY_SCOPE_FETCHERS[slug];
+    if (!fetcher) {
+      return {
+        ok: true,
+        data: {
+          toolkit: slug,
+          label: "Scope",
+          options: [],
+          supported: false,
+          error: null,
+          error_code: null,
+        },
+      };
+    }
+    const appLabel = displayNameForToolkit(slug);
+    if (!account) {
+      const expired = Boolean(opts.expired);
+      return {
+        ok: true,
+        data: {
+          toolkit: slug,
+          label: fetcher.label,
+          config_key: fetcher.configKey,
+          options: [],
+          supported: true,
+          error: expired
+            ? `Your ${appLabel} connection expired. Reconnect ${appLabel} to load options.`
+            : `Connect ${appLabel} to load options.`,
+          error_code: expired ? "connection_expired" : "not_connected",
+        },
+      };
+    }
+
+    const cacheKey = `${slug}:${account.id}`;
+    const cached = optionsCache.get(cacheKey);
+    if (!opts.fresh && cached && now() - cached.at < CATALOG_TTL_MS) {
+      return { ok: true, data: cached.data };
+    }
+
+    const res = await requestJson(
+      "POST",
+      `/api/v3/tools/execute/${encodeURIComponent(fetcher.toolSlug)}`,
+      {
+        connected_account_id: account.id,
+        user_id: loadState().user_id,
+        arguments: {},
+      },
+      OPTIONS_FETCH_TIMEOUT_MS,
+    );
+    if (!res.ok) {
+      return {
+        ok: true,
+        data: {
+          toolkit: slug,
+          label: fetcher.label,
+          config_key: fetcher.configKey,
+          options: [],
+          supported: true,
+          error: res.error ?? `Could not load ${fetcher.label.toLowerCase()} options from ${appLabel}.`,
+          error_code: res.errorCode ?? "http_error",
+        },
+      };
+    }
+
+    const extracted = fetcher.extract(res.data);
+    // For Stripe, fall back to the connected account's non-secret label if execute returned no fields.
+    const optionsList =
+      extracted.length === 0 && slug === "stripe" && account.account_label
+        ? [{ value: account.id, label: account.account_label, is_default: true }]
+        : extracted;
+
+    const payload: InboxComposioToolkitOptions = {
+      toolkit: slug,
+      label: fetcher.label,
+      config_key: fetcher.configKey,
+      options: optionsList,
+      supported: true,
+      error: null,
+      error_code: null,
+    };
+    optionsCache.set(cacheKey, { at: now(), data: payload });
+    return { ok: true, data: payload };
   };
 
   const ensureManagedAuthConfig = async (slug: string): Promise<ComposioCallResult<string>> => {
@@ -1635,10 +2447,12 @@ export function createComposioClient(options: {
     invalidateCaches(): void {
       toolkitsCache = null;
       triggersCache.clear();
+      optionsCache.clear();
     },
     listConnectedAccounts,
     listToolkits,
     listTriggerTypes,
+    listToolkitScopeOptions,
     createConnectLink,
     disconnectAccount,
     ensureTriggerInstances,

@@ -1023,4 +1023,410 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     await new Promise((r) => setTimeout(r, 30));
     expect(deletedIds).toContain("ti_slack_retry");
   });
+
+  test("paper Composio gaps: expired connections + account labels, trigger config_fields & read-only scope options, and per_entity customer grouping", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    let nowMs = Date.parse("2026-12-09T14:00:00.000Z");
+    let capturedUserId = "";
+    let zendeskOptionsExecCount = 0;
+    const executedTools: string[] = [];
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUserId = u;
+        return jsonResponse({
+          items: [
+            {
+              id: "ca_stripe_live",
+              toolkit: { slug: "stripe" },
+              status: "ACTIVE",
+              data: { account_name: "Acme Inc", livemode: true },
+            },
+            {
+              id: "ca_gcal_expired",
+              toolkit: { slug: "googlecalendar" },
+              status: "EXPIRED",
+              meta: { display_name: "Charlie Dunn" },
+            },
+            {
+              id: "ca_zendesk_live",
+              toolkit: { slug: "zendesk" },
+              status: "ACTIVE",
+              meta: { subdomain: "acme-support" },
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/v3/toolkits")) {
+        return jsonResponse({
+          items: [
+            { slug: "stripe", name: "Stripe", meta: { triggers_count: 8 } },
+            { slug: "googlecalendar", name: "Google Calendar", meta: { triggers_count: 3 } },
+            { slug: "zendesk", name: "Zendesk", meta: { triggers_count: 5 } },
+            { slug: "notion", name: "Notion", meta: { triggers_count: 4 } },
+          ],
+        });
+      }
+      if (url.includes("/api/v3.1/triggers_types")) {
+        return jsonResponse({
+          items: [
+            {
+              slug: "GOOGLECALENDAR_EVENT_UPDATED",
+              name: "Event updated",
+              description: "Fires when a calendar event changes",
+              config: {
+                type: "object",
+                required: ["calendar_id"],
+                properties: {
+                  calendar_id: { type: "string", description: "Calendar to watch", default: "primary" },
+                  event_types: { type: "string", enum: ["default", "focusTime", "outOfOffice"] },
+                  connected_account_id: { type: "string" },
+                },
+              },
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/v3/tools/execute/")) {
+        const toolSlug = decodeURIComponent(url.split("/api/v3/tools/execute/")[1]!);
+        executedTools.push(toolSlug);
+        if (toolSlug === "ZENDESK_LIST_VIEWS") {
+          zendeskOptionsExecCount += 1;
+          return jsonResponse({
+            data: {
+              views: [
+                { id: 101, title: "VIP & urgent", description: "Enterprise escalations" },
+                { id: 202, title: "All open tickets", description: "General queue" },
+              ],
+            },
+          });
+        }
+        return jsonResponse({ data: {} });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        const slug = decodeURIComponent(url.split("/trigger_instances/")[1]!.split("/upsert")[0]!);
+        return jsonResponse({ trigger_id: `ti_${slug.toLowerCase()}` });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        return jsonResponse({
+          data: [
+            {
+              id: "st_ev_1",
+              trigger_slug: "STRIPE_CHARGE_DISPUTE_CREATED",
+              toolkit_slug: "stripe",
+              user_id: capturedUserId,
+              connected_account_id: "ca_stripe_live",
+              timestamp: "2026-12-09T13:58:00.000Z",
+              payload: {
+                id: "dp_001",
+                title: "Dispute opened for $490",
+                customer_id: "cus_acme_123",
+                customer_name: "Acme Corp",
+                customer_email: "billing@acme.com",
+                url: "https://dashboard.stripe.com/disputes/dp_001",
+              },
+            },
+            {
+              id: "st_ev_2",
+              trigger_slug: "STRIPE_INVOICE_PAYMENT_FAILED",
+              toolkit_slug: "stripe",
+              user_id: capturedUserId,
+              connected_account_id: "ca_stripe_live",
+              timestamp: "2026-12-09T13:59:00.000Z",
+              payload: {
+                id: "in_002",
+                title: "Invoice payment failed for $1,200",
+                object: {
+                  customer: "cus_acme_123",
+                  customer_name: "Acme Corp",
+                },
+                url: "https://dashboard.stripe.com/invoices/in_002",
+              },
+            },
+            {
+              id: "st_ev_3",
+              trigger_slug: "STRIPE_INVOICE_PAYMENT_FAILED",
+              toolkit_slug: "stripe",
+              user_id: capturedUserId,
+              connected_account_id: "ca_stripe_live",
+              timestamp: "2026-12-09T13:59:30.000Z",
+              payload: {
+                id: "in_003",
+                title: "Invoice payment failed for $250",
+                customer_id: "cus_beta_456",
+                customer_name: "Beta Labs",
+                url: "https://dashboard.stripe.com/invoices/in_003",
+              },
+            },
+            {
+              id: "zd_ev_1",
+              trigger_slug: "ZENDESK_NEW_TICKET",
+              toolkit_slug: "zendesk",
+              user_id: capturedUserId,
+              connected_account_id: "ca_zendesk_live",
+              timestamp: "2026-12-09T13:58:30.000Z",
+              payload: {
+                id: "tk_1",
+                subject: "Production outage",
+                view_id: "101",
+                organization_name: "Acme Corp",
+              },
+            },
+            {
+              id: "zd_ev_2",
+              trigger_slug: "ZENDESK_NEW_TICKET",
+              toolkit_slug: "zendesk",
+              user_id: capturedUserId,
+              connected_account_id: "ca_zendesk_live",
+              timestamp: "2026-12-09T13:58:40.000Z",
+              payload: {
+                id: "tk_2",
+                subject: "Password reset",
+                view_id: "202",
+                organization_name: "Other Org",
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+
+    const srv = await startInboxServer({
+      dataDir: dir,
+      port: 0,
+      browser: NO_BROWSER,
+      superGithubToken: async () => null,
+      superComposioVault: vault,
+      superComposioFetch: fakeFetch,
+      superComposioApiBase: "https://composio.test",
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superBurstThreshold: 10,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings`)).json()) as { serverSession: string };
+    const winHeaders = { "Content-Type": "application/json", Origin: srv.url, "Sec-Fetch-Site": "same-origin" };
+
+    // Save Composio key and inspect accounts: normalized connection_state + non-secret account_label.
+    const keySave = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/key`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession, key: "ak_live_paper_gaps_9999" }),
+      })
+    ).json()) as {
+      composio: { accounts: Array<{ toolkit: string; connection_state?: string; account_label?: string }> };
+    };
+    const stripeAcc = keySave.composio.accounts.find((a) => a.toolkit === "stripe");
+    const gcalAcc = keySave.composio.accounts.find((a) => a.toolkit === "googlecalendar");
+    expect(stripeAcc?.connection_state).toBe("connected");
+    expect(stripeAcc?.account_label).toBe("Acme Inc live");
+    expect(gcalAcc?.connection_state).toBe("expired");
+    expect(gcalAcc?.account_label).toBe("Charlie Dunn");
+
+    // 1. Toolkits list exposes `connection_state` ("connected" | "expired" | "not_connected") and `account_label`.
+    const tkRes = (await (await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits`)).json()) as {
+      toolkits: Array<{ slug: string; connected: boolean; connection_state?: string; account_label?: string }>;
+    };
+    expect(tkRes.toolkits.find((t) => t.slug === "stripe")).toMatchObject({
+      connected: true,
+      connection_state: "connected",
+      account_label: "Acme Inc live",
+    });
+    expect(tkRes.toolkits.find((t) => t.slug === "googlecalendar")).toMatchObject({
+      connected: false,
+      connection_state: "expired",
+      account_label: "Charlie Dunn",
+    });
+    expect(tkRes.toolkits.find((t) => t.slug === "notion")).toMatchObject({
+      connected: false,
+      connection_state: "not_connected",
+    });
+
+    // 2. Triggers endpoint returns parsed `config_fields` (skipping internal keys) and merged `scope_fields`.
+    const trigRes = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/googlecalendar/triggers`)
+    ).json()) as {
+      triggers: Array<{ config_fields?: Array<{ key: string; label: string; kind: string; required?: boolean; default?: unknown; options?: string[] }> }>;
+      scope_fields: Array<{ key: string; label: string; kind: string; required?: boolean; default?: unknown; options?: string[] }>;
+    };
+    expect(trigRes.scope_fields).toHaveLength(2);
+    expect(trigRes.scope_fields[0]).toMatchObject({
+      key: "calendar_id",
+      label: "Calendar",
+      kind: "string",
+      required: true,
+      default: "primary",
+    });
+    expect(trigRes.scope_fields[1]).toMatchObject({
+      key: "event_types",
+      kind: "enum",
+      options: ["default", "focusTime", "outOfOffice"],
+    });
+    expect(trigRes.triggers[0]?.config_fields?.some((f) => f.key === "connected_account_id")).toBe(false);
+
+    // 3. Live read-only scope options: Zendesk executes allowlisted ZENDESK_LIST_VIEWS and caches for 15 min.
+    const zdOpts1 = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/zendesk/options`)
+    ).json()) as {
+      supported: boolean;
+      label: string;
+      config_key?: string;
+      options: Array<{ value: string; label: string; detail?: string }>;
+      error: string | null;
+    };
+    expect(zdOpts1.supported).toBe(true);
+    expect(zdOpts1.label).toBe("View");
+    expect(zdOpts1.config_key).toBe("view_id");
+    expect(zdOpts1.options).toEqual([
+      { value: "101", label: "VIP & urgent", detail: "Enterprise escalations" },
+      { value: "202", label: "All open tickets", detail: "General queue" },
+    ]);
+    expect(zdOpts1.error).toBeNull();
+    expect(executedTools).toEqual(["ZENDESK_LIST_VIEWS"]);
+
+    // Second call within TTL uses cache (no extra Composio call); ?fresh=1 forces a fresh fetch.
+    await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/zendesk/options`);
+    expect(zendeskOptionsExecCount).toBe(1);
+    await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/zendesk/options?fresh=1`);
+    expect(zendeskOptionsExecCount).toBe(2);
+
+    // Expired app returns `connection_expired` on /options; unsupported app returns `{ supported: false, options: [] }`.
+    const gcalOpts = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/googlecalendar/options`)
+    ).json()) as { supported: boolean; error_code: string | null; error: string | null };
+    expect(gcalOpts.supported).toBe(true);
+    expect(gcalOpts.error_code).toBe("connection_expired");
+    expect(gcalOpts.error).toContain("expired");
+
+    const notionOpts = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/notion/options`)
+    ).json()) as { supported: boolean; options: unknown[]; error: string | null };
+    expect(notionOpts.supported).toBe(false);
+    expect(notionOpts.options).toEqual([]);
+    expect(notionOpts.error).toBeNull();
+
+    // 4. Create Stripe Super Thread with `grouping: "per_entity"`, Zendesk with `scope_values: ["101"]`, and expired Calendar.
+    const stripeId = (
+      (await (
+        await fetch(`${srv.url}/api/inbox/super`, {
+          method: "POST",
+          headers: winHeaders,
+          body: JSON.stringify({
+            serverSession: settings.serverSession,
+            name: "Stripe customers",
+            grouping: "per_entity",
+            triggers: [
+              {
+                kind: "composio",
+                toolkit: "stripe",
+                triggers: ["STRIPE_CHARGE_DISPUTE_CREATED", "STRIPE_INVOICE_PAYMENT_FAILED"],
+              },
+            ],
+          }),
+        })
+      ).json()) as { super: { id: string; grouping: string } }
+    ).super.id;
+
+    const zendeskId = (
+      (await (
+        await fetch(`${srv.url}/api/inbox/super`, {
+          method: "POST",
+          headers: winHeaders,
+          body: JSON.stringify({
+            serverSession: settings.serverSession,
+            name: "VIP support",
+            grouping: "per_item",
+            triggers: [
+              {
+                kind: "composio",
+                toolkit: "zendesk",
+                triggers: ["ZENDESK_NEW_TICKET"],
+                filters: { scope_values: ["101"] },
+              },
+            ],
+          }),
+        })
+      ).json()) as { super: { id: string } }
+    ).super.id;
+
+    const gcalId = (
+      (await (
+        await fetch(`${srv.url}/api/inbox/super`, {
+          method: "POST",
+          headers: winHeaders,
+          body: JSON.stringify({
+            serverSession: settings.serverSession,
+            name: "Calendar changes",
+            triggers: [{ kind: "composio", toolkit: "googlecalendar", triggers: ["GOOGLECALENDAR_EVENT_UPDATED"] }],
+          }),
+        })
+      ).json()) as { super: { id: string } }
+    ).super.id;
+
+    // Dry-run on expired Calendar reports `connection_expired` instead of `not_connected`.
+    const gcalDry = (await (
+      await fetch(`${srv.url}/api/inbox/super/${gcalId}/test`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession, dry_run: true }),
+      })
+    ).json()) as { error_code: string | null; error: string | null };
+    expect(gcalDry.error_code).toBe("connection_expired");
+    expect(gcalDry.error).toContain("expired");
+
+    // Shared poll: Calendar reports `connection_expired`, Stripe queues 3 events, Zendesk keeps only view 101 (1 event).
+    const pollRes = (await (
+      await fetch(`${srv.url}/api/inbox/super/${stripeId}/poll`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession }),
+      })
+    ).json()) as { polled: boolean; queued: number; error: string | null };
+    expect(pollRes.polled).toBe(true);
+    expect(pollRes.queued).toBe(3);
+    expect(pollRes.error).toBeNull();
+
+    // Check expired Calendar recorded `connection_expired` in its counts.
+    const gcalSuper = (await (await fetch(`${srv.url}/api/inbox/super/${gcalId}`)).json()) as {
+      super: { counts: { last_error_code?: string | null } };
+    };
+    expect(gcalSuper.super.counts.last_error_code).toBe("connection_expired");
+
+    // Wait for pacer to surface all 4 events (3 Stripe + 1 Zendesk).
+    for (let i = 0; i < 6; i++) {
+      nowMs += 20;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    const rows = srv.store.listRows();
+    const stripeRows = rows.filter((r) => r.super?.id === stripeId);
+    // Two Acme Corp events collapsed into ONE customer thread; Beta Labs got its own thread!
+    expect(stripeRows).toHaveLength(2);
+    const acmeRow = stripeRows.find((r) => r.subject === "Acme Corp");
+    const betaRow = stripeRows.find((r) => r.subject === "Beta Labs");
+    expect(acmeRow).toBeDefined();
+    expect(betaRow).toBeDefined();
+    const acmeThread = srv.store.thread(acmeRow!.thread_id);
+    expect(acmeThread?.messages).toHaveLength(2);
+    expect(acmeThread?.messages.some((m) => m.body.includes("Dispute opened"))).toBe(true);
+    expect(acmeThread?.messages.some((m) => m.body.includes("Invoice payment failed"))).toBe(true);
+
+    // Zendesk `scope_values: ["101"]` kept only the VIP ticket (view 101), skipping view 202.
+    const zdRows = rows.filter((r) => r.super?.id === zendeskId);
+    expect(zdRows).toHaveLength(1);
+    expect(zdRows[0]?.subject).toContain("Production outage");
+  });
 });
