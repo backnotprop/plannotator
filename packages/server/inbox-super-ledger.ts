@@ -61,12 +61,55 @@ export interface InboxSuperPendingEntry {
   count: number;
 }
 
+/** One incoming event waiting in the durable curation queue (behind the 60/hour cap or next 1-min batch). */
+export interface InboxSuperWaitingCurateEntry {
+  id: string;
+  event: InboxSuperIncomingEvent;
+  count: number;
+  queued_at: string;
+  enqueued_ms: number;
+}
+
+/** One event currently handed to the reading agent awaiting a `bring` or `quiet` verdict. */
+export interface InboxSuperCurateTicket {
+  id: string;
+  super_thread_id: string;
+  event: InboxSuperIncomingEvent;
+  count: number;
+  curator_kind: "session" | "launch";
+  session?: string | null;
+  launch_id?: string | null;
+  dispatched_at_ms: number;
+  dispatched_at: string;
+}
+
+/** Remembered outcome of a settled curation ticket so retried `bring`/`quiet` calls are idempotent. */
+export interface InboxSuperSettledCurate {
+  super_thread_id: string;
+  action: "bring" | "quiet";
+  thread_id?: string | null;
+  message_id?: string | null;
+  at: string;
+}
+
+/** Remembered "Bring to Inbox" promotion of a quiet ledger entry. */
+export interface InboxSuperPromotedQuiet {
+  thread_id: string;
+  message_id: string;
+  at: string;
+}
+
 export interface InboxSuperRecordInput {
+  /** Optional pre-minted `sev_…` id (reused from a curation ticket so quiet items keep their ticket id). */
+  id?: string;
   super_thread_id: string;
   source: InboxSuperActivityRecord["source"];
   external_key: string;
   version?: string;
   title: string;
+  body?: string;
+  author?: string;
+  repo?: string;
   url?: string;
   verdict: Exclude<InboxSuperVerdict, "deduped">;
   reason?: string;
@@ -81,9 +124,14 @@ interface PersistedThreadState {
   today_day: string;
   keys: Record<string, InboxSuperKeyState>;
   pending: InboxSuperPendingEntry[];
+  waiting_curate: InboxSuperWaitingCurateEntry[];
+  in_flight_curate: InboxSuperCurateTicket[];
+  curated_hour_ms: number[];
+  promoted_quiet: Record<string, InboxSuperPromotedQuiet>;
+  settled_curate: Record<string, InboxSuperSettledCurate>;
 }
 
-/** Narrow storage seam for Super Threads ingestion, dedupe, cursors, durable pending queue, and quiet logs. */
+/** Narrow storage seam for Super Threads ingestion, dedupe, cursors, durable pending/curate queues, and quiet logs. */
 export interface InboxSuperEventLedger {
   record(input: InboxSuperRecordInput): InboxSuperActivityRecord;
   /** Increment dedupe count in state without appending any JSONL line. */
@@ -95,6 +143,21 @@ export interface InboxSuperEventLedger {
   markSeen(superThreadId: string, externalKey: string, version: string, occurredAt: string): void;
   getPending(superThreadId: string): InboxSuperPendingEntry[];
   setPending(superThreadId: string, entries: readonly InboxSuperPendingEntry[]): void;
+  getWaitingCurate(superThreadId: string): InboxSuperWaitingCurateEntry[];
+  setWaitingCurate(superThreadId: string, entries: readonly InboxSuperWaitingCurateEntry[]): void;
+  getInFlightCurate(superThreadId: string): InboxSuperCurateTicket[];
+  setInFlightCurate(superThreadId: string, tickets: readonly InboxSuperCurateTicket[]): void;
+  getCuratedHourMs(superThreadId: string): number[];
+  setCuratedHourMs(superThreadId: string, stamps: readonly number[]): void;
+  /** Locate an in-flight curation ticket by `event_id` across all Super Threads. */
+  findInFlightTicket(eventId: string): InboxSuperCurateTicket | null;
+  /** Record & look up a settled curation verdict for idempotent retries. */
+  recordSettledCurate(superThreadId: string, eventId: string, settled: InboxSuperSettledCurate): void;
+  findSettledCurate(eventId: string): InboxSuperSettledCurate | null;
+  /** Look up one quiet ledger entry by its `sev_…` id (scans tail-first across day files). */
+  findQuietById(superThreadId: string, eventId: string): InboxSuperActivityRecord | null;
+  getPromotedQuiet(superThreadId: string, eventId: string): InboxSuperPromotedQuiet | null;
+  markPromotedQuiet(superThreadId: string, eventId: string, info: InboxSuperPromotedQuiet): void;
   /** Delete the entire per-thread ledger directory and in-memory state (on Super Thread delete). */
   purge(superThreadId: string): void;
   listQuiet(
@@ -220,10 +283,19 @@ export function createDayFileSuperLedger(
     }
   };
 
+  const MAX_SETTLED_CURATE = 300;
+  const MAX_PROMOTED_QUIET = 300;
+
+  const syncCurateCounts = (state: PersistedThreadState): void => {
+    state.counts.waiting = state.waiting_curate.length;
+    state.counts.curating = state.in_flight_curate.length;
+  };
+
   const loadState = (superThreadId: string): PersistedThreadState => {
     let existing = states.get(superThreadId);
     if (existing) {
       rollToday(existing);
+      syncCurateCounts(existing);
       return existing;
     }
     const day = todayLocal();
@@ -232,6 +304,11 @@ export function createDayFileSuperLedger(
       today_day: day,
       keys: {},
       pending: [],
+      waiting_curate: [],
+      in_flight_curate: [],
+      curated_hour_ms: [],
+      promoted_quiet: {},
+      settled_curate: {},
     };
     const path = statePathOf(superThreadId);
     if (existsSync(path)) {
@@ -245,6 +322,8 @@ export function createDayFileSuperLedger(
               surfaced: typeof c.surfaced === "number" ? c.surfaced : 0,
               deduped: typeof c.deduped === "number" ? c.deduped : 0,
               today: typeof c.today === "number" ? c.today : 0,
+              waiting: typeof c.waiting === "number" ? c.waiting : 0,
+              curating: typeof c.curating === "number" ? c.curating : 0,
               last_event_at: typeof c.last_event_at === "string" ? c.last_event_at : null,
               last_poll_at: typeof c.last_poll_at === "string" ? c.last_poll_at : null,
               last_error: typeof c.last_error === "string" ? c.last_error : null,
@@ -256,14 +335,40 @@ export function createDayFileSuperLedger(
             blank.keys = parsed.keys;
           }
           if (Array.isArray(parsed.pending)) blank.pending = parsed.pending;
+          if (Array.isArray(parsed.waiting_curate)) blank.waiting_curate = parsed.waiting_curate;
+          if (Array.isArray(parsed.in_flight_curate)) blank.in_flight_curate = parsed.in_flight_curate;
+          if (Array.isArray(parsed.curated_hour_ms)) {
+            blank.curated_hour_ms = parsed.curated_hour_ms.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+          }
+          if (parsed.promoted_quiet && typeof parsed.promoted_quiet === "object" && !Array.isArray(parsed.promoted_quiet)) {
+            blank.promoted_quiet = parsed.promoted_quiet;
+          }
+          if (parsed.settled_curate && typeof parsed.settled_curate === "object" && !Array.isArray(parsed.settled_curate)) {
+            blank.settled_curate = parsed.settled_curate;
+          }
         }
       } catch {
         // Corrupt state file recovers cleanly from blank state.
       }
     }
     rollToday(blank);
+    syncCurateCounts(blank);
     states.set(superThreadId, blank);
     return blank;
+  };
+
+  const loadAllKnownStates = (): void => {
+    if (!existsSync(rootDir)) return;
+    for (const entry of readdirSync(rootDir)) {
+      if (SAFE_ID.test(entry) && existsSync(join(rootDir, entry, "state.json"))) loadState(entry);
+    }
+  };
+
+  const trimRecord = <T>(record: Record<string, T>, max: number): void => {
+    const keys = Object.keys(record);
+    if (keys.length <= max) return;
+    const drop = keys.length - max;
+    for (let i = 0; i < drop; i++) delete record[keys[i]!];
   };
 
   const persistState = (superThreadId: string, state: PersistedThreadState): void => {
@@ -326,11 +431,14 @@ export function createDayFileSuperLedger(
       const recorded_at = new Date(now()).toISOString();
       const n = Math.max(1, input.count ?? 1);
       const rec: InboxSuperActivityRecord = {
-        id: inboxId("sev"),
+        id: input.id && SAFE_ID.test(input.id) ? input.id : inboxId("sev"),
         super_thread_id: input.super_thread_id,
         source: input.source,
         external_key: input.external_key,
         title: input.title,
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.author ? { author: input.author } : {}),
+        ...(input.repo ? { repo: input.repo } : {}),
         ...(input.url ? { url: input.url } : {}),
         verdict: input.verdict,
         ...(input.reason ? { reason: input.reason } : {}),
@@ -428,6 +536,114 @@ export function createDayFileSuperLedger(
       persistState(superThreadId, state);
     },
 
+    getWaitingCurate(superThreadId) {
+      return loadState(superThreadId).waiting_curate.map((entry) => ({ ...entry }));
+    },
+
+    setWaitingCurate(superThreadId, entries) {
+      const state = loadState(superThreadId);
+      const prevLen = state.waiting_curate.length;
+      state.waiting_curate = entries.map((entry) => ({ ...entry }));
+      syncCurateCounts(state);
+      persistState(superThreadId, state);
+      if (state.waiting_curate.length !== prevLen) notify(superThreadId);
+    },
+
+    getInFlightCurate(superThreadId) {
+      return loadState(superThreadId).in_flight_curate.map((ticket) => ({ ...ticket }));
+    },
+
+    setInFlightCurate(superThreadId, tickets) {
+      const state = loadState(superThreadId);
+      const prevLen = state.in_flight_curate.length;
+      state.in_flight_curate = tickets.map((ticket) => ({ ...ticket }));
+      syncCurateCounts(state);
+      persistState(superThreadId, state);
+      if (state.in_flight_curate.length !== prevLen) notify(superThreadId);
+    },
+
+    getCuratedHourMs(superThreadId) {
+      return [...loadState(superThreadId).curated_hour_ms];
+    },
+
+    setCuratedHourMs(superThreadId, stamps) {
+      const state = loadState(superThreadId);
+      state.curated_hour_ms = stamps.filter((n) => typeof n === "number" && Number.isFinite(n));
+      persistState(superThreadId, state);
+    },
+
+    findInFlightTicket(eventId) {
+      if (!SAFE_ID.test(eventId)) return null;
+      for (const st of states.values()) {
+        const hit = st.in_flight_curate.find((t) => t.id === eventId);
+        if (hit) return { ...hit };
+      }
+      loadAllKnownStates();
+      for (const st of states.values()) {
+        const hit = st.in_flight_curate.find((t) => t.id === eventId);
+        if (hit) return { ...hit };
+      }
+      return null;
+    },
+
+    recordSettledCurate(superThreadId, eventId, settled) {
+      const state = loadState(superThreadId);
+      if (Object.hasOwn(state.settled_curate, eventId)) delete state.settled_curate[eventId];
+      state.settled_curate[eventId] = { ...settled };
+      trimRecord(state.settled_curate, MAX_SETTLED_CURATE);
+      persistState(superThreadId, state);
+    },
+
+    findSettledCurate(eventId) {
+      if (!SAFE_ID.test(eventId)) return null;
+      for (const st of states.values()) {
+        const hit = st.settled_curate[eventId];
+        if (hit) return { ...hit };
+      }
+      loadAllKnownStates();
+      for (const st of states.values()) {
+        const hit = st.settled_curate[eventId];
+        if (hit) return { ...hit };
+      }
+      return null;
+    },
+
+    findQuietById(superThreadId, eventId) {
+      if (!SAFE_ID.test(eventId)) return null;
+      const files = listDayFilesFor(superThreadId).reverse();
+      let found: InboxSuperActivityRecord | null = null;
+      for (const file of files) {
+        if (found) break;
+        forEachLineFromTail(join(threadDir(superThreadId), file), (line) => {
+          let rec: InboxSuperActivityRecord;
+          try {
+            rec = JSON.parse(line) as InboxSuperActivityRecord;
+          } catch {
+            return true;
+          }
+          if (rec.id === eventId && rec.verdict === "quiet") {
+            found = rec;
+            return false;
+          }
+          return true;
+        });
+      }
+      return found;
+    },
+
+    getPromotedQuiet(superThreadId, eventId) {
+      const hit = loadState(superThreadId).promoted_quiet[eventId];
+      return hit ? { ...hit } : null;
+    },
+
+    markPromotedQuiet(superThreadId, eventId, info) {
+      const state = loadState(superThreadId);
+      if (Object.hasOwn(state.promoted_quiet, eventId)) delete state.promoted_quiet[eventId];
+      state.promoted_quiet[eventId] = { ...info };
+      trimRecord(state.promoted_quiet, MAX_PROMOTED_QUIET);
+      persistState(superThreadId, state);
+    },
+
     purge(superThreadId) {
       states.delete(superThreadId);
       const dir = threadDir(superThreadId);
@@ -462,15 +678,21 @@ export function createDayFileSuperLedger(
             return true;
           }
           if (items.length < limit) {
+            const promoted = state.promoted_quiet[rec.id];
             items.push({
               id: rec.id,
               key: rec.external_key,
+              source: rec.source,
               title: rec.title,
+              ...(rec.body !== undefined ? { body: rec.body } : {}),
+              ...(rec.author ? { author: rec.author } : {}),
+              ...(rec.repo ? { repo: rec.repo } : {}),
               reason: rec.reason ?? rec.verdict,
               count: rec.count,
               at: rec.occurred_at,
               ...(rec.url ? { url: rec.url } : {}),
               verdict: rec.verdict,
+              ...(promoted ? { promoted_thread_id: promoted.thread_id } : {}),
             });
             return true;
           }
@@ -492,14 +714,11 @@ export function createDayFileSuperLedger(
     },
 
     allCounts() {
-      if (existsSync(rootDir)) {
-        for (const entry of readdirSync(rootDir)) {
-          if (SAFE_ID.test(entry) && existsSync(join(rootDir, entry, "state.json"))) loadState(entry);
-        }
-      }
+      loadAllKnownStates();
       const out: Record<string, InboxSuperCountEntry> = {};
       for (const [id, st] of states) {
         rollToday(st);
+        syncCurateCounts(st);
         out[id] = { ...st.counts };
       }
       return out;

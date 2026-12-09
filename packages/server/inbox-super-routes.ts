@@ -5,6 +5,7 @@
  */
 import type { InboxSuperVerdict } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
+import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
 import type { InboxSuperThreads } from "./inbox-super";
 
@@ -22,6 +23,7 @@ export async function superThreadsRoute(
     json: Json;
     readBody: (req: Request) => Promise<Record<string, unknown>>;
     farWindow?: (req: Request) => boolean;
+    fromDeviceDoor?: boolean;
   },
 ): Promise<Response | null> {
   if (path !== "/api/inbox/super" && !path.startsWith("/api/inbox/super/")) return null;
@@ -65,6 +67,17 @@ export async function superThreadsRoute(
   }
 
   if (req.method !== "POST") return json({ error: "Use GET or POST.", code: "method_not_allowed" }, 405);
+
+  // Agent verdict endpoint (`plannotator inbox bring` / `quiet`): local agents only, never cross-site or device door.
+  if (parts.length === 1 && parts[0] === "verdict") {
+    if (deps.fromDeviceDoor) return json({ error: "Not found.", code: "not_found" }, 404);
+    if (!isSameOriginOrNoOrigin(req.headers.get("origin"), req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+      return json({ error: "Another site's page cannot send a super thread verdict.", code: "cross_site_refused" }, 403);
+    }
+    const body = await deps.readBody(req);
+    return json(superThreads.applyVerdict(body));
+  }
+
   const body = await deps.readBody(req);
   if (checkServerSession(body, deps.serverSession) === "mismatch") {
     return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
@@ -76,6 +89,10 @@ export async function superThreadsRoute(
   if (parts.length === 0) {
     const row = await superThreads.create(body);
     return json({ super: row }, 201);
+  }
+
+  if (parts.length === 4 && parts[1] === "quiet" && parts[3] === "bring") {
+    return json(superThreads.promoteQuiet(parts[0]!, decodeURIComponent(parts[2]!)));
   }
 
   const [id, action] = parts as [string, string | undefined];

@@ -1588,6 +1588,8 @@ export function createInboxLaunch(options: {
 
   /** The clones running now, by launch id: their percent for the line, and Cancel. */
   const clones = new Map<string, CloneRun>();
+  /** Ephemeral one-shot background launches started for Super Thread curation (no InboxStore thread). */
+  const ephemeral = new Map<string, { host: LaunchHost; ref: string; session: string }>();
   /** The last percent the windows were told of, by launch: they hear again every 5 points, never on every line git writes. */
   const clonePctSaid = new Map<string, number>();
 
@@ -2750,7 +2752,7 @@ ${result.text}`);
     return { exists: seen.exists, ...(seen.slow ? { slow: true as const } : {}) };
   };
 
-  return {
+  const api = {
     enabled,
     settingsState,
     /** The login shell read ahead (`warmLogin`), at most once: a no-op once read or while launch is off. */
@@ -3535,7 +3537,85 @@ ${result.text}`);
           .join(","),
       );
     },
+
+    /**
+     * Start a background one-shot agent session for Super Thread curation without writing a thread
+     * into `InboxStore`. Reuses `prepare`, login env, folder trust, and the host's own `start`.
+     */
+    async startEphemeral(input: {
+      target: InboxLaunchTarget;
+      name: string;
+      promptText: string;
+      resolveProject: (path: string) => Promise<InboxProject>;
+    }): Promise<
+      | { ok: true; launchId: string; session: string; host: string; deliveredFirstTurn: boolean }
+      | { ok: false; code: string; error: string }
+    > {
+      if (!enabled()) {
+        return { ok: false, code: "launch_off", error: "Starting agents from the Inbox is off." };
+      }
+      let prepared: Awaited<ReturnType<typeof api.prepare>>;
+      try {
+        prepared = await api.prepare(input.target, {
+          name: input.name,
+          body: input.promptText,
+          resolveProject: input.resolveProject,
+          background: !input.target.start_in || input.target.start_in === "inbox",
+          keepLastChoice: true,
+        });
+      } catch (error) {
+        const code = error instanceof InboxError ? error.code : "prepare_failed";
+        const msg = (error instanceof Error ? error.message : String(error)).replace(/\s*Nothing was sent\.$/, "");
+        return { ok: false, code, error: msg };
+      }
+      const host = hostOf(prepared.launch);
+      if (!host) {
+        api.abandon(prepared.launch, prepared.project);
+        return { ok: false, code: "agent_unavailable", error: `Agent ${prepared.launch.agent} is not available.` };
+      }
+      try {
+        const login = await readLogin();
+        const trustHost = trustHostOf(prepared.launch, host);
+        await trustMadeFolder(prepared.launch, trustHost);
+        if (!trustHost.trusts(prepared.launch.folder)) {
+          api.abandon(prepared.launch, prepared.project);
+          return { ok: false, code: "untrusted", error: `${prepared.launch.folder} isn't a trusted folder yet.` };
+        }
+        const result = await host.start(prepared.launch, {
+          name: input.name,
+          login,
+          ...(host.startsWithTurn ? { firstTurn: input.promptText } : {}),
+        });
+        if (!result.ok) {
+          api.abandon(prepared.launch, prepared.project);
+          return { ok: false, code: result.code, error: result.text };
+        }
+        ephemeral.set(prepared.launch.id, { host, ref: result.ref, session: result.session });
+        return {
+          ok: true,
+          launchId: prepared.launch.id,
+          session: result.session,
+          host: host.sessionHost ?? host.agent,
+          deliveredFirstTurn: Boolean(host.startsWithTurn),
+        };
+      } catch (error) {
+        api.abandon(prepared.launch, prepared.project);
+        return { ok: false, code: "start_failed", error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+
+    async stopEphemeral(launchId: string): Promise<void> {
+      const entry = ephemeral.get(launchId);
+      if (!entry) return;
+      ephemeral.delete(launchId);
+      try {
+        await entry.host.stop(entry.ref);
+      } catch {
+        // Best-effort cleanup.
+      }
+    },
   };
+  return api;
 }
 
 export type InboxLaunch = ReturnType<typeof createInboxLaunch>;

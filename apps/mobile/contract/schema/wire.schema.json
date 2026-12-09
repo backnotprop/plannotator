@@ -7834,6 +7834,9 @@
             "rolling"
           ],
           "x-open": true
+        },
+        "curated_reason": {
+          "type": "string"
         }
       },
       "required": [
