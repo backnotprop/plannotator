@@ -99,8 +99,7 @@ const TIMELINE_URL_MAX = 2000;
 const TIMELINE_SHA_MAX = 64;
 const HEX_SHA = /^[0-9a-f]{7,}$/i;
 const HREF_SAFE_URL = /^https:\/\/\S+$/i;
-/** RFC 3339 (ISO 8601 with seconds and an offset); anchored, so it also caps the length at 35 characters. */
-const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const RFC3339_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** DOM id of the inert `<script type="application/json">` carrying the snapshot inside an exported HTML file. */
 export const GUIDE_SNAPSHOT_SCRIPT_ID = "plannotator-guided-review";
@@ -531,7 +530,7 @@ function isOptionalVerdict(value: unknown): value is GuideTimelineVerdict | unde
 function timelineHead(r: Record<string, unknown>, path: string): Parsed<Pick<GuideTimelineEntry, "at" | "kind" | "title">> {
   const at = str(r.at, `${path}.at`, { nonEmpty: true });
   if (isFail(at)) return at;
-  if (!ISO_WITH_OFFSET.test(at.value) || !Number.isFinite(Date.parse(at.value))) {
+  if (!RFC3339_TIMESTAMP.test(at.value) || !Number.isFinite(Date.parse(at.value))) {
     return fail(`${path}.at`, "Expected ISO 8601 with seconds and an offset (2026-12-02T09:14:00+01:00)");
   }
   const kind = r.kind;

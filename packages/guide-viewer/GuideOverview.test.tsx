@@ -241,7 +241,6 @@ describe('guide overview timeline (format version 6)', () => {
     expect(days).toEqual([2, 1, 1]);
     const entries = [...timelineEl().querySelectorAll('[data-guide-timeline-entry]')];
     expect(entries.map((e) => e.hasAttribute('data-highlight'))).toEqual([true, true, false, false]);
-    // The highlight is named in words as well as drawn: a screen reader hears it before the title.
     expect(entries.map((e) => e.querySelector('.sr-only')?.textContent ?? null)).toEqual(['New since your last review. ', 'New since your last review. ', null, null]);
     expect(entries[2]!.getAttribute('data-guide-timeline-entry')).toBe('review');
     expect(entries[2]!.textContent).toContain('Changes requested');
@@ -250,7 +249,6 @@ describe('guide overview timeline (format version 6)', () => {
     expect(sha.textContent).toBe('e43d8dd');
     expect(sha.getAttribute('href')).toBe('https://github.com/o/r/commit/e43d8dd');
     expect(sha.getAttribute('target')).toBe('_blank');
-    // A detail's web link and image show as their words: no request leaves the page for them.
     expect([...entries[0]!.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://github.com/o/r/commit/e43d8dd']);
     expect(entries[0]!.querySelector('img')).toBeNull();
     expect(entries[0]!.textContent).toContain('the log p.');

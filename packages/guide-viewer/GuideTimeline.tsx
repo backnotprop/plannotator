@@ -2,7 +2,6 @@ import React, { useId, useState } from 'react';
 import type { GuideTimelineEntry, GuideTimelineVerdict } from '@plannotator/core/guide';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
 
-/** Entries shown before "Show all": the newest, since the producer gives them newest first. */
 const TIMELINE_FOLD = 8;
 
 const VERDICT_LABEL: Record<GuideTimelineVerdict, string> = {
