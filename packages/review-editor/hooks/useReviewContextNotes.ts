@@ -49,8 +49,7 @@ export function useReviewContextNotes({
       let next = previous;
       for (const live of externalNotes) {
         const known = previous.get(live.id);
-        // The external stream spans the session. A note stays with the review
-        // target where it first appeared, even if that file is in another diff.
+        // Save a live note under the target where it first appeared.
         if (known && (known.target !== target || known.live === live)) continue;
         if (!annotationMatchesPrScope(live, prUrl, prDiffScope)) continue;
         const anchor = known && sameLocation(known.live, live)
@@ -67,25 +66,36 @@ export function useReviewContextNotes({
     });
   }, [externalNotes, target, prUrl, prDiffScope, files, snapshotId]);
 
-  const contextNotes = useMemo(() => {
-    if (!target) return [];
-    const live = externalNotes.flatMap(note => {
-      const known = observed.get(note.id);
-      return known?.target === target ? [known.anchored] : [];
-    });
-    const seenHere = [...observed.values()].filter(note => note.target === target);
-    const recovered = (restored.get(target) ?? []).filter(note =>
+  const recoveredNotes = useMemo(() => {
+    const saved = target ? restored.get(target) : undefined;
+    if (!saved?.length) return [];
+    const seenLive = [...observed.values()];
+    const paths = new Set(files.map(file => file.path));
+    const recovered = saved.filter(note =>
+      paths.has(note.filePath)
+      && !externalNotes.some(live => sameNote(note, live))
       // Remember the first live version so removing or editing a re-delivered
       // note cannot bring its saved copy back.
-      !seenHere.some(({ first, live }) => sameNote(note, first) || sameNote(note, live)),
+      && !seenLive.some(({ first, live }) => sameNote(note, first) || sameNote(note, live)),
     );
-    return reanchorCodeAnnotations([...recovered, ...live], files, { currentSnapshot: snapshotId })
+    return reanchorCodeAnnotations(recovered, files, { currentSnapshot: snapshotId })
       .filter(note => !note.outdated);
   }, [externalNotes, observed, restored, files, snapshotId, target]);
 
-  const restoreContextNotes = useCallback((saved: readonly CodeAnnotation[] | undefined, patchChanged: boolean) => {
-    if (!target || !saved?.length) return;
-    const usable = reanchorCodeAnnotations(saved, files, { currentSnapshot: snapshotId, patchChanged })
+  const contextNotes = useMemo(() => [...externalNotes, ...recoveredNotes], [externalNotes, recoveredNotes]);
+  const draftContextNotes = useMemo(() => [
+    ...recoveredNotes,
+    ...externalNotes.flatMap(note => {
+      const known = observed.get(note.id);
+      return known?.target === target ? [known.anchored] : [];
+    }),
+  ], [recoveredNotes, externalNotes, observed, target]);
+
+  const restoreContextNotes = useCallback((saved: readonly CodeAnnotation[], patchChanged: boolean) => {
+    if (!target || !saved.length) return;
+    const paths = new Set(files.map(file => file.path));
+    const candidates = saved.filter(note => paths.has(note.filePath) && !externalNotes.some(live => sameNote(note, live)));
+    const usable = reanchorCodeAnnotations(candidates, files, { currentSnapshot: snapshotId, patchChanged })
       .filter(note => !note.outdated && annotationMatchesPrScope(note, prUrl, prDiffScope));
     if (usable.length === 0) return;
     setRestored(previous => {
@@ -93,7 +103,7 @@ export function useReviewContextNotes({
       const fresh = usable.filter(note => !current.some(existing => sameNote(note, existing)));
       return fresh.length ? new Map(previous).set(target, [...current, ...fresh]) : previous;
     });
-  }, [target, files, snapshotId, prUrl, prDiffScope]);
+  }, [target, files, externalNotes, snapshotId, prUrl, prDiffScope]);
 
   const editRestoredContextNote = useCallback((id: string, updates: Partial<CodeAnnotation>) => {
     if (!target) return;
@@ -113,5 +123,5 @@ export function useReviewContextNotes({
     });
   }, [target]);
 
-  return { contextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote };
+  return { contextNotes, draftContextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote };
 }

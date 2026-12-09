@@ -2,8 +2,11 @@
  * An outside tool's context notes in code review (DOM_TESTS=1, issue #2588):
  * annotations posted to /api/external-annotations with `role: "context"`.
  *
- * Context notes survive draft recovery separately from the reviewer's
- * comments, sidebar count, and submitted feedback.
+ * Regressions guarded: live notes remain visible across refreshes and diff
+ * switches. Saved notes recover automatically, without stale anchors, missing
+ * files, or duplicate live notes. Context stays separate from the reviewer's
+ * draft comments, panel badge, sidebar list, and submitted feedback, and the
+ * reviewer's own comment still appears in each of those places.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import React, { act } from "react";
@@ -48,6 +51,7 @@ const PATCH = [
   "",
 ].join("\n");
 
+const SHIFTED_PATCH = PATCH.replace("@@ -1 +1 @@\n-a\n+b", "@@ -1,2 +1,2 @@\n-old prefix\n-a\n+new prefix\n+b");
 const LINE_NOTE = "Retries moved here so the caller stops double counting.";
 const FILE_NOTE = "Split out of the old reader in the design notes.";
 const MINE = "Cap the retries at three.";
@@ -59,20 +63,23 @@ const CONTEXT_NOTES: CodeAnnotation[] = [
 
 let patchOnScreen = PATCH;
 let snapshotOnScreen = "snap-1";
+let diffIsFresh = true;
+let useLocalDraftTargets = false;
 
-function diffPayload() {
+function diffPayload(diffType = "uncommitted") {
   return {
     rawPatch: patchOnScreen,
     gitRef: "HEAD",
     snapshotId: snapshotOnScreen,
     origin: "claude-code",
-    diffType: "uncommitted",
+    diffType,
+    localDraftTarget: useLocalDraftTargets ? `local-${diffType}` : undefined,
     hideWhitespace: false,
     gitContext: {
       vcsType: "git",
       defaultBranch: "main",
       currentBranch: "feature/parser",
-      diffOptions: [{ id: "uncommitted", label: "Uncommitted" }],
+      diffOptions: [{ id: "uncommitted", label: "Uncommitted" }, { id: "staged", label: "Staged changes" }],
     },
     serverConfig: {},
   };
@@ -101,12 +108,16 @@ class StubEventSource {
   close(): void {}
 }
 
-let draftOnDisk: {
+interface DraftOnDisk {
   codeAnnotations: CodeAnnotation[];
   contextNotes?: CodeAnnotation[];
   patchChanged?: boolean;
   ts: number;
-} | null = null;
+}
+
+let draftOnDisk: DraftOnDisk | null = null;
+let waitForDraft: Promise<void> | undefined;
+const targetDrafts = new Map<string, DraftOnDisk>();
 let feedbackPosts: Array<{ feedback?: string; annotations?: Array<{ id?: string; text?: string }> }> = [];
 
 function makeFetch(): typeof fetch {
@@ -116,18 +127,28 @@ function makeFetch(): typeof fetch {
     if (rawUrl.startsWith("https://")) return new Response(null, { status: 404 });
     const url = new URL(rawUrl, "http://localhost");
     if (url.pathname === "/api/diff") return Response.json(diffPayload());
-    if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: true });
+    if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: diffIsFresh });
+    if (url.pathname === "/api/diff/switch") {
+      const { diffType } = JSON.parse(String(init?.body));
+      return Response.json({ ...diffPayload(diffType), draftState: { found: false, draftGeneration: null } });
+    }
     if (url.pathname === "/api/ai/capabilities") return Response.json({ available: false, providers: [] });
-    if (url.pathname === "/api/draft" && init?.method === "POST") {
-      draftOnDisk = JSON.parse(String(init.body));
-      return Response.json({ ok: true });
-    }
-    if (url.pathname === "/api/draft" && init?.method === "DELETE") {
-      draftOnDisk = null;
-      return Response.json({ ok: true });
-    }
     if (url.pathname === "/api/draft") {
-      return draftOnDisk ? Response.json(draftOnDisk) : new Response(null, { status: 204 });
+      const target = url.searchParams.get("target");
+      if (init?.method === "POST") {
+        const draft: DraftOnDisk = JSON.parse(String(init.body));
+        if (target) targetDrafts.set(target, draft);
+        else draftOnDisk = draft;
+        return Response.json({ ok: true });
+      }
+      if (init?.method === "DELETE") {
+        if (target) targetDrafts.delete(target);
+        else draftOnDisk = null;
+        return Response.json({ ok: true });
+      }
+      await waitForDraft;
+      const draft = target ? targetDrafts.get(target) : draftOnDisk;
+      return draft ? Response.json(draft) : new Response(null, { status: 204 });
     }
     if (url.pathname === "/api/feedback" && init?.method === "POST") {
       feedbackPosts.push(JSON.parse(String(init.body)));
@@ -232,8 +253,12 @@ afterEach(async () => {
   globalThis.EventSource = originalEventSource;
   memory.clear();
   draftOnDisk = null;
+  waitForDraft = undefined;
+  targetDrafts.clear();
   patchOnScreen = PATCH;
   snapshotOnScreen = "snap-1";
+  diffIsFresh = true;
+  useLocalDraftTargets = false;
   feedbackPosts = [];
   streams.length = 0;
   resetStorageBackend();
@@ -277,10 +302,11 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     await unmount();
     streams.length = 0;
     await mount();
-    await restore();
     await waitFor(() => !!document.body.textContent?.includes(LINE_NOTE) && !!document.body.textContent?.includes(FILE_NOTE), 20);
     expect(document.body.textContent).toContain(LINE_NOTE);
     expect(document.body.textContent).toContain(FILE_NOTE);
+    expect(badge()).toBeNull();
+    await restore();
     expect(badge()?.textContent).toBe("1");
 
     await act(async () => primaryButton()!.click());
@@ -297,8 +323,8 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     seedEarlierChainSeen();
     draftOnDisk = { codeAnnotations: [], contextNotes: [CONTEXT_NOTES[1]], ts: Date.now() };
     await mount();
-    expect(document.body.textContent).toContain("1 context note");
-    await restore();
+    await waitFor(() => !!document.body.textContent?.includes(FILE_NOTE), 20);
+    expect(document.body.textContent).not.toContain("Draft Recovered");
     expect(badge()).toBeNull();
     expect(document.body.textContent).toContain(FILE_NOTE);
 
@@ -311,7 +337,22 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     expect(draftOnDisk?.contextNotes).toEqual([]);
   }, 20_000);
 
-  test("keeps file context while dropping a saved line note whose anchor changed", async () => {
+  test("skips a saved note when its live copy arrives before the draft loads", async () => {
+    seedEarlierChainSeen();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    waitForDraft = promise;
+    const savedNote = CONTEXT_NOTES[1];
+    draftOnDisk = { codeAnnotations: [], contextNotes: [savedNote], ts: Date.now() };
+    await mount();
+    const liveNote = { ...savedNote, id: "live-file-note" };
+    await streamEvent({ type: "snapshot", annotations: [liveNote] });
+    await act(async () => resolve());
+    await waitFor(() => draftOnDisk?.contextNotes?.[0]?.id === liveNote.id);
+    expect(draftOnDisk?.contextNotes?.map(note => note.id)).toEqual([liveNote.id]);
+    expect(document.body.textContent?.split(FILE_NOTE)).toHaveLength(2);
+  }, 20_000);
+
+  test("drops saved context for a changed line anchor or a missing file", async () => {
     seedEarlierChainSeen();
     await mount();
     await streamEvent({ type: "snapshot", annotations: CONTEXT_NOTES });
@@ -319,17 +360,20 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     expect(draftOnDisk?.contextNotes?.[0]).toMatchObject({ anchorText: "b", anchorSnapshot: "snap-1" });
     await unmount();
 
-    draftOnDisk = { ...draftOnDisk!, patchChanged: true };
+    draftOnDisk = {
+      ...draftOnDisk!,
+      contextNotes: [...draftOnDisk!.contextNotes!, { ...CONTEXT_NOTES[1], id: "missing-file", filePath: "src/absent.ts" }],
+      patchChanged: true,
+    };
     patchOnScreen = PATCH.replace("+b", "+different");
     snapshotOnScreen = "snap-2";
     streams.length = 0;
     await mount();
-    await restore();
     await waitFor(() => !!document.body.textContent?.includes(FILE_NOTE), 20);
     expect(document.body.textContent).toContain(FILE_NOTE);
     expect(document.body.textContent).not.toContain(LINE_NOTE);
     await waitFor(() => draftOnDisk?.contextNotes?.length === 1);
-    expect(draftOnDisk?.contextNotes?.map(note => note.text)).toEqual([FILE_NOTE]);
+    expect(draftOnDisk?.contextNotes?.map(note => note.id)).toEqual([CONTEXT_NOTES[1].id]);
   }, 20_000);
 
   test("clears a context-only draft when none of its line anchors can be restored", async () => {
@@ -338,10 +382,62 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
       codeAnnotations: [], contextNotes: [CONTEXT_NOTES[0]], patchChanged: true, ts: Date.now(),
     };
     await mount();
-    await restore();
     await waitFor(() => draftOnDisk?.contextNotes?.length === 0);
     expect(draftOnDisk?.contextNotes).toEqual([]);
     expect(document.body.textContent).not.toContain(LINE_NOTE);
+  }, 20_000);
+
+  test("keeps a live line note visible after refreshing a shifted diff", async () => {
+    seedEarlierChainSeen();
+    useLocalDraftTargets = true;
+    await mount();
+    await streamEvent({ type: "snapshot", annotations: [CONTEXT_NOTES[0]] });
+    await waitFor(() => !!document.body.textContent?.includes(LINE_NOTE), 20);
+    expect(document.body.textContent).toContain(LINE_NOTE);
+    const savedNote = () => targetDrafts.get("local-uncommitted")?.contextNotes?.[0];
+    await waitFor(() => savedNote()?.anchorSnapshot === "snap-1");
+    expect(savedNote()).toMatchObject({ anchorText: "b", anchorSnapshot: "snap-1" });
+
+    diffIsFresh = false;
+    const refresh = () => document.querySelector<HTMLButtonElement>("[data-review-status='stale-diff'] button");
+    await waitFor(() => !!refresh(), 140);
+    expect(refresh()).not.toBeNull();
+    patchOnScreen = SHIFTED_PATCH;
+    snapshotOnScreen = "snap-2";
+    diffIsFresh = true;
+    await act(async () => refresh()!.click());
+    await waitFor(() => !refresh());
+    expect(refresh()).toBeNull();
+    expect(document.body.textContent).toContain(LINE_NOTE);
+  }, 20_000);
+
+  test("keeps a live line note visible after switching diff types without copying it to the new draft", async () => {
+    seedEarlierChainSeen();
+    useLocalDraftTargets = true;
+    await mount();
+    await streamEvent({ type: "snapshot", annotations: [CONTEXT_NOTES[0]] });
+    await waitFor(() => !!document.body.textContent?.includes(LINE_NOTE), 20);
+    expect(document.body.textContent).toContain(LINE_NOTE);
+
+    const picker = document.querySelector<HTMLButtonElement>("button[aria-label='Changes shown: Uncommitted']");
+    expect(picker).not.toBeNull();
+    await act(async () => picker!.click());
+    const stagedOption = () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")]
+      .find(item => item.textContent?.trim() === "Staged changes");
+    await waitFor(() => !!stagedOption(), 20);
+    expect(stagedOption()).toBeDefined();
+    snapshotOnScreen = "snap-2";
+    await act(async () => stagedOption()!.click());
+    const stagedPicker = () => document.querySelector("button[aria-label='Changes shown: Staged changes']");
+    await waitFor(() => !!stagedPicker());
+    expect(stagedPicker()).not.toBeNull();
+    expect(document.body.textContent).toContain(LINE_NOTE);
+    expect(targetDrafts.get("local-uncommitted")?.contextNotes?.map(note => note.id)).toEqual([CONTEXT_NOTES[0].id]);
+
+    await addGeneralComment(MINE);
+    await waitFor(() => !!targetDrafts.get("local-staged"));
+    expect(targetDrafts.get("local-staged")?.codeAnnotations.map(note => note.text)).toEqual([MINE]);
+    expect(targetDrafts.get("local-staged")?.contextNotes).toBeUndefined();
   }, 20_000);
 
   test("a context note does not hide the same tool's comment restored from the draft on the same lines", async () => {

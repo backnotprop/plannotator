@@ -75,7 +75,6 @@ function formatTimeAgo(ts: number): string {
 interface CodeDraftBanner {
   count: number;
   viewedCount: number;
-  contextNoteCount?: number;
   timeAgo: string;
 }
 
@@ -85,16 +84,13 @@ function readContextNotes(data: DraftData | null, enabled: boolean): CodeAnnotat
     : [];
 }
 
-function buildDraftBanner(data: DraftData | null, persistViewedFiles: boolean, contextEnabled: boolean): CodeDraftBanner | null {
+function buildDraftBanner(data: DraftData | null, persistViewedFiles: boolean): CodeDraftBanner | null {
   if (!data) return null;
   const count = (Array.isArray(data.codeAnnotations) ? data.codeAnnotations.length : 0)
     + (Array.isArray(data.descriptionAnnotations) ? data.descriptionAnnotations.length : 0)
     + (Array.isArray(data.commentAnnotations) ? data.commentAnnotations.length : 0);
   const viewedCount = persistViewedFiles && Array.isArray(data.viewedFiles) ? data.viewedFiles.length : 0;
-  const contextNoteCount = readContextNotes(data, contextEnabled).length;
-  return count || viewedCount || contextNoteCount
-    ? { count, viewedCount, ...(contextNoteCount > 0 && { contextNoteCount }), timeAgo: formatTimeAgo(data.ts || 0) }
-    : null;
+  return count || viewedCount ? { count, viewedCount, timeAgo: formatTimeAgo(data.ts || 0) } : null;
 }
 
 interface UseCodeAnnotationDraftOptions {
@@ -104,6 +100,8 @@ interface UseCodeAnnotationDraftOptions {
   /** Context notes for the active draft target. Pass an empty list to enable
    *  context recovery before the host has any live notes. */
   contextNotes?: readonly CodeAnnotation[];
+  /** Receives saved context for the active target after its draft loads. */
+  onRestoreContextNotes?: (notes: CodeAnnotation[], patchChanged: boolean) => void;
   descriptionAnnotations?: Annotation[];
   commentAnnotations?: CommentAnnotation[];
   viewedFiles: Set<string>;
@@ -125,8 +123,6 @@ interface UseCodeAnnotationDraftOptions {
 /** Items auto-merged from a switched-onto target's draft. */
 export interface CodeDraftMergeItems {
   annotations: CodeAnnotation[];
-  /** Saved context for the target just adopted, for the host to reconcile. */
-  contextNotes?: CodeAnnotation[];
   descriptionAnnotations: Annotation[];
   commentAnnotations: CommentAnnotation[];
   /** The server served the draft for a patch other than it was saved on. */
@@ -148,7 +144,7 @@ interface UseCodeAnnotationDraftResult {
   draftBanner: CodeDraftBanner | null;
   /** `patchChanged` is true when the server served the draft for a patch other
    *  than the one it was saved on (the host re-checks line anchors). */
-  restoreDraft: () => { annotations: CodeAnnotation[]; contextNotes: CodeAnnotation[]; descriptionAnnotations: Annotation[]; commentAnnotations: CommentAnnotation[]; viewedFiles: string[]; autoViewSuppressed: string[]; patchChanged: boolean };
+  restoreDraft: () => { annotations: CodeAnnotation[]; descriptionAnnotations: Annotation[]; commentAnnotations: CommentAnnotation[]; viewedFiles: string[]; autoViewSuppressed: string[]; patchChanged: boolean };
   getDraftGeneration: () => number;
   dismissDraft: () => void;
   /** Call with the server's `draftState` after an in-place target switch.
@@ -165,6 +161,7 @@ export function useCodeAnnotationDraft({
   transport: transportOverride,
   annotations,
   contextNotes,
+  onRestoreContextNotes,
   descriptionAnnotations = [],
   commentAnnotations = [],
   viewedFiles,
@@ -229,10 +226,19 @@ export function useCodeAnnotationDraft({
   loadTimeoutRef.current = targetLoadTimeoutMs;
   const onMergeRef = useRef(onDraftTargetMerge);
   onMergeRef.current = onDraftTargetMerge;
+  const restoreContextRef = useRef(onRestoreContextNotes);
+  restoreContextRef.current = onRestoreContextNotes;
   const latestRef = useRef({ annotations, descriptionAnnotations, commentAnnotations, contextNotes });
   latestRef.current = { annotations, descriptionAnnotations, commentAnnotations, contextNotes };
   const contextEnabled = contextNotes !== undefined;
   const waitingForRestore = contextEnabled && draftBanner !== null;
+  function restoreSavedContext(data: DraftData | null): boolean {
+    const notes = readContextNotes(data, latestRef.current.contextNotes !== undefined);
+    if (!notes.length || !restoreContextRef.current) return false;
+    hasHadContextRef.current = true;
+    restoreContextRef.current(notes, data?.patchChanged === true);
+    return true;
+  }
   // Ids the reviewer removed during this session, so a later merge offer
   // (switching back onto a target saved before the removal) never brings a
   // deleted comment back. Re-adding an id (undo) clears it again.
@@ -273,10 +279,11 @@ export function useCodeAnnotationDraft({
           draftGenerationRef.current = Math.max(draftGenerationRef.current, generation);
         }
         const liveContext = latestRef.current.contextNotes;
+        const recoveredContext = restoreSavedContext(data);
         hasMountedRef.current = true;
-        setDraftBanner(buildDraftBanner(data, persistViewedRef.current, liveContext !== undefined));
+        setDraftBanner(buildDraftBanner(data, persistViewedRef.current));
         // Notes can arrive while the initial GET still holds autosave.
-        if (liveContext?.length) setSaveNudge(n => n + 1);
+        if (liveContext?.length || recoveredContext) setSaveNudge(n => n + 1);
       })
       .catch((error) => {
         if (!cancelled && seq === switchSeqRef.current) {
@@ -290,8 +297,8 @@ export function useCodeAnnotationDraft({
   useEffect(() => {
     const data = draftDataRef.current;
     if (!data) return;
-    setDraftBanner(buildDraftBanner(data, persistViewedFiles, contextEnabled));
-  }, [persistViewedFiles, contextEnabled]);
+    setDraftBanner(buildDraftBanner(data, persistViewedFiles));
+  }, [persistViewedFiles]);
 
   // Debounced auto-save on annotation/context/viewed changes.
   useEffect(() => {
@@ -417,13 +424,10 @@ export function useCodeAnnotationDraft({
     if (timerRef.current) clearTimeout(timerRef.current);
     pendingSaveRef.current = null;
     const data = draftDataRef.current;
-    const savedContext = readContextNotes(data, latestRef.current.contextNotes !== undefined);
-    if (savedContext.length > 0) hasHadContextRef.current = true;
     setDraftBanner(null);
     draftDataRef.current = null;
     return {
       annotations: data?.codeAnnotations ?? [],
-      contextNotes: savedContext,
       descriptionAnnotations: data?.descriptionAnnotations ?? [],
       commentAnnotations: data?.commentAnnotations ?? [],
       patchChanged: data?.patchChanged === true,
@@ -516,16 +520,14 @@ export function useCodeAnnotationDraft({
       ]);
       const fresh = <T extends { id: string }>(items: T[] | undefined) =>
         (Array.isArray(items) ? items : []).filter((item) => !skip.has(item.id));
-      const savedContext = readContextNotes(draft, current.contextNotes !== undefined);
-      if (savedContext.length > 0) hasHadContextRef.current = true;
+      if (restoreSavedContext(draft)) skippedWhileAwaitingRef.current = true;
       const items: CodeDraftMergeItems = {
         annotations: fresh(draft.codeAnnotations),
-        ...(savedContext.length > 0 && { contextNotes: savedContext }),
         descriptionAnnotations: fresh(draft.descriptionAnnotations),
         commentAnnotations: fresh(draft.commentAnnotations),
         patchChanged: draft.patchChanged === true,
       };
-      if (items.annotations.length + items.descriptionAnnotations.length + items.commentAnnotations.length + savedContext.length > 0) {
+      if (items.annotations.length + items.descriptionAnnotations.length + items.commentAnnotations.length > 0) {
         onMergeRef.current?.(items);
       }
     };

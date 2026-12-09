@@ -20,7 +20,7 @@ import { act } from 'react';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { useCodeAnnotationDraft, type CodeDraftMergeItems } from './hooks/useCodeAnnotationDraft';
+import { useCodeAnnotationDraft } from './hooks/useCodeAnnotationDraft';
 import { localReviewDraftTransport } from '../review-editor/utils/localReviewDraft';
 import { resetDraftTransport, setDraftTransport } from './hooks/useAnnotationDraft';
 import type { CodeAnnotation } from './types';
@@ -337,15 +337,13 @@ describe('code-review annotation draft persistence', () => {
       expect(loadDraft(DRAFT_KEY)).toMatchObject({ codeAnnotations: [], contextNotes: [CONTEXT_NOTE] });
     } finally { await first.unmount(); }
 
-    const second = await mountSession(options({ contextNotes: [] }));
+    let restoredNotes: CodeAnnotation[] = [];
+    const second = await mountSession(options({
+      contextNotes: [],
+      onRestoreContextNotes: notes => { restoredNotes = notes; },
+    }));
     try {
-      expect(second.result.current!.draftBanner).toMatchObject({ count: 0, contextNoteCount: 1 });
-      let restoredNotes: CodeAnnotation[] = [];
-      await act(async () => {
-        const restored = second.result.current!.restoreDraft();
-        expect(restored.annotations).toEqual([]);
-        restoredNotes = restored.contextNotes;
-      });
+      expect(second.result.current!.draftBanner).toBeNull();
       expect(restoredNotes).toEqual([CONTEXT_NOTE]);
       await second.rerender(options({ contextNotes: restoredNotes }));
       await second.rerender(options({ contextNotes: [] }));
@@ -358,16 +356,20 @@ describe('code-review annotation draft persistence', () => {
   test.skipIf(!hasDom)('incoming context leaves an unrestored draft on disk', async () => {
     const saved = { codeAnnotations: [ANNOTATION], contextNotes: [CONTEXT_NOTE], draftGeneration: 4, ts: Date.now() };
     saveDraft(DRAFT_KEY, saved);
-    const s = await mountSession(options({ contextNotes: [] }));
+    const recovered: CodeAnnotation[] = [];
+    const s = await mountSession(options({
+      contextNotes: [],
+      onRestoreContextNotes: notes => { recovered.push(...notes); },
+    }));
     try {
+      expect(recovered).toEqual([CONTEXT_NOTE]);
       await s.rerender(options({ contextNotes: [{ ...CONTEXT_NOTE, id: 'new-live-note' }] }));
       await tick(DEBOUNCE_WAIT_MS);
       expect(loadDraft(DRAFT_KEY)).toEqual(saved);
-      expect(s.result.current!.draftBanner).toMatchObject({ count: 1, contextNoteCount: 1 });
+      expect(s.result.current!.draftBanner).toMatchObject({ count: 1 });
       await act(async () => {
         expect(s.result.current!.restoreDraft()).toMatchObject({
           annotations: [ANNOTATION],
-          contextNotes: [CONTEXT_NOTE],
         });
       });
     } finally { await s.unmount(); }
@@ -381,22 +383,23 @@ describe('code-review annotation draft persistence', () => {
       save: async () => {},
       remove: async () => {},
     };
-    const merged: CodeDraftMergeItems[] = [];
-    const s = await mountSession(options({ contextNotes: [], onDraftTargetMerge: items => merged.push(items) }));
+    const recovered: Array<{ notes: CodeAnnotation[]; patchChanged: boolean }> = [];
+    const s = await mountSession(options({
+      contextNotes: [],
+      onRestoreContextNotes: (notes, patchChanged) => { recovered.push({ notes, patchChanged }); },
+    }));
     try {
-      expect(s.result.current!.draftBanner?.contextNoteCount).toBe(1);
+      expect(s.result.current!.draftBanner).toBeNull();
+      expect(recovered).toEqual([{ notes: [CONTEXT_NOTE], patchChanged: false }]);
       await act(async () => {
         await s.result.current!.flushBeforeSwitch();
         s.result.current!.adoptDraftTarget({ found: true, draftGeneration: 3 }, transport);
       });
       expect(s.result.current!.draftBanner).toBeNull();
-      expect(merged).toEqual([{
-        annotations: [],
-        contextNotes: [nextNote],
-        descriptionAnnotations: [],
-        commentAnnotations: [],
-        patchChanged: true,
-      }]);
+      expect(recovered).toEqual([
+        { notes: [CONTEXT_NOTE], patchChanged: false },
+        { notes: [nextNote], patchChanged: true },
+      ]);
     } finally { await s.unmount(); }
   });
 

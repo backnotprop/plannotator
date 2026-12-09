@@ -1503,7 +1503,7 @@ const ReviewApp: React.FC = () => {
     } : undefined,
   });
 
-  const { contextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote } = useReviewContextNotes({
+  const { contextNotes, draftContextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote } = useReviewContextNotes({
     externalAnnotations,
     target: prMetadata ? JSON.stringify([prMetadata.url, prDiffScope]) : localDraftTarget ?? snapshotId ?? diffData?.rawPatch,
     prUrl: prMetadata?.url,
@@ -1551,7 +1551,8 @@ const ReviewApp: React.FC = () => {
   const { draftBanner, draftTargetChanged, restoreDraft, getDraftGeneration, dismissDraft, adoptDraftTarget, flushBeforeSwitch: flushDraftBeforeSwitch } = useCodeAnnotationDraft({
     transport: localDraftTransport,
     annotations: allAnnotations,
-    contextNotes,
+    contextNotes: draftContextNotes,
+    onRestoreContextNotes: restoreContextNotes,
     descriptionAnnotations,
     commentAnnotations,
     viewedFiles,
@@ -1572,7 +1573,6 @@ const ReviewApp: React.FC = () => {
   // the switched-to diff.
   const draftTargetMergeRef = useRef<(items: CodeDraftMergeItems) => void>(() => {});
   draftTargetMergeRef.current = (items) => {
-    restoreContextNotes(items.contextNotes, items.patchChanged);
     const merged = prMetadata || localDraftTarget
       ? reanchorCodeAnnotations(withLocalReviewTarget(items.annotations, localDraftTarget, files, snapshotId, items.patchChanged), files, {
           currentSnapshot: snapshotId,
@@ -1593,7 +1593,6 @@ const ReviewApp: React.FC = () => {
   const handleRestoreDraft = useCallback(() => {
     reviewHistory.clear();
     const restored = restoreDraft();
-    restoreContextNotes(restored.contextNotes, restored.patchChanged);
     // PR mode (#1590): re-check restored line comments against the diff on
     // screen. When the server served the draft for a different patch, every
     // in-scope line comment is verified (unstamped ones included); otherwise
@@ -1613,7 +1612,7 @@ const ReviewApp: React.FC = () => {
     const restoredViewed = restorableViewedFiles(restored.viewedFiles, restored.patchChanged, files);
     if (restoredViewed.length > 0) setViewedFiles(new Set(restoredViewed));
     if (restored.autoViewSuppressed.length > 0) setAutoViewSuppressed(new Set(restored.autoViewSuppressed));
-  }, [restoreDraft, restoreContextNotes, reviewHistory, files, prMetadata, prDiffScope, snapshotId, localDraftTarget]);
+  }, [restoreDraft, reviewHistory, files, prMetadata, prDiffScope, snapshotId, localDraftTarget]);
 
   // PR mode (#1590): whenever the diff on screen changes (push picked up,
   // layer/full-stack switch, in-place PR switch back), re-check line comments
@@ -6805,7 +6804,6 @@ const ReviewApp: React.FC = () => {
               message={draftBanner ? (() => {
                 const parts: string[] = [];
                 if (draftBanner.count > 0) parts.push(`${draftBanner.count} annotation${draftBanner.count !== 1 ? 's' : ''}`);
-                if (draftBanner.contextNoteCount) parts.push(`${draftBanner.contextNoteCount} context note${draftBanner.contextNoteCount !== 1 ? 's' : ''}`);
                 if (draftBanner.viewedCount > 0) parts.push(`${draftBanner.viewedCount} viewed file${draftBanner.viewedCount !== 1 ? 's' : ''}`);
                 return `Found ${parts.join(' and ')} from ${draftBanner.timeAgo}. Would you like to restore them?`;
               })() : ''}
