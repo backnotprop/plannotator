@@ -5108,7 +5108,7 @@ export class InboxStore {
     // Two choices that read the same would be one answer for both (inbox-choice-twins.ts).
     const twins = inboxTwinChoicesRefusal([...parsed, ...fileQuestions.map((f) => ({ ...f.question, file: f.attachment.name }))]);
     if (twins) throw new InboxError("validation_error", twins.message, { field: twins.field });
-    const { plan: superseding, skipped } = this.planSupersede(threadId, id, supersedes, [...parsed, ...fileQuestions.map((f) => ({ key: f.key, replaces: f.question.replaces }))], actions);
+    const { plan: superseding, skipped } = this.planSupersede(threadId, id, supersedes, [...parsed, ...fileQuestions.map((f) => ({ key: f.key, replaces: f.question.replaces }))], actions, input.author.session);
     const doneIds = this.planDone(threadId, done, superseding, input.author);
     const answering = planInboxAnsweredInReply(this.answeredView(), threadId, answered, input.author, new Set(superseding.keys()), id, at, replyTo);
     const agentSubject = subjectCheck.subject;
@@ -5623,6 +5623,8 @@ export class InboxStore {
      * records of its own kind.
      */
     actions: readonly { key: string; replaces: string[] }[] = [],
+    /** The sending session: a key alone that several open questions share names the one it asked, when only one is its own. */
+    caller: string | null = null,
   ): { plan: Map<string, InboxSupersededBy>; skipped: InboxSupersedeSkip[] } {
     const plan = new Map<string, InboxSupersededBy>();
     const skips: { skip: InboxSupersedeSkip; meant: string[] }[] = [];
@@ -5649,7 +5651,7 @@ export class InboxStore {
     const claimedBy = new Map<string, string>();
     const resolvedRequests = requests.flatMap((request) => {
       const bare = parseInboxBareKey(request.ref);
-      const named = bare === null ? null : this.bareKeyRef(threadId, bare, request.family);
+      const named = bare === null ? null : this.bareKeyRef(threadId, bare, request.family, caller);
       if (named !== null && "problem" in named) {
         problems.push(`${request.where} ${request.ref}: ${named.problem}`);
         return [];
@@ -5767,10 +5769,11 @@ export class InboxStore {
     return { plan, skipped };
   }
 
-  private bareKeyRef(threadId: string | null, key: string, family: "question" | "action" | null): { refs: string[] } | { problem: string } {
+  private bareKeyRef(threadId: string | null, key: string, family: "question" | "action" | null, caller: string | null = null): { refs: string[] } | { problem: string } {
     if (threadId === null) return { problem: "a key alone names a question of the thread you reply to; this message would start a new thread." };
     const named: InboxQuestionRecord[] = [];
     const open: InboxQuestionRecord[] = [];
+    const own: InboxQuestionRecord[] = [];
     for (const message of this.threadMessages(threadId)) {
       if (message.author.kind !== "agent") continue;
       const resolved = this.closedByArchive(message);
@@ -5778,10 +5781,15 @@ export class InboxStore {
         if (record.key !== key || (family !== null && (record.kind === "action" ? "action" : "question") !== family)) continue;
         named.push(record);
         const state = inboxQuestionState(record, resolved);
-        if (isInboxQuestionSupersedable(state) && !(record.kind === "action" && state === "picked" && record.action_result?.staged !== true)) open.push(record);
+        if (isInboxQuestionSupersedable(state) && !(record.kind === "action" && state === "picked" && record.action_result?.staged !== true)) {
+          open.push(record);
+          if (caller !== null && message.author.session === caller) own.push(record);
+        }
       }
     }
     if (open.length === 1) return { refs: [open[0]!.id] };
+    // The same key on several open questions (the same words asked again): the caller's own, when it asked only one.
+    if (own.length === 1) return { refs: [own[0]!.id] };
     if (open.length > 1) return { problem: `${open.length} open questions in this thread have that key (${open.map((r) => r.id).join(", ")}); write the one you mean as <message id>/<key>.` };
     if (named.length > 0) return { refs: named.map((r) => r.id) };
     return { problem: "no question in this thread has that key; write <message id>/<key>." };
