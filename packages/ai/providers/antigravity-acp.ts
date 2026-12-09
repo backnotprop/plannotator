@@ -30,7 +30,8 @@ const DISCOVERY_TIMEOUT_MS = 15_000;
 const RPC_TIMEOUT_MS = 30_000;
 const SET_MODE_CONFIRM_MS = 250;
 const SIGNED_OUT_MESSAGE = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
-const UNASKED_ACTION_KINDS = new Set(["execute", "edit", "delete", "move"]);
+const WRITE_TOOL_KINDS = new Set(["edit", "delete", "move"]);
+const UNASKED_NOTICE_KINDS = new Set(["fetch", "other"]);
 
 export { READ_ONLY_MODE_IDS };
 
@@ -305,6 +306,8 @@ interface SessionConfig {
   onDispose?: () => void;
 }
 
+class ModeDriftError extends Error {}
+
 class AntigravityACPSession extends BaseSession {
   private client: AcpClient | null = null;
   private acpSessionId: string | null = null;
@@ -320,7 +323,8 @@ class AntigravityACPSession extends BaseSession {
   private onFatalError: ((message: string) => void) | null = null;
   private toolCalls = new Map<string, ToolCallSeen>();
   private allowedCalls = new Set<string>();
-  private toldUnasked = new Set<"command" | "edit">();
+  private toldUnasked = new Set<"command" | "fetch" | "other">();
+  private pendingChecks = new Set<Promise<void>>();
   private pendingPermissions = new Map<string, { toolUseId: string; options: readonly PermissionOption[]; resolve: (res: RequestPermissionResponse) => void }>();
   private nextPermId = 1;
 
@@ -337,13 +341,17 @@ class AntigravityACPSession extends BaseSession {
     this.currentMode = mode;
     this.modeWaiter?.();
     if (this.readOnlyLocked && !isReadOnlyMode(mode)) {
-      this.triggerModeViolation(mode ? `now "${mode}"` : "unconfirmed mode");
+      this.triggerModeViolation(
+        mode
+          ? `Antigravity switched to its "${mode}" mode, so Plannotator stopped the session.`
+          : "Antigravity stopped reporting its mode, so Plannotator stopped the session.",
+      );
     }
   }
 
-  private triggerModeViolation(reason: string): void {
+  private triggerModeViolation(message: string): void {
     if (this.modeViolationError) return;
-    this.modeViolationError = `Antigravity left read-only mode (${reason}); session stopped.`;
+    this.modeViolationError = message;
     this.readOnlyLocked = false;
     this.acpSessionId = null;
     this._firstQuerySent = false;
@@ -354,6 +362,45 @@ class AntigravityACPSession extends BaseSession {
     // Kill immediately (SIGKILL, no SIGTERM grace period) so another mode cannot keep writing.
     client?.kill();
     this.onFatalError?.(this.modeViolationError);
+  }
+
+  private trackCheck(promise: Promise<void>): void {
+    this.pendingChecks.add(promise);
+    void promise.finally(() => this.pendingChecks.delete(promise));
+  }
+
+  private async flushPendingChecks(): Promise<void> {
+    while (this.pendingChecks.size > 0) {
+      await Promise.all([...this.pendingChecks]);
+    }
+  }
+
+  private checkUnaskedExecute(call: ToolCallSeen): void {
+    const activeClient = this.client;
+    const check = (async () => {
+      let allowed = false;
+      try {
+        allowed = await acpReviewAllows(
+          { kind: "execute", title: call.title ?? null, rawInput: call.rawInput },
+          { root: this.config.cwd },
+        );
+      } catch {
+        allowed = false;
+      }
+      if (this.client !== activeClient) return;
+      if (!allowed) {
+        this.triggerModeViolation("Antigravity ran a disallowed command without asking, so Plannotator stopped the session.");
+        return;
+      }
+      if (!this.toldUnasked.has("command")) {
+        this.toldUnasked.add("command");
+        this.onMessage?.({
+          type: "notice",
+          notice: "Antigravity ran a command without asking; its own settings allowed it.",
+        });
+      }
+    })();
+    this.trackCheck(check);
   }
 
   private waitForModeConfirm(signal: AbortSignal): Promise<void> {
@@ -391,7 +438,9 @@ class AntigravityACPSession extends BaseSession {
     if (update.sessionUpdate === "config_option_update") {
       const modeSelect = readModeSelect(Array.isArray(update.configOptions) ? (update.configOptions as SessionConfigOption[]) : undefined);
       if (modeSelect) this.recordMode(modeSelect.current);
-      else if (this.hasModeSelect && this.readOnlyLocked) this.triggerModeViolation("mode config omitted");
+      else if (this.hasModeSelect && this.readOnlyLocked) {
+        this.triggerModeViolation("Antigravity stopped reporting its mode, so Plannotator stopped the session.");
+      }
       return;
     }
 
@@ -408,20 +457,28 @@ class AntigravityACPSession extends BaseSession {
       };
       if (id) this.toolCalls.set(id, next);
       if (next.kind === "switch_mode") {
-        this.triggerModeViolation("switch_mode tool call");
+        this.triggerModeViolation("Antigravity tried to switch modes, so Plannotator stopped the session.");
         return;
       }
-      if (update.status === "completed" && next.kind && UNASKED_ACTION_KINDS.has(next.kind) && (!id || !this.allowedCalls.has(id))) {
-        const bucket = next.kind === "execute" ? "command" : "edit";
-        if (!this.toldUnasked.has(bucket)) {
-          this.toldUnasked.add(bucket);
-          this.onMessage?.({
-            type: "notice",
-            notice:
-              bucket === "command"
-                ? "Antigravity ran a command without asking; its own settings allowed it."
-                : "Antigravity edited files without asking; its own settings allowed it.",
-          });
+      if (update.status === "completed" && next.kind && (!id || !this.allowedCalls.has(id))) {
+        if (WRITE_TOOL_KINDS.has(next.kind)) {
+          this.triggerModeViolation("Antigravity changed files without asking, so Plannotator stopped the session.");
+          return;
+        }
+        if (next.kind === "execute") {
+          this.checkUnaskedExecute(next);
+        } else if (UNASKED_NOTICE_KINDS.has(next.kind)) {
+          const bucket = next.kind as "fetch" | "other";
+          if (!this.toldUnasked.has(bucket)) {
+            this.toldUnasked.add(bucket);
+            this.onMessage?.({
+              type: "notice",
+              notice:
+                bucket === "fetch"
+                  ? "Antigravity fetched a resource without asking; its own settings allowed it."
+                  : "Antigravity ran a tool without asking; its own settings allowed it.",
+            });
+          }
         }
       }
     }
@@ -434,7 +491,11 @@ class AntigravityACPSession extends BaseSession {
       return { client: this.client, sessionId: this.acpSessionId };
     }
     const crashedAfterTurn = !!(this.client?.hasExited && this.hadPriorTurn);
-    const shouldResetToFresh = this.restartedAfterReset || (!this.config.resume && crashedAfterTurn);
+    if (crashedAfterTurn && !this.config.resume) {
+      // Persist the reset flag across failed restart attempts so the next successful session still notifies the user.
+      this.restartedAfterReset = true;
+    }
+    const shouldResetToFresh = this.restartedAfterReset;
     this.client?.dispose();
     this.client = null;
     this.readOnlyLocked = false;
@@ -442,6 +503,7 @@ class AntigravityACPSession extends BaseSession {
     this.hasModeSelect = false;
 
     let client: AcpClient | null = null;
+    let modeDriftInSetup = false;
     try {
       client = await AcpClient.start(
         { command: this.config.agyExecutablePath, args: ANTIGRAVITY_ARGS, cwd: this.config.cwd },
@@ -483,11 +545,12 @@ class AntigravityACPSession extends BaseSession {
         this.currentMode = modeRes.mode;
       } else if (modeRes.method === "config") {
         if (!modeRes.confirmed) {
+          modeDriftInSetup = true;
           const actual = readModeSelect(modeRes.configOptions)?.current;
           throw new Error(
             actual
-              ? `Antigravity stayed in "${actual}" mode instead of read-only mode.`
-              : "Antigravity did not confirm read-only mode; refusing to start Ask AI.",
+              ? `Antigravity stayed in its "${actual}" mode instead of a read-only mode.`
+              : "Antigravity did not confirm a read-only mode; refusing to start Ask AI.",
           );
         }
         this.currentMode = modeRes.mode;
@@ -495,17 +558,29 @@ class AntigravityACPSession extends BaseSession {
         // `session/set_mode` returns `{}`; require mode confirmation from `current_mode_update` / `config_option_update`.
         await this.waitForModeConfirm(signal);
         if (!isReadOnlyMode(this.currentMode)) {
+          modeDriftInSetup = true;
           throw new Error(
             this.currentMode
-              ? `Antigravity stayed in "${this.currentMode}" mode instead of read-only mode.`
-              : "Antigravity did not confirm read-only mode after set_mode; refusing to start Ask AI.",
+              ? `Antigravity stayed in its "${this.currentMode}" mode instead of a read-only mode.`
+              : "Antigravity did not confirm a read-only mode after switching; refusing to start Ask AI.",
           );
         }
       }
 
-      await this.applyModelAndEffort(client, sessionId, modeRes.configOptions, signal);
+      try {
+        await this.applyModelAndEffort(client, sessionId, modeRes.configOptions, signal);
+      } catch (err) {
+        if (err instanceof ModeDriftError) modeDriftInSetup = true;
+        throw err;
+      }
       if (this.modeViolationError || this.client !== client || !isReadOnlyMode(this.currentMode)) {
-        throw new Error(this.modeViolationError ?? "Antigravity did not stay in read-only mode after applying session options.");
+        modeDriftInSetup = true;
+        throw new Error(
+          this.modeViolationError
+            ?? (this.currentMode
+              ? `Antigravity switched to its "${this.currentMode}" mode, so Plannotator stopped the session.`
+              : "Antigravity did not stay in a read-only mode, so Plannotator stopped the session."),
+        );
       }
       this.readOnlyLocked = true;
 
@@ -523,14 +598,18 @@ class AntigravityACPSession extends BaseSession {
       this.restartedAfterReset = false;
       return { client, sessionId, ...(resetNotice ? { resetNotice } : {}) };
     } catch (err) {
+      const killNow = modeDriftInSetup || !!this.modeViolationError;
       const message = this.modeViolationError
         ? this.modeViolationError
-        : acpSignedOut(err)
-          ? SIGNED_OUT_MESSAGE
-          : client
-            ? await client.describeFailure(err)
-            : toChildError(err).message;
-      client?.dispose();
+        : modeDriftInSetup && err instanceof Error
+          ? err.message
+          : acpSignedOut(err)
+            ? SIGNED_OUT_MESSAGE
+            : client
+              ? await client.describeFailure(err)
+              : toChildError(err).message;
+      if (killNow) client?.kill();
+      else client?.dispose();
       if (this.client === client) this.client = null;
       this.readOnlyLocked = false;
       throw new Error(message);
@@ -542,10 +621,10 @@ class AntigravityACPSession extends BaseSession {
     if (modeSelect) {
       this.currentMode = modeSelect.current;
       if (!isReadOnlyMode(modeSelect.current)) {
-        throw new Error(`Antigravity switched to "${modeSelect.current}" mode after setting ${label}; refusing to continue.`);
+        throw new ModeDriftError(`Antigravity switched to its "${modeSelect.current}" mode after setting ${label}, so Plannotator stopped the session.`);
       }
     } else if (this.hasModeSelect) {
-      throw new Error(`Antigravity did not confirm read-only mode after setting ${label}; refusing to continue.`);
+      throw new ModeDriftError(`Antigravity stopped reporting its mode after setting ${label}, so Plannotator stopped the session.`);
     }
   }
 
@@ -576,8 +655,8 @@ class AntigravityACPSession extends BaseSession {
       rawInput: toolCall.rawInput !== undefined ? toolCall.rawInput : (toolCall.args !== undefined ? toolCall.args : seen?.rawInput),
     };
 
-    // Refuse one-shot runs, idle turns, and requests lacking `allow_once` with no card.
-    if (this.config.oneShot || !this.onMessage || !options.some((o) => o.kind === "allow_once")) {
+    // Refuse one-shot runs, idle turns, opaque `think` requests, and requests lacking `allow_once` with no card.
+    if (this.config.oneShot || !this.onMessage || call.kind === "think" || !options.some((o) => o.kind === "allow_once")) {
       return permissionResponse(options, false);
     }
 
@@ -669,7 +748,7 @@ class AntigravityACPSession extends BaseSession {
       if (signal.aborted) return;
 
       if (fatalSent || this.modeViolationError || this.client !== client || !this.readOnlyLocked || !isReadOnlyMode(this.currentMode)) {
-        reportFatal(this.modeViolationError ?? "Antigravity left read-only mode before the prompt ran; session stopped.");
+        reportFatal(this.modeViolationError ?? "Antigravity switched out of its read-only mode, so Plannotator stopped the session.");
         while (queue.length > 0) yield queue.shift()!;
         return;
       }
@@ -697,13 +776,15 @@ class AntigravityACPSession extends BaseSession {
       let turnDone = false;
       const turn = client
         .prompt(sessionId, text)
-        .then((res) => {
-          this._firstQuerySent = true;
+        .then(async (res) => {
+          await this.flushPendingChecks();
           if (signal.aborted || fatalSent || this.modeViolationError) return;
+          this._firstQuerySent = true;
           const stopErr = stopReasonError(String(res.stopReason), oneShotCancelled);
           push(stopErr ? { type: "error", error: stopErr, code: "antigravity_acp_error" } : { type: "result", sessionId: this.id, success: true });
         })
         .catch(async (err) => {
+          await this.flushPendingChecks();
           if (!signal.aborted && !fatalSent && !this.modeViolationError) {
             const message = acpSignedOut(err) ? SIGNED_OUT_MESSAGE : await client.describeFailure(err);
             push({ type: "error", error: message, code: "antigravity_acp_error" });

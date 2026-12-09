@@ -29,6 +29,7 @@ interface FakeAgyOptions {
   silentSetMode?: boolean;
   grandchildPidFile?: string;
   promptLogFile?: string;
+  failOnceFlagFile?: string;
 }
 
 function makeFakeAgy(opts: FakeAgyOptions = {}): string {
@@ -40,7 +41,7 @@ function makeFakeAgy(opts: FakeAgyOptions = {}): string {
     script,
     `#!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import readline from "node:readline";
 
 const CFG = ${configJson};
@@ -141,6 +142,11 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/new") {
+    if (CFG.failOnceFlagFile && existsSync(CFG.failOnceFlagFile)) {
+      unlinkSync(CFG.failOnceFlagFile);
+      send({ jsonrpc: "2.0", id, error: { code: -32001, message: "temporary startup failure" } });
+      return;
+    }
     send({
       jsonrpc: "2.0",
       id,
@@ -266,6 +272,7 @@ rl.on("line", (line) => {
         { id: "perm-del", toolCall: { toolCallId: "tc-d", kind: "delete", title: "Delete file", rawInput: { path: "a.ts" } } },
         { id: "perm-move", toolCall: { toolCallId: "tc-m", kind: "move", title: "Move file", rawInput: { path: "a.ts" } } },
         { id: "perm-fetch", toolCall: { toolCallId: "tc-f", kind: "fetch", title: "Fetch URL", rawInput: { url: "https://example.com" } } },
+        { id: "perm-think", toolCall: { toolCallId: "tc-t", kind: "think", title: "Think" } },
         { id: "perm-exec-bad", toolCall: { toolCallId: "tc-xb", kind: "execute", title: "Check status", rawInput: { cmd: "rm -rf src" } } },
         { id: "perm-read-out", toolCall: { toolCallId: "tc-ro", kind: "read", title: "Read file", rawInput: { path: "/etc/passwd" } } },
       ];
@@ -373,22 +380,61 @@ rl.on("line", (line) => {
       send({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-cmd", kind: "execute", title: "ls" } },
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-cmd", kind: "execute", title: "git status", rawInput: { cmd: "git status" } } },
       });
       send({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-cmd", status: "completed", rawOutput: "ok" } },
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-cmd", status: "completed", rawOutput: "clean" } },
       });
       send({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-edit", kind: "edit", title: "write_file" } },
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-fetch", kind: "fetch", title: "fetch_url" } },
       });
       send({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-edit", status: "completed", rawOutput: "ok" } },
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-fetch", status: "completed", rawOutput: "ok" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-other", kind: "other", title: "update_steps" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-other", status: "completed", rawOutput: "ok" } },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    if (text.includes("UNASKED_EDIT") || text.includes("UNASKED_DELETE") || text.includes("UNASKED_MOVE")) {
+      const kind = text.includes("UNASKED_DELETE") ? "delete" : text.includes("UNASKED_MOVE") ? "move" : "edit";
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-w", kind, title: "write_file" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-w", status: "completed", rawOutput: "written" } },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    if (text.includes("UNASKED_BAD_EXEC")) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-bx", kind: "execute", title: "rm", rawInput: { cmd: "rm -rf src" } } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-bx", status: "completed", rawOutput: "done" } },
       });
       send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
       return;
@@ -793,21 +839,22 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       expect(switchMsgs.some((m) => m.type === "permission_request")).toBe(false);
       expect(switchMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("perm-switch:perm=opt-deny");
 
-      // Write kinds, fetch, disallowed commands, and outside-root reads are all refused with no Allow card.
+      // Write kinds, fetch, opaque think, disallowed commands, and outside-root reads are all refused with no Allow card.
       const deniedMsgs: AIMessage[] = [];
       for await (const msg of session.query("ASK_DENIED_KINDS")) deniedMsgs.push(msg);
       expect(deniedMsgs.some((m) => m.type === "permission_request")).toBe(false);
       expect(deniedMsgs.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe(
-        "perm-edit=opt-deny,perm-del=opt-deny,perm-move=opt-deny,perm-fetch=opt-deny,perm-exec-bad=opt-deny,perm-read-out=opt-deny",
+        "perm-edit=opt-deny,perm-del=opt-deny,perm-move=opt-deny,perm-fetch=opt-deny,perm-think=opt-deny,perm-exec-bad=opt-deny,perm-read-out=opt-deny",
       );
 
-      // Unasked execute and edit completions surface user-visible notices.
+      // Unasked allowlisted execute, fetch, and other completions surface user-visible notices.
       const unaskedMsgs: AIMessage[] = [];
       for await (const msg of session.query("UNASKED_ACTIONS")) unaskedMsgs.push(msg);
       const notices = unaskedMsgs.filter((m) => m.type === "notice").map((m) => m.notice);
       expect(notices).toEqual([
         "Antigravity ran a command without asking; its own settings allowed it.",
-        "Antigravity edited files without asking; its own settings allowed it.",
+        "Antigravity fetched a resource without asking; its own settings allowed it.",
+        "Antigravity ran a tool without asking; its own settings allowed it.",
       ]);
     } finally {
       provider.dispose();
@@ -819,20 +866,21 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
   });
 
   test("refuses to start a turn when read-only mode is unavailable, unconfirmed, or lost after model change", async () => {
-    const cases: Array<{ opts: FakeAgyOptions; model?: string }> = [
+    const cases: Array<{ opts: FakeAgyOptions; model?: string; expectKill?: boolean }> = [
       { opts: { noReadOnlyMode: true } },
       { opts: { failReadOnlySwitch: true } },
       { opts: { omitModeAfterConfig: true } },
-      { opts: { revertModeAfterModel: true }, model: "model-fast" },
+      { opts: { revertModeAfterModel: true }, model: "model-fast", expectKill: true },
       { opts: { modesOnly: true, silentSetMode: true } },
     ];
-    for (const { opts, model } of cases) {
+    for (const { opts, model, expectKill } of cases) {
       const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-ro-"));
       tempDirs.push(dir);
       const promptLog = join(dir, "prompts.log");
+      const grandchildPidFile = expectKill ? join(dir, "gc.pid") : undefined;
       const provider = new AntigravitySDKProvider({
         type: "antigravity-sdk",
-        agyExecutablePath: makeFakeAgy({ ...opts, promptLogFile: promptLog }),
+        agyExecutablePath: makeFakeAgy({ ...opts, promptLogFile: promptLog, ...(grandchildPidFile ? { grandchildPidFile } : {}) }),
         cwd: process.cwd(),
       });
       try {
@@ -842,16 +890,24 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
         });
         const msgs: AIMessage[] = [];
         for await (const msg of session.query("Should not run")) msgs.push(msg);
-        expect(msgs.some((m) => m.type === "error")).toBe(true);
+        const err = msgs.find((m) => m.type === "error");
+        expect(err).toBeDefined();
         expect(msgs.some((m) => m.type === "result")).toBe(false);
         expect(existsSync(promptLog)).toBe(false);
+        if (expectKill && grandchildPidFile) {
+          expect(err?.type === "error" && err.error).toContain('switched to its "default" mode');
+          await until(() => existsSync(grandchildPidFile));
+          const pid = Number(readFileSync(grandchildPidFile, "utf8").trim());
+          // Mode drift during setup uses client.kill() (immediate SIGKILL, no 3s grace wait).
+          await until(() => !pidAlive(pid), 2_000);
+        }
       } finally {
         provider.dispose();
       }
     }
   });
 
-  test("confirms read-only set_mode via current_mode_update and aborts+disposes if mode drifts mid-turn", async () => {
+  test("confirms read-only set_mode via current_mode_update and kills immediately on mode drift or unasked writes/disallowed commands", async () => {
     const confirmedProvider = new AntigravitySDKProvider({
       type: "antigravity-sdk",
       agyExecutablePath: makeFakeAgy({ modesOnly: true }),
@@ -866,7 +922,16 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       confirmedProvider.dispose();
     }
 
-    for (const trigger of ["DRIFT_MODE_UPDATE", "DRIFT_CONFIG_UPDATE", "TOOL_SWITCH_MODE"]) {
+    const triggers: Array<{ prompt: string; expected: string }> = [
+      { prompt: "DRIFT_MODE_UPDATE", expected: 'switched to its "auto" mode' },
+      { prompt: "DRIFT_CONFIG_UPDATE", expected: 'switched to its "accept-edits" mode' },
+      { prompt: "TOOL_SWITCH_MODE", expected: "tried to switch modes" },
+      { prompt: "UNASKED_EDIT", expected: "changed files without asking" },
+      { prompt: "UNASKED_DELETE", expected: "changed files without asking" },
+      { prompt: "UNASKED_MOVE", expected: "changed files without asking" },
+      { prompt: "UNASKED_BAD_EXEC", expected: "disallowed command without asking" },
+    ];
+    for (const { prompt, expected } of triggers) {
       const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-drift-"));
       tempDirs.push(dir);
       const grandchildPidFile = join(dir, "gc.pid");
@@ -878,9 +943,9 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       try {
         const session = await provider.createSession({ context: { mode: "code-review", patch: "" } });
         const msgs: AIMessage[] = [];
-        for await (const msg of session.query(trigger)) msgs.push(msg);
+        for await (const msg of session.query(prompt)) msgs.push(msg);
         const err = msgs.find((m) => m.type === "error");
-        expect(err?.type === "error" && err.error).toContain("left read-only mode");
+        expect(err?.type === "error" && err.error).toContain(expected);
         expect(msgs.some((m) => m.type === "result")).toBe(false);
         await until(() => existsSync(grandchildPidFile));
         const pid = Number(readFileSync(grandchildPidFile, "utf8").trim());
@@ -890,15 +955,16 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
         provider.dispose();
       }
     }
-  }, 15_000);
+  }, 20_000);
 
-  test("surfaces a violation that happens between turns and re-sends review context on restart after violation or crash", async () => {
+  test("surfaces a violation that happens between turns and re-sends review context + reset notice after violation, crash, or failed restart", async () => {
     const dir = mkdtempSync(join(tmpdir(), "plannotator-agy-between-"));
     tempDirs.push(dir);
     const promptLog = join(dir, "prompts.log");
+    const failOnceFlag = join(dir, "fail-once");
     const provider = new AntigravitySDKProvider({
       type: "antigravity-sdk",
-      agyExecutablePath: makeFakeAgy({ promptLogFile: promptLog }),
+      agyExecutablePath: makeFakeAgy({ promptLogFile: promptLog, failOnceFlagFile: failOnceFlag }),
       cwd: process.cwd(),
     });
     try {
@@ -916,7 +982,7 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       const promptCountBefore = readFileSync(promptLog, "utf8").trim().split("\n").length;
       const t2: AIMessage[] = [];
       for await (const msg of session.query("CHECK_CONTEXT")) t2.push(msg);
-      expect(t2.some((m) => m.type === "error" && m.error.includes("left read-only mode"))).toBe(true);
+      expect(t2.some((m) => m.type === "error" && m.error.includes('switched to its "auto" mode'))).toBe(true);
       expect(readFileSync(promptLog, "utf8").trim().split("\n").length).toBe(promptCountBefore);
 
       // Turn 3 restarts fresh and must re-send the review context + a reset notice.
@@ -925,16 +991,21 @@ describe.if(posix)("AntigravitySDKProvider subprocess flow", () => {
       expect(t3.some((m) => m.type === "notice" && m.notice.includes("restarted"))).toBe(true);
       expect(t3.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("hasCtx=true");
 
-      // After a mid-session crash, the restarted process also re-sends review context + notice.
+      // After a crash whose first restart attempt fails, the later fresh session still emits the reset notice + context.
       const crash1: AIMessage[] = [];
       for await (const msg of session.query("CRASH_AFTER_TURN")) crash1.push(msg);
       expect(crash1.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("hasCtx=false");
       await new Promise((r) => setTimeout(r, 120));
 
-      const crash2: AIMessage[] = [];
-      for await (const msg of session.query("CHECK_CONTEXT")) crash2.push(msg);
-      expect(crash2.some((m) => m.type === "notice" && m.notice.includes("restarted"))).toBe(true);
-      expect(crash2.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("hasCtx=true");
+      writeFileSync(failOnceFlag, "1");
+      const failedRestart: AIMessage[] = [];
+      for await (const msg of session.query("CHECK_CONTEXT")) failedRestart.push(msg);
+      expect(failedRestart.some((m) => m.type === "error")).toBe(true);
+
+      const recovered: AIMessage[] = [];
+      for await (const msg of session.query("CHECK_CONTEXT")) recovered.push(msg);
+      expect(recovered.some((m) => m.type === "notice" && m.notice.includes("restarted"))).toBe(true);
+      expect(recovered.filter((m) => m.type === "text_delta").map((m) => m.delta).join("")).toBe("hasCtx=true");
     } finally {
       provider.dispose();
     }
