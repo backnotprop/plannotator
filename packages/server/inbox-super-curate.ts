@@ -50,7 +50,6 @@ import type {
   InboxSuperEventLedger,
   InboxSuperWaitingCurateEntry,
 } from "./inbox-super-ledger";
-import { superReaderAllowed } from "./inbox-super-reader";
 
 export const SUPER_CURATE_MAX_PER_HOUR = 60;
 export const SUPER_CURATE_HOUR_MS = 60 * 60 * 1000;
@@ -245,30 +244,6 @@ export interface SuperCurateDeps {
   log?: (line: string) => void;
 }
 
-/**
- * The waiting queue after `sent` went to a reader. A sent entry leaves only as it was sent (same version, same count);
- * one updated meanwhile (a newer version, or more arrivals coalesced into it) stays, under a new id so its own verdict
- * never meets the sent one's, counting only the arrivals the reader has not seen.
- */
-export function keepNewerWaiting(
-  latest: readonly InboxSuperWaitingCurateEntry[],
-  sent: readonly InboxSuperWaitingCurateEntry[],
-): InboxSuperWaitingCurateEntry[] {
-  const sentById = new Map(sent.map((entry) => [entry.id, entry]));
-  const out: InboxSuperWaitingCurateEntry[] = [];
-  for (const entry of latest) {
-    const was = sentById.get(entry.id);
-    if (!was) {
-      out.push(entry);
-      continue;
-    }
-    const sameVersion = (entry.event.version ?? entry.event.occurred_at) === (was.event.version ?? was.event.occurred_at);
-    if (sameVersion && entry.count === was.count) continue;
-    out.push({ ...entry, id: inboxId("sev"), count: Math.max(1, entry.count - was.count) });
-  }
-  return out;
-}
-
 function curateCommandOf(superName: string, batchId: string, promptText: string, eventCount: number): InboxReplyCommand {
   const notice = `Super Thread "${superName}": ${eventCount} ${eventCount === 1 ? "event" : "events"} to curate`;
   return {
@@ -450,9 +425,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       const waiting = ledger.getWaitingCurate(record.id);
       if (waiting.length === 0) return;
 
-      // A reader that may not read outside text (inbox-super-reader.ts), saved before it was refused, counts as none.
-      const resolved = resolveRecordCurator(record);
-      const curator = superReaderAllowed(resolved) ? resolved : null;
+      const curator = resolveRecordCurator(record);
       if (!curator) {
         // Misconfigured record without a curator target: route through the pacer immediately (never blocked by cap).
         ledger.setWaitingCurate(record.id, []);
@@ -471,7 +444,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         failSafeSurfaceBatch(
           record,
           waiting.map((item) => ({ event: item.event, count: item.count, ticketId: item.id })),
-          "Reading agent unavailable (session ended) — brought as-is.",
+          `Reading agent unavailable (session ${curator.session} ended) — brought as-is.`,
         );
         return;
       }
@@ -517,8 +490,9 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         const freshRec = deps.getRecord(record.id);
         if (!deps.on() || !freshRec || !freshRec.enabled || freshRec.reach !== "needs_me") return;
 
-        // Re-read waiting in case more events arrived during the async delivery call: a newer version stays waiting.
-        const latestWaiting = keepNewerWaiting(ledger.getWaitingCurate(record.id), batch);
+        // Re-read waiting in case more events arrived during the async delivery call.
+        const batchIds = new Set(batch.map((b) => b.id));
+        const latestWaiting = ledger.getWaitingCurate(record.id).filter((w) => !batchIds.has(w.id));
         ledger.setWaitingCurate(record.id, latestWaiting);
 
         if (!deliverResult.ok) {
@@ -595,9 +569,8 @@ export function createSuperCurator(deps: SuperCurateDeps) {
           return;
         }
 
-        // Remove `item` from waiting only after `startEphemeral` settled and the thread is still active, and only as it
-        // was sent: an update that arrived while the reader started stays waiting for a reader of its own.
-        const remaining = keepNewerWaiting(ledger.getWaitingCurate(record.id), [item]);
+        // Remove `item` from waiting only after `startEphemeral` settled and the thread is still active.
+        const remaining = ledger.getWaitingCurate(record.id).filter((w) => w.id !== item.id);
         ledger.setWaitingCurate(record.id, remaining);
 
         if (!startRes.ok) {

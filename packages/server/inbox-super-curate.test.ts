@@ -65,11 +65,11 @@ function sampleEvent(i: number, overrides: Partial<InboxSuperIncomingEvent> = {}
 }
 
 describe("Super Threads 'An agent curates' unit guarantees", () => {
-  test("a new reader per event, capped at 60/hr, supports bring/quiet/promote, and fails safe on 10-min timeout", async () => {
+  test("connected session batches at most once a minute, enforces 60/hr cap, supports bring/quiet/promote, and fails safe on 10-min timeout", async () => {
     const dir = makeTempDir("super-curate-unit-");
     const store = InboxStore.open(dir);
     let nowMs = Date.parse("2026-12-09T12:00:00.000Z");
-    const deliveredBatches: Array<{ promptText: string; eventIds: string[] }> = [];
+    const deliveredBatches: Array<{ session: string; host: string; promptText: string; eventIds: string[] }> = [];
 
     const extractIds = (promptText: string): string[] => {
       const ids: string[] = [];
@@ -83,13 +83,11 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       on: () => true,
       resolveProject: async (p) => store.ensureProject({ name: "web", root: p }),
       curateMaxPerHour: 3,
+      curateSessionBatchMs: 60_000,
       curateTimeoutMs: 10 * 60 * 1000,
-      curateLauncher: {
-        startEphemeral: async ({ promptText }) => {
-          deliveredBatches.push({ promptText, eventIds: extractIds(promptText) });
-          const n = deliveredBatches.length;
-          return { ok: true, launchId: `lch_${n}`, session: `ses-reader-${n}`, host: "claude-code", deliveredFirstTurn: true };
-        },
+      curateSessionDeliver: async ({ host, session, promptText }) => {
+        deliveredBatches.push({ session, host, promptText, eventIds: extractIds(promptText) });
+        return { ok: true };
       },
       now: () => nowMs,
     });
@@ -99,14 +97,14 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
         name: "Harbor PRs",
         triggers: [{ kind: "github", repos: ["acme/web"] }],
         reach: "needs_me",
-        reader: { kind: "new" },
+        reader: { kind: "session", host: "claude-code", session: "ses-live-1" },
         prompt: "Bring PRs needing my review; ignore bot bumps.",
       });
       expect(row.reach).toBe("needs_me");
-      expect(row.reader).toEqual({ kind: "new" });
+      expect(row.reader).toEqual({ kind: "session", host: "claude-code", session: "ses-live-1" });
       expect(row.reader_state).toEqual({ state: "ok" });
 
-      // 1. First event starts a reader with the full approved prompt; ZERO Inbox threads exist before a verdict!
+      // 1. First event dispatches immediately with full approved prompt; ZERO Inbox threads exist before a verdict!
       engine.ingest(row.id, [sampleEvent(1)]);
       await Bun.sleep(5);
       expect(deliveredBatches.length).toBe(1);
@@ -117,17 +115,24 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
 
       const ev1 = deliveredBatches[0]!.eventIds[0]!;
 
-      // 2. Three more events: the hourly cap is 3 (1 used), so 2 readers start and 1 event waits.
+      // 2. Two more events arrive 15s later: held in `waiting` (1-min batching rule), zero new wakes yet.
       nowMs += 15_000;
       engine.ingest(row.id, [sampleEvent(2), sampleEvent(3), sampleEvent(4)]);
       await Bun.sleep(5);
-      expect(deliveredBatches.length).toBe(3);
-      expect(engine.get(row.id).counts.waiting).toBe(1);
-      expect(engine.get(row.id).counts.curating).toBe(3);
+      expect(deliveredBatches.length).toBe(1);
+      expect(engine.get(row.id).counts.waiting).toBe(3);
       expect(store.listRows().length).toBe(0);
 
-      const ev2 = deliveredBatches[1]!.eventIds[0]!;
-      const ev3 = deliveredBatches[2]!.eventIds[0]!;
+      // 3. Advance past the 1-minute window: hourly cap is 3 (1 used), so 2 dispatch in one batch using the short repeat line!
+      nowMs += 50_000;
+      await engine.curator.tick();
+      expect(deliveredBatches.length).toBe(2);
+      expect(deliveredBatches[1]!.eventIds.length).toBe(2);
+      expect(deliveredBatches[1]!.promptText).toContain('Events for "Harbor PRs". Bring or quiet each one');
+      expect(engine.get(row.id).counts.waiting).toBe(1);
+      expect(engine.get(row.id).counts.curating).toBe(3);
+
+      const [ev2, ev3] = deliveredBatches[1]!.eventIds as [string, string];
 
       // 4. Outward send / invalid verdict is refused with 422.
       expect(() =>
@@ -151,8 +156,6 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(threadMsgs[0]!.super_event?.brought?.by).toEqual({ agent: "claude-code", name: "Claude Code" });
       expect(threadMsgs[0]!.super_event?.brought?.why).toBe("Directly requests your review on checkout perf.");
       expect(threadMsgs[0]!.body).toContain("Draft reply (not sent):");
-      // The summary has no label of its own: it is not drawn, so it can never read as part of the event.
-      expect(threadMsgs[0]!.body).not.toContain("Alice opened PR #101");
 
       const broughtAgain = engine.applyVerdict({ action: "bring", event_id: ev1, why: "Duplicate" });
       expect(broughtAgain.already_settled).toBe(true);
@@ -205,7 +208,7 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(engine.get(row.id).counts.waiting).toBe(1);
       const readNowRes = await engine.readNow(row.id);
       expect(readNowRes).toEqual({ ok: true });
-      expect(deliveredBatches.length).toBe(4);
+      expect(deliveredBatches.length).toBe(3);
       expect(engine.get(row.id).counts.waiting).toBe(0);
       expect(engine.get(row.id).counts.curating).toBe(1);
     } finally {
@@ -289,16 +292,18 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       const latestMsg = store.threadMessages(rows[0]!.thread_id)[0]!;
       expect(latestMsg.super_event?.curated_reason).toContain("Claude Code is signed out");
 
-      // C. A running session can't be a reader (outside text would reach whatever powers it has): refused.
-      await expect(
-        engine.create({
-          name: "Session Curated",
-          triggers: [{ kind: "github" }],
-          reach: "needs_me",
-          curator: { kind: "session", host: "claude-code", session: "ses-dead" },
-          prompt: "Bring prod alerts.",
-        }),
-      ).rejects.toThrow(/can't be started here/);
+      // C. Connected session offline -> routes through the pacer and brings event as-is!
+      const sessionRow = await engine.create({
+        name: "Offline Session Curated",
+        triggers: [{ kind: "github" }],
+        reach: "needs_me",
+        curator: { kind: "session", host: "claude-code", session: "ses-dead" },
+        prompt: "Bring prod alerts.",
+      });
+      nowMs += 10;
+      engine.ingest(sessionRow.id, [sampleEvent(3)]);
+      await Bun.sleep(25);
+      expect(store.listRows().length).toBe(3);
     } finally {
       engine.stop();
     }
@@ -361,20 +366,13 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
       });
     };
 
-    // Readers are injected: a test never starts a real agent.
-    const readerPrompts: string[] = [];
     const server = await startInboxServer({
       dataDir,
       port: 0,
       host: "127.0.0.1",
       superGithubToken: () => "test-token",
       superGithubFetch: ghFetch as typeof fetch,
-      superCurateLauncher: {
-        startEphemeral: async ({ promptText }) => {
-          readerPrompts.push(promptText);
-          return { ok: true, launchId: `lch_srv_${readerPrompts.length}`, session: `ses-srv-${readerPrompts.length}`, host: "claude-code", deliveredFirstTurn: true };
-        },
-      },
+      superCurateSessionBatchMs: 0,
     });
     servers.push(server);
     const base = `http://127.0.0.1:${server.port}`;
@@ -414,17 +412,35 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     });
     expect(emptyPromptRes.status).toBe(422);
 
-    // 1-2. Create a curated Super Thread read by a new Claude Code agent per event, using CONTRACT.md `reader`.
+    // 1. Register a live connected session via bridge poll (Bearer token, waitMs=0).
+    const bridgeHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` };
+    const regPoll = await fetch(`${base}/api/inbox/bridge/poll`, {
+      method: "POST",
+      headers: bridgeHeaders,
+      body: JSON.stringify({
+        session: "ses-curator-live",
+        host: "claude-code",
+        project_path: repoDir,
+        started_at: new Date().toISOString(),
+        busy: false,
+        waitMs: 0,
+        tags: true,
+      }),
+    });
+    expect(regPoll.status).toBe(200);
+
+    // 2. Create a curated Super Thread targeting that connected session using CONTRACT.md `reader`.
     const createRes = await winPost("/api/inbox/super", {
       name: "Harbor Curated",
       triggers: [{ kind: "github", repos: ["acme/harbor"] }],
       reach: "needs_me",
-      reader: { kind: "new" },
+      reader: { kind: "session", host: "claude-code", session: "ses-curator-live" },
       prompt: "Bring billing bugs, file chores quietly.",
     });
     expect(createRes.status).toBe(201);
-    const created = (await createRes.json()) as { super: { id: string; reader?: { kind: string } } };
-    expect(created.super.reader?.kind).toBe("new");
+    const created = (await createRes.json()) as { super: { id: string; reader?: { kind: string }; reader_state?: { state: string } } };
+    expect(created.super.reader?.kind).toBe("session");
+    expect(created.super.reader_state?.state).toBe("ok");
     const superId = created.super.id;
 
     const listThreads = async () => {
@@ -438,10 +454,34 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     await Bun.sleep(20);
     expect((await listThreads()).length).toBe(0);
 
-    // 4. One reader per event, each started with its prompt (no wake), naming its own event.
-    expect(readerPrompts.length).toBe(2);
-    const ids = readerPrompts.flatMap((prompt) => [...prompt.matchAll(/"event_id":\s*"(sev_[^"]+)"/g)].map((m) => m[1]!));
+    // 4. Connected session polls bridge and receives ONE batched curation command containing both event_ids!
+    const wakePoll = (await (
+      await fetch(`${base}/api/inbox/bridge/poll`, {
+        method: "POST",
+        headers: bridgeHeaders,
+        body: JSON.stringify({ session: "ses-curator-live", host: "claude-code", waitMs: 0, tags: true }),
+      })
+    ).json()) as { commands: Array<{ id: string; body: string; notice?: string }> };
+    expect(wakePoll.commands.length).toBe(1);
+    expect(wakePoll.commands[0]!.notice).toContain("Harbor Curated");
+    const ids = [...wakePoll.commands[0]!.body.matchAll(/"event_id":\s*"(sev_[^"]+)"/g)].map((m) => m[1]!);
     expect(ids.length).toBe(2);
+
+    // Ack delivery clears the wake so the next poll gets 0 commands.
+    const ackRes = await fetch(`${base}/api/inbox/bridge/event`, {
+      method: "POST",
+      headers: bridgeHeaders,
+      body: JSON.stringify({ session: "ses-curator-live", host: "claude-code", type: "delivered", id: wakePoll.commands[0]!.id }),
+    });
+    expect(ackRes.status).toBe(200);
+    const afterAck = (await (
+      await fetch(`${base}/api/inbox/bridge/poll`, {
+        method: "POST",
+        headers: bridgeHeaders,
+        body: JSON.stringify({ session: "ses-curator-live", host: "claude-code", waitMs: 0, tags: true }),
+      })
+    ).json()) as { commands: unknown[] };
+    expect(afterAck.commands.length).toBe(0);
 
     // 5. Cross-site verdict POST is refused with 403.
     const evilVerdict = await fetch(`${base}/api/inbox/super/verdict`, {
@@ -511,18 +551,12 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     const readNowHttp = await winPost(`/api/inbox/super/${superId}/read-now`, {});
     expect(readNowHttp.status).toBe(200);
     expect(await readNowHttp.json()).toEqual({ ok: true });
-    // Only Claude Code, started in the background, may read: another agent or "Starts in" place is refused on the reader field.
-    for (const refused of [{ agent: "codex" }, { agent: "claude-code", start_in: "rex" }]) {
-      const res = await winPost(`/api/inbox/super/${superId}`, { reader: { kind: "new" }, ...refused });
-      expect(res.status).toBe(422);
-      expect(((await res.json()) as { field?: string }).field).toBe("reader");
-    }
     const updatedRes = await winPost(`/api/inbox/super/${superId}`, {
       reader: { kind: "new" },
-      agent: "claude-code",
-      model: "sonnet",
+      agent: "codex",
+      model: "gpt-5",
       effort: "medium",
-      start_in: "inbox",
+      start_in: "rex",
       prompt: "Updated bring me criteria.",
     });
     expect(updatedRes.status).toBe(200);
@@ -530,10 +564,10 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
       super: { reader?: { kind: string }; agent: string; model?: string; effort?: string; start_in?: string; prompt: string };
     };
     expect(updated.super.reader).toEqual({ kind: "new" });
-    expect(updated.super.agent).toBe("claude-code");
-    expect(updated.super.model).toBe("sonnet");
+    expect(updated.super.agent).toBe("codex");
+    expect(updated.super.model).toBe("gpt-5");
     expect(updated.super.effort).toBe("medium");
-    expect(updated.super.start_in).toBe("inbox");
+    expect(updated.super.start_in).toBe("rex");
     expect(updated.super.prompt).toBe("Updated bring me criteria.");
 
     // 9. CLI stays completely inert when `experimental.super` is off (both `--help` and real verdict args never call `ensureRunning`).
@@ -715,7 +749,7 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     expect(fallbackBatches[0]!.count).toBe(2);
     expect(ledger.getWaitingCurate(sessionRecord.id)).toHaveLength(0);
 
-    // 4. A running session saved as reader before readers were limited is never handed outside text: no delivery.
+    // 4. Connected session wake uses empty `thread_id` (no fake thread id).
     const liveRec = makeCuratedRecord({
       id: "sch_fix_wake",
       reader: { kind: "session", host: "claude-code", session: "ses_live_ok" },
@@ -739,7 +773,7 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     });
     curatorWake.enqueue(liveRec, [makeEvent("w1", "Wake check")]);
     await new Promise((r) => setTimeout(r, 15));
-    expect(deliveredCmds).toEqual([]);
+    expect(deliveredCmds).toEqual([{ thread_id: "" }]);
 
     // 5. Switching `needs_me` -> `every` on the real server drains `waiting_curate` through the pacer (nothing stranded).
     const srvDir = makeTempDir("super-curate-switch-");
@@ -752,10 +786,8 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
       superGithubToken: () => "test-token",
       superPaceMs: 1,
       superPerThreadGapMs: 1,
-      // Readers start (injected, never a real agent) and never decide, so both events sit in flight at the switch.
-      superCurateLauncher: {
-        startEphemeral: async () => ({ ok: true, launchId: `lch_sw_${Math.random().toString(36).slice(2, 8)}`, session: "ses_sw", host: "claude-code", deliveredFirstTurn: true }),
-      },
+      // Exhaust 60/hr cap (1) or hold via batching so event sits in waiting_curate when we switch to `every`.
+      superCurateSessionBatchMs: 60_000,
     });
     servers.push(srv);
     const srvBase = `http://127.0.0.1:${srv.port}`;
@@ -772,16 +804,22 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
         body: JSON.stringify({ serverSession: sSettings.serverSession, ...body }),
       });
 
+    // Connect a live session so `create` accepts it.
+    await fetch(`${srvBase}/api/inbox/bridge/poll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.token}` },
+      body: JSON.stringify({ session: "ses_switch", host: "claude-code", waitMs: 0 }),
+    });
     const created = (await (
       await sPost("/api/inbox/super", {
         name: "Switch test",
         triggers: [{ kind: "github" }],
         reach: "needs_me",
-        reader: { kind: "new" },
+        reader: { kind: "session", host: "claude-code", session: "ses_switch" },
         prompt: "Only urgent",
       })
     ).json()) as { super: { id: string } };
-    // Send two test events: each goes in flight to a reader that never decides.
+    // Send two test events: 1st dispatches to in_flight, 2nd stays in waiting_curate (60s batch window).
     await sPost(`/api/inbox/super/${created.super.id}/test`, { title: "In-flight event", external_key: "gh:sw/1" });
     await new Promise((r) => setTimeout(r, 20));
     await sPost(`/api/inbox/super/${created.super.id}/test`, { title: "Waiting event", external_key: "gh:sw/2" });

@@ -6268,8 +6268,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A launched Vibe session's items held while the engine did not exist yet (left from before a restart) go now.
   void vibeWake.sweep();
   void antigravityStartedWake.sweep();
-  // Super Thread readers left from before a restart or a crash: kept to be stopped later, or stopped and cleaned now.
-  void launch.sweepReaders().catch(() => {});
   // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
   setLoginPathFolders(() => launch.loginPath());
   // Claude Code's floor: a Claude Code session that polled since the start counts it new enough, and the `claude` asked
