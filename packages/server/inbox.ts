@@ -251,7 +251,10 @@ import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
+import { childPath } from "@plannotator/shared/child-env";
+import { fileVault, spawnVaultRun, systemSecretVault, type InboxSecretVault } from "./inbox-secret-vault";
 import { createInboxSuperThreads, type InboxSuperThreads } from "./inbox-super";
+import type { ComposioFetch } from "./inbox-super-composio";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
@@ -693,10 +696,13 @@ export interface InboxServerOptions {
   windowGraceMs?: number;
   /** Tests: the clock (epoch ms) send_message's "not read since" line reads (packages/server/inbox-session-reads.ts). Default: the wall clock. */
   mcpNow?: () => number;
-  /** Tests: injected Super Threads GitHub token/fetch and pacing controls (never run real `gh` or hit GitHub). */
+  /** Tests: injected Super Threads GitHub/Composio fetch and pacing controls (never run real `gh` or hit external APIs). */
   superGithubToken?: GitHubTokenResolver;
   superGithubFetch?: GitHubFetch;
   superGithubApiBase?: string;
+  superComposioFetch?: ComposioFetch;
+  superComposioApiBase?: string;
+  superComposioVault?: InboxSecretVault;
   superPaceMs?: number;
   superPerThreadGapMs?: number;
   superBurstThreshold?: number;
@@ -6278,6 +6284,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     log: (line) => process.stderr.write(`${line}\n`),
   });
+  const composioSandbox = !!process.env.PLANNOTATOR_TEST_SANDBOX;
+  const composioVault =
+    options.superComposioVault ??
+    (composioSandbox
+      ? fileVault(join(dataDir, "inbox", "secrets"))
+      : systemSecretVault({
+          platform: process.platform,
+          dir: join(dataDir, "inbox", "secrets"),
+          run: spawnVaultRun,
+          env: process.env,
+          which: (cmd) => Bun.which(cmd, { PATH: childPath() }) ?? null,
+        }));
+  const composioFetch: ComposioFetch | undefined =
+    options.superComposioFetch ??
+    (composioSandbox
+      ? async () => {
+          throw new Error("Composio network fetch is disabled in test sandbox without superComposioFetch.");
+        }
+      : undefined);
   superThreads = createInboxSuperThreads({
     dataDir,
     store,
@@ -6286,6 +6311,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     githubToken: options.superGithubToken,
     githubFetch: options.superGithubFetch,
     githubApiBase: options.superGithubApiBase,
+    composioVault,
+    composioFetch,
+    composioApiBase: options.superComposioApiBase,
     paceMs: options.superPaceMs,
     perThreadGapMs: options.superPerThreadGapMs,
     burstDigestThreshold: options.superBurstThreshold,
@@ -8812,7 +8840,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
-        const answer = await superThreadsRoute(req, path, { superThreads: superThreads!, on: superThreadsOn, serverSession, json, readBody, farWindow });
+        const answer = await superThreadsRoute(req, path, { superThreads: superThreads!, on: superThreadsOn, serverSession, json, readBody, via, farWindow });
         if (answer) return answer;
       }
       // Voice dictation (inbox-voice.ts). A read here can start a `codex`, so another site's is refused too.

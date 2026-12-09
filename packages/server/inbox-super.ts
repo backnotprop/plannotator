@@ -20,8 +20,16 @@ import { basename, join } from "node:path";
 import type { InboxScheduledFolder, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import {
   inboxId,
+  type InboxComposioAccount,
+  type InboxComposioConnectLink,
+  type InboxComposioKeyState,
+  type InboxComposioToolkit,
+  type InboxComposioTriggerType,
   type InboxMessage,
   type InboxProject,
+  type InboxSuperComposioFilters,
+  type InboxSuperComposioStatus,
+  type InboxSuperComposioTrigger,
   type InboxSuperCountEntry,
   type InboxSuperDryRunResult,
   type InboxSuperGitHubStatus,
@@ -37,6 +45,18 @@ import {
 export type { InboxSuperDryRunResult, InboxSuperPollResult };
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { createComposioKeyStore, type ComposioKeyStore } from "./inbox-composio-key";
+import type { InboxSecretVault } from "./inbox-secret-vault";
+import {
+  computeComposioPollSeconds,
+  createComposioClient,
+  displayNameForToolkit,
+  escapeComposioMarkdown,
+  filterComposioEvents,
+  safeExternalUrl,
+  sourceForToolkit,
+  type ComposioFetch,
+} from "./inbox-super-composio";
 import { createDayFileSuperLedger, type InboxSuperEventLedger } from "./inbox-super-ledger";
 import { createSuperPacer, type InboxSuperPacer, type PacedSuperEmission } from "./inbox-super-pacer";
 import {
@@ -74,12 +94,21 @@ const NAME_MAX = 80;
 const ICON_MAX = 40;
 const MAX_REPOS = 50;
 const MAX_REASONS = 20;
+const MAX_COMPOSIO_TRIGGERS = 20;
+const MAX_COMPOSIO_CONFIG_BYTES = 16_384;
 const DIGEST_MAX_LINES = 30;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const REASON_RE = /^[a-z][a-z0-9_]{0,39}$/;
+const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
+const COMPOSIO_ACCOUNTS_CACHE_MS = 6 * 60 * 60 * 1000;
+const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
+const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
+const COMPOSIO_MAX_BACKOFF_SECONDS = 1_800;
 const GITHUB_SOURCE_KEY = "github:notifications";
+const COMPOSIO_SOURCE_KEY = "composio:triggers";
 
 export function createInboxSuperThreads(deps: {
   dataDir: string;
@@ -92,6 +121,10 @@ export function createInboxSuperThreads(deps: {
   ghInstalled?: () => boolean;
   githubFetch?: GitHubFetch;
   githubApiBase?: string;
+  composioKeyStore?: ComposioKeyStore;
+  composioVault?: InboxSecretVault;
+  composioFetch?: ComposioFetch;
+  composioApiBase?: string;
   paceMs?: number;
   perThreadGapMs?: number;
   burstDigestThreshold?: number;
@@ -109,15 +142,39 @@ export function createInboxSuperThreads(deps: {
     ghInstalled: deps.ghInstalled,
     now,
   });
+  let composioAccountsCache: { at: number; accounts: InboxComposioAccount[] } | null = null;
+  const composioKey =
+    deps.composioKeyStore ??
+    createComposioKeyStore({
+      dataDir: deps.dataDir,
+      vault: deps.composioVault,
+    });
+  const composioClient = createComposioClient({
+    dataDir: deps.dataDir,
+    apiKey: () => composioKey.apiKey(),
+    fetchImpl: deps.composioFetch,
+    apiBase: deps.composioApiBase,
+    now,
+  });
   const countThrottleMs = Math.max(0, deps.countThrottleMs ?? COUNT_EMIT_MIN_MS);
 
   let githubPollInflight: Promise<
+    Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }>
+  > | null = null;
+  let composioPollInflight: Promise<
     Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }>
   > | null = null;
   const savedCursor = ledger.sourceCursor(GITHUB_SOURCE_KEY);
   const savedRetryMs = savedCursor.retry_at ? Date.parse(savedCursor.retry_at) : NaN;
   let githubRateLimitedUntil = Number.isFinite(savedRetryMs) && savedRetryMs > now() ? savedRetryMs : 0;
   let githubNextPollAt = githubRateLimitedUntil;
+
+  const savedComposioCursor = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
+  const savedComposioRetryMs = savedComposioCursor.retry_at ? Date.parse(savedComposioCursor.retry_at) : NaN;
+  let composioRateLimitedUntil = Number.isFinite(savedComposioRetryMs) && savedComposioRetryMs > now() ? savedComposioRetryMs : 0;
+  let composioNextPollAt = composioRateLimitedUntil;
+  let composioAuthBlocked = savedComposioCursor.last_error_code === "key_rejected";
+  let composioConsecutiveErrors = 0;
   let lastPruneAt = 0;
   let pendingResumed = false;
 
@@ -156,7 +213,15 @@ export function createInboxSuperThreads(deps: {
   });
 
   const hasTriggers = (record: InboxScheduledThread): boolean => Array.isArray(record.triggers) && record.triggers.length > 0;
-  const githubTriggerOf = (record: InboxScheduledThread) => record.triggers?.find((t) => t.kind === "github") ?? null;
+  const githubTriggerOf = (record: InboxScheduledThread) =>
+    record.triggers?.find((t): t is Extract<InboxSuperTrigger, { kind: "github" }> => t.kind === "github") ?? null;
+  const composioTriggerOf = (record: InboxScheduledThread): InboxSuperComposioTrigger | null =>
+    record.triggers?.find((t): t is InboxSuperComposioTrigger => t.kind === "composio") ?? null;
+
+  const safeEventUrl = (event: InboxSuperIncomingEvent): string | undefined => {
+    if (!event.url) return undefined;
+    return event.source === "github" ? safeGitHubUrl(event.url) : safeExternalUrl(event.url);
+  };
 
   const found = (id: string): InboxScheduledThread => {
     const record = store.scheduledThread(id);
@@ -167,10 +232,10 @@ export function createInboxSuperThreads(deps: {
   /**
    * Resolve the project for a surfaced message:
    * - Explicit project or folder bound on the Super Thread -> that real project.
-   * - Unbound Super Thread -> hidden backing project named for the real repo (or source),
+   * - Unbound Super Thread -> hidden backing project named for the real repo or app,
    *   so it never appears under sidebar Projects and never leaks `"in super"`.
    */
-  const projectFor = (record: InboxScheduledThread, eventRepo?: string): string => {
+  const projectFor = (record: InboxScheduledThread, eventRepo?: string, eventToolkitName?: string): string => {
     if ("project_id" in record.folder && store.project(record.folder.project_id)) return record.folder.project_id;
     if ("path" in record.folder) {
       const root = (record.folder as { path: string }).path;
@@ -179,10 +244,18 @@ export function createInboxSuperThreads(deps: {
       return store.ensureProject({ name: basename(root) || root, root }).id;
     }
     const ghTrigger = githubTriggerOf(record);
-    const repoLabel =
-      (eventRepo && sanitizePlainText(eventRepo, 120)) ||
-      (ghTrigger?.repos && ghTrigger.repos.length === 1 ? ghTrigger.repos[0]! : null);
-    const label = repoLabel || "GitHub";
+    const compTrigger = composioTriggerOf(record);
+    let label: string;
+    if (compTrigger) {
+      label =
+        (eventToolkitName && sanitizePlainText(eventToolkitName, 80)) ||
+        displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
+    } else {
+      const repoLabel =
+        (eventRepo && sanitizePlainText(eventRepo, 120)) ||
+        (ghTrigger?.repos && ghTrigger.repos.length === 1 ? ghTrigger.repos[0]! : null);
+      label = repoLabel || "GitHub";
+    }
     const slug = label.toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
     return store.ensureProject({
       name: label,
@@ -199,12 +272,13 @@ export function createInboxSuperThreads(deps: {
     const shown = events.slice(0, DIGEST_MAX_LINES);
     const overflow = events.length - shown.length;
     const lines = [
-      `**${totalCount} new events** from ${escapeMarkdownText(record.name, NAME_MAX)} (collapsed to keep your Inbox calm):`,
+      `**${totalCount} new events** from ${escapeComposioMarkdown(record.name, NAME_MAX)} (collapsed to keep your Inbox calm):`,
       "",
       ...shown.map(({ event, count }) => {
         const suffix = count > 1 ? ` (×${count})` : "";
-        const safeTitle = escapeMarkdownText(event.title, 160);
-        return event.url ? `- [${safeTitle}](${safeGitHubUrl(event.url)})${suffix}` : `- ${safeTitle}${suffix}`;
+        const safeTitle = escapeComposioMarkdown(event.title, 160);
+        const link = safeEventUrl(event);
+        return link ? `- [${safeTitle}](${link})${suffix}` : `- ${safeTitle}${suffix}`;
       }),
     ];
     if (overflow > 0) lines.push(`- _…and ${overflow} more_`);
@@ -219,7 +293,8 @@ export function createInboxSuperThreads(deps: {
     if (!deps.on()) return null;
     const record = store.scheduledThread(emission.super_thread_id);
     if (!record || record.deleted_at || !hasTriggers(record)) return null;
-    const grouping: InboxSuperGrouping = record.grouping ?? (githubTriggerOf(record) ? "per_item" : "rolling");
+    const grouping: InboxSuperGrouping =
+      record.grouping ?? (githubTriggerOf(record) || composioTriggerOf(record) ? "per_item" : "rolling");
 
     if (emission.kind === "digest") {
       const lead = emission.events[0]!.event;
@@ -230,7 +305,7 @@ export function createInboxSuperThreads(deps: {
       const digestHash = createHash("sha256").update(digestSig).digest("hex").slice(0, 16);
       const digestKey = `sup:digest:${record.id}:${digestHash}`;
       const uniqueRepos = new Set(emission.events.map(({ event }) => event.repo).filter(Boolean));
-      const projectId = projectFor(record, uniqueRepos.size === 1 ? [...uniqueRepos][0] : undefined);
+      const projectId = projectFor(record, uniqueRepos.size === 1 ? [...uniqueRepos][0] : undefined, lead.toolkit_name);
       const targetThreadId = record.thread_id && store.message(record.thread_id) ? record.thread_id : null;
       const { message, replayed } = store.writeSuperLine({
         project_id: projectId,
@@ -243,6 +318,8 @@ export function createInboxSuperThreads(deps: {
         super_event: {
           super_id: record.id,
           source: lead.source,
+          ...(lead.toolkit ? { toolkit: lead.toolkit } : {}),
+          ...(lead.toolkit_name ? { toolkit_name: lead.toolkit_name } : {}),
           key: `digest:${record.id}`,
           count: emission.total_count,
           digest: true,
@@ -273,7 +350,7 @@ export function createInboxSuperThreads(deps: {
           });
         }
       } else {
-        // Even on a replayed digest, mark every item's version as seen so GitHub's next poll
+        // Even on a replayed digest, mark every item's version as seen so the next poll
         // does not re-ingest them.
         for (const item of emission.events) {
           ledger.markSeen(record.id, item.event.external_key, item.event.version ?? item.event.occurred_at, item.event.occurred_at);
@@ -290,7 +367,7 @@ export function createInboxSuperThreads(deps: {
       return existingItem.message_id ? store.message(existingItem.message_id) : null;
     }
 
-    const projectId = projectFor(record, event.repo);
+    const projectId = projectFor(record, event.repo, event.toolkit_name);
     const dayKey = `day:${event.occurred_at.slice(0, 10)}`;
     const lookupKey = grouping === "per_day" ? dayKey : event.external_key;
     const prevKey = ledger.lookupKey(record.id, lookupKey);
@@ -301,6 +378,7 @@ export function createInboxSuperThreads(deps: {
       targetThreadId = prevKey.thread_id;
     }
     const idempotencyKey = `sup:${record.id}:${event.external_key}:${version}`;
+    const safeUrl = safeEventUrl(event);
     const { message, replayed } = store.writeSuperLine({
       project_id: projectId,
       thread_id: targetThreadId,
@@ -312,8 +390,10 @@ export function createInboxSuperThreads(deps: {
       super_event: {
         super_id: record.id,
         source: event.source,
+        ...(event.toolkit ? { toolkit: event.toolkit } : {}),
+        ...(event.toolkit_name ? { toolkit_name: event.toolkit_name } : {}),
         key: event.external_key,
-        ...(event.url ? { url: safeGitHubUrl(event.url) } : {}),
+        ...(safeUrl ? { url: safeUrl } : {}),
         ...(count > 1 ? { count } : {}),
         name: record.name,
         grouping,
@@ -360,14 +440,116 @@ export function createInboxSuperThreads(deps: {
     log,
   });
 
-  /** Validate one trigger entry (Step 1: `github`). */
+  const parseStringList = (raw: unknown, field: string, maxItems: number, maxLen = 80): string[] | undefined => {
+    if (raw === undefined) return undefined;
+    if (!Array.isArray(raw) || !raw.every((item) => typeof item === "string")) {
+      throw new InboxError("validation_error", `${field}: list of strings.`, { field: "triggers" });
+    }
+    const cleaned = [...new Set(raw.map((s) => sanitizePlainText(s, maxLen)).filter(Boolean))];
+    if (cleaned.length > maxItems) {
+      throw new InboxError("validation_error", `${field}: at most ${maxItems} entries.`, { field: "triggers" });
+    }
+    return cleaned.length > 0 ? cleaned : undefined;
+  };
+
+  const parseComposioFilters = (raw: unknown): InboxSuperComposioFilters | undefined => {
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      throw new InboxError("validation_error", "triggers[].filters: must be an object.", { field: "triggers" });
+    }
+    const f = raw as Record<string, unknown>;
+    const out: InboxSuperComposioFilters = {};
+    if (f.mentions_only !== undefined) out.mentions_only = Boolean(f.mentions_only);
+    const channels = parseStringList(f.channels, "triggers[].filters.channels", 50, 80);
+    if (channels) out.channels = channels;
+    if (f.user_id !== undefined && f.user_id !== null && f.user_id !== "") {
+      if (typeof f.user_id !== "string") {
+        throw new InboxError("validation_error", "triggers[].filters.user_id: must be a string.", { field: "triggers" });
+      }
+      const clean = sanitizePlainText(f.user_id, 64);
+      if (clean) out.user_id = clean;
+    }
+    if (f.assigned_to !== undefined && f.assigned_to !== null && f.assigned_to !== "") {
+      if (typeof f.assigned_to !== "string") {
+        throw new InboxError("validation_error", "triggers[].filters.assigned_to: must be a string.", { field: "triggers" });
+      }
+      const clean = sanitizePlainText(f.assigned_to, 120);
+      if (clean) out.assigned_to = clean;
+    }
+    const teams = parseStringList(f.teams, "triggers[].filters.teams", 30, 40);
+    if (teams) out.teams = teams;
+    if (f.from_people_only !== undefined) out.from_people_only = Boolean(f.from_people_only);
+    const senders = parseStringList(f.senders, "triggers[].filters.senders", 50, 120);
+    if (senders) out.senders = senders;
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+
+  /** Validate one trigger entry (`github` or `composio`). */
   const parseOneTrigger = (value: unknown): InboxSuperTrigger => {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw new InboxError("validation_error", "triggers[]: { kind: 'github', repos?, reasons?, poll_seconds? }.", { field: "triggers" });
+      throw new InboxError("validation_error", "triggers[]: expected { kind: 'github' | 'composio', ... }.", { field: "triggers" });
     }
     const v = value as Record<string, unknown>;
+    if (v.kind === "composio") {
+      if (typeof v.toolkit !== "string" || !TOOLKIT_RE.test(v.toolkit.trim().toLowerCase())) {
+        throw new InboxError("validation_error", "triggers[].toolkit: lowercase app slug (e.g. 'slack', 'linear', 'stripe').", {
+          field: "triggers",
+        });
+      }
+      const toolkit = v.toolkit.trim().toLowerCase();
+      const toolkit_name =
+        typeof v.toolkit_name === "string" && v.toolkit_name.trim() ? sanitizePlainText(v.toolkit_name, 80) : undefined;
+      if (!Array.isArray(v.triggers) || v.triggers.length === 0 || !v.triggers.every((t) => typeof t === "string")) {
+        throw new InboxError("validation_error", "triggers[].triggers: non-empty list of Composio trigger slugs.", {
+          field: "triggers",
+        });
+      }
+      const cleanedTriggers = [...new Set(v.triggers.map((t) => t.trim()).filter(Boolean))];
+      if (cleanedTriggers.length === 0 || cleanedTriggers.length > MAX_COMPOSIO_TRIGGERS) {
+        throw new InboxError(
+          "validation_error",
+          `triggers[].triggers: 1 to ${MAX_COMPOSIO_TRIGGERS} trigger slugs.`,
+          { field: "triggers" },
+        );
+      }
+      for (const slug of cleanedTriggers) {
+        if (!COMPOSIO_TRIGGER_RE.test(slug)) {
+          throw new InboxError("validation_error", `triggers[].triggers: invalid trigger slug '${slug}'.`, { field: "triggers" });
+        }
+      }
+      let config: Record<string, unknown> | undefined;
+      if (v.config !== undefined && v.config !== null) {
+        if (typeof v.config !== "object" || Array.isArray(v.config)) {
+          throw new InboxError("validation_error", "triggers[].config: must be an object.", { field: "triggers" });
+        }
+        const serialized = JSON.stringify(v.config);
+        if (serialized.length > MAX_COMPOSIO_CONFIG_BYTES) {
+          throw new InboxError("validation_error", "triggers[].config: too large.", { field: "triggers" });
+        }
+        config = v.config as Record<string, unknown>;
+      }
+      const filters = parseComposioFilters(v.filters);
+      const poll_seconds =
+        v.poll_seconds === undefined
+          ? undefined
+          : typeof v.poll_seconds === "number" && Number.isFinite(v.poll_seconds) && v.poll_seconds >= 60
+            ? computeComposioPollSeconds(v.poll_seconds)
+            : (() => {
+                throw new InboxError("validation_error", "triggers[].poll_seconds: number >= 60.", { field: "triggers" });
+              })();
+      return {
+        kind: "composio",
+        toolkit,
+        ...(toolkit_name ? { toolkit_name } : {}),
+        triggers: cleanedTriggers,
+        ...(config && Object.keys(config).length > 0 ? { config } : {}),
+        ...(filters ? { filters } : {}),
+        ...(poll_seconds !== undefined ? { poll_seconds } : {}),
+      };
+    }
+
     if (v.kind !== "github") {
-      throw new InboxError("validation_error", "triggers[].kind: currently supports 'github'.", { field: "triggers" });
+      throw new InboxError("validation_error", "triggers[].kind: currently supports 'github' or 'composio'.", { field: "triggers" });
     }
     let repos: string[] | undefined;
     if (v.repos !== undefined) {
@@ -438,7 +620,7 @@ export function createInboxSuperThreads(deps: {
   };
 
   const parseGrouping = (value: unknown, triggers?: InboxSuperTrigger[]): InboxSuperGrouping => {
-    if (value === undefined) return triggers?.some((t) => t.kind === "github") ? "per_item" : "rolling";
+    if (value === undefined) return triggers?.some((t) => t.kind === "github" || t.kind === "composio") ? "per_item" : "rolling";
     if (value !== "rolling" && value !== "per_item" && value !== "per_day") {
       throw new InboxError("validation_error", "grouping: 'rolling', 'per_item', or 'per_day'.", { field: "grouping" });
     }
@@ -648,36 +830,560 @@ export function createInboxSuperThreads(deps: {
     return run;
   };
 
-  /** Poll on demand for one Super Thread (respecting GitHub's poll interval & fanning out to enabled siblings). */
+  /** Cached connected accounts lookup for Composio (15-min TTL; invalidated on key/connect/disconnect/fresh/401). */
+  const fetchComposioAccountsCached = async (fresh = false) => {
+    if (!fresh && composioAccountsCache && now() - composioAccountsCache.at < COMPOSIO_ACCOUNTS_CACHE_MS) {
+      return { ok: true as const, data: composioAccountsCache.accounts };
+    }
+    const res = await composioClient.listConnectedAccounts();
+    if (res.ok && res.data) {
+      composioAccountsCache = { at: now(), accounts: res.data };
+      composioAuthBlocked = false;
+      return { ok: true as const, data: res.data };
+    }
+    if (res.unauthorized) {
+      composioAccountsCache = null;
+      composioAuthBlocked = true;
+    }
+    return res;
+  };
+
+  /** Compute exponential backoff seconds for Composio transient failures (capped at 30 minutes). */
+  const composioBackoffSeconds = (baseSec: number): number => {
+    composioConsecutiveErrors = Math.min(composioConsecutiveErrors + 1, 6);
+    return Math.min(COMPOSIO_MAX_BACKOFF_SECONDS, baseSec * 2 ** (composioConsecutiveErrors - 1));
+  };
+
+  /**
+   * One shared Composio trigger-logs poll fanned out to every target Composio Super Thread.
+   * Skips cleanly when no key is saved, auth is rejected, or no target app is connected;
+   * surfaces upsert failures per thread; persists all targets' `pending` queues BEFORE
+   * advancing the shared cursor and `seen_log_ids`.
+   */
+  const pollComposioShared = (
+    targets: readonly InboxScheduledThread[],
+  ): Promise<
+    Map<string, { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }>
+  > => {
+    if (composioPollInflight) return composioPollInflight;
+    const run = (async () => {
+      const outcomes = new Map<
+        string,
+        { queued: number; deduped: number; not_modified: boolean; error: string | null; error_code: string | null }
+      >();
+      if (!deps.on()) return outcomes;
+      const compTargets = targets.filter((r) => composioTriggerOf(r) !== null);
+      if (compTargets.length === 0) return outcomes;
+
+      const requestedMin = Math.min(...compTargets.map((r) => computeComposioPollSeconds(composioTriggerOf(r)!.poll_seconds)));
+      const polledAt = iso();
+
+      if (!composioKey.hasSavedKey()) {
+        const error = "Add your Composio API key to connect apps.";
+        composioNextPollAt = now() + requestedMin * 1000;
+        ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
+          poll_interval_s: requestedMin,
+          last_poll_at: polledAt,
+          last_error: error,
+          last_error_code: "key_missing",
+          retry_at: null,
+        });
+        for (const record of compTargets) {
+          ledger.notePoll(record.id, polledAt, error, "key_missing");
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "key_missing" });
+        }
+        return outcomes;
+      }
+
+      if (composioAuthBlocked) {
+        const error = "Composio API key was rejected (401). Replace your key to resume.";
+        composioNextPollAt = now() + COMPOSIO_MAX_BACKOFF_SECONDS * 1000;
+        for (const record of compTargets) {
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "key_rejected" });
+        }
+        return outcomes;
+      }
+
+      // Retry any remote trigger deletes queued while offline before polling.
+      await composioClient.flushPendingTriggerDeletes();
+      if (!deps.on()) return outcomes;
+
+      const accountsRes = await fetchComposioAccountsCached();
+      if (!deps.on()) return outcomes;
+      if (!accountsRes.ok || !accountsRes.data) {
+        const errorCode = accountsRes.errorCode ?? "poll_error";
+        const error = accountsRes.error ?? "Could not reach Composio.";
+        const waitSec = accountsRes.unauthorized
+          ? COMPOSIO_MAX_BACKOFF_SECONDS
+          : accountsRes.rateLimited && accountsRes.retryAfterSeconds
+            ? accountsRes.retryAfterSeconds
+            : composioBackoffSeconds(requestedMin);
+        const nextAt = now() + waitSec * 1000;
+        composioNextPollAt = nextAt;
+        if (accountsRes.rateLimited) composioRateLimitedUntil = nextAt;
+        const retryAtIso = accountsRes.rateLimited ? new Date(nextAt).toISOString() : null;
+        ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
+          poll_interval_s: waitSec,
+          last_poll_at: polledAt,
+          last_error: error,
+          last_error_code: errorCode,
+          retry_at: retryAtIso,
+        });
+        for (const record of compTargets) {
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
+        }
+        return outcomes;
+      }
+
+      const activeByToolkit = new Map<string, InboxComposioAccount>();
+      const activeAccountIds = new Set<string>();
+      for (const acc of accountsRes.data) {
+        if (acc.status === "ACTIVE") {
+          activeAccountIds.add(acc.id);
+          if (!activeByToolkit.has(acc.toolkit.toLowerCase())) {
+            activeByToolkit.set(acc.toolkit.toLowerCase(), acc);
+          }
+        }
+      }
+
+      // Ensure remote trigger instances per target; surface errors cleanly instead of swallowing them.
+      // Track only transient upsert failures (never unconnected apps) so an unconnected app can never
+      // stall cursor advancement or events for healthy connected apps.
+      const readyTargets: InboxScheduledThread[] = [];
+      const upsertFailedToolkits = new Set<string>();
+      for (const record of compTargets) {
+        const trigger = composioTriggerOf(record)!;
+        const toolkitLower = trigger.toolkit.toLowerCase();
+        const acc = activeByToolkit.get(toolkitLower);
+        if (!acc) {
+          const appLabel = displayNameForToolkit(trigger.toolkit, trigger.toolkit_name);
+          const error = `Connect ${appLabel} to receive events.`;
+          ledger.notePoll(record.id, polledAt, error, "not_connected");
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "not_connected" });
+          continue;
+        }
+        const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id);
+        if (!deps.on()) return outcomes;
+        if (!upsertRes.ok) {
+          upsertFailedToolkits.add(toolkitLower);
+          const errorCode = upsertRes.errorCode ?? "upsert_failed";
+          const error = upsertRes.error ?? `Could not activate triggers for ${trigger.toolkit}.`;
+          if (upsertRes.unauthorized) {
+            composioAccountsCache = null;
+            composioAuthBlocked = true;
+          }
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
+          continue;
+        }
+        readyTargets.push(record);
+      }
+
+      // Nothing connected or ready: skip `/trigger/logs` cleanly to preserve the Composio call budget.
+      if (readyTargets.length === 0) {
+        composioNextPollAt = now() + requestedMin * 1000;
+        return outcomes;
+      }
+
+      const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
+      const savedFromMs = cur.last_modified ? Date.parse(cur.last_modified) : NaN;
+      // First poll looks back 5 minutes; subsequent polls overlap by 3 minutes so clock skew never skips events
+      // (already-seen logs in that overlap are deduped cleanly by `seen_log_ids` and each thread's EventLedger).
+      const fromMs = Number.isFinite(savedFromMs)
+        ? Math.max(0, savedFromMs - COMPOSIO_CLOCK_SKEW_LOOKBACK_MS)
+        : !cur.last_modified
+          ? Math.max(0, now() - COMPOSIO_FIRST_POLL_LOOKBACK_MS)
+          : NaN;
+      const result = await composioClient.fetchTriggerLogs({
+        ...(Number.isFinite(fromMs) ? { fromMs } : cur.last_modified ? { cursor: cur.last_modified } : {}),
+        requestedPollSeconds: requestedMin,
+      });
+      if (!deps.on()) return outcomes;
+
+      if (!result.ok || result.error) {
+        if (result.unauthorized) {
+          composioAccountsCache = null;
+          composioAuthBlocked = true;
+        }
+        const errorCode = result.errorCode ?? "poll_error";
+        const error = result.error ?? "Composio poll failed.";
+        const waitSec = result.unauthorized
+          ? COMPOSIO_MAX_BACKOFF_SECONDS
+          : result.quotaExceeded
+            ? Math.max(result.pollIntervalSeconds, COMPOSIO_MAX_BACKOFF_SECONDS)
+            : result.rateLimited && result.retryAfterSeconds
+              ? result.retryAfterSeconds
+              : composioBackoffSeconds(result.pollIntervalSeconds);
+        const nextAt = now() + waitSec * 1000;
+        composioNextPollAt = nextAt;
+        if (result.rateLimited) composioRateLimitedUntil = nextAt;
+        const retryAtIso = result.rateLimited ? new Date(nextAt).toISOString() : null;
+        ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
+          poll_interval_s: waitSec,
+          last_poll_at: polledAt,
+          last_error: error,
+          last_error_code: errorCode,
+          retry_at: retryAtIso,
+        });
+        for (const record of readyTargets) {
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
+        }
+        return outcomes;
+      }
+
+      composioConsecutiveErrors = 0;
+      const waitSec = result.pollIntervalSeconds;
+      composioNextPollAt = now() + waitSec * 1000;
+
+      const seenIds = composioClient.seenLogIds();
+      const freshLogs = result.items.filter((item) => !seenIds.has(item.id));
+      const scope = { userId: composioClient.userId(), activeAccountIds };
+
+      // Persist every target's pending queue BEFORE marking log IDs seen and advancing the shared cursor.
+      for (const record of readyTargets) {
+        const trigger = composioTriggerOf(record)!;
+        const filtered = filterComposioEvents(freshLogs, trigger, scope);
+        const { queued, deduped } = ingest(record.id, filtered);
+        ledger.notePoll(record.id, polledAt, null, null);
+        outcomes.set(record.id, {
+          queued,
+          deduped,
+          not_modified: freshLogs.length === 0,
+          error: null,
+          error_code: null,
+        });
+      }
+
+      // Only mark log IDs seen for toolkits without a failed upsert (so transient upsert failures
+      // recover cleanly within the clock-skew overlap), and always advance the shared cursor for
+      // healthy connected apps so an unconnected app can never stall them.
+      composioClient.markLogIdsSeen(
+        freshLogs.filter((item) => !upsertFailedToolkits.has(item.toolkit_slug.toLowerCase())).map((item) => item.id),
+      );
+
+      let nextCursor = cur.last_modified;
+      if (result.items.length > 0) {
+        let maxIso = cur.last_modified ?? "";
+        for (const item of result.items) {
+          if (item.timestamp > maxIso) maxIso = item.timestamp;
+        }
+        if (maxIso) nextCursor = maxIso;
+      } else if (!nextCursor) {
+        nextCursor = polledAt;
+      }
+
+      ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
+        ...(nextCursor ? { last_modified: nextCursor } : {}),
+        poll_interval_s: waitSec,
+        last_poll_at: polledAt,
+        last_error: null,
+        last_error_code: null,
+        retry_at: null,
+      });
+      return outcomes;
+    })().finally(() => {
+      composioPollInflight = null;
+    });
+    composioPollInflight = run;
+    return run;
+  };
+
+  /** Poll on demand for one Super Thread (respecting poll intervals & fanning out to enabled siblings). */
   const pollNow = async (id: string): Promise<InboxSuperPollResult> => {
     const target = found(id);
-    if (!githubTriggerOf(target)) {
-      return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
-    }
-    const currentNow = now();
-    if (currentNow < githubNextPollAt) {
+    if (githubTriggerOf(target)) {
+      const currentNow = now();
+      if (currentNow < githubNextPollAt) {
+        return {
+          polled: false,
+          queued: 0,
+          deduped: 0,
+          not_modified: true,
+          error: null,
+          error_code: null,
+          retry_at: new Date(githubNextPollAt).toISOString(),
+        };
+      }
+      const targetsById = new Map<string, InboxScheduledThread>([[target.id, target]]);
+      for (const r of store.scheduledThreads()) {
+        if (hasTriggers(r) && r.enabled && !r.deleted_at && githubTriggerOf(r)) targetsById.set(r.id, r);
+      }
+      const outcomes = await pollGitHubShared([...targetsById.values()]);
+      const mine = outcomes.get(id);
+      if (!mine) return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
       return {
-        polled: false,
-        queued: 0,
-        deduped: 0,
-        not_modified: true,
-        error: null,
-        error_code: null,
-        retry_at: new Date(githubNextPollAt).toISOString(),
+        polled: true,
+        ...mine,
+        ...(githubRateLimitedUntil > now() ? { retry_at: new Date(githubRateLimitedUntil).toISOString() } : {}),
       };
     }
-    const targetsById = new Map<string, InboxScheduledThread>([[target.id, target]]);
-    for (const r of store.scheduledThreads()) {
-      if (hasTriggers(r) && r.enabled && !r.deleted_at && githubTriggerOf(r)) targetsById.set(r.id, r);
+
+    if (composioTriggerOf(target)) {
+      const currentNow = now();
+      if (currentNow < composioNextPollAt) {
+        return {
+          polled: false,
+          queued: 0,
+          deduped: 0,
+          not_modified: true,
+          error: null,
+          error_code: null,
+          retry_at: new Date(composioNextPollAt).toISOString(),
+        };
+      }
+      const targetsById = new Map<string, InboxScheduledThread>([[target.id, target]]);
+      for (const r of store.scheduledThreads()) {
+        if (hasTriggers(r) && r.enabled && !r.deleted_at && composioTriggerOf(r)) targetsById.set(r.id, r);
+      }
+      const outcomes = await pollComposioShared([...targetsById.values()]);
+      const mine = outcomes.get(id);
+      if (!mine) return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
+      return {
+        polled: true,
+        ...mine,
+        ...(composioRateLimitedUntil > now() ? { retry_at: new Date(composioRateLimitedUntil).toISOString() } : {}),
+      };
     }
-    const outcomes = await pollGitHubShared([...targetsById.values()]);
-    const mine = outcomes.get(id);
-    if (!mine) return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
+
+    return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
+  };
+
+  const composioStatus = async (fresh = false, live = true): Promise<InboxSuperComposioStatus> => {
+    const keyState = composioKey.state();
+    if (!composioKey.hasSavedKey()) {
+      return {
+        connected: false,
+        state: "key_missing",
+        key: keyState,
+        user_id: null,
+        accounts: [],
+        retry_at: null,
+        error: "Add your Composio API key to connect apps.",
+      };
+    }
+    const userId = composioClient.userId();
+    const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
+
+    // Non-live read (e.g. `GET /api/inbox/super`): never hits Composio over the network.
+    if (!live) {
+      if (composioAuthBlocked || cur.last_error_code === "key_rejected") {
+        return {
+          connected: false,
+          state: "key_rejected",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: null,
+          error: cur.last_error ?? "Composio API key was rejected (401).",
+        };
+      }
+      if (now() < composioRateLimitedUntil) {
+        return {
+          connected: true,
+          state: "rate_limited",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: new Date(composioRateLimitedUntil).toISOString(),
+          error: cur.last_error ?? "Composio rate limit reached.",
+        };
+      }
+      if (cur.last_error_code === "quota_exceeded") {
+        return {
+          connected: true,
+          state: "quota_exceeded",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: null,
+          error: cur.last_error ?? "Composio usage limit reached.",
+        };
+      }
+      if (cur.last_error_code && cur.last_error_code !== "key_missing" && cur.last_error_code !== "rate_limited" && cur.last_error) {
+        return {
+          connected: true,
+          state: "error",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: null,
+          error: cur.last_error,
+        };
+      }
+      return {
+        connected: true,
+        state: "ok",
+        key: keyState,
+        user_id: userId,
+        accounts: composioAccountsCache?.accounts ?? [],
+        retry_at: null,
+        error: null,
+      };
+    }
+
+    if (fresh) {
+      void composioClient.flushPendingTriggerDeletes().catch(() => {});
+    }
+
+    if (!fresh && now() < composioRateLimitedUntil) {
+      return {
+        connected: true,
+        state: "rate_limited",
+        key: keyState,
+        user_id: userId,
+        accounts: composioAccountsCache?.accounts ?? [],
+        retry_at: new Date(composioRateLimitedUntil).toISOString(),
+        error: cur.last_error ?? "Composio rate limit reached.",
+      };
+    }
+    if (!fresh && composioAuthBlocked) {
+      return {
+        connected: false,
+        state: "key_rejected",
+        key: keyState,
+        user_id: userId,
+        accounts: [],
+        retry_at: null,
+        error: cur.last_error ?? "Composio API key was rejected (401).",
+      };
+    }
+    const accountsRes = await fetchComposioAccountsCached(fresh);
+    if (!accountsRes.ok) {
+      const retryAtMs = accountsRes.retryAfterSeconds ? now() + accountsRes.retryAfterSeconds * 1000 : 0;
+      const retryAt = retryAtMs ? new Date(retryAtMs).toISOString() : null;
+      if (accountsRes.rateLimited && retryAtMs > now()) {
+        composioRateLimitedUntil = retryAtMs;
+        composioNextPollAt = Math.max(composioNextPollAt, retryAtMs);
+      }
+      const state = accountsRes.unauthorized
+        ? "key_rejected"
+        : accountsRes.quotaExceeded
+          ? "quota_exceeded"
+          : accountsRes.rateLimited
+            ? "rate_limited"
+            : "error";
+      return {
+        connected: !accountsRes.unauthorized && !accountsRes.quotaExceeded && accountsRes.errorCode !== "key_missing",
+        state: accountsRes.errorCode === "key_missing" ? "key_missing" : state,
+        key: composioKey.state(),
+        user_id: userId,
+        accounts: composioAccountsCache?.accounts ?? [],
+        retry_at: retryAt,
+        error: accountsRes.error ?? "Could not reach Composio.",
+      };
+    }
+
+    if (cur.last_error_code === "quota_exceeded") {
+      return {
+        connected: true,
+        state: "quota_exceeded",
+        key: keyState,
+        user_id: userId,
+        accounts: accountsRes.data ?? [],
+        retry_at: null,
+        error: cur.last_error ?? "Composio usage limit reached.",
+      };
+    }
+    if (cur.last_error_code && cur.last_error_code !== "key_missing" && cur.last_error_code !== "rate_limited" && cur.last_error) {
+      return {
+        connected: true,
+        state: "error",
+        key: keyState,
+        user_id: userId,
+        accounts: accountsRes.data ?? [],
+        retry_at: null,
+        error: cur.last_error,
+      };
+    }
     return {
-      polled: true,
-      ...mine,
-      ...(githubRateLimitedUntil > now() ? { retry_at: new Date(githubRateLimitedUntil).toISOString() } : {}),
+      connected: true,
+      state: "ok",
+      key: keyState,
+      user_id: userId,
+      accounts: accountsRes.data ?? [],
+      retry_at: null,
+      error: null,
     };
+  };
+
+  const saveComposioKey = async (rawKey: unknown): Promise<{ key: InboxComposioKeyState; composio: InboxSuperComposioStatus }> => {
+    const key = await composioKey.save(rawKey);
+    composioAccountsCache = null;
+    composioClient.invalidateCaches();
+    composioRateLimitedUntil = 0;
+    composioNextPollAt = 0;
+    composioAuthBlocked = false;
+    composioConsecutiveErrors = 0;
+    ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
+      last_error: null,
+      last_error_code: null,
+      retry_at: null,
+    });
+    const composio = await composioStatus(true, true);
+    return { key, composio };
+  };
+
+  const listComposioToolkits = async (opts: { q?: string; limit?: number; fresh?: boolean } = {}): Promise<{
+    toolkits: InboxComposioToolkit[];
+    error: string | null;
+    error_code: string | null;
+  }> => {
+    const accountsRes = await fetchComposioAccountsCached(Boolean(opts.fresh));
+    if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
+      return { toolkits: [], error: accountsRes.error ?? "Composio is not connected.", error_code: accountsRes.errorCode ?? "error" };
+    }
+    const activeToolkits = new Set(
+      (accountsRes.ok ? accountsRes.data ?? [] : [])
+        .filter((a) => a.status === "ACTIVE")
+        .map((a) => a.toolkit.toLowerCase()),
+    );
+    const res = await composioClient.listToolkits({ ...opts, activeToolkits });
+    if (!res.ok) {
+      return { toolkits: [], error: res.error ?? "Could not load Composio apps.", error_code: res.errorCode ?? "error" };
+    }
+    return { toolkits: res.data ?? [], error: null, error_code: null };
+  };
+
+  const listComposioTriggerTypes = async (
+    toolkit: string,
+    fresh = false,
+  ): Promise<{ toolkit: string; triggers: InboxComposioTriggerType[]; error: string | null; error_code: string | null }> => {
+    const slug = toolkit.trim().toLowerCase();
+    const res = await composioClient.listTriggerTypes(slug, fresh);
+    if (!res.ok) {
+      return {
+        toolkit: slug,
+        triggers: [],
+        error: res.error ?? "Could not load triggers for this app.",
+        error_code: res.errorCode ?? "error",
+      };
+    }
+    return { toolkit: slug, triggers: res.data ?? [], error: null, error_code: null };
+  };
+
+  const createComposioConnectLink = async (
+    toolkit: string,
+    callbackUrl?: string,
+  ): Promise<{ ok: true; link: InboxComposioConnectLink } | { ok: false; error: string; error_code: string }> => {
+    const res = await composioClient.createConnectLink(toolkit, callbackUrl);
+    if (!res.ok || !res.data) {
+      return { ok: false, error: res.error ?? "Could not start app sign-in.", error_code: res.errorCode ?? "error" };
+    }
+    composioAccountsCache = null;
+    return { ok: true, link: res.data };
+  };
+
+  const disconnectComposioAccount = async (
+    accountId: string,
+  ): Promise<{ ok: true; disconnected: true } | { ok: false; error: string; error_code: string }> => {
+    const res = await composioClient.disconnectAccount(accountId);
+    if (!res.ok) {
+      return { ok: false, error: res.error ?? "Could not disconnect account.", error_code: res.errorCode ?? "error" };
+    }
+    composioAccountsCache = null;
+    return { ok: true, disconnected: true };
   };
 
   const githubStatus = async (fresh = false): Promise<InboxSuperGitHubStatus> => {
@@ -734,9 +1440,101 @@ export function createInboxSuperThreads(deps: {
     return { connected: true, state: "ok", via: probe.via, retry_at: null, error: null };
   };
 
-  /** Non-writing dry-run check of GitHub credentials + trigger filters (returns sample matched events). */
+  /** Non-writing dry-run check of GitHub or Composio credentials + trigger filters (returns sample matched events). */
   const dryRun = async (id: string): Promise<InboxSuperDryRunResult> => {
     const record = found(id);
+    const compTrigger = composioTriggerOf(record);
+    if (compTrigger) {
+      const [gh, comp] = await Promise.all([githubStatus(), composioStatus(true, true)]);
+      if (!comp.connected || comp.state !== "ok") {
+        return {
+          dry_run: true,
+          github: gh,
+          composio: comp,
+          total_fetched: 0,
+          matched: 0,
+          sample: [],
+          error: comp.error ?? "Composio is not connected.",
+          error_code: comp.state === "ok" ? null : comp.state,
+        };
+      }
+      const activeAccountIds = new Set(comp.accounts.filter((acc) => acc.status === "ACTIVE").map((acc) => acc.id));
+      const hasActiveAccount = comp.accounts.some(
+        (acc) => acc.status === "ACTIVE" && acc.toolkit.toLowerCase() === compTrigger.toolkit.toLowerCase(),
+      );
+      if (!hasActiveAccount) {
+        const appLabel = displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
+        return {
+          dry_run: true,
+          github: gh,
+          composio: comp,
+          total_fetched: 0,
+          matched: 0,
+          sample: [],
+          error: `Connect ${appLabel} first before trying this Super Thread.`,
+          error_code: "not_connected",
+        };
+      }
+      const res = await composioClient.fetchTriggerLogs({ limit: 50, maxPages: 1, requestedPollSeconds: compTrigger.poll_seconds });
+      if (!res.ok || res.error) {
+        const retryAtMs = res.retryAfterSeconds ? now() + res.retryAfterSeconds * 1000 : 0;
+        const retryAt = retryAtMs ? new Date(retryAtMs).toISOString() : null;
+        if (res.rateLimited && retryAtMs > now()) {
+          composioRateLimitedUntil = retryAtMs;
+          composioNextPollAt = Math.max(composioNextPollAt, retryAtMs);
+          ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
+            last_error: res.error,
+            last_error_code: "rate_limited",
+            retry_at: retryAt,
+          });
+        }
+        const state = res.unauthorized
+          ? "key_rejected"
+          : res.quotaExceeded
+            ? "quota_exceeded"
+            : res.rateLimited
+              ? "rate_limited"
+              : "error";
+        return {
+          dry_run: true,
+          github: gh,
+          composio: {
+            ...comp,
+            connected: !res.unauthorized && !res.quotaExceeded,
+            state,
+            retry_at: retryAt,
+            error: res.error ?? "Composio request failed.",
+          },
+          total_fetched: 0,
+          matched: 0,
+          sample: [],
+          error: res.error ?? "Composio request failed.",
+          error_code: res.errorCode ?? state,
+        };
+      }
+      const filtered = filterComposioEvents(res.items, compTrigger, {
+        userId: composioClient.userId(),
+        activeAccountIds,
+      });
+      return {
+        dry_run: true,
+        github: gh,
+        composio: comp,
+        total_fetched: res.items.length,
+        matched: filtered.length,
+        sample: filtered.slice(-10).reverse().map((e) => ({
+          key: e.external_key,
+          title: e.title,
+          reason: e.reason ?? compTrigger.triggers[0] ?? "trigger",
+          ...(e.url ? { url: e.url } : {}),
+          ...(e.toolkit ? { toolkit: e.toolkit } : {}),
+          at: e.occurred_at,
+        })),
+        error: null,
+        error_code: null,
+      };
+    }
+
     const ghTrigger = githubTriggerOf(record);
     const probe = await tokenCache.probe();
     if (!ghTrigger || !probe.ok) {
@@ -837,13 +1635,17 @@ export function createInboxSuperThreads(deps: {
       lastPruneAt = currentNow;
       ledger.prune();
     }
-    const enabledGitHub = store
-      .scheduledThreads()
-      .filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at && githubTriggerOf(r) !== null);
-    if (enabledGitHub.length === 0) return;
-    if (currentNow >= githubNextPollAt) {
+    const enabledRecords = store.scheduledThreads().filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at);
+    const enabledGitHub = enabledRecords.filter((r) => githubTriggerOf(r) !== null);
+    if (enabledGitHub.length > 0 && currentNow >= githubNextPollAt) {
       void pollGitHubShared(enabledGitHub).catch((error) =>
         log(`Inbox super GitHub poll failed: ${error instanceof Error ? error.message : String(error)}`),
+      );
+    }
+    const enabledComposio = enabledRecords.filter((r) => composioTriggerOf(r) !== null);
+    if (enabledComposio.length > 0 && currentNow >= composioNextPollAt) {
+      void pollComposioShared(enabledComposio).catch((error) =>
+        log(`Inbox super Composio poll failed: ${error instanceof Error ? error.message : String(error)}`),
       );
     }
   };
@@ -921,6 +1723,9 @@ export function createInboxSuperThreads(deps: {
       if (input.prompt !== undefined) patch.prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
       if (input.enabled !== undefined) patch.enabled = Boolean(input.enabled);
       const saved = store.putScheduledThread({ ...prev, ...patch });
+      if (input.triggers !== undefined && composioTriggerOf(prev)) {
+        void composioClient.removeTriggerInstances(id).catch(() => {});
+      }
       return rowOf(saved);
     },
 
@@ -933,8 +1738,13 @@ export function createInboxSuperThreads(deps: {
         approved_at: on ? (prev.approved_at ?? at) : prev.approved_at,
         updated_at: at,
       });
-      // Turning a Super Thread on should check GitHub soon unless GitHub is actively rate-limiting us.
-      if (on && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
+      // Turning a Super Thread on should check its source soon unless actively rate-limited;
+      // turning a Composio Super Thread off cleans up its unshared remote trigger instances.
+      if (on && githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
+      if (on && composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
+      if (!on && composioTriggerOf(saved)) {
+        void composioClient.removeTriggerInstances(id).catch(() => {});
+      }
       return rowOf(saved);
     },
 
@@ -944,6 +1754,9 @@ export function createInboxSuperThreads(deps: {
       store.putScheduledThread({ ...prev, enabled: false, deleted_at: at, updated_at: at });
       pacer.drop(id);
       ledger.purge(id);
+      if (composioTriggerOf(prev)) {
+        void composioClient.removeTriggerInstances(id).catch(() => {});
+      }
     },
 
     ingest,
@@ -962,10 +1775,35 @@ export function createInboxSuperThreads(deps: {
     ): { queued: number; deduped: number } {
       const record = found(id);
       const at = iso();
-      const source = record.triggers?.[0]?.kind ?? "github";
+      const compTrigger = composioTriggerOf(record);
       const safeName = escapeMarkdownText(record.name, NAME_MAX);
       const titlePlain = overrides.title ? sanitizePlainText(overrides.title, 160) : `${record.name}: Test notification`;
       const titleEscaped = escapeMarkdownText(titlePlain, 160);
+      if (compTrigger) {
+        const toolkitName = displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
+        const url = overrides.url ? safeExternalUrl(overrides.url) : undefined;
+        const safeCompName = escapeComposioMarkdown(record.name, NAME_MAX);
+        const safeCompTitle = escapeComposioMarkdown(titlePlain, 160);
+        const event: InboxSuperIncomingEvent = {
+          source: sourceForToolkit(compTrigger.toolkit),
+          toolkit: compTrigger.toolkit,
+          toolkit_name: toolkitName,
+          external_key: overrides.external_key
+            ? sanitizePlainText(overrides.external_key, 120)
+            : `composio:${compTrigger.toolkit}:test:${record.id}:${Math.floor(now() / 1000)}`,
+          version: overrides.version ?? at,
+          title: titlePlain,
+          body: url
+            ? `**Test event** for **${safeCompName}** (${escapeComposioMarkdown(toolkitName, 40)})\n\n[${safeCompTitle}](${url})`
+            : `**Test event** for **${safeCompName}** (${escapeComposioMarkdown(toolkitName, 40)})\n\n**${safeCompTitle}**`,
+          ...(url ? { url } : {}),
+          occurred_at: overrides.occurred_at ?? at,
+          reason: overrides.reason ? sanitizePlainText(overrides.reason, 40) : (compTrigger.triggers[0]?.toLowerCase() ?? "test"),
+        };
+        return ingest(id, [event]);
+      }
+
+      const source = record.triggers?.[0]?.kind ?? "github";
       const url = overrides.url ? safeGitHubUrl(overrides.url) : "https://github.com/backnotprop/plannotator";
       const event: InboxSuperIncomingEvent = {
         source,
@@ -994,6 +1832,13 @@ export function createInboxSuperThreads(deps: {
     },
 
     githubStatus,
+    composioStatus,
+    saveComposioKey,
+    listComposioToolkits,
+    listComposioTriggerTypes,
+    createComposioConnectLink,
+    disconnectComposioAccount,
+    fetchComposioToolkitLogo: (slug: string) => composioClient.fetchToolkitLogo(slug),
 
     /** Throttled count subscription (at most once every 10s across all Super Threads). */
     subscribeCounts(listener: (counts: Record<string, InboxSuperCountEntry>) => void): () => void {
