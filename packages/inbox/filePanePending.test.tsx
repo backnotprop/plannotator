@@ -98,7 +98,7 @@ function serve() {
 }
 
 /** `view`: the view the address names; a tile on the Artifacts page names none. */
-async function mount(fileId: string, named: 'side' | 'none' = 'side') {
+async function mount(fileId: string, named: 'side' | 'none' = 'side', onOpenFile: (target: unknown) => void = () => {}) {
   const view = named === 'side' ? 'side' : undefined;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -106,7 +106,7 @@ async function mount(fileId: string, named: 'side' | 'none' = 'side') {
     root = createRoot(host!);
     root.render(
       <div className="pn-inbox">
-        <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={{ id: fileId, version: 'current', focus: null, view }} onOpenFile={() => {}} onOpenGuide={() => {}} />
+        <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={{ id: fileId, version: 'current', focus: null, view }} onOpenFile={onOpenFile} onOpenGuide={() => {}} />
       </div>,
     );
   });
@@ -159,6 +159,61 @@ test.skipIf(!hasDom)('a picture the text shows opens full screen: its held place
   } finally {
     delete (MESSAGE as unknown as { inline_images?: unknown[] }).inline_images;
   }
+});
+
+const PICTURE = { ...NOTES, id: 'att_01K7PENDINGPANEPICTUREPI02', name: 'choice-2.png', path: '/work/harbor/choice-2.png', kind: 'image', ref: 'choice-2.png' };
+
+test.skipIf(!hasDom)('a full screen file waits as the viewer, not a blank window: the bar with a working way out, the grey stage, its controls inert', async () => {
+  // A blank white window for seconds read as broken: the held place draws full screen's own bar and the image stage.
+  (MESSAGE as unknown as { inline_images: unknown[] }).inline_images = [PICTURE];
+  const opened: unknown[] = [];
+  try {
+    serve();
+    await mount(PICTURE.id, 'none', (target) => opened.push(target));
+    await until(() => message() !== null, 'the message');
+    const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
+    expect(held.classList.contains('ib-fullview')).toBe(true);
+    expect(held.getAttribute('aria-label')).toBe('choice-2.png');
+    // Full screen's own toolbar (FullViewBar) and the image viewer's stage.
+    const bar = held.querySelector<HTMLElement>('[data-full-view-bar]');
+    expect(bar).not.toBeNull();
+    expect(held.querySelector('.ib-imgview > .ib-imgstage')).not.toBeNull();
+    // What needs the file waits: inert, so nothing is pressed before the file is known.
+    expect(held.querySelector('[data-full-view-comments]')!.hasAttribute('inert')).toBe(true);
+    expect(held.querySelector('[data-full-view-hide]')!.hasAttribute('inert')).toBe(true);
+    // The way out answers at once: × closes the file (opened on its own, it goes back where it came from).
+    const exit = held.querySelector<HTMLButtonElement>('[data-full-view-close]')!;
+    expect(exit.closest('[inert]')).toBeNull();
+    await act(async () => exit.click());
+    expect(opened).toEqual([null]);
+  } finally {
+    delete (MESSAGE as unknown as { inline_images?: unknown[] }).inline_images;
+  }
+});
+
+test.skipIf(!hasDom)('a file beside the thread waits under the pane head: its name, the view switch and a working ×, as the pane will draw them', async () => {
+  const opened: unknown[] = [];
+  serve();
+  await mount(NOTES.id, 'side', (target) => opened.push(target));
+  await until(() => message() !== null, 'the message');
+  const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
+  const head = held.querySelector<HTMLElement>('.ib-vhead')!;
+  expect(head.querySelector('[data-header-name]')?.textContent).toBe('notes.md');
+  expect(head.querySelector('[data-view-switch]')).not.toBeNull();
+  const shape = (h: Element) => [...h.children].filter((c) => !c.hasAttribute('inert') && c.tagName !== 'SPAN').map((c) => c.getAttribute('data-view-switch') !== null ? 'switch' : c.getAttribute('aria-label'));
+  const waiting = shape(head);
+  // × closes the file while it is still read.
+  const close = head.querySelector<HTMLButtonElement>('button[aria-label="Close notes.md"]')!;
+  expect(close.closest('[inert]')).toBeNull();
+  await act(async () => close.click());
+  expect(opened).toEqual([null]);
+
+  // The pane, once the file comes, draws the same head: the view switch and × where they waited.
+  await act(async () => answerFiles!());
+  await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
+  const loaded = document.querySelector<HTMLElement>('[data-attachment-pane] .ib-vhead')!;
+  expect(loaded.querySelector('[data-header-name]')?.textContent).toBe('notes.md');
+  expect(shape(loaded).slice(-2)).toEqual(waiting.slice(-2));
 });
 
 test.skipIf(!hasDom)('a file this thread does not carry holds no column: the thread stays as it was', async () => {

@@ -5430,7 +5430,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         {lineError && !errorAbove && errorLine}
       </div>
     </section>
-    {protoWindow}{swarmUi.pane}{sidePane.pane}{filePending && <FilePanePending full={shownFull} phone={phone} />}
+    {protoWindow}{swarmUi.pane}{sidePane.pane}{filePending && <FilePanePending full={shownFull} phone={phone} locked={phone || fileStacked} exitCloses={fullScreenExit(fullFromSide, phone || fileStacked) === 'close'} messages={thread.messages} fileId={file.id} pin={{ threadId: thread.thread_id, key: openArtifactKey(artifactList, file.id) }} option={optionSet && option ? { index: option.index, total: optionSet.steps.length } : null} onClose={() => onOpenFile(null, { closes: true })} onExitFull={() => setFull(false, 'exit')} onSide={() => pickView(full ? 'side' : currentView)} onFull={() => pickView('full')} />}
     {openAttachment && (
       <ThreadSkillFilter.Provider value={skillFilter}>
       <AttachmentPane

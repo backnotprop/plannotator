@@ -101,8 +101,8 @@ import { fileCardBody, type Notice } from './Markup';
 import { isWordlessMarkup, MARKUP_ONLY_TEXT, markupOf } from '../markup';
 import { useShortcutScope } from '../panes/scope';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
-import { ShortcutHint, withShortcut } from '../shortcuts/hint';
-import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
+import { ShortcutHint } from '../shortcuts/hint';
+import { ViewHead } from './ViewHead';
 import { inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { escapeRung, type EscapeRung } from '../escapeLadder';
 import { Tip } from './Tip';
@@ -2387,22 +2387,23 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         // The page names the file in its own bars (paneHost.tsx): the row is kept, closed (the grid's first row).
         <div aria-hidden="true" data-host-head="">{folded && hasPanel && inHostSlot(hosted.comments, commentsButton)}</div>
       ) : (
-        <div className="ib-vhead">
-          {/* With more than one file the bar under the file names it. */}
-          {!multi && (
-            <span className="ib-fn" data-header-name="">
-              <FileName name={attachment.name} />
-            </span>
-          )}
-          <span className="ib-from" data-header-from="">
-            {isVideo && inboxVideoMeta(attachment)
+        <ViewHead
+          name={attachment.name}
+          showName={!multi}
+          from={
+            isVideo && inboxVideoMeta(attachment)
               ? inboxVideoMeta(attachment)
               : // An image the message's text shows: whose message, and when (approval "inbox-image-viewer").
                 inline
                 ? `${props.fromPerson ? 'You' : props.agent} · ${sentAt}`
-                : `from ${props.agent} in ${props.projectName}`}
-          </span>
-          <span className="ib-sp" />
+                : `from ${props.agent} in ${props.projectName}`
+          }
+          folded={folded}
+          fullLocked={!!props.fullLocked}
+          onKeepView={() => props.onKeepView?.()}
+          onFull={() => toggleFull()}
+          onClose={close}
+        >
           {isHtml && !props.readOnly && !linkedTop && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
           {props.pin && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" />}
           <ReuseButton file={attachment} surface="pane" version={effectiveVersion} />
@@ -2417,30 +2418,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             </Tip>
           )}
           {folded && hasPanel && commentsButton}
-          {!props.fullLocked && (
-            // The view's two parts (fileView.ts), the one shown pressed. This header shows only while the file is side by side.
-            <div className="ib-seg ib-viewseg" role="group" aria-label="View" data-view-switch="">
-              <Tip content="Side by side: files open beside the thread until you choose again">
-                <button type="button" className="ib-seg-o" aria-pressed="true" data-on="" onClick={() => props.onKeepView?.()} aria-label={folded ? 'Side by side' : undefined} data-view-side="">
-                  <Icon name="sideBySide" size={14} />
-                  {!folded && 'Side by side'}
-                </button>
-              </Tip>
-              {/* F names full screen here (approved hint placement); the key, unlike this button, saves nothing. */}
-              <Tip content={withShortcut('Full screen: files open this way until you choose again', { scope: inboxThreadShortcuts, action: 'fullScreen' })}>
-                <button type="button" className="ib-seg-o" aria-pressed="false" onClick={() => toggleFull()} aria-label={folded ? 'Full screen' : undefined} data-full-screen-toggle="">
-                  <Icon name="frame" size={14} />
-                  {!folded && 'Full screen'}
-                </button>
-              </Tip>
-            </div>
-          )}
-          <Tip content="Close">
-            <button type="button" className="ib-iconbtn" onClick={close} aria-label={`Close ${attachment.name}`}>
-              <Icon name="x" />
-            </button>
-          </Tip>
-        </div>
+        </ViewHead>
       )}
       {props.onOpenLatestDiagram ? (
         <div className={full ? 'ib-fvver' : 'ib-changed'} role="status">
