@@ -526,6 +526,11 @@ test('on a phone, a picture opened from the Wall while its thread is read: the t
     await route.continue();
   });
   await page.goto(`${world.url}#artifacts`);
+  // The pictures are the seed's oldest files, past the Wall's first page of 60: the Images chip brings them up.
+  const images = wallOf(page).locator('[data-wall-type="images"]');
+  await expect(images).toBeVisible({ timeout: 20_000 });
+  await images.tap();
+  await expect(images).toHaveAttribute('aria-pressed', 'true');
   const picture = tilesOf(page).filter({ has: page.locator('[data-face="image"]') }).first();
   await expect(picture).toBeVisible({ timeout: 20_000 });
   await picture.locator('.ib-wall-tile').tap();
