@@ -679,6 +679,13 @@ export const INBOX_REREAD_RULE = 'Reread the body once before you send; check ea
 export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would recognise from using the product; decide the rest and say so in one line.'
 
 /**
+ * Right before "Ask only what you cannot decide alone" on the agent tool's body, and before INBOX_ASK_RECOGNISE_RULE
+ * wherever that rule rides (the MCP `body`, --help, llms.txt). The owner's pick "One short sentence", approved
+ * 2026-12-09 (Inbox thread "Questions I shouldn't have to answer").
+ */
+export const INBOX_PROACTIVE_RULE = 'Be proactive: do what you can yourself, and ask only what truly needs the person.'
+
+/**
  * Closing out threads whose questions moved (the owner, 2026-11-20: "if it combines any previous threads, then it
  * should like close out the previous threads on its own"; approved 2026-11-21, the last sentence 2026-11-22): an agent that
  * gathers questions from other threads into one archives each old thread with resolve_message's `moved_to`, which
@@ -898,7 +905,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       'Holds up: sync release',
       ':::',
       '',
-      'Your recommendation goes on the `Recommended:` line, never in a choice label. Keep the choices in their natural order; never move yours first. `:::question-multi` takes several choices, `:::question-text` free text. The person can always answer Other, add a note or skip, so never add an Other choice yourself. `Stopped: <why>` only when you cannot go on until it is answered (never `Stopped: no`); `Holds up: <work>` names work that waits while you go on. Ask only what you cannot decide alone, about 8 a round at most. ' + INBOX_ASK_RECOGNISE_RULE + ' Answers come back in the reply under "Answers to your questions".',
+      'Your recommendation goes on the `Recommended:` line, never in a choice label. Keep the choices in their natural order; never move yours first. `:::question-multi` takes several choices, `:::question-text` free text. The person can always answer Other, add a note or skip, so never add an Other choice yourself. `Stopped: <why>` only when you cannot go on until it is answered (never `Stopped: no`); `Holds up: <work>` names work that waits while you go on. ' + INBOX_PROACTIVE_RULE + ' Ask only what you cannot decide alone, about 8 a round at most. ' + INBOX_ASK_RECOGNISE_RULE + ' Answers come back in the reply under "Answers to your questions".',
       '',
       INBOX_SHOWING_RULE,
       INBOX_PICTURES_RULE,

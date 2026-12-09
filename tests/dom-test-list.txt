@@ -260,6 +260,7 @@ packages/inbox/replyFollow.test.tsx
 packages/inbox/replyFollowVoice.test.tsx
 packages/inbox/replyQuote.test.tsx
 packages/inbox/phoneComposer.test.tsx
+packages/inbox/thread/replyAddAgent.test.tsx
 packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
 packages/inbox/decisionData.test.tsx
@@ -349,6 +350,7 @@ packages/inbox/tour.test.tsx
 packages/inbox/tailnetOwner.test.tsx
 packages/inbox/sentReply.test.tsx
 packages/inbox/sentFeedback.test.tsx
+packages/inbox/sentFeedbackFileName.test.tsx
 packages/inbox/skillHighlightSent.test.ts
 packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
@@ -369,8 +371,10 @@ packages/inbox/priority.test.tsx
 packages/inbox/rowStar.test.tsx
 packages/inbox/starPopWaits.test.tsx
 packages/inbox/artifactPins.test.tsx
+packages/inbox/artifactsWallSteady.test.tsx
 packages/inbox/htmlArtifactOpen.test.tsx
 packages/inbox/filePinsReadFails.test.tsx
+packages/inbox/filePanePending.test.tsx
 packages/inbox/pinnedRowLabel.test.tsx
 packages/inbox/fileBack.test.tsx
 packages/inbox/archived.test.tsx

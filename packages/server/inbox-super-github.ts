@@ -94,10 +94,17 @@ export function sanitizePlainText(input: string, maxLen = TITLE_MAX_LEN): string
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
-/** Escape untrusted text so it can never inject markdown images, links, HTML, or formatting. */
+/**
+ * Escape untrusted text so it can never inject markdown images, links, HTML, inline math,
+ * or live blocks (`:::question`, etc.), using only escapes `InlineMarkdown` unescapes cleanly.
+ */
 export function escapeMarkdownText(input: string, maxLen = TITLE_MAX_LEN): string {
   const plain = sanitizePlainText(input, maxLen);
-  return plain.replace(/([\\`*_{}[\]()#+\-.!<>|])/g, "\\$1");
+  return plain
+    .replace(/([\\*_`[\]~!.#>+\-|{}$&])/g, "\\$1")
+    .replace(/</g, "&lt;")
+    .replace(/:{3,}/g, (run) => run.split("").join("\u200b"))
+    .replace(/:\/\//g, ":\u200b//");
 }
 
 /** Allow only safe `https://github.com/...` URLs in markdown link destinations. */

@@ -110,6 +110,14 @@ function WallTile({ row, onOpen }: { row: InboxArtifactRow; onOpen: (row: InboxA
   );
 }
 
+/**
+ * A Show button's count. Its slot is there, at its width (inbox.css `.ib-wall-n`), before the count comes, so the
+ * buttons and the type chips after them never move when it does.
+ */
+function WallCount({ n }: { n: number | undefined }) {
+  return <span className="ib-wall-n">{n === undefined ? '' : formatCount(n)}</span>;
+}
+
 /** The list-filter glyph, as the Board's filter draws it. */
 function FilterGlyph({ size }: { size: number }) {
   return (
@@ -162,7 +170,9 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
   const [type, setType] = useState<InboxArtifactType | null>(back.current?.type ?? null);
   const [archived, setArchived] = useState(back.current?.archived ?? false);
   const [size, setSize] = useState<WallSize>(readSize);
-  const [page, setPage] = useState<{ rows: InboxArtifactRow[]; next: string | null; counts: InboxArtifactsPage['counts'] | null } | null>(null);
+  const [page, setPage] = useState<{ rows: InboxArtifactRow[]; next: string | null } | null>(null);
+  // The Show buttons' counts outlive a read (a filter, a pin, back from a tile): the last ones stay until the next come.
+  const [counts, setCounts] = useState<InboxArtifactsPage['counts'] | null>(back.current?.counts ?? null);
   const [failed, setFailed] = useState(false);
   const [more, setMore] = useState(false);
   const loaded = useRef(0);
@@ -178,7 +188,8 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
           if (at !== reads.current) return;
           loaded.current = answer.artifacts.length;
           setFailed(false);
-          setPage({ rows: answer.artifacts, next: answer.next_cursor, counts: answer.counts });
+          setPage({ rows: answer.artifacts, next: answer.next_cursor });
+          setCounts(answer.counts);
         },
         () => at === reads.current && setFailed(true),
       );
@@ -204,7 +215,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     (tile ?? wall.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
   }, [page]);
   const open = (row: InboxArtifactRow) => {
-    keepWallPlace({ type, archived, shown: loaded.current, top: scroller.current?.scrollTop ?? 0, key: row.key });
+    keepWallPlace({ type, archived, shown: loaded.current, top: scroller.current?.scrollTop ?? 0, key: row.key, counts });
     onOpen(row);
   };
   // A pin changed (here, another window, a phone): the counts and the Pinned list follow.
@@ -226,7 +237,8 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       (answer) => {
         setMore(false);
         if (at !== reads.current) return;
-        setPage((now) => (now ? { rows: [...now.rows, ...answer.artifacts], next: answer.next_cursor, counts: answer.counts } : now));
+        setPage((now) => (now ? { rows: [...now.rows, ...answer.artifacts], next: answer.next_cursor } : now));
+        setCounts(answer.counts);
         loaded.current += answer.artifacts.length;
       },
       () => setMore(false),
@@ -259,7 +271,6 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     if (last && last.day === day) last.rows.push(row);
     else days.push({ day, rows: [row] });
   }
-  const counts = page?.counts ?? null;
 
   return (
     <section ref={scroller} className="ib-dpage ib-wall" aria-label="Artifacts" data-artifacts-wall="" data-size={size} data-phone={phone ? '' : undefined}>
@@ -270,10 +281,12 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       <div className="ib-wall-bar" role="toolbar" aria-label="Filter artifacts">
         <div className="ib-seg" role="group" aria-label="Show">
           <button type="button" className="ib-seg-o" aria-pressed={!pinned} data-on={!pinned ? '' : undefined} onClick={() => onPinned(false)} data-wall-show="all">
-            All{counts && <span className="ib-wall-n">{formatCount(counts.all)}</span>}
+            All
+            <WallCount n={counts?.all} />
           </button>
           <button type="button" className="ib-seg-o" aria-pressed={pinned} data-on={pinned ? '' : undefined} onClick={() => onPinned(true)} data-wall-show="pinned">
-            Pinned{counts && <span className="ib-wall-n">{formatCount(counts.pinned)}</span>}
+            Pinned
+            <WallCount n={counts?.pinned} />
           </button>
         </div>
         <div className="ib-wall-types" role="group" aria-label="Type">
@@ -340,8 +353,10 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
           ))}
           <div ref={end} className="ib-wall-more">
             {page.next && (
-              <button type="button" className="ib-wall-linkbtn" onClick={loadMore} disabled={more} aria-busy={more || undefined}>
-                {more ? 'Loading…' : 'Show more'}
+              // Both words in one cell, the other one hidden: the button is as wide as the wider, so it holds still.
+              <button type="button" className="ib-wall-linkbtn ib-wall-morebtn" onClick={loadMore} disabled={more} aria-busy={more || undefined}>
+                <span data-off={more ? '' : undefined}>Show more</span>
+                <span data-off={more ? undefined : ''}>Loading…</span>
               </button>
             )}
           </div>

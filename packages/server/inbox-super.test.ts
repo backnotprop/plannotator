@@ -420,9 +420,26 @@ describe("GitHub poller safety (token cache/401, redirects, pagination, X-Poll-I
       },
       repository: { full_name: "acme/api" },
     });
-    // Raw unescaped `![](https://...)` must NOT appear in rendered markdown body.
+    // Raw unescaped `![](https://...)` must NOT appear in rendered markdown body,
+    // and colons / parens / `<` must not leave stray backslashes (`\:`, `\<`, `\(`).
     expect(normalized.body).not.toContain("![pixel](https://evil.example/track.png)");
-    expect(normalized.body).toContain("\\!\\[pixel\\]\\(https://evil\\.example/track\\.png\\)");
+    expect(normalized.body).toContain("\\!\\[pixel\\](https:\u200b//evil\\.example/track\\.png)");
+    const cleanTitle = normalizeGitHubNotification({
+      id: "clean_1",
+      unread: true,
+      reason: "mention",
+      updated_at: "2026-12-08T12:00:00Z",
+      subject: {
+        title: "TypeError: upload.retry (v2) <T>",
+        url: "https://api.github.com/repos/acme/api/pulls/8",
+        type: "PullRequest",
+      },
+      repository: { full_name: "acme/api" },
+    });
+    expect(cleanTitle.body).not.toContain("\\:");
+    expect(cleanTitle.body).not.toContain("\\(");
+    expect(cleanTitle.body).not.toContain("\\<");
+    expect(cleanTitle.body).toContain("TypeError: upload\\.retry (v2) &lt;T\\>");
 
     // Phone push suppression: both core `inboxPushKind` and server `inboxPushSummary` return null.
     expect(
@@ -641,11 +658,19 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     expect(poll1).toMatchObject({ queued: 2, deduped: 0, not_modified: false });
     expect(requests).toHaveLength(1);
 
-    const threadsPayload = (await (await world.get("/api/inbox/threads")).json()) as {
+    type ThreadsPayload = {
       sections?: Array<{ id: string; threads: any[] }>;
       projects?: Array<{ id: string; name: string }>;
     };
-    const rowsAfter1 = (threadsPayload.sections ?? []).flatMap((s) => s.threads);
+    // The poll answers once the shared fetch is queued; the other Super Thread's row can land a moment after it
+    // (CI saw 2 of 3 here twice). Read the list until all three are in, for at most two seconds.
+    let threadsPayload = (await (await world.get("/api/inbox/threads")).json()) as ThreadsPayload;
+    let rowsAfter1 = (threadsPayload.sections ?? []).flatMap((s) => s.threads);
+    for (const deadline = Date.now() + 2000; rowsAfter1.length < 3 && Date.now() < deadline; ) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      threadsPayload = (await (await world.get("/api/inbox/threads")).json()) as ThreadsPayload;
+      rowsAfter1 = (threadsPayload.sections ?? []).flatMap((s) => s.threads);
+    }
     expect(rowsAfter1).toHaveLength(3);
 
     // Unbound Super Threads NEVER create a `"scratch"` or `"Super threads"` entry under sidebar Projects!
