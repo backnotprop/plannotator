@@ -250,6 +250,12 @@ import { swarmOnWrite } from "./inbox-swarm-on-write";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
+import { childPath } from "@plannotator/shared/child-env";
+import { fileVault, spawnVaultRun, systemSecretVault, type InboxSecretVault } from "./inbox-secret-vault";
+import { createInboxSuperThreads, type InboxSuperThreads } from "./inbox-super";
+import type { ComposioFetch } from "./inbox-super-composio";
+import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
+import { superThreadsRoute } from "./inbox-super-routes";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
 import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
@@ -271,6 +277,7 @@ import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxNoteAutoAdd
 import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
+import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
 import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
@@ -688,6 +695,17 @@ export interface InboxServerOptions {
   windowGraceMs?: number;
   /** Tests: the clock (epoch ms) send_message's "not read since" line reads (packages/server/inbox-session-reads.ts). Default: the wall clock. */
   mcpNow?: () => number;
+  /** Tests: injected Super Threads GitHub/Composio fetch and pacing controls (never run real `gh` or hit external APIs). */
+  superGithubToken?: GitHubTokenResolver;
+  superGithubFetch?: GitHubFetch;
+  superGithubApiBase?: string;
+  superComposioFetch?: ComposioFetch;
+  superComposioApiBase?: string;
+  superComposioVault?: InboxSecretVault;
+  superPaceMs?: number;
+  superPerThreadGapMs?: number;
+  superBurstThreshold?: number;
+  superNow?: () => number;
   /** Tests: the store's clock (what it stamps on messages, cards and deliveries), so a test can write what reads as hours old. Default: the wall clock. */
   storeNow?: () => Date;
   /** A clock for the live sessions (their grace), for tests. */
@@ -1116,6 +1134,8 @@ const ERROR_STATUS: Record<string, number> = {
   live_unavailable: 503,
   live_not_answering: 422,
   live_site_not_found: 404,
+  super_thread_not_found: 404,
+  super_threads_off: 404,
 };
 
 /**
@@ -1341,6 +1361,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadMs = performance.now() - storeLoadStarted;
   // A send a crash interrupted leaves a temp blob; the next start removes it once it is stale.
   sweepStaleInboxSendTemps(store.dir);
+  // A picture stored from now on gets its smaller copies made soon after (inbox-image-copies.ts).
+  const stopImageCopies = makeInboxImageCopiesOnStore();
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
   /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
@@ -1681,6 +1703,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let coordinatorWatch: CoordinatorWatch | null = null;
   /** The made note held while a new coordinator's agent starts (inbox-coordinator-made.ts), made below. */
   let coordinatorMadeNotes: CoordinatorMadeNotes | null = null;
+  /** Super Threads engine (inbox-super.ts), made below beside Routines. */
+  let superThreads: InboxSuperThreads | null = null;
   // PRs the person hid from Reviews, the PR board and the Inbox list (inbox-pull-hidden.ts): nothing is done on the forge.
   const pullHidden = createInboxPullHidden(dataDir);
   // The person's Reviewed marks (inbox-pull-reviewed.ts): kept on this machine, as Hide is; nothing goes to the forge.
@@ -3822,6 +3846,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const threadPaneOn = () => resolveExperimental(loadConfig(), "thread-pane");
   /** `coordinator` (docs/agent-guides/inbox-coordinator.md), off by default, this computer's own: never a capability shared with a linked computer. */
   const coordinatorOn = () => resolveExperimental(loadConfig(), "coordinator");
+  /** `super` (`PLANNOTATOR_EXPERIMENTAL=super`), off by default, local-only while Step 1 proves storage and pacing. */
+  const superThreadsOn = () => resolveExperimental(loadConfig(), "super");
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
   const inCoordinatorChat = (messageId: string) => coordinatorOn() && coordinatorOfChat(coordinators.list(), store.message(messageId)?.thread_id ?? "") !== null;
   /**
@@ -4624,22 +4650,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     thread_pane: { on: threadPaneOn(), env: parseExperimentalEnv("thread-pane") ?? null },
     // Coordinator (inbox-coordinator.md): its Settings row, and every coordinator piece of the window. This computer's own.
     coordinator: { on: coordinatorOn(), env: parseExperimentalEnv("coordinator") ?? null },
+    // Super Threads (Step 1: hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super).
+    super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null },
   });
 
   /**
-   * Save `experimental: { grid?, swarm?, thread_pane?, coordinator? }` (one switch or more). `validateOnly`: check and write nothing. An older window's Decision mode switch
+   * Save `experimental: { grid?, swarm?, thread_pane?, coordinator?, super? }` (one switch or more). `validateOnly`: check and write nothing. An older window's Decision mode switch
    * (`experimental: { decision_mode }`) saves the new setting, as `decision_mode: { on }` does. Remove after one release.
    */
   const saveExperimental = (input: unknown, validateOnly = false) => {
-    const switches = { grid: ["grid", "grid", "Grid"], swarm: ["swarm", "swarm", "Swarm"], thread_pane: ["thread-pane", "threadPane", "Work and decisions"], coordinator: ["coordinator", "coordinator", "Coordinator"] } as const;
+    const switches = { grid: ["grid", "grid", "Grid"], swarm: ["swarm", "swarm", "Swarm"], thread_pane: ["thread-pane", "threadPane", "Work and decisions"], coordinator: ["coordinator", "coordinator", "Coordinator"], super: ["super", "super", "Super threads"] } as const;
     const all = input && typeof input === "object" && !Array.isArray(input) ? Object.entries(input as Record<string, unknown>) : [];
     const legacy = all.find(([key]) => key === "decision_mode");
     const named = all.filter(([key]) => key !== "decision_mode");
     if (all.length === 0 || (legacy && typeof legacy[1] !== "boolean") || named.some(([key, value]) => !Object.hasOwn(switches, key) || typeof value !== "boolean")) {
-      throw new InboxError("validation_error", "experimental: { grid?: boolean, swarm?: boolean, thread_pane?: boolean, coordinator?: boolean }.", { field: "experimental" });
+      throw new InboxError("validation_error", "experimental: { grid?: boolean, swarm?: boolean, thread_pane?: boolean, coordinator?: boolean, super?: boolean }.", { field: "experimental" });
     }
     if (legacy) saveDecisionMode({ on: legacy[1] }, true);
-    const change: { grid?: boolean; swarm?: boolean; threadPane?: boolean; coordinator?: boolean } = {};
+    const change: { grid?: boolean; swarm?: boolean; threadPane?: boolean; coordinator?: boolean; super?: boolean } = {};
     for (const [key, on] of named as [keyof typeof switches, boolean][]) {
       const [feature, configKey, words] = switches[key];
       // The env var decides (like PLANNOTATOR_INBOX_TAILSCALE): saving to config.json would change nothing.
@@ -4658,6 +4686,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (Object.entries(change).some(([key, on]) => saved?.[key] !== on)) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
     // The coordinators' watch runs its timer only while the switch is on: it looks again (and stops when turned off).
     if (change.coordinator !== undefined) coordinatorWatch?.changed();
+    if (change.super !== undefined) {
+      superThreads?.changed();
+      scheduled.sync();
+    }
     // Grid turned on or off: the linked machines are asked again with or without Grid's fields and looks.
     if (gridOn() !== gridWas) machines?.gridChanged();
     // Every window follows at once (its Settings switch, Grid's sidebar row, Decision mode).
@@ -5018,6 +5050,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           stopRecord();
           heldStoppedListeners.delete(onCoordinators);
         };
+        // Super Threads quiet/surfaced counts travel off-list (at most once per 10s) so raw/quiet bursts never invalidate rowsMemo.
+        const stopSuperCounts =
+          windowId && !fromDeviceDoor.has(req) && superThreads
+            ? superThreads.subscribeCounts((counts) => {
+                if (superThreadsOn()) send(`event: super-counts\ndata: ${JSON.stringify({ counts })}\n\n`);
+              })
+            : () => {};
         // A run card's state changed here (any window's press, a phone's, a run ending): the cards showing it read
         // again, so a window polls only while a command it shows is running. Windows only (additive).
         const onRunState = (messageIds: readonly string[] | null) => send(`event: runs\ndata: ${JSON.stringify(messageIds ? { message_ids: messageIds } : { all: true })}\n\n`);
@@ -5107,6 +5146,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           threadPullLiveListeners.delete(onThreadPullsLive);
           shipListeners.delete(onShips);
           stopCoordinators();
+          stopSuperCounts();
           runStateListeners.delete(onRunState);
           stopCanvas?.();
           rowsListeners.delete(onRows);
@@ -6226,11 +6266,50 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launch,
     on: scheduledCap.on,
     launchOn: () => launch.enabled(),
+    superOn: superThreadsOn,
+    onSuperTick: () => superThreads?.tick(),
     resolveProject,
     recordAttachments: (paths, project, base) => recordInboxAttachments(store.dir, paths, { base, at: new Date().toISOString() }),
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     log: (line) => process.stderr.write(`${line}\n`),
   });
+  const composioSandbox = !!process.env.PLANNOTATOR_TEST_SANDBOX;
+  const composioVault =
+    options.superComposioVault ??
+    (composioSandbox
+      ? fileVault(join(dataDir, "inbox", "secrets"))
+      : systemSecretVault({
+          platform: process.platform,
+          dir: join(dataDir, "inbox", "secrets"),
+          run: spawnVaultRun,
+          env: process.env,
+          which: (cmd) => Bun.which(cmd, { PATH: childPath() }) ?? null,
+        }));
+  const composioFetch: ComposioFetch | undefined =
+    options.superComposioFetch ??
+    (composioSandbox
+      ? async () => {
+          throw new Error("Composio network fetch is disabled in test sandbox without superComposioFetch.");
+        }
+      : undefined);
+  superThreads = createInboxSuperThreads({
+    dataDir,
+    store,
+    on: superThreadsOn,
+    resolveProject,
+    githubToken: options.superGithubToken,
+    githubFetch: options.superGithubFetch,
+    githubApiBase: options.superGithubApiBase,
+    composioVault,
+    composioFetch,
+    composioApiBase: options.superComposioApiBase,
+    paceMs: options.superPaceMs,
+    perThreadGapMs: options.superPerThreadGapMs,
+    burstDigestThreshold: options.superBurstThreshold,
+    now: options.superNow,
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+  superThreads.changed();
   scheduled.sync();
   void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
@@ -7924,10 +8003,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const project = store.project(url.searchParams.get("project") ?? "");
         const changes = url.searchParams.get("changes");
         if (!project || (changes !== "uncommitted" && changes !== "last" && changes !== "branch")) return json({ error: "A project and which changes.", code: "validation_error" }, 400);
-        // A named branch's whole diff (Reviews' "On this computer": a branch's Review with an agent), not the checked-out one's.
-        const branch = changes === "branch" ? url.searchParams.get("branch") : null;
+        // A named branch's whole diff or last commit (Reviews' "On this computer", New review's Branch row), not the
+        // checked-out one's; `folder=` a worktree of this project; `base=` the base a whole branch is against. Each is
+        // checked before any diff (inbox-review-where.ts): a local branch, a worktree git lists; else refused, plainly.
+        const named = changes === "branch" || changes === "last" ? url.searchParams.get("branch") : null;
+        const where = await localRefs.where(project, { folder: url.searchParams.get("folder"), branch: named, base: changes === "branch" ? url.searchParams.get("base") : null });
+        if ("refused" in where) return json({ error: where.refused, code: "validation_error" }, 400);
         // A branch's diff that can't be read, or is past its cap, is said so, never "No changes" (the box would move To).
-        return await readInboxReviewChanges(project.root, changes, branch && inboxPullSafeBranch(branch) ? branch : null).then(json, (cause: unknown) =>
+        return await readInboxReviewChanges(where.top, changes, where.branch, undefined, where.base).then(json, (cause: unknown) =>
           cause instanceof BranchDiffTooLarge ? json({ error: cause.message, code: "diff_too_large" }, 413) : json({ error: cause instanceof Error ? cause.message : "The diff could not be read.", code: "git_failed" }, 500),
         );
       }
@@ -7966,7 +8049,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const write = req.method === "POST";
           const body = write ? (((await readBody(req)) as Record<string, unknown> | null) ?? {}) : null;
           if (body && checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const answer = localReviewCommentsRoute(localReviews, body ?? Object.fromEntries(url.searchParams), write, (id) => !!store.project(id), inboxPullSafeBranch);
+          const asked = body ?? Object.fromEntries(url.searchParams);
+          // A base named: the project's default branch, so `&base=main` keys as the work on the default base does.
+          const sinceOf = typeof asked.base === "string" && asked.base && typeof asked.project === "string" ? store.project(asked.project) : null;
+          const answer = localReviewCommentsRoute(localReviews, asked, write, (id) => !!store.project(id), inboxPullSafeBranch, sinceOf ? await localRefs.defaultBase(sinceOf).catch(() => null) : null);
           return json(answer.status === 200 ? { serverSession, ...answer.body } : answer.body, answer.status);
         }
         const projectId = url.searchParams.get("project");
@@ -7975,8 +8061,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `folder=` (the +): a worktree git lists for that project's repository, or a folder the folder opener's own
         // rules accept (no project then); never a path taken as given (inbox-local-refs.ts).
         const folder = url.searchParams.get("folder");
-        if (folder !== null) {
-          if (branch !== null || (projectId && !project) || !localFolderFormOk(folder)) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        // New review's Branch row (inbox-review-where.ts): `changes=` one kind of a worktree's changes (`folder=`, a
+        // worktree git lists for the project, nothing else), a branch's last commit by ref, `base=` a whole branch's base.
+        const changesOf = url.searchParams.get("changes");
+        const kind = changesOf === "uncommitted" || changesOf === "last" || changesOf === "branch" ? changesOf : null;
+        const base = url.searchParams.get("base");
+        if (folder !== null && kind === null) {
+          if (branch !== null || base !== null || (projectId && !project) || !localFolderFormOk(folder)) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
           try {
             const answer = await localRefs.diff(project, folder);
             if (!answer) return json({ error: "This folder isn't a git repository on this computer.", code: "not_git" }, 404);
@@ -7986,11 +8077,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             return json({ error: cause instanceof Error ? cause.message : "The diff could not be read.", code: "git_failed" }, 500);
           }
         }
-        // `changes=last` (the review page, LocalReview.tsx): the checked-out commit's own diff, with no branch.
-        const last = url.searchParams.get("changes") === "last";
-        if (!project || (branch !== null && (last || !inboxPullSafeBranch(branch)))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        // `changes=last` (the review page, LocalReview.tsx): the checked-out commit's own diff, or a named branch's.
+        const last = kind === "last";
+        if (!project || (branch !== null && !inboxPullSafeBranch(branch))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        const where = folder !== null || branch !== null || base !== null ? await localRefs.where(project, { folder, branch, base }) : null;
+        if (where && "refused" in where) return json({ error: where.refused, code: "validation_error" }, 400);
         try {
-          const answer = await localWork.diff(project, branch, last);
+          if (where?.folder) return json({ serverSession, ...(await localRefs.diffIn(project, where.folder, kind!, where.base)) });
+          const answer = await localWork.diff(project, branch, last, where?.base ?? null);
           if (!answer) return json({ error: "This project's folder isn't a git repository on this computer.", code: "not_git" }, 404);
           return json({ serverSession, ...answer });
         } catch (cause) {
@@ -8726,6 +8820,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Linked computers: the merged read (`machines=1`), and a press in a window there through the door (its mark).
         const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
         const answer = await scheduledRoute(req, path, { scheduled, on: scheduledCap.on, launchOn, serverSession, json, readBody, far: () => machines.farRoutines.read(), farWindow });
+        if (answer) return answer;
+      }
+      // Super Threads (inbox-super-routes.ts): hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super.
+      if (path === "/api/inbox/super" || path.startsWith("/api/inbox/super/")) {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
+        const answer = await superThreadsRoute(req, path, { superThreads: superThreads!, on: superThreadsOn, serverSession, json, readBody, via, farWindow });
         if (answer) return answer;
       }
       // Voice dictation (inbox-voice.ts). A read here can start a `codex`, so another site's is refused too.
@@ -10310,6 +10413,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stopped = true;
     stopInboxCapabilities(capabilities);
     clearTimeout(lazyAssetWarm);
+    stopImageCopies();
     stopLoopWatch?.();
     releasePerfPhases?.();
     // The debug log's kept lines go in now (it keeps lines in memory for a moment).
@@ -10339,6 +10443,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     unsubscribeWaits();
     unsubscribeFarTags();
     scheduled.stop();
+    superThreads?.stop();
     launch.stop();
     rex.close();
     unsubscribeLaunchTip();

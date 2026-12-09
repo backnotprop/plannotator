@@ -47,6 +47,7 @@ import {
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
 import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
 import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
@@ -583,17 +584,24 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
           await opened.handle.close().catch(() => {});
           return new Response(null, { status: 304, headers: { ...headers, ETag: scaledTag } });
         }
-        let bytes: Uint8Array<ArrayBuffer>;
-        try {
-          bytes = await readWhole(opened.handle, opened.size);
-        } finally {
-          await opened.handle.close().catch(() => {});
-        }
-        const scaled = await scaleInboxImage(bytes, contentType, to, etag);
+        // Made when the picture was stored, or on an earlier request (inbox-image-copies.ts): no read of the original.
+        const stored = readStoredInboxImageCopy(store.dir, etag, to);
+        let bytes: Uint8Array<ArrayBuffer> | null = null;
+        if (!stored) {
+          try {
+            bytes = await readWhole(opened.handle, opened.size);
+          } finally {
+            await opened.handle.close().catch(() => {});
+          }
+        } else await opened.handle.close().catch(() => {});
+        const scaled = stored ?? (await scaleInboxImage(bytes!, contentType, to, etag));
+        if (scaled && !stored) keepInboxImageCopy(store.dir, etag, to, scaled);
+        // A copy asked for by its hash (`h`, the viewer's address) is that hash's for good: no revalidation.
+        const cache: Record<string, string> = url.searchParams.get("h") === etag.replace(/"/g, "") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
         const sized = scaled
-          ? { ...headers, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
+          ? { ...headers, ...cache, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
           : headers;
-        const body = scaled ? scaled.bytes : bytes;
+        const body = scaled ? scaled.bytes : bytes!;
         return new Response(body, { headers: { ...sized, "Content-Length": String(body.byteLength) } });
       }
       if (route === "image" && etag && req.headers.get("if-none-match") === etag) {

@@ -274,7 +274,7 @@
   --ib-fs-132: max(11px, calc(132px * var(--ib-type) / 14));
   --ib-fs-16-in: max(16px, calc(16px * var(--ib-type) / 14));
   /* Hovers (--ib-soft-hover): a hover's fill and colour land at once, no fade (owner, 2026-12-08: a hover that fades
-     "feels slow"). Today's fade is ui's global one (packages/ui/theme.css `*`). */
+     "feels slow"). ui's global `*` rule runs none too (packages/ui/theme.css). */
   --ib-ui-fade: color 150ms cubic-bezier(0.4, 0, 0.2, 1), background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), border-color 150ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --ib-hover-s: var(--ib-soft-hover) var(--ib-hover);
   --ib-fade-s: var(--ib-soft-hover) none;
@@ -2430,9 +2430,14 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a
    popout is open the rail is hidden, in every layout; in Side by side only, the area also rises with the popout
-   above the bar (fold's and full screen's own rules below keep their area at z 0, as before). */
+   above the bar and the docked sidebar (z 10; the thread's own rule, "The opened table", says why) (fold's and
+   full screen's own rules below keep their area at z 0, as before). */
 .ib-view .ib-docarea { isolation: isolate; z-index: 0; }
-.ib-view .ib-docarea:has([data-popout]) { z-index: 7; }
+.ib-view .ib-docarea:has([data-popout]) { z-index: 11; }
+/* The file pane itself is a stacking context at z 1 in the shell (.ib-view), so the area's z 11 above counts only
+   inside it: the pane rises too while a popout is open, above the docked sidebar (z 10) that covered the dialog's
+   left edge. Full screen sets its own z 40. */
+.ib-view:not(.ib-full):has([data-popout]) { z-index: 11; }
 .ib-docarea:has([data-popout]) .pn-contents-rail { visibility: hidden; }
 /* Side by side with the contents rail (the owner's pick, 2026-10-30; AttachmentPane sets `data-contents-gutter`):
    the column (the Viewer's root, 640 px at most) keeps the left edge it has today, centred or at the page's
@@ -2557,6 +2562,8 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-steppos { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px; min-width: 0; max-width: 420px; font-size: var(--ib-fs-13-5, 13.5px); }
 .pn-inbox .ib-steppos:hover, .pn-inbox .ib-steppos[aria-expanded="true"] { background: var(--muted); }
 .ib-steppos .ib-stepn { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+/* A file still read over a question's choices the carried records cannot place: the count's box, no number yet (filePending.tsx). */
+[data-count-unknown] :is(.ib-vfoot [data-step-label], .ib-fvposb) { visibility: hidden; }
 .ib-steppos .ib-stepnm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-steppos .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-endnote { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); background: var(--muted); border-radius: 6px; padding: 3px 8px; white-space: nowrap; opacity: 0; transition: opacity 160ms ease; pointer-events: none; }
@@ -2874,6 +2881,13 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    (Viewer draws itself at z-50) stack inside the thread's own scroll area. */
 .ib-pbody { position: relative; z-index: 0; }
 .ib-pfoot { z-index: 1; }
+/* The opened table (TablePopout) stays inside the message's Viewer, so a selection in it gets the comment tool and
+   its highlights show: while it is open the thread's scroll area rises above the thread's header (z 3 on a phone)
+   and foot, or they would cover its search and Close, and above the docked sidebar (.ib-sb-panel, z 10) and the
+   peek's edge strip, which share the shell's layer: on a wide window the dialog is centred in the window, and
+   at z 7 the sidebar covered its left edge (the filter box and the first column). The sidebar sits under its
+   scrim, as the rest of the page does. */
+.ib-pbody:has([data-popout]) { z-index: 11; }
 .ib-pane.ib-withfile .ib-acts .ib-st { display: none; }
 /* Beside a file the status has a line of its own, so its words show ("Draft · 1 pick"). */
 .ib-pane.ib-withfile .ib-footstatus .ib-st { display: inline; }
@@ -3282,8 +3296,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* A narrow column wraps the Download button under the words instead of squeezing them to a word a line (a phone has its own rule). */
 .ib-view:not(.ib-phone) .ib-att-t.ib-dlcard { flex-wrap: wrap; }
 .ib-view:not(.ib-phone) .ib-att-t.ib-dlcard .ib-att-text { flex: 1 1 240px; }
-.ib-imgbar .ib-imgsize { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 0 8px; font-variant-numeric: tabular-nums; }
-.ib-imgbar .ib-imgzoom { min-width: 4ch; text-align: right; padding: 0 4px 0 0; }
+/* Room for "12345 × 12345" and "800%" from the first frame: the bar keeps its width when the size arrives and as the zoom changes. */
+.ib-imgbar .ib-imgsize { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 0 8px; font-variant-numeric: tabular-nums; min-width: calc(12.5ch + 16px); text-align: center; white-space: nowrap; }
+.ib-imgbar .ib-imgzoom { min-width: calc(5ch + 4px); text-align: right; padding: 0 4px 0 0; }
 
 /* ───────────── Replaced questions (design record, not in this repo; direction A "Quiet") ───────────── */
 /* The old card keeps the answer card's frame (ui QuestionBlock's values) with no controls. */
@@ -4328,8 +4343,16 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-pm-pos[data-phone] { position: fixed !important; left: var(--ib-sheet-inset) !important; right: var(--ib-sheet-inset) !important; top: auto !important; bottom: calc(var(--ib-sheet-inset) + env(safe-area-inset-bottom)) !important; transform: none !important; width: auto !important; }
   .ib-pm-pos[data-phone] .ib-pm { min-width: 0; padding: 6px; border-radius: var(--ib-sheet-corner, 12px); animation: var(--ib-sheet-rise); }
   /* Every bottom sheet (a ⋮ or ⋯ menu, a Tidy-style popover) rises from the bottom, so one taller than a short phone's
-     screen would put its first items above the top edge. It stops below the top and scrolls inside; the page stays. */
-  .ib-pm-pos[data-phone] .ib-pm, .ib-tidy-pos[data-phone] .ib-tidy { max-height: calc(100vh - 2 * var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: calc(100dvh - 2 * var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+     screen would put its first items above the top edge. It stops below the top and scrolls inside; the page stays.
+     It stops well below the top: the backdrop above it is a band a thumb can tap to close it (15% of the screen, 56 px
+     at least), never a sliver (the owner, 2026-12-08: a tall ⋮ menu had no way out). */
+  .ib-pm-pos[data-phone] .ib-pm, .ib-tidy-pos[data-phone] .ib-tidy { max-height: calc(100vh - max(15vh, 56px) - var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: calc(100dvh - max(15dvh, 56px) - var(--ib-sheet-inset) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
+  /* A tall menu's sheet (PhoneMenuSheet.tsx): its head stays (BottomSheet's grab handle, the name, the X) and only
+     the rows under it scroll. */
+  .ib-pm-pos[data-phone] .ib-pm:has(> .ib-pm-head) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+  .ib-pm-head { position: relative; display: flex; align-items: center; flex: none; height: 56px; padding: 10px 6px 0 18px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .ib-pm-pos[data-phone] .ib-pm-head .ib-pm-title { flex: 1 1 auto; min-width: 0; padding: 0; }
+  .ib-pm-body { flex: 1 1 auto; min-height: 0; padding: 0 6px 6px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   @keyframes ib-pm-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .ib-pm-pos[data-phone] .ib-pm { animation: none; } }
   .ib-pm-pos[data-phone] .ib-pm-title { display: block; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); padding: 6px 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -4712,6 +4735,18 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-body .ib-mediaopen > button { position: relative; }
 .ib-body .ib-mediaopen > button::after { content: attr(data-label); }
 .ib-body .ib-mediaopen > button::before { content: ""; position: absolute; inset: -8px; }
+
+/* Inline code in a table cell keeps its words whole at every width: a path breaks after "/" and "-", and a word
+   longer than its column breaks only where it would overflow. The message's "break anywhere" for code let a
+   column of file paths shrink to two or three characters a line (at 768 px, and at 1440 px beside wider columns),
+   the table giving the column only its narrowest width. A table that then no longer fits its column takes the
+   narrow-window views below 1024 px (TableBlock), and on a wider window scrolls in its own scroller with a fade
+   on the side that has more (TableScroll's useGridEdges). Code straight in the cell (a sha) as well as inside a
+   link or a path's own wrapper. Markdown tables only (TableBlock's `data-block-type="table"`, and the opened table,
+   which scrolls): a raw HTML table in a message has no scroller of its own, so a long hash kept whole there would
+   make the whole thread pane scroll sideways. */
+.ib-body :is([data-block-type="table"], [data-popout]) :is(th, td) :not(pre) > code,
+.ib-body :is([data-block-type="table"], [data-popout]) :is(th, td) > code { overflow-wrap: break-word; word-break: normal; }
 
 /* The thread on a phone (PHONE_QUERY in phone.ts). */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
@@ -12872,7 +12907,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall { padding-bottom: 120px; }
 .ib-wall-h { margin-bottom: 14px; }
 .ib-wall-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 20px; }
-.ib-wall-n { margin-left: 2px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* The count's slot has its width before the count comes (up to "9,999"), so the type chips beside never move. */
+.ib-wall-n { min-width: 5ch; margin-left: 2px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-wall-types { display: flex; gap: 4px; }
 .pn-inbox .ib-wall-type { height: 28px; padding: 0 10px; border-radius: 999px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-wall-type:hover { color: var(--foreground); background: var(--ib-hover, var(--muted)); }
@@ -12961,6 +12997,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
 .pn-inbox .ib-wall-linkbtn { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-wall-linkbtn:hover { color: var(--foreground); }
+/* Show more and Loading… in one cell, the other hidden: the button keeps the wider one's width. */
+.pn-inbox .ib-wall-morebtn { display: inline-grid; }
+.ib-wall-morebtn > span { grid-area: 1 / 1; }
+.ib-wall-morebtn > [data-off] { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .ib-wall-stage { transition: none; } }
 
 /* Nothing hovers: a pinned card shows its pin; to pin one, open it (the pin is in the viewer's bar). */

@@ -456,7 +456,9 @@ test.skipIf(!hasDom)('the address wins: a link with view=full opens a document f
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => view() !== null, 'the file');
+  // The file itself, not the pane held while the thread's files are read (filePending.tsx): that one also says
+  // full screen, but only its way out answers, so a step pressed there is not a step.
+  await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['plan.md'], 'plan.md open');
   await until(inFullScreen, 'plan.md full screen from the address');
   expect(choice()).toBe('side');
   // A step keeps the view the address carries, whatever the next file's kind.

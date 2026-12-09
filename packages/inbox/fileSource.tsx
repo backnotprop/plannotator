@@ -57,7 +57,8 @@ export interface InboxFileSource {
   downloadUrl(attachment: InboxAttachmentState, version: Version): string;
   /** A film's still before it plays (`<video poster>`); absent: the film's first frame. */
   posterUrl?(attachment: InboxAttachmentState): string | null;
-  view(attachment: InboxAttachmentState, version: Version): Promise<AttachmentView>;
+  /** `signal`: a read ahead the pane no longer needs (fileStage.ts) stops. */
+  view(attachment: InboxAttachmentState, version: Version, signal?: AbortSignal): Promise<AttachmentView>;
   linkedPage(attachment: InboxAttachmentState, path: string): Promise<LinkedPageView>;
   /**
    * Where an HTML page's frame document loads from ("Pages only", inbox-pages.ts): the Inbox keeps it and
@@ -93,7 +94,7 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
   imageUrl: (attachment, version) => attachmentImageUrl(attachment, version),
   videoUrl: (attachment, version) => attachmentVideoUrl(attachment, version),
   downloadUrl: (attachment, version) => attachmentDownloadUrl(attachment, version),
-  view: (attachment, version) => inboxApi.view(attachment.id, version),
+  view: (attachment, version, signal) => inboxApi.view(attachment.id, version, signal),
   linkedPage: (attachment, path) => inboxApi.linkedPage(attachment.id, path),
   pageFrameUrl: async (html) => {
     const answer = await inboxApi.page(html);

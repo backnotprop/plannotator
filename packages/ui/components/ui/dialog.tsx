@@ -17,7 +17,7 @@ const DialogOverlay = React.forwardRef<
     data-slot="dialog-overlay"
     className={cn(
       "fixed inset-0 z-[110] bg-black/55 backdrop-blur-[2px]",
-      "transition-opacity duration-200",
+      "transition-opacity duration-200 ease-out",
       "data-starting-style:opacity-0 data-ending-style:opacity-0",
       className,
     )}
@@ -46,7 +46,7 @@ const DialogContent = React.forwardRef<
           "flex flex-col overflow-hidden",
           "rounded-2xl border border-border bg-popover text-popover-foreground",
           "shadow-[0_24px_80px_-36px_rgba(15,23,42,0.5)]",
-          "transition-[opacity,scale] duration-200",
+          "transition-[opacity,scale] duration-200 ease-out",
           "data-starting-style:opacity-0 data-starting-style:scale-95",
           "data-ending-style:opacity-0 data-ending-style:scale-95",
           className,

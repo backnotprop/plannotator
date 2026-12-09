@@ -36,7 +36,7 @@ export function inboxPushSummary(
   wanted: (kind: InboxPushKind) => boolean = () => true,
 ): InboxPushPlaintext | null {
   const message = store.message(messageId);
-  if (!message || message.author.kind !== "agent") return null;
+  if (!message || message.author.kind !== "agent" || message.super_event) return null;
   const snoozed = store.snoozedThreads();
   if (snoozed.has(message.thread_id)) return null;
   const facts: InboxPushInput = {

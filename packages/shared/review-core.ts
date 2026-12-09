@@ -755,13 +755,16 @@ export async function getWorktrees(
   runtime: ReviewGitRuntime,
   cwd?: string,
 ): Promise<WorktreeInfo[]> {
-  const result = await runtime.runGit(["worktree", "list", "--porcelain"], { cwd });
+  // `-z` (git 2.36+): each field ends in NUL, so a folder whose path holds a newline can't forge a second entry. An
+  // older git refuses it: then the newline-separated form, as before.
+  const zeroed = await runtime.runGit(["worktree", "list", "--porcelain", "-z"], { cwd });
+  const result = zeroed.exitCode === 0 ? zeroed : await runtime.runGit(["worktree", "list", "--porcelain"], { cwd });
   if (result.exitCode !== 0) return [];
 
   const entries: WorktreeInfo[] = [];
   let current: Partial<WorktreeInfo> = {};
 
-  for (const line of result.stdout.split("\n")) {
+  for (const line of result.stdout.split(zeroed.exitCode === 0 ? "\0" : "\n")) {
     if (line.startsWith("worktree ")) {
       if (current.path) {
         entries.push({
