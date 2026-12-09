@@ -97,7 +97,8 @@ import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { SavedLine } from '../compose/ResumeSession';
 import { addressedHostName, ownerLineNameOf, restartNameOf } from '../thread/lineNames';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
-import { agentCommandRows, commandMarks, commandToSend, machineTakesCommands, restoredCommand, startsWithCommand } from '../compose/agentCommands';
+import { commandAtSend, commandDelivery, commandMarks } from '../compose/agentCommands';
+import { useReplyCommands } from '../compose/useReplyCommands';
 import { authorWithLabel, labelOf, useSessionLabels } from '../sessionLabels';
 import { givenName, useAgentNames } from '../agents/agentNames';
 import { usePickSave } from '../data/actions/picks';
@@ -173,7 +174,7 @@ import {
   type TagOption,
 } from '../tags';
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
-import { TAG_TOKEN_CLASS, ThreadSkillFilter, type ComposerCommand } from './ComposerField';
+import { TAG_TOKEN_CLASS, ThreadSkillFilter } from './ComposerField';
 import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inboxSkillsBlock, skillSourcesWith, withSkillsBlock } from '../skills';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import { type ActionMark } from './ActionChecklist';
@@ -218,7 +219,7 @@ import { carriedFile, FilePanePending, fileNamedIn } from '../thread/filePending
 import { FOLD_STEP,isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, messageAuthorName, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
-import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
+import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
 import { SkipChip } from '../parts/SkipChip';
@@ -1187,25 +1188,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const rcptLead = rcptAim.lead ? [rcptAim.lead] : [];
   const cmdFirst = handingTo ? null : pillActive ? (rcptPicked?.[0] ?? rcptAim.lead ?? rcptDefault) : rcptDefault;
   const cmdSession = cmdFirst && !rcptAgents.find((r) => r.session === cmdFirst)?.start ? (live?.sessions?.find((s) => s.session === cmdFirst) ?? null) : null;
-  const cmdCapable = machineTakesCommands(machine);
-  const cmdHasFiles = replyFiles.files.length > 0;
-  const cmdRows = useMemo(
-    () => agentCommandRows({ session: cmdSession, capable: cmdCapable, hasFiles: cmdHasFiles, onPick: (name) => cmdSession && commandMarks.set(thread.thread_id, { name, session: cmdSession.session }) }),
-    [cmdSession, cmdCapable, cmdHasFiles, thread.thread_id],
-  );
-  // The draft store drops the mark, so a restored draft is marked again at Send from its first word (`restoredCommand`).
-  const markRestored = (words: string, files: readonly unknown[]) => commandMarks.restored(thread.thread_id, files.length === 0 && words.trimStart().startsWith('/'));
-  // A `/name` typed again after the mark went is plain words.
-  useEffect(() => {
-    let before = replyText.get();
-    return replyText.subscribe(() => {
-      const words = replyText.get();
-      const mark = commandMarks.get(thread.thread_id);
-      // Words arriving from a restored draft are no edit: only an edit that breaks the first word, or empties the words, ends the mark.
-      if (mark && boxRef.current.open && before !== '' && !startsWithCommand(words, mark.name)) commandMarks.set(thread.thread_id, null);
-      before = words;
-    });
-  }, [replyText, thread.thread_id]);
+  const { rows: cmdRows, commands: replyCommands } = useReplyCommands({ threadId: thread.thread_id, session: cmdSession, machine, hasFiles: replyFiles.files.length > 0, replyText, boxOpen: () => boxRef.current.open, onSideWords, changeReply: (text) => changeReplyLive.current(text) });
   const rcptIds: string[] = handingTo ? [handingTo.id] : [...new Set([...(rcptPicked ?? rcptLead), ...taggedIds])];
   const rcptChosen: RecipientRow[] = rcptIds.flatMap((id) => {
     const row = rcptAgents.find((r) => r.session === id);
@@ -2208,7 +2191,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       if (answer.draft) {
         setBox({ open: true, text: answer.draft.body });
         takeDraftFiles(answer.draft.files ?? [], answer.draft.body);
-        markRestored(answer.draft.body, answer.draft.files ?? []);
+        commandMarks.restoredDraft(thread.thread_id, answer.draft.body, answer.draft.files ?? []);
         announce('This reply changed in another window.');
       } else {
         // Sent or discarded elsewhere: nothing of it is left to show (a file still uploading here keeps the box open).
@@ -2269,7 +2252,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // draft was read. With words a conflict left here too: this window's files waiting on the choice show, so Keep
     // mine keeps them.
     takeDraftFiles(draftFilesWithMine(replyDraft.draft?.files ?? []), kept, 'add');
-    markRestored(kept, replyDraft.draft?.files ?? []);
+    commandMarks.restoredDraft(thread.thread_id, kept, replyDraft.draft?.files ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replyDraft.loadedFor, replyDraft.draft, replyDraft.conflict, thread.thread_id]);
 
@@ -3220,9 +3203,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       for (const id of replyKeysToRenew(sendContents.current, contents)) sendKeys.current.set(id, newUuid());
       sendContents.current = contents;
       sentKeys = { keys: sendKeys.current, contents };
-      const tailPart = parts[parts.length - 1]!;
-      const wordsSession = tailPart.wordsTo?.session ?? (tailPart.target.message.author.kind === 'agent' ? (tailPart.target.message.author.session ?? null) : null);
-      const sendCommand = commandToSend({ mark: commandMarks.get(sendThread) ?? (commandMarks.wasRestored(sendThread) ? restoredCommand(words, wordsSession, cmdRows.runNames) : null), words, recipient: wordsSession, runNames: cmdRows.runNames, onlyWords: uploads.length === 0 && !parts.some((p) => p.own.length > 0) && tailPart.target.questions.length === 0 && tailPart.target.skip.length === 0 && tailPart.target.actions.length === 0 && (sendTags.get(lastKey) ?? []).length === 0 });
+      const sendCommand = commandAtSend({ thread: sendThread, words, tail: parts[parts.length - 1]!, runNames: cmdRows.runNames, plain: uploads.length === 0 && !parts.some((p) => p.own.length > 0) && (sendTags.get(lastKey) ?? []).length === 0 });
       // The words and the annotations ride the last reply, after its picks;
       // a comment on another session's message rides the reply to it. The
       // skills each reply's words and comments reference ride it too, as one
@@ -3562,8 +3543,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
       : deliveredNow;
-  // A command waits for the end of the turn: never a mid-turn Send now.
-  const delivered: DeliveryLine | null = deliveredLine && last.command && deliveredLine.sendNow ? { ...deliveredLine, sendNow: false, ...(deliveredLine.wait ? { wait: { ...deliveredLine.wait, steerable: false } } : {}) } : deliveredLine;
+  const delivered = commandDelivery(deliveredLine, !!last.command);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -4203,30 +4183,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A board's Add to reply: its words after the draft's, its picture beside them. Its toast's Undo works once and takes out exactly that press's words and file, in the box or, once Cancel or Esc closed it, in the saved draft; a Send, Discard or another thread ends it.
   const changeReplyLive = useRef(changeReply);
   changeReplyLive.current = changeReply;
-  // `/side` in the reply box's "/" list, only where the thread can ask: the words go to the side chat, and the reply
-  // lets go of them only once the chat's box has them (and only if they are still what the reply holds). The files
-  // beside the words stay in the reply: Ask takes none.
-  const replyCommands = useMemo<readonly ComposerCommand[] | undefined>(
-    () => {
-      const own: ComposerCommand[] = onSideWords
-        ? [
-            {
-              name: SIDE_COMMAND_NAME,
-              description: SIDE_COMMAND_DESCRIPTION,
-              run: (left) => {
-                const words = left.trim();
-                onSideWords(words, () => {
-                  if (words && replyText.get().trim() === words) changeReplyLive.current('');
-                });
-              },
-            },
-          ]
-        : [];
-      const all = [...own, ...cmdRows.commands];
-      return all.length > 0 ? all : undefined;
-    },
-    [onSideWords, replyText, cmdRows],
-  );
   const canvasReply = useCanvasReply(replyFiles, sending, () => pressSend(), onReplyPartOutcome, replyPart, onReplyPartTaken, (words) => (boxRef.current.open || openBox(), changeReply(words), setError(null), [...replyFiles.files.map((f) => f.name), ...draftFilesWithMine(replyDraft.draft?.files ?? []).map((f) => f.name)])); // the canvas's part: its words in place of the box's, then its files, sketch and own Send
 
   // Mark read: pressed while the thread is marked read, offered while something here waits on the person.

@@ -6,7 +6,7 @@ import { hostLabel } from './model';
 
 export const COMMAND_SENDS_ONLY_WORDS = 'A command sends only its words.';
 
-interface CommandSession {
+export interface CommandSession {
   host: string;
   runtime?: unknown;
   commands?: LiveSession['commands'];
@@ -85,6 +85,14 @@ export const commandMarks = {
     else restoredThreads.delete(thread);
   },
   wasRestored: (thread: string): boolean => restoredThreads.has(thread),
+  /** The draft store drops the mark, so a restored draft that opens with `/` is marked again at Send from its words. */
+  restoredDraft(thread: string, words: string, files: readonly unknown[]) {
+    commandMarks.restored(thread, files.length === 0 && words.trimStart().startsWith('/'));
+  },
+  /** The mark a Send reads: the one picked, or the one a restored draft's words give back. */
+  atSend(thread: string, words: string, recipient: string | null, runNames: ReadonlySet<string>): CommandMark | null {
+    return marks.get(thread) ?? (restoredThreads.has(thread) ? restoredCommand(words, recipient, runNames) : null);
+  },
 };
 
 /** The mark a restored draft gets back: the `run` command its words open with, for the session they go to. */
@@ -119,3 +127,22 @@ export function commandToSend(input: {
   return { name: mark.name, args: words.trimStart().slice(mark.name.length + 1).trim() };
 }
 
+/** A command waits for the end of the turn, so its delivery line never offers a mid-turn Send now. */
+export function commandDelivery<T extends { sendNow?: boolean; wait?: { steerable?: boolean } | null }>(line: T | null, isCommand: boolean): T | null {
+  if (!line || !isCommand || !line.sendNow) return line;
+  return { ...line, sendNow: false, ...(line.wait ? { wait: { ...line.wait, steerable: false } } : {}) };
+}
+
+interface SendTail {
+  wordsTo?: { session?: string | null } | null;
+  target: { message: { author: { kind: string; session?: string | null } }; questions: readonly unknown[]; skip: readonly unknown[]; actions: readonly unknown[] };
+}
+
+/** The command a Send posts with its last reply. A reply with answers, skips or action outcomes goes as words. */
+export function commandAtSend(input: { thread: string; words: string; tail: SendTail; runNames: ReadonlySet<string>; plain: boolean }): { name: string; args: string } | null {
+  const { tail, words, runNames } = input;
+  const author = tail.target.message.author;
+  const recipient = tail.wordsTo?.session ?? (author.kind === 'agent' ? (author.session ?? null) : null);
+  const onlyWords = input.plain && tail.target.questions.length === 0 && tail.target.skip.length === 0 && tail.target.actions.length === 0;
+  return commandToSend({ mark: commandMarks.atSend(input.thread, words, recipient, runNames), words, recipient, runNames, onlyWords });
+}
