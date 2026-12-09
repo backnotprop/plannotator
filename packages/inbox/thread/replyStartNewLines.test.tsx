@@ -23,7 +23,8 @@ test.skipIf(!hasDom)('ticked, the closed box names the new session beside the re
   await until(() => startRows().length === 1, 'the start row');
   await click(startRows()[0]!.querySelector('.ib-rpick-name'));
   expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:claude-code');
-  expect(face()).toBe('Pi, New Claude Code session');
+  // The new one first: a cut ("…") takes the others' names, never its.
+  expect(face()).toBe('New Claude Code session, Pi');
   await click(chip);
   await until(() => startRows().length === 1, 'the list again');
   await click(startRows()[0]!.querySelector('[data-recipient-tick]'));
