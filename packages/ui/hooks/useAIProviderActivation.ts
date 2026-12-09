@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import type { AIProviderOption } from '../utils/aiProvider';
+import { isSessionBridgeProvider, type AIProviderOption } from '../utils/aiProvider';
 
 /**
  * Explicit AI provider activation for lazily-initialized providers.
@@ -28,10 +28,12 @@ export function useAIProviderActivation(options: {
    * it is never activated: at page load the selection can still hold a saved
    * provider id (e.g. `codex-sdk`) for one render before the resolver moves it
    * to what the server offers, and activating that id would start its model
-   * discovery even though Ask AI does not offer it (a session-bridge server
-   * lists only the bridge). Omitted keeps the old behavior.
+   * discovery even though Ask AI does not offer it. A session-bridge server
+   * lists the SDK providers beside the bridge (#4693) but selects the bridge,
+   * so there a separate provider is activated only when the person picked it
+   * (`{ picked: true }`). Omitted keeps the old behavior.
    */
-  providers?: ReadonlyArray<Pick<AIProviderOption, 'id'>>;
+  providers?: ReadonlyArray<Pick<AIProviderOption, 'id' | 'name' | 'sessionBridge'>>;
 }) {
   const activatedRef = useRef<Set<string>>(new Set());
   const onCapabilitiesRef = useRef(options.onCapabilities);
@@ -39,10 +41,12 @@ export function useAIProviderActivation(options: {
   const providersRef = useRef(options.providers);
   providersRef.current = options.providers;
 
-  return useCallback((providerId: string | null | undefined) => {
+  return useCallback((providerId: string | null | undefined, activation?: { picked?: boolean }) => {
     if (!providerId || activatedRef.current.has(providerId)) return;
     const listed = providersRef.current;
     if (listed && !listed.some(provider => provider.id === providerId)) return;
+    if (listed && !activation?.picked && listed.some(isSessionBridgeProvider)
+      && !isSessionBridgeProvider(listed.find(provider => provider.id === providerId))) return;
     activatedRef.current.add(providerId);
     fetch(`/api/ai/capabilities?activate=${encodeURIComponent(providerId)}`)
       .then(res => (res.ok ? res.json() : null))

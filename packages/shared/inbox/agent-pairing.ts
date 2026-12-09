@@ -17,17 +17,9 @@ export const INBOX_AGENT_READER = "agent";
 export const INBOX_AGENT_PAIRING_PREFIX = "plannotator-pairing-1.";
 export const INBOX_AGENT_PAIRING_RELAY_PREFIX = "plannotator-pairing-2.";
 
-export interface InboxAgentPairingRelay {
-  url: string;
-  mailbox_id: string;
-}
-
-export interface InboxAgentPairing {
-  device_id: string;
-  token: string;
-  secret: string;
-  relay?: InboxAgentPairingRelay;
-}
+// The pairing's shape lives beside the relay client in core (a phone client installs both from npm).
+import type { InboxAgentPairing } from "@plannotator/core/inbox-agent-relay-client";
+export type { InboxAgentPairing, InboxAgentPairingRelay } from "@plannotator/core/inbox-agent-relay-client";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 

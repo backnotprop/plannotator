@@ -28,7 +28,7 @@ import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/a
 import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
 import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
-import { inboxBodyWithBro, inboxStopNoticeReply, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
 import { inboxMcpInstructions, inboxMcpTierOf, type InboxMcpClient, type InboxMcpReminder } from "./inbox-mcp-instructions";
 import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-antigravity-link";
@@ -40,6 +40,7 @@ import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLi
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
+import { INBOX_LONG_MESSAGE_TEXT, isLongInboxMessage } from "@plannotator/shared/inbox/long-message";
 import { readInboxAttachmentQuestions } from "@plannotator/shared/inbox/attachment-questions";
 import { readInboxPictureItPage } from "@plannotator/shared/inbox/picture-it-page";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly } from "@plannotator/shared/inbox/tidy";
@@ -79,7 +80,8 @@ import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type Bra
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
 
-export const INBOX_MCP_TOOLS = ["send_message", "read_thread", "search", "resolve_message", "snooze_thread", "rename_thread", "thread_pulls", "get_guide_brief", "submit_guide", "card", "steps", "routine"] as const;
+import { INBOX_MCP_TOOLS } from "./inbox-mcp-tool-names";
+export { INBOX_MCP_TOOLS };
 
 /**
  * The tools this Inbox serves with the Board on: every one, except `card`
@@ -236,7 +238,7 @@ export const SEND_BODY_DESCRIPTION = [
   INBOX_STOP_EXAMPLE,
   "",
   // The guide's "Ask only what you cannot decide alone" is in send_message's description, whose 2,048 cut has no room.
-  INBOX_ASK_RECOGNISE_RULE,
+  `${INBOX_PROACTIVE_RULE} ${INBOX_ASK_RECOGNISE_RULE}`,
   "",
   INBOX_SHOWING_RULE,
   INBOX_PICTURES_RULE,
@@ -408,10 +410,13 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    */
   knownPulls?: (projectId: string) => InboxKnownPulls | null;
   /**
-   * Whether Bro mode is on (config.json `inboxBro`, read on every request; approval "bro-mode"). On: send_message's
-   * `body` field carries the line (`INBOX_BRO_LINE`). Off or absent: the field is `SEND_BODY_DESCRIPTION`, unchanged.
+   * How agents write to you (config.json `inboxWritingStyle`, read on every request; shared/inbox/writing-style.ts):
+   * the text send_message's `body` field carries right after "The message, markdown.", also named exactly in the
+   * tool's `_meta` (INBOX_WRITING_STYLE_META_KEY) for the hosts that rewrite the field, unless it is the default
+   * sentence (readers know that one by itself). '' or absent: the field is `SEND_BODY_DESCRIPTION`, unchanged, and no
+   * `_meta`.
    */
-  broOn?: () => boolean;
+  writingStyle?: () => string;
   /**
    * Whether code review is on (config.json `inboxCodeReview`, read on every
    * request; approval "inbox-code-review-direction"). Off: submit_guide has
@@ -1373,16 +1378,19 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         ? { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true }
         : withAntigravityLink(context.antigravityLinkNeeded, name, await withTidy(context, await handler(input, ctx), input, ctx), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
 
+  const writingStyle = context.writingStyle?.() ?? "";
   server.registerTool(
     "send_message",
     {
       title: "Send a message to the person",
       description: SEND_MESSAGE_DESCRIPTION,
+      // Named only when it is not the default sentence, which readers know by itself: a default install lists as before.
+      ...(writingStyle && writingStyle !== INBOX_BRO_LINE ? { _meta: { [INBOX_WRITING_STYLE_META_KEY]: writingStyle } } : {}),
       inputSchema: z
         .object({
           // Code review on: one more sentence, the thread agent's `:::note` (context notes, approval "inbox-context-notes").
-          // Bro mode on: its line in the body's description too.
-          body: z.string().min(1).describe(((body) => (context.broOn?.() ? inboxBodyWithBro(body) : body))(context.codeReviewOn?.() ? `${SEND_BODY_DESCRIPTION}\n\n${INBOX_NOTE_BLOCK_LINE}` : SEND_BODY_DESCRIPTION)),
+          // The person's writing style, when on, in the body's description too.
+          body: z.string().min(1).describe(inboxBodyWithStyle(context.codeReviewOn?.() ? `${SEND_BODY_DESCRIPTION}\n\n${INBOX_NOTE_BLOCK_LINE}` : SEND_BODY_DESCRIPTION, writingStyle)),
           ...SEND_ROUTING_FIELDS,
           attachments: z
             .array(z.string())
@@ -1407,7 +1415,11 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
       guarded(async () => {
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
         const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
-        if (farSent) return ok(farSent.text, farSent.structured);
+        if (farSent) {
+          // The long-message note (long-message.ts), when that computer's answer has not given it already.
+          const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);
+          return farLong ? ok(`${farSent.text}\n${INBOX_LONG_MESSAGE_TEXT}`, { ...farSent.structured, long_message: true }) : ok(farSent.text, farSent.structured);
+        }
         // A list that does not read is refused before anything is sent, so a message never lands without its steps.
         const withSteps = (input as { steps?: unknown }).steps;
         if (withSteps !== undefined) {
@@ -1505,6 +1517,11 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           answeredSkippedText(sent.structured.answered_in_reply_skipped as { question: string; reason: string }[] | undefined),
           removedFromThreadText(store, sent.structured, input.agent_session),
         ];
+        // A long message (long-message.ts): sent as written, and one line of advice for the next. Not on a replay.
+        if (!sent.replayed && isLongInboxMessage(input.body)) {
+          hints.push(`\n${INBOX_LONG_MESSAGE_TEXT}`);
+          sent.structured.long_message = true;
+        }
         if (stale) hints.push(`\n${staleThreadText(stale, shortTime)}`);
         hints.push(askedRefsText(String(sent.structured.message_id), sent.asked));
         // The quiet hints (inbox-mcp-hints.ts): one kind at most, last and on lines of their own.

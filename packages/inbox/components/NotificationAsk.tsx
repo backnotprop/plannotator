@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
-import type { AskKind, TabSlept } from '../notify';
+import { type MouseEvent, type ReactNode, useEffect, useRef } from 'react';
+import type { AskKind, TabSlept, TurnOnResult } from '../notify';
 import { addressOf, browserName } from '../notifyStatus';
 import { Icon } from '../icons';
+import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 
 /**
  * One line above the list: the icon, the words, the actions. The line is a
@@ -56,7 +57,8 @@ export function NotificationAsk({
   firstRun = false,
 }: {
   kind: AskKind;
-  onTurnOn: () => void;
+  /** The browser's answer (notify.ts `turnOn`): the line says what came of it, never standing still. */
+  onTurnOn: () => Promise<TurnOnResult> | void;
   onNotNow: () => void;
   /** Settings → General, where the blocked steps are. */
   onSettings?: () => void;
@@ -68,6 +70,23 @@ export function NotificationAsk({
   firstRun?: boolean;
 }) {
   const browser = browserName();
+  // Allowed: the line goes. Blocked: it turns into the blocked line (notify.ts). Otherwise it says so here.
+  const [tried, ask] = useTurnOnAsk();
+  // Pressed while focused (a keyboard, or a click that focuses): if the ask ends `unavailable` the button goes, so
+  // focus moves to Not now instead of dropping to the page.
+  const pressedFocused = useRef(false);
+  const notNowRef = useRef<HTMLButtonElement>(null);
+  const turnOn = (event: MouseEvent<HTMLButtonElement>) => {
+    pressedFocused.current = document.activeElement === event.currentTarget;
+    ask(onTurnOn);
+  };
+  useEffect(() => {
+    if (tried !== 'unavailable' || !pressedFocused.current) return;
+    pressedFocused.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) notNowRef.current?.focus();
+  }, [tried]);
+  const triedText = tried === 'no-answer' || tried === 'unavailable' ? turnOnTriedText(tried, browser, window.location.host) : null;
   if (kind === 'blocked') {
     return (
       <AskShell
@@ -97,21 +116,34 @@ export function NotificationAsk({
   return (
     <AskShell
       className={kind === 'moved' ? 'ib-askline ib-askmoved' : 'ib-askline'}
-      icon={kind === 'moved' ? 'warn' : 'bell'}
+      icon={kind === 'moved' ? 'warn' : tried === 'no-answer' || tried === 'unavailable' ? 'info' : 'bell'}
       label="Desktop notifications"
-      data={{ 'data-notification-ask': kind }}
+      data={{ 'data-notification-ask': kind, ...(tried && { 'data-notification-tried': tried }) }}
       actions={
         <>
-          <button type="button" className="ib-btn ib-pri ib-sm" onClick={onTurnOn}>
-            {kind === 'moved' ? 'Allow' : 'Turn on'}
-          </button>
-          <button type="button" className="ib-btn ib-ghost ib-sm" onClick={onNotNow}>
+          {tried !== 'unavailable' && (
+            // aria-disabled, not disabled, while it asks: a disabled button drops keyboard focus to the page.
+            <button
+              type="button"
+              className="ib-btn ib-pri ib-sm"
+              aria-busy={tried === 'asking' || undefined}
+              aria-disabled={tried === 'asking' || undefined}
+              onClick={turnOn}
+            >
+              {tried === 'asking' ? 'Turning on…' : kind === 'moved' ? 'Allow' : 'Turn on'}
+            </button>
+          )}
+          <button ref={notNowRef} type="button" className="ib-btn ib-ghost ib-sm" onClick={onNotNow}>
             Not now
           </button>
         </>
       }
     >
-      {kind === 'ask' && firstRun ? (
+      {triedText ? (
+        <>
+          <b>{kind === 'moved' ? 'Notifications are off at this address.' : firstRun ? 'Get a desktop notice when the first question arrives.' : 'Get a desktop notice when an agent needs you.'}</b>{' '}
+        </>
+      ) : kind === 'ask' && firstRun ? (
         <>
           <b>Get a desktop notice when the first question arrives.</b>{' '}
           <span className="ib-mut">
@@ -133,6 +165,11 @@ export function NotificationAsk({
           </span>
         </>
       )}
+      {/* Always here, empty until there is something to say: a screen reader announces a live region that already
+          exists, and often skips one inserted together with its words. */}
+      <span className="ib-mut" role="status">
+        {triedText}
+      </span>
     </AskShell>
   );
 }

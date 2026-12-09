@@ -33,8 +33,7 @@
  * Gitleaks run. A website-only change (websiteOnly: the marketing site, with
  * docs at most) gives `site`: no Checks, no test lane and no gated job, only
  * test.yml's Website job (the site's build, its own tests, the tests the change
- * reaches and the core guards). The native app's files (apps/mobile/ios, apps/mobile/android:
- * nativeAppFile) are left out of every plan: only mobile-ios.yml builds them.
+ * reaches and the core guards).
  *
  * scripts/ci-affected-map.test.ts holds the workflows to this map: every job has
  * an entry, every gated job reads its gate so that a failed gate runs it, and
@@ -106,41 +105,21 @@ const KNOWN_EXT = new Set([
   'css', 'html', 'astro', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'icns', 'woff', 'woff2', 'mp4', 'webm',
   'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'lock', 'bin', 'tgz', 'mmd',
 ]);
-// Package.resolved: a Swift lockfile (the native app's), data no Bun test reads; it plans like any data file.
-const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|Package\.resolved|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir|\.plannotator-installed)$/;
+const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir|\.plannotator-installed)$/;
 // .plannotator-installed: the empty marker of a skill the installers own (apps/skills/core/diagram); it reaches the
 // code that names it (the installers, uninstall.ts, inbox-skills.ts) like any data file.
 
 /**
- * The native app's own file kinds (apps/mobile/ios, apps/mobile/android):
- * Swift, Xcode project, settings and asset files, Kotlin, Java and Gradle
- * files that no Bun test reads. Only .github/workflows/mobile-ios.yml builds
- * them, on its own path filter, so the picker drops them from a plan: a PR
- * that changes only these runs no test lane and no Checks. The kinds are
- * listed, because skipping is the risky direction: anything else there (a
- * shell script, a tsconfig, a lockfile such as Package.resolved, .ts or
- * package.json) keeps the ordinary rules. A `.gitignore` there is one of the
- * kinds: it names Swift's and Xcode's own build output and no test reads it.
+ * The phone contract's number (apps/mobile/contract/VERSION): data the
+ * contract check reads by name, so a change reaches the tests that name it
+ * like any data file.
  */
-const NATIVE_IOS = /^apps\/mobile\/ios\/(([^/]+\/)*[^/]+\.(swift|pbxproj|plist|xcconfig|entitlements|xcstrings|strings|storyboard|xib|xcscheme|xcworkspacedata|xcsettings|xctestplan|md|png|jpe?g|pdf|svg)|([^/]+\/)*[^/]+\.xcassets\/([^/]+\/)*Contents\.json|([^/]+\/)*\.gitignore)$/;
-const NATIVE_ANDROID = /^apps\/mobile\/android\/(([^/]+\/)*[^/]+\.(kt|kts|java|gradle|pro|md|png|webp|jpe?g|svg)|([^/]+\/)*res\/([^/]+\/)*[^/]+\.xml|([^/]+\/)*AndroidManifest\.xml|gradle\.properties|gradle\/wrapper\/gradle-wrapper\.(jar|properties))$/;
-
-export function nativeAppFile(path: string): boolean {
-  return NATIVE_IOS.test(path) || NATIVE_ANDROID.test(path);
-}
-
-/**
- * The app contract's number (apps/mobile/contract/VERSION) and generated
- * native sources (apps/mobile/contract/generated): data the contract tests read
- * by name and check for staleness, so a change reaches those tests like any
- * data file.
- */
-const CONTRACT_GENERATED = /^apps\/mobile\/contract\/(VERSION|generated\/([^/]+\/)*[^/]+\.(swift|kt|xcstrings|strings))$/;
+const CONTRACT_VERSION = 'apps/mobile/contract/VERSION';
 
 export function knownKind(path: string): boolean {
   const base = path.split('/').pop()!;
   if (KNOWN_BARE.test(base)) return true;
-  if (CONTRACT_GENERATED.test(path)) return true;
+  if (path === CONTRACT_VERSION) return true;
   const ext = extname(base).slice(1).toLowerCase();
   return ext !== '' && KNOWN_EXT.has(ext);
 }
@@ -178,6 +157,7 @@ export const DIFF_RENDERER_FILES = [
   'packages/review-editor/components/DiffViewer.headerControls.test.tsx',
   'packages/review-editor/components/DiffViewer.markdownPreview.test.tsx',
   'packages/review-editor/components/DiffViewer.changeNavigation.test.tsx',
+  'packages/review-editor/components/DiffViewer.blankContextRows.test.tsx',
   'packages/review-editor/components/AllFilesCodeView.inlineAnnotation.test.tsx',
 ];
 const oneOf = (files: string[]) => (t: string) => files.includes(t);
@@ -312,7 +292,6 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'inbox-claude-code.yml': { 'inbox-claude-code': 'paths' },
   'inbox-login-session.yml': { build: 'paths', 'login-session-macos': 'paths' },
   'relay.yml': { relay: 'paths' },
-  'mobile-ios.yml': { ios: 'paths', 'ios-nightly': 'no-pr' },
   'mobile-contract.yml': { contract: 'paths' },
   'e2e-slice.yml': { plan: 'slice', slice: 'slice' },
   'inbox-e2e.yml': { head: 'label', build: 'label', plan: 'label', 'inbox-window-e2e': 'label', blame: 'label', 'full-ci': 'label' },
@@ -807,7 +786,6 @@ const allLanes = () => ({
 export function pathReasons(changes: Change[]): string[] {
   const reasons: string[] = [];
   for (const c of changes) {
-    if (nativeAppFile(c.path)) continue;
     const top = c.path.split('/')[0]!;
     const all = runAllReason(c.path);
     if (all) reasons.push(`${c.path}: ${all.why}`);
@@ -844,8 +822,7 @@ export function plan(g: Graph, input: PlanInput): Plan {
   const notes: string[] = [];
   const reasons: string[] = input.forceAll ? [input.forceAll] : [];
   if (!input.forceAll && !input.changes.length) reasons.push('the diff is empty');
-  // The native app's files reach no Bun test: the rest of the change is planned alone.
-  const changes = input.changes.filter((c) => !nativeAppFile(c.path));
+  const changes = input.changes;
   const docs = !reasons.length && (input.docsOnly || !changes.length);
   if (!reasons.length && !docs) {
     reasons.push(...pathReasons(changes));
@@ -1088,8 +1065,7 @@ export const PASSED_MAIN_RUNS = 'actions/workflows/test.yml/runs?branch=main&eve
 
 /**
  * The paths a push to main may change and still plan like a PR: the marketing
- * site and the docs, which nothing the product ships is built from (the
- * native app's own files count too: only mobile-ios.yml builds them). Any
+ * site and the docs, which nothing the product ships is built from. Any
  * other path in the range runs everything, as main always did: main is the
  * backstop for what a PR's plan leaves out. A path here still gets every
  * safety valve of the plan (a manifest, a tsconfig, deleted code...).
@@ -1115,7 +1091,7 @@ export const PUSH_RUNTIME_SITE: RegExp[] = [
 ];
 
 export const pushLight = (path: string) =>
-  nativeAppFile(path) || (PUSH_LIGHT.some((g) => match(g, path)) && !PUSH_RUNTIME_SITE.some((r) => r.test(path)));
+  PUSH_LIGHT.some((g) => match(g, path)) && !PUSH_RUNTIME_SITE.some((r) => r.test(path));
 
 const SHA = /^[0-9a-f]{40}$/;
 

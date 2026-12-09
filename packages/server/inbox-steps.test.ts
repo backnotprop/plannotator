@@ -241,8 +241,8 @@ describe("the event stream", () => {
     // (inbox.ts heldSwitch) and left out, so a window that never drew its row does not start to. The canvas has no row
     // and is on unless config.json says false, so its switch is always there.
     expect(told.map((frame) => JSON.parse(frame.data))).toEqual([
-      { board: { on: false }, steps: { on: false }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } },
-      { board: { on: false }, steps: { on: true }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } },
+      { board: { on: false }, steps: { on: false }, code_review: { on: false }, canvas: { on: true } },
+      { board: { on: false }, steps: { on: true }, code_review: { on: false }, canvas: { on: true } },
     ]);
     // The agent's stream, open all along, never gets one.
     expect(agentStream.frames.some((frame) => frame.event === "capabilities")).toBe(false);

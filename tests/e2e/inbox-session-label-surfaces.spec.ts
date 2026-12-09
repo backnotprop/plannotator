@@ -389,6 +389,34 @@ async function authors(page: Page) {
   );
 }
 
+/**
+ * Every open head in a wide thread: "in <project> · to you" starts right after the name's visible words (the row's
+ * 10 px gap), never a column away after "You" or a short name (the owner, 2026-12-07: "a weird big space").
+ */
+async function expectHeadsFollowName(page: Page) {
+  const gaps = await page.locator('section.ib-pane [data-open-head]').evaluateAll((heads) =>
+    heads.flatMap((head) => {
+      const name = head.querySelector('.ib-fl-nm');
+      const where = head.querySelector('.ib-fl-in');
+      if (!name || !where) return [];
+      let right = -Infinity;
+      const walker = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim() || node.parentElement?.closest('.ib-sr')) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        right = Math.max(right, range.getBoundingClientRect().right);
+      }
+      // A name cut with "…" ends where its box does.
+      const shown = Math.min(right, name.getBoundingClientRect().right);
+      return [{ name: (name.textContent ?? '').slice(0, 30), gap: Math.round(where.getBoundingClientRect().left - shown) }];
+    }),
+  );
+  expect(gaps.length, 'an open head to measure').toBeGreaterThan(0);
+  for (const { name, gap } of gaps) expect(gap, `"in <project>" after ${name}`).toBeGreaterThanOrEqual(0);
+  for (const { name, gap } of gaps) expect(gap, `"in <project>" after ${name}`).toBeLessThanOrEqual(16);
+}
+
 /** Nothing past its head row or the screen, one line; a label never cuts its agent's name, and is quieter than it. */
 function expectQuietLabels(list: Awaited<ReturnType<typeof authors>>, width: number) {
   for (const a of list) {
@@ -424,6 +452,7 @@ test("a thread: each author is its session's name (several sessions) or keeps it
     expect(agents[0]!.aria?.startsWith(`${STRIPE}, Claude Code, `), agents[0]!.aria ?? "").toBe(true);
     expect(agents[2]!.aria?.startsWith(`${AUTH}, Claude Code, `), agents[2]!.aria ?? "").toBe(true);
     expectQuietLabels(list, 1440);
+    await expectHeadsFollowName(page);
     // The hover says both, the whole name (the tooltip is ui's Tooltip, no native title).
     await pane.locator('[data-message-article] .ib-fl-nm[data-session-name]').nth(2).hover();
     await expect(page.locator('[data-pn-tooltip]').filter({ hasText: `${AUTH} · Claude Code` })).toBeVisible();
@@ -447,7 +476,15 @@ test("a thread: each author is its session's name (several sessions) or keeps it
     expect(pi[0]!.text).toBe(`Pi · ${PI}`);
     expect(pi[0]!.sr).toBe(`Pi (${PI})`);
     expectQuietLabels(pi, 1440);
+    await expectHeadsFollowName(page);
     await shot(page, '03-thread-named-pi');
+
+    // A narrower window whose thread still keeps one row (1280 beside the list): the words still follow the name.
+    const mid = await newPage(browser, { viewport: { width: 1280, height: 800 } });
+    await mid.page.goto(`${world.url}#thread=${world.ids.t1}`);
+    await expect(mid.page.locator('section.ib-pane [data-open-head]').first()).toBeVisible();
+    await expectHeadsFollowName(mid.page);
+    await clean(mid.page, mid.errors);
 
     // Phones: the same words, the label giving way with "…", nothing past the screen.
     for (const [name, options, width] of [['phone-390', PHONE, 390], ['phone-320', PHONE_320, 320]] as const) {
@@ -472,6 +509,7 @@ test("a thread: each author is its session's name (several sessions) or keeps it
     await expect(pane.locator('[data-session-label]')).toHaveCount(0);
     await expect(pane.locator('.ib-fl-lbl')).toHaveCount(0);
     await expect(pane.locator('.ib-pbody[data-session-labels]')).toHaveCount(0);
+    await expectHeadsFollowName(page);
   }
   await expect(pane.getByText('Claude Code', { exact: true }).first()).toBeVisible();
   await shot(page, '04-unnamed-session-unchanged');

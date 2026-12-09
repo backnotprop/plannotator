@@ -25,6 +25,7 @@ import {
   resolveInboxPhones,
 } from "@plannotator/shared/config";
 import type { DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
+import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
 
 /** Past this, the day's Inbox facts are abandoned (measured: see inbox-usage-facts.test.ts). */
@@ -101,7 +102,8 @@ export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv
     thread_pane: resolveExperimental(config, "thread-pane", env),
     canvas: inboxCanvasOn(config),
     decision_mode: inboxDecisionModeOn(config, env),
-    bro: config.inboxBro === true,
+    // The writing style replaced Bro mode: 1 while any text is on (the default included), so `bro` still means plain writing on.
+    bro: inboxWritingStyleOf(config) !== "",
     float_drafts: config.inboxFloatDrafts === true,
     split_view: config.inboxSplitView === true,
     voice: config.inboxVoice?.on === true,

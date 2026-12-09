@@ -56,16 +56,34 @@ export interface FeedbackDiffContext {
  *  screen?" check, so they can never parse the mode differently. */
 export function commitShaFromMode(mode: string | undefined): string | undefined {
   if (!mode) return undefined;
-  for (const prefix of ['commit:', 'jj-commit:']) {
+  // A picked range (`commits:` / `jj-commits:<oldest>..<newest>`) anchors as
+  // the range itself, so its annotations never read as one commit's.
+  for (const prefix of ['commit:', 'jj-commit:', 'commits:', 'jj-commits:']) {
     if (mode.startsWith(prefix)) return mode.slice(prefix.length) || undefined;
   }
   return undefined;
+}
+
+/** True for a commit anchor that is a range (`<oldest>..<newest>`). */
+export function isRangeAnchor(anchor: string): boolean {
+  return anchor.includes('..');
+}
+
+/** A commit anchor at display length: `abc1234`, or `abc1234..def5678`. */
+export function shortCommitAnchor(anchor: string): string {
+  const sep = anchor.indexOf('..');
+  return sep === -1 ? anchor.slice(0, 7) : `${anchor.slice(0, sep).slice(0, 7)}..${anchor.slice(sep + 2).slice(0, 7)}`;
 }
 
 function describeDiff(ctx: FeedbackDiffContext): string {
   const { mode, base, worktreePath } = ctx;
   let label: string;
   const commitSha = commitShaFromMode(mode);
+  if (commitSha && isRangeAnchor(commitSha)) {
+    const sep = commitSha.indexOf('..');
+    const oldest = commitSha.slice(0, sep).slice(0, 7);
+    return `Commits \`${shortCommitAnchor(commitSha)}\` as one diff (from the parent of \`${oldest}\`, both ends included)${worktreePath ? ` _(worktree: ${worktreePath})_` : ''}`;
+  }
   if (commitSha) {
     const subject = ctx.commitSubject ? ` — ${ctx.commitSubject}` : '';
     // jj users read change ids; git keeps its 7-char sha.
@@ -127,11 +145,15 @@ function describeDiff(ctx: FeedbackDiffContext): string {
  */
 function commitMismatchNote(ann: CodeAnnotation, currentCommitSha?: string): string {
   if (ann.commitSha && ann.commitSha !== currentCommitSha) {
+    if (isRangeAnchor(ann.commitSha)) {
+      return `_Made on commits \`${shortCommitAnchor(ann.commitSha)}\` as one diff — anchored to that diff, not the diff above._\n`;
+    }
     const subject = ann.commitSubject ? ` ("${ann.commitSubject}")` : '';
     return `_Made on commit \`${ann.commitSha.slice(0, 7)}\`${subject} — anchored to that commit's diff, not the diff above._\n`;
   }
   if (!ann.commitSha && currentCommitSha) {
-    return `_Made on a working-tree diff, not commit \`${currentCommitSha.slice(0, 7)}\` — anchored there._\n`;
+    const what = isRangeAnchor(currentCommitSha) ? 'commits' : 'commit';
+    return `_Made on a working-tree diff, not ${what} \`${shortCommitAnchor(currentCommitSha)}\` — anchored there._\n`;
   }
   return '';
 }

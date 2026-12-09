@@ -7,7 +7,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act } from 'react';
@@ -23,7 +23,8 @@ const { setInboxAgents, withGivenNames } = (hasDom ? await import('../agentsList
 
 const PROJECT = { id: 'prj_h', name: 'harbor', root: '/home/charlie/projects/harbor' };
 const CLOUD = 'cloud.0123456789ab';
-const live = (session: string, host: string, label?: string, root?: string) => ({ session, host, started_at: '2026-12-07T09:40:00.000Z', last_seen_at: '2026-12-07T10:00:00.000Z', busy: false, idle_since: null, last_thread: null, ...(label ? { label } : {}), ...(root ? { root } : {}) });
+const STARTED = '2026-12-07T09:40:00.000Z';
+const live = (session: string, host: string, label?: string, root?: string) => ({ session, host, started_at: STARTED, last_seen_at: '2026-12-07T10:00:00.000Z', busy: false, idle_since: null, last_thread: null, ...(label ? { label } : {}), ...(root ? { root } : {}) });
 const agent = (session: string, over: Partial<InboxAgent> = {}): InboxAgent => ({
   id: session,
   session,
@@ -51,6 +52,7 @@ afterEach(() => {
   sheet?.remove();
   sheet = null;
   setInboxAgents?.(null);
+  setSystemTime();
 });
 
 function render(node: React.ReactNode) {
@@ -121,7 +123,7 @@ test.skipIf(!hasDom)("To says what it shows: a named session's spoken name leads
   expect(said(target('ses_plain'), null)).toBe('To: Claude Code in harbor. Change');
 });
 
-test.skipIf(!hasDom)("a list with a session label and a long name keeps the names' grid: the name column capped at 28ch", () => {
+test.skipIf(!hasDom)("a list with a session label and a long name keeps the names' grid: the name column as wide as its longest name, up to 60% of the list", () => {
   // The list's own one-line grid rules from inbox.css: the labels' rule comes later with the same weight, and once won.
   const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
   sheet = document.createElement('style');
@@ -135,32 +137,51 @@ test.skipIf(!hasDom)("a list with a session label and a long name keeps the name
   render(<ToPicker groups={composeGroups(projects, null)} selected={null} home="/home/charlie" phone={false} onPick={() => {}} onClose={() => {}} />);
   const list = host!.querySelector<HTMLElement>('[role="listbox"]')!;
   expect([list.hasAttribute('data-session-names'), list.hasAttribute('data-session-labels')]).toEqual([true, true]);
-  expect(getComputedStyle(list).gridTemplateColumns).toStartWith('auto fit-content(28ch) minmax(0, max-content) ');
+  // The owner's report (2026-12-08, "I can't see the full names"): a 28ch cap with a zero minimum, beside a folder
+  // column that kept min(10ch, 24%), cut every name first. The names' column now grows to its longest name, up to 60%
+  // of the list, so one very long name cannot push every row's agent, project and time out of a wide list. A plain
+  // row's folder keeps a small floor (min(8ch, 18%)) so a long name never shrinks it to nothing.
+  const columns = getComputedStyle(list).gridTemplateColumns.replace(/\s+/g, ' ');
+  expect(columns).toStartWith('auto fit-content(60%) minmax(0, max-content) minmax(min(8ch, 18%), 1fr) ');
+  // No cap on the names' column in `ch` (it was fit-content(28ch)).
+  expect(columns.split(' ').slice(0, 2).join(' ')).not.toContain('ch');
 });
 
-test.skipIf(!hasDom)("a named row's agent and project span the project and folder columns, its time in the column after them", () => {
-  // In the project's column alone the grid shared the free room equally between it and the names' column: both were
-  // cut ("Claude Code · ha…", "Nightly sync retri…") while the empty folder column kept its minimum as a gap.
-  // A DOM without layout checks the placement; tests/e2e/inbox-compose-to-several.spec.ts checks the widths.
+test.skipIf(!hasDom)("a named row's name wins: its agent and project, then its time, share one cell after it; the agent gives way first and the time shows whole or not at all", () => {
+  // The time (or a long Rex place, "· Rex · harbor / scheduler trial") had a column of its own, as wide as the longest:
+  // it took the names' room. In one cell over the project, folder and time columns it sizes no column. A DOM without
+  // layout checks the placement and the giving-way rules; tests/e2e/inbox-compose-to-several.spec.ts checks the widths.
   const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
   sheet = document.createElement('style');
   sheet.textContent = css
     .split('\n')
-    .filter((line) => /^\.ib-cp-(list(\[data-session-(names|labels)\])+|opt\[data-compose-named\] > \.ib-cp-(om|os)) \{/.test(line))
+    .filter((line) => /^\.ib-cp-(list(\[data-session-(names|labels)\])+|ok( > \.ib-cp-(om|os))?) \{/.test(line))
     .join('\n');
   document.head.appendChild(sheet);
   const projects: InboxComposeProject[] = [{ project: PROJECT, sessions: [live('ses_a', 'claude-code', 'Nightly sync retries'), live('ses_plain', 'codex')] }];
   render(<ToPicker groups={composeGroups(projects, null)} selected={null} home="/home/charlie" phone={false} onPick={() => {}} onClose={() => {}} />);
   const row = (session: string) => host!.querySelector<HTMLElement>(`[role="option"][data-compose-session="${session}"]`)!;
   const place = (el: Element | null) => getComputedStyle(el!).gridColumn.replace(/\s+/g, ' ');
-  expect(place(row('ses_a').querySelector('.ib-cp-om'))).toBe('3 / 5');
-  expect(place(row('ses_a').querySelector('.ib-cp-os'))).toBe('5');
+  const end = row('ses_a').querySelector('[data-compose-named-end]')!;
+  expect(place(end)).toBe('3 / 6');
+  // The name sits outside it, alone in its column.
+  expect(end.querySelector('.ib-cp-oa')).toBeNull();
+  const kind = end.querySelector<HTMLElement>('[data-compose-named-after]')!;
+  const time = end.querySelector<HTMLElement>('.ib-cp-os')!;
+  // The agent and project shrink first (to nothing), the time only once they are gone, and by wrapping out of sight.
+  expect(Number(getComputedStyle(kind).flexShrink)).toBeGreaterThanOrEqual(1000000);
+  expect(parseFloat(getComputedStyle(kind).minWidth)).toBe(0);
+  expect(Number(getComputedStyle(time).flexShrink)).toBe(1);
+  expect(getComputedStyle(time).flexWrap).toBe('wrap');
+  expect(getComputedStyle(time).textOverflow).toBe('clip');
   // A row with no name keeps its project and its folder in their own columns.
   expect(place(row('ses_plain').querySelector('.ib-cp-op'))).toBe('');
 });
 
 test.skipIf(!hasDom)('two named rows that would read the same say the end of their folders; a row that reads apart is as it was; the time reads alike in named and plain rows', async () => {
   const { folderTails } = await import('./ToPicker');
+  // "Now" is the moment the sessions started, so the time reads without a date on any day and in any time zone.
+  setSystemTime(new Date(STARTED));
   const projects: InboxComposeProject[] = [
     {
       project: PROJECT,

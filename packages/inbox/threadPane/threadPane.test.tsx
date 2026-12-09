@@ -267,6 +267,20 @@ test.skipIf(!hasDom)('the header button: none on a thread with nothing for the p
   expect(pane()).toBeNull();
 });
 
+test.skipIf(!hasDom)('a tab past 99 draws "99+" (a row\'s rule), its name keeps the exact count; each label holds its own words, the width it takes when chosen', async () => {
+  const many = Array.from({ length: 101 }, (_, i) => message(10 + i, CLAUDE, pick(`Replay batch ${i + 1} oldest or newest first?`), answered));
+  await render({ ...THREAD, messages: [...THREAD.messages, ...many] } as InboxThread);
+  await press(paneButton());
+  const decided = q('[data-thread-pane-tab="decided"]')!;
+  expect(decided.querySelector('.ib-tp-n')?.textContent).toBe('99+');
+  expect(decided.getAttribute('aria-label')).toBe('Decided, 102 answers');
+  expect(q('[data-thread-pane-tab="waiting"] .ib-tp-n')?.textContent).toBe('1');
+  // The chosen label is drawn heavier; each reserves that width from its own words, so choosing one moves no tab.
+  const labels = [...document.querySelectorAll<HTMLElement>('[data-thread-pane-tab] .ib-tp-l')];
+  expect(labels.map((l) => l.textContent)).toEqual(['Working on', 'Waiting on you', 'Decided']);
+  for (const label of labels) expect(label.dataset.label).toBe(label.textContent!);
+});
+
 test.skipIf(!hasDom)('each way in lands on its tab: the button on Waiting on you, the open questions list on Waiting on you, the checklist on Working on', async () => {
   await render(THREAD);
   await press(paneButton());

@@ -11,8 +11,8 @@
  * scaling. The work is bounded: two scales at once, one for the same copy asked twice, none for a picture past the
  * pixel cap or one that already failed. Inbox-only (Bun's `Bun.Image`), like the routes it serves.
  *
- * Scaled on first view, not when the agent sends: most pictures are never looked at, the message image route serves
- * the file as it is on disk now (a copy made at send time would go stale), and a send stays fast.
+ * A stored picture blob also gets its viewer copies made shortly after it is stored and kept on disk beside it
+ * (inbox-image-copies.ts); the message image route serves the file as it is on disk now, scaled here on first view.
  */
 import { MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 import { createConcurrencyLimiter } from "@plannotator/shared/review-image";

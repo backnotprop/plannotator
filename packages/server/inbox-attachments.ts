@@ -47,9 +47,11 @@ import {
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
 import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
 import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
+import { sentCommentShown } from "@plannotator/shared/inbox/sent-comment-rows";
 import { readImageDimensions, sniffImageContentType } from "@plannotator/shared/review-image";
 import { sniffInboxVideo } from "@plannotator/shared/inbox/video";
 import { inboxAudioServedType } from "@plannotator/shared/inbox/audio";
@@ -335,15 +337,20 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const threadId = threadAttachments[1]!;
       if (!store.thread(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       context.scheduleImageCapture?.(threadId);
+      // One pass over the annotation records for all three lists.
+      const comments = store.threadAnnotationLists(threadId);
       return json({
         serverSession,
         // A changed large file is judged by its stat here and hashed when it is opened.
         attachments: await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
         inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
-        annotations: store.pendingAnnotations(threadId),
+        annotations: comments.pending,
         // The comments a Send already carried, for the file view's earlier comments (additive: a reader that does not know it draws nothing extra).
-        earlier_annotations: store.earlierAnnotations(threadId),
+        earlier_annotations: comments.earlier,
+        // The comments a Send carried on messages' text: with those, what a sent reply's comments are drawn from (additive).
+        // Only a row draws them, so a long one is cut to what a row shows (`shown_cut`, sent-comment-rows.ts).
+        sent_message_annotations: comments.onMessages.map(sentCommentShown),
       });
     }
 
@@ -577,17 +584,24 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
           await opened.handle.close().catch(() => {});
           return new Response(null, { status: 304, headers: { ...headers, ETag: scaledTag } });
         }
-        let bytes: Uint8Array<ArrayBuffer>;
-        try {
-          bytes = await readWhole(opened.handle, opened.size);
-        } finally {
-          await opened.handle.close().catch(() => {});
-        }
-        const scaled = await scaleInboxImage(bytes, contentType, to, etag);
+        // Made when the picture was stored, or on an earlier request (inbox-image-copies.ts): no read of the original.
+        const stored = readStoredInboxImageCopy(store.dir, etag, to);
+        let bytes: Uint8Array<ArrayBuffer> | null = null;
+        if (!stored) {
+          try {
+            bytes = await readWhole(opened.handle, opened.size);
+          } finally {
+            await opened.handle.close().catch(() => {});
+          }
+        } else await opened.handle.close().catch(() => {});
+        const scaled = stored ?? (await scaleInboxImage(bytes!, contentType, to, etag));
+        if (scaled && !stored) keepInboxImageCopy(store.dir, etag, to, scaled);
+        // A copy asked for by its hash (`h`, the viewer's address) is that hash's for good: no revalidation.
+        const cache: Record<string, string> = url.searchParams.get("h") === etag.replace(/"/g, "") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
         const sized = scaled
-          ? { ...headers, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
+          ? { ...headers, ...cache, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
           : headers;
-        const body = scaled ? scaled.bytes : bytes;
+        const body = scaled ? scaled.bytes : bytes!;
         return new Response(body, { headers: { ...sized, "Content-Length": String(body.byteLength) } });
       }
       if (route === "image" && etag && req.headers.get("if-none-match") === etag) {

@@ -350,9 +350,11 @@ export function RunLine({
               `${name} is still running. Your reply waits for it.`
             : run.stopped_by_person && run.since
               ? `You stopped ${name} at ${whenTime(run.since)}. Your reply starts it again.`
-              : run.cause
-                ? `${name} stopped. ${run.cause}`
-                : `${name} stopped. Your reply starts it again.`;
+              : run.held === 'may_run'
+                ? `${name} may still be running. Your reply waits for it to connect, or starts it again in a minute or two.`
+                : run.cause
+                  ? `${name} stopped. ${run.cause}`
+                  : `${name} stopped. Your reply starts it again.`;
       break;
     case 'failed':
       icon = 'warn';

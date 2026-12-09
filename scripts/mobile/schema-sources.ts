@@ -6,6 +6,8 @@
 export const SCHEMA_SOURCES = [
   'packages/core/annotatable.ts',
   'packages/core/code-file.ts',
+  'packages/core/diff-files.ts',
+  'packages/core/diff-paths.ts',
   'packages/core/forge-ref-card.ts',
   'packages/core/forge-refs.ts',
   'packages/core/inbox-answers.ts',
@@ -44,6 +46,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-ship.ts',
   'packages/core/inbox-snooze.ts',
   'packages/core/inbox-steps.ts',
+  'packages/core/inbox-super-types.ts',
   'packages/core/inbox-surface-bridge.ts',
   'packages/core/inbox-swarm-types.ts',
   'packages/core/inbox-t3.ts',

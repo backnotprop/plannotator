@@ -6,6 +6,7 @@ import { openedFromWall } from '../app/wallReturn';
 import { writeRoute } from '../app/writeRoute';
 import { CardChip } from '../board/CardChip';
 import { NotificationAsk } from '../components/NotificationAsk';
+import { turnOnForTour } from '../components/turnOnAsk';
 import { ThreadPane } from '../components/Thread';
 import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
@@ -128,10 +129,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
                   kind={host.notifications.ask!}
                   soundOn={host.soundOn}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => {
-                    host.saveTour({ notify_again: false });
-                    void host.notifications.turnOn();
-                  }}
+                  onTurnOn={() => turnOnForTour(host.notifications.turnOn, () => host.saveTour({ notify_again: false }))}
                   onNotNow={() => host.saveTour({ notify_again: false })}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />

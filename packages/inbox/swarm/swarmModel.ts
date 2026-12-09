@@ -5,18 +5,30 @@
 import type { InboxMessage } from '@plannotator/core/inbox-types';
 import type { InboxSwarmMemberWire, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
-/** A member's state in words, quiet text (no spinner). Null: not known, nothing is said. */
-export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined' | 'state'>): string | null {
-  if (!member.joined) return 'not joined yet';
-  if (member.state === 'waiting') return 'waiting on you';
+type MemberState = Pick<InboxSwarmMemberWire, 'state' | 'open_asks'>;
+
+/**
+ * A member's state as the window shows it: `waiting` only with something open the person must answer (`open_asks`).
+ * An older Inbox on the thread's computer sends `waiting` with no `open_asks` when only its last message is unread:
+ * not known then (null), never "waiting on you".
+ */
+export function swarmMemberState(member: MemberState): 'working' | 'idle' | 'waiting' | null {
+  if (member.state === 'waiting') return (member.open_asks ?? 0) > 0 ? 'waiting' : null;
   return member.state ?? null;
+}
+
+/** A member's state in words, quiet text (no spinner). Null: not known, nothing is said. */
+export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined'> & MemberState): string | null {
+  if (!member.joined) return 'not joined yet';
+  const state = swarmMemberState(member);
+  return state === 'waiting' ? 'waiting on you' : state;
 }
 
 /** The summary row's words: "3 agents · 2 working · 1 waiting on you" (a part with none is left out); "· off" once turned off. */
 export function swarmSummaryWords(swarm: Pick<InboxThreadSwarm, 'members' | 'on'>): { count: string; working: string | null; waiting: string | null; off: boolean } {
   const n = swarm.members.length;
-  const working = swarm.members.filter((m) => m.joined && m.state === 'working').length;
-  const waiting = swarm.members.filter((m) => m.joined && m.state === 'waiting').length;
+  const working = swarm.members.filter((m) => m.joined && swarmMemberState(m) === 'working').length;
+  const waiting = swarm.members.filter((m) => m.joined && swarmMemberState(m) === 'waiting').length;
   return {
     count: `${n} ${n === 1 ? 'agent' : 'agents'}`,
     working: swarm.on && working > 0 ? `${working} working` : null,
