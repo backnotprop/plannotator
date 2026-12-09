@@ -12,7 +12,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { JWKS_REFETCH_MS } from "../src/accounts/keys";
 import { jwksServer, makeKey, personClaims, serviceClaims, signToken, type JwksServer, type TestKey } from "./stand-in-sign-in";
-import { sleep, startRelay, type Json, type Relay } from "./wrangler-relay";
+import { helloOf, readMailbox, sha256, sleep, startRelay, type Json, type Relay } from "./wrangler-relay";
 
 const newId = () => crypto.randomUUID();
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -71,14 +71,14 @@ describe("the sign-in service's removals, under wrangler dev", () => {
     jwks?.stop();
   });
 
-  test("the keys are read once; the previous and the current key both sign; a key added inside the minute is not read yet", async () => {
+  test("the keys are read once; the previous and the current key both sign; a key added inside the minute is not read yet: try again (503)", async () => {
     const user = newId();
     expect((await remove(relay, user, await accountToken(user, previous))).status).toBe(204);
     firstRead = Date.now();
     expect(jwks.hits()).toBe(1);
     expect((await remove(relay, user, await accountToken(user, current))).status).toBe(204);
     jwks.serve([previous, current, next]);
-    expect((await remove(relay, user, await accountToken(user, next))).status).toBe(401);
+    expect((await remove(relay, user, await accountToken(user, next))).status).toBe(503);
     expect(jwks.hits()).toBe(1);
   }, 30_000);
 
@@ -164,7 +164,7 @@ describe("the sign-in service's removals, under wrangler dev", () => {
     expect((await remove(relay, user, await accountToken(user, next))).status).toBe(204);
     expect(jwks.hits()).toBe(2);
     jwks.serve([previous, current, next, later]);
-    expect((await remove(relay, user, await accountToken(user, later))).status).toBe(401);
+    expect((await remove(relay, user, await accountToken(user, later))).status).toBe(503);
     expect(jwks.hits()).toBe(2);
     jwks.fail({ status: 500 });
     expect((await remove(relay, user, await accountToken(user, next))).status).toBe(204);
@@ -204,4 +204,129 @@ describe("keys that cannot be read, under wrangler dev", () => {
     expect(elsewhere.hits()).toBe(0);
     expect(accountRows(relay, user)).toBeNull();
   }, 30_000);
+});
+
+describe("tying mailboxes and phones to an account, under wrangler dev", () => {
+  let relay: Relay;
+  let jwks: JwksServer;
+  let key: TestKey;
+  const ada = newId();
+  const bob = newId();
+  const adaComputer = newId();
+  const adaPhone = newId();
+
+  const person = (user: string, sid: string) => signToken(key, personClaims(jwks.origin, user, sid));
+  const service = (user: string, scope: string) => signToken(key, serviceClaims(jwks.origin, user, scope));
+  const account = (token: string | null): Record<string, string> => (token === null ? {} : { "X-Plannotator-Account": token });
+  const create = (secret: string, token: string | null = null) =>
+    fetch(`${relay.url}/v1/mailboxes`, { method: "POST", headers: account(token), body: JSON.stringify({ secret_sha256: sha256(secret) }) });
+  const claim = (mailbox: string, secret: string, token: string | null) =>
+    fetch(`${relay.url}/v1/mailboxes/${mailbox}/claim`, { method: "POST", headers: { Authorization: `Bearer ${secret}`, ...account(token) } });
+  const register = (mailbox: string, secret: string, device: string, token: string | null = null) =>
+    fetch(`${relay.url}/v1/mailboxes/${mailbox}/devices/${device}`, { method: "PUT", headers: { Authorization: `Bearer ${secret}`, ...account(token) }, body: JSON.stringify({ secret_sha256: sha256(`${device}-secret`), cursor: 0 }) });
+  const items = (mailbox: string, device: string, token: string | null = null) =>
+    fetch(`${relay.url}/v1/mailboxes/${mailbox}/devices/${device}/items`, { headers: { Authorization: `Bearer ${device}-secret`, ...account(token) } });
+  const tieOf = (row: Json | null) => (row ? { sub: row.account_sub ?? null, sid: row.account_sid ?? null } : null);
+  const made = async (answer: Response) => {
+    expect(answer.status).toBe(201);
+    return ((await answer.json()) as Json).mailbox_id as string;
+  };
+
+  beforeAll(async () => {
+    key = await makeKey("key-ties");
+    jwks = jwksServer([key]);
+    relay = await startRelay("account-ties", { SIGN_IN_ORIGIN: jwks.origin });
+  }, 90_000);
+
+  afterAll(async () => {
+    await relay?.stop();
+    jwks?.stop();
+  });
+
+  test("without the header everything is as before: untied, never read for, never touched by a removal", async () => {
+    const mailbox = await made(await create("free-secret"));
+    expect((await register(mailbox, "free-secret", "dev_free")).status).toBe(200);
+    // A header on a call that does not tie is not even read.
+    expect((await items(mailbox, "dev_free", "not-a-token")).status).toBe(200);
+    expect(jwks.hits()).toBe(0);
+    const stored = readMailbox(relay, mailbox);
+    expect(tieOf(stored.mailbox)).toEqual({ sub: null, sid: null });
+    expect(stored.devices.map(tieOf)).toEqual([{ sub: null, sid: null }]);
+    const stranger = newId();
+    expect((await remove(relay, stranger, await service(stranger, "account:delete"))).status).toBe(204);
+    expect(readMailbox(relay, mailbox).devices.map((d) => d.id)).toEqual(["dev_free"]);
+    expect((await helloOf(relay.url, mailbox, "free-secret")).devices.map((d: Json) => d.device_id)).toEqual(["dev_free"]);
+  }, 60_000);
+
+  test("create tied, claim (204, 204 again with a new sign-in, 409 for another account), and the device rules", async () => {
+    const someone = newId();
+    const tied = await made(await create("ada-secret", await person(someone, adaComputer)));
+    expect(tieOf(readMailbox(relay, tied).mailbox)).toEqual({ sub: someone, sid: adaComputer });
+    const later = newId();
+    expect((await claim(tied, "ada-secret", await person(someone, later))).status).toBe(204);
+    expect((await claim(tied, "ada-secret", await person(someone, later))).status).toBe(204);
+    expect(tieOf(readMailbox(relay, tied).mailbox)).toEqual({ sub: someone, sid: later });
+    expect((await claim(tied, "ada-secret", await person(bob, newId()))).status).toBe(409);
+    expect((await claim(tied, "wrong-secret", await person(someone, later))).status).toBe(401);
+    expect((await claim(tied, "ada-secret", null)).status).toBe(401);
+    expect((await claim(tied, "ada-secret", "not-a-token")).status).toBe(401);
+
+    expect((await register(tied, "ada-secret", "dev_none")).status).toBe(401);
+    expect((await register(tied, "ada-secret", "dev_bob", await person(bob, newId()))).status).toBe(403);
+    const phone = newId();
+    expect((await register(tied, "ada-secret", "dev_phone", await person(someone, phone))).status).toBe(200);
+    expect(readMailbox(relay, tied).devices.map((d) => [d.id, d.account_sid])).toEqual([["dev_phone", phone]]);
+
+    // An untied mailbox: claimed later, the same id; a phone may also be tied in one that stays untied.
+    const free = await made(await create("later-secret"));
+    expect((await register(free, "later-secret", "dev_early", await person(bob, newId()))).status).toBe(200);
+    expect((await claim(free, "later-secret", await person(someone, newId()))).status).toBe(204);
+  }, 60_000);
+
+  test("removals: a phone's sign-in drops that phone; the computer's unties and drops its phones; the account's refuses its tokens; the mailbox keeps working", async () => {
+    const mailbox = await made(await create("computer-secret", await person(ada, adaComputer)));
+    expect((await register(mailbox, "computer-secret", "dev_phone", await person(ada, adaPhone))).status).toBe(200);
+    expect((await register(mailbox, "computer-secret", "dev_tablet", await person(ada, newId()))).status).toBe(200);
+
+    const phoneOut = await service(ada, "device:remove");
+    for (let i = 0; i < 2; i++) expect((await remove(relay, `${ada}/sign-ins/${adaPhone}`, phoneOut)).status).toBe(204);
+    expect(readMailbox(relay, mailbox).devices.map((d) => d.id)).toEqual(["dev_tablet"]);
+    expect((await items(mailbox, "dev_phone")).status).toBe(401);
+    expect((await register(mailbox, "computer-secret", "dev_phone", await person(ada, adaPhone))).status).toBe(401);
+
+    expect((await remove(relay, `${ada}/sign-ins/${adaComputer}`, await service(ada, "device:remove"))).status).toBe(204);
+    const after = readMailbox(relay, mailbox);
+    expect(tieOf(after.mailbox)).toEqual({ sub: null, sid: null });
+    expect(after.devices).toEqual([]);
+    expect((await helloOf(relay.url, mailbox, "computer-secret")).devices).toEqual([]);
+    expect((await register(mailbox, "computer-secret", "dev_free")).status).toBe(200);
+
+    expect((await claim(mailbox, "computer-secret", await person(ada, newId()))).status).toBe(204);
+    expect((await remove(relay, ada, await service(ada, "account:delete"))).status).toBe(204);
+    expect((await remove(relay, ada, await service(ada, "account:delete"))).status).toBe(204);
+    expect(tieOf(readMailbox(relay, mailbox).mailbox)).toEqual({ sub: null, sid: null });
+    expect(readMailbox(relay, mailbox).devices).toEqual([]);
+    expect((await create("again-secret", await person(ada, newId()))).status).toBe(401);
+    expect((await claim(mailbox, "computer-secret", await person(ada, newId()))).status).toBe(401);
+    expect((await register(mailbox, "computer-secret", "dev_after")).status).toBe(200);
+    expect(accountRows(relay, ada)?.account).toBe(1);
+  }, 60_000);
+
+  test("with the sign-in service unreachable, a tied mailbox and its phone carry on", async () => {
+    const someone = newId();
+    const mailbox = await made(await create("down-secret", await person(someone, newId())));
+    expect((await register(mailbox, "down-secret", "dev_phone", await person(someone, newId()))).status).toBe(200);
+    jwks.fail({ status: 500 });
+    const hits = jwks.hits();
+    expect((await helloOf(relay.url, mailbox, "down-secret")).devices.map((d: Json) => d.device_id)).toEqual(["dev_phone"]);
+    expect((await items(mailbox, "dev_phone")).status).toBe(200);
+    const pushed = await fetch(`${relay.url}/v1/mailboxes/${mailbox}/push`, {
+      method: "POST",
+      headers: { Authorization: "Bearer down-secret" },
+      body: JSON.stringify({ device_id: "dev_phone", collapse_id: "c", ciphertext: "sealed" }),
+    });
+    expect(((await pushed.json()) as Json).reason).toBe("no_push_token");
+    expect(jwks.hits()).toBe(hits);
+    jwks.fail(null);
+  }, 60_000);
 });

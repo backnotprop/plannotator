@@ -227,7 +227,7 @@ describe("the JWKS", () => {
     expect(source.reads()).toBe(1);
   });
 
-  test("an unknown kid reads it again at most once a minute, however many ask at once", async () => {
+  test("an unknown kid reads it again at most once a minute, however many ask at once; unread, it is try-again, never refused", async () => {
     const clock = { now: 1_000_000 };
     let list = [current];
     const source = reader(() => jwksAnswer(list)());
@@ -235,16 +235,61 @@ describe("the JWKS", () => {
     expect("key" in (await set.key(current.kid))).toBe(true);
     list = [current, previous];
     clock.now += 1_000;
-    // A new kid inside the minute: refused from what is held, no read.
-    expect(await set.key(previous.kid)).toEqual({ missing: "unknown_kid" });
+    // A new kid inside the minute: not read yet, so a 503 (try again), never a 401 for a key the service may have just added.
+    expect(await set.key(previous.kid)).toEqual({ missing: "not_read" });
+    expect(await verifyServiceToken(await signToken(previous, service()), { origin: ORIGIN, keys: set, now: NOW }, wantAccount)).toEqual({ ok: false, status: 503, reason: "kid_not_read" });
     const herd = await Promise.all(Array.from({ length: 20 }, (_, i) => set.key(`made-up-${i}`)));
-    expect(herd.every((found) => "missing" in found && found.missing === "unknown_kid")).toBe(true);
+    expect(herd.every((found) => "missing" in found && found.missing === "not_read")).toBe(true);
     expect(source.reads()).toBe(1);
     clock.now += JWKS_REFETCH_MS;
     const together = await Promise.all([set.key(previous.kid), set.key("made-up"), set.key(previous.kid)]);
     expect(source.reads()).toBe(2);
     expect("key" in together[0]!).toBe(true);
-    expect(together[1]).toEqual({ missing: "unknown_kid" });
+    // Asked while that read was under way: not read for it.
+    expect(together[1]).toEqual({ missing: "not_read" });
+    clock.now += JWKS_REFETCH_MS;
+    // Read for it, and not there: refused.
+    expect(await set.key("made-up")).toEqual({ missing: "unknown_kid" });
+    expect(source.reads()).toBe(3);
+  });
+
+  test("an unknown kid when the read fails is try-again, while held keys still work", async () => {
+    const clock = { now: 1_000_000 };
+    let up = true;
+    const source = reader(() => (up ? jwksAnswer([current])() : new Response("down", { status: 503 })));
+    const set = new KeySet(`${ORIGIN}/.well-known/jwks.json`, source.fetcher, () => clock.now);
+    expect("key" in (await set.key(current.kid))).toBe(true);
+    up = false;
+    clock.now += JWKS_REFETCH_MS;
+    expect(await set.key(previous.kid)).toEqual({ missing: "not_read" });
+    expect(source.reads()).toBe(2);
+    expect("key" in (await set.key(current.kid))).toBe(true);
+  });
+
+  test("past 20 keys only the first 20 are read, and the set still replaces the held one", async () => {
+    const clock = { now: 1_000_000 };
+    const many = await Promise.all(Array.from({ length: 24 }, (_, i) => makeKey(`key-${i}`)));
+    let list = [current, previous];
+    const source = reader(() => jwksAnswer(list)());
+    const set = new KeySet(`${ORIGIN}/.well-known/jwks.json`, source.fetcher, () => clock.now);
+    expect("key" in (await set.key(previous.kid))).toBe(true);
+    // The service withdraws `previous` and lists more than 20 keys: `previous` must stop working all the same.
+    list = [current, ...many];
+    clock.now += JWKS_FRESH_MS;
+    expect("key" in (await set.key(current.kid))).toBe(true);
+    expect(source.reads()).toBe(2);
+    expect(await set.key(previous.kid)).toEqual({ missing: "not_read" });
+    clock.now += JWKS_REFETCH_MS;
+    expect(await set.key(previous.kid)).toEqual({ missing: "unknown_kid" });
+    expect([...(await usableKeys({ keys: [current.jwk, ...many.map((k) => k.jwk)] }))!.keys()].sort()).toEqual([current.kid, ...many.slice(0, 19).map((k) => k.kid)].sort());
+  });
+
+  test("a body announced too large is cancelled, not left open", async () => {
+    let cancelled = false;
+    const body = new ReadableStream({ cancel: () => void (cancelled = true) });
+    const answer = new Response(body, { status: 200, headers: { "Content-Length": String(JWKS_MAX_BYTES + 1) } });
+    expect(await readJwks(`${ORIGIN}/.well-known/jwks.json`, async () => answer)).toBeNull();
+    expect(cancelled).toBe(true);
   });
 
   test("down before anything was read: unavailable, and no second read inside the minute", async () => {
@@ -315,11 +360,12 @@ describe("the JWKS", () => {
       new Response("not json", { status: 200 }),
       new Response(JSON.stringify({ keys: {} }), { status: 200 }),
       new Response(JSON.stringify([current.jwk]), { status: 200 }),
-      new Response(JSON.stringify({ keys: Array.from({ length: 21 }, () => current.jwk) }), { status: 200 }),
       new Response(new Uint8Array([0x7b, 0xff, 0x7d]), { status: 200 }),
     ]) {
       expect(await readJwks(url, once(answer))).toBeNull();
     }
+    // A kid listed more than once is not used, however long the list: a read that keeps no key.
+    expect((await readJwks(url, once(new Response(JSON.stringify({ keys: Array.from({ length: 21 }, () => current.jwk) }), { status: 200 }))))?.size).toBe(0);
     expect(await readJwks(url, async () => Promise.reject(new Error("refused")))).toBeNull();
   });
 

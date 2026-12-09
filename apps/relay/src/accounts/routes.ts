@@ -9,13 +9,17 @@
  * service tries again). A path that is not one of the two, or another method:
  * 404, as any unknown route. Nothing from the token or the path is logged.
  *
- * Today the relay holds nothing tied to a user or a sign-in (a mailbox is
- * made by the Inbox with no account, and a device is registered by the
- * Inbox), so a removal is the record in that user's Account object
- * (src/account.ts): what a person's token is checked against.
+ * A removal is recorded in that user's Account object (src/account.ts), which
+ * then refuses the account's or the sign-in's person's tokens, and answers
+ * with the mailboxes tied to that user. Each is visited (`removeEverywhere`):
+ * a mailbox tied to the account or the sign-in is untied and its devices
+ * dropped, a device tied to it is dropped (src/accounts/ties.ts). Only when
+ * every visit succeeded is the answer 204; otherwise 503, and the service's
+ * retry visits them again.
  */
 import type { Env } from "../mailbox";
 import { keysFor, signInOrigin, type Keys } from "./keys";
+import type { Linked } from "./store";
 import { ACCOUNT_ID, TOKEN_MAX_LENGTH, verifyServiceToken } from "./token";
 
 export const ACCOUNT_ROUTE = /^\/v1\/accounts\/([^/]+)(?:\/sign-ins\/([^/]+))?$/;
@@ -75,14 +79,48 @@ export async function accountRoute(req: Request, pathname: string, deps: Account
   return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
-/** The routes' dependencies in the Worker: SIGN_IN_ORIGIN, the isolate's key set, and the ACCOUNT objects. */
+/** The Account objects, as a removal uses them. */
+export interface AccountObjects {
+  removeAccount(user: string): Promise<Linked[]>;
+  removeSignIn(user: string, sid: string): Promise<Linked[]>;
+  forget(user: string, link: Linked): Promise<void>;
+}
+
+/** The mailbox objects, as a removal uses them: true when something in that mailbox is still tied to the user. */
+export type RemoveTies = (mailbox: string, user: string, sid: string | null) => Promise<boolean>;
+
+/**
+ * One removal: recorded first (so no new tie for it is listed from then on),
+ * then every listed mailbox visited; a mailbox with nothing left tied to the
+ * user is unlisted. Throws when any visit failed: the caller answers 503 and
+ * the service's retry does it again, which changes nothing already done.
+ */
+export async function removeEverywhere(accounts: AccountObjects, removeTies: RemoveTies, user: string, sid: string | null): Promise<void> {
+  const links = sid === null ? await accounts.removeAccount(user) : await accounts.removeSignIn(user, sid);
+  const visits = await Promise.allSettled(
+    links.map(async (link) => {
+      if (!(await removeTies(link.mailbox, user, sid))) await accounts.forget(user, link);
+    }),
+  );
+  if (visits.some((visit) => visit.status === "rejected")) throw new Error("a mailbox was not reached");
+}
+
+/** The routes' dependencies in the Worker: SIGN_IN_ORIGIN, the isolate's key set, and the ACCOUNT and MAILBOX objects. */
 export function accountRouteDeps(env: Env): AccountRouteDeps {
   const accounts = env.ACCOUNT;
   const at = accounts && ((user: string) => accounts.get(accounts.idFromName(user)));
+  const objects: AccountObjects | null = at
+    ? {
+        removeAccount: (user) => at(user).removeAccount(),
+        removeSignIn: (user, sid) => at(user).removeSignIn(sid),
+        forget: (user, link) => at(user).forget(link.mailbox, link.gen),
+      }
+    : null;
+  const removeTies: RemoveTies = (mailbox, user, sid) => env.MAILBOX.get(env.MAILBOX.idFromName(mailbox)).removeTies(user, sid);
   return {
     origin: signInOrigin(env.SIGN_IN_ORIGIN),
     keys: keysFor,
-    removals: at ? { removeAccount: (user) => at(user).removeAccount(), removeSignIn: (user, sid) => at(user).removeSignIn(sid) } : null,
+    removals: objects ? { removeAccount: (user) => removeEverywhere(objects, removeTies, user, null), removeSignIn: (user, sid) => removeEverywhere(objects, removeTies, user, sid) } : null,
     now: Date.now,
   };
 }

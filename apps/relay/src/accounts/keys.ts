@@ -82,13 +82,18 @@ function ed25519Public(jwk: Record<string, unknown>): Uint8Array | null {
   return x && x.length === 32 ? x : null;
 }
 
-/** The usable keys of a JWKS document by `kid`; null when it is not a JWKS at all (the held keys then stay). */
+/**
+ * The usable keys of a JWKS document by `kid`; null when it is not a JWKS at
+ * all (the held keys then stay). Past JWKS_MAX_KEYS entries only the first are
+ * read, and the set still replaces the held one: a key the service withdrew
+ * is never kept because the document grew.
+ */
 export async function usableKeys(doc: unknown): Promise<Map<string, CryptoKey> | null> {
-  if (!isObject(doc) || !Array.isArray(doc.keys) || doc.keys.length > JWKS_MAX_KEYS) return null;
+  if (!isObject(doc) || !Array.isArray(doc.keys)) return null;
   const count = new Map<string, number>();
   for (const jwk of doc.keys) if (isObject(jwk) && typeof jwk.kid === "string") count.set(jwk.kid, (count.get(jwk.kid) ?? 0) + 1);
   const keys = new Map<string, CryptoKey>();
-  for (const jwk of doc.keys) {
+  for (const jwk of doc.keys.slice(0, JWKS_MAX_KEYS)) {
     if (!isObject(jwk)) continue;
     const raw = ed25519Public(jwk);
     const kid = jwk.kid as string;
@@ -106,7 +111,10 @@ export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
 async function cappedText(res: Response, signal: AbortSignal): Promise<string | null> {
   const length = Number(res.headers.get("content-length"));
-  if (Number.isFinite(length) && length > JWKS_MAX_BYTES) return null;
+  if (Number.isFinite(length) && length > JWKS_MAX_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
   if (!res.body) return "";
   const reader = res.body.getReader();
   const aborted = new Promise<never>((_, fail) => {
@@ -154,7 +162,14 @@ export async function readJwks(url: string, fetcher: Fetcher): Promise<Map<strin
   }
 }
 
-export type KeyLookup = { key: CryptoKey } | { missing: "unknown_kid" | "unavailable" };
+/**
+ * `unknown_kid`: a read made for this lookup found no such key (401).
+ * `not_read`: the key is not held and the JWKS could not be read for it just
+ * now (inside the minute after another read, or the read failed), so a key
+ * the service has just added may be there: try again (503).
+ * `unavailable`: no keys held, or none read in the last hour (503).
+ */
+export type KeyLookup = { key: CryptoKey } | { missing: "unknown_kid" | "not_read" | "unavailable" };
 
 export interface Keys {
   key(kid: string): Promise<KeyLookup>;
@@ -176,18 +191,21 @@ export class KeySet implements Keys {
   async key(kid: string): Promise<KeyLookup> {
     const now = this.clock();
     const fresh = this.readAt !== null && now - this.readAt >= 0 && now - this.readAt < JWKS_FRESH_MS;
+    let readForThis = false;
     if (!(fresh && this.keys.has(kid)) && this.mayRead(now)) {
       this.triedAt = now;
       const read = await readJwks(this.url, this.fetcher);
       if (read) {
         this.keys = read;
         this.readAt = this.clock();
+        readForThis = true;
       }
     }
     const age = this.readAt === null ? null : this.clock() - this.readAt;
     if (age === null || age < 0 || age >= JWKS_STALE_MAX_MS) return { missing: "unavailable" };
     const key = this.keys.get(kid);
-    return key ? { key } : { missing: "unknown_kid" };
+    if (key) return { key };
+    return readForThis ? { missing: "unknown_kid" } : { missing: "not_read" };
   }
 
   private mayRead(now: number): boolean {

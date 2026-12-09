@@ -5,9 +5,11 @@
  * switch (`carriage`), its one push token, APNs with its environment or FCM
  * (Apple and Google need them in the clear), the store cursor the Inbox last
  * gave for it, and the envelopes in transit: down items for the phone,
- * commands up for the Inbox. Never a key, a secret, a subject or a body: a
- * push's envelope goes to Apple or Google and is not kept. Logs carry ids and
- * status codes only.
+ * commands up for the Inbox. Once tied to an account (src/accounts/ties.ts),
+ * also the sign-in service's user id and sign-in id beside the mailbox and
+ * beside each tied device. Never a key, a secret, a token, a subject or a
+ * body: a push's envelope goes to Apple or Google and is not kept. Logs carry
+ * device ids and status codes only, never a user id or a sign-in id.
  *
  * Deleted: a down item when the phone acknowledges it; every down item of a
  * phone that turns carriage off; a command when the Inbox reports it applied;
@@ -27,7 +29,10 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import type { Account } from "./account";
+import { forwardedMailbox, forwardedPerson } from "./accounts/person";
+import { claimRefusal, deleteDeviceRows, deviceRefusal, deviceTie, removeTies, tieAfterLink, tieDevice, tieMailbox, type Block, type Link, type Person, type Refusal } from "./accounts/ties";
 import type { CreateBrake } from "./create-brake";
+import { mailboxSchema } from "./mailbox-schema";
 import { apnsBody, sendPush, type ApnsEnvironment } from "./apns";
 import { FcmAuthError, parseServiceAccount, sendFcm } from "./fcm";
 import { HELD_COMMANDS_MAX, HELD_COMMAND_BYTES_MAX, heldMaxAgeMs, SIGNAL_LIMIT, SIGNAL_WINDOW_MS } from "./limits";
@@ -109,6 +114,7 @@ export async function sha256Hex(value: string): Promise<string> {
 }
 
 export const HASH = /^[0-9a-f]{64}$/;
+export const MAILBOX_ID = /^mbx_[A-Za-z0-9_-]{22}$/;
 export const DEVICE_ID = /^dev_[A-Za-z0-9]+$/;
 const APNS_TOKEN = /^[0-9a-fA-F]+$/;
 /** An FCM registration token: base64url text and colons, well under 4 KiB. */
@@ -165,45 +171,23 @@ export class Mailbox extends DurableObject<Env> {
     return row?.secret_sha256 ?? null;
   }
 
-  /**
-   * The tables, made with the mailbox. A mailbox made before R2 (R1's schema:
-   * no `next_n`, no items, no commands) or before R3 (no `fcm_token`) gains
-   * them on its first request.
-   */
+  /** The tables, made with the mailbox, and brought up to date on its first request (src/mailbox-schema.ts). */
   private schema(): void {
     if (this.schemaReady) return;
-    this.sql.exec("CREATE TABLE IF NOT EXISTS mailbox (secret_sha256 TEXT NOT NULL)");
-    this.sql.exec(
-      "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, secret_sha256 TEXT NOT NULL, carriage INTEGER NOT NULL, cursor INTEGER NOT NULL, apns_token TEXT, apns_environment TEXT, next_n INTEGER NOT NULL DEFAULT 1)",
-    );
-    const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(devices)").toArray().map((c) => c.name);
-    if (!columns.includes("next_n")) this.sql.exec("ALTER TABLE devices ADD COLUMN next_n INTEGER NOT NULL DEFAULT 1");
-    if (!columns.includes("fcm_token")) this.sql.exec("ALTER TABLE devices ADD COLUMN fcm_token TEXT");
-    if (!columns.includes("agent")) this.sql.exec("ALTER TABLE devices ADD COLUMN agent INTEGER NOT NULL DEFAULT 0");
-    if (!columns.includes("signal_sha256")) this.sql.exec("ALTER TABLE devices ADD COLUMN signal_sha256 TEXT");
-    if (!columns.includes("signal")) this.sql.exec("ALTER TABLE devices ADD COLUMN signal TEXT");
-    // Relay 1.1: the topic named with the APNs token, and the Live Activity token. Added columns only, so 1.0's code reads and writes these tables as before (a rollback keeps working).
-    for (const column of ["apns_topic", "live_token", "live_environment"]) if (!columns.includes(column)) this.sql.exec(`ALTER TABLE devices ADD COLUMN ${column} TEXT`);
-    // Down items: `cursor` is the record's store seq, null for a result.
-    this.sql.exec("CREATE TABLE IF NOT EXISTS items (device_id TEXT NOT NULL, n INTEGER NOT NULL, part INTEGER NOT NULL, cursor INTEGER, data TEXT NOT NULL, PRIMARY KEY (device_id, n, part))");
-    // Commands up, in the order they arrived (`seq`).
-    this.sql.exec("CREATE TABLE IF NOT EXISTS commands (seq INTEGER NOT NULL, device_id TEXT NOT NULL, id TEXT NOT NULL, part INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (device_id, id, part))");
-    for (const table of ["items", "commands"]) {
-      const held = this.sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray().map((c) => c.name);
-      if (!held.includes("held_at")) {
-        this.sql.exec(`ALTER TABLE ${table} ADD COLUMN held_at INTEGER`);
-        this.sql.exec(`UPDATE ${table} SET held_at = ? WHERE held_at IS NULL`, Date.now());
-      }
-    }
-    // Relay 1.1: a command handed to an Inbox socket at least once can no longer be taken back. The column
-    // defaults to handed, so a row any code that knows no `handed` writes (1.0, before this, or during a rollback
-    // to it) counts as handed: 1.0 may have handed it already. 1.1 inserts `handed = 0` itself (`command()`).
-    const commandColumns = this.sql.exec<{ name: string }>("PRAGMA table_info(commands)").toArray().map((c) => c.name);
-    if (!commandColumns.includes("handed")) {
-      this.sql.exec("ALTER TABLE commands ADD COLUMN handed INTEGER NOT NULL DEFAULT 1");
-    }
+    mailboxSchema(this.sql);
     this.schemaReady = true;
   }
+
+  /** The user's Account object lists this mailbox before anything here is tied to that user (src/accounts/ties.ts). */
+  private linker(mailboxId: string): Link {
+    return async (person) => {
+      const accounts = this.env.ACCOUNT;
+      if (!accounts || !MAILBOX_ID.test(mailboxId)) throw new Error("no account objects");
+      return accounts.get(accounts.idFromName(person.sub)).link(mailboxId, person.sid);
+    };
+  }
+
+  private readonly block: Block = (callback) => this.ctx.blockConcurrencyWhile(callback);
 
   /** Every held command, in arrival order, each joined from its parts. */
   private heldCommands(): { device_id: string; id: string; ciphertext: string }[] {
@@ -218,9 +202,7 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   private deleteDevice(id: string): void {
-    this.sql.exec("DELETE FROM devices WHERE id = ?", id);
-    this.sql.exec("DELETE FROM items WHERE device_id = ?", id);
-    this.sql.exec("DELETE FROM commands WHERE device_id = ?", id);
+    deleteDeviceRows(this.sql, id);
     this.closeDeviceSockets(id, DEVICE_SOCKET_REMOVED, "removed");
   }
 
@@ -370,15 +352,62 @@ export class Mailbox extends DurableObject<Env> {
    * named with a fresh random id, never a path `fetch` serves, so no client
    * request reaches it. A mailbox that already has its hash keeps it: false.
    */
-  async create(hash: string): Promise<boolean> {
+  async create(hash: string, person: Person | null = null, mailboxId = ""): Promise<boolean | Refusal> {
     if (!HASH.test(hash) || this.secretHash() !== null) return false;
-    this.schema();
-    this.sql.exec("INSERT INTO mailbox (secret_sha256) VALUES (?)", hash);
-    return true;
+    const make = () => {
+      this.schema();
+      this.sql.exec("INSERT INTO mailbox (secret_sha256) VALUES (?)", hash);
+    };
+    if (!person) {
+      make();
+      return true;
+    }
+    // With a person's token: made tied, or not made at all.
+    const refused = await tieAfterLink(person, this.linker(mailboxId), this.block, () => (this.secretHash() !== null ? { status: 409, code: "account_conflict" } : null), () => {
+      make();
+      tieMailbox(this.sql, person);
+    });
+    return refused ?? true;
   }
 
-  /** `PUT .../devices/:dev` (7.27): the same hash again changes nothing; another hash starts the device over. */
+  /**
+   * `POST .../claim`: an RPC from the Worker, which checked the person's
+   * token. The mailbox's own secret, then: `204` when it was untied or tied to
+   * the same account (the new sign-in is recorded), `409 account_conflict`
+   * when it is tied to another. Safe to repeat.
+   */
+  async claim(secret: string, person: Person, mailboxId: string): Promise<{ status: number; code?: string }> {
+    const hash = this.secretHash();
+    if (!hash) return { status: 404, code: "mailbox_not_found" };
+    if ((await sha256Hex(secret)) !== hash) return { status: 401, code: "unauthorized" };
+    const refused = await tieAfterLink(person, this.linker(mailboxId), this.block, () => claimRefusal(this.sql, person), () => tieMailbox(this.sql, person));
+    console.log(`relay: claim ${refused?.status ?? 204}`);
+    return refused ?? { status: 204 };
+  }
+
+  /**
+   * A removal from the sign-in service (src/accounts/routes.ts), for the
+   * account (`sid` null) or one sign-in: as src/accounts/ties.ts says. The
+   * mailbox itself, its secret and its Inbox socket stay. True when something
+   * here is still tied to that account.
+   */
+  async removeTies(sub: string, sid: string | null): Promise<boolean> {
+    if (this.secretHash() === null) return false;
+    const { dropped, stillTied } = removeTies(this.sql, sub, sid);
+    for (const id of dropped) this.closeDeviceSockets(id, DEVICE_SOCKET_REMOVED, "removed");
+    if (dropped.length > 0) console.log(`relay: removal dropped ${dropped.length} device(s)`);
+    return stillTied;
+  }
+
+  /**
+   * `PUT .../devices/:dev` (7.27): the same hash again changes nothing; another hash starts the device over.
+   * Account ties: a tied mailbox takes a device only with a token of its own account (`401 account_required`,
+   * `403 wrong_account`); a device registered with a token is tied to its sign-in; one registered again
+   * without a token keeps the tie it had. An untied mailbox without a token: as before.
+   */
   private async register(req: Request, deviceId: string): Promise<Response> {
+    const person = forwardedPerson(req.headers);
+    const mailboxId = forwardedMailbox(req.headers);
     const input = await body(req);
     const hash = input?.secret_sha256;
     const cursor = input?.cursor;
@@ -389,22 +418,30 @@ export class Mailbox extends DurableObject<Env> {
     const signalHash = input?.signal_sha256 ?? null;
     if (signalHash !== null && (kind !== "agent" || typeof signalHash !== "string" || !HASH.test(signalHash))) return refuse(400, "bad_request", "signal_sha256: 64 lowercase hex, for an agent.");
     const agent = kind === "agent" ? 1 : 0;
-    const existing = this.device(deviceId);
-    if (existing?.secret_sha256 !== hash || existing.agent !== agent || existing.signal_sha256 !== signalHash) {
-      this.deleteDevice(deviceId);
-      // Started over: no topic until its app names one again, and the Inbox is told so (it would still count a 1.1 app).
-      if (existing) this.topicChanged(existing, null);
-      this.sql.exec(
-        "INSERT INTO devices (id, secret_sha256, carriage, cursor, apns_token, apns_environment, next_n, fcm_token, agent, signal_sha256, signal) VALUES (?, ?, ?, ?, NULL, NULL, 1, NULL, ?, ?, ?)",
-        deviceId,
-        hash,
-        agent ? 0 : 1,
-        cursor,
-        agent,
-        signalHash,
-        signalHash ? signalValue() : null,
-      );
-    }
+    const write = () => {
+      const existing = this.device(deviceId);
+      const tie = person ?? deviceTie(this.sql, deviceId);
+      if (existing?.secret_sha256 !== hash || existing.agent !== agent || existing.signal_sha256 !== signalHash) {
+        this.deleteDevice(deviceId);
+        // Started over: no topic until its app names one again, and the Inbox is told so (it would still count a 1.1 app).
+        if (existing) this.topicChanged(existing, null);
+        this.sql.exec(
+          "INSERT INTO devices (id, secret_sha256, carriage, cursor, apns_token, apns_environment, next_n, fcm_token, agent, signal_sha256, signal) VALUES (?, ?, ?, ?, NULL, NULL, 1, NULL, ?, ?, ?)",
+          deviceId,
+          hash,
+          agent ? 0 : 1,
+          cursor,
+          agent,
+          signalHash,
+          signalHash ? signalValue() : null,
+        );
+      }
+      if (tie) tieDevice(this.sql, deviceId, tie);
+    };
+    const refused = person
+      ? await tieAfterLink(person, this.linker(mailboxId), this.block, () => deviceRefusal(this.sql, person), write)
+      : (deviceRefusal(this.sql, null) ?? (write(), null));
+    if (refused) return refuse(refused.status, refused.code);
     return json({ device_id: deviceId });
   }
 

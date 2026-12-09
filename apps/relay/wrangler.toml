@@ -40,8 +40,10 @@ name = "CREATE_BRAKE"
 class_name = "CreateBrake"
 
 # One object per user id of the sign-in service: the account and sign-in
-# removals it sent (src/account.ts), on SQLite storage. Only the Worker reaches
-# it, after the service token is verified.
+# removals it sent, and the ids of the mailboxes tied to that user
+# (src/account.ts), on SQLite storage. Only the Worker and the mailbox objects
+# reach it. The ties themselves live in each mailbox object's own tables: no
+# new class, so no new migration.
 [[durable_objects.bindings]]
 name = "ACCOUNT"
 class_name = "Account"
@@ -81,5 +83,61 @@ APNS_TOPICS = "ai.plannotator.app"
 # The sign-in service's origin, exactly (https, no trailing slash): the `iss`
 # of its tokens, and where its public keys are read,
 # <origin>/.well-known/jwks.json (src/accounts/keys.ts). Not a secret. Not an
-# https origin: DELETE /v1/accounts/... answers 503.
+# https origin: DELETE /v1/accounts/... and every call that ties answer 503.
+# Always the real site here: the test site is trusted only by the test copy
+# below, never by this Worker.
 SIGN_IN_ORIGIN = "https://spaces.plannotator.ai"
+
+# The test copy (GOING-LIVE.md, "The test copy"): `wrangler deploy --env staging`
+# makes a SEPARATE Worker, plannotator-relay-staging, that trusts only the
+# sign-in TEST site. It shares nothing with the Worker above: its own name, so
+# its own Durable Object namespaces and storage; its own rate limit namespace;
+# no custom domain (the workers.dev address only); no secrets (pushes answer
+# no_apns_key / no_fcm_key). Per Wrangler 4.151's own rules (its
+# config-schema.json and config validation in node_modules): `routes` and
+# `migrations` are inherited by an environment unless set, so `routes = []` is
+# required here (inherited, it would move relay.plannotator.ai to the copy);
+# `durable_objects`, `ratelimits` and `vars` are not inherited and are written
+# out. Keep the migrations below in step with the top-level ones.
+[env.staging]
+name = "plannotator-relay-staging"
+workers_dev = true
+routes = []
+
+[[env.staging.durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[env.staging.durable_objects.bindings]]
+name = "CREATE_BRAKE"
+class_name = "CreateBrake"
+
+[[env.staging.durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "Account"
+
+[[env.staging.migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox"]
+
+[[env.staging.migrations]]
+tag = "v2"
+new_sqlite_classes = ["CreateBrake"]
+
+[[env.staging.migrations]]
+tag = "v3"
+new_sqlite_classes = ["Account"]
+
+[[env.staging.ratelimits]]
+name = "MAILBOX_CREATE_LIMITER"
+namespace_id = "1003"
+
+  [env.staging.ratelimits.simple]
+  limit = 20
+  period = 60
+
+[env.staging.vars]
+APNS_TOPICS = "ai.plannotator.app"
+# The sign-in TEST site's origin, exactly: its tokens' `iss`; keys at
+# <origin>/.well-known/jwks.json.
+SIGN_IN_ORIGIN = "https://d22ytx7q2y6lvr.cloudfront.net"

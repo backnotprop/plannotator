@@ -28,15 +28,22 @@
  *   DELETE /v1/accounts/:user                      the account was deleted
  *   DELETE /v1/accounts/:user/sign-ins/:sid        a sign-out, or a computer removed
  *
+ * Account ties (src/accounts/person.ts, src/accounts/ties.ts), the person's token in `X-Plannotator-Account`:
+ *   POST   /v1/mailboxes                            optional: the mailbox is made tied
+ *   POST   /v1/mailboxes/:mbx/claim                 Inbox bearer and required: tie an existing mailbox (204, 409 another account)
+ *   PUT    /v1/mailboxes/:mbx/devices/:dev          required when the mailbox is tied; ties the device
+ * No other route reads the header.
+ *
  * Owner-deployed (`wrangler deploy` from this folder, never from CI); lanes
  * run it under `wrangler dev` only.
  */
 import { Account } from "./account";
+import { ACCOUNT_HEADER, forwardHeaders, personDeps, presentedPerson } from "./accounts/person";
 import { accountRoute, accountRouteDeps, isAccountPath } from "./accounts/routes";
 import { braked } from "./brake";
 import { CreateBrake } from "./create-brake";
 import { plainHttp } from "./https-only";
-import { DEVICE_ID, HASH, Mailbox, SIGNAL_TOKEN, WEBSOCKET_MESSAGE_LIMIT, json, refuse, type Env } from "./mailbox";
+import { DEVICE_ID, HASH, MAILBOX_ID, Mailbox, SIGNAL_TOKEN, WEBSOCKET_MESSAGE_LIMIT, json, refuse, type Env } from "./mailbox";
 
 export { Account, CreateBrake, Mailbox };
 
@@ -46,8 +53,6 @@ export { Account, CreateBrake, Mailbox };
  * not a handler or a class.
  */
 const CREATE_PERIOD_SECONDS = 60;
-
-const MAILBOX_ID = /^mbx_[A-Za-z0-9_-]{22}$/;
 
 const SMALL_BODY_MAX = 64 * 1024;
 const COMMAND_BODY_MAX = WEBSOCKET_MESSAGE_LIMIT + 4096;
@@ -121,20 +126,43 @@ export default {
         hash = undefined;
       }
       if (typeof hash !== "string" || !HASH.test(hash)) return refuse(400, "bad_request", "secret_sha256: 64 lowercase hex.");
+      // Optional: with a person's token the mailbox is made tied to that account, or not made.
+      const presented = await presentedPerson(req, personDeps(env));
+      if ("refusal" in presented) return refuse(presented.refusal.status, presented.refusal.code);
       // Made through an RPC on the object, never a fetchable path: a client cannot reach creation under an id it picks.
       const id = mailboxId();
-      if (!(await env.MAILBOX.get(env.MAILBOX.idFromName(id)).create(hash))) return refuse(500, "internal_error", "The mailbox could not be made.");
-      return json({ mailbox_id: id }, 201);
+      const stub = env.MAILBOX.get(env.MAILBOX.idFromName(id));
+      const made = presented.person ? await stub.create(hash, presented.person, id) : await stub.create(hash);
+      if (made === true) return json({ mailbox_id: id }, 201);
+      if (made === false) return refuse(500, "internal_error", "The mailbox could not be made.");
+      return refuse(made.status, made.code);
     }
     const match = /^\/v1\/mailboxes\/([^/]+)(\/.+)$/.exec(url.pathname);
     if (!match) return refuse(404, "not_found");
     if (!MAILBOX_ID.test(match[1]!)) return refuse(404, "mailbox_not_found");
+    const stub = env.MAILBOX.get(env.MAILBOX.idFromName(match[1]!));
+    if (match[2] === "/claim") {
+      if (req.method !== "POST") return refuse(404, "not_found");
+      const secret = /^Bearer\s+(\S+)$/i.exec((req.headers.get("authorization") ?? "").trim())?.[1];
+      if (!secret) return refuse(401, "unauthorized");
+      if (!req.headers.has(ACCOUNT_HEADER)) return refuse(401, "account_required");
+      const presented = await presentedPerson(req, personDeps(env));
+      if ("refusal" in presented) return refuse(presented.refusal.status, presented.refusal.code);
+      const claimed = await stub.claim(secret, presented.person!, match[1]!);
+      return claimed.status === 204 ? new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } }) : refuse(claimed.status, claimed.code ?? "internal_error");
+    }
     const route = routeOf(req.method, match[2]!);
     if (!route) return refuse(404, "not_found");
     if (route.auth && !/^Bearer\s+\S+$/i.test((req.headers.get("authorization") ?? "").trim())) return refuse(401, "unauthorized");
+    // The person's token is read on a device's registration only; every other route ignores it and never reads the keys.
+    let person = null;
+    if (req.method === "PUT" && /^\/devices\/[^/]+$/.test(match[2]!)) {
+      const presented = await presentedPerson(req, personDeps(env));
+      if ("refusal" in presented) return refuse(presented.refusal.status, presented.refusal.code);
+      person = presented.person;
+    }
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : await cappedBody(req, route.max);
     if (body === null) return refuse(413, "body_too_large");
-    const stub = env.MAILBOX.get(env.MAILBOX.idFromName(match[1]!));
-    return stub.fetch(`https://mailbox${match[2]}${url.search}`, { method: req.method, headers: req.headers, body });
+    return stub.fetch(`https://mailbox${match[2]}${url.search}`, { method: req.method, headers: forwardHeaders(req, match[1]!, person), body });
   },
 } satisfies ExportedHandler<Env>;

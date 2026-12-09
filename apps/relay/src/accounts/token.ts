@@ -13,7 +13,9 @@
  *        a claim the kind needs missing or of the wrong type.
  *   403: a good service token whose `sub` is not the user in the path, or
  *        whose `scope` is not the route's.
- *   503: the JWKS could not be read and no key is held for the token.
+ *   503: the JWKS could not be read and no key is held for the token, or
+ *        the token's `kid` is not held and the JWKS could not be read for it
+ *        just now (a key the service has just added: try again).
  * Nothing from a token goes into a log line or an answer: callers get a
  * reason code for their log, never a value.
  */
@@ -88,7 +90,7 @@ async function authenticate(token: string, audience: string, lifetime: number, a
   if (!signature || signature.length !== 64 || !payload) return unauthorized("malformed");
 
   const found = await at.keys.key(kid);
-  if ("missing" in found) return found.missing === "unavailable" ? { ok: false, status: 503, reason: "keys_unavailable" } : unauthorized("unknown_kid");
+  if ("missing" in found) return found.missing === "unknown_kid" ? unauthorized("unknown_kid") : { ok: false, status: 503, reason: found.missing === "not_read" ? "kid_not_read" : "keys_unavailable" };
   let good = false;
   try {
     good = await crypto.subtle.verify({ name: "Ed25519" }, found.key, signature, new TextEncoder().encode(`${head}.${body}`));
@@ -130,8 +132,9 @@ export async function verifyServiceToken(token: string, at: Checking, want: { us
 /**
  * A person's token, as the phone or computer would present it: the user and
  * the sign-in it names. The caller must still ask that user's Account object
- * whether the account or the sign-in was removed (`refuses`). No route takes
- * one yet: the contract does not say which request carries it.
+ * whether the account or the sign-in was removed, which it does when it links
+ * a mailbox (src/accounts/store.ts). Read from `X-Plannotator-Account` on the
+ * three calls that tie (src/accounts/person.ts), and nowhere else.
  */
 export async function verifyPersonToken(token: string, at: Checking): Promise<{ ok: true; user: string; signIn: string } | Refusal> {
   const checked = await authenticate(token, PERSON_AUDIENCE, PERSON_LIFETIME_SECONDS, at);

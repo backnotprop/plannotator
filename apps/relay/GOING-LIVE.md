@@ -72,6 +72,8 @@ It never prints a secret, a key, an envelope or a token, and the test notificati
 
 ## 6. Rolling back
 
+This deploy carries a Durable Object migration (`v3`, the `Account` class). Cloudflare may refuse a rollback to a version from before that migration; this file does not promise that it works. Try it, and if Cloudflare refuses, use the switch-offs at the end of this step, which need no rollback.
+
 ```sh
 bunx wrangler deployments list
 bunx wrangler rollback <the version before 1.1>
@@ -86,23 +88,25 @@ What the person sees after a rollback to 1.0:
 
 To stop all iPhone pushes without a rollback: `bunx wrangler secret delete APNS_KEY`. Every push then answers `no_apns_key`.
 
-Cloudflare may refuse to roll back to a version from before a Durable Object migration (`v3` adds `Account`). To turn off only the sign-in service's removals (step 7), set `SIGN_IN_ORIGIN = ""` in `wrangler.toml` and deploy: both routes then answer `503`, and the sign-in service keeps trying.
+To turn off everything that involves accounts without a rollback: set `SIGN_IN_ORIGIN = ""` under the top-level `[vars]` in `wrangler.toml` and run `bunx wrangler deploy`. Both removal routes then answer `503` (the sign-in service keeps trying), and a call that sends a person's token to tie answers `503`. Every call without that token, delivery included, works as before, and mailboxes and phones already tied keep working. Put the origin back and deploy to turn it on again.
 
 ## 7. The sign-in service's removals
 
 The relay takes two calls from the sign-in service: `DELETE /v1/accounts/<user>` when an account is deleted, and `DELETE /v1/accounts/<user>/sign-ins/<sid>` when a person signs out or removes a computer (the README's "Accounts and sign-ins"). It checks each call's token with the service's public keys.
 
-1. Check the address. `wrangler.toml` holds `[vars] SIGN_IN_ORIGIN = "https://spaces.plannotator.ai"`: the sign-in site's origin, exactly, with `https` and no trailing slash. The relay reads the keys from `https://spaces.plannotator.ai/.well-known/jwks.json`. To use the test site, write its origin (the stack output `Url`) instead and commit. It is not a secret.
+1. Check the address. `wrangler.toml` holds, under the top-level `[vars]`, `SIGN_IN_ORIGIN = "https://spaces.plannotator.ai"`: the real sign-in site's origin, exactly, with `https` and no trailing slash. The relay reads the keys from `https://spaces.plannotator.ai/.well-known/jwks.json`. Never write the test site's origin there: the production relay trusts only the real site. The test site is trusted only by the separate test copy ("The test copy", below), which has its own `SIGN_IN_ORIGIN` under `[env.staging.vars]`.
 2. Deploy, as in step 4.
-3. Check that it refuses. Each command must print the status shown, and it removes nothing:
+3. Check that it refuses. The made-up token is built in the shell when you run it (a header naming a key id the service never made, an empty payload, and a signature of zeros); no real token is used. Each `curl` must print the status shown, and it removes nothing:
 
 ```sh
-# No token: 401
-curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://relay.plannotator.ai/v1/accounts/00000000-0000-0000-0000-000000000000
+RELAY=https://relay.plannotator.ai
+MADE_UP="$(printf '%s' '{"alg":"EdDSA","kid":"made-up"}' | base64 | tr '+/' '-_' | tr -d '=\n').e30.$(printf '%086d' 0 | tr 0 A)"
 
-# A made-up token, signed by no real key: 401
-curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://relay.plannotator.ai/v1/accounts/00000000-0000-0000-0000-000000000000 \
-  -H 'Authorization: Bearer eyJhbGciOiJFZERTQSIsImtpZCI6Im1hZGUtdXAifQ.e30.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+# No token: 401
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "$RELAY/v1/accounts/00000000-0000-0000-0000-000000000000"
+
+# The made-up token, signed by no real key: 401
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "$RELAY/v1/accounts/00000000-0000-0000-0000-000000000000" -H "Authorization: Bearer $MADE_UP"
 
 # Plain http: 403 (or 301 to https, when the zone's Always Use HTTPS is on)
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://relay.plannotator.ai/v1/accounts/00000000-0000-0000-0000-000000000000
@@ -111,9 +115,43 @@ curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://relay.plannotator.ai/v
 | Status | Meaning |
 |---|---|
 | `401` | The relay read the keys and refused the token. This is the right answer |
-| `503` on the made-up token | The relay cannot read `<SIGN_IN_ORIGIN>/.well-known/jwks.json`, or `SIGN_IN_ORIGIN` is not an https origin (step 1). Wait a minute before you try again: the relay reads the keys at most once a minute |
+| `503` on the made-up token | The relay could not read the keys for it: `<SIGN_IN_ORIGIN>/.well-known/jwks.json` cannot be read, `SIGN_IN_ORIGIN` is not an https origin (step 1), or the relay read the keys less than a minute ago (it reads them at most once a minute, and answers `503`, try again, for a key id it could not look up). Wait a minute and run it once more |
 | `404` | The deploy did not take |
 
 The made-up token names a key id the service never made, so the relay reads the JWKS once to look for it. Run the check at most once a minute.
 
 4. The sign-in service's first real call then answers `204`. Until this step is done, the service keeps retrying its removals, and an account deletion waits at the relay step.
+
+## The test copy
+
+A second, separate relay for trying the sign-in service's test site end to end without touching production. It is `[env.staging]` in `wrangler.toml`: a Worker named `plannotator-relay-staging` that shares nothing with production. It has its own name, so its own Durable Objects and storage; its own rate limit namespace; no custom domain, only its `workers.dev` address; and no secrets, so every push answers `no_apns_key` or `no_fcm_key`. It trusts only the test site, `https://d22ytx7q2y6lvr.cloudfront.net`. The production relay never trusts the test site.
+
+Run these from `apps/relay/`, in this order.
+
+1. Deploy the copy. Do not run `wrangler secret put` for it.
+
+```sh
+bunx wrangler deploy --env staging
+```
+
+Wrangler prints the copy's address near the end of its output, a line of the form `https://plannotator-relay-staging.<your-subdomain>.workers.dev`. The first deploy also runs the copy's own migrations (`v1` to `v3`) on the new Worker.
+
+2. Check that the copy reads the test site's keys and refuses a made-up token. Put the address Wrangler printed in `RELAY`:
+
+```sh
+RELAY=https://plannotator-relay-staging.<your-subdomain>.workers.dev
+MADE_UP="$(printf '%s' '{"alg":"EdDSA","kid":"made-up"}' | base64 | tr '+/' '-_' | tr -d '=\n').e30.$(printf '%086d' 0 | tr 0 A)"
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "$RELAY/v1/accounts/00000000-0000-0000-0000-000000000000" -H "Authorization: Bearer $MADE_UP"
+```
+
+It must print `401`. `503` means the copy could not read `https://d22ytx7q2y6lvr.cloudfront.net/.well-known/jwks.json`, or read it less than a minute ago: wait a minute and run it once more. `404` means the deploy did not take.
+
+3. Give the address to the sign-in service's maintainer, so that the test site calls the copy instead of production, and point test builds of the Inbox and the app at it. Nothing in production changes.
+
+To delete the test copy:
+
+```sh
+bunx wrangler delete --env staging
+```
+
+This removes the `plannotator-relay-staging` Worker and its address. Whether Cloudflare also deletes the copy's stored Durable Object data with it is not verified here; that data comes only from the test site and test builds.
