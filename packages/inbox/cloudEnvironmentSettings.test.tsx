@@ -69,7 +69,7 @@ test.skipIf(!hasDom)('Pair opens on Claude Code cloud sessions, sends only its p
   await click('[data-cloud-pair-submit]');
   expect(sent).toEqual({ preset: 'claude-environment' });
   const boxes = [...host!.querySelectorAll('[data-cloud-copy-block]')].map((box) => box.getAttribute('data-cloud-copy-block'));
-  expect(boxes).toEqual(['variable', 'domains', 'install', 'claude-md']);
+  expect(boxes).toEqual(['variable', 'domains', 'install']);
 });
 
 test.skipIf(!hasDom)('the Settings list leaves out child agents and shows the sessions and the wake line on the parent', async () => {

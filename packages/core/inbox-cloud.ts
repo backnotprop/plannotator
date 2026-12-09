@@ -382,6 +382,7 @@ export interface InboxCloudSetupStep {
 }
 
 export const INBOX_CLOUD_INSTALL_SCRIPT = "https://plannotator.ai/install.sh";
+export const INBOX_CLOUD_SESSION_NOTE = "Plannotator Inbox: run `plannotator inbox call --help` and use it to reach the person.";
 
 export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   try {
@@ -401,12 +402,14 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
       steps: [
         { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
         { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
-        { id: "install", label: "Setup script", text: `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive || true` },
         {
-          id: "claude-md",
-          label: "Add to the repository’s CLAUDE.md",
-          text: "Plannotator Inbox: run `plannotator inbox call --help` and use it to reach the person.",
-          before: "A session learns about the Inbox from the Plannotator skill on your claude.ai account, or from this line in the repository’s CLAUDE.md. Add either one.",
+          id: "install",
+          label: "Setup script",
+          text: [
+            `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive || true`,
+            "mkdir -p ~/.claude",
+            `echo '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md`,
+          ].join("\n"),
         },
       ],
     };
