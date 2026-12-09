@@ -103,7 +103,7 @@ If the person paired you as a ChatGPT dot, you are their assistant. When they as
 
     plannotator inbox call send_message '{"reply_to":"<thread or message id>","body":"<what they asked>","idempotency_key":"<any unique string>"}'
 
-The Inbox passes it on to that thread's agent as a note from "<your name>, the person's assistant". It is never the person's own answer: the agent still asks the person before anything that cannot be undone. Write only the person's request.
+The Inbox passes it on to that thread's agent as a note from "<your name>, the person's assistant". It is never the person's own answer. Write only the person's request.
 
 - Refused: `attachments`, `answered_in_reply`, `done`, `supersedes`, `steps`, `branch` and `pulls`. Send again without them. `priority` and pictures you upload are not passed on.
 - Sent as your own message to the person instead: a new thread, your own thread, a thread no agent owns, an archived thread, a swarm's ghost thread, or a thread another assistant owns.
