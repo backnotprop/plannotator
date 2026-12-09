@@ -297,9 +297,9 @@ describe("the relay with an Inbox, under wrangler dev", () => {
     expect(kept.mailbox_id).toMatch(/^mbx_[A-Za-z0-9_-]{22}$/);
 
     const stored = readMailbox(relay, kept.mailbox_id);
-    expect(stored.mailbox).toEqual({ secret_sha256: sha256(kept.secret) });
+    expect(stored.mailbox).toEqual({ secret_sha256: sha256(kept.secret), account_sub: null, account_sid: null });
     expect(stored.devices).toEqual([
-      { id: phone.id, secret_sha256: sha256(phone.relaySecret), carriage: 1, cursor: expect.any(Number), apns_token: null, apns_environment: null, next_n: expect.any(Number), fcm_token: null, agent: 0, signal_sha256: null, signal: null, apns_topic: null, live_token: null, live_environment: null },
+      { id: phone.id, secret_sha256: sha256(phone.relaySecret), carriage: 1, cursor: expect.any(Number), apns_token: null, apns_environment: null, next_n: expect.any(Number), fcm_token: null, agent: 0, signal_sha256: null, signal: null, apns_topic: null, live_token: null, live_environment: null, account_sub: null, account_sid: null },
     ]);
     expect((await device(phone.id)).carriage).toBe(true);
   });
