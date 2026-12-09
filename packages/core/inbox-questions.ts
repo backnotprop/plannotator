@@ -167,8 +167,8 @@ export function prototypeTargets(markdown: string): PrototypeTarget[] {
 }
 
 /**
- * The sounds and videos a body's questions show where the card draws only pictures (a picture choice, `Shows:`,
- * `Before:` / `After:`), each with the question it is in, in block order. The card draws them as text, so the send
+ * The sounds and videos a body's questions show where the card draws only pictures (a picture choice, a `Shows:`
+ * sound, `Before:` / `After:`; a `Shows:` video plays), each with the question it is in, in block order. The card draws them as text, so the send
  * result says so. Pure; never throws.
  */
 export function inboxQuestionMedia(markdown: string): { key: string; prompt: string; src: string }[] {
@@ -177,7 +177,8 @@ export function inboxQuestionMedia(markdown: string): { key: string; prompt: str
   const sides = (group: { before?: QuestionChangeValue; after?: QuestionChangeValue }) => [...side(group.before), ...side(group.after)];
   for (const { key, parsed } of questionBlocksOf(markdown, false, true)) {
     const sources = [
-      ...(parsed.looks ?? []).flatMap((look) => (look.kind === "image" ? [look.src] : [])),
+      // A `Shows:` video plays from the "Look at" list however it is written; a sound written as a picture still does not.
+      ...(parsed.looks ?? []).flatMap((look) => (look.kind === "image" && inboxInlineMediaKind(look.src) === "audio" ? [look.src] : [])),
       ...(parsed.change?.groups ?? []).flatMap(sides),
       ...parsed.choices.flatMap((choice) => [...(choice.image ? [choice.image.src] : []), ...sides(choice), ...(choice.places ?? []).flatMap(sides)]),
     ];

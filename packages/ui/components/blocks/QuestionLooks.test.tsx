@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { indexQuestionBlocks } from '@plannotator/core/question-block';
 import { parseMarkdownToBlocks } from '../../utils/parser';
 import { LocalLinkContext } from '../LocalLinkContext';
+import { ImageResolverContext, type ImageResolver } from '../ImageResolverContext';
 import { QuestionBlock } from './QuestionBlock';
 import { QuestionLooksHost, type QuestionLooksHostValue } from './QuestionLooks';
 
@@ -71,7 +72,7 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
   test('nothing to look at: the card is the same with or without a host, and draws no list or Shows row', () => {
     const plain = markup(<Card doc={NONE} />);
     const hosted = markup(
-      <QuestionLooksHost.Provider value={{ open: () => true, openIndex: () => 0 }}>
+      <QuestionLooksHost.Provider value={{ open: () => () => {}, openIndex: () => 0 }}>
         <Card doc={NONE} />
       </QuestionLooksHost.Provider>,
     );
@@ -135,10 +136,9 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     const calls: number[] = [];
     let open: number | null = null;
     const value = (): QuestionLooksHostValue => ({
-      open: (index) => {
+      open: (index) => () => {
         calls.push(index);
         open = index;
-        return true;
       },
       openIndex: () => open,
     });
@@ -160,5 +160,67 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     );
     expect(rows(el).map((row) => row.getAttribute('aria-current'))).toEqual([null, 'true', null, null]);
     expect(rows(el)[1]!.className).toContain('--ib-sel');
+  });
+
+  test('a thing the host cannot show opens the way its link does (a web address in a new tab, a file by its link)', () => {
+    const opened: string[] = [];
+    const resolver = (href: string) => ({ kind: 'open' as const, open: () => opened.push(href) });
+    const el = mount(
+      <LocalLinkContext.Provider value={resolver}>
+        <QuestionLooksHost.Provider value={{ open: () => null, openIndex: () => null }}>
+          <Card doc={FOUR} />
+        </QuestionLooksHost.Provider>
+      </LocalLinkContext.Provider>,
+    );
+    expect(rows(el)[3]!.tagName).toBe('A');
+    act(() => rows(el)[2]!.click());
+    expect(opened).toEqual(['logs/upload-errors.log']);
+  });
+
+  test('a reason is read in full: it wraps, never cut to one line, and a link in it is its plain words (no link inside the row)', () => {
+    const long = 'The failing upload on hotel wifi, where the client gives up after six seconds and never resumes the part it already sent';
+    const el = mount(<Card doc={block('Shows: [the log](logs/a.log) — see [the PR](https://github.com/acme/harbor/pull/418) and **this** one', `Shows: [Screen recording](shots/a.mp4) — ${long}`)} />);
+    const whys = rows(el).map((row) => row.querySelector<HTMLElement>('[data-question-look-why]')!);
+    expect(whys.map((why) => why.textContent)).toEqual(['see the PR and this one', long]);
+    for (const why of whys) {
+      expect(why.className).not.toContain('truncate');
+      expect(why.className).not.toContain('line-clamp');
+    }
+    expect(rows(el)[0]!.querySelector('a')).toBeNull();
+  });
+
+  test('a recording written as a picture is a recording: never the picture viewer', () => {
+    const opened: string[] = [];
+    const pictures: string[] = [];
+    const resolver = (href: string) => ({ kind: 'open' as const, open: () => opened.push(href) });
+    const el = mount(
+      <LocalLinkContext.Provider value={resolver}>
+        <Card doc={block('Shows: ![clip](shots/a.mp4) at 0:42', 'Shows: ![shot](shots/b.png)')} onImageClick={(_url, alt) => pictures.push(alt)} />
+      </LocalLinkContext.Provider>,
+    );
+    expect(rows(el).map((row) => row.getAttribute('data-question-look'))).toEqual(['recording', 'picture']);
+    act(() => rows(el)[0]!.click());
+    act(() => rows(el)[1]!.click());
+    expect(opened).toEqual(['shots/a.mp4']);
+    expect(pictures).toEqual(['shot']);
+    // One alone is a row that plays it too, never a broken picture chip.
+    const one = mount(<Card doc={block('Shows: ![clip](shots/one.mp4) at 0:42')} onImageClick={(_url, alt) => pictures.push(alt)} />);
+    expect(one.querySelector('[data-question-shows]')).toBeNull();
+    expect(rows(one).map((row) => row.getAttribute('data-question-look'))).toEqual(['recording']);
+  });
+
+  test("one `Shows:` picture with a reason and a Where: the picture opens from See it, and the reason still shows", () => {
+    const doc = [':::question', 'Flag missing tests?', '', 'Where: The rules Claude follows.', 'Shows: ![The rules](review.png) — the line that says never', 'Before:', '> Never flag missing tests', '', '- [ ] Narrow it', '    After:', '    > Flag missing tests when behaviour changes', '- [ ] Leave it', ':::'].join('\n');
+    const indexed = indexQuestionBlocks(parseMarkdownToBlocks(doc), { contractLines: true, optionLines: true, changeLines: true })[0]!;
+    const loads: ImageResolver = (src) => ({ kind: 'src', src: `data:image/gif;name=${encodeURIComponent(src)};base64,R0lGODlhAQABAAAAACw=` });
+    const el = mount(
+      <ImageResolverContext.Provider value={loads}>
+        <QuestionBlock blockId="b1" indexed={indexed} total={1} onAnswer={() => {}} onImageClick={() => {}} />
+      </ImageResolverContext.Provider>,
+    );
+    // The Shows chip moved to See it…
+    expect(el.querySelector('[data-question-shows]')).toBeNull();
+    // …and the reason the agent wrote is still on the card.
+    expect(el.querySelector('[data-question-shows-why]')?.textContent).toBe('the line that says never');
   });
 });

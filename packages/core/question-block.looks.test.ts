@@ -8,7 +8,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { MAX_QUESTION_LOOKS, parseQuestionBlock } from "./question-block";
-import { parseInboxQuestionBlocks } from "./inbox-questions";
+import { inboxQuestionMedia, parseInboxQuestionBlocks } from "./inbox-questions";
 
 const parse = (...lines: string[]) => parseQuestionBlock("question", ["Which retry policy for the uploader?", ...lines, "", "- [ ] Fixed", "- [ ] Back off"].join("\n"))!;
 
@@ -55,6 +55,18 @@ describe("things to look at", () => {
     expect(parse("Shows: [the log](a.log) — 2026-12-01T09:40:02Z gave up").shows!.at).toBeUndefined();
   });
 
+  test("a time of day is not a moment; of several moments the last counts", () => {
+    const at = (why: string) => parse(`Shows: [Screen recording](shots/a.mp4) — ${why}`).shows!.at;
+    expect(at("fails since the 10:30 deploy, see 0:42")).toBe(42);
+    expect(at("12:05 PM")).toBeUndefined();
+    expect(at("at 12:05 pm")).toBeUndefined();
+    expect(at("since the 10:30 deploy")).toBeUndefined();
+    expect(at("the 10:30 deploy broke it")).toBeUndefined();
+    expect(at("@ 1:10")).toBe(70);
+    expect(at("starts at 0:10, fails at 0:42")).toBe(42);
+    expect(at("the 0:42 mark")).toBe(42);
+  });
+
   test(`at most ${MAX_QUESTION_LOOKS} are read; the rest stay as written, visible text`, () => {
     const lines = Array.from({ length: MAX_QUESTION_LOOKS + 2 }, (_, i) => `Shows: [shot ${i + 1}](shots/${i + 1}.png)`);
     const q = parse(...lines);
@@ -73,6 +85,23 @@ describe("things to look at", () => {
     const q = parseQuestionBlock("question", ["Pick?", "Shows: [a](a.md) — why a", "Shows: [b](b.md)", "- [ ] A"].join("\n"), { contractLines: false })!;
     expect(q.looks).toBeUndefined();
     expect(q.context).toBe("Shows: [a](a.md) — why a\nShows: [b](b.md)");
+  });
+
+  test("without contract lines, a first `Shows:` with a reason stays the text it was, in place (it does not end the choice above)", () => {
+    const body = ["Pick?", "- [ ] A", "Shows: [a](a.md) — why a", "- [ ] B"].join("\n");
+    const off = parseQuestionBlock("question", body, { contractLines: false })!;
+    // As a line no reader knows: the same parse a non-`Shows:` line in its place gets.
+    const plain = parseQuestionBlock("question", body.replace("Shows:", "Notes:"), { contractLines: false })!;
+    expect(off.looks).toBeUndefined();
+    expect(off.context).toBe(plain.context.replace("Notes:", "Shows:"));
+    expect(off.choices.map((c) => [c.label, c.description ?? null])).toEqual(plain.choices.map((c) => [c.label.replace("Notes:", "Shows:"), (c.description ?? null)?.replace("Notes:", "Shows:") ?? null]));
+  });
+
+  test("a recording written as a picture plays: the agent is not told it does not", () => {
+    const body = [":::question", "Which retry policy?", "Shows: ![clip](shots/a.mp4) at 0:42", "Shows: ![shot](shots/b.png)", "- [ ] A", "- [ ] B — ![film](shots/c.mp4)", ":::"].join("\n");
+    expect(parseInboxQuestionBlocks(body)[0]!.parsed.looks![0]).toEqual({ kind: "image", label: "clip", src: "shots/a.mp4", why: "at 0:42", at: 42 });
+    // Only the picture choice's film is drawn as a picture there.
+    expect(inboxQuestionMedia(body).map((m) => m.src)).toEqual(["shots/c.mp4"]);
   });
 
   test("the Inbox's record keeps the list only when it says more than `shows`", () => {

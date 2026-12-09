@@ -1,7 +1,8 @@
 /**
  * A question's things to look at (`ParsedQuestion.looks`, two or more `Shows:` lines; the owner's pick "B · Quiet
  * list", 2026-12-08): a quiet "Look at" list above the choices, one row each: a small mark for its kind, its name,
- * then the reason in grey. Two lines a row in a narrow card, one in a wide one; a 44 px row on a touch screen.
+ * then the reason in grey, wrapped so it is read in full (the name above it in a narrow card, beside it in a wide
+ * one); a 44 px row on a touch screen.
  *
  * A row opens its thing the way its link would: a picture in the card's own picture viewer, a file through the
  * host's link resolver (the Inbox: beside the thread), a web address (a pull request, an issue) in a new tab. A host
@@ -15,8 +16,11 @@ import { Tip } from '../inbox-thread/Tip';
 import { useLocalLinkMatch, useLocalLinkResolver } from '../LocalLinkContext';
 
 export interface QuestionLooksHostValue {
-  /** Open thing `index` of `looks` beside the question; true when the host opened it (else the row's own way). */
-  open?: (index: number, looks: readonly QuestionShows[]) => boolean;
+  /**
+   * The host's own way to open thing `index` of `looks` (Decision mode: its viewer beside the question), or null
+   * when the host does not open that one: the row then opens the way its link or picture would.
+   */
+  open?: (index: number, looks: readonly QuestionShows[]) => (() => void) | null;
   /** The thing open beside the question now, by its place in `looks`; null for none. */
   openIndex?: (looks: readonly QuestionShows[]) => number | null;
 }
@@ -37,6 +41,24 @@ export function lookKindOf(src: string): LookKind {
   return 'file';
 }
 
+/**
+ * A thing that is a picture: written as one (`![alt](src)`) and not, by its address, a recording, a log or code.
+ * `![clip](a.mp4)` is a recording however it is written.
+ */
+export function lookIsPicture(look: QuestionShows): boolean {
+  if (look.kind !== 'image') return false;
+  const kind = lookKindOf(look.src);
+  return kind === 'picture' || kind === 'file' || kind === 'web';
+}
+
+/** A reason as plain words: a link or picture in it reads as its text, its marks (`**`, `` ` ``) go. Never a link in a row. */
+export function plainReason(text: string): string {
+  return text
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/(\*\*|__|`)(.+?)\1/g, '$2')
+    .replace(/<((?:https?:\/\/|mailto:)[^>\s]+)>/gi, '$1');
+}
+
 export const LOOK_KIND_ICON: Record<LookKind, IconName> = { picture: 'frame', recording: 'film', log: 'terminal', pr: 'pullRequest', web: 'link', code: 'code', file: 'doc' };
 
 /** A thing's name: its label as written, else the last part of its address. */
@@ -52,14 +74,13 @@ interface QuestionLooksProps {
   pictureSrc: (src: string) => string | null;
   /** The card's picture viewer. */
   onImageClick?: (url: string, alt: string) => void;
-  inline: (text: string) => React.ReactNode;
 }
 
 const ROW =
   '-mx-1.5 flex min-h-8 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2.5 rounded-md border-0 px-1.5 py-1 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:min-h-11';
 const ROW_OPEN = 'bg-[var(--ib-sel,var(--muted))] hover:bg-[var(--ib-sel-hover,var(--muted))]';
 
-export function QuestionLooks({ looks, pictureSrc, onImageClick, inline }: QuestionLooksProps) {
+export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooksProps) {
   const host = useContext(QuestionLooksHost);
   const resolveLink = useLocalLinkResolver();
   const matchLink = useLocalLinkMatch();
@@ -77,15 +98,17 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, inline }: Quest
                 <Icon name={LOOK_KIND_ICON[kind]} size={14} />
               </span>
               <span className="flex min-w-0 flex-1 flex-col @min-[520px]/qcard:flex-row @min-[520px]/qcard:items-baseline @min-[520px]/qcard:gap-2">
-                <span className="shrink-0 truncate text-[13px] font-medium leading-[1.35] text-foreground">{lookName(look)}</span>
-                {look.why && <span className="min-w-0 truncate text-[12.5px] leading-[1.35] text-muted-foreground">{inline(look.why)}</span>}
+                <span className="min-w-0 max-w-full shrink-0 truncate text-[13px] font-medium leading-[1.35] text-foreground @min-[520px]/qcard:max-w-[45%]">{lookName(look)}</span>
+                {/* The reason wraps: every word the asker wrote can be read here, never cut. Plain words, never a link inside the row. */}
+                {look.why && <span className="min-w-0 text-[12.5px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]" data-question-look-why="">{plainReason(look.why)}</span>}
               </span>
             </>
           );
           const cls = `${ROW} ${open ? ROW_OPEN : 'bg-transparent hover:bg-muted'}`;
-          const picture = look.kind === 'image' ? pictureSrc(look.src) : null;
+          const picture = lookIsPicture(look) ? pictureSrc(look.src) : null;
           const resolved = !WEB_RE.test(look.src) && resolveLink && matchLink(look.src) ? resolveLink(look.src) : null;
-          const opensHere = !!host?.open;
+          const hostOpen = host?.open?.(index, looks) ?? null;
+          const opensHere = hostOpen !== null;
           let row: React.ReactNode;
           if (WEB_RE.test(look.src) && !opensHere) {
             row = (
@@ -103,8 +126,8 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, inline }: Quest
             );
           } else {
             const press = () => {
-              if (host?.open?.(index, looks)) return;
-              if (picture && onImageClick) onImageClick(picture, lookName(look));
+              if (hostOpen) hostOpen();
+              else if (picture && onImageClick) onImageClick(picture, lookName(look));
               else if (resolved?.kind === 'open') resolved.open();
             };
             row = (

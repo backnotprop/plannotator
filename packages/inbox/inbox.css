@@ -7209,7 +7209,10 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-look-kind { flex: none; display: inline-grid; place-items: center; width: 20px; color: var(--muted-foreground); }
 .ib-dm-look-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; font-size: var(--ib-fs-13, 13px); line-height: 1.35; }
 .ib-dm-look-name b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-dm-look-name span { color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The reason wraps: every word the asker wrote is read here, never cut. */
+.ib-dm-look-name span { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.ib-dm-look-bar { align-items: flex-start; }
+.ib-dm-look-bar > .ib-dm-look-kind, .ib-dm-look-bar > .ib-dm-look-count { align-self: center; }
 .ib-dm-look-count { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; padding: 0 2px; font-variant-numeric: tabular-nums; }
 .ib-dm-look-btn { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .ib-dm-look-btn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
@@ -7219,13 +7222,14 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-look-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 14px 14px; overflow: auto; }
 .ib-dm-look-media { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; }
 .ib-dm-look-img { max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; border-radius: 8px; }
-.ib-dm-look-text { margin: 0; flex: 1 1 auto; min-width: 0; overflow: auto; padding: 12px 14px; border-radius: 8px; background: var(--card); font: 12.5px/1.55 var(--font-mono, ui-monospace, monospace); white-space: pre; color: var(--foreground); }
-.ib-dm-look-doc { flex: 1 1 auto; overflow: auto; padding: 12px 16px; border-radius: 8px; background: var(--card); }
-.ib-dm-look-page { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; border-radius: 8px; background: var(--card); }
+/* Text and Markdown on the viewer's own surface: one surface, never a box inside it. */
+.ib-dm-look-text { margin: 0; flex: 1 1 auto; min-width: 0; overflow: auto; padding: 4px 0 0; background: none; font: 12.5px/1.55 var(--font-mono, ui-monospace, monospace); white-space: pre; color: var(--foreground); }
+.ib-dm-look-doc { flex: 1 1 auto; overflow: auto; padding: 4px 2px 0; background: none; }
+.ib-dm-look-page { position: relative; flex: 1 1 auto; width: 100%; min-height: 0; border-radius: 8px; overflow: hidden; }
 .ib-dm-look-web { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; text-align: center; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   dialog.ib-dm .ib-dm-card:has(> .ib-dm-look) { flex-direction: column; }
-  .ib-dm-card > .ib-dm-look { order: -1; flex: 0 0 42%; min-height: 0; }
+  .ib-dm-card > .ib-dm-look { flex: 0 0 42%; min-height: 0; }
   dialog.ib-dm .ib-dm-card:has(> .ib-dm-look) > .ib-dm-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .ib-dm-look-body { padding: 0 10px 10px; }
   /* A log wraps its lines on a phone: no sideways scroll inside the dialog's own scroll. */

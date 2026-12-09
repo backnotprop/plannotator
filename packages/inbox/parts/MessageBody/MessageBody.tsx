@@ -82,7 +82,7 @@ export function MessageBody({
   onlyQuestion,
   openFile, looksHost,
 }: MessageBodyProps) {
-  const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments });
+  const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
   const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
   const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
