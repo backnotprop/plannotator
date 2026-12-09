@@ -1205,3 +1205,28 @@ test('#2127: the Inbox image view says it too, once while the file viewer is ope
     await context.close();
   }
 });
+
+test('the size bar keeps its box while a picture loads: its size and zoom arriving move nothing (every step)', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const id = world.ids['checkout-a-single-page.png']!;
+  // The picture's bytes held back, so the bar is read before the size is known.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route((url) => url.href.includes(id) && url.pathname.endsWith('/image'), async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`${world.url}#thread=${world.threadId}&file=${id}`);
+  const bar = page.locator('[data-attachment-pane] .ib-imgbar');
+  const size = page.locator('[data-attachment-pane] [data-image-size]');
+  await expect(size).toHaveText('');
+  // Its layout box (a transform, such as the tools tucking, does not count).
+  const box = () => bar.evaluate((el: HTMLElement) => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
+  const before = await box();
+  release();
+  await expect(size).toHaveText(/^\d+ × \d+$/);
+  await expect(page.locator('[data-attachment-pane] [data-image-zoom]')).toHaveText(/^Zoom \d+%$/);
+  expect(await box()).toEqual(before);
+  await context.close();
+});

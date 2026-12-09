@@ -28,6 +28,7 @@
  * Read only while the page is open (usePulls). No new keyboard shortcuts.
  */
 import { reviewBoxPull, type ReviewBoxPull, type ReviewBoxRequest } from '../compose/reviewBox';
+import { reviewBoxOfOpen } from '../compose/reviewWhereModel';
 import { OnThisComputer } from './OnThisComputer';
 import { LocalDiffPane } from './LocalDiffPane';
 import { LocalReview } from './LocalReview';
@@ -418,14 +419,15 @@ export function PullsPage(given: PullsPageProps) {
   // A row's uncommitted changes or branch (or the last commit): the review page a PR's Open the diff opens, in the
   // list's place as that one is, with the person's own comments (LocalReview.tsx). A folder's whole work keeps the
   // read-only pane: New review has no folder to send it to.
-  const localPane = localOpen && !localOpen.folder ? (
+  // A worktree's one kind of changes (New review's Branch row) opens the review page too.
+  const localPane = localOpen && (!localOpen.folder || !!localOpen.changes) ? (
     <LocalReview
       key={localOpenKey(localOpen)}
       open={localOpen}
       projectName={props.projectNames.get(localOpen.project) ?? null}
       phone={phone}
       onClose={closeLocal}
-      onSend={props.onReviewLocal ? (comments, opener) => props.onReviewLocal!({ ...(localOpen.branch ? { branch: { name: localOpen.branch, projectId: localOpen.project } } : { project: localOpen.project, changes: localOpen.changes === 'last' ? 'last' : 'uncommitted' }), ...(comments.count > 0 ? { comments } : {}) }, opener) : undefined}
+      onSend={props.onReviewLocal ? (comments, opener) => props.onReviewLocal!(reviewBoxOfOpen(localOpen, comments), opener) : undefined}
     />
   ) : localOpen ? (
     <LocalDiffPane

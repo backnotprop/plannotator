@@ -147,6 +147,47 @@ describe('reviewSearch', () => {
     ]);
   });
 
+  it('finds a real deletion that looks like a format-patch signature and ignores the trailer', () => {
+    const patch = [
+      'diff --git a/notes.txt b/notes.txt',
+      '--- a/notes.txt',
+      '+++ b/notes.txt',
+      '@@ -1 +1 @@',
+      '-- ',
+      '+note',
+      '-- ',
+      '2.50.0',
+      '',
+    ].join('\n');
+    const files = [{ path: 'notes.txt', patch, additions: 1, deletions: 1 }];
+
+    expect(findReviewSearchMatches(files, '-').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 1],
+    ]);
+  });
+
+  it('searches successive hunks with empty sides and uncounted no-newline markers', () => {
+    const patch = [
+      'diff --git a/notes.txt b/notes.txt',
+      '--- a/notes.txt',
+      '+++ b/notes.txt',
+      '@@ -3 +2,0 @@',
+      '-old note',
+      '@@ -7 +6 @@',
+      '-last old note',
+      '\\ No newline at end of file',
+      '+last new note',
+      '\\ No newline at end of file',
+    ].join('\n');
+    const files = [{ path: 'notes.txt', patch, additions: 1, deletions: 2 }];
+
+    expect(findReviewSearchMatches(files, 'note').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 3],
+      ['deletion', 7],
+      ['addition', 6],
+    ]);
+  });
+
   it('returns short labels for diff sides', () => {
     expect(getReviewSearchSideLabel('addition')).toBe('new');
     expect(getReviewSearchSideLabel('deletion')).toBe('old');
