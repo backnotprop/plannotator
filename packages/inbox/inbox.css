@@ -2430,9 +2430,10 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a
    popout is open the rail is hidden, in every layout; in Side by side only, the area also rises with the popout
-   above the bar (fold's and full screen's own rules below keep their area at z 0, as before). */
+   above the bar and the docked sidebar (z 10; the thread's own rule, "The opened table", says why) (fold's and
+   full screen's own rules below keep their area at z 0, as before). */
 .ib-view .ib-docarea { isolation: isolate; z-index: 0; }
-.ib-view .ib-docarea:has([data-popout]) { z-index: 7; }
+.ib-view .ib-docarea:has([data-popout]) { z-index: 11; }
 .ib-docarea:has([data-popout]) .pn-contents-rail { visibility: hidden; }
 /* Side by side with the contents rail (the owner's pick, 2026-10-30; AttachmentPane sets `data-contents-gutter`):
    the column (the Viewer's root, 640 px at most) keeps the left edge it has today, centred or at the page's
@@ -2874,10 +2875,13 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    (Viewer draws itself at z-50) stack inside the thread's own scroll area. */
 .ib-pbody { position: relative; z-index: 0; }
 .ib-pfoot { z-index: 1; }
-/* The opened table on a phone (TablePopout, the whole screen) stays inside the message's Viewer, so a selection in
-   it gets the comment tool and its highlights show: while it is open the thread's scroll area rises above the
-   thread's header (z 3 on a phone) and foot, or they would cover its search and Close. */
-.ib-pbody:has([data-popout]) { z-index: 7; }
+/* The opened table (TablePopout) stays inside the message's Viewer, so a selection in it gets the comment tool and
+   its highlights show: while it is open the thread's scroll area rises above the thread's header (z 3 on a phone)
+   and foot, or they would cover its search and Close, and above the docked sidebar (.ib-sb-panel, z 10) and the
+   peek's edge strip, which share the shell's layer: on a wide window the dialog is centred in the window, and
+   at z 7 the sidebar covered its left edge (the filter box and the first column). The sidebar sits under its
+   scrim, as the rest of the page does. */
+.ib-pbody:has([data-popout]) { z-index: 11; }
 .ib-pane.ib-withfile .ib-acts .ib-st { display: none; }
 /* Beside a file the status has a line of its own, so its words show ("Draft · 1 pick"). */
 .ib-pane.ib-withfile .ib-footstatus .ib-st { display: inline; }
@@ -4725,12 +4729,14 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-body .ib-mediaopen > button::after { content: attr(data-label); }
 .ib-body .ib-mediaopen > button::before { content: ""; position: absolute; inset: -8px; }
 
-/* A tablet too: inline code in a table cell keeps its words whole (a path breaks only where it would overflow).
-   The message's "break anywhere" for code let a column of file paths shrink to two or three characters a line
-   at 768 px, the table giving the column only its narrowest width. */
-@media (max-width: 1023px) {
-  .ib-body :is(th, td) :not(pre) > code { overflow-wrap: break-word; word-break: normal; }
-}
+/* Inline code in a table cell keeps its words whole at every width: a path breaks after "/" and "-", and a word
+   longer than its column breaks only where it would overflow. The message's "break anywhere" for code let a
+   column of file paths shrink to two or three characters a line (at 768 px, and at 1440 px beside wider columns),
+   the table giving the column only its narrowest width. A table that then no longer fits its column takes the
+   narrow-window views below 1024 px (TableBlock), and on a wider window scrolls in its own scroller with a fade
+   on the side that has more (TableScroll's useGridEdges). Code straight in the cell (a sha) as well as inside a
+   link or a path's own wrapper. */
+.ib-body :is(th, td) :not(pre) > code, .ib-body :is(th, td) > code { overflow-wrap: break-word; word-break: normal; }
 
 /* The thread on a phone (PHONE_QUERY in phone.ts). */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {

@@ -168,6 +168,28 @@ describe.skipIf(!hasDom)('a table on a wide window', () => {
     expect(frame(el).hasAttribute('data-table-view')).toBe(false);
     expect(el.innerHTML).toBe(wide);
   });
+
+  test('a grid wider than its column (a path column kept whole) scrolls in its scroller with the fade; one that fits has none', async () => {
+    phone = false;
+    const fits = await mount(PATHS);
+    expect(frame(fits).className).toBe('relative my-4');
+    await act(async () => root!.unmount());
+    host!.remove();
+    // The scroller's content 900 px wide in a scroller happy-dom reads as 0 px wide: it overflows.
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get(this: HTMLElement) { return this.classList.contains('overflow-x-auto') ? 900 : 0; },
+    });
+    try {
+      const wide = await mount(PATHS);
+      expect(frame(wide).className).toContain('after:bg-gradient-to-l');
+      expect(frame(wide).className).toContain('after:opacity-100');
+      expect(frame(wide).hasAttribute('data-table-view')).toBe(false);
+      expect(wide.querySelector('[role], [style]')).toBeNull();
+    } finally {
+      delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+    }
+  });
 });
 
 describe.skipIf(!hasDom)('a table of sentences on a phone that does not fit', () => {
