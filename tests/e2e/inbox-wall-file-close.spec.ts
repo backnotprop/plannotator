@@ -541,3 +541,101 @@ test('on a phone, a picture opened from the Wall while its thread is read: the t
   expect(await pane.locator('[data-fcomp]').boundingBox(), 'the comment row where it stood').toEqual(rowHeld);
   await context.close();
 });
+
+/** A short playable film (Chromium records it), so the film's own view comes, not its download card. */
+async function recordFilm(): Promise<Buffer> {
+  const page = await world.browser.newPage();
+  try {
+    const base64 = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 90;
+      document.body.append(canvas);
+      const ctx = canvas.getContext('2d')!;
+      const recorder = new MediaRecorder(canvas.captureStream(15), { mimeType: 'video/webm;codecs=vp8' });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      const stopped = new Promise((done) => (recorder.onstop = done));
+      let frame = 0;
+      const draw = () => {
+        ctx.fillStyle = `hsl(${(frame++ * 24) % 360} 70% 50%)`;
+        ctx.fillRect(0, 0, 160, 90);
+      };
+      draw();
+      recorder.start(100);
+      const timer = setInterval(draw, 66);
+      await new Promise((done) => setTimeout(done, 1200));
+      clearInterval(timer);
+      recorder.stop();
+      await stopped;
+      const bytes = new Uint8Array(await new Blob(chunks, { type: 'video/webm' }).arrayBuffer());
+      let s = '';
+      for (const b of bytes) s += String.fromCharCode(b);
+      return btoa(s);
+    });
+    return Buffer.from(base64, 'base64');
+  } finally {
+    await page.close();
+  }
+}
+
+// A film's comment row has one line more than a picture's (its Mark up on a line of its own in full screen's composer):
+// held like a picture's, the phone's toolbar rose 44 px when the film came, over a white stage where the player is dark.
+test('on a phone, a film opened from the Wall while its thread is read: the toolbar and the comment row never move', async () => {
+  test.setTimeout(90_000);
+  writeFileSync(join(world.ledger, 'walkthrough.webm'), await recordFilm());
+  await world.agent.send({ project_path: world.ledger, subject: 'ledger: the export walkthrough', body: 'Bob Tully recorded the export.', attachments: ['walkthrough.webm'] });
+  const context = await world.browser.newContext({ ...PHONE, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  let release = () => {};
+  const gate = new Promise<void>((done) => (release = done));
+  await page.route(/\/api\/inbox\/threads\/[^/]+\/attachments$/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto(`${world.url}#artifacts`);
+  const film = tilesOf(page).filter({ hasText: 'walkthrough.webm' }).first();
+  await expect(film).toBeVisible({ timeout: 20_000 });
+  await film.locator('.ib-wall-tile').tap();
+  const held = page.locator('[data-file-pending]');
+  await expect(held.locator('[data-full-view-bar]')).toBeVisible({ timeout: 20_000 });
+  await expect(held.locator('[data-fcomp]')).toBeVisible();
+  await expect(held.locator('.ib-vidstage .ib-video')).toBeVisible();
+  const barHeld = (await held.locator('[data-full-view-bar]').boundingBox())!;
+  const rowHeld = (await held.locator('[data-fcomp]').boundingBox())!;
+  release();
+  const pane = page.locator('[data-attachment-pane]');
+  await expect(pane.locator('[data-full-view-bar]')).toBeVisible({ timeout: 20_000 });
+  await expect(pane.locator('video.ib-video')).toBeVisible();
+  expect(await pane.locator('[data-full-view-bar]').boundingBox(), 'the toolbar where it stood while the thread was read').toEqual(barHeld);
+  expect(await pane.locator('[data-fcomp]').boundingBox(), 'the comment row where it stood').toEqual(rowHeld);
+  await context.close();
+});
+
+// In a window about 1000 to 1229 px wide the pane beside the thread folds its comments column into the head's button.
+// Held unfolded, the head's controls moved and the file grew 300 px wider when the pane came.
+test('in a 1180 px window, a note opened from the Wall waits folded as the pane will be: head, controls and content never move', async () => {
+  test.setTimeout(90_000);
+  const context = await world.browser.newContext({ viewport: { width: 1180, height: 800 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  let release = () => {};
+  const gate = new Promise<void>((done) => (release = done));
+  await page.route(/\/api\/inbox\/threads\/[^/]+\/attachments$/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto(`${world.url}#artifacts`);
+  const note = tilesOf(page).filter({ hasText: /ledger-note-\d+\.md/ }).first();
+  await expect(note).toBeVisible({ timeout: 20_000 });
+  await note.locator('.ib-wall-tile').click();
+  const held = page.locator('[data-file-pending]');
+  await expect(held.locator('.ib-vhead')).toBeVisible({ timeout: 20_000 });
+  const parts = ['.ib-vhead', '[data-view-switch]', '.ib-docarea'];
+  const heldBoxes = await Promise.all(parts.map(async (part) => held.locator(part).boundingBox()));
+  release();
+  const pane = page.locator('[data-attachment-pane]');
+  await expect(pane.locator('.ib-vhead')).toBeVisible({ timeout: 20_000 });
+  await expect(pane).toHaveClass(/\bib-fold\b/);
+  for (const [i, part] of parts.entries()) expect(await pane.locator(part).boundingBox(), `${part} where it stood while the thread was read`).toEqual(heldBoxes[i]);
+  await context.close();
+});

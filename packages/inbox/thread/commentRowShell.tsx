@@ -41,8 +41,10 @@ export function CommentRowShell({ kind, name, phone }: { kind: 'image' | 'video'
       </div>
       {kind !== 'audio' && (
         <Tip content={timed ? 'Draw on this frame (pen, arrow, circle)' : 'Draw on the image (pen, arrow, circle)'}>
-          {/* `disabled` as the view's (false until a picture fails): Tip hangs such a control on the same wrapper. */}
-          <button type="button" className="ib-btn ib-cbtn" disabled={false} aria-label="Mark up" data-markup-open="">
+          {/* `disabled` as each view's: a picture's (false until it fails) makes Tip hang the control on a wrapper; a
+              film's has none, so the button itself is the row's part and full screen's composer places it as the film's
+              does (inbox.css `.ib-fcomp-body`: on a line of its own above the field). */}
+          <button type="button" className="ib-btn ib-cbtn" {...(timed ? {} : { disabled: false })} aria-label="Mark up" data-markup-open="">
             <Icon name="pen" size={15} />
             <span className="ib-cbtn-l" aria-hidden="true">
               Mark up

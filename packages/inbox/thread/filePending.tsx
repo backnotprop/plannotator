@@ -1,9 +1,10 @@
 import { HtmlSurfaceControls } from '@plannotator/ui/components/HtmlSurfaceControls';
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { InboxAttachment, InboxAttachmentState, InboxInlineImage } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
 import { ArtifactPinButton } from '../components/ArtifactPinButton';
+import { FOLD_PANEL_BELOW } from '../components/AttachmentPane';
 import { AttachmentStepper } from '../components/AttachmentStepper';
 import { FullScreenComposer, type FullScreenComposerValue } from '../components/FullScreenComposer';
 import { FullViewBar } from '../components/FullViewBar';
@@ -13,7 +14,13 @@ import { ViewHead } from '../components/ViewHead';
 import { fileDraftKey } from '../fileCommentDrafts';
 import { useInboxFileSource } from '../fileSource';
 import { Icon } from '../icons';
+import { useNarrowerThan } from '../narrower';
+import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
+import { useShortcutScope } from '../panes/scope';
+import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { ReuseButton } from '../reuse';
+import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
+import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { attachmentSequence, stepIndexOf } from '../stepping';
 import { CommentRowShell } from './commentRowShell';
 import { useFileFootVar } from './fileFootVar';
@@ -48,6 +55,21 @@ function carriedSteps(messages: readonly InboxMessageWire[]) {
   return attachmentSequence(messages, attached, inline);
 }
 
+/** A tooltip's own marks on its trigger (Base UI's, open or not): not the control's. */
+const TIP_MARK = /^data-(base-ui|popup|state|instant|starting|ending)/;
+
+/**
+ * A way-out control that holds focus (Back, ×, the view switch), named as the pane draws the same one (the same
+ * components draw both): by its name, else by its own data attributes.
+ */
+function controlSelector(el: Element): string | null {
+  const tag = el.tagName.toLowerCase();
+  const label = el.getAttribute('aria-label');
+  if (label) return `${tag}[aria-label="${CSS.escape(label)}"]`;
+  const data = [...el.attributes].filter((a) => a.name.startsWith('data-') && !TIP_MARK.test(a.name)).map((a) => `[${a.name}="${CSS.escape(a.value)}"]`);
+  return data.length > 0 ? tag + data.join('') : null;
+}
+
 export interface FilePanePendingProps {
   /** Full screen (the pane's own `full`), and a phone. */
   full: boolean;
@@ -65,8 +87,8 @@ export interface FilePanePendingProps {
   composer: FullScreenComposerValue | null;
   /** The file's message takes no comments (Thread.tsx `fileReadOnly`). */
   readOnlyOf: (message: InboxMessageWire) => boolean;
-  /** A question's picture choices the file was opened over: the bar's `N/M` counts those. */
-  option: { index: number; total: number } | null;
+  /** The route's `set=` (a question's picture choices the file was opened over): the bar's `N/M` and the strip count those. */
+  set: string | null;
   onClose: () => void;
   onExitFull: () => void;
   onSide: () => void;
@@ -85,21 +107,56 @@ export interface FilePanePendingProps {
  */
 export function FilePanePending(props: FilePanePendingProps) {
   const { full, phone, locked, messages, fileId } = props;
-  const sectionRef = useRef<HTMLElement>(null);
+  // The pane's own fold (AttachmentPane: below FOLD_PANEL_BELOW its comments column folds into the head's button).
+  const [sectionRef, narrow] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
+  const folded = !full && (phone || narrow);
   const commentsRef = useRef<HTMLButtonElement>(null);
   const source = useInboxFileSource();
-  const steps = useMemo(() => carriedSteps(messages), [messages]);
-  const index = Math.max(0, stepIndexOf(steps, fileId));
+  const threadSteps = useMemo(() => carriedSteps(messages), [messages]);
+  // A question's picture choices (`set=`), out of the records the messages carry, as the thread reads them once loaded.
+  const set = useMemo(() => (props.set ? optionSetOf(messages, threadSteps, props.set) : null), [messages, threadSteps, props.set]);
+  const option = set ? optionOf(set, fileId, parseOptionSetId(props.set)?.choice ?? null) : null;
+  const steps = set && option ? set.steps : threadSteps;
+  const index = set && option ? option.index : Math.max(0, stepIndexOf(steps, fileId));
+  // A set the carried records cannot place yet: its count is not drawn (never a wrong number) until the pane comes.
+  const countUnknown = props.set !== null && option === null;
   const message = messages.find((m) => m.attachments?.some((a) => a.id === fileId) || m.inline_images?.some((a) => a.id === fileId));
   const record = message ? carriedFile([message], fileId) : null;
   const kind = record ? inboxViewKind(record.kind, record.name) : 'file';
   const timed = kind === 'video' || kind === 'audio';
   useFileFootVar(sectionRef, full && (kind === 'image' || timed), `${fileId}:${kind}`);
+  // Escape does what it does on the pane: full screen's last rung (back beside the thread, or close), beside the thread close.
+  useShortcutScope({
+    scope: inboxFileViewerShortcuts,
+    handlers: {
+      escape: {
+        when: (event) => {
+          if (event.defaultPrevented || isComposingKey(event) || modalOpen()) return false;
+          const target = keyTarget(event);
+          return !(target && (isEditableTarget(target) || inOverlay(target) || target.closest('[role="menu"], [role="listbox"], [aria-expanded="true"]')));
+        },
+        handle: () => (full && !props.exitCloses ? props.onExitFull() : props.onClose()),
+      },
+    },
+  });
+  // The pane takes this place in one commit: a way out that held focus hands it to the pane's same control.
+  useLayoutEffect(() => {
+    const section = sectionRef.current;
+    return () => {
+      const active = document.activeElement;
+      const selector = section && active && section.contains(active) ? controlSelector(active) : null;      if (!selector) return;
+      queueMicrotask(() => {
+        const now = document.activeElement;
+        if (now && now !== document.body && now.isConnected) return;
+        document.querySelector<HTMLElement>(`[data-attachment-pane] ${selector}`)?.focus({ preventScroll: true });
+      });
+    };
+  }, [sectionRef]);
   if (!record || !message) return null;
   const takesComments = kind !== 'pdf' && kind !== 'file';
   const readOnly = props.readOnlyOf(message);
   const state = asState(record, message.id);
-  const position = props.option ?? { index, total: steps.length };
+  const position = { index, total: steps.length };
   const multi = position.total > 1;
   const waiting = (node: ReactNode) => (
     <span style={{ display: 'contents' }} inert>
@@ -122,10 +179,11 @@ export function FilePanePending(props: FilePanePendingProps) {
   return (
     <section
       ref={sectionRef}
-      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${takesComments ? '' : ' ib-nopanel'}`}
+      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''}${takesComments ? '' : ' ib-nopanel'}`}
       aria-label={record.name}
       aria-busy="true"
       data-file-pending=""
+      data-count-unknown={countUnknown ? '' : undefined}
       data-full-view={full ? '' : undefined}
     >
       {full ? (
@@ -139,7 +197,7 @@ export function FilePanePending(props: FilePanePendingProps) {
           comments={takesComments ? { count: 0, open: false, controls: '', onToggle: noop, buttonRef: commentsRef } : null}
           handleCount={0}
           changed={false}
-          position={multi ? { index: position.index, total: position.total, name: record.name, open: false, peekId: '', onOpenChange: noop } : null}
+          position={multi ? { index: position.index, total: position.total, name: record.name, noun: set && option ? 'option' : 'file', open: false, peekId: '', onOpenChange: noop } : null}
           reuse={waiting(
             <>
               {!(phone && kind === 'html') && pin}
@@ -155,14 +213,14 @@ export function FilePanePending(props: FilePanePendingProps) {
           pending
         />
       ) : (
-        <ViewHead name={record.name} showName={!multi} from="" folded={false} fullLocked={locked} onKeepView={props.onSide} onFull={props.onFull} onClose={props.onClose}>
+        <ViewHead name={record.name} showName={!multi} from="" folded={folded} fullLocked={locked} onKeepView={props.onSide} onFull={props.onFull} onClose={props.onClose}>
           {/* The file's own controls, in their places from the first frame (AttachmentPane's head), inert until it comes. */}
           {waiting(
             <>
               {kind === 'html' && !readOnly && <HtmlSurfaceControls armed={false} onToggleArmed={noop} />}
               {pin}
               <ReuseButton file={state} surface="pane" />
-              {props.openIn && <OpenInControl attachment={state} version="current" surface={props.openIn} label big={phone} />}
+              {props.openIn && <OpenInControl attachment={state} version="current" surface={props.openIn} label={!folded} big={phone} />}
               {source.writes && (
                 <Tip content={downloadName}>
                   <a className="ib-iconbtn" aria-label={downloadName} data-attachment-download="">
@@ -170,6 +228,7 @@ export function FilePanePending(props: FilePanePendingProps) {
                   </a>
                 </Tip>
               )}
+              {folded && takesComments && <PaneCommentsButton buttonRef={commentsRef} open={false} count={0} earlier={0} controls="" onToggle={noop} onEscape={noop} />}
             </>,
           )}
         </ViewHead>
@@ -186,20 +245,27 @@ export function FilePanePending(props: FilePanePendingProps) {
           )}
           {timed && (
             <div className={`ib-vidview${phone ? ' ib-vidphone' : ''}${kind === 'audio' ? ' ib-audview' : ''}`} inert>
-              <div className={`ib-vidstage${kind === 'audio' ? ' ib-audstage' : ''}`} />
+              <div className={`ib-vidstage${kind === 'audio' ? ' ib-audstage' : ''}`}>
+                {/* The film's own box, dark as the player is (inbox.css `.ib-video`), at the shape the record carries. */}
+                {kind === 'video' && (
+                  <div className="ib-vidbox" style={{ '--ib-ar': String(record.width && record.height ? record.width / record.height : 16 / 9) } as CSSProperties}>
+                    <div className="ib-video" />
+                  </div>
+                )}
+              </div>
               {commentRow}
             </div>
           )}
         </div>
-        {/* The comments column beside the file, empty until the file comes. */}
-        {!full && takesComments && <div className="ib-apanel" />}
+        {/* The comments column beside the file, empty until the file comes (folded: the head's Comments button). */}
+        {!full && !folded && takesComments && <div className="ib-apanel" />}
       </div>
       {!full && <div />}
       {!full &&
         (multi ? (
           // The step strip under the file (AttachmentPane's), from the first frame: the content above never shrinks when it comes.
           <div className="ib-vfoot" data-view-foot="" inert>
-            <AttachmentStepper steps={steps} index={index} menuOpen={false} onMenuOpenChange={noop} onStep={noop} onGo={noop} endNote={null} annotationCounts={NO_COUNTS} />
+            <AttachmentStepper steps={steps} index={position.index} menuOpen={false} onMenuOpenChange={noop} onStep={noop} onGo={noop} endNote={null} annotationCounts={NO_COUNTS} />
           </div>
         ) : (
           <div />

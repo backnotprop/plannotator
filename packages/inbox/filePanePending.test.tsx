@@ -15,6 +15,7 @@ import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState, InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -82,8 +83,8 @@ afterEach(async () => {
   }
 });
 
-/** The Inbox, with the thread's files read held until `answerFiles()`: a slow link. */
-function serve(files: readonly InboxAttachmentState[] = [NOTES]) {
+/** The Inbox, with the thread's files read held until `answerFiles()`: a slow link. `fails`: that read fails. */
+function serve(files: readonly InboxAttachmentState[] = [NOTES], { inline = [], fails = false }: { inline?: readonly unknown[]; fails?: boolean } = {}) {
   const held = new Promise<void>((done) => (answerFiles = done));
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -91,14 +92,15 @@ function serve(files: readonly InboxAttachmentState[] = [NOTES]) {
     if (url.includes(NOTES.id) && url.includes('/view')) return Response.json({ attachment: NOTES, version: 'current', text: '# Notes\n\nFive attempts, a one second start.\n', html: null });
     if (url.includes('/attachments')) {
       await held;
-      return Response.json({ serverSession: 's', attachments: files, annotations: [] });
+      if (fails) return Response.json({ error: 'The store could not be read.' }, { status: 500 });
+      return Response.json({ serverSession: 's', attachments: files, inline_images: inline, annotations: [] });
     }
     return Response.json({});
   }) as typeof fetch;
 }
 
-/** `view`: the view the address names; a tile on the Artifacts page names none. */
-async function mount(fileId: string, named: 'side' | 'full' | 'none' = 'side', onOpenFile: (target: unknown) => void = () => {}) {
+/** `view`: the view the address names; a tile on the Artifacts page names none. `set`: the address's `set=`. */
+async function mount(fileId: string, named: 'side' | 'full' | 'none' = 'side', onOpenFile: (target: unknown) => void = () => {}, set: string | null = null) {
   const view = named === 'none' ? undefined : named;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -106,7 +108,7 @@ async function mount(fileId: string, named: 'side' | 'full' | 'none' = 'side', o
     root = createRoot(host!);
     root.render(
       <div className="pn-inbox">
-        <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={{ id: fileId, version: 'current', focus: null, view }} onOpenFile={onOpenFile} onOpenGuide={() => {}} />
+        <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={{ id: fileId, version: 'current', focus: null, view, set }} onOpenFile={onOpenFile} onOpenGuide={() => {}} />
       </div>,
     );
   });
@@ -276,6 +278,140 @@ test.skipIf(!hasDom)('beside the thread, a file of several waits with the step s
     expect(pane.querySelector('.ib-vfoot [data-step-label]')!.getAttribute('aria-label')).toBe(waitingStrip);
     expect(headControls(pane.querySelector('.ib-vhead')!)).toEqual(waitingHead);
   });
+});
+
+const CLIP = { ...NOTES, id: 'att_01K7PENDINGPANECLIPCLIPCL01', name: 'clip.mp4', path: '/work/harbor/clip.mp4', kind: 'video', width: 640, height: 360, duration_ms: 3000 } as InboxAttachmentState;
+
+test.skipIf(!hasDom)('a film in full screen waits with its comment row laid out as the film\'s own, on the player\'s dark box, so a phone toolbar on it never moves', async () => {
+  // The film's Mark up is the row's own part (no wrapper), which full screen's composer sets on a line of its own: the
+  // held row had it wrapped like a picture's, one line shorter, and a phone's toolbar rose 44 px when the film came.
+  const msg = MESSAGE as unknown as { attachments: unknown[] };
+  msg.attachments = [CLIP];
+  try {
+    serve([CLIP]);
+    await mount(CLIP.id, 'full');
+    await until(() => message() !== null, 'the message');
+    const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
+    // The stage holds the player's own dark box, not an empty light stage.
+    expect(held.querySelector('.ib-vidstage > .ib-vidbox > .ib-video')).not.toBeNull();
+    const waitingRow = rowParts(held);
+
+    await act(async () => answerFiles!());
+    await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
+    expect(rowParts(document.querySelector('[data-attachment-pane]')!)).toEqual(waitingRow);
+  } finally {
+    msg.attachments = [NOTES];
+  }
+});
+
+/** Every section of the file pane (held or loaded) measures `width` wide: a window where the pane folds. */
+function paneWidth(width: number) {
+  const real = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    return this.matches('section.ib-view') ? ({ x: 0, y: 0, top: 0, left: 0, right: width, bottom: 600, width, height: 600, toJSON: () => ({}) } as DOMRect) : real.call(this);
+  };
+  return () => {
+    HTMLElement.prototype.getBoundingClientRect = real;
+  };
+}
+
+test.skipIf(!hasDom)('a pane too narrow for its comments column waits folded, as it will be: the Comments button in the head, no column', async () => {
+  // At 1000-1229 px the held pane was drawn unfolded (worded switch, a comments column) and the pane that came folded:
+  // the head's controls moved, a Comments button appeared, and the file grew 300 px wider as the column went.
+  const restore = paneWidth(700);
+  try {
+    serve();
+    await mount(NOTES.id, 'side');
+    await until(() => message() !== null, 'the message');
+    const held = document.querySelector<HTMLElement>('[data-file-pending]')!;
+    expect(held.classList.contains('ib-fold')).toBe(true);
+    expect(held.querySelector('.ib-apanel')).toBeNull();
+    const waitingHead = headControls(held.querySelector('.ib-vhead')!);
+
+    await act(async () => answerFiles!());
+    await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
+    const pane = document.querySelector<HTMLElement>('[data-attachment-pane]')!;
+    expect(pane.classList.contains('ib-fold')).toBe(true);
+    expect(headControls(pane.querySelector('.ib-vhead')!)).toEqual(waitingHead);
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('a picture opened over a question\'s choices counts the choices while the files are read, as the pane will', async () => {
+  // Cold, the held bar counted every file of the thread ("2 of 3") and then the set ("2 of 2"): a wrong number, then a change.
+  const pictureA = { ...NOTES, id: 'att_01K7PENDINGPANECHOICEA0001', name: 'choice-a.png', path: '/work/harbor/choice-a.png', kind: 'image', ref: 'shots/choice-a.png' };
+  const pictureB = { ...NOTES, id: 'att_01K7PENDINGPANECHOICEB0001', name: 'choice-b.png', path: '/work/harbor/choice-b.png', kind: 'image', ref: 'shots/choice-b.png' };
+  const choice = (label: string, src: string) => ({ label, description: null, recommended: false, settled: false, image: { alt: label, src } });
+  const msg = MESSAGE as unknown as { inline_images?: unknown[]; questions: unknown[] };
+  msg.inline_images = [pictureA, pictureB];
+  msg.questions = [{ key: 'look', prompt: 'Which look ships?', choices: [choice('Tabs', pictureA.ref), choice('Cards', pictureB.ref)] }];
+  try {
+    serve([NOTES], { inline: [pictureA, pictureB] });
+    await mount(pictureB.id, 'full', () => {}, `${ROOT}:look@1`);
+    await until(() => message() !== null, 'the message');
+    const held = document.querySelector<HTMLElement>('[data-file-pending] [data-full-view-position]')!;
+    const waiting = held.getAttribute('aria-label');
+    expect(waiting).toStartWith('2 of 2,');
+
+    await act(async () => answerFiles!());
+    await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
+    expect(document.querySelector('[data-attachment-pane] [data-full-view-position]')!.getAttribute('aria-label')).toBe(waiting);
+  } finally {
+    delete msg.inline_images;
+    msg.questions = [];
+  }
+});
+
+test.skipIf(!hasDom)('the held place ends when the files are read: a file the read does not list, or a read that fails, leaves the thread as before', async () => {
+  // Pending stayed forever: an aria-busy pane with nothing in it, the thread squeezed beside it.
+  serve([]);
+  await mount(NOTES.id, 'side');
+  await until(() => message() !== null, 'the message');
+  expect(document.querySelector('[data-file-pending]')).not.toBeNull();
+  await act(async () => answerFiles!());
+  await until(() => document.querySelector('[data-file-pending]') === null, 'the held place to end (file not listed)');
+  expect(threadSection()!.classList.contains('ib-withfile')).toBe(false);
+  await act(async () => root?.unmount());
+  root = null;
+  host?.remove();
+
+  serve([NOTES], { fails: true });
+  await mount(NOTES.id, 'side');
+  await until(() => message() !== null, 'the message');
+  expect(document.querySelector('[data-file-pending]')).not.toBeNull();
+  await act(async () => answerFiles!());
+  await until(() => document.querySelector('[data-file-pending]') === null, 'the held place to end (read failed)');
+  expect(threadSection()!.classList.contains('ib-withfile')).toBe(false);
+});
+
+test.skipIf(!hasDom)('a keyboard user on the held × keeps focus on the pane\'s × when it comes, and Escape while waiting closes the file', async () => {
+  const opened: unknown[] = [];
+  serve();
+  await mount(NOTES.id, 'side', (target) => opened.push(target));
+  await until(() => message() !== null, 'the message');
+  const close = document.querySelector<HTMLButtonElement>('[data-file-pending] button[aria-label="Close notes.md"]')!;
+  close.focus();
+  expectFocusOn(close, 'the held ×');
+  await act(async () => answerFiles!());
+  await until(() => document.querySelector('[data-attachment-pane]') !== null, 'the file pane');
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  // Not dropped to the page: the pane's own × has it.
+  expectFocusOn(document.querySelector('[data-attachment-pane] button[aria-label="Close notes.md"]'), 'the pane\'s ×');
+  await act(async () => root?.unmount());
+  root = null;
+  host?.remove();
+
+  // Escape while the file is still read does what it does on the pane beside the thread: the file closes.
+  serve();
+  await mount(NOTES.id, 'side', (target) => opened.push(target));
+  await until(() => document.querySelector('[data-file-pending]') !== null, 'the held place');
+  await act(async () => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+  });
+  expect(opened).toEqual([null]);
 });
 
 test.skipIf(!hasDom)('a file this thread does not carry holds no column: the thread stays as it was', async () => {
