@@ -360,6 +360,7 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     };
 
     const server = await startInboxServer({
+      dataDir,
       port: 0,
       host: "127.0.0.1",
       superGithubToken: () => "test-token",
