@@ -43,6 +43,9 @@ export function pictureNow(attachment: Recorded, version: 'current' | 'sent'): P
   if (version === 'sent') return recorded;
   const record = attachment.current?.sha256 ?? null;
   const now = heard.get(attachment.id);
+  // The record caught up with what was heard: from here on only that hash stands for it (a file gone A, B, then A
+  // again must not draw B because B was heard while the record still said A).
+  if (now && now.sha256 === record) now.record = record;
   if (now && (now.sha256 === record || now.record === record)) return { sha256: now.sha256, width: now.width, height: now.height };
   return record !== null && record === attachment.sent_sha256 ? recorded : null;
 }

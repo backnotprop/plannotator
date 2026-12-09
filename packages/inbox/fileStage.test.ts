@@ -10,7 +10,7 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { DESKTOP_BUDGET, FileStage, SMALL_BUDGET, StageCache, type StageBudget, type StageDeps, type StagedFile } from './fileStage';
 import { viewerCopy } from './fittedImage';
-import { askPicture, forgetPictures, pictureNow } from './pictureNow';
+import { askPicture, forgetPictures, hearPicture, pictureNow } from './pictureNow';
 
 function file(id: string, name: string, kind: string, extra: Partial<InboxAttachmentState> = {}): InboxAttachmentState {
   return {
@@ -368,8 +368,12 @@ test('a neighbour is asked about before it is read ahead: a file changed on disk
     await w.idleTime();
     expect(asked).toEqual(['HEAD /attachments/att_big/image']);
     // Fit draws it 293 CSS pixels wide (587 at 2x): the new bytes' 800 copy, by their hash, not the old bytes' 1600.
+    // The read-ahead never waits for the answer: it starts from what the window holds, and when the answer names
+    // other bytes that one is let go and the new one read ahead in its place.
+    const stale = `/attachments/att_big/image?w=1600&h=${'s'.repeat(64)}`;
     const drawn = `/attachments/att_big/image?w=800&h=${NEW}`;
-    expect(w.pictures.map((p) => p.src)).toEqual([drawn]);
+    expect(w.pictures.map((p) => p.src)).toEqual([stale, drawn]);
+    expect(w.pictures[0]!.removed).toBe(true);
     // The step: the viewer chooses that same decoded copy, laid out at the new size, with no request of its own.
     expect(viewerCopy('/attachments/att_big/image', big, 'current', box, 2, false)?.src).toBe(drawn);
     expect(pictureNow(big, 'current')).toEqual({ sha256: NEW, width: 2000, height: 3000 });
@@ -377,7 +381,7 @@ test('a neighbour is asked about before it is read ahead: a file changed on disk
     expect(pictureNow(big, 'sent')).toEqual({ sha256: 's'.repeat(64), width: 3840, height: 2160 });
     // Kept, then changed on disk again while the person is elsewhere: the next time it is a neighbour it is asked
     // about again, and the new bytes are read ahead in place of the kept ones.
-    w.pictures[0]!.finish();
+    w.pictures[1]!.finish();
     await w.idleTime();
     expect(w.stage.state.pictures).toBe(1);
     answer = { sha: 'm'.repeat(64), width: 2000, height: 2500 };
@@ -385,7 +389,7 @@ test('a neighbour is asked about before it is read ahead: a file changed on disk
     w.stage.shown();
     await w.idleTime();
     expect(asked).toHaveLength(2);
-    expect(w.pictures.map((p) => p.src)).toEqual([drawn, `/attachments/att_big/image?w=800&h=${'m'.repeat(64)}`]);
+    expect(w.pictures.map((p) => p.src)).toEqual([stale, drawn, `/attachments/att_big/image?w=800&h=${'m'.repeat(64)}`]);
   } finally {
     globalThis.fetch = realFetch;
     forgetPictures();
@@ -423,6 +427,34 @@ test('with fitted copies a picture is read ahead at the copy the viewer draws, c
   capped.stage.shown();
   await capped.idleTime();
   expect(capped.pictures).toEqual([]);
+
+  // A tall screenshot's 1600-wide copy (1600 x 2778, 4.4 MP) is more than a phone keeps: it is not fetched to be
+  // thrown away. A desktop keeps it.
+  const tall = file('att_tall', 'full-page.png', 'image', { width: 2880, height: 5000, size: 2_000_000, current: unchanged });
+  const small = world({ budget: SMALL_BUDGET, fitted: fitted({ width: 366, height: 600 }, 3) });
+  small.stage.open(notes, 'current', [at(tall)]);
+  small.stage.shown();
+  await small.idleTime();
+  expect(small.pictures).toEqual([]);
+  const wide = world({ fitted: fitted({ width: 700, height: 440 }, 2) });
+  wide.stage.open(notes, 'current', [at(tall)]);
+  wide.stage.shown();
+  await wide.idleTime();
+  expect(wide.pictures).toHaveLength(1);
+});
+
+test('a file gone A, B, then A again draws A: what was heard while the record still said A does not stand for it', () => {
+  forgetPictures();
+  const A = 's'.repeat(64);
+  const B = 'b'.repeat(64);
+  const record = (sha256: string) => ({ ...big, current: { ...big.current!, sha256 } });
+  // The Inbox said B while the window's record still said A.
+  hearPicture(record(A), { sha256: B, width: 2000, height: 3000 });
+  expect(pictureNow(record(A), 'current')?.sha256).toBe(B);
+  // The record catches up with B, then the file goes back to A and the record follows.
+  expect(pictureNow(record(B), 'current')?.sha256).toBe(B);
+  expect(pictureNow(record(A), 'current')).toEqual({ sha256: A, width: 3840, height: 2160 });
+  forgetPictures();
 });
 
 test('saving data turns read ahead off; what the person opened is still kept', async () => {

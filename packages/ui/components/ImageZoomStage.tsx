@@ -500,6 +500,9 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
   useLayoutEffect(() => {
     const laid = dimsRef.current;
     if (!known || !laid || (known.width === laid.width && known.height === laid.height)) return;
+    // The original is what shows (the person zoomed): its bytes are the ones laid out, so a late answer about the
+    // copy must not stretch them into another box or throw the zoom away. The next open lays out the new picture.
+    if (original === 'shown' && preview) return;
     setDims(known);
     callbacks.current.onImageLoad?.(known);
     // eslint-disable-next-line react-hooks/exhaustive-deps

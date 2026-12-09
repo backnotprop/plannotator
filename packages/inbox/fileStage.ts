@@ -418,7 +418,9 @@ export class FileStage {
     const size = (version === 'current' ? attachment.current?.size : undefined) ?? attachment.size;
     if (attachment.kind === 'image') {
       const pixels = (attachment.width ?? 0) * (attachment.height ?? 0);
-      if (this.deps.fitted?.(attachment, version)) return size <= COPY_MAX_BYTES && pixels <= COPY_MAX_PIXELS;
+      const copy = this.deps.fitted?.(attachment, version);
+      // A copy too big to keep here (a tall screenshot's 1600-wide copy on a phone) is not fetched to be thrown away.
+      if (copy) return size <= COPY_MAX_BYTES && pixels <= COPY_MAX_PIXELS && copyPixels(attachment.width ?? 0, attachment.height ?? 0, copy.width) <= this.budget.pictureMaxPixels;
       return size <= this.budget.pictureMaxBytes && pixels <= this.budget.pictureMaxPixels;
     }
     return TEXT_VIEW_KINDS.has(inboxViewKind(attachment.kind, attachment.name)) && size <= this.budget.textMaxBytes;
@@ -524,15 +526,28 @@ export class FileStage {
     (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'low';
     this.loading.set(key, img);
     const generation = this.generation;
-    // The file as it is now first (one HEAD): a file changed on disk since the window heard is read ahead as it is,
-    // and the viewer draws that, at its size, when the person steps there (pictureNow.ts).
+    // Read ahead at once from what the window holds, and ask beside it what the file is now (one HEAD, never in the
+    // way of the decode): a file changed on disk since the window heard is then read ahead again as it is, and the
+    // viewer draws that, at its size, when the person steps there (pictureNow.ts).
     // (Not twice: a kept picture asked about again and found changed is read ahead on that answer.)
     const ask = file.version === 'current' && this.deps.ask && !this.asked.has(key) ? this.deps.ask : null;
     this.asked.add(key);
-    const asked = ask ? ask(file.attachment).catch(() => {}) : Promise.resolve();
-    void asked.then(() => {
-      if (this.loading.get(key) === img && generation === this.generation) this.decodePicture(key, file, img, generation);
-    });
+    this.decodePicture(key, file, img, generation);
+    if (!ask) return;
+    void ask(file.attachment)
+      .catch(() => {})
+      .then(() => {
+        if (generation !== this.generation) return;
+        const drawn = this.deps.fitted?.(file.attachment, file.version)?.src ?? this.deps.imageUrl(file.attachment, file.version);
+        if (!img.src || img.src.endsWith(drawn)) return;
+        // What was read ahead is no longer what the viewer would draw: let it go, and read ahead again.
+        if (this.loading.get(key) === img) {
+          this.loading.delete(key);
+          unload(img);
+        } else if (this.pictures.has(key) && this.pictures.get(key) === img) this.pictures.delete(key);
+        else return;
+        this.schedule();
+      });
   }
 
   private decodePicture(key: string, { attachment, version }: StagedFile, img: HTMLImageElement, generation: number): void {
