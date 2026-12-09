@@ -418,25 +418,27 @@ function CloudGroupRows({ entries, machines, drawRow }: { entries: readonly Agen
         const machine = cloudEnvironmentMachine(env, environments, machines.self, machineName);
         return (
           <div key={`${env.machine ?? ''}/${env.id}`} className="ib-cloudenv" data-cloud-env={env.id} data-closed={open ? undefined : ''}>
-            <button type="button" className="ib-proj ib-cloudenv-head" aria-expanded={open} title={machine ? `${env.name} · ${machine}` : undefined} onClick={() => folds.toggle(env.id)}>
-              <span className="ib-cloudenv-chev" aria-hidden="true">
-                <Icon name="chevR" size={12} />
-              </span>
-              <span className="ib-cloudenv-t">
-                <span className="ib-name" dir="auto">
-                  {env.name}
+            <Tip content={machine ? `${env.name} · ${machine}` : null} side="right">
+              <button type="button" className="ib-proj ib-cloudenv-head" aria-expanded={open} onClick={() => folds.toggle(env.id)}>
+                <span className="ib-cloudenv-chev" aria-hidden="true">
+                  <Icon name="chevR" size={12} />
                 </span>
-                {machine && (
-                  <span className="ib-cloudenv-m" dir="auto">
-                    <span className="ib-sr">, on </span>
-                    {machine}
+                <span className="ib-cloudenv-t">
+                  <span className="ib-name" dir="auto">
+                    {env.name}
                   </span>
-                )}
-              </span>
-              <span className="ib-cloudenv-n" aria-label={`${env.count} sessions`}>
-                {env.count}
-              </span>
-            </button>
+                  {machine && (
+                    <span className="ib-cloudenv-m" dir="auto">
+                      <span className="ib-sr">, on </span>
+                      {machine}
+                    </span>
+                  )}
+                </span>
+                <span className="ib-cloudenv-n" aria-label={`${env.count} sessions`}>
+                  {env.count}
+                </span>
+              </button>
+            </Tip>
             {open &&
               env.repos.map((group) => (
                 <div key={group.repo ?? ''} className="ib-cloudrepo" role="group" aria-label={group.repo ?? undefined}>

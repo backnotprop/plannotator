@@ -96,7 +96,7 @@ export interface InboxCloudSessionIdentity {
   id: string;
   repo?: string;
   branch?: string;
-  /** The reference the Inbox gave the session it started, which its first call sends back. */
+  /** The reference the Inbox gave the session it started, which its first call sends back. It works once. */
   started?: string;
 }
 
@@ -413,46 +413,8 @@ export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   }
 }
 
-/** A repository and branch to build the cloud CLI from, for developing the cloud side. */
-export interface InboxCloudCliSource {
-  repo: string;
-  ref: string;
-}
-
-/** `owner/name#branch`, as PLANNOTATOR_CLOUD_CLI_SOURCE holds it. Anything else is no source. */
-export function inboxCloudCliSource(value: string | undefined): InboxCloudCliSource | null {
-  const match = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([A-Za-z0-9_.\/-]+)$/.exec(value?.trim() ?? "");
-  return match ? { repo: match[1]!, ref: match[2]! } : null;
-}
-
-const SOURCE_DIR = "/opt/plannotator";
-
-/** Builds the CLI from a branch. Its `plannotator` fetches the branch once each time the machine starts. */
-function sourceInstall(source: InboxCloudCliSource): string[] {
-  return [
-    "set -e",
-    "command -v bun >/dev/null || { curl -fsSL https://bun.sh/install | bash; ln -sf ~/.bun/bin/bun /usr/local/bin/bun; }",
-    `git clone --depth 1 --branch ${source.ref} https://github.com/${source.repo}.git ${SOURCE_DIR}`,
-    `(cd ${SOURCE_DIR} && bun install >/dev/null 2>&1)`,
-    `mkdir -p ${SOURCE_DIR}/apps/hook/dist`,
-    `for page in index review inbox; do echo '<!doctype html>' > ${SOURCE_DIR}/apps/hook/dist/$page.html; done`,
-    "cat > /usr/local/bin/plannotator <<'EOF'",
-    "#!/bin/sh",
-    `src=${SOURCE_DIR}`,
-    "if [ ! -e /tmp/plannotator-source-current ]; then",
-    '  before=$(git -C $src rev-parse HEAD:bun.lock 2>/dev/null)',
-    `  git -C $src fetch -q --depth 1 origin ${source.ref} >/dev/null 2>&1 && git -C $src reset -q --hard FETCH_HEAD`,
-    '  [ "$before" = "$(git -C $src rev-parse HEAD:bun.lock 2>/dev/null)" ] || (cd $src && bun install >/dev/null 2>&1)',
-    "  : > /tmp/plannotator-source-current",
-    "fi",
-    'exec bun $src/apps/hook/server/index.ts "$@"',
-    "EOF",
-    "chmod +x /usr/local/bin/plannotator",
-  ];
-}
-
-export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string, name = INBOX_CLOUD_PRESET_NAMES[preset], source: InboxCloudCliSource | null = null): InboxCloudSetup {
-  const hosts = ["plannotator.ai", relayHost, ...(source && preset === "claude-environment" ? ["github.com", "bun.sh", "registry.npmjs.org"] : [])];
+export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string, name = INBOX_CLOUD_PRESET_NAMES[preset]): InboxCloudSetup {
+  const hosts = ["plannotator.ai", relayHost];
   const domains = hosts.filter((host, index, all) => all.indexOf(host) === index).join("\n");
   if (preset === "claude-environment") {
     return {
@@ -466,7 +428,7 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
           id: "install",
           label: "Setup script",
           text: [
-            ...(source ? sourceInstall(source) : [`curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive || true`]),
+            `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive`,
             "mkdir -p ~/.claude",
             `echo '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md`,
           ].join("\n"),

@@ -6,7 +6,7 @@ import { errorText, noEnter } from './cloudShared';
 
 /** One tile per product. A product with more than one way to pair (Claude Code) asks which after its tile. */
 const KIND_FAMILIES: readonly { label: string; presets: readonly InboxCloudPreset[] }[] = [
-  { label: 'Claude Code', presets: ['claude-environment', 'claude-routine'] },
+  { label: 'Claude Code', presets: ['claude-routine', 'claude-environment'] },
   { label: INBOX_CLOUD_PRESET_LABELS['grok-bot'], presets: ['grok-bot'] },
   { label: INBOX_CLOUD_PRESET_LABELS.muse, presets: ['muse'] },
   { label: INBOX_CLOUD_PRESET_LABELS.hermes, presets: ['hermes'] },
@@ -62,7 +62,7 @@ export function CloudPairForm({
   onCancel: () => void;
   onPaired: (model: CloudAgentsModel, session: string, setup: InboxCloudSetup | null) => void;
 }) {
-  const [preset, setPreset] = useState<InboxCloudPreset>('claude-environment');
+  const [preset, setPreset] = useState<InboxCloudPreset>('claude-routine');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

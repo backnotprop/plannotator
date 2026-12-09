@@ -12,7 +12,7 @@ import { inboxAgentFetchAction, inboxAgentFetchFields } from "./inbox-agent-file
 import { INBOX_AGENT_FETCH_FILE } from "@plannotator/shared/inbox/agent-pairing";
 import { bytesOfBase64, createInboxAgentPieces, inboxAgentPieceAction } from "./inbox-agent-pieces";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
-import { isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
+import { CloudAgentError, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import { createFarCloudFiles } from "./inbox-far-cloud-read";
 import { createTurns } from "./inbox-machine-agent-piece";
@@ -387,7 +387,12 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
         const variable = INBOX_CLOUD_SESSION_KINDS[kind].variable;
         return json({ result: fail("cloud_session_needed", `This pairing is for ${INBOX_CLOUD_PRESET_NAMES[paired.preset]}: each call names the session making it. Run plannotator inbox call inside such a session, where it sends ${variable} itself (update plannotator if it does not).`) });
       }
-      agent = agents.child(paired, session);
+      try {
+        agent = agents.child(paired, session);
+      } catch (error) {
+        if (error instanceof CloudAgentError) return json({ result: fail(error.code, error.message) });
+        throw error;
+      }
     }
     try {
       const result = await call(agent, tool, args as Record<string, unknown>, commandId);

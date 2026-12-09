@@ -167,7 +167,7 @@ export function createInboxCloudWake(options: {
     for (const item of items) setWake(item, agent.session, { state: "sending", name: wakeName, preset: agent.preset, at: iso(at), ...starting });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
     const input = {
-      ...(starts ? { started: target.session.slice("cloud.".length) } : {}),
+      ...(starts && target.start_ref ? { started: target.start_ref } : {}),
       name: target?.name ?? agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
       items: items.map(wakeItem),

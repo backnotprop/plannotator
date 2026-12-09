@@ -54,7 +54,7 @@ const mount = async () => {
 
 const click = (selector: string) => act(async () => void host!.querySelector<HTMLElement>(selector)!.click());
 
-test.skipIf(!hasDom)('Pair opens on Claude Code cloud sessions, sends only its preset, then shows all four boxes', async () => {
+test.skipIf(!hasDom)('Pair opens on a routine; Cloud sessions asks for no name, sends only its preset, then shows all four boxes', async () => {
   let sent: unknown = null;
   const parent = agent({ session: 'env', name: 'Claude Code (Cloud)', sessions: 0 });
   inboxApi.cloudAgents = async () => ({ agents: [] });
@@ -64,7 +64,8 @@ test.skipIf(!hasDom)('Pair opens on Claude Code cloud sessions, sends only its p
   };
   await mount();
   await click('[data-cloud-pair-start]');
-  expect(host!.querySelector<HTMLInputElement>('[data-cloud-way="claude-environment"] input')!.checked).toBe(true);
+  expect(host!.querySelector<HTMLInputElement>('[data-cloud-way="claude-routine"] input')!.checked).toBe(true);
+  await click('[data-cloud-way="claude-environment"] input');
   expect(host!.querySelector('[data-cloud-name]')).toBeNull();
   await click('[data-cloud-pair-submit]');
   expect(sent).toEqual({ preset: 'claude-environment' });
@@ -96,7 +97,7 @@ test.skipIf(!hasDom)('Claude Code is one tile whose two ways pair as their own p
   await click('[data-cloud-pair-start]');
   const tiles = [...host!.querySelectorAll('.ib-cl-kind .ib-cl-kind-n')].map((n) => n.textContent);
   expect(tiles.filter((t) => t!.startsWith('Claude Code'))).toEqual(['Claude Code']);
-  expect([...host!.querySelectorAll('[data-cloud-way]')].map((w) => w.getAttribute('data-cloud-way'))).toEqual(['claude-environment', 'claude-routine']);
+  expect([...host!.querySelectorAll('[data-cloud-way]')].map((w) => w.getAttribute('data-cloud-way'))).toEqual(['claude-routine', 'claude-environment']);
   await click('[data-cloud-way="claude-routine"] input');
   const name = host!.querySelector<HTMLInputElement>('[data-cloud-name]')!;
   await act(async () => {

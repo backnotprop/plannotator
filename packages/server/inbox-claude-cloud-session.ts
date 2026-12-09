@@ -147,9 +147,13 @@ export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async 
 
 export const runClaude = runClaudeAt(() => Bun.which("claude", { PATH: childPath() }));
 
-/** Whether `claude` is on the Inbox's PATH, looked up each time, so installing it takes effect at the next wake. */
-export function claudeOnPath(): boolean {
-  return Bun.which("claude", { PATH: childPath() }) !== null;
+const ON_PATH_TTL_MS = 30_000;
+let onPathSeen: { at: number; found: boolean } | null = null;
+
+/** Whether `claude` is on the Inbox's PATH, looked up at most every 30 s, so installing it takes effect within that. */
+export function claudeOnPath(nowMs = Date.now()): boolean {
+  if (!onPathSeen || nowMs - onPathSeen.at >= ON_PATH_TTL_MS) onPathSeen = { at: nowMs, found: Bun.which("claude", { PATH: childPath() }) !== null };
+  return onPathSeen.found;
 }
 
 export function createClaudeCodeSessionWaker(options: { run?: ClaudeCloudRun; onPath?: () => boolean } = {}): InboxCloudSessionWaker {
