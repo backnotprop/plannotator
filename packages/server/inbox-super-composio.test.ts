@@ -378,6 +378,24 @@ describe("Composio security: live-block injection prevention & user isolation", 
         expect(line.startsWith("~~~")).toBe(false);
       }
     }
+
+    // Normal colons, parentheses, and `<` in titles (e.g. Sentry `TypeError: upload.retry is not a function`)
+    // must NOT emit stray backslashes (`\:`, `\<`, `\(`) that InlineMarkdown leaves visible.
+    const sentryEv = normalizeComposioEvent({
+      id: "sentry_clean_1",
+      trigger_slug: "SENTRY_NEW_ISSUE",
+      toolkit_slug: "sentry",
+      timestamp: "2026-12-09T18:00:00Z",
+      payload: {
+        id: "iss_1",
+        title: "TypeError: upload.retry is not a function (harbor-web) <anonymous>",
+        url: "https://sentry.io/issues/1",
+      },
+    });
+    expect(sentryEv.body).not.toContain("\\:");
+    expect(sentryEv.body).not.toContain("\\(");
+    expect(sentryEv.body).not.toContain("\\<");
+    expect(sentryEv.body).toContain("TypeError: upload\\.retry is not a function (harbor\\-web) &lt;anonymous\\>");
   });
 
   test("strictly isolates events to this computer's user_id / active connected_account_id and filters polished apps", () => {

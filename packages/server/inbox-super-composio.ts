@@ -151,11 +151,19 @@ const AUTOMATED_GMAIL_LABELS: ReadonlySet<string> = new Set([
 
 /**
  * Escape untrusted external text so it can NEVER inject markdown images, links, HTML,
- * code fences (`~~~`, ```` ``` ````), or Plannotator live blocks (`:::question`, `:::action`, `:::run`, `:::secret`).
+ * inline math, code fences (`~~~`, ```` ``` ````), or Plannotator live blocks (`:::question`, `:::action`, `:::run`, `:::secret`).
+ *
+ * Only backslash-escapes characters that `InlineMarkdown` unescapes (`\\*_`[]~!.#>+-|{}$&`),
+ * leaving single `:` plain (breaking 3+ colon runs with U+200B so `TypeError:` has no stray `\:`
+ * while `:::` never opens a live block), leaving `(` / `)` plain (so `\( ... \)` never triggers
+ * inline math), and encoding `<` as `&lt;`.
  */
 export function escapeComposioMarkdown(input: string, maxLen = TITLE_MAX): string {
   const plain = sanitizePlainText(input, maxLen);
-  return plain.replace(/([\\`*_{}[\]()#+\-.!<>|:~])/g, "\\$1");
+  return plain
+    .replace(/([\\*_`[\]~!.#>+\-|{}$&])/g, "\\$1")
+    .replace(/</g, "&lt;")
+    .replace(/:{3,}/g, (run) => run.split("").join("\u200b"));
 }
 
 /** Map any Composio toolkit slug to a first-class `InboxSuperSource` or `"composio"`. */
