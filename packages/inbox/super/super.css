@@ -40,6 +40,7 @@
 .pn-inbox dialog.ib-dlg.sp-new, dialog.ib-dlg.sp-new { width: min(720px, calc(100vw - 32px)); height: min(588px, calc(100vh - 48px)); max-height: none; overflow: hidden; border-radius: 14px; }
 dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-new > .ib-dlg-in { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.45; }
+.sp-new-in { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .sp-nh { flex: none; display: flex; align-items: center; gap: 6px; padding: 22px 28px 0; }
 .sp-nh h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; line-height: 1.3; letter-spacing: -0.005em; }
 .sp-nh .sp-about { width: 22px; height: 22px; border-radius: 6px; color: color-mix(in oklch, var(--muted-foreground) 80%, transparent); }
@@ -64,7 +65,11 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 /* The sources: three across, a mark, the name and one line. */
 .sp-srcs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }
 .sp-src { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 5px 10px; border-radius: 9px; line-height: 1.35; text-align: left; color: var(--foreground); cursor: pointer; }
-.sp-src:hover, .sp-src:focus-visible { background: var(--ib-sel, var(--muted)); }
+.sp-src:focus-visible { background: var(--ib-sel, var(--muted)); }
+@media (hover: hover) {
+  .sp-src:hover { background: var(--ib-sel, var(--muted)); }
+  .sp-tpl:hover { background: var(--muted); }
+}
 .sp-src-mk { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; }
 .sp-src-t { display: flex; flex-direction: column; min-width: 0; }
 .sp-src-t > b { font-weight: 600; }
@@ -73,7 +78,7 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-tpls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sp-tpl { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 8px 11px 9px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in oklch, var(--muted) 45%, var(--popover)); text-align: left; color: var(--foreground); cursor: pointer; }
 :root:not(.light) .sp-tpl { background: color-mix(in oklch, var(--foreground) 3.5%, var(--popover)); }
-.sp-tpl:hover, .sp-tpl:focus-visible { background: var(--muted); }
+.sp-tpl:focus-visible { background: var(--muted); }
 .sp-tpl-h { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--ib-fs-13, 13px); line-height: 20px; }
 .sp-tpl-h > svg { flex: none; width: 15px; height: 15px; }
 .sp-tpl-h b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -99,7 +104,11 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-pv { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: calc(100% + 8px); margin-left: -8px; padding: 0 8px; border-radius: 6px; background: transparent; color: var(--foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: pointer; }
 .sp-pv-t { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sp-pv > .ib-ic { flex: none; color: var(--muted-foreground); }
-.sp-pv:hover, .sp-pv[data-popup-open] { background: var(--muted); }
+.sp-pv[data-popup-open] { background: var(--muted); }
+/* Hover only where there is a pointer that hovers: a tap on a phone leaves no shade behind. */
+@media (hover: hover) {
+  .sp-pv:hover { background: var(--muted); }
+}
 .sp-pv.sp-quiet { gap: 5px; color: var(--muted-foreground); }
 .sp-mono { font-family: var(--font-mono); font-size: var(--ib-fs-13, 13px); }
 .sp-repos { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; }
@@ -220,7 +229,7 @@ p.sp-tried { margin-top: -6px; }
   .sp-try-line { flex-wrap: wrap; row-gap: 6px; }
   .sp-hint { font-size: 13px; }
   .ib-pm-pos[data-phone] .sp-pm { width: auto; }
-  .ib-pm-pos[data-phone] .sp-pm .sp-mi { min-height: 48px; padding: 8px 12px; }
+  .ib-pm-pos[data-phone] .sp-pm .sp-mi { height: auto; min-height: 48px; padding: 8px 12px; }
   .sp-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .sp-k { padding-top: 8px; }
   /* One row of choices on a phone: each label wraps inside its own segment rather than the control wrapping. */

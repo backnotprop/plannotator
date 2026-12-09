@@ -84,7 +84,7 @@ export function NewSuperThread() {
   );
   return (
     <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-new" initialFocus="[data-super-source]">
-      <div className="ib-dlg-in" ref={setPortal} data-super-step={step}>
+      <div className="sp-new-in" ref={setPortal} data-super-step={step}>
         {step === 1 ? (
           <>
             <div className="sp-nh">
@@ -139,8 +139,8 @@ export function NewSuperThread() {
                     <span className="sp-tpl-r">
                       {s.recipe.map((part, i) => (
                         <span key={part}>
-                          {i > 0 && <i aria-hidden="true">·</i>}
                           {part}
+                          {i < s.recipe.length - 1 && <i aria-hidden="true">·</i>}
                         </span>
                       ))}
                     </span>
