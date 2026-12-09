@@ -360,7 +360,7 @@ describe("an environment that starts sessions", () => {
   });
 
   test("a start that failed is tried again from the folder as it is now, after the person changes it", async () => {
-    const e = await checkout(stubClaude(), { retryMs: 400 });
+    const e = await checkout(stubClaude(), { retryMs: 1500 });
     await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
     await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
     const fixed = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-fixed-")));
