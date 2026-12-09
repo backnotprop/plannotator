@@ -21,7 +21,8 @@ import { SUPER_WORDS as W } from './words';
 
 const SHOWN = 5;
 
-type Tried = { state: 'loading' } | { state: 'done'; result: SuperDryRunResult } | { state: 'error'; words: string };
+/** A dry run in flight, done, or refused; the new-thread dialog's "Try it" shows the same list (NewSuperRows.tsx). */
+export type Tried = { state: 'loading' } | { state: 'done'; result: SuperDryRunResult } | { state: 'error'; words: string };
 
 export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null; record: SuperRecord | null }) {
   const [busy, setBusy] = useState(false);
@@ -111,7 +112,7 @@ export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null
   );
 }
 
-function TriedList({ tried }: { tried: Tried }) {
+export function TriedList({ tried }: { tried: Tried }) {
   if (tried.state === 'loading') {
     return (
       <p className="sp-note sp-tried" data-super-tried="loading">

@@ -80,6 +80,7 @@ const REASON_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
 const GITHUB_SOURCE_KEY = "github:notifications";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function createInboxSuperThreads(deps: {
   dataDir: string;
@@ -735,9 +736,16 @@ export function createInboxSuperThreads(deps: {
   };
 
   /** Non-writing dry-run check of GitHub credentials + trigger filters (returns sample matched events). */
-  const dryRun = async (id: string): Promise<InboxSuperDryRunResult> => {
-    const record = found(id);
-    const ghTrigger = githubTriggerOf(record);
+  const dryRun = async (id: string): Promise<InboxSuperDryRunResult> => dryRunTrigger(githubTriggerOf(found(id)));
+
+  /**
+   * The new-thread dialog's "Try it": the same dry run for triggers not saved yet (validated as `create` validates
+   * them), over every GitHub notification of the last day, read or not. Writes nothing.
+   */
+  const tryTriggers = async (input: { triggers?: unknown }): Promise<InboxSuperDryRunResult> =>
+    dryRunTrigger(parseTriggers(input.triggers).find((t) => t.kind === "github") ?? null, new Date(now() - DAY_MS).toISOString());
+
+  const dryRunTrigger = async (ghTrigger: InboxSuperTrigger | null, since?: string): Promise<InboxSuperDryRunResult> => {
     const probe = await tokenCache.probe();
     if (!ghTrigger || !probe.ok) {
       const gh = await githubStatus();
@@ -769,7 +777,9 @@ export function createInboxSuperThreads(deps: {
       requestedPollSeconds: ghTrigger.poll_seconds,
       fetchImpl: deps.githubFetch,
       apiBase: deps.githubApiBase,
-      maxPages: 1,
+      // The last day can run past one page; the saved one's check reads its newest page.
+      maxPages: since ? undefined : 1,
+      since,
     });
     if (res.unauthorized) tokenCache.invalidate();
     if (res.error) {
@@ -949,6 +959,7 @@ export function createInboxSuperThreads(deps: {
     ingest,
     pollNow,
     dryRun,
+    tryTriggers,
     tick,
     resumePending,
 

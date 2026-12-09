@@ -78,6 +78,8 @@ export async function superThreadsRoute(
   }
 
   if (parts.join("/") === "sources/github/sign-in") return superGitHubSignIn(req, { here: deps.here, open: deps.signInTerminal, json });
+  // The new-thread dialog's "Try it": filters not saved yet, against GitHub's last day. Writes nothing.
+  if (parts.join("/") === "try") return json(await superThreads.tryTriggers(body));
   if (parts.length === 0) {
     const row = await superThreads.create(body);
     return json({ super: row }, 201);

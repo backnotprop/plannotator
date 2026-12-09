@@ -160,6 +160,9 @@ export async function readGitHubStatus(): Promise<void> {
  */
 export const dryRunSuperThread = (id: string) => post<SuperDryRunResult>(inboxUrl(`/super/${encodeURIComponent(id)}/test`), { dry_run: true });
 
+/** The new-thread dialog's "Try it": filters not saved yet, against GitHub's last day (`POST /api/inbox/super/try`). Writes nothing. */
+export const trySuperFilters = (input: Pick<SuperInput, 'triggers'>) => post<SuperDryRunResult>(inboxUrl('/super/try'), { triggers: input.triggers });
+
 /**
  * A super thread's recent events, newest first, a page at a time (`GET /api/inbox/super/:id/quiet`; `before`: the
  * last page's `next`). Step 1 never records `quiet` (every event surfaces), so it asks for what reached the Inbox.

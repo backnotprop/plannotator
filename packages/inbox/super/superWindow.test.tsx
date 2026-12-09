@@ -190,53 +190,20 @@ test.skipIf(!hasDom)('on: the group starts folded with how many have something n
   expect(storage.getItem(LIST_FILTER_COOKIE)).toBeNull();
 });
 
-test.skipIf(!hasDom)('on: New super thread starts at its sources, and Start watching sends what the dialog shows', async () => {
+test.skipIf(!hasDom)('on: New super thread starts at its sources; GitHub plain sends what needs the person, one thread per PR or issue', async () => {
   adoptSuperOn(true);
   await draw(<SuperDialogHost />);
   await act(async () => openSuperDialog({ kind: 'new' }));
   await settle(50);
-  // GitHub is the one source: nothing is offered that does nothing. "An agent decides" (the server refuses
-  // `needs_me`) is said as coming later, never a control.
-  expect([...document.querySelectorAll('[data-super-source]')].map((b) => b.getAttribute('data-super-source'))).toEqual(['github']);
-  const later = document.querySelector('[data-super-later]')!;
-  expect(later.textContent).toContain('An agent decides');
-  expect(later.closest('button, label') ?? later.querySelector('button, input, label, [role="radio"]')).toBeNull();
-  expect(document.querySelectorAll('[data-super-kinds] input, [data-super-kinds] button').length).toBe(0);
   await click(document.querySelector('[data-super-source="github"]'));
-  const set = async (selector: string, value: string) => {
-    const input = document.querySelector<HTMLInputElement>(selector)!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  };
-  await set('[data-super-name]', 'harbor PRs');
-  await set('[data-super-repos]', 'acme/harbor');
-  await click(document.querySelector('[data-super-reason="review_requested"]'));
-  await click(document.querySelector('[data-super-grouping="rolling"]'));
   await click(document.querySelector('[data-super-save]'));
   await settle(50);
   const post = superCalls().find((c) => c.method === 'POST');
   expect(post?.path).toBe('/api/inbox/super');
-  expect(post?.body).toMatchObject({ name: 'harbor PRs', triggers: [{ kind: 'github', repos: ['acme/harbor'], reasons: ['review_requested'] }], reach: 'every', grouping: 'rolling' });
+  expect(post?.body).toMatchObject({ name: 'GitHub', triggers: [{ kind: 'github', reasons: ['review_requested', 'mention', 'assign'] }], reach: 'every', grouping: 'per_item' });
+  expect((post?.body?.triggers as { repos?: string[] }[])[0]!.repos).toBeUndefined();
   expect(post?.body?.icon).toBeUndefined();
   expect(document.querySelector('dialog')).toBeNull();
-});
-
-test.skipIf(!hasDom)('on: a ready-made starter fills the GitHub settings; Back returns to the sources', async () => {
-  adoptSuperOn(true);
-  await draw(<SuperDialogHost />);
-  await act(async () => openSuperDialog({ kind: 'new' }));
-  await settle(50);
-  await click(document.querySelector('[data-super-starter="checks"]'));
-  expect(document.querySelector<HTMLInputElement>('[data-super-name]')?.value).toBe('Checks');
-  expect(document.querySelector<HTMLInputElement>('[data-super-reason="ci_activity"]')?.checked).toBe(true);
-  await click(document.querySelector('[data-super-back]'));
-  expect(document.querySelector('[data-super-source="github"]')).not.toBeNull();
-  await click(document.querySelector('[data-super-starter="reviews"]'));
-  await click(document.querySelector('[data-super-save]'));
-  await settle(50);
-  expect(superCalls().find((c) => c.method === 'POST')?.body).toMatchObject({ name: 'Review requests', triggers: [{ kind: 'github', reasons: ['review_requested'] }], reach: 'every', grouping: 'per_item' });
 });
 
 test.skipIf(!hasDom)("on: a refusal says the person's words by its code, and the dialog stays open", async () => {

@@ -1,4 +1,4 @@
-/** What the super thread dialog (SuperDialog.tsx) sends for what it shows, and the words for a refusal: no React, so a plain test reads it. */
+/** What the super thread dialogs (NewSuperThread.tsx, SuperDialog.tsx) send for what they show, and the words for a refusal: no React, so a plain test reads it. */
 import type { InboxSuperGrouping } from '@plannotator/core/inbox-types';
 import { InboxApiError } from '../apiError';
 import type { SuperInput } from './superStore';
@@ -26,12 +26,37 @@ export function superInputOf(form: SuperForm): SuperInput {
   };
 }
 
-/** The first step's ready-made starters: GitHub settings filled in, opened in the settings step to change before Start. */
-export const SUPER_STARTERS: readonly { id: string; name: string; what: string; reasons: readonly string[]; grouping: InboxSuperGrouping }[] = [
-  { id: 'reviews', name: W.starterReviews, what: W.starterReviewsWhat, reasons: ['review_requested'], grouping: 'per_item' },
-  { id: 'mentions', name: W.starterMentions, what: W.starterMentionsWhat, reasons: ['mention'], grouping: 'per_item' },
-  { id: 'checks', name: W.starterChecks, what: W.starterChecksWhat, reasons: ['ci_activity'], grouping: 'rolling' },
-  { id: 'daily', name: W.starterDaily, what: W.starterDailyWhat, reasons: [], grouping: 'per_day' },
+/** The GitHub notification kinds a super thread can listen for (the server's `reasons`), with what each one means. */
+export const SUPER_REASONS: readonly { value: string; label: string; what: string }[] = [
+  { value: 'review_requested', label: W.reasonReview, what: W.reasonReviewWhat },
+  { value: 'mention', label: W.reasonMention, what: W.reasonMentionWhat },
+  { value: 'assign', label: W.reasonAssign, what: W.reasonAssignWhat },
+  { value: 'author', label: W.reasonAuthor, what: W.reasonAuthorWhat },
+  { value: 'ci_activity', label: W.reasonChecks, what: W.reasonChecksWhat },
+];
+
+/** How events become threads (the server's `grouping`): all three are built. */
+export const SUPER_GROUPINGS: readonly { value: InboxSuperGrouping; label: string; what: string }[] = [
+  { value: 'per_item', label: W.perItem, what: W.groupingSays.per_item },
+  { value: 'rolling', label: W.rolling, what: W.groupingSays.rolling },
+  { value: 'per_day', label: W.perDay, what: W.groupingSays.per_day },
+];
+
+/** "Listen for" as a value: the kinds picked, in the menu's order; none picked is every notification. */
+export const reasonsSaid = (reasons: readonly string[]): string =>
+  reasons.length === 0 ? W.allEvents : SUPER_REASONS.filter((r) => reasons.includes(r.value)).map((r) => r.label).join(', ');
+
+/** GitHub plain (no ready-made one): what needs the person, one thread per PR or issue. */
+export const GITHUB_DEFAULT: { reasons: readonly string[]; grouping: InboxSuperGrouping } = { reasons: ['review_requested', 'mention', 'assign'], grouping: 'per_item' };
+
+/**
+ * The first step's ready-made ones: a source's settings filled in, opened in the second step to change before Start
+ * watching. Only what the back end does today (GitHub); the next sources' ones join this list as they land.
+ */
+export const SUPER_STARTERS: readonly { id: string; source: 'github'; name: string; what: string; recipe: readonly string[]; reasons: readonly string[]; grouping: InboxSuperGrouping }[] = [
+  { id: 'reviews', source: 'github', name: W.starterReviews, what: W.starterReviewsWhat, recipe: W.starterReviewsRecipe, reasons: ['review_requested'], grouping: 'per_item' },
+  { id: 'checks', source: 'github', name: W.starterChecks, what: W.starterChecksWhat, recipe: W.starterChecksRecipe, reasons: ['ci_activity'], grouping: 'rolling' },
+  { id: 'daily', source: 'github', name: W.starterDaily, what: W.starterDailyWhat, recipe: W.starterDailyRecipe, reasons: [], grouping: 'per_day' },
 ];
 
 /**
