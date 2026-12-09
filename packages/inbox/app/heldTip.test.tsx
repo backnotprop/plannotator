@@ -109,6 +109,56 @@ test.skipIf(!hasDom)('once a page: the line going takes the tip, and the line co
   expect(calls.claim).toBe(1);
 });
 
+test.skipIf(!hasDom)('an answer that lands while something else is up is not spent: the line\'s next appearance shows it', async () => {
+  let up = false;
+  const { tip, calls } = tipHost({ busy: () => up });
+  tip.claim = async () => {
+    up = ++calls.claim === 1; // A menu opened during the first claim's round trip.
+    return true;
+  };
+  await drawLine(tip);
+  expect(card()).toBeNull();
+  up = false;
+  await drawLine(tip, null);
+  await drawLine(tip);
+  expect(card()).not.toBeNull();
+  // Asked again with the page's same key: the Inbox shows it to that page again (held-tip.ts `heldTipClaim`).
+  expect(calls.claim).toBe(2);
+});
+
+test.skipIf(!hasDom)('an answer that lands after the line went is not spent, and a claim on its way is never made twice', async () => {
+  let answer: (show: boolean) => void = () => {};
+  const { tip, calls } = tipHost();
+  tip.claim = () => (calls.claim++, new Promise<boolean>((done) => (answer = done)));
+  await drawLine(tip);
+  await drawLine(tip, null);
+  await act(async () => answer(true));
+  expect(card()).toBeNull();
+  // Back while a claim is on its way: it waits for that answer, it does not ask again.
+  tip.claim = () => (calls.claim++, new Promise<boolean>((done) => (answer = done)));
+  await drawLine(tip);
+  expect(calls.claim).toBe(2);
+  await drawLine(tip, null);
+  await drawLine(tip);
+  expect(calls.claim).toBe(2);
+  await act(async () => answer(true));
+  expect(card()).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('Turn on whose save fails leaves the tip up and brings nothing in; pressed again, it works', async () => {
+  const { tip, calls } = tipHost();
+  tip.turnOn = async () => {
+    calls.turnOn++;
+    throw new Error('offline');
+  };
+  const shows = await drawLine(tip);
+  await press('[data-held-tip-turn-on]');
+  expect([calls.turnOn, shows.n, card() !== null]).toEqual([1, 0, true]);
+  tip.turnOn = async () => calls.turnOn++;
+  await press('[data-held-tip-turn-on]');
+  expect([calls.turnOn, shows.n, card()]).toEqual([2, 1, null]);
+});
+
 test.skipIf(!hasDom)('not due, something else up, or the Inbox says no: nothing shows', async () => {
   const notDue = tipHost({ due: false });
   await drawLine(notDue.tip);

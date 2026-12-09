@@ -5,12 +5,13 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import type { SettingsModel } from '../../api';
-import { saveStraightIn, setStraightInAdopter, straightInOn, straightInRead, type ListReadTake } from './straightIn';
+import { saveStraightIn, setStraightInAdopter, setStraightInShower, straightInOn, straightInRead, type ListReadTake } from './straightIn';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
   setStraightInAdopter(null);
+  setStraightInShower(null);
 });
 
 const settings = (straight?: { on: boolean }) => ({ reveal: { next: null }, ...(straight ? { straight_in: straight } : {}) }) as unknown as SettingsModel;
@@ -24,11 +25,21 @@ test('off, unset, an older Inbox or no settings yet: an agent\'s news is held as
   }
 });
 
-test('on: the news is adopted as Show brings it in (slid into place, lit)', () => {
+test('on: the news is adopted as Show brings it in (slid into place, lit), the open thread\'s row kept where it is', () => {
   expect(straightInOn(settings({ on: true }))).toBe(true);
-  expect(straightInRead(NEWS, settings({ on: true }))).toEqual({ adopt: true, slide: true, refresh: { light: true } });
-  // A read beside an open thread keeps what it asked for.
+  // keepOpen: the row of the thread the person is reading does not move under them (held.ts adoptKeepingOpen).
+  expect(straightInRead(NEWS, settings({ on: true }))).toEqual({ adopt: true, slide: true, refresh: { light: true, keepOpen: true } });
   expect(straightInRead<Refresh>({ ...NEWS, refresh: { keepOpen: true } }, settings({ on: true })).refresh).toEqual({ keepOpen: true, light: true });
+});
+
+test('on, the list\'s part of Show runs before the rows are drawn; off, or a read the person asked for, it never does', () => {
+  let shown = 0;
+  setStraightInShower(() => shown++);
+  straightInRead(NEWS, settings({ on: false }));
+  straightInRead({ ...NEWS, adopt: true }, settings({ on: true }));
+  expect(shown).toBe(0);
+  straightInRead(NEWS, settings({ on: true }));
+  expect(shown).toBe(1);
 });
 
 test('a read the person asked for (an action, Show, a refresh) is taken as asked, on or off', () => {
