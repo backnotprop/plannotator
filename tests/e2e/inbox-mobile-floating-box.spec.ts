@@ -584,6 +584,16 @@ for (const phone of PHONES) {
         await away(430);
         await page.setViewportSize({ width: 320, height: 700 });
         await page.locator('[data-full-view-handle]').tap();
+        // The pill is placed once the flight back has landed (FullScreenComposer measures it at `transitionend`). The
+        // flight is 360 ms of the browser's time: on a busy machine it ends late, so wait for it to end, then the pill
+        // must be above within a moment.
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              ['[data-full-view-bar]', '[data-fcomp-pillwrap]'].some((selector) => document.querySelector(selector)?.getAnimations().some((animation) => animation.playState === 'running')),
+            ),
+          )
+          .toBe(false);
         await expect
           .poll(
             async () => {
