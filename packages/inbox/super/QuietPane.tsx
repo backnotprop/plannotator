@@ -60,8 +60,10 @@ export function QuietPane() {
           <span className="sp-qmk" aria-hidden="true">
             {host ? <HostMark host={host} /> : null}
           </span>
-          <b>{W.leftQuiet(open.by)}</b>
-          {entry.why && <span className="sp-dim"> · {entry.why}</span>}
+          <span className="sp-qwhy-t">
+            <b>{W.leftQuiet(open.by)}</b>
+            {entry.why && <span className="sp-dim"> · {entry.why}</span>}
+          </span>
         </p>
         {failed?.id === entry.id && (
           <p className="sp-err" role="alert" data-super-bring-failed="">

@@ -18,8 +18,10 @@ export function BroughtLine({ event }: { event: InboxSuperEventMeta }) {
       <span className="sp-qmk" aria-hidden="true">
         {brought.by.agent ? <HostMark host={brought.by.agent} /> : null}
       </span>
-      <b>{W.broughtBy(brought.by.name)}</b>
-      <span className="sp-dim"> · {brought.why}</span>
+      <span className="sp-qwhy-t">
+        <b>{W.broughtBy(brought.by.name)}</b>
+        <span className="sp-dim"> · {brought.why}</span>
+      </span>
     </p>
   );
 }

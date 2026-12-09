@@ -129,7 +129,7 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-new .sp-err { margin: 12px 0 0; }
 /* The rows' menus: the window's menu, wider, an item a name over a quiet line. Many: a square box; one: a tick. */
 .sp-pm { width: 292px; }
-.sp-pm.sp-pm-wide { width: 340px; }
+.sp-pm.sp-pm-wide { width: 340px; max-height: var(--available-height, 420px); overflow-y: auto; }
 .sp-pm .sp-mi { height: auto; align-items: flex-start; gap: 10px; padding: 6px 8px; white-space: normal; line-height: 20px; }
 .sp-mi-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .sp-mi-t > .sp-mi-w { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; }
@@ -230,7 +230,8 @@ p.sp-tried { margin-top: -6px; }
 .sp-qat { margin-left: auto; font-size: var(--ib-fs-13, 13px); }
 .sp-qmk { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--muted); }
 .sp-qbody { margin: 0 0 18px 36px; font-size: var(--ib-fs-15, 15px); line-height: 1.55; overflow-wrap: anywhere; }
-.sp-qwhy { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--ib-fs-13-5, 13.5px); }
+.sp-qwhy { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 22px; }
+.sp-qwhy-t { min-width: 0; }
 .sp-qwhy > .sp-qmk { width: 26px; height: 22px; background: none; }
 .sp-qwhy > b { font-weight: 600; }
 .sp-brought { margin-top: 14px; }
@@ -287,4 +288,10 @@ p.sp-tried { margin-top: -6px; }
   .ib-pm-pos[data-phone] .sp-pm .sp-mi { height: auto; min-height: 48px; padding: 8px 12px; }
   .sp-nh2 > .sp-more { width: 40px; height: 40px; margin-top: -6px; }
   .sp-rows-recent > .sp-rl { padding-top: 8px; }
+  /* Runs as on a phone: its value whole on the first line (where it starts is in its menu), model and folder under it. */
+  .sp-runs .sp-pv-at, .sp-runs-sep { display: none; }
+  /* A quiet entry lines up with the list's rows above it. */
+  .sp-qrow > .ib-nrow { padding-inline: 16px; }
+  /* The quiet entry's header has no back button (its close is at the end): its title keeps the page's margin. */
+  .sp-qpane > .ib-phead { padding-left: 16px; }
 }
