@@ -46,30 +46,33 @@ function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): Searchabl
 
   let oldLine = 0;
   let newLine = 0;
-  let inHunk = false;
+  let oldLeft = 0;
+  let newLeft = 0;
 
   for (const line of lines) {
-    const hunkMatch = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    const hunkMatch = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
     if (hunkMatch) {
       oldLine = parseInt(hunkMatch[1], 10) - 1;
-      newLine = parseInt(hunkMatch[2], 10) - 1;
-      inHunk = true;
+      oldLeft = Number(hunkMatch[2] ?? '1');
+      newLine = parseInt(hunkMatch[3], 10) - 1;
+      newLeft = Number(hunkMatch[4] ?? '1');
       continue;
     }
 
-    // File headers stand outside the hunks. Inside one, `--- x` is a removed
-    // line such as a SQL `-- x` comment and `+++ x` an added one.
     if (line.startsWith('diff ')) {
-      inHunk = false;
+      oldLeft = newLeft = 0;
       continue;
     }
-    if (!inHunk) continue;
+    // A format-patch signature can look like a deletion after the last hunk.
+    if (oldLeft === 0 && newLeft === 0) continue;
 
     const prefix = line[0];
     const text = line.slice(1);
-    if (prefix === ' ') {
+    if (prefix === ' ' && oldLeft > 0 && newLeft > 0) {
       oldLine += 1;
       newLine += 1;
+      oldLeft -= 1;
+      newLeft -= 1;
       searchableLines.push({
         filePath: file.path,
         side: 'context',
@@ -81,8 +84,9 @@ function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): Searchabl
       continue;
     }
 
-    if (prefix === '-') {
+    if (prefix === '-' && oldLeft > 0) {
       oldLine += 1;
+      oldLeft -= 1;
       searchableLines.push({
         filePath: file.path,
         side: 'deletion',
@@ -93,8 +97,9 @@ function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): Searchabl
       continue;
     }
 
-    if (prefix === '+') {
+    if (prefix === '+' && newLeft > 0) {
       newLine += 1;
+      newLeft -= 1;
       searchableLines.push({
         filePath: file.path,
         side: 'addition',

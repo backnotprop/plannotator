@@ -971,7 +971,7 @@ describe("On this computer's routes (inbox-local-work.ts)", () => {
     expect([offWrite.status, ((await offWrite.json()) as { code: string }).code]).toEqual([409, "code_review_off"]);
   });
 
-  test("the person's comments on local work: kept and read back by the window; `changes=last` with a branch refused", async () => {
+  test("the person's comments on local work: kept and read back by the window; a branch with Uncommitted, or one that isn't a local branch, refused", async () => {
     const w = await world();
     await w.setCodeReview(true);
     await w.call("send_message", { body: "Working on retries." });
@@ -987,11 +987,54 @@ describe("On this computer's routes (inbox-local-work.ts)", () => {
     // Another window's write on the list before this one: refused, not written over.
     const stale = await write({ project: id, changes: "uncommitted", rev: 0, comments: [] });
     expect([stale.status, ((await stale.json()) as { code: string }).code]).toEqual([409, "local_review_stale"]);
-    for (const path of [`/api/inbox/reviews/local/comments?project=${id}&changes=last&branch=main`, `/api/inbox/reviews/local/diff?project=${id}&changes=last&branch=main`]) {
+    for (const path of [`/api/inbox/reviews/local/comments?project=${id}&changes=uncommitted&branch=main`, `/api/inbox/reviews/local/diff?project=${id}&changes=last&branch=no-such-branch`]) {
       const res = await fetch(`${w.base}${path}`, { headers: sameOrigin });
       expect([path, res.status]).toEqual([path, 400]);
     }
-    expect((await write({ project: id, changes: "last", branch: "main", rev: 0, comments: [] })).status).toBe(400);
+    expect((await write({ project: id, changes: "uncommitted", branch: "main", rev: 0, comments: [] })).status).toBe(400);
+  });
+
+  test("New review's Branch row through the routes: a worktree's summary, diff and comments; a branch's last commit; a base; refusals", async () => {
+    const w = await world();
+    await w.setCodeReview(true);
+    await w.call("send_message", { body: "Working on retries." });
+    const run = (cwd: string, args: string[]) => Bun.spawnSync(["git", "-c", "user.name=Charlie Dunn", "-c", "user.email=charlie@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    writeFileSync(join(w.project, "retry.ts"), "export const retries = 3;\n");
+    run(w.project, ["checkout", "-q", "-b", "main"]);
+    run(w.project, ["add", "retry.ts"]);
+    run(w.project, ["commit", "-q", "-m", "retries"]);
+    run(w.project, ["checkout", "-q", "-b", "feat/backoff"]);
+    writeFileSync(join(w.project, "backoff.ts"), "export const backoff = 2;\n");
+    run(w.project, ["add", "backoff.ts"]);
+    run(w.project, ["commit", "-q", "-m", "backoff"]);
+    run(w.project, ["checkout", "-q", "main"]);
+    const tree = join(dirname(w.project), "billing-svc-backoff");
+    run(w.project, ["worktree", "add", "-q", tree, "feat/backoff"]);
+    writeFileSync(join(tree, "backoff.ts"), "export const backoff = 4;\n");
+    const projects = (await (await fetch(`${w.base}/api/inbox/projects`)).json()) as { projects: { id: string; root: string }[] };
+    const id = projects.projects.find((p) => p.root === w.project)!.id;
+    const get = (path: string) => fetch(`${w.base}${path}`, { headers: sameOrigin });
+    const q = (params: Record<string, string>) => new URLSearchParams({ project: id, ...params }).toString();
+    // The worktree's own changes: the summary and the page read in it.
+    const summary = await get(`/api/inbox/reviews/changes?${q({ changes: "uncommitted", folder: tree })}`);
+    expect(summary.status).toBe(200);
+    expect((await summary.json()) as object).toMatchObject({ git: true, files: 1, branch: "feat/backoff" });
+    const page = await get(`/api/inbox/reviews/local/diff?${q({ folder: tree, changes: "uncommitted" })}`);
+    expect(page.status).toBe(200);
+    expect(((await page.json()) as { patch: string }).patch).toContain("+export const backoff = 4;");
+    // A branch's last commit by ref, and a whole branch since a base picked.
+    expect((await get(`/api/inbox/reviews/local/diff?${q({ branch: "feat/backoff", changes: "last" })}`)).status).toBe(200);
+    expect((await get(`/api/inbox/reviews/changes?${q({ changes: "branch", branch: "feat/backoff", base: "main" })}`)).status).toBe(200);
+    // Refused before any diff: a base that isn't a local branch, a folder that isn't a worktree of the project.
+    for (const path of [`/api/inbox/reviews/changes?${q({ changes: "branch", branch: "feat/backoff", base: "--output=/tmp/x" })}`, `/api/inbox/reviews/changes?${q({ changes: "uncommitted", folder: dirname(w.project) })}`, `/api/inbox/reviews/local/diff?${q({ folder: dirname(w.project), changes: "uncommitted" })}`]) {
+      expect([path, (await get(path)).status]).toEqual([path, 400]);
+    }
+    // The worktree's comments are its own.
+    const write = (body: Record<string, unknown>) => fetch(`${w.base}/api/inbox/reviews/local/comments`, { method: "POST", headers: { "Content-Type": "application/json", ...sameOrigin }, body: JSON.stringify(body) });
+    const comment = { id: "c1", type: "comment", scope: "general", filePath: "", lineStart: 0, lineEnd: 0, side: "new", text: "Backoff doubles.", createdAt: 1 };
+    expect((await write({ project: id, changes: "uncommitted", folder: tree, rev: 0, comments: [comment] })).status).toBe(200);
+    const texts = async (params: Record<string, string>) => ((await (await get(`/api/inbox/reviews/local/comments?${q(params)}`)).json()) as { comments: { text: string }[] }).comments.map((c) => c.text);
+    expect([await texts({ changes: "uncommitted", folder: tree }), await texts({ changes: "uncommitted" })]).toEqual([["Backoff doubles."], []]);
   });
 
   test("the window reads the project folder's uncommitted changes, and their diff; a bad branch name is refused", async () => {

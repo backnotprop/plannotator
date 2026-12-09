@@ -44,7 +44,7 @@
 .ib-cl-kinds-f { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .ib-cl-kinds-f > legend { padding: 0; margin-bottom: 6px; }
 .ib-cl-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 6px; }
-.ib-cl-kind { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; height: 40px; padding: 0 11px; border: 1px solid var(--ib-line); border-radius: 8px; background: var(--card); font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); cursor: pointer; transition: background-color 120ms ease-out, border-color 120ms ease-out; }
+.ib-cl-kind { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; height: 40px; padding: 0 11px; border: 1px solid var(--ib-line); border-radius: 8px; background: var(--card); font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); cursor: pointer; }
 .ib-cl-kind input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .ib-cl-kind .ib-mk { flex: none; color: var(--foreground); }
 .ib-cl-kind-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

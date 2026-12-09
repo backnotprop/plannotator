@@ -50,7 +50,7 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
   const choice: ImageViewChoice = source?.active ? 'source' : comparable ? settings.mode : 'side';
   const label = choice === 'source' ? 'Source' : comparable ? IMAGE_DIFF_MODE_LABEL[choice] : 'Image';
   const options: ImageViewChoice[] = [...modes, ...(source ? (['source'] as const) : [])];
-  const itemClass = `flex cursor-default select-none items-start gap-2.5 rounded-md outline-none data-[highlighted]:bg-muted ${touch ? 'min-h-14 px-3 py-2.5' : 'px-2.5 py-2'}`;
+  const itemClass = `flex cursor-default select-none items-start gap-2.5 rounded-md outline-none data-[highlighted]:bg-foreground/8 ${touch ? 'min-h-14 px-3 py-2.5' : 'px-2.5 py-2'}`;
   const check = (
     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.25} aria-hidden="true">
       <path strokeLinecap="round" strokeLinejoin="round" d="M20 6 9 17l-5-5" />
@@ -99,8 +99,8 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
           <Menu.Popup
             data-image-view-popup={touch ? 'sheet' : 'menu'}
             className={touch
-              ? 'w-full rounded-t-[12px] border-t border-border bg-popover px-2 pt-2 pb-[max(env(safe-area-inset-bottom),12px)] text-popover-foreground outline-none transition-[transform,opacity] duration-200 ease-out data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-safe:data-[ending-style]:translate-y-full motion-safe:data-[starting-style]:translate-y-full'
-              : 'w-80 max-w-[calc(100vw-16px)] origin-[var(--transform-origin)] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none transition-[opacity,scale] duration-150 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0'}
+              ? 'w-full rounded-t-[12px] border-t border-border bg-popover px-2 pt-2 pb-[max(env(safe-area-inset-bottom),12px)] text-popover-foreground outline-none transition-[translate,opacity] duration-200 ease-out data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-safe:data-[ending-style]:translate-y-full motion-safe:data-[starting-style]:translate-y-full'
+              : 'w-80 max-w-[calc(100vw-16px)] origin-[var(--transform-origin)] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg outline-none transition-[opacity,scale] duration-150 ease-out data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0'}
           >
             {touch && <div aria-hidden="true" className="mx-auto mb-2 h-1 w-9 rounded-full bg-muted-foreground/30" />}
             <Menu.RadioGroup

@@ -19,6 +19,8 @@ import { rexMarkWords, shownMarkOf } from './rexMark';
 import { useAgentStatusOn } from './agentStatus';
 import { agentsGroupKey, useAgentOrderHold, useHeldAgentOrder } from './heldOrder';
 import { AGENT_NEW_MESSAGE_LABEL, agentTakesNewMessage } from './agentNewMessage';
+import { useMachineFolds } from './machineFolds';
+import { MachineFold } from './MachineFold';
 
 /**
  * The sidebar's Agents section (approval "inbox-agents-section", and the owner's rulings of 2026-11-09), in place
@@ -99,6 +101,8 @@ export interface AgentsSectionProps {
   onShowInRex?: (agent: InboxAgent, machine: string | null) => void;
   /** Says a line in the window's live region (the rename field's refusals). */
   announce?: (text: string) => void;
+  /** false: the onboarding tour's sidebar, whose machine folds are its own and not kept (machineFolds.ts). */
+  rememberFolds?: boolean;
 }
 
 /** The Plannotator goggles, one shape in the current colour (the heading's grey), for both themes. */
@@ -465,6 +469,9 @@ export function AgentsSection(props: AgentsSectionProps) {
   const filled = groups.filter((group) => group.agents.length > 0);
   const waitingCount = statusOn ? filled.reduce((count, group) => count + group.agents.filter((entry) => entry.agent.status_mark?.state === 'blocked').length, 0) : 0;
   const captions = filled.filter((group) => group.machine !== null).length > 1;
+  // Each machine's agents fold under its caption (machineFolds.ts), so there is a fold only where there is a caption.
+  // Folded, nothing is drawn under the caption, whatever agent or thread is open, as a closed Agents.
+  const folds = useMachineFolds(props.rememberFolds !== false);
   const empty = filled.length === 0;
   const machineOn = (id: string) => props.page === 'inbox' && props.machineId === id;
   const agentOn = (entry: AgentEntry) => props.page === 'inbox' && props.agentId === entry.agent.id;
@@ -573,6 +580,9 @@ export function AgentsSection(props: AgentsSectionProps) {
                   <RexShowNote key={`${entry.agent.id}:rex`} session={entry.agent.session} />,
                 ];
           };
+          const foldable = captions && !!machine;
+          const folded = foldable && folds.folded(machine.id);
+          const rowsId = `${props.bodyId}-${agentsGroupKey(group)}`;
           return (
             <div key={agentsGroupKey(group)} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
               {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by). */}
@@ -584,7 +594,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                 </div>
               )}
               {machine && captions && (
-                <div className="ib-mside ib-agents-cap" data-machine-notice={notice?.kind ?? undefined}>
+                <div className="ib-mside ib-agents-cap" data-machine-notice={notice?.kind ?? undefined} data-folds="">
                   <Tip content={machine.self ? 'This machine' : (awayLine(machine) ?? machine.name)} side="right">
                     <button
                       type="button"
@@ -601,13 +611,13 @@ export function AgentsSection(props: AgentsSectionProps) {
                     </button>
                   </Tip>
                   {notice && <MachineSidebarWord notice={notice} name={machine.name} onPress={props.pick(() => props.onMachineUpdate?.(machine.id))} />}
+                  {/* Folding is not navigation: the phone sheet stays open, as for a section's heading. */}
+                  <MachineFold machineId={machine.id} name={machine.name} open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(machine.id)} />
                 </div>
               )}
-              {group.cloud ? (
-                <CloudGroupRows entries={rows} machines={props.machines} drawRow={drawRow} />
-              ) : (
-                rows.map(drawRow)
-              )}
+              <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>
+                {folded ? null : group.cloud ? <CloudGroupRows entries={rows} machines={props.machines} drawRow={drawRow} /> : rows.map(drawRow)}
+              </div>
             </div>
           );
         })}

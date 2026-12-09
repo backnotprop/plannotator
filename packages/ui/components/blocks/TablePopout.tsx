@@ -15,6 +15,16 @@ import { stripAuthorColor } from '../../utils/authorColor';
 import { InlineMarkdown } from '../InlineMarkdown';
 import { PopoutDialog } from '../PopoutDialog';
 import { parseTableContent, buildCsvFromRows, buildMarkdownTable } from './TableBlock';
+import { usePhoneQuery } from './useTableView';
+
+/**
+ * On a phone the opened table is the whole screen. It stays in the host's container like the desktop popout, so a
+ * selection in it gets the comment tool and its highlights show; a host whose article would clip or bury it lifts
+ * the article while it is open (inbox.css, "The opened table on a phone"). Its first column stays pinned, on
+ * opaque fills, as in the scrolled table it was opened from.
+ */
+const PHONE_TABLE =
+  'min-w-full border-separate border-spacing-0 text-sm [&_th]:[background:color-mix(in_oklab,var(--muted)_30%,var(--background))] [&_tr>:first-child]:sticky [&_tr>:first-child]:left-0 [&_th:first-child]:z-[11] [&_td:first-child]:z-[1] [&_td:first-child]:bg-background [&_td]:border-b [&_td]:border-border/50 [&_th]:border-b [&_th]:border-border [&_td]:whitespace-nowrap';
 
 interface TablePopoutProps {
   block: Block;
@@ -94,6 +104,7 @@ const TablePopoutImpl: React.FC<TablePopoutProps> = ({
     );
   }, [columnIds, headers, imageBaseDir, onImageClick, onOpenLinkedDoc, onNavigateAnchor, githubRepo, repoHost]);
 
+  const phone = usePhoneQuery();
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState('');
   const [copiedMd, setCopiedMd] = useState(false);
@@ -143,9 +154,10 @@ const TablePopoutImpl: React.FC<TablePopoutProps> = ({
       onClose={onClose}
       title="Table"
       container={container}
+      fullScreen={phone}
       dataAttributes={{ 'data-block-id': block.id }}
     >
-      <div className="flex items-center gap-3 px-5 pt-4 pb-3 pr-12">
+      <div className={phone ? 'flex items-center gap-3 px-3 pt-1.5 pb-1.5 pr-14' : 'flex items-center gap-3 px-5 pt-4 pb-3 pr-12'}>
         <div className="relative max-w-sm flex-1">
           <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M10 18a8 8 0 100-16 8 8 0 000 16z" />
@@ -205,8 +217,8 @@ const TablePopoutImpl: React.FC<TablePopoutProps> = ({
         </div>
       </div>
 
-      <div className="overflow-auto flex-1 px-5 pb-5">
-        <table className="min-w-full border-collapse text-sm">
+      <div className={phone ? 'overflow-auto flex-1 overscroll-contain pb-[env(safe-area-inset-bottom)]' : 'overflow-auto flex-1 px-5 pb-5'}>
+        <table className={phone ? PHONE_TABLE : 'min-w-full border-collapse text-sm'}>
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id} className="border-b border-border">

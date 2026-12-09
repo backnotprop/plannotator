@@ -271,6 +271,7 @@ import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxNoteAutoAdd
 import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
+import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
 import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
@@ -1342,6 +1343,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadMs = performance.now() - storeLoadStarted;
   // A send a crash interrupted leaves a temp blob; the next start removes it once it is stale.
   sweepStaleInboxSendTemps(store.dir);
+  // A picture stored from now on gets its smaller copies made soon after (inbox-image-copies.ts).
+  const stopImageCopies = makeInboxImageCopiesOnStore();
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
   /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
@@ -4177,6 +4180,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agent_rules: agentRulesUnset,
     personal_agents: noPersonalAgent,
     priority: priorityIntroIsOpen,
+    // Work and decisions (reveals.ts `thread_pane`): open while the person never set the switch, read live (config.json
+    // `experimental.threadPane`; a flip on a linked computer is saved here too, inbox-capability-set.ts, so it closes),
+    // and while no PLANNOTATOR_EXPERIMENTAL decides it. The page brings the moment: a thread that would fill the pane.
+    thread_pane: () => parseExperimentalEnv("thread-pane") === undefined && typeof savedExperimental(loadConfig(), "thread-pane") !== "boolean",
     // Bro mode's offer is off (`BRO_OFFER_SHOWN`: the writing style, on for everyone, replaced it, 2026-12-08), so the
     // queue's guard (`revealShown`) never opens or claims it. Listed only so an older page's claim answers `show: false`
     // rather than 422; there is no switch left to be undecided. Its old `inboxReveals.bro` stamps still parse.
@@ -7935,10 +7942,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const project = store.project(url.searchParams.get("project") ?? "");
         const changes = url.searchParams.get("changes");
         if (!project || (changes !== "uncommitted" && changes !== "last" && changes !== "branch")) return json({ error: "A project and which changes.", code: "validation_error" }, 400);
-        // A named branch's whole diff (Reviews' "On this computer": a branch's Review with an agent), not the checked-out one's.
-        const branch = changes === "branch" ? url.searchParams.get("branch") : null;
+        // A named branch's whole diff or last commit (Reviews' "On this computer", New review's Branch row), not the
+        // checked-out one's; `folder=` a worktree of this project; `base=` the base a whole branch is against. Each is
+        // checked before any diff (inbox-review-where.ts): a local branch, a worktree git lists; else refused, plainly.
+        const named = changes === "branch" || changes === "last" ? url.searchParams.get("branch") : null;
+        const where = await localRefs.where(project, { folder: url.searchParams.get("folder"), branch: named, base: changes === "branch" ? url.searchParams.get("base") : null });
+        if ("refused" in where) return json({ error: where.refused, code: "validation_error" }, 400);
         // A branch's diff that can't be read, or is past its cap, is said so, never "No changes" (the box would move To).
-        return await readInboxReviewChanges(project.root, changes, branch && inboxPullSafeBranch(branch) ? branch : null).then(json, (cause: unknown) =>
+        return await readInboxReviewChanges(where.top, changes, where.branch, undefined, where.base).then(json, (cause: unknown) =>
           cause instanceof BranchDiffTooLarge ? json({ error: cause.message, code: "diff_too_large" }, 413) : json({ error: cause instanceof Error ? cause.message : "The diff could not be read.", code: "git_failed" }, 500),
         );
       }
@@ -7977,7 +7988,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const write = req.method === "POST";
           const body = write ? (((await readBody(req)) as Record<string, unknown> | null) ?? {}) : null;
           if (body && checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const answer = localReviewCommentsRoute(localReviews, body ?? Object.fromEntries(url.searchParams), write, (id) => !!store.project(id), inboxPullSafeBranch);
+          const asked = body ?? Object.fromEntries(url.searchParams);
+          // A base named: the project's default branch, so `&base=main` keys as the work on the default base does.
+          const sinceOf = typeof asked.base === "string" && asked.base && typeof asked.project === "string" ? store.project(asked.project) : null;
+          const answer = localReviewCommentsRoute(localReviews, asked, write, (id) => !!store.project(id), inboxPullSafeBranch, sinceOf ? await localRefs.defaultBase(sinceOf).catch(() => null) : null);
           return json(answer.status === 200 ? { serverSession, ...answer.body } : answer.body, answer.status);
         }
         const projectId = url.searchParams.get("project");
@@ -7986,8 +8000,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `folder=` (the +): a worktree git lists for that project's repository, or a folder the folder opener's own
         // rules accept (no project then); never a path taken as given (inbox-local-refs.ts).
         const folder = url.searchParams.get("folder");
-        if (folder !== null) {
-          if (branch !== null || (projectId && !project) || !localFolderFormOk(folder)) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        // New review's Branch row (inbox-review-where.ts): `changes=` one kind of a worktree's changes (`folder=`, a
+        // worktree git lists for the project, nothing else), a branch's last commit by ref, `base=` a whole branch's base.
+        const changesOf = url.searchParams.get("changes");
+        const kind = changesOf === "uncommitted" || changesOf === "last" || changesOf === "branch" ? changesOf : null;
+        const base = url.searchParams.get("base");
+        if (folder !== null && kind === null) {
+          if (branch !== null || base !== null || (projectId && !project) || !localFolderFormOk(folder)) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
           try {
             const answer = await localRefs.diff(project, folder);
             if (!answer) return json({ error: "This folder isn't a git repository on this computer.", code: "not_git" }, 404);
@@ -7997,11 +8016,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             return json({ error: cause instanceof Error ? cause.message : "The diff could not be read.", code: "git_failed" }, 500);
           }
         }
-        // `changes=last` (the review page, LocalReview.tsx): the checked-out commit's own diff, with no branch.
-        const last = url.searchParams.get("changes") === "last";
-        if (!project || (branch !== null && (last || !inboxPullSafeBranch(branch)))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        // `changes=last` (the review page, LocalReview.tsx): the checked-out commit's own diff, or a named branch's.
+        const last = kind === "last";
+        if (!project || (branch !== null && !inboxPullSafeBranch(branch))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        const where = folder !== null || branch !== null || base !== null ? await localRefs.where(project, { folder, branch, base }) : null;
+        if (where && "refused" in where) return json({ error: where.refused, code: "validation_error" }, 400);
         try {
-          const answer = await localWork.diff(project, branch, last);
+          if (where?.folder) return json({ serverSession, ...(await localRefs.diffIn(project, where.folder, kind!, where.base)) });
+          const answer = await localWork.diff(project, branch, last, where?.base ?? null);
           if (!answer) return json({ error: "This project's folder isn't a git repository on this computer.", code: "not_git" }, 404);
           return json({ serverSession, ...answer });
         } catch (cause) {
@@ -8549,7 +8571,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await swarmRoute(req, url, swarmCtx, readBody, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
-      if ((path.endsWith("/swarm") || path.endsWith("/swarm/add")) && path.startsWith("/api/inbox/threads/")) {
+      if ((path.endsWith("/swarm") || path.endsWith("/swarm/add") || path.endsWith("/swarm/start")) && path.startsWith("/api/inbox/threads/")) {
         const answer = await swarmWindowRoute(req, url, swarmCtx, readBody);
         if (answer) return answer;
       }
@@ -10322,6 +10344,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stopped = true;
     stopInboxCapabilities(capabilities);
     clearTimeout(lazyAssetWarm);
+    stopImageCopies();
     stopLoopWatch?.();
     releasePerfPhases?.();
     // The debug log's kept lines go in now (it keeps lines in memory for a moment).

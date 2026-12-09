@@ -97,6 +97,7 @@ packages/ui/components/ImageLightbox.test.tsx
 packages/ui/components/ImageLightbox.single.test.tsx
 packages/ui/components/ImageZoomStage.wheelHint.test.tsx
 packages/ui/components/ImageZoomStage.clear.test.tsx
+packages/ui/components/ImageZoomStage.preview.test.tsx
 packages/ui/components/Viewer.imageRegions.test.tsx
 packages/ui/components/HostTitle.dom.test.tsx
 packages/ui/components/RefHoverCard.dom.test.tsx
@@ -156,6 +157,7 @@ packages/inbox/threadRefs/threadRefs.test.tsx
 packages/inbox/threadSteps.test.tsx
 packages/inbox/threadPane/threadPane.test.tsx
 packages/inbox/threadPane/threadPaneSettings.test.tsx
+packages/inbox/threadPane/workDecisionsIntro.test.tsx
 packages/inbox/threadPane/workingSpinner.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
@@ -222,6 +224,7 @@ packages/inbox/notifyHook.test.tsx
 packages/inbox/notificationStates.test.tsx
 packages/inbox/notificationTurnOn.test.tsx
 packages/inbox/attachmentStepping.test.tsx
+packages/inbox/fileStageStepping.test.tsx
 packages/inbox/imageZoom.test.tsx
 packages/inbox/fullView.test.tsx
 packages/inbox/htmlOpensInInteract.test.tsx
@@ -476,6 +479,7 @@ packages/ui/components/blocks/QuestionBlock.decisionToggle.test.tsx
 packages/ui/components/blocks/QuestionBlock.decisionAnyQuestion.test.tsx
 packages/ui/components/blocks/QuestionBlock.change.test.tsx
 packages/ui/components/blocks/QuestionScenarios.test.tsx
+packages/ui/components/blocks/TableBlock.phone.test.tsx
 packages/ui/hooks/useAnnotationHighlighter.questionSkip.test.tsx
 packages/ui/hooks/usePinpoint.question.test.tsx
 packages/ui/hooks/usePinpoint.links.test.tsx
@@ -748,6 +752,7 @@ packages/ui/components/sidebar/SidebarContainer.mobile.test.tsx
 packages/ui/components/sidebar/SidebarContainer.tabs.test.tsx
 packages/ui/components/sidebar/FileBrowser.fileLimit.test.tsx
 packages/ui/components/ui/mobile-foundation.test.tsx
+packages/ui/components/ui/dropdown-menu.highlight.test.tsx
 packages/ui/components/Settings.vim.test.tsx
 packages/ui/components/Settings.annotateParity.test.tsx
 packages/ui/components/Settings.compactDisplay.test.tsx
@@ -906,6 +911,7 @@ packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
 packages/inbox/compose/reviewBoxAsksFirst.test.tsx
 packages/inbox/compose/reviewBoxBranch.test.tsx
+packages/inbox/compose/reviewBoxBranchRow.test.tsx
 packages/inbox/compose/reviewBoxYourComments.test.tsx
 packages/inbox/hidePullsList.test.tsx
 packages/inbox/shortcuts/useSheetEscape.test.tsx
@@ -992,6 +998,7 @@ packages/inbox/prs/stackActions.test.tsx
 packages/inbox/pulls/pullReviewRange.test.tsx
 packages/inbox/fileQuestionCards.test.tsx
 packages/inbox/agents/agentsSection.test.tsx
+packages/inbox/agents/machineFolds.test.tsx
 packages/inbox/agents/faceFan.test.tsx
 packages/inbox/agents/agentFacesEverywhere.test.tsx
 packages/inbox/starredPills.test.tsx
@@ -1153,6 +1160,7 @@ packages/inbox/swarm/swarmSettings.test.tsx
 packages/inbox/swarm/swarmAddRemove.test.tsx
 packages/inbox/swarm/swarmReply.test.tsx
 packages/inbox/swarm/swarmHiddenWindow.test.tsx
+packages/inbox/swarm/makeSwarm.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx
 packages/inbox/reviewAnalysis.test.tsx
@@ -1209,3 +1217,6 @@ packages/inbox/linkedMarkdownCopy.dom.test.tsx
 packages/inbox/compose/sessionNames.test.tsx
 packages/inbox/compose/toRowWhenSheet.test.tsx
 packages/inbox/phoneFootOneRow.test.tsx
+packages/ui/hoverInstant.test.tsx
+packages/inbox/hoverInstant.test.tsx
+packages/inbox/phoneMenuSheet.test.tsx
