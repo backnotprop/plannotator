@@ -26,6 +26,7 @@
  * socket with no tag, accepted before 1.1, is the Inbox's.
  */
 import { DurableObject } from "cloudflare:workers";
+import type { Account } from "./account";
 import type { CreateBrake } from "./create-brake";
 import { apnsBody, sendPush, type ApnsEnvironment } from "./apns";
 import { FcmAuthError, parseServiceAccount, sendFcm } from "./fcm";
@@ -53,6 +54,10 @@ export interface Env {
   HELD_MAX_AGE_SECONDS?: string;
   /** The bundle ids a phone may name as its APNs topic, comma-separated (src/topics.ts). Unset: `ai.plannotator.app` alone. */
   APNS_TOPICS?: string;
+  /** One Account object per user id: the sign-in service's removals (src/account.ts). Absent: those routes answer 503. */
+  ACCOUNT?: DurableObjectNamespace<Account>;
+  /** The sign-in service's origin, its tokens' `iss`; its keys are read from `<origin>/.well-known/jwks.json` (src/accounts/keys.ts). A plain setting in wrangler.toml. Unset or not an https origin: those routes answer 503. */
+  SIGN_IN_ORIGIN?: string;
 }
 
 interface DeviceRow {

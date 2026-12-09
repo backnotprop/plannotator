@@ -24,15 +24,21 @@
  *   PUT    /v1/mailboxes/:mbx/devices/:dev/liveactivity    device bearer: the Live Activity's push token
  *   PUT    .../apns takes `topic`; POST .../push takes `kind: "live"` (counts only)
  *
+ * The sign-in service's removals (src/accounts/routes.ts), service token bearer, no body, 204 on repeats:
+ *   DELETE /v1/accounts/:user                      the account was deleted
+ *   DELETE /v1/accounts/:user/sign-ins/:sid        a sign-out, or a computer removed
+ *
  * Owner-deployed (`wrangler deploy` from this folder, never from CI); lanes
  * run it under `wrangler dev` only.
  */
+import { Account } from "./account";
+import { accountRoute, accountRouteDeps, isAccountPath } from "./accounts/routes";
 import { braked } from "./brake";
 import { CreateBrake } from "./create-brake";
 import { plainHttp } from "./https-only";
 import { DEVICE_ID, HASH, Mailbox, SIGNAL_TOKEN, WEBSOCKET_MESSAGE_LIMIT, json, refuse, type Env } from "./mailbox";
 
-export { CreateBrake, Mailbox };
+export { Account, CreateBrake, Mailbox };
 
 /**
  * The `simple.period` of the `[[ratelimits]]` block, echoed as `Retry-After`.
@@ -99,6 +105,7 @@ export default {
     const insecure = plainHttp(req);
     if (insecure) return insecure;
     const url = new URL(req.url);
+    if (isAccountPath(url.pathname)) return accountRoute(req, url.pathname, accountRouteDeps(env));
     if (url.pathname === "/v1/mailboxes") {
       if (req.method !== "POST") return refuse(404, "not_found");
       const brakes = env.CREATE_BRAKE;

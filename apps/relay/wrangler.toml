@@ -39,6 +39,13 @@ class_name = "Mailbox"
 name = "CREATE_BRAKE"
 class_name = "CreateBrake"
 
+# One object per user id of the sign-in service: the account and sign-in
+# removals it sent (src/account.ts), on SQLite storage. Only the Worker reaches
+# it, after the service token is verified.
+[[durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "Account"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Mailbox"]
@@ -46,6 +53,10 @@ new_sqlite_classes = ["Mailbox"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["CreateBrake"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Account"]
 
 # The cheap first filter on anonymous mailbox creation (POST /v1/mailboxes
 # only), the same rule guides.show puts on its create route
@@ -67,3 +78,8 @@ namespace_id = "1002"
 # Add a TestFlight or development build's id here, comma-separated, and deploy.
 [vars]
 APNS_TOPICS = "ai.plannotator.app"
+# The sign-in service's origin, exactly (https, no trailing slash): the `iss`
+# of its tokens, and where its public keys are read,
+# <origin>/.well-known/jwks.json (src/accounts/keys.ts). Not a secret. Not an
+# https origin: DELETE /v1/accounts/... answers 503.
+SIGN_IN_ORIGIN = "https://spaces.plannotator.ai"
