@@ -34,10 +34,40 @@ const NUMBERS = (rows: number) => [
   ...Array.from({ length: rows }, (_, i) => `| Step ${i + 1} | ${100 + i} ms | ${400 + i} ms | Bob Tully |`),
 ].join('\n');
 
+/** A file-path table as an agent writes it: four columns, one a long path in inline code. */
+const PATHS = [
+  '| File | Change | Commit | Link |',
+  '| --- | --- | --- | --- |',
+  '| `packages/server/inbox-routes/thread-attachments-upload-handler.ts` | **Adds** the 50 MB cap | `9f2c1e7a4b3d5e6f7081a2b3c4d5e6f708192a3b` | [PR 812](https://example.com/harbor/pull/812) |',
+  '| `apps/hook/server/config/defaults.ts` | Reads `HARBOR_UPLOAD_PART_BYTES` | `1a2b3c4` | [PR 813](https://example.com/harbor/pull/813) |',
+].join('\n');
+
 const block = (content: string): Block => ({ id: 'tbl-1', type: 'table', content, order: 1, startLine: 1 } as Block);
+
+// The window, and its media queries: widths, heights and the pointer, as a browser reads them.
+interface Win { width: number; height: number; coarse: boolean }
+const PHONE_WIN: Win = { width: 390, height: 844, coarse: true };
+const WIDE_WIN: Win = { width: 1440, height: 900, coarse: false };
+const TABLET_WIN: Win = { width: 768, height: 1024, coarse: true };
+function mediaMatches(query: string, w: Win): boolean {
+  return query.split(',').some((part) =>
+    [...part.matchAll(/\(([^)]+)\)/g)].every(([, cond]) => {
+      const [name, value] = cond!.split(':').map((x) => x.trim());
+      const px = parseFloat(value ?? '');
+      if (name === 'max-width') return w.width <= px;
+      if (name === 'min-width') return w.width >= px;
+      if (name === 'max-height') return w.height <= px;
+      if (name === 'pointer') return (value === 'coarse') === w.coarse;
+      if (name === 'prefers-color-scheme') return value === 'light';
+      return false;
+    }),
+  );
+}
 
 // The layout happy-dom does not have: the column's width, and the grid's narrowest width while it is measured.
 let phone = true;
+/** A window other than the phone (390) or the wide one (1440) `phone` stands for: a tablet. */
+let win: Win | null = null;
 let column = 358;
 let narrowest = 500;
 const mqListeners = new Set<() => void>();
@@ -47,6 +77,7 @@ const saved: { matchMedia?: typeof window.matchMedia; RO?: typeof ResizeObserver
 beforeEach(() => {
   if (!hasDom) return;
   phone = true;
+  win = null;
   column = 358;
   narrowest = 500;
   saved.matchMedia = window.matchMedia;
@@ -54,7 +85,7 @@ beforeEach(() => {
   saved.cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
   saved.rect = Element.prototype.getBoundingClientRect;
   window.matchMedia = ((query: string) => ({
-    get matches() { return phone; },
+    get matches() { return mediaMatches(query, win ?? (phone ? PHONE_WIN : WIDE_WIN)); },
     media: query,
     addEventListener: (_: string, fn: () => void) => mqListeners.add(fn),
     removeEventListener: (_: string, fn: () => void) => mqListeners.delete(fn),
@@ -94,9 +125,9 @@ afterEach(async () => {
   Element.prototype.getBoundingClientRect = saved.rect!;
 });
 
-async function mount(content: string, onExpand?: () => void) {
+async function mount(content: string, onExpand?: () => void, parent: HTMLElement = document.body) {
   host = document.createElement('div');
-  document.body.appendChild(host);
+  parent.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(<TableBlock block={block(content)} onExpand={onExpand} />));
   return host;
@@ -155,8 +186,17 @@ describe.skipIf(!hasDom)('a table of sentences on a phone that does not fit', ()
     expect(cells.slice(1).map((c) => c.getAttribute('data-label'))).toEqual(['Today: ', 'With the change: ']);
     // The header's words are drawn, not written into the cell: the cell holds only what the author wrote.
     expect(cells[1]!.textContent!.startsWith('The client retries')).toBe(true);
+    // A dash cell is not drawn but stays in the table a screen reader reads, so the cells after it keep their
+    // column: a cell removed from that tree would put every later value under the previous header.
     const dash = second!.children[2] as HTMLElement;
-    expect(dash.className.split(' ')).toContain('hidden');
+    expect(dash.className.split(' ')).toContain('sr-only');
+    for (const tr of [first!, second!]) {
+      expect(tr.children.length).toBe(3);
+      for (const td of [...tr.children] as HTMLElement[]) {
+        expect(td.className.split(' ')).not.toContain('hidden');
+        expect(td.getAttribute('aria-hidden')).toBeNull();
+      }
+    }
     // Links and inline code in a cell are still a link and code.
     expect(second!.querySelector('a')?.getAttribute('href')).toBe('https://example.com/harbor/log');
     expect(second!.querySelector('code')?.textContent).toBe('Request failed (500)');
@@ -241,5 +281,87 @@ describe.skipIf(!hasDom)('turning the phone', () => {
     phone = true;
     await act(async () => { for (const fn of [...mqListeners]) fn(); });
     expect(frame(el).getAttribute('data-table-view')).toBe('blocks');
+  });
+});
+
+describe.skipIf(!hasDom)('a tablet (768 px)', () => {
+  test('a four-column table with a long path that does not fit is never left overflowing: it scrolls or becomes blocks', async () => {
+    win = TABLET_WIN;
+    column = 704;
+    narrowest = 1100;
+    const el = await mount(PATHS, () => {});
+    expect(['scroll', 'blocks']).toContain(frame(el).getAttribute('data-table-view'));
+    if (frame(el).getAttribute('data-table-view') === 'scroll') {
+      expect(el.querySelector('[data-table-open]')).not.toBeNull();
+      expect((el.querySelector('tbody td') as HTMLElement).className.split(' ')).toContain('sticky');
+    }
+  });
+
+  test('the same table that fits the tablet stays the plain grid; at 1024 px it is the grid whatever it needs', async () => {
+    win = TABLET_WIN;
+    column = 704;
+    narrowest = 650;
+    expect(frame(await mount(PATHS, () => {})).hasAttribute('data-table-view')).toBe(false);
+    await act(async () => root!.unmount());
+    host!.remove();
+    win = { width: 1024, height: 768, coarse: true };
+    narrowest = 1100;
+    const el = await mount(PATHS, () => {});
+    expect(frame(el).hasAttribute('data-table-view')).toBe(false);
+    expect(el.querySelector('[data-table-open]')).toBeNull();
+  });
+});
+
+describe.skipIf(!hasDom)('a grid that grows after it was judged', () => {
+  test('a picture in a cell that loads late and widens the grid past its column turns it to the scrolled view', async () => {
+    narrowest = 300;
+    const el = await mount(NUMBERS(4), () => {});
+    expect(frame(el).hasAttribute('data-table-view')).toBe(false);
+    // The picture loads: the grid's narrowest width grows past the column, the column itself does not change.
+    narrowest = 500;
+    await act(async () => { for (const fn of [...roCallbacks]) fn(); });
+    expect(frame(el).getAttribute('data-table-view')).toBe('scroll');
+  });
+});
+
+describe.skipIf(!hasDom)('the pinned column’s fill', () => {
+  const surface = (outerBg: string, innerBg: string) => {
+    const outer = document.createElement('div');
+    outer.style.backgroundColor = outerBg;
+    const inner = document.createElement('div');
+    inner.style.backgroundColor = innerBg;
+    outer.appendChild(inner);
+    document.body.appendChild(outer);
+    return { outer, inner };
+  };
+
+  test('a tinted, see-through surface is laid over the opaque one under it: the pinned cells are never see-through', async () => {
+    const { outer, inner } = surface('rgb(255, 255, 255)', 'rgba(255, 0, 0, 0.4)');
+    const el = await mount(NUMBERS(4), () => {}, inner);
+    expect(frame(el).getAttribute('data-table-view')).toBe('scroll');
+    expect(frame(el).style.getPropertyValue('--pn-table-bg')).toBe('rgb(255, 153, 153)');
+    await act(async () => root!.unmount());
+    root = null;
+    outer.remove();
+  });
+
+  test('switching the theme with the table on screen paints the pinned cells in the new theme', async () => {
+    const { outer, inner } = surface('rgb(255, 255, 255)', 'rgba(255, 0, 0, 0.4)');
+    const el = await mount(NUMBERS(4), () => {}, inner);
+    const html = document.documentElement;
+    const hadDark = html.classList.contains('dark');
+    try {
+      outer.style.backgroundColor = 'rgb(0, 0, 0)';
+      await act(async () => {
+        html.classList.add('dark');
+        await Promise.resolve();
+      });
+      expect(frame(el).style.getPropertyValue('--pn-table-bg')).toBe('rgb(102, 0, 0)');
+    } finally {
+      if (!hadDark) html.classList.remove('dark');
+      await act(async () => root!.unmount());
+      root = null;
+      outer.remove();
+    }
   });
 });

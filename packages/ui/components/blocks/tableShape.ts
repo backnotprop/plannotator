@@ -9,7 +9,8 @@
  *   a shadow at the edge that has more, numbers right-aligned in tabular figures, the header kept in view on a
  *   long table, and "Open table" under it.
  *
- * Off a phone (PHONE_QUERY) a table is always the grid: a wide window draws exactly what it drew before.
+ * The same rule holds on a tablet (below 1024 px, TABLE_QUERY in useTableView.ts). At 1024 px and wider a table is
+ * always the grid: a wide window draws exactly what it drew before.
  */
 
 export type TableView = 'grid' | 'blocks' | 'scroll';
@@ -94,8 +95,16 @@ export function tableNeed(minContentPx: number, sentenceColumnPx: number[], emPx
   return need;
 }
 
-/** The view for a table on a phone that needs `needPx` in a column `widthPx` wide. */
-export function chooseTableView(needPx: number, widthPx: number, shape: TableShape): TableView {
-  if (needPx <= widthPx + FIT_TOLERANCE_PX) return 'grid';
+/**
+ * A table drawn as blocks or scrolled goes back to the grid only when the grid fits with this much to spare: the
+ * switch itself changes the page's height, so a classic scrollbar can come or go and move the column's width by
+ * about 15 px, which would land the next decision on the other side, again and again.
+ */
+export const BACK_TO_GRID_MARGIN_PX = 24;
+
+/** The view for a table below 1024 px that needs `needPx` in a column `widthPx` wide, drawn as `current` now. */
+export function chooseTableView(needPx: number, widthPx: number, shape: TableShape, current: TableView = 'grid'): TableView {
+  const room = current === 'grid' ? widthPx + FIT_TOLERANCE_PX : widthPx - BACK_TO_GRID_MARGIN_PX;
+  if (needPx <= room) return 'grid';
   return shape.sentenceColumns.length > 0 ? 'blocks' : 'scroll';
 }

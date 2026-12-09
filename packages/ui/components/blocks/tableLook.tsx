@@ -69,7 +69,9 @@ function blocksLook(headers: string[]): TableLook {
     td: (j, cell) => {
       if (j === 0) return { className: 'block font-semibold text-foreground', role: 'rowheader' };
       const text = cell.trim();
-      if (!text || DASH.test(text)) return { className: 'hidden', role: 'cell' };
+      // Not drawn, but still read: a cell hidden from the accessibility tree would shift every later cell of the
+      // row under the previous column's header.
+      if (!text || DASH.test(text)) return { className: 'sr-only', role: 'cell' };
       const label = labels[j];
       return label
         ? {

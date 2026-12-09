@@ -18,9 +18,10 @@ import { parseTableContent, buildCsvFromRows, buildMarkdownTable } from './Table
 import { usePhoneQuery } from './useTableView';
 
 /**
- * On a phone the opened table is the whole screen, portaled to the page: inside a host's own article (a message
- * body) it would be clipped and stacked under the thread's header and foot, its Close out of reach. Its first
- * column stays pinned, on opaque fills, as in the scrolled table it was opened from.
+ * On a phone the opened table is the whole screen. It stays in the host's container like the desktop popout, so a
+ * selection in it gets the comment tool and its highlights show; a host whose article would clip or bury it lifts
+ * the article while it is open (inbox.css, "The opened table on a phone"). Its first column stays pinned, on
+ * opaque fills, as in the scrolled table it was opened from.
  */
 const PHONE_TABLE =
   'min-w-full border-separate border-spacing-0 text-sm [&_th]:[background:color-mix(in_oklab,var(--muted)_30%,var(--background))] [&_tr>:first-child]:sticky [&_tr>:first-child]:left-0 [&_th:first-child]:z-[11] [&_td:first-child]:z-[1] [&_td:first-child]:bg-background [&_td]:border-b [&_td]:border-border/50 [&_th]:border-b [&_th]:border-border [&_td]:whitespace-nowrap';
@@ -152,7 +153,7 @@ const TablePopoutImpl: React.FC<TablePopoutProps> = ({
       open={open}
       onClose={onClose}
       title="Table"
-      container={phone ? undefined : container}
+      container={container}
       fullScreen={phone}
       dataAttributes={{ 'data-block-id': block.id }}
     >

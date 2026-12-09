@@ -1,16 +1,20 @@
 /**
- * Inline code in a message's table cell at tablet width (the "mobile-tables" study, 2026-12-08).
+ * Inline code in a message's table cell, and where a table that does not fit changes its view (the
+ * "mobile-tables" study, 2026-12-08).
  *
- * What regresses if this fails: at 768 px a column of file paths in inline code shrinks back to two or three
- * characters a line. The message's code may break anywhere (`word-break: break-word`), which lets a table give
- * that column only its narrowest width; in a table cell, up to 1023 px, code keeps its words whole and breaks only
- * where it would overflow. A wide window keeps what it drew before.
+ * What regresses if this fails: a table on a tablet runs off the side with no hint. Where the Inbox keeps a table
+ * cell's code whole (a path no longer breaks anywhere, so its column cannot shrink to fit), the table must also
+ * take the narrow-window views (TableBlock: scrolled with its first column pinned and "Open table", or blocks);
+ * at 768 px a four-column table with a long path once overflowed its plain scroller, its last two columns off
+ * screen. And a wide window keeps the code's "break anywhere" and the plain grid it drew before.
  *
- * The cascade for the two selectors that style that code is read from inbox.css itself, at each width.
+ * The cascade for the two selectors that style that code is read from inbox.css itself, at each width, and set
+ * against the table's own query.
  */
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { TABLE_QUERY } from '@plannotator/ui/components/blocks/useTableView';
 
 const css = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -80,16 +84,31 @@ function wordBreak(s: Screen): string | undefined {
   return value;
 }
 
-test('a tablet (768 px, portrait and 1000 px) keeps inline code whole in a table cell', () => {
-  expect(wordBreak({ width: 768, height: 1024, coarse: true })).toBe('normal');
-  expect(wordBreak({ width: 1000, height: 1300, coarse: true })).toBe('normal');
-  expect(wordBreak({ width: 768, height: 1024, coarse: false })).toBe('normal');
+const SCREENS: Screen[] = [
+  { width: 390, height: 844, coarse: true },
+  { width: 844, height: 390, coarse: true },
+  { width: 768, height: 1024, coarse: true },
+  { width: 768, height: 1024, coarse: false },
+  { width: 1000, height: 1300, coarse: true },
+  { width: 1023, height: 768, coarse: false },
+  { width: 1024, height: 768, coarse: true },
+  { width: 1440, height: 900, coarse: false },
+];
+
+test('wherever a table cell keeps its code whole, a table that does not fit scrolls or becomes blocks', () => {
+  for (const s of SCREENS) {
+    if (wordBreak(s) === 'normal') expect({ ...s, tableViews: matches(TABLE_QUERY, s) }).toEqual({ ...s, tableViews: true });
+  }
 });
 
-test('a phone does too, as it did', () => {
+test('a phone and a tablet keep a path whole in a table cell (no column two letters wide)', () => {
   expect(wordBreak({ width: 390, height: 844, coarse: true })).toBe('normal');
+  expect(wordBreak({ width: 768, height: 1024, coarse: true })).toBe('normal');
+  expect(wordBreak({ width: 1000, height: 1300, coarse: false })).toBe('normal');
 });
 
-test('a wide window is unchanged', () => {
+test('a wide window is unchanged: code breaks anywhere and every table is the plain grid', () => {
+  expect(wordBreak({ width: 1024, height: 768, coarse: true })).toBe('break-word');
   expect(wordBreak({ width: 1440, height: 900, coarse: false })).toBe('break-word');
+  expect(matches(TABLE_QUERY, { width: 1024, height: 768, coarse: true })).toBe(false);
 });

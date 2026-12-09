@@ -1,13 +1,12 @@
 import React, { useCallback, useLayoutEffect, useState, type RefObject } from 'react';
 import type { TableEdges } from './tableLook';
+import { surfaceColor, watchTheme } from './tableFill';
 
 const NONE: TableEdges = { start: false, end: false, bottom: false };
 
-const opaque = (bg: string) => bg && bg !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(bg);
-
 /**
  * The scrolled table's edges (which side has more), read on scroll and whenever its size changes, and the
- * opaque colour behind it (the message card, the page) for the pinned cells, set as --pn-table-bg on the frame.
+ * opaque colour behind it (tableFill.ts) for the pinned cells, set as --pn-table-bg on the frame.
  * Off (another view) it holds nothing and leaves nothing on the frame.
  */
 export function useScrollEdges(
@@ -32,19 +31,20 @@ export function useScrollEdges(
     }
     const frame = frameRef.current;
     const el = scrollerRef.current;
-    if (frame) {
-      for (let n = frame.parentElement; n; n = n.parentElement) {
-        const bg = getComputedStyle(n).backgroundColor;
-        if (opaque(bg)) {
-          frame.style.setProperty('--pn-table-bg', bg);
-          break;
-        }
-      }
-    }
+    // Read again when the theme changes, or the pinned column keeps the old theme's colour.
+    const fill = () => {
+      if (!frame) return;
+      const bg = surfaceColor(frame);
+      if (bg) frame.style.setProperty('--pn-table-bg', bg);
+      else frame.style.removeProperty('--pn-table-bg');
+    };
+    fill();
+    const unwatch = watchTheme(fill);
     read();
     const ro = el && typeof ResizeObserver === 'function' ? new ResizeObserver(read) : null;
     if (el) ro?.observe(el);
     return () => {
+      unwatch();
       ro?.disconnect();
       frame?.style.removeProperty('--pn-table-bg');
     };

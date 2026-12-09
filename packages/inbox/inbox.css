@@ -2874,6 +2874,10 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    (Viewer draws itself at z-50) stack inside the thread's own scroll area. */
 .ib-pbody { position: relative; z-index: 0; }
 .ib-pfoot { z-index: 1; }
+/* The opened table on a phone (TablePopout, the whole screen) stays inside the message's Viewer, so a selection in
+   it gets the comment tool and its highlights show: while it is open the thread's scroll area rises above the
+   thread's header (z 3 on a phone) and foot, or they would cover its search and Close. */
+.ib-pbody:has([data-popout]) { z-index: 7; }
 .ib-pane.ib-withfile .ib-acts .ib-st { display: none; }
 /* Beside a file the status has a line of its own, so its words show ("Draft · 1 pick"). */
 .ib-pane.ib-withfile .ib-footstatus .ib-st { display: inline; }

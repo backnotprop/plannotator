@@ -9,6 +9,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseTableContent } from './TableBlock';
 import {
+  BACK_TO_GRID_MARGIN_PX,
   chooseTableView,
   FIT_TOLERANCE_PX,
   NUMERIC_SHARE,
@@ -95,5 +96,17 @@ describe('the view', () => {
     expect(tableNeed(300, [100, 120], em)).toBe(300 + (SENTENCE_MIN_EM * em - 100) + (SENTENCE_MIN_EM * em - 120));
     // A grid of narrow sentences that would "fit" 358 px at its narrowest does not, once its sentence columns count.
     expect(chooseTableView(tableNeed(330, [90, 90], em), 358, sentences)).toBe('blocks');
+  });
+
+  test(`a table in blocks or scrolled goes back to the grid only with ${BACK_TO_GRID_MARGIN_PX}px to spare (a scrollbar coming and going never flips it)`, () => {
+    // A classic scrollbar is about 15 px: the grid at 358 (no scrollbar) does not fit, the blocks make the page
+    // taller, the scrollbar comes, ... the column is 373 without it. The table must stay in blocks.
+    expect(chooseTableView(366, 358, sentences, 'grid')).toBe('blocks');
+    expect(chooseTableView(366, 373, sentences, 'blocks')).toBe('blocks');
+    expect(chooseTableView(366, 373, short, 'scroll')).toBe('scroll');
+    expect(chooseTableView(366, 366 + BACK_TO_GRID_MARGIN_PX, sentences, 'blocks')).toBe('grid');
+    expect(chooseTableView(366, 366 + BACK_TO_GRID_MARGIN_PX, short, 'scroll')).toBe('grid');
+    // The grid itself still stays the grid while it fits.
+    expect(chooseTableView(366, 366, short, 'grid')).toBe('grid');
   });
 });
