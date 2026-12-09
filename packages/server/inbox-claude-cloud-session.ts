@@ -50,12 +50,16 @@ async function sendToClaudeCodeSession(run: ClaudeCloudRun, id: string, text: st
 }
 
 const SESSION_ID = /\bsession_[A-Za-z0-9]{1,128}\b/;
+// The CLI draws its folder trust prompt with cursor moves between words, and the text arrives without spaces.
+const TRUST_PROMPT = /trustthisfolder/i;
+const UNTRUSTED = "Claude Code hasn’t been opened in this folder yet. Run claude there once and trust the folder.";
 
 /** What `claude --cloud "<task>"` printed to its terminal: the new session's id wherever it is named, else its last line as the reason. */
 export function claudeCloudStartOf(output: string): { id: string } | { words: string } {
   const plain = Bun.stripANSI(output).replace(/\r/g, "\n");
   const id = SESSION_ID.exec(plain)?.[0];
   if (id) return { id };
+  if (TRUST_PROMPT.test(plain.replace(/\s+/g, ""))) return { words: UNTRUSTED };
   const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
   return { words: (last ?? "").replace(/^Error:\s*/, "").slice(0, 300) };
 }
@@ -92,7 +96,9 @@ async function runOnTerminal(command: string[], timeoutMs: number, cwd: string |
       data(_terminal, chunk) {
         stdout += decoder.decode(chunk, { stream: true });
         // Once the id is printed the session is made, and a CLI still running after that is killed.
-        if (!made && "id" in claudeCloudStartOf(stdout)) made = setTimeout(() => child.kill(), 3000);
+        const seen = claudeCloudStartOf(stdout);
+        if (!made && "id" in seen) made = setTimeout(() => child.kill(), 3000);
+        else if (!made && "words" in seen && seen.words === UNTRUSTED) made = setTimeout(() => child.kill(), 0);
       },
     },
     });

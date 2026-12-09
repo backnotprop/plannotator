@@ -14,6 +14,7 @@ import {
   inboxCloudAnswer,
   inboxCloudPresetWakes,
   inboxCloudRelayHost,
+  inboxCloudCliSource,
   inboxCloudSetup,
   inboxCloudStatusWords,
   inboxCloudTestBody,
@@ -298,7 +299,7 @@ export function createInboxCloudAgents(options: {
     if (!minted || !devices) return { relay: false, setup: null, pairing: null };
     const relay = await devices.relay(minted.device).catch(() => null);
     const pairing = encodeInboxAgentPairing({ device_id: minted.device.id, token: minted.token, secret: minted.secret, ...(relay ? { relay } : {}) });
-    return { device_id: minted.device.id, relay: relay !== null, setup: relay ? inboxCloudSetup(preset, pairing, inboxCloudRelayHost(relay.url), name) : null, pairing };
+    return { device_id: minted.device.id, relay: relay !== null, setup: relay ? inboxCloudSetup(preset, pairing, inboxCloudRelayHost(relay.url), name, inboxCloudCliSource(process.env.PLANNOTATOR_CLOUD_CLI_SOURCE)) : null, pairing };
   };
 
   /** Each environment gets its own project name in the window. */

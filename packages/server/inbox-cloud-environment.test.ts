@@ -381,6 +381,20 @@ describe("an environment that starts sessions", () => {
     expect(started.kind).toBe("failed");
   });
 
+  test.skipIf(process.platform === "win32")("a folder Claude Code has not trusted fails the start at once with what to do, and does not wait out the clock", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-untrusted-")));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const cli = join(root, "claude");
+    // The stand-in draws the trust prompt with cursor moves between words, as the CLI does, then waits for a key.
+    writeFileSync(cli, `#!/bin/sh\nprintf 'Quick\\033[8Gsafety\\033[15Gcheck\\r\\n\\033[4GYes,\\033[9GI\\033[11Gtrust\\033[17Gthis\\033[22Gfolder\\r\\nEnter to confirm\\r\\n'\nsleep 30\n`);
+    chmodSync(cli, 0o755);
+    const waker = createClaudeCodeSessionWaker({ run: runClaudeAt(() => cli), onPath: () => true });
+    const began = Date.now();
+    const started = await waker.start!({ text: "Fix it.", root }, 20_000);
+    expect(started).toMatchObject({ kind: "failed", words: expect.stringContaining("trust the folder") });
+    expect(Date.now() - began).toBeLessThan(10_000);
+  });
+
   test.skipIf(process.platform === "win32")("the real runner gives the CLI a terminal, the words as one argument and the checkout as its folder", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-start-")));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
