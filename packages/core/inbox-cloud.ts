@@ -26,7 +26,7 @@ export type InboxCloudPreset = (typeof INBOX_CLOUD_PRESETS)[number];
 
 export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>> = {
   "claude-routine": "Claude Code routine",
-  "claude-environment": "Claude Code cloud sessions",
+  "claude-environment": "Claude Code (Cloud)",
   "grok-bot": "Grok Bot routine",
   muse: "Muse by Meta",
   hermes: "Hermes Agent",
@@ -36,7 +36,7 @@ export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>
 
 export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string>> = {
   "claude-routine": "Claude Code",
-  "claude-environment": "Claude Code cloud sessions",
+  "claude-environment": "Claude Code (Cloud)",
   "grok-bot": "Grok Bot",
   muse: "Muse by Meta",
   hermes: "Hermes Agent",

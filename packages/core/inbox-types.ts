@@ -506,7 +506,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   orca: "Orca",
   cloud: "Cloud agent",
   "cloud-claude": "Claude Code routine",
-  "cloud-claude-session": "Claude Code cloud session",
+  "cloud-claude-session": "Claude Code (Cloud)",
   "cloud-grok": "Grok Bot",
   "cloud-muse": "Muse by Meta",
   "cloud-hermes": "Hermes Agent server",
