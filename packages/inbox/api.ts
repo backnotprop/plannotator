@@ -120,7 +120,7 @@ import { threadHeader, threadOfMessage } from './forwardThread';
  * A dialog of the line of one-time dialogs, as the Inbox names it (the queue: packages/shared/inbox/reveals.ts, server
  * side): the update-day dialogs, then the offers. A registered dialog (Bro mode, List view) adds its id here.
  */
-export type InboxRevealId = 'review_welcome' | 'theme_chooser' | 'code_review' | 'sound' | 'list_intro' | 'voice' | 'tab_icon' | 'snooze' | 'bro' | 'grill_me_tip' | 'board' | 'agent_rules' | 'star' | 'view_choice' | 'personal_agents' | 'priority' | 'routines';
+export type InboxRevealId = 'review_welcome' | 'theme_chooser' | 'code_review' | 'sound' | 'list_intro' | 'voice' | 'tab_icon' | 'snooze' | 'bro' | 'grill_me_tip' | 'board' | 'agent_rules' | 'star' | 'view_choice' | 'personal_agents' | 'priority' | 'routines' | 'grid_notice' | 'thread_pane';
 /** What the line claims (`POST /api/inbox/reveal`): every offer, and the tab icon, the one update-day dialog claimed through the line. */
 export type InboxRevealOfferId = Exclude<InboxRevealId, 'sound' | 'list_intro' | 'voice'>;
 /** What a page claims through `POST /api/inbox/reveal`: Snooze, an offer, the agent note, the Launch tip or the Sidebar tip (both outside the line). */
@@ -398,8 +398,6 @@ export interface SettingsModel {
   show_archived?: { on: boolean; rev: number };
   /** The Checklist shown in the window (config.json `inboxSteps`, approval "inbox-thread-steps"): on unless the person turned it off; agents keep steps either way. Absent from an older Inbox (no steps then). */
   steps?: { on: boolean };
-  /** Bro mode (config.json `inboxBro`, approval "bro-mode"): off unless the person turned it on. Absent from an older Inbox (no row then). */
-  bro?: { on: boolean };
   /** Floating reply drafts (config.json `inboxFloatDrafts`, approval "inbox-reply-floaters"): off unless the person turned it on. Absent from an older Inbox (off then). */
   float_drafts?: { on: boolean };
   /** The warning before a Mark read that sets questions aside (config.json `inboxMarkReadWarning`): on unless the person turned it off. Absent from an older Inbox (no warning then). */
@@ -1092,7 +1090,7 @@ export interface StartThreadInput {
   /** Compose's Board chip was on: the agent is asked to track the work on the Board (approval "inbox-compose-board-chip"). */
   board_request?: true;
   /** New review on local changes: what it is of, so its row shows "Curating…" before a review arrives (none with `comments`). */
-  review?: { kind: 'local'; changes: InboxReviewChanges; branch: string | null; base: string | null; ask: 'guide' | 'custom' | 'picture_it' | 'comments' } | { kind: 'link'; url: string; title: string; mine: boolean; ask: 'guide' | 'custom' | 'picture_it' } | { kind: 'walkthrough' };
+  review?: { kind: 'local'; changes: InboxReviewChanges; branch: string | null; base: string | null; folder?: string; ask: 'guide' | 'custom' | 'picture_it' | 'comments' } | { kind: 'link'; url: string; title: string; mine: boolean; ask: 'guide' | 'custom' | 'picture_it' } | { kind: 'walkthrough' };
   /** Asked from Settings -> Decision data: the agent also receives how to answer it. */
   decision_ask?: true;
   /** Settings → Rows' ask box: the agent also receives how to change the rows. */
@@ -1261,7 +1259,6 @@ export const inboxApi = {
   saveDecisionMode: (on: boolean) => post<{ decision_mode: { on: boolean; env?: false | null } }>(inboxUrl('/settings'), { decision_mode: { on } }),
   /** Thread steps on or off (Settings → Capabilities, approval "inbox-thread-steps"): every window hears `event: capabilities`. */
   saveSteps: (on: boolean) => post<{ steps: { on: boolean } }>(inboxUrl('/settings'), { steps: { on } }),
-  saveBro: (on: boolean) => post<{ bro: { on: boolean } }>(inboxUrl('/settings'), { bro: { on } }),
   /** Floating reply drafts on or off (Settings → Capabilities → Experimental): every window hears `event: capabilities`. */
   saveFloatDrafts: (on: boolean) => post<{ float_drafts: { on: boolean } }>(inboxUrl('/settings'), { float_drafts: { on } }),
   /** The Mark read warning's switch ("Don't show this again", and Settings to turn it back on). */
@@ -1562,8 +1559,8 @@ export const inboxApi = {
     post<{ tailscale: TailscaleSettings }>(inboxUrl('/settings'), { tailscale: replaceExposed ? { on, replace_exposed: true } : { on } }),
   // Step 2: attachments (by id only), annotations, deleting.
   attachments: (threadId: string) => get<AttachmentsModel>(threadUrl(threadId, `/attachments`)),
-  view: (attachmentId: string, version: 'current' | 'sent') =>
-    get<AttachmentView>(attachmentUrl(attachmentId, `/view${version === 'sent' ? '?version=sent' : ''}`)),
+  view: (attachmentId: string, version: 'current' | 'sent', signal?: AbortSignal) =>
+    get<AttachmentView>(attachmentUrl(attachmentId, `/view${version === 'sent' ? '?version=sent' : ''}`), signal),
   /** A page an attached HTML page links to (not attached itself), by a path relative to that page's folder: read-only. */
   linkedPage: (attachmentId: string, path: string) =>
     get<LinkedPageView>(attachmentUrl(attachmentId, `/linked-page?path=${encodeURIComponent(path)}`)),
@@ -1746,7 +1743,7 @@ export const inboxApi = {
   /** New review's Pull request link: what the pasted link is. */
   reviewLink: (ref: string, signal?: AbortSignal) => get<InboxReviewLinkAnswer>(inboxUrl(`/reviews/link?ref=${encodeURIComponent(ref)}`), signal),
   /** New review's change summary for a project's local changes. */
-  reviewChanges: (project: string, changes: InboxReviewChanges, signal?: AbortSignal, branch?: string) => get<InboxReviewChangesAnswer>(inboxUrl(`/reviews/changes?project=${encodeURIComponent(project)}&changes=${changes}${branch ? `&branch=${encodeURIComponent(branch)}` : ''}`), signal),
+  reviewChanges: (project: string, changes: InboxReviewChanges, signal?: AbortSignal, where?: { branch?: string | null; folder?: string | null; base?: string | null } | null) => get<InboxReviewChangesAnswer>(inboxUrl(`/reviews/changes?project=${encodeURIComponent(project)}&changes=${changes}${(['branch', 'folder', 'base'] as const).map((k) => (where?.[k] ? `&${k}=${encodeURIComponent(where[k]!)}` : '')).join('')}`), signal),
   /** One changed file's whole text at both ends of that diff, for its expand arrows, while it is the blobs (`old`, `new`) the patch on screen names. */
   pullFile: (key: string, scope: InboxPullDiffScope, path: string, pin: PatchBlobIds | { head: string }, signal?: AbortSignal, from?: string) =>
     get<InboxFileContents>(pullUrl('/pulls/file', key, `scope=${scope}${from ? `&from=${encodeURIComponent(from)}` : ''}&path=${encodeURIComponent(path)}&${'head' in pin ? `head=${pin.head}` : `old=${pin.oldId}&new=${pin.newId}`}`), signal),

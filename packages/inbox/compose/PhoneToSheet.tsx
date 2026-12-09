@@ -13,10 +13,10 @@ import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEven
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
-import { whenTime } from '../format';
 import { Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineChips } from './MachineSwitch';
+import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -60,13 +60,11 @@ export function PhoneToSheet({
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // Each opening starts with no filter, on the machine To's pick is on.
   useEffect(() => {
     if (!open) return;
     setQuery('');
     setChosen(opensOn ?? HERE);
-    setExpanded(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const all = useMemo<readonly ToMachine[]>(
@@ -75,7 +73,7 @@ export function PhoneToSheet({
   );
   const typing = query.trim() !== '';
   const parts = inParts(all);
-  const items = useMemo(() => toItems({ machines: all, chosen, query, expanded, current: start?.current ?? null }), [all, chosen, query, expanded, start?.current]);
+  const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
   const options = useMemo(() => items.filter(pickable), [items]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.
   const [hlKey, setHlKey] = useState<string | null>(null);
@@ -96,7 +94,6 @@ export function PhoneToSheet({
   const pick = (option: ToItem | undefined) => {
     if (option?.type === 'start') onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
-    else if (option?.type === 'more') setExpanded((had) => new Set([...had, option.machine.key]));
   };
   const onKey = (event: ReactKeyboardEvent) => {
     if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
@@ -164,20 +161,6 @@ export function PhoneToSheet({
             if (item.type === 'missing') {
               return <SheetRow key={item.key} host={item.agent} title={item.name} disabled end={<span className="ib-cp-stend">Not on {item.machine.name}</span>} attrs={{ 'data-compose-start-missing': item.agent }} />;
             }
-            if (item.type === 'more') {
-              return (
-                <SheetRow
-                  key={item.key}
-                  id={optionId(i)}
-                  lead={<Icon name="chevD" size={16} />}
-                  title={`${item.count} more running`}
-                  quiet
-                  highlighted={i === hl}
-                  attrs={{ 'data-compose-more-running': item.machine.key }}
-                  onClick={() => pick(item)}
-                />
-              );
-            }
             const on = toItemOn(item, selected, typing) || (item.type === 'session' && !!checked?.has(item.key));
             const check = on && <Icon name="check" size={18} className="ib-sheet-check" />;
             if (item.type === 'start') {
@@ -201,7 +184,8 @@ export function PhoneToSheet({
             }
             const { target } = item.row;
             const agent = hostLabel(target.host, target.runtime);
-            const time = target.started_at ? whenTime(target.started_at) : null;
+            // Where it lives, working, or when it started: what the computer's list says (toRowWhen.ts).
+            const when = toRowWhen(target, parts);
             const asleep = item.machine.asleep;
             const state = parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null;
             const add = onAdd && !on && !asleep && (
@@ -229,13 +213,13 @@ export function PhoneToSheet({
                 agent={target.session}
                 // A session with a title leads with it and names its agent under it; one without is its agent.
                 title={target.label ?? agent}
-                detail={[target.label ? agent : null, target.project.name, time].filter(Boolean).join(' · ')}
+                detail={[target.label ? agent : null, target.project.name, when?.words].filter(Boolean).join(' · ')}
                 selected={on}
                 highlighted={i >= 0 && i === hl}
                 // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
                 disabled={asleep}
                 end={check || (add ? <>{state}{add}</> : state)}
-                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}`}
+                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${toRowWhenSpoken(when)}`}
                 attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': item.machine.key, 'data-session-label': target.label ? '' : undefined }}
                 onClick={() => pick(item)}
               />

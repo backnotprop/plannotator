@@ -25,6 +25,7 @@ import type { InboxSteps } from "./inbox-steps";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
 import type { InboxInitiative } from "./inbox-initiatives";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "./inbox-scheduled-types";
+import type { InboxListRowSuper, InboxSuperEventMeta } from "./inbox-super-types";
 import type { InboxPictureItPage } from "./picture-it-page";
 import type { InboxReviewVerdictRecord } from "./inbox-review";
 import type { InboxReviewSource } from "./inbox-reviews";
@@ -39,6 +40,7 @@ import { INBOX_T3_HOST, isT3ThreadId, type InboxT3Status, type InboxT3WaitReason
 // The attachment shapes and file rules (step 2) live in their own module and
 // reach the Inbox through this published entry, so core's export map is unchanged.
 export * from "./inbox-attachments";
+export * from "./inbox-super-types";
 export * from "./inbox-open-in";
 export * from "./inbox-file-missing-words";
 export * from "./inbox-delivery";
@@ -90,7 +92,7 @@ export { ulid } from "./ulid";
 import { ulid } from "./ulid";
 
 /** `upl`: a file the person uploaded for a message; `drf`: a draft of one (compose); `crd`: a Board card; `stp`: a session's steps in a thread; `ini`: a Board initiative; `lch`: a launch (an agent started from the Inbox); `sch`: a routine. */
-export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch";
+export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch" | "sev";
 
 export function inboxId(prefix: InboxIdPrefix, now?: number): string {
   return `${prefix}_${ulid(now)}`;
@@ -119,8 +121,10 @@ const ID_RE: Record<InboxIdPrefix, RegExp> = {
   cmb: /^cmb_[0-9A-HJKMNP-TV-Z]{26}$/,
   /** A Board initiative (packages/core/inbox-initiatives.ts). */
   ini: /^ini_[0-9A-HJKMNP-TV-Z]{26}$/,
-  /** A routine (packages/server/inbox-scheduled.ts). */
+  /** A routine or Super Thread (packages/server/inbox-scheduled.ts, inbox-super.ts). */
   sch: /^sch_[0-9A-HJKMNP-TV-Z]{26}$/,
+  /** One Super Thread activity ledger record (packages/server/inbox-super-ledger.ts). */
+  sev: /^sev_[0-9A-HJKMNP-TV-Z]{26}$/,
 };
 
 export function isInboxId(prefix: InboxIdPrefix, value: unknown): value is string {
@@ -292,6 +296,8 @@ export interface InboxProject {
   merged_into?: string;
   /** The project this one's last undone combine went into: Tidy does not suggest the pair again. */
   separated_from?: string;
+  /** Internal backing project (e.g. Super Threads without a bound repo): omitted from the sidebar Projects list. */
+  hidden?: true;
 }
 
 /**
@@ -1048,6 +1054,8 @@ export interface InboxMessage {
   scheduled_run?: InboxScheduledRun;
   /** An agent's `routine` change, posted as that agent in the thread it called from. */
   scheduled_change?: InboxScheduledChange;
+  /** Surfaced event metadata from a Super Thread (inbox-super-types.ts). */
+  super_event?: InboxSuperEventMeta;
   /**
    * On the root of a thread the person started: who gave it its name, the
    * thread chip (approval "inbox-agent-names-own-thread"). The person may name
@@ -1709,6 +1717,8 @@ export interface InboxRun {
   turn_error?: true;
   /** `failed` with nothing the Inbox can start again (an agent T3 Code runs, that never reached the Inbox): no Try again. */
   no_retry?: true;
+  /** `stopped` in the background: a reply waits, as the Inbox just started and its old process may still run. Rex's is `rex.held`. Additive. */
+  held?: "may_run";
   /** With `untrusted`: the folder is the home folder, which is never trusted (the how-to says to start inside it). */
   home_folder?: true;
   /** With `untrusted`: trust here would cover home (a repo rooted there) or the folder is `/`; the how-to says to start in a project with its own repo. Wins over `home_folder`, which home in such a repo carries too, for a window that predates this. */
@@ -2544,6 +2554,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * (packages/inbox/held.ts `routineRunsEnter`). It counts nothing and notifies nothing. Absent otherwise and from an older Inbox.
    */
   scheduled_running?: true;
+  /** Super Thread metadata for rows surfaced by an event-triggered or unified Super Thread (inbox-super-types.ts). */
+  super?: InboxListRowSuper;
   /**
    * The window's own drawing (approval "inbox-multi-select"): the thread is in a Combine still waiting for its new
    * thread, so the row says "Combining…". No server sends it.
@@ -4851,6 +4863,12 @@ export interface InboxPromptsSettings {
      */
     mcp?: { room: number; rooms: Record<InboxMcpTier, number>; dropped: InboxMcpTier[]; reminder_dropped: InboxMcpTier[] };
   };
+  /**
+   * How agents write to you (config.json `inboxWritingStyle`): `text` the text in effect ('' off), `own` whether the
+   * person chose it (false: the default, never changed), `default` Plannotator's sentence, `max` the cap. Absent from
+   * an older Inbox.
+   */
+  writing_style?: { text: string; own: boolean; default: string; max: number };
 }
 
 export interface InboxRulesUnsent {
@@ -4871,6 +4889,8 @@ export interface InboxPromptsChange {
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
   };
   guide?: string | null;
+  /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */
+  writing_style?: string | null;
 }
 
 /** Who turns a voice clip into text: Codex's ChatGPT login, or an OpenAI API key. */

@@ -63,14 +63,22 @@ export type MessageBodyData = {
   /** A file the message names opens beside the thread (approval "inbox-file-refs-open-viewer"). */
   fileRefs: boolean;
   acts: MessageActsRef;
+  /** Only this question's card (the thread's questions view, thread/QuestionsOnly.tsx): nothing else of the message. */
+  only?: string;
 };
+
+/** A message's action items as its checklist card (the body's, and the questions view's). */
+export function drawActionItems(d: MessageBodyData, records: readonly InboxQuestion[]) {
+  const id = d.message.id;
+  return <ActionChecklist actions={[...records]} agent={d.name} refRepo={d.refRepo} author={d.message.author} readOnly={!d.live} onMark={(action, mark) => d.acts.current.markAction(id, action.key, mark)} />;
+}
 
 export function drawMessageBody(d: MessageBodyData) {
   // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
   const far = farChangeMessage(d.message, d.farMachine);
   const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far;
   // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
-  if (message.swarm_plan) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
+  if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);
 }
 
@@ -82,7 +90,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   const at = (key: string) => questions.findIndex((q) => q.key === key);
   return (
     <>
-      {message.review_anchor && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
+      {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
       <MessageBody
         message={message}
         sentAnswers={d.sentAnswers}
@@ -104,6 +112,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         onOpenOptionSet={(key, image, choice) => acts.current.openOptionSet(id, key, image, choice)}
         onTryPrototype={isAgent ? (key) => acts.current.tryPrototype(id, key) : undefined}
         readOnly={d.readOnly}
+        onlyQuestion={d.only}
         movedThread={d.movedThread}
         answers={d.answers}
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
@@ -127,7 +136,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           isAgent && (message.actions?.length ?? 0) > 0
             ? {
                 recordFor: (block) => actionForBlock(message.body, message.actions, block),
-                render: (records) => <ActionChecklist actions={records} agent={d.name} refRepo={d.refRepo} author={message.author} readOnly={!d.live} onMark={(action, mark) => acts.current.markAction(id, action.key, mark)} />,
+                render: (records) => drawActionItems(d, records),
               }
             : undefined
         }

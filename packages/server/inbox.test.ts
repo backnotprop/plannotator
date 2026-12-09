@@ -16,7 +16,7 @@ import { packApp } from "@plannotator/shared/packed-app";
 import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-diff-assets";
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
 import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
@@ -495,11 +495,12 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     }
     // The Inbox-only `Stopped:` / `Holds up:` lines ride send_message's `body`
     // field (a field description reaches the model whole).
-    const bodySchema = (tools.tools.find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
+    // (The person's writing style, on by default, rides there too: taken out, the field is the off words.)
+    const bodySchema = (inboxToolsWithoutStyle(parseInboxToolList(tools)).find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
     expect(bodySchema.description).toBe(SEND_BODY_DESCRIPTION);
     // The `plannotator_inbox` tool words `body` shortly (Pi and OpenCode send it with every request): a
     // question block the store reads, the Inbox-only lines, and `plannotator inbox --help` for the rest.
-    const agentTool = inboxAgentTool(parseInboxToolList({ tools: tools.tools }))!;
+    const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
     for (const part of [":::question-multi", ":::question-text", "never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work>`", "Recommended:"]) expect(agentBody).toContain(part);

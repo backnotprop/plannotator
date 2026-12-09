@@ -40,7 +40,8 @@ import type { InboxProject } from "@plannotator/core/inbox-types";
 import { inboxPullIsOpen, inboxPullRepoKey, type InboxPull } from "@plannotator/core/inbox-types";
 import { runGitDiff, type GitCommandOptions, type ReviewGitRuntime } from "@plannotator/shared/review-core";
 import { INBOX_UNREPORTED_BRANCHES_MAX } from "@plannotator/core/inbox-branch-reports";
-import { BRANCH_DIFF_MAX_BYTES, BranchDiffTooLarge, branchBaseName, offlineGit, OFFLINE_GIT_TOO_OLD, readBranchDiffFrom, readDefaultBranch, readUnreportedBranches, UNREPORTED_SCAN_MAX } from "./inbox-branch-reports";
+import { BRANCH_DIFF_MAX_BYTES, BranchDiffTooLarge, offlineGit, OFFLINE_GIT_TOO_OLD, readBranchDiffFrom, readDefaultBranch, readUnreportedBranches, UNREPORTED_SCAN_MAX } from "./inbox-branch-reports";
+import { readBranchLastCommit, reviewBaseName } from "./inbox-review-where";
 
 /** A branch diff past its cap (the route says so with a 413). */
 export { BranchDiffTooLarge };
@@ -288,13 +289,19 @@ export function createInboxLocalWork(options: InboxLocalWorkOptions) {
      * Null: the folder is not a repository here. Throws a sentence when git could not read it, `BranchDiffTooLarge` past
      * `BRANCH_DIFF_MAX_BYTES`.
      */
-    async diff(project: InboxProject, branch: string | null, last = false): Promise<InboxLocalDiffAnswer | null> {
+    async diff(project: InboxProject, branch: string | null, last = false, pickedBase: string | null = null): Promise<InboxLocalDiffAnswer | null> {
       const git = localWorkGit(runtime);
       const repo = await repoOf(git, project.root);
       if (!repo) return null;
+      // New review's Branch row: a branch's last commit, by ref, checked out or not.
+      if (branch && last) {
+        const patch = await readBranchLastCommit(git, repo.top, branch);
+        return { project_id: project.id, kind: "last", branch, base: `${branch}~1`, patch, ahead: null };
+      }
       if (branch) {
-        const defaultRef = await readDefaultBranch(git, repo.top);
-        const base = branchBaseName(defaultRef);
+        // `pickedBase`: a local branch's full ref the route checked (inbox-review-where.ts); none: the default branch.
+        const defaultRef = pickedBase ?? (await readDefaultBranch(git, repo.top));
+        const base = reviewBaseName(defaultRef);
         const patch = await readBranchDiffFrom(git, repo.top, defaultRef, `refs/heads/${branch}`).catch((cause: unknown) => {
           if (cause instanceof BranchDiffTooLarge) throw cause;
           throw new Error(`git couldn't read ${branch}'s diff against ${base} in this project's folder.`);

@@ -50,7 +50,7 @@ export const CodeFilePicker: React.FC<{
 							type="button"
 							role="menuitem"
 							onClick={() => onPick(m)}
-							className="w-full text-left px-3 py-1.5 text-sm font-mono hover:bg-muted hover:text-primary transition-colors truncate"
+							className="w-full text-left px-3 py-1.5 text-sm font-mono hover:bg-foreground/8 hover:text-primary transition-colors truncate"
 							title={m}
 						>
 							{m}

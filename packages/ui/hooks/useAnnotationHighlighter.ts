@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, useCallback, type RefObject } from 'react'
 import Highlighter from '@plannotator/web-highlighter';
 import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../types';
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
+import { metaOutOfTablePopout } from '../components/blocks/tablePopoutMarks';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
 import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
@@ -1929,9 +1930,10 @@ export function useAnnotationHighlighter({
       // Store positions as if a host's `belowTitle` slot were not there, so
       // its contents never renumber a comment's parent element (identity
       // when the document has no slot). See utils/belowTitleSlot.
+      // A selection in the opened table is stored against the inline table's same words (it is gone on reload).
       for (const created of sources) {
-        const startMeta = metaWithoutBelowTitle(containerRef.current, created.startMeta, 'start');
-        const endMeta = metaWithoutBelowTitle(containerRef.current, created.endMeta, 'end');
+        const startMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.startMeta), 'start');
+        const endMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.endMeta), 'end');
         if (startMeta !== created.startMeta) created.startMeta = startMeta;
         if (endMeta !== created.endMeta) created.endMeta = endMeta;
       }

@@ -105,7 +105,14 @@ function world(steps: unknown[], options: { pace?: number; resume?: GenerationIn
     resolveSymbol: async (name) => (name === "computeBackoff" ? { status: "found", path: "src/retryPolicy.ts", line: 1 } : { status: "missing" }),
     checkMermaid: async () => ({ ok: true, checked: true }),
   };
-  const log = () => (existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+  // The stub agent appends a line at a time while the test reads: a last line caught half written is left for the
+  // next read (a poll reading mid-write used to throw "Unexpected EOF").
+  const log = () => {
+    if (!existsSync(logPath)) return [];
+    const text = readFileSync(logPath, "utf8");
+    const whole = text.endsWith("\n") ? text : text.slice(0, text.lastIndexOf("\n") + 1);
+    return whole.split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as Record<string, any>);
+  };
   return { input, deps, log, permissions, offered };
 }
 

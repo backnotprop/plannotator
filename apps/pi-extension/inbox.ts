@@ -548,7 +548,7 @@ export function registerPiInbox(
 	/** The on-disk version the session was last told about (#2085's message, once per version). */
 	let notifiedOnDisk: string | null = null;
 	let activationSettled = false;
-	/** The tool is active in this instance's session (an interactive UI): only then is there a reminder to give. */
+	/** This instance activated the tool for its session (an interactive UI); a turn's own tool list decides the rest (`toolInTurn`). */
 	let toolActive = false;
 	/** The reminder is already in the session's current path; set from the branch at session start and /tree. */
 	let reminderDelivered = false;
@@ -788,8 +788,22 @@ export function registerPiInbox(
 	// threads (`sessionThreads`, bounded, never starting the Inbox), so the
 	// thread ids come from the Inbox, not from the summary: the Claude Code
 	// mod's compact hook, here.
+	/**
+	 * The tool is in the session's active tools for this turn. A host may take it out after the start (its own
+	 * `setActiveTools` list, #4745): then neither the briefing nor the reminder goes in, and both wait for a turn that
+	 * has it again. A Pi without `getActiveTools`, or one that throws, leaves `toolActive` to decide, as before.
+	 */
+	const toolInTurn = (): boolean => {
+		if (!toolActive) return false;
+		try {
+			const active: unknown = pi.getActiveTools();
+			return Array.isArray(active) ? active.includes(spec.name) : true;
+		} catch {
+			return true;
+		}
+	};
 	const offMessage = (agentCtx: ExtensionContext | null) => {
-		if (!toolActive) return undefined;
+		if (!toolInTurn()) return undefined;
 		const off = offNow(agentCtx ?? ctx);
 		if (off === toldOff) return undefined;
 		toldOff = off;
@@ -808,7 +822,7 @@ export function registerPiInbox(
 			if (told || offNow(agentCtx ?? ctx)) return told;
 			await historySettled;
 			const reminderText = reminderOf();
-			if (!reminderText || !toolActive || reminderDelivered) return undefined;
+			if (!reminderText || reminderDelivered || !toolInTurn()) return undefined;
 			reminderDelivered = true;
 			let content = reminderText;
 			if (afterCompaction) {

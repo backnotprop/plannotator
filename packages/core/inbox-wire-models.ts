@@ -30,6 +30,11 @@ export interface ListTagsFields {
   tags?: (InboxInitiative & { machines?: Record<string, string>; look?: InboxTagLook })[];
   /** "Show tag colors" and the person's own colours. Absent from an Inbox before tag colours. */
   tag_colours?: InboxTagColours;
+  /**
+   * The person has used tags, once and for good (server inbox-tags-used.ts): the window offers Add tag everywhere.
+   * Absent from an older Inbox (and the phone's): the window then reads it from the tags it sees.
+   */
+  tags_used?: boolean;
 }
 
 export interface ProjectFolder extends InboxProject {

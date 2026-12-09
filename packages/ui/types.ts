@@ -218,50 +218,10 @@ export interface HtmlElementContext {
   sourceName?: string;
 }
 
-export type AlertKind = 'note' | 'tip' | 'warning' | 'caution' | 'important';
-
-export interface Block {
-  id: string;
-  type: 'paragraph' | 'heading' | 'blockquote' | 'list-item' | 'code' | 'hr' | 'table' | 'html' | 'directive' | 'math';
-  content: string; // Plain text, or raw (unsanitized) HTML for type === 'html'
-  level?: number; // For headings (1-6) or list indentation
-  language?: string; // For code blocks (e.g., 'rust', 'typescript')
-  checked?: boolean; // For checkbox list items (true = checked, false = unchecked, undefined = not a checkbox)
-  ordered?: boolean; // For list items: true when source marker was \d+.
-  orderedStart?: number; // For ordered list items: integer parsed from the marker (e.g. 5 for "5.")
-  alertKind?: AlertKind; // For blockquotes starting with [!NOTE] / [!TIP] / etc.
-  directiveKind?: string; // For directive containers (e.g. ':::note' → 'note')
-  /**
-   * Set on a GFM footnote definition (`[^label]: …`, with its indented
-   * continuation lines): the label as written. The block is a 'paragraph'
-   * whose `content` is the definition's source, marker included, so a surface
-   * that does not draw footnotes shows it as written. Footnote-aware surfaces
-   * (`utils/footnotes.ts`) draw it in the notes list at the end instead.
-   */
-  footnoteLabel?: string;
-  order: number; // Sorting order
-  startLine: number; // 1-based line number in source
-  blankLinesBefore?: number; // Paragraph only, with parse option keepBlankLines: the blank lines (2+) typed before it
-  sourceLineCount?: number; // Number of source lines consumed when it differs from content lines
-  /**
-   * Line offset a diagram comment's `sourceLine` is measured from, when it
-   * differs from `startLine`. A ```mermaid fence in a document has its opening
-   * line ABOVE the diagram's first line, so `startLine` is the right offset
-   * there and this stays unset. A whole-file diagram source (.mmd/.dot) has no
-   * fence: its first line IS document line 1, so it sets 0 here while
-   * `startLine` keeps naming the block's own first line for the export's
-   * `(lines a–b)` label.
-   */
-  diagramSourceLineOffset?: number;
-  /**
-   * Set on a whole-file code document (`renderAs: "code"`, see
-   * `codeDocumentBlocks`): the document line of `content`'s first character.
-   * The file is ONE block, so a comment's line label is counted from its
-   * position inside `content`, not the block's span (which would name every
-   * line). Unset everywhere else, so other labels stay as they were.
-   */
-  contentStartLine?: number;
-}
+// A document's block and its alert kind live with the parser in core
+// (`@plannotator/core/markdown-blocks`); exported here as they always were.
+import type { AlertKind, Block } from '@plannotator/core/markdown-blocks';
+export type { AlertKind, Block };
 
 export interface DiffResult {
   original: string;

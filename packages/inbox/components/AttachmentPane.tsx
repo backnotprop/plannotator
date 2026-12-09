@@ -30,6 +30,7 @@ import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHig
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
 import { InboxApiError, type AttachmentView } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
+import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, selectionOnPhrase, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
 import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNavigation';
@@ -70,7 +71,8 @@ import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
-import { scrollerOf, fileFootRow } from './fileScroller';
+import { scrollerOf } from './fileScroller';
+import { useFileFootVar } from '../thread/fileFootVar';
 export { fileFootRow, FILE_FOOT_ROW } from './fileScroller';
 import { CONTENTS_RAIL_MIN_PANE_WIDTH as RAIL_MIN_PAGE_WIDTH } from '@plannotator/ui/utils/annotationHelpers';
 import { ContentsPanel, type ContentsButtonMode } from './ContentsPanel';
@@ -101,8 +103,8 @@ import { fileCardBody, type Notice } from './Markup';
 import { isWordlessMarkup, MARKUP_ONLY_TEXT, markupOf } from '../markup';
 import { useShortcutScope } from '../panes/scope';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
-import { ShortcutHint, withShortcut } from '../shortcuts/hint';
-import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
+import { ShortcutHint } from '../shortcuts/hint';
+import { ViewHead } from './ViewHead';
 import { inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { escapeRung, type EscapeRung } from '../escapeLadder';
 import { Tip } from './Tip';
@@ -375,6 +377,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const viewerRef = useRef<ViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const source = useInboxFileSource();
+  const stage = useFileStage(source); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
   const pictures = useCommentPictures();
   const suggestion = source.suggestion?.(attachment) ?? null;
 
@@ -399,26 +402,22 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     setTooLarge(false);
     setError(null);
     setUnanchored(new Set());
+    // Kept or read ahead: drawn once the step's frame has painted (a long render never inside the click), then checked again in idle time.
+    const kept = readsText ? stage.drawKept(attachment, effectiveVersion, setView) : null;
+    if (kept) return kept;
     if (!readsText) return;
-    source
-      .view(attachment, effectiveVersion)
-      .then(async (next) => {
-        // Its code's grammars and KaTeX are chunks loaded on first use (#2593): the file draws once they are in,
-        // so its code paints highlighted and its math typeset, never plain first (threadDrawReady.ts).
-        await attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, next.text), attachment.name, next.text, next.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
-        if (!cancelled) setView(next);
-      })
+    stage
+      .read(attachment, effectiveVersion)
+      .then((next) => !cancelled && setView(next))
       .catch((cause) => {
         if (cancelled) return;
         if (cause instanceof InboxApiError && cause.code === 'attachment_too_large') setTooLarge(true);
         else setError(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.');
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => void (cancelled = true);
     // A changed file on disk (a new hash) reads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, source]);
+  }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, stage]);
 
   useEffect(() => setSelectedId(props.focusId), [props.focusId, attachment.id]);
 
@@ -604,6 +603,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // The image viewer's "⌘ + scroll to zoom" hint shows once while the pane is open, not once per file (#2127).
   const wheelHint = useRef<WheelHintGate>({ shown: false }).current;
   const remember = (id: string, patch: FileMemory) => memory.current.set(id, { ...memory.current.get(id), ...patch });
+  const stepVersion = (file: InboxAttachmentState) => (file.unavailable !== null ? 'sent' : (memory.current.get(file.id)?.version ?? 'current'));
+  useStageNeighbours(stage, multi ? steps : [], index, { attachment, version: effectiveVersion }, readsText ? view?.attachment.id === attachment.id : kind !== 'image', stepVersion);
   /** How the last step was asked for, so focus lands in the right place once the next file is in. */
   const pendingStep = useRef<StepSource | null>(null);
   /** Which of the option card's arrows asked for the step in flight, so focus can go back to it. */
@@ -721,30 +722,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     }
   }, [full]);
   // An image's or a film's comment row (a phone's "Comment at" button for a film) stays at the file's foot in full screen: the chip and a phone's toolbar sit above it.
-  useEffect(() => {
-    const section = sectionRef.current;
-    if (!full || !section || (kind !== 'image' && kind !== 'video' && kind !== 'audio' && !(kind === 'html' && hasComposer))) return;
-    const place = () => {
-      const row = fileFootRow(section);
-      // The layout height (offsetHeight), not the box on screen: a card flying into the corner control is scaled down.
-      section.style.setProperty('--ib-fvfoot', `${row ? row.offsetHeight : 0}px`);
-    };
-    place();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-    const mutations = new MutationObserver(() => {
-      place();
-      const row = fileFootRow(section);
-      if (row && observer) observer.observe(row);
-    });
-    mutations.observe(section, { childList: true, subtree: true });
-    const row = fileFootRow(section);
-    if (row && observer) observer.observe(row);
-    return () => {
-      observer?.disconnect();
-      mutations.disconnect();
-      section.style.removeProperty('--ib-fvfoot');
-    };
-  }, [full, attachment.id, kind, hasComposer]);
+  useFileFootVar(sectionRef, full && (kind === 'image' || kind === 'video' || kind === 'audio' || (kind === 'html' && hasComposer)), `${attachment.id}:${kind}`);
   const fullViewPeekId = `ib-fvpeek-${useId().replace(/:/g, '')}`;
   /** A phone's position in the Comments sheet's foot: its peek is the bottom sheet, drawn in the Inbox's root. */
   const phonePosRef = useRef<HTMLButtonElement>(null);
@@ -2387,22 +2365,23 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         // The page names the file in its own bars (paneHost.tsx): the row is kept, closed (the grid's first row).
         <div aria-hidden="true" data-host-head="">{folded && hasPanel && inHostSlot(hosted.comments, commentsButton)}</div>
       ) : (
-        <div className="ib-vhead">
-          {/* With more than one file the bar under the file names it. */}
-          {!multi && (
-            <span className="ib-fn" data-header-name="">
-              <FileName name={attachment.name} />
-            </span>
-          )}
-          <span className="ib-from" data-header-from="">
-            {isVideo && inboxVideoMeta(attachment)
+        <ViewHead
+          name={attachment.name}
+          showName={!multi}
+          from={
+            isVideo && inboxVideoMeta(attachment)
               ? inboxVideoMeta(attachment)
               : // An image the message's text shows: whose message, and when (approval "inbox-image-viewer").
                 inline
                 ? `${props.fromPerson ? 'You' : props.agent} · ${sentAt}`
-                : `from ${props.agent} in ${props.projectName}`}
-          </span>
-          <span className="ib-sp" />
+                : `from ${props.agent} in ${props.projectName}`
+          }
+          folded={folded}
+          fullLocked={!!props.fullLocked}
+          onKeepView={() => props.onKeepView?.()}
+          onFull={() => toggleFull()}
+          onClose={close}
+        >
           {isHtml && !props.readOnly && !linkedTop && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
           {props.pin && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" />}
           <ReuseButton file={attachment} surface="pane" version={effectiveVersion} />
@@ -2417,30 +2396,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             </Tip>
           )}
           {folded && hasPanel && commentsButton}
-          {!props.fullLocked && (
-            // The view's two parts (fileView.ts), the one shown pressed. This header shows only while the file is side by side.
-            <div className="ib-seg ib-viewseg" role="group" aria-label="View" data-view-switch="">
-              <Tip content="Side by side: files open beside the thread until you choose again">
-                <button type="button" className="ib-seg-o" aria-pressed="true" data-on="" onClick={() => props.onKeepView?.()} aria-label={folded ? 'Side by side' : undefined} data-view-side="">
-                  <Icon name="sideBySide" size={14} />
-                  {!folded && 'Side by side'}
-                </button>
-              </Tip>
-              {/* F names full screen here (approved hint placement); the key, unlike this button, saves nothing. */}
-              <Tip content={withShortcut('Full screen: files open this way until you choose again', { scope: inboxThreadShortcuts, action: 'fullScreen' })}>
-                <button type="button" className="ib-seg-o" aria-pressed="false" onClick={() => toggleFull()} aria-label={folded ? 'Full screen' : undefined} data-full-screen-toggle="">
-                  <Icon name="frame" size={14} />
-                  {!folded && 'Full screen'}
-                </button>
-              </Tip>
-            </div>
-          )}
-          <Tip content="Close">
-            <button type="button" className="ib-iconbtn" onClick={close} aria-label={`Close ${attachment.name}`}>
-              <Icon name="x" />
-            </button>
-          </Tip>
-        </div>
+        </ViewHead>
       )}
       {props.onOpenLatestDiagram ? (
         <div className={full ? 'ib-fvver' : 'ib-changed'} role="status">
@@ -2648,7 +2604,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               // A phone in full screen and a touch tablet: the pane's follow swipe (above); elsewhere a touch screen's swipe at Fit.
               onSwipe={multi && !(full && phone) && !touch.tablet ? (dir) => step(dir, 'key') : undefined}
               edgesRef={imageEdges}
-              onShown={swipe.settle}
+              onShown={() => { swipe.settle(); stage.shown(); }}
               wheelHint={wheelHint}
               suggestion={suggestion?.comment}
               onSelect={setSelectedId}
@@ -2662,7 +2618,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               steps={steps}
               index={index}
               area={docAreaRef}
-              urlOf={(file) => source.imageUrl(file, file.unavailable !== null ? 'sent' : (memory.current.get(file.id)?.version ?? 'current'))}
+              urlOf={(file) => viewerImageUrl(source.imageUrl(file, stepVersion(file)), file, stepVersion(file))}
             />
           )}
           {isVideo && (

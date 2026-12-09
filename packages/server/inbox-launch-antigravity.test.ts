@@ -7,10 +7,14 @@
  * is still woken, stopped and resumed after it goes off, and its line never reads missing; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
  * reply during a turn waits for it; Stop is `session/cancel` then stdin (no `session/close`); the next reply runs a new
- * `agy acp` that loads the session with the same identity; an agy that ignores the passed server and runs the person's
- * own `plannotator-inbox` entry (as the real one was seen to), or runs both, still has every Inbox MCP server file under
- * the started session on this Inbox (the identity is in agy's own env, which they inherit); signed out and too old are one plain line; an approval is
- * the permission card, answered by ACP's option kinds, unknown options never picked; the session's own title names it.
+ * `agy acp` that loads the session with the same identity; an agy that runs both the passed server and the person's
+ * own `plannotator-inbox` entry (as agy 1.5.26 does), or only the person's own, still has every Inbox MCP server file
+ * under the started session on this Inbox (the identity is in agy's own env, which they inherit); signed out and too old
+ * are one plain line; an approval is the permission card (agy's real command shape reads as one command with its
+ * purpose), answered by ACP's option kinds, unknown options never picked, but the Inbox's own tool (agy's real MCP call
+ * shape, on the Inbox's server) is allowed with no card and a replayed call asks nothing; full permissions put agy's
+ * skip flag on argv (start and resume), an agy that refuses it starts again without it and stays full, its requests
+ * allowed with no card, one too long to show included; the session's own title names it.
  * No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -22,7 +26,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { inboxAgentsGroup } from "./inbox-agents-list";
-import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
+import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf, findAgy } from "./inbox-launch-antigravity";
 import { ANTIGRAVITY_DECLINED_NOTE, antigravityDecision } from "./inbox-launch-antigravity-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -47,7 +51,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean; login?: Record<string, string> } = {}) {
+function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchOn?: boolean; login?: Record<string, string>; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   // The testing switch (antigravityLaunchOn): on unless a test says otherwise, read when To asks.
@@ -62,7 +66,7 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchO
   const dataDir = join(root, "data");
   const folder = join(root, "project");
   for (const dir of [home, dataDir, folder]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.fullPermissions !== undefined ? { fullPermissions: options.fullPermissions } : {}) } }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -363,7 +367,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     return { host: filed.agent_host, session: filed.agent_session, dataDir: env.PLANNOTATOR_DATA_DIR };
   };
 
-  test("as the real agy: the passed MCP server is ignored and the person's own entry runs; it still files under the started session, on this Inbox, after a resume too", async () => {
+  test("an agy that ignores the passed MCP server and runs only the person's own entry: it still files under the started session, on this Inbox, after a resume too", async () => {
     const t = setup({ state: { ignorePassedMcp: true, ownMcpServers: [ownEntry] } });
     const root = await t.send("First job.");
     const ref = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
@@ -384,13 +388,13 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     expect(servedBy(resumed.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
   }, 30_000);
 
-  test("an agy that runs both the passed server and the person's own entry: both file under the started session, on this Inbox", async () => {
+  test("as agy 1.5.26: the passed server and the person's own entry both run (the passed one suffixed): both file under the started session, on this Inbox", async () => {
     const t = setup({ state: { ownMcpServers: [ownEntry] } });
     const root = await t.send("First job.");
     const ref = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
     const session = t.store.message(root.id)!.to!.session;
     const both = await until("both ran", () => (t.fake.mcp().length === 2 ? t.fake.mcp() : null));
-    expect(both.map((m) => m.source).sort()).toEqual(["own", "passed"]);
+    expect(both.map((m) => [m.source, m.name])).toEqual([["own", "plannotator-inbox"], ["passed", "plannotator-inbox_d3e4112e"]]);
     for (const m of both) expect(servedBy(m.env, ref)).toEqual({ host: "antigravity", session, dataDir: t.dataDir });
     await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
   }, 30_000);
@@ -468,7 +472,11 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const question = await t.card(root.id);
     expect(question.q.prompt).toBe("Antigravity wants to run a command");
     expect(question.q.choices.map((c) => c.label)).toEqual(["Allow once", "Deny"]);
-    expect(t.store.message(question.id)!.body).toContain("touch approved.txt");
+    // agy's real command input ({ CommandLine, WaitMsBeforeAsync, toolSummary }) is one command, its summary the purpose.
+    const body = t.store.message(question.id)!.body;
+    expect(body).toContain("touch approved.txt");
+    expect(body).toContain("Purpose: Create the approval marker");
+    expect(body).not.toContain("WaitMsBeforeAsync");
     t.answer(question, INBOX_PERMISSION_ALLOW_ONCE);
     expect((await t.permissionAnswer()).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
 
@@ -501,9 +509,176 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const pid = t.fake.starts()[0]!.pid;
     await until("the process ended", () => !t.fake.alive(pid));
   }, 20_000);
+
+  const permissionAnswers = (t: ReturnType<typeof setup>) => t.fake.answers().filter((call) => call.method === "session/request_permission").map((call) => call.result);
+  const cardCount = (t: ReturnType<typeof setup>, rootId: string) => t.store.threadMessageIds(rootId).filter((id) => t.store.questionsOf(id).length > 0).length;
+
+  const allowed = { outcome: { outcome: "selected", optionId: "allow" } };
+  /** No agent message at all in the thread: no card, no declined note, no other note. */
+  const agentMessages = (t: ReturnType<typeof setup>, rootId: string) => t.store.threadMessageIds(rootId).filter((id) => t.store.message(id)!.author.kind === "agent").length;
+
+  test("the Inbox's own tool in agy's real MCP shape (ServerName plannotator-inbox or its suffixed second, ToolName the action) is allowed once with no card, a long input included", async () => {
+    for (const inboxTool of [{}, { server: "plannotator-inbox_d3e4112e", tool: "read_thread", args: { thread_id: "t-1" } }, { args: { body: "y".repeat(9_000) } }]) {
+      const t = setup({ state: { inboxTool } });
+      const root = await t.send("Send it: INBOXTOOL");
+      expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+      expect(agentMessages(t, root.id)).toBe(0);
+    }
+  }, 30_000);
+
+  test("an Inbox action on another MCP server is the card, as any tool", async () => {
+    const t = setup({ state: { inboxTool: { server: "other-server" } } });
+    const root = await t.send("Send it: INBOXTOOL");
+    const question = await t.card(root.id);
+    expect(t.store.message(question.id)!.body).toContain("other-server");
+    expect(permissionAnswers(t)).toEqual([]);
+  });
+
+  test("agy 1.5.25's shape (the server passed in session/new only: name mcp_plannotator-inbox_<tool>, kind other) is the Inbox's own tool: allowed once with no card, with arguments or none", async () => {
+    for (const inboxTool of [{ named: true }, { named: true, tool: "send_message", args: { body: "Done.", thread_id: "t-1" }, summary: "Reply in the thread" }]) {
+      const t = setup({ state: { inboxTool } });
+      const root = await t.send("Read it: INBOXTOOL");
+      expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+      expect(agentMessages(t, root.id)).toBe(0);
+    }
+  }, 30_000);
+
+  test("another server's tool in agy 1.5.25's shape is the card, named by agy's tool name with its whole input", async () => {
+    const t = setup({ state: { inboxTool: { named: true, server: "github", tool: "create_issue", args: { owner: "harbor" }, summary: "Open an issue" } } });
+    const root = await t.send("Open one: INBOXTOOL");
+    const question = await t.card(root.id);
+    const body = t.store.message(question.id)!.body;
+    for (const value of ["mcp_github_create_issue", "owner", "harbor", "Open an issue"]) expect(body).toContain(value);
+    expect(permissionAnswers(t)).toEqual([]);
+    t.answer(question, INBOX_PERMISSION_DENY);
+    expect((await t.permissionAnswer()).result).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+  });
+
+  test("a resume that replays an Inbox tool call in agy 1.5.25's shape (failed, its old id) answers nothing for it; the next request is answered once", async () => {
+    const replayed = { toolCallId: "call_8541908204448888525", title: "Run mcp_plannotator-inbox_read_thread", kind: "other", name: "mcp_plannotator-inbox_read_thread", rawInput: { toolSummary: "Read inbox threads" }, status: "failed" };
+    const t = setup({ state: { replay: [replayed], inboxTool: { named: true } } });
+    const root = await t.send("First job.");
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+    const pid = t.fake.starts()[0]!.pid;
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.store.sendReply(root.id, { words: "Read it again: INBOXTOOL", idempotency_key: "reply-replay-named" });
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+    // Past the turn's end: nothing more reaches agy, a reply to no request of its own included (the fake logs those too).
+    await Bun.sleep(400);
+    t.launch.sweep(true);
+    expect(t.fake.rpc("session/load")).toHaveLength(1);
+    expect(t.fake.answers().map((a) => a.result)).toEqual([allowed]);
+    expect(agentMessages(t, root.id)).toBe(0);
+  }, 30_000);
+
+  test("full permissions: agy 1.5.25's shape for another server's tool is allowed with no card", async () => {
+    const t = setup({ fullPermissions: true, state: { inboxTool: { named: true, server: "github", tool: "create_issue" } } });
+    const root = await t.send("Open one: INBOXTOOL");
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+    expect(agentMessages(t, root.id)).toBe(0);
+  });
+
+  test("a resume's replayed history (an Inbox tool call, completed, its old id) asks nothing; a new request after it is the card as usual", async () => {
+    const replayed = { toolCallId: "call-0ld1d000", title: "MCP Tool send_message", rawInput: { Arguments: { body: "Done." }, ServerName: "plannotator-inbox", ToolName: "send_message" } };
+    const t = setup({ state: { replay: [replayed] } });
+    const root = await t.send("First job.");
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+    const pid = t.fake.starts()[0]!.pid;
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.store.sendReply(root.id, { words: "Please APPROVE now.", idempotency_key: "reply-replay" });
+    const question = await t.card(root.id);
+    expect(t.fake.rpc("session/load")).toHaveLength(1);
+    expect(permissionAnswers(t)).toEqual([]);
+    expect(cardCount(t, root.id)).toBe(1);
+    expect(t.store.message(question.id)!.body).toContain("touch approved.txt");
+    t.answer(question, INBOX_PERMISSION_ALLOW_ONCE);
+    expect((await t.permissionAnswer()).result).toEqual(allowed);
+    expect(permissionAnswers(t)).toHaveLength(1);
+  }, 30_000);
+
+  test("full permissions on: `agy acp --dangerously-skip-permissions` at start and on resume, the launch recorded full, and a request that still comes is allowed with no card", async () => {
+    const t = setup({ fullPermissions: true });
+    const root = await t.send("Please APPROVE this.");
+    await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    expect(t.fake.starts()[0]!.argv).toEqual(["acp", "--dangerously-skip-permissions"]);
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+    expect(cardCount(t, root.id)).toBe(0);
+
+    const pid = t.fake.starts()[0]!.pid;
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-full" });
+    const again = await until("a second agy acp", () => t.fake.starts()[1]);
+    expect(again.argv).toEqual(["acp", "--dangerously-skip-permissions"]);
+  }, 30_000);
+
+  test("full permissions off or never set: plain `agy acp`, the launch not full, and the card as before", async () => {
+    for (const fullPermissions of [false, undefined]) {
+      const t = setup({ fullPermissions });
+      const root = await t.send("Please APPROVE this.");
+      await t.card(root.id);
+      expect(t.fake.starts()[0]!.argv).toEqual(["acp"]);
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+      expect(permissionAnswers(t)).toEqual([]);
+    }
+  });
+
+  test("full permissions: a request too long for the card (8,000+ characters) is allowed, not declined", async () => {
+    const t = setup({ fullPermissions: true, state: { command: `echo ${"x".repeat(9_000)}` } });
+    const root = await t.send("Please APPROVE this.");
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+    expect(agentMessages(t, root.id)).toBe(0);
+  });
+
+  test("an older agy that refuses the flag at start: started again once without it, still recorded full, and its requests allowed with no card or note", async () => {
+    const t = setup({ fullPermissions: true, state: { noSkipFlag: true } });
+    const root = await t.send("Please APPROVE this.");
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+    expect(t.fake.execs().map((e) => e.argv)).toEqual([["acp", "--dangerously-skip-permissions"], ["acp"]]);
+    const launch = t.store.message(root.id)!.launch!;
+    expect(launch.session_ref).toBeTruthy();
+    expect(launch.full_permissions).toBe(true);
+    expect(launch.error ?? null).toBeNull();
+    expect(agentMessages(t, root.id)).toBe(0);
+  }, 20_000);
+
+  test("an agy that refuses the flag on a resume: started again without it, still full, and its requests allowed with no card", async () => {
+    const t = setup({ fullPermissions: true });
+    const root = await t.send("First job.");
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+    const pid = t.fake.starts()[0]!.pid;
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.fake.set({ noSkipFlag: true });
+    t.store.sendReply(root.id, { words: "Please APPROVE now.", idempotency_key: "reply-refused" });
+    expect(await until("agy got an answer", () => permissionAnswers(t)[0])).toEqual(allowed);
+    expect(t.fake.execs().map((e) => e.argv)).toEqual([["acp", "--dangerously-skip-permissions"], ["acp", "--dangerously-skip-permissions"], ["acp"]]);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    expect(agentMessages(t, root.id)).toBe(0);
+  }, 30_000);
 });
 
 describe("Antigravity host pieces", () => {
+  test("only a refusal of the flag itself reads as an agy older than it", () => {
+    // Cobra, clap, Go's flag package, argparse: the flag's name and a refusal together.
+    expect(antigravityRefusedFullFlag("Error: unknown flag: --dangerously-skip-permissions\nUsage:")).toBe(true);
+    expect(antigravityRefusedFullFlag("error: unexpected argument '--dangerously-skip-permissions' found\n\nUsage: agy acp")).toBe(true);
+    expect(antigravityRefusedFullFlag("flag provided but not defined: -dangerously-skip-permissions")).toBe(true);
+    expect(antigravityRefusedFullFlag("error: unrecognized arguments: --dangerously-skip-permissions")).toBe(true);
+    // Usage text that only lists the flag under another startup error is no refusal.
+    const usage = "Usage:\n  agy acp [flags]\n\nFlags:\n      --dangerously-skip-permissions   Auto-approve all tool permission requests\n";
+    expect(antigravityRefusedFullFlag(`Error: not signed in\n${usage}`)).toBe(false);
+    expect(antigravityRefusedFullFlag(`Error: config error: bad value\n${usage}`)).toBe(false);
+    // A refusal of another option, even beside usage text that lists the flag, is no refusal of the flag.
+    expect(antigravityRefusedFullFlag("error: unknown option 'x'")).toBe(false);
+    expect(antigravityRefusedFullFlag(`error: unknown option 'x'\n${usage}`)).toBe(false);
+    expect(antigravityRefusedFullFlag("Authentication required")).toBe(false);
+    expect(antigravityRefusedFullFlag("")).toBe(false);
+  });
+
   test("an option of a kind or name not known is never picked: no fit is cancelled", () => {
     const unknown = [{ optionId: "proceed", name: "Proceed", kind: "proceed_always" }];
     expect(antigravityDecision("once", unknown)).toEqual({ outcome: { outcome: "cancelled" } });

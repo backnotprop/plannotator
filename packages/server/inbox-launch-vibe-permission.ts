@@ -3,10 +3,12 @@
  * the shared ones (inbox-launch-permission.ts); this is Vibe's transport and terms.
  *
  * Vibe asks with `session/request_permission` on the session's `vibe-acp` (inbox-launch-vibe.ts). The request names
- * only the tool call (`toolCall.toolCallId`); what the call does comes from the `tool_call` update Vibe sent just
- * before it. Each request becomes one question from `{ mistral-vibe, perm:<Vibe session id>, "Mistral Vibe" }`:
+ * the tool call (`toolCall.toolCallId`); what the call does comes from the `tool_call` update Vibe sent just before it,
+ * with any field the request carries itself laid over it (the request's is shown: inbox-launch-acp-call.ts). Each
+ * request becomes one question from `{ mistral-vibe, perm:<Vibe session id>, "Mistral Vibe" }`,
+ * keyed per process and request, so a tool call id used again is asked again:
  *
- *   bash        a command (the card: "run a command")
+ *   bash        a command (the card: "run a command"), when its input is one command; else its whole input
  *   write_file  Write, with its content
  *   edit        Edit, with its change
  *   read_file   Read
@@ -16,17 +18,25 @@
  * session option (never one that writes the person's config), Deny its `reject_once`. A Deny's reason follows as the
  * session's next turn. Vibe's modes are the person's own (`modes: false`), and the Inbox owns the process: no Approve
  * in Terminal. A turn that ended, a Stop, or a process that ended with a question still open withdraws it.
+ *
+ * No card at all, answered `allow_once` at once: a request for one of the Inbox's own tools (inbox-launch-acp-inbox-tool.ts),
+ * and every request of a launch started with full permissions (`full_permissions` on its record). A request with no
+ * `allow_once` option still goes the card's way.
  */
 
 import { createHash } from "node:crypto";
 import {
   INBOX_PERMISSION_NO_LONGER_WAITING,
+  inboxLaunchFullPermissions,
+  inboxPermissionDrawsAsBuiltIn,
   type InboxPermissionChoice,
   type InboxPermissionEvent,
   type InboxPermissionOptions,
   type InboxPermissionQuestion,
 } from "@plannotator/core/inbox-permission";
 import { INBOX_VIBE_HOST, INBOX_VIBE_NAME, type InboxMessage } from "@plannotator/core/inbox-types";
+import { acpCardName, acpCommandInput, acpOneCommand, acpRequestCall, acpShownInput } from "./inbox-launch-acp-call";
+import { acpInboxToolAction, type AcpInboxToolNames } from "./inbox-launch-acp-inbox-tool";
 import { writeLaunchNote, type LaunchHostPermissions, type LaunchPermissionContext } from "./inbox-launch-host";
 import { createLaunchQuestions, openPermissionQuestions } from "./inbox-launch-permission";
 
@@ -51,15 +61,22 @@ export interface VibeToolCall {
   title?: unknown;
   kind?: unknown;
   rawInput?: unknown;
+  /** Antigravity's own tool name (inbox-launch-acp-call.ts's `AcpCall`); Vibe sends none. */
+  name?: unknown;
   _meta?: { tool_name?: unknown };
 }
 
-/** The question's key for one request: the session and the tool call, hashed. */
-export function vibeApprovalKey(session: string, toolCallId: string): string {
-  return `vibe-${approvalHash(session, toolCallId)}`;
+/**
+ * The question's key for one request: the session, the process that asked (`nonce`, new for each process and so for
+ * each `session/load`), the request's JSON-RPC id and the tool call, hashed. A tool call id the agent uses again
+ * (history replayed after a resume, a counter that starts over) is a new question, never an earlier one's answer.
+ */
+export function vibeApprovalKey(session: string, nonce: string, rpcId: number | string, toolCallId: string): string {
+  return `vibe-${approvalHash(session, nonce, rpcId, toolCallId)}`;
 }
 
-const approvalHash = (session: string, toolCallId: string): string => createHash("sha256").update(JSON.stringify([session, toolCallId])).digest("hex");
+const approvalHash = (session: string, nonce: string, rpcId: number | string, toolCallId: string): string =>
+  createHash("sha256").update(JSON.stringify([session, nonce, typeof rpcId === "number" ? `n:${rpcId}` : `s:${rpcId}`, toolCallId])).digest("hex");
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -90,10 +107,13 @@ export function vibePermissionEvent(session: string, cwd: string | null, call: V
   const rule = (toolName: string, ruleContent: string) => (sessionOption ? [{ type: "addRules", behavior: "allow", rules: [{ toolName, ruleContent }] }] : []);
   const base = { session_id: session, cwd, permission_mode: null };
   if (tool === "bash") {
-    const command = str(input.command);
-    if (!command?.trim()) return null;
+    // One command line when the input is one command (Vibe's own `{ command, timeout }` is); else every key, with no
+    // session choice (its pattern would not name it all). No input at all is no command to show: declined, as on main.
+    if (call.rawInput == null || (isRecord(call.rawInput) && Object.keys(call.rawInput).length === 0)) return null;
+    const one = acpOneCommand(input, cwd);
+    if (!one) return { ...base, tool_name: acpCardName(call.kind, tool), tool_input: acpShownInput(call.rawInput), permission_suggestions: [] };
     const pattern = granted.length === 1 && granted[0]!.scope === "command_pattern" ? str(granted[0]!.session_pattern) : null;
-    return { ...base, tool_name: "Bash", tool_input: { command }, permission_suggestions: pattern ? rule("Bash", pattern) : [] };
+    return { ...base, cwd: one.folder ?? cwd, tool_name: "Bash", tool_input: acpCommandInput(one), permission_suggestions: pattern ? rule("Bash", pattern) : [] };
   }
   const path = str(input.filePath);
   if (tool === "write_file" && path && typeof input.content === "string") {
@@ -108,7 +128,9 @@ export function vibePermissionEvent(session: string, cwd: string | null, call: V
     const exact = granted.length === 1 && granted[0]!.invocation_pattern === path ? rule("Read", path) : granted.length === 0 ? rule("Read", "") : [];
     return { ...base, tool_name: "Read", tool_input: { file_path: path }, permission_suggestions: exact };
   }
-  return { ...base, tool_name: tool, tool_input: input, permission_suggestions: granted.length === 0 ? rule(tool, "") : [] };
+  // Vibe's own name, unless the card would draw that name in its own way.
+  const name = inboxPermissionDrawsAsBuiltIn(tool) ? acpCardName(call.kind, tool) : tool;
+  return { ...base, tool_name: name, tool_input: acpShownInput(call.rawInput), permission_suggestions: granted.length === 0 ? rule(name, "") : [] };
 }
 
 /** The request's result for the person's choice: Vibe's own option, or cancelled when it offered none that fits. */
@@ -124,6 +146,8 @@ export interface VibeTarget {
   readonly ref: string;
   readonly launchId: string;
   readonly exited: boolean;
+  /** New for each process (so for each `session/load`): part of every request's key. */
+  readonly nonce: string;
 }
 
 interface Pending {
@@ -148,9 +172,11 @@ export interface AcpPermissionAgent {
   declinedNote: string;
   keyPrefix: string;
   terms: InboxPermissionOptions;
+  /** How it names the Inbox's own tools (`acpInboxToolAction`). */
+  inboxTools: AcpInboxToolNames;
 }
 
-const VIBE_AGENT: AcpPermissionAgent = { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE, keyPrefix: "vibe", terms: VIBE_PERMISSION_TERMS };
+const VIBE_AGENT: AcpPermissionAgent = { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE, keyPrefix: "vibe", terms: VIBE_PERMISSION_TERMS, inboxTools: "vibe" };
 
 export function createVibePermissions(
   options: LaunchPermissionContext & {
@@ -161,7 +187,8 @@ export function createVibePermissions(
   },
   agent: AcpPermissionAgent = VIBE_AGENT,
 ): LaunchHostPermissions & {
-  asked(target: VibeTarget, id: number | string, params: Record<string, any>, call: VibeToolCall | undefined, cwd: string): void;
+  /** `cached`: the tool call as its updates told it (the request's own `toolCall` is laid over it here). */
+  asked(target: VibeTarget, id: number | string, params: Record<string, any>, cached: VibeToolCall | undefined, cwd: string): void;
   turnEnded(ref: string): void;
   processEnded(target: VibeTarget): void;
 } {
@@ -169,7 +196,7 @@ export function createVibePermissions(
   const log = options.log ?? (() => {});
   const pending = new Map<string, Pending>();
   const { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE } = agent;
-  const vibeApprovalKey = (session: string, toolCallId: string) => `${agent.keyPrefix}-${approvalHash(session, toolCallId)}`;
+  const vibeApprovalKey = (target: VibeTarget, rpcId: number | string, toolCallId: string) => `${agent.keyPrefix}-${approvalHash(target.ref, target.nonce, rpcId, toolCallId)}`;
   const questions = createLaunchQuestions({ store, name: INBOX_VIBE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log });
   const terms: InboxPermissionOptions = { ...agent.terms, shownPath: options.displayFolder };
   const rootOf = (ref: string): InboxMessage | null => options.roots().find((root) => root.launch!.session_ref === ref && root.launch!.agent === INBOX_VIBE_HOST) ?? null;
@@ -184,19 +211,31 @@ export function createVibePermissions(
   };
 
   return {
-    asked(target, id, params, call, cwd) {
+    asked(target, id, params, cached, cwd) {
       const offered = (Array.isArray(params.options) ? params.options : []).filter((o: unknown): o is VibePermissionOption => isRecord(o) && typeof o.optionId === "string");
       const root = rootOf(target.ref);
+      // The request's own tool call is the newest word on the call: laid over the updates seen for it, it is what the card shows.
+      const { call, differs } = acpRequestCall(cached, params.toolCall);
+      if (differs) log(`Inbox launch: a ${INBOX_VIBE_NAME} approval request's ${differs} differs from its tool call's updates; the request's is shown`);
+      // The Inbox's own tools, and every request of a launch started with full permissions: allowed once, no card.
+      // Never an "always" option (it may outlive the session); a request with no `allow_once` goes the card's way.
+      const once = offered.find((o) => o.kind === "allow_once");
+      const inboxTool = root && once ? acpInboxToolAction(agent.inboxTools, call, log) : null;
+      if (root && once && (inboxTool || inboxLaunchFullPermissions(root.launch!))) {
+        if (options.respond(target, id, { outcome: { outcome: "selected", optionId: once.optionId } })) log(`Inbox launch: ${INBOX_VIBE_NAME} ${inboxTool ? `Inbox tool ${inboxTool}` : "approval (full permissions)"} allowed once, no card`);
+        return;
+      }
       const event = root ? vibePermissionEvent(target.ref, cwd, call, offered) : null;
-      const key = vibeApprovalKey(target.ref, call?.toolCallId ?? String(params.toolCall?.toolCallId ?? id));
+      const question = root && event ? questions.questionFor(root, event, terms) : null;
+      const key = vibeApprovalKey(target, id, call?.toolCallId ?? String(params.toolCall?.toolCallId ?? id));
       const decline = () => options.respond(target, id, vibeDecision("deny", offered));
-      if (!root || !event) {
+      // A request the card cannot show in full and exactly (an input past the card's limit) is declined the same way.
+      if (!root || !event || !question?.askable) {
         decline();
         log(`Inbox launch: a ${INBOX_VIBE_NAME} approval the card cannot show; declined`);
         if (root) writeLaunchNote(options, root, { author: { host: INBOX_VIBE_HOST, session: root.launch!.session ?? target.ref, name: INBOX_VIBE_NAME }, body: VIBE_DECLINED_NOTE, key: `${agent.keyPrefix}-declined-${key}` }, log);
         return;
       }
-      const question = questions.questionFor(root, event, terms);
       const messageId = questions.ask(root, event, key, question);
       if (!messageId) {
         decline();

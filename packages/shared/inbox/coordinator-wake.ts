@@ -130,13 +130,13 @@ export function coordinatorWakeUrgent(state: string, run: Pick<InboxRun, "stoppe
  * again), `stopped_by_you` (the person's Stop, or their Cancel of its clone), `missing` (its CLI is gone), `running`
  * (starting or at work: nothing to do), `unknown` (no line: it rests, or the Inbox runs none there; never woken).
  */
-export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex" | "turn_error"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
+export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex" | "turn_error" | "held"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
   if (!run) return "unknown";
   switch (run.state) {
     case "stopped":
       if (run.stopped_by_person) return "stopped_by_you";
-      // In Rex, a process may still run it: the launch engine holds any start until it is gone.
-      return run.rex?.held ? "running" : "wake";
+      // A process may still run it: the launch engine holds any start until it is gone.
+      return run.rex?.held || run.held ? "running" : "wake";
     case "clone_cancelled":
       return "stopped_by_you";
     case "failed":

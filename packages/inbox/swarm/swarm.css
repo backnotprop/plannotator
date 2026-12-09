@@ -3,7 +3,8 @@
 
 /* ── New message: the other agents, Add an agent, the badge at the row's end ── */
 .ib-swarm-add { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-width: 34px; height: 34px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); cursor: pointer; align-self: center; }
-@media (hover: hover) { .ib-swarm-add:hover { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); } }
+.ib-swarm-add[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+@media (hover: hover) { .ib-swarm-add:not([aria-disabled="true"]):hover { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); } }
 .ib-swarm-add[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); }
 .pn-inbox .ib-swarm-add:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-swarm-end { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }
@@ -189,3 +190,14 @@
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-body { padding: 16px; }
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-words { font-size: 15px; }
 .ib-view.ib-ghostpane.ib-phone .ib-ghost-acts .ib-btn { height: 40px; padding: 0 18px; }
+
+/* Make this a swarm (MakeSwarm.tsx) at the foot of the opened "N sessions" list: one quiet line under the names,
+   lined up with them; a phone's 44 px. */
+.ib-ss-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 5px 0 1px; padding-left: 27px; }
+.ib-ss[data-phone] .ib-ss-foot { margin-top: 6px; padding-left: calc(var(--ib-mark-20) + 10px); }
+.pn-inbox .ib-ss-make { padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--muted-foreground); cursor: pointer; }
+@media (hover: hover) { .pn-inbox .ib-ss-make:hover { color: var(--foreground); text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); text-underline-offset: 3px; } }
+.pn-inbox .ib-ss-make:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-ss-make[aria-disabled] { opacity: 0.5; cursor: default; }
+.ib-ss[data-phone] .ib-ss-make { min-height: 44px; font-size: 14px; }
+.ib-ss-make-err { font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }

@@ -255,7 +255,7 @@ export function withoutRows(shown: readonly InboxListSection[], ids: ReadonlySet
   return shown.map((section) => (section.threads.some((row) => ids.has(row.thread_id)) ? { ...section, threads: section.threads.filter((row) => !ids.has(row.thread_id)) } : section));
 }
 
-/** The list's own order within a section (packages/shared/inbox/list.ts): newest first, ties on the thread id. */
+/** The list's own order within a section (packages/core/inbox-list.ts): newest first, ties on the thread id. */
 function newestFirst(left: InboxListRow, right: InboxListRow): number {
   return right.last_at.localeCompare(left.last_at) || left.thread_id.localeCompare(right.thread_id);
 }

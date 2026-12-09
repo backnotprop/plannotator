@@ -9,9 +9,9 @@
  * One entry per row of the door's table. For each: its name (what
  * `health.door.routes` lists), the path with named parameters, the window
  * route it reaches, who may call it (`grant`), what a write is (`kind`),
- * where its idempotency key goes, and whether the relay carries it. swift.ts
- * builds the app's route table from this file, so the app cannot call a route
- * the door does not have.
+ * where its idempotency key goes, and whether the relay carries it. A phone
+ * client builds its route table from this file, so it cannot call a route the
+ * door does not have.
  */
 import { doorRouteOf, doorRouteTable } from '../../packages/server/inbox-devices';
 import { DOOR_CONTRACT } from '../../packages/server/inbox-door-version';
@@ -20,7 +20,7 @@ import { OUT, VERSION_FILE, cli, jsonText, type Output } from './lib';
 
 /**
  * The contract's number: the door's own (packages/server/inbox-door-version.ts DOOR_CONTRACT), which rises only for
- * a breaking wire change. generateDoor writes it to VERSION; Wire.swift compiles it in as `wireContract`.
+ * a breaking wire change. generateDoor writes it to VERSION.
  */
 export function contractVersion(): number {
   return DOOR_CONTRACT;

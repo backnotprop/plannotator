@@ -220,6 +220,19 @@ test.skipIf(!hasDom)("a linked computer's thread: a row whose agent the agents' 
   expect(row('ses_pi').querySelector('[data-recipient-more]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('↓ and ↑ in the rename field stay in the field: the list\'s own arrow keys never take a rename\'s focus (which would end it)', async () => {
+  await render();
+  await rename('ses_pi');
+  await type('Fern notes');
+  const before = field()!;
+  before.focus();
+  await key('ArrowDown');
+  await key('ArrowUp');
+  expect(field()).toBe(before);
+  expect(document.activeElement === before).toBe(true);
+  expect(field()!.value).toBe('Fern notes');
+});
+
 test.skipIf(!hasDom)('Escape cancels the field and leaves the list open; an empty name gives a renamed agent its own name back; Remove is where it was, after the ⋯', async () => {
   await render();
   const order = (session: string) => [...row(session).children].map((el) => el.className);
