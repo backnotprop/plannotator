@@ -10,6 +10,7 @@ import { EditorAnnotationCard } from '@plannotator/ui/components/EditorAnnotatio
 import { CommentActions } from './CommentActions';
 import { commentCopyText } from '../utils/annotationDisplay';
 import { HighlightedCode } from './HighlightedCode';
+import { SuggestionDiff } from './SuggestionDiff';
 import { fileHighlightLanguage } from '../utils/highlightLanguage';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { FileNameChip } from './FileNameChip';
@@ -127,9 +128,11 @@ interface ReviewSidebarProps {
 }
 
 const SuggestionPreview: React.FC<{ code: string; originalCode?: string; language?: string }> = ({ code, originalCode, language }) => {
+  // STUDY (#4797): an empty suggestion over original lines is a removal.
+  const isRemoval = code === '' && !!originalCode;
   const diffStats = originalCode ? {
     removed: originalCode.split('\n').length,
-    added: code.split('\n').length,
+    added: isRemoval ? 0 : code.split('\n').length,
   } : null;
 
   return (
@@ -141,13 +144,14 @@ const SuggestionPreview: React.FC<{ code: string; originalCode?: string; languag
         Suggestion
         {diffStats && (
           <span className="ml-auto text-xs font-mono">
-            <span style={{ color: 'var(--success)' }}>+{diffStats.added}</span>
-            {' '}
+            {diffStats.added > 0 && <><span style={{ color: 'var(--success)' }}>+{diffStats.added}</span>{' '}</>}
             <span style={{ color: 'var(--destructive)' }}>-{diffStats.removed}</span>
           </span>
         )}
       </div>
-      <pre className="suggestion-block-code"><HighlightedCode code={code} language={language} /></pre>
+      {isRemoval
+        ? <SuggestionDiff original={originalCode!} suggested="" />
+        : <pre className="suggestion-block-code"><HighlightedCode code={code} language={language} /></pre>}
     </div>
   );
 };
@@ -537,7 +541,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             {renderInlineMarkdown(annotation.text)}
           </div>
         )}
-        {annotation.suggestedCode && !isGeneralScope && (
+        {(annotation.suggestedCode || (annotation.suggestedCode === '' && annotation.originalCode)) && !isGeneralScope && (
           <div className="mt-1.5">
             <SuggestionPreview code={annotation.suggestedCode} originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
           </div>

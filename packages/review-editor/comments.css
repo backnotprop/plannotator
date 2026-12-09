@@ -586,6 +586,12 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
   white-space: pre;
 }
 
+/* STUDY (#4797): a removal-only suggestion strikes the lines it removes. */
+.suggestion-diff.removal .suggestion-diff-struck {
+  text-decoration: line-through;
+  text-decoration-color: oklch(from var(--destructive) l c h / 0.7);
+}
+
 .light .suggestion-diff-line.removed {
   background: oklch(from var(--destructive) l c h / 0.1);
 }

@@ -9,6 +9,7 @@ import { ToolbarState } from '../hooks/useAnnotationToolbar';
 import { useTabIndent } from '../hooks/useTabIndent';
 import { formatLineRange, formatTokenContext } from '../utils/formatLineRange';
 import { AskAIInput } from './AskAIInput';
+import { SuggestionDiff } from './SuggestionDiff';
 import { SparklesIcon } from '@plannotator/ui/components/SparklesIcon';
 import { ConventionalLabelPicker, type LabelDef } from './ConventionalLabelPicker';
 import type { ConventionalLabel, ConventionalDecoration } from '@plannotator/ui/types';
@@ -361,7 +362,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 ref={suggestedCodeRef}
                 value={suggestedCode}
                 onChange={(e) => setSuggestedCode(e.target.value)}
-                placeholder="Enter code suggestion..."
+                placeholder={selectedOriginalCode ? 'Remove these lines' : 'Enter code suggestion...'}
                 className="suggested-code-input"
                 rows={4}
                 autoFocus={!coarsePointer}
@@ -374,6 +375,12 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                   }
                 }}
               />
+              {/* STUDY (#4797): an emptied box over selected lines previews their removal. */}
+              {selectedOriginalCode && !suggestedCode.trim() && (
+                <div className="mt-1.5">
+                  <SuggestionDiff original={selectedOriginalCode} suggested="" />
+                </div>
+              )}
             </div>
           ) : (
             <button
@@ -423,7 +430,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             {/* Add Comment button — right side */}
             <button
               onClick={submitWithTags}
-              disabled={voiceBusy || (!commentText.trim() && !suggestedCode.trim())}
+              disabled={voiceBusy || (!commentText.trim() && !suggestedCode.trim() && !(showSuggestedCode && selectedOriginalCode))}
               className="review-toolbar-btn primary disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
             >
               {isEditing ? 'Update' : 'Add Comment'}

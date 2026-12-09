@@ -243,11 +243,14 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
   // Handle annotation submission (create or update)
   const handleSubmitAnnotation = useCallback(() => {
     const hasComment = commentText.trim().length > 0;
-    const hasCode = suggestedCode.trim().length > 0;
+    // STUDY (#4797): an open suggestion box emptied over selected lines means
+    // "remove these lines": saved as suggestedCode '' with originalCode set.
+    const isRemoval = showSuggestedCode && !!selectedOriginalCode && suggestedCode.trim().length === 0;
+    const hasCode = suggestedCode.trim().length > 0 || isRemoval;
     if (!toolbarState || (!hasComment && !hasCode)) return;
 
     const text = hasComment ? commentText.trim() : undefined;
-    const code = hasCode ? suggestedCode : undefined;
+    const code = hasCode ? (isRemoval ? '' : suggestedCode) : undefined;
     const original = hasCode && selectedOriginalCode ? selectedOriginalCode : undefined;
 
     if (editingAnnotationId) {
@@ -277,7 +280,7 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
 
     clearDraft();
     resetForm();
-  }, [toolbarState, commentText, suggestedCode, selectedOriginalCode, editingAnnotationId, conventionalLabel, decorations, onAddAnnotation, onEditAnnotation, clearDraft, resetForm]);
+  }, [toolbarState, commentText, suggestedCode, showSuggestedCode, selectedOriginalCode, editingAnnotationId, conventionalLabel, decorations, onAddAnnotation, onEditAnnotation, clearDraft, resetForm]);
 
   // Start editing an existing annotation
   const startEdit = useCallback((annotation: CodeAnnotation) => {

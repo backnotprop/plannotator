@@ -61,7 +61,7 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
           {metadata.reasoning}
         </div>
       )}
-      {metadata.suggestedCode && (
+      {(metadata.suggestedCode || (metadata.suggestedCode === '' && metadata.originalCode)) && (
         <div className="mt-2">
           <SuggestionBlock code={metadata.suggestedCode} originalCode={metadata.originalCode} filePath={filePath} />
         </div>
