@@ -35,6 +35,7 @@ import { pickWords } from './components/ReplacedQuestion';
 import { isActionRecord } from './actions';
 import { agentName, plural } from './format';
 import { withoutUndrawnNotes } from './thread/drawnMessages';
+import { authorNamesOf } from './thread/authorNameContext';
 
 /** How many messages Copy thread copies (its toast's count). */
 export const threadCopyCount = (thread: InboxThread) => withoutUndrawnNotes(thread).messages.length;
@@ -212,13 +213,17 @@ export function messageMarkdown(message: InboxMessageWire): string {
   return files ? [text, files].filter(Boolean).join('\n\n') : text;
 }
 
-/** The whole thread: the subject, the project and count, then each message under its author and time. */
-export function threadMarkdown(whole: InboxThread): string {
+/**
+ * The whole thread: the subject, the project and count, then each message under its author and time. `nameOf`: the
+ * author as the thread pane names it ("Claude Code 2"; thread/authorNames.tsx), so two sessions stay told apart; by
+ * default the names the thread's open pane gives (a copy from the list's row menu too).
+ */
+export function threadMarkdown(whole: InboxThread, nameOf: (message: InboxMessageWire) => string | null = authorNamesOf(whole.thread_id)): string {
   // The notes the pane never draws (a coordinator watch's note to its agent) are never copied, and never as "You".
   const thread = withoutUndrawnNotes(whole);
   const out = [`# ${thread.subject ?? '(no subject)'}`, '', `${thread.project.name} · ${plural(thread.messages.length, 'message')}`];
   for (const message of thread.messages) {
-    out.push('', '---', '', `**${copyAuthor(message)}** · ${copyTime(message.created_at)}`);
+    out.push('', '---', '', `**${nameOf(message) ?? copyAuthor(message)}** · ${copyTime(message.created_at)}`);
     const text = messageMarkdown(message);
     if (text) out.push('', text);
   }

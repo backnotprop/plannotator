@@ -6,6 +6,7 @@ import { canTakeAlone, latestBy, recipientRows, recipientState, sessionFolder, t
 import { tookOverReply } from '../sendTargets';
 import { activeHandoff } from '../tags';
 import type { ReplyStart } from './replyStart';
+import { threadRowNames, type GroupOf } from './threadNames';
 
 /**
  * The thread's agents, the session a hand-off or takeover gave the thread, and, when the agent asked has ended, the
@@ -28,6 +29,8 @@ export function replyRecipientList(input: {
   givenNameOf?: (session: string) => string | null;
   /** The thread's machine takes Remove (this Inbox's own thread, or a linked one with the `remove-agent` mark). */
   removeOn?: boolean;
+  /** The thread's sessions as its header groups them (threadNames.ts): a continued conversation is one name. */
+  groupOf?: GroupOf | null;
 }): RecipientRow[] {
   const { thread, askerEnded, asking, live, taggable, gone, rcptDefault } = input;
   const people: RecipientPerson[] = [...input.participants];
@@ -48,12 +51,17 @@ export function replyRecipientList(input: {
   // One that ended as a Send went to it stays in the list, ended.
   for (const [session, host] of gone) add(host, session);
   const ended = new Set([...(askerEnded && asking ? [asking.session] : []), ...gone.keys()]);
-  const rows = recipientRows(
-    people,
-    // A live session of the project's list that the `@` list has not read: the thread's folder (the list is its project's).
-    (session) => sessionFolder(session, thread, taggable) ?? (gone.has(session) || live?.sessions.some((s) => s.session === session) ? thread.project.name : null),
-    (session) => recipientState(session, taggable, ended),
-    input.givenNameOf,
-  ).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
+  const { groupOf } = input;
+  // A live session of the project's list that the `@` list has not read: the thread's folder (the list is its project's).
+  const folderOf = (session: string) => sessionFolder(session, thread, taggable) ?? (gone.has(session) || live?.sessions.some((s) => s.session === session) ? thread.project.name : null);
+  // One name per session for the thread's messages and this list (threadNames.ts); a group's given name is the group's.
+  const givenNameOf = (session: string) => [session, ...(groupOf?.(session) ?? [])].reduce<string | null>((name, id) => name || (input.givenNameOf?.(id) ?? null), null);
+  const names = threadRowNames({ thread, added: people, folderOf: (session) => threadFolderOf(session, thread, taggable, live), addedFolderOf: folderOf, groupOf });
+  const rows = recipientRows(people, folderOf, (session) => recipientState(session, taggable, ended), givenNameOf, names).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
   return askerEnded && input.start ? [...rows, input.start.row] : rows;
+}
+
+/** A thread session's folder as its name counts it: never from what comes and goes in the list (threadNames.ts). */
+export function threadFolderOf(session: string, thread: InboxThread, taggable: TaggableModel | null, live: { sessions: readonly { session: string }[] } | null): string | null {
+  return sessionFolder(session, thread, taggable) ?? (live?.sessions.some((s) => s.session === session) ? thread.project.name : null);
 }

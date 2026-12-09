@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
-import { inboxAgentName, type InboxMessage } from '@plannotator/core/inbox-types';
+import { inboxAgentName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { InlineMarkdown, SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
 import { AuthorMark, Icon } from '../icons';
@@ -139,7 +140,7 @@ export function GhostPane({
           </div>
         )}
         {ghost.map((message) => (
-          <GhostMessage key={message.id} message={message} />
+          <GhostMessage key={message.id} message={message} threadId={threadId} />
         ))}
       </div>
       {on ? (
@@ -154,8 +155,10 @@ export function GhostPane({
 }
 
 /** One message of the ghost thread: who wrote it, to whom, when, then its words. */
-function GhostMessage({ message }: { message: InboxMessage }) {
-  const from = ghostFromWords(message, (author) => (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
+function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: string }) {
+  // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
+  const shared = useThreadAuthorName(threadId)(message as InboxMessageWire);
+  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
   const paragraphs = message.body.split(/\n{2,}/).filter((p) => p.trim() !== '');
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>

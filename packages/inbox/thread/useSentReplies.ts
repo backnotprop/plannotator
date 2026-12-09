@@ -66,7 +66,7 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
     for (const m of messages) {
       if (m.author.kind !== 'person') continue;
       const mine = sentCommentRecords(m, records);
-      out.set(m.id, { groups: mine ? commentGroups(mine, messages, fileList, nameOf) : null, agent: replyAgentName(m, messages, (host, session) => addressedHostName(host, session, messages), nameOf) });
+      out.set(m.id, { groups: mine ? commentGroups(mine, messages, fileList, nameOf) : null, agent: replyAgentName(m, messages, (host, session) => addressedHostName(host, session, messages)) });
     }
     return (heldComments.current = keepEqualByKey(heldComments.current, out));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `day` is the key, not an input.

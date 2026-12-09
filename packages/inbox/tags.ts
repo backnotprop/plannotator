@@ -348,11 +348,12 @@ export function messageTags(message: InboxMessageWire): InboxTag[] {
 /**
  * The agent sessions a thread involves, in order of first appearance (the
  * row's `participants`, worked out the same way for the thread head). An
- * agent the person removed is not one until they write to it again (core inbox-removed.ts).
+ * agent the person removed is not one until they write to it again (core inbox-removed.ts); `everyone`: one too (the
+ * sessions a thread's names are numbered over, thread/threadNames.ts).
  */
-export function threadParticipants(thread: InboxThread): InboxParticipant[] {
+export function threadParticipants(thread: InboxThread, everyone = false): InboxParticipant[] {
   const out: InboxParticipant[] = [];
-  const removed = inboxRemovedNow(thread.messages);
+  const removed = everyone ? new Map() : inboxRemovedNow(thread.messages);
   const add = (host: string | null, session: string | null | undefined, name?: string | null) => {
     if (!session || isInboxPermissionSession(session) || removed.has(session) || out.some((p) => p.session === session)) return;
     out.push({ host, session, ...(name ? { name } : {}) });

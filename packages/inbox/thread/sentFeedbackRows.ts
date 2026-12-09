@@ -253,8 +253,8 @@ export function sentFeedbackGroups(input: { answers: readonly SentAnswerGroup[];
 }
 
 /** The name "What <agent> got" uses: the agent the reply went to, else the one it answers. */
-export function replyAgentName(reply: InboxMessageWire, messages: readonly InboxMessageWire[], addressed: (host: string, session: string | null | undefined) => string, nameOf: (message: InboxMessageWire) => string = (m) => messageAuthorName(m as never)): string {
+export function replyAgentName(reply: InboxMessageWire, messages: readonly InboxMessageWire[], addressed: (host: string, session: string | null | undefined) => string): string {
   if (reply.to) return addressed(reply.to.host, reply.to.session);
   const asked = reply.reply_to ? messages.find((m) => m.id === reply.reply_to) : undefined;
-  return asked && asked.author.kind === 'agent' ? nameOf(asked) : 'the agent';
+  return asked && asked.author.kind === 'agent' ? messageAuthorName(asked as never) : 'the agent';
 }

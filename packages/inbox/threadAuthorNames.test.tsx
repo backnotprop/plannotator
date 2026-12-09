@@ -11,7 +11,7 @@
  *
  * DOM-gated (all but the first tests): runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,7 @@ import type { InboxAgent, InboxMessageWire, InboxProject, InboxThread } from '@p
 import { createInboxAgentFacesFile } from '../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../server/inbox-agent-faces';
 import { expectFocusOn } from '../../tests/helpers/focus';
-import { authorModelOn } from './thread/authorModel';
+import { authorModelOn, forgetSessionModelsForTests, noteSessionModel } from './thread/authorModel';
 import { sessionModel } from './agents/model';
 
 const hasDom = typeof document !== 'undefined';
@@ -42,6 +42,9 @@ const faces = (hasDom ? await import('./agents/agentFaces') : {}) as typeof impo
 const { setInboxAgents } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
 const labels = (hasDom ? await import('./sessionLabels') : {}) as typeof import('./sessionLabels');
 const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
+const { adoptSwarmOn } = (hasDom ? await import('./swarm/swarmOn') : {}) as typeof import('./swarm/swarmOn');
+const { threadMarkdown } = (hasDom ? await import('./copyMarkdown') : {}) as typeof import('./copyMarkdown');
+const { useThreadAuthorName } = (hasDom ? await import('./thread/authorNameContext') : {}) as typeof import('./thread/authorNameContext');
 
 test('the model: what a live agent runs on, in the hover card\'s words; an ended one, a host that says none: nothing', () => {
   const base = { live: true } as const;
@@ -54,14 +57,28 @@ test('the model: what a live agent runs on, in the hover card\'s words; an ended
   expect(sessionModel(null)).toBeNull();
 });
 
-test('a session the window saw change model shows the new one only on what it wrote after the change was seen', () => {
-  const session = `ses_model_${Math.random().toString(36).slice(2)}`;
-  const before = '2026-11-01T10:00:00.000Z';
-  expect(authorModelOn(session, 'Opus 5', before)).toBe('Opus 5');
-  // The same session now reports another model: the earlier message no longer claims one.
-  expect(authorModelOn(session, 'Sonnet 5', before)).toBeNull();
-  expect(authorModelOn(session, 'Sonnet 5', new Date(Date.now() + 60_000).toISOString())).toBe('Sonnet 5');
-  expect(authorModelOn(session, null, new Date(Date.now() + 60_000).toISOString())).toBeNull();
+test('a message shows a model only when this window saw its session on that model when it was written', () => {
+  forgetSessionModelsForTests();
+  const at = (minute: number) => Date.parse(`2026-11-01T10:${String(minute).padStart(2, '0')}:00.000Z`);
+  const wrote = (minute: number) => new Date(at(minute)).toISOString();
+  // First seen at 10:10 (a reload, or the thread first opened): what was written before shows nothing.
+  noteSessionModel('ses_m', 'Opus 5', at(10));
+  expect(authorModelOn('ses_m', 'Opus 5', wrote(5), at(20))).toBeNull();
+  expect(authorModelOn('ses_m', 'Opus 5', wrote(10), at(20))).toBe('Opus 5');
+  expect(authorModelOn('ses_m', 'Opus 5', wrote(15), at(20))).toBe('Opus 5');
+  // It changes model, seen at 10:30: only what it wrote since shows the new one; nothing shows the old one any more.
+  noteSessionModel('ses_m', 'Sonnet 5', at(30));
+  expect(authorModelOn('ses_m', 'Sonnet 5', wrote(15), at(40))).toBeNull();
+  expect(authorModelOn('ses_m', 'Sonnet 5', wrote(31), at(40))).toBe('Sonnet 5');
+  // Ended: nothing on anything; seen again later, it starts from then.
+  noteSessionModel('ses_m', null, at(41));
+  expect(authorModelOn('ses_m', null, wrote(35), at(42))).toBeNull();
+  noteSessionModel('ses_m', 'Sonnet 5', at(50));
+  expect(authorModelOn('ses_m', 'Sonnet 5', wrote(35), at(55))).toBeNull();
+  expect(authorModelOn('ses_m', 'Sonnet 5', wrote(52), at(55))).toBe('Sonnet 5');
+  // A model first asked for by a message (no list read noted it): since that moment.
+  expect(authorModelOn('ses_n', 'Opus 5', wrote(5), at(20))).toBeNull();
+  expect(authorModelOn('ses_n', 'Opus 5', wrote(21), at(25))).toBe('Opus 5');
 });
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-11-01T10:00:00.000Z' };
@@ -92,13 +109,17 @@ const message = (author: InboxMessageWire['author'], minute: number): InboxMessa
 const threadOf = (messages: InboxMessageWire[]): InboxThread => ({ thread_id: T, project: PROJECT, subject: 'Retry queue for webhook deliveries', thread_name: null, resolved_at: null, messages });
 const agent = (session: string, host: string, over: Partial<InboxAgent> = {}): InboxAgent => ({ id: session, session, host, project: { id: PROJECT.id, name: 'harbor' }, state: 'idle', waiting: 0, live: true, started_at: null, last_seen_at: null, ...over });
 const setAgents = (agents: InboxAgent[]) => act(() => setInboxAgents([{ agents, total: agents.length, ended_today: 0 }]));
-const live = (session: string, host: string) => ({ session, host, kind: 'live', name: null, project: PROJECT, started_at: null, last_at: '2026-11-01T10:50:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: true });
+const live = (session: string, host: string, project: InboxProject = PROJECT) => ({ session, host, kind: 'live', name: null, project, started_at: null, last_at: '2026-11-01T10:50:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: true });
+/** A worktree of the project: another folder. */
+const WORKTREE: InboxProject = { id: 'prj_wt', key: 'harbor-wt-abcdef', name: 'harbor-wt', root: '/work/harbor-wt', created_at: PROJECT.created_at };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let realFetch: typeof fetch;
 let file: ReturnType<typeof createInboxAgentFacesFile>;
 let messaged: string[] = [];
+/** The `@` list's and the live list's sessions (the stand-in's `/taggable` and `/sessions`). */
+let taggable: ReturnType<typeof live>[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -111,7 +132,8 @@ beforeEach(() => {
   file = createInboxAgentFacesFile(join(mkdtempSync(join(tmpdir(), 'pn-thread-author-names-')), 'inbox'), () => {});
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const route = createInboxAgentFaces({ file, serverSession: 'srv', readBody: async (req) => (await req.json()) as Record<string, unknown>, json }).route;
-  const taggable = [live('ses_a', 'claude-code'), live('ses_b', 'claude-code'), live('ses_codex', 'codex')];
+  forgetSessionModelsForTests();
+  taggable = [live('ses_a', 'claude-code'), live('ses_b', 'claude-code'), live('ses_codex', 'codex')];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://127.0.0.1:4000');
     if (url.pathname === '/api/inbox/agent-faces') return (await route(new Request(url, { method: init?.method ?? 'GET', ...(init?.body ? { body: init.body } : {}) }), url)) ?? json({}, 404);
@@ -119,7 +141,8 @@ beforeEach(() => {
     if (url.pathname.endsWith('/draft')) return json({ draft: null });
     if (url.pathname.includes('/taggable')) return json({ serverSession: 's', owner: null, sessions: taggable });
     if (url.pathname.includes('/attachments')) return json({ serverSession: 's', attachments: [], annotations: [] });
-    if (url.pathname.includes('/sessions')) return json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: taggable.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: true })) });
+    const asker = url.searchParams.get('asker');
+    if (url.pathname.includes('/sessions')) return json({ serverSession: 's', home: '/home/me', project: PROJECT, ...(asker ? { asker: { session: asker, live: taggable.some((t) => t.session === asker) } } : {}), sessions: taggable.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: true })) });
     return json({});
   }) as typeof fetch;
 });
@@ -132,6 +155,8 @@ afterEach(async () => {
   host = null;
   for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
   globalThis.fetch = realFetch;
+  setSystemTime();
+  adoptSwarmOn(false);
   act(() => {
     setInboxAgents(null);
     faces.resetAgentFaces();
@@ -214,14 +239,19 @@ test.skipIf(!hasDom)('a thread with one agent reads as before: its name alone, n
   expect(document.querySelector('.ib-pbody')!.hasAttribute('data-session-labels')).toBe(false);
 });
 
-test.skipIf(!hasDom)('the model: after a live Claude Code session\'s name where it reports one; none for Codex, a session with no model, or one that ended', async () => {
-  setAgents([agent('ses_a', 'claude-code', { model: 'claude-opus-5' }), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex')]);
+test.skipIf(!hasDom)('the model: after a live session\'s name, only on what it wrote since this window saw it on that model; none for Codex, a session with no model, or one that ended', async () => {
+  // The window first sees the agents at 10:32: the messages of 10:29 and 10:30 were written before.
+  setSystemTime(new Date('2026-11-01T10:32:00.000Z'));
+  // ses_b: started by the Inbox in T3 Code on "opus" (`launch.inner`), the same rule.
+  const t3 = { launch: { id: 'lch_1', thread_id: T, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } } as Partial<InboxAgent>;
+  setAgents([agent('ses_a', 'claude-code', { model: 'claude-opus-5' }), agent('ses_b', 'claude-code', t3), agent('ses_codex', 'codex')]);
+  setSystemTime(new Date('2026-11-01T10:50:00.000Z'));
   await render(threadOf(SEVERAL()));
-  expect(heads()).toEqual([['Claude Code', 'Opus 5'], ['Claude Code 2', null], ['Codex', null], ['You', null], ['Claude Code', 'Opus 5'], ['Claude Code 2', null]]);
+  expect(heads()).toEqual([['Claude Code', null], ['Claude Code 2', null], ['Codex', null], ['You', null], ['Claude Code', 'Opus 5'], ['Claude Code 2', 'opus']]);
   // The open head says it to a screen reader with the name.
-  expect(trigger('ses_a')[0]!.getAttribute('aria-label')).toBe('Claude Code (Opus 5)');
+  expect([...trigger('ses_a')].at(-1)!.getAttribute('aria-label')).toBe('Claude Code (Opus 5)');
   // Ended: an old message is never given a model it may not have had.
-  setAgents([agent('ses_a', 'claude-code', { live: false, state: 'ended', model: 'claude-opus-5' }), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex')]);
+  setAgents([agent('ses_a', 'claude-code', { live: false, state: 'ended', model: 'claude-opus-5' }), agent('ses_b', 'claude-code', { ...t3, live: false, state: 'ended' }), agent('ses_codex', 'codex')]);
   await settle();
   expect(heads().map(([, model]) => model)).toEqual([null, null, null, null, null, null]);
 });
@@ -284,4 +314,186 @@ test.skipIf(!hasDom)('no menu on the person\'s own message or a script\'s post: 
   expect(byName('Script').length).toBeGreaterThan(0);
   expect(byName('You').length).toBeGreaterThan(0);
   for (const el of [...byName('Script'), ...byName('You')]) expect(el.querySelector('button, [data-author-name]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('outside the heads a message reads the same name: a copied thread, the right-click menu, and what the review screen and the swarm\'s ghost thread read', async () => {
+  setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex')]);
+  const messages = SEVERAL();
+  await render(threadOf(messages));
+  // A copied thread keeps the two sessions apart (the list row's Copy thread too: the open pane's names).
+  const copied = threadMarkdown(threadOf(messages));
+  expect(copied.match(/^\*\*[^*]+\*\*/gm)).toEqual(['**Claude Code**', '**Claude Code 2**', '**Codex**', '**You**', '**Claude Code**', '**Claude Code 2**']);
+  // The review screen and the ghost thread read the open pane's names (authorNameContext.ts).
+  let fromStore: string | null = null;
+  function Probe() {
+    fromStore = useThreadAuthorName(T)(messages[1]!);
+    return null;
+  }
+  const probe = createRoot(document.createElement('div'));
+  act(() => probe.render(<Probe />));
+  expect(fromStore as string | null).toBe('Claude Code 2');
+  act(() => probe.unmount());
+  // The right-click menu's name.
+  const article = document.querySelector<HTMLElement>(`[data-message-article="${messages[5]!.id}"]`) ?? [...document.querySelectorAll<HTMLElement>('[data-message-article]')].at(-1)!;
+  await act(async () => {
+    article.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+  });
+  await settle();
+  expect(document.querySelector('[data-message-menu][data-context]')?.getAttribute('aria-label')).toStartWith('Message from Claude Code 2, ');
+});
+
+/** The reply's "to" list, opened, as each row names its session. */
+async function listNames(): Promise<Map<string, string>> {
+  if (!document.querySelector('[data-recipient]')) {
+    const reply = [...host!.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply');
+    act(() => reply!.click());
+    await settle();
+  }
+  if (!document.querySelector('[data-recipient-list]')) {
+    act(() => host!.querySelector<HTMLButtonElement>('[data-recipient]')!.click());
+    await settle();
+  }
+  return new Map([...document.querySelectorAll<HTMLElement>('[data-recipient-list] [data-recipient-row]')].map((row) => [row.getAttribute('data-recipient-row')!, row.querySelector('.ib-rpick-l')!.textContent!]));
+}
+
+/** Every agent session of `messages` reads one name on all its messages, and the "to" list calls it the same. */
+async function expectOneName(messages: readonly InboxMessageWire[], removed: readonly string[] = []) {
+  const shown = names();
+  const byMessage = new Map<string, string>();
+  messages.forEach((m, i) => {
+    if (m.author.kind !== 'agent' || !m.author.session) return;
+    const was = byMessage.get(m.author.session);
+    expect(`${m.author.session}: ${shown[i]}`).toBe(`${m.author.session}: ${was ?? shown[i]}`);
+    byMessage.set(m.author.session, shown[i]!);
+  });
+  const list = await listNames();
+  for (const [session, name] of byMessage) if (!removed.includes(session)) expect(`${session}: ${list.get(session)}`).toBe(`${session}: ${name}`);
+  return { byMessage, list };
+}
+
+test.skipIf(!hasDom)('the list and the messages call each session the same: two sessions, a swarm member in another folder, an ended asker with a live twin in a worktree', async () => {
+  // Two sessions of one agent and another agent.
+  setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex')]);
+  const plain = SEVERAL();
+  await render(threadOf(plain));
+  expect((await expectOneName(plain)).list.get('ses_b')).toBe('Claude Code 2');
+  act(() => root!.unmount());
+  host!.remove();
+
+  // A swarm thread whose third member no message names runs the same agent in a worktree.
+  n = 0;
+  adoptSwarmOn(true);
+  taggable = [live('ses_a', 'claude-code'), live('ses_b', 'claude-code'), live('ses_x', 'claude-code', WORKTREE)];
+  setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_x', 'claude-code')]);
+  const swarmed = [message(claude('ses_a'), 29), message(claude('ses_b'), 30), message(YOU, 31), message(claude('ses_a'), 32)];
+  const member = (session: string) => ({ session, host: 'claude-code', name: 'Claude Code' });
+  await render({ ...threadOf(swarmed), swarm: { on: true, ghost_id: null, members: [member('ses_a'), member('ses_b'), member('ses_x')] } } as InboxThread);
+  const swarm = await expectOneName(swarmed);
+  expect(swarm.byMessage.get('ses_b')).toBe('Claude Code 2');
+  expect([...swarm.list]).toEqual([['ses_a', 'Claude Code'], ['ses_b', 'Claude Code 2'], ['ses_x', 'Claude Code (harbor-wt)']]);
+  act(() => root!.unmount());
+  host!.remove();
+  adoptSwarmOn(false);
+
+  // The asker ended; a live session of the same agent runs in a worktree, and joins the list in its place.
+  n = 0;
+  taggable = [live('ses_b', 'claude-code'), live('ses_w', 'claude-code', WORKTREE)];
+  setAgents([agent('ses_a', 'claude-code', { live: false, state: 'ended' }), agent('ses_b', 'claude-code'), agent('ses_w', 'claude-code')]);
+  const ended = [message(claude('ses_a'), 29), message(claude('ses_b'), 30), message(YOU, 31), message(claude('ses_a'), 32)];
+  await render(threadOf(ended));
+  const asker = await expectOneName(ended);
+  expect([asker.byMessage.get('ses_a'), asker.byMessage.get('ses_b')]).toEqual(['Claude Code', 'Claude Code 2']);
+  expect(asker.list.get('ses_w')).toBe('Claude Code (harbor-wt)');
+});
+
+test.skipIf(!hasDom)('a conversation that went on under a new id is one name in the list and on its messages; the next session is "Claude Code 2"', async () => {
+  taggable = [live('ses_a2', 'claude-code'), live('ses_c', 'claude-code')];
+  setAgents([agent('ses_a2', 'claude-code', { continues: ['ses_a'] }), agent('ses_c', 'claude-code')]);
+  const messages = [message(claude('ses_a'), 29), message(claude('ses_c'), 30), message(YOU, 31), message(claude('ses_a2'), 32)];
+  await render(threadOf(messages));
+  expect(names()).toEqual(['Claude Code', 'Claude Code 2', 'You', 'Claude Code']);
+  const { list } = await expectOneName(messages);
+  expect([list.get('ses_a'), list.get('ses_a2'), list.get('ses_c')]).toEqual(['Claude Code', 'Claude Code', 'Claude Code 2']);
+});
+
+test.skipIf(!hasDom)('a title only the agents\' list carries names the session in the list as on its messages', async () => {
+  setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code', { title: 'Billing' }), agent('ses_codex', 'codex')]);
+  const messages = SEVERAL();
+  await render(threadOf(messages));
+  const { list } = await expectOneName(messages);
+  expect(list.get('ses_b')).toBe('Billing');
+});
+
+test.skipIf(!hasDom)('numbers hold for the life of the thread: a rename and a removal renumber nothing, and a removed session\'s messages keep theirs', async () => {
+  taggable = [live('ses_a', 'claude-code'), live('ses_b', 'claude-code'), live('ses_c', 'claude-code')];
+  setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_c', 'claude-code')]);
+  const messages = [message(claude('ses_a'), 29), message(claude('ses_b'), 30), message(claude('ses_c'), 31), message(YOU, 32), message(claude('ses_a'), 33)];
+  await render(threadOf(messages));
+  expect(names()).toEqual(['Claude Code', 'Claude Code 2', 'Claude Code 3', 'You', 'Claude Code']);
+
+  // Rename the first from its name's menu.
+  await press([...trigger('ses_a')].at(-1)!);
+  await act(async () => document.querySelector<HTMLElement>('[data-author-menu="ses_a"] [data-agent-action="rename"]')!.click());
+  await settle();
+  const field = document.querySelector<HTMLInputElement>('[data-message-article] input.ib-proj-rename')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Reviewer');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(names()).toEqual(['Reviewer', 'Claude Code 2', 'Claude Code 3', 'You', 'Reviewer']);
+
+  // Remove the second: the third is still 3, and the second's old message still 2.
+  const root0 = { ...messages[0]!, removed: [{ host: 'claude-code', session: 'ses_b', at: '2026-11-01T10:40:00.000Z', after: messages.at(-1)!.id }] } as InboxMessageWire;
+  const after = [root0, ...messages.slice(1)];
+  await rerender(threadOf(after));
+  expect(names()).toEqual(['Reviewer', 'Claude Code 2', 'Claude Code 3', 'You', 'Reviewer']);
+  const { list } = await expectOneName(after, ['ses_b']);
+  expect([list.has('ses_b'), list.get('ses_c'), list.get('ses_a')]).toEqual([false, 'Claude Code 3', 'Reviewer']);
+});
+
+test.skipIf(!hasDom)('"What X got" names who the reply went to as stored, never the thread\'s numbered name', async () => {
+  const { useSentReplies } = await import('./thread/useSentReplies');
+  const messages = [message(claude('ses_a'), 29), message(claude('ses_b'), 30), { ...message(YOU, 31), reply_to: `msg_01M4H7AAAAAAAAAAAAAAAAAA01` }];
+  let got: string | undefined;
+  function Probe() {
+    got = useSentReplies(messages, { attachments: [], inline_images: [], sent_message_annotations: [], earlier_annotations: [] } as never, () => 'Claude Code 2').sentCommentsByReply.get(messages[2]!.id)?.agent;
+    return null;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(<Probe />));
+  expect(got).toBe('Claude Code');
+});
+
+test.skipIf(!hasDom)('a click on the model after an open head\'s name reaches the head (it folds), never a dead name', async () => {
+  // The window's rules that set `pointer-events` on a head's name (happy-dom computes no styles from a sheet).
+  const css = (await Bun.file(new URL('./inbox.css', import.meta.url)).text()).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*pointer-events:\s*(auto|none)[^{}]*)\}/g)].map((m) => ({ selector: m[1]!.trim(), value: m[3]! }));
+  const hits = (el: Element, selector: string) => {
+    try {
+      return el.matches(selector);
+    } catch {
+      return false;
+    }
+  };
+  const pointer = (el: Element) => rules.filter((r) => hits(el, r.selector)).at(-1)?.value ?? 'inherit';
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  host.innerHTML =
+    '<div class="ib-fline"><button class="ib-fl-hit"></button><span class="ib-fl-nm ib-who" data-session-label="" data-author-named=""><button class="ib-who-btn">Claude Code 2</button><span class="ib-fl-lbl">Sonnet 5</span></span></div>' +
+    '<div class="ib-fline"><button class="ib-fl-hit"></button><span class="ib-fl-nm" data-session-label="" data-plain="">Claude Code</span></div>';
+  document.body.appendChild(host);
+  const named = host.querySelector<HTMLElement>('[data-author-named]')!;
+  const plainName = host.querySelector<HTMLElement>('[data-plain]')!;
+  // The name with a menu lets a press through to the fold button under it; its button takes the pointer itself.
+  expect(pointer(named)).toBe('none');
+  expect(pointer(named.querySelector('.ib-fl-lbl')!)).not.toBe('auto');
+  expect(pointer(named.querySelector('.ib-who-btn')!)).toBe('auto');
+  // A plain labelled name keeps its own pointer, as before.
+  expect(pointer(plainName)).toBe('auto');
 });
