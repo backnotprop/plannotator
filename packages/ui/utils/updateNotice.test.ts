@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'bun:test';
-import { describeUpdateToast, parseUpdateAdvert, UPDATE_TOAST_INTERVAL_MS, updateToastDue, type UpdateAdvert } from './updateNotice';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { configStore } from '../config/configStore';
+import { resetStorageBackend, setStorageBackend } from './storage';
+import { claimUpdateToast, describeUpdateToast, parseUpdateAdvert, UPDATE_TOAST_INTERVAL_MS, updateToastDue, type UpdateAdvert } from './updateNotice';
 
 const NOW = 1_800_000_000_000;
 const advert = (over: Partial<UpdateAdvert> = {}): UpdateAdvert => ({
@@ -57,5 +59,76 @@ describe('the toast per host', () => {
   test('OpenCode and an unmanaged binary copy the command', () => {
     expect(describeUpdateToast(advert({ action: 'opencode' })).primary).toBe('copy');
     expect(describeUpdateToast(advert({ action: 'copy' })).primary).toBe('copy');
+  });
+});
+
+const TOAST_KEY = 'plannotator-update-toast';
+
+function installBackend(seed: Record<string, string> = {}): Map<string, string> {
+  const values = new Map(Object.entries(seed));
+  setStorageBackend({
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
+    removeItem: (key) => { values.delete(key); },
+  });
+  return values;
+}
+
+const waitForServerSync = () => new Promise<void>((resolve) => setTimeout(resolve, 350));
+
+let synced: Record<string, unknown>[] = [];
+
+beforeEach(async () => {
+  // The page's one store: start each case from "the server keeps nothing", sending nowhere.
+  configStore.setServerSync(() => {});
+  configStore.set('firstRunSeen', {});
+  await waitForServerSync();
+  synced = [];
+  configStore.setServerSync((payload) => { synced.push(payload); });
+});
+
+afterEach(async () => {
+  // End as the case started, the server keeping nothing, so no later file sees a toast rhythm here.
+  configStore.setServerSync(() => {});
+  configStore.set('firstRunSeen', {});
+  await waitForServerSync();
+  configStore.resetServerSync();
+  resetStorageBackend();
+});
+
+describe('the toast rhythm without cookies (#1052)', () => {
+  test('a browser with no cookie does not announce a version the server already announced', async () => {
+    installBackend();
+    configStore.init({ firstRunSeen: { [TOAST_KEY]: `0.28.12@${NOW}` } });
+    expect(claimUpdateToast('0.28.12', NOW + 30 * UPDATE_TOAST_INTERVAL_MS)).toBe(false);
+    await waitForServerSync();
+    expect(synced).toEqual([]);
+  });
+
+  test('a browser with no cookie waits out the day since the toast the server announced', async () => {
+    installBackend();
+    configStore.init({ firstRunSeen: { [TOAST_KEY]: `0.28.12@${NOW}` } });
+    expect(claimUpdateToast('0.28.13', NOW + 23 * 60 * 60 * 1000)).toBe(false);
+    expect(claimUpdateToast('0.28.13', NOW + UPDATE_TOAST_INTERVAL_MS)).toBe(true);
+    await waitForServerSync();
+    expect(synced).toEqual([{ firstRunSeen: { [TOAST_KEY]: `0.28.13@${NOW + UPDATE_TOAST_INTERVAL_MS}` } }]);
+  });
+
+  test('announcing with nowhere kept writes the cookie and the server, once', async () => {
+    const values = installBackend();
+    configStore.init({});
+    expect(claimUpdateToast('0.28.12', NOW)).toBe(true);
+    expect(values.get(TOAST_KEY)).toBe(`0.28.12@${NOW}`);
+    expect(claimUpdateToast('0.28.12', NOW)).toBe(false);
+    await waitForServerSync();
+    expect(synced).toEqual([{ firstRunSeen: { [TOAST_KEY]: `0.28.12@${NOW}` } }]);
+  });
+
+  test('announced before (cookie only): not announced again, and the server learns the rhythm', async () => {
+    installBackend({ [TOAST_KEY]: `0.28.12@${NOW}` });
+    configStore.init({});
+    expect(claimUpdateToast('0.28.13', NOW + 1000)).toBe(false);
+    await waitForServerSync();
+    expect(synced).toEqual([{ firstRunSeen: { [TOAST_KEY]: `0.28.12@${NOW}` } }]);
   });
 });

@@ -33,6 +33,21 @@ export function firstRunGate(key: string, version: string): { seen: () => boolea
 }
 
 /**
+ * The version the server keeps for a key whose seen value is not a counted version (the update toast's
+ * `<version>@<ms>` rhythm, the update dot's dismissed version): read once the store is resolved, else undefined,
+ * so a read before the server answered says nothing either way.
+ */
+export function keptFirstRunSeen(key: string): string | undefined {
+  return configStore.peek('firstRunSeen')?.[key];
+}
+
+/** Keep `version` for `key` on the server (one write), unless the server already keeps that exact value. */
+export function keepFirstRunSeen(key: string, version: string): void {
+  const kept = configStore.get('firstRunSeen');
+  if (kept[key] !== version) configStore.set('firstRunSeen', { ...kept, [key]: version });
+}
+
+/**
  * After the server's answer: the dialogs this browser's cookies say were seen and the server does not keep yet go to
  * the server, in one write; nothing when there are none.
  */
