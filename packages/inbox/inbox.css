@@ -2434,6 +2434,10 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    full screen's own rules below keep their area at z 0, as before). */
 .ib-view .ib-docarea { isolation: isolate; z-index: 0; }
 .ib-view .ib-docarea:has([data-popout]) { z-index: 11; }
+/* The file pane itself is a stacking context at z 1 in the shell (.ib-view), so the area's z 11 above counts only
+   inside it: the pane rises too while a popout is open, above the docked sidebar (z 10) that covered the dialog's
+   left edge. Full screen sets its own z 40. */
+.ib-view:not(.ib-full):has([data-popout]) { z-index: 11; }
 .ib-docarea:has([data-popout]) .pn-contents-rail { visibility: hidden; }
 /* Side by side with the contents rail (the owner's pick, 2026-10-30; AttachmentPane sets `data-contents-gutter`):
    the column (the Viewer's root, 640 px at most) keeps the left edge it has today, centred or at the page's
@@ -4736,8 +4740,11 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
    the table giving the column only its narrowest width. A table that then no longer fits its column takes the
    narrow-window views below 1024 px (TableBlock), and on a wider window scrolls in its own scroller with a fade
    on the side that has more (TableScroll's useGridEdges). Code straight in the cell (a sha) as well as inside a
-   link or a path's own wrapper. */
-.ib-body :is(th, td) :not(pre) > code, .ib-body :is(th, td) > code { overflow-wrap: break-word; word-break: normal; }
+   link or a path's own wrapper. Markdown tables only (TableBlock's `data-block-type="table"`, and the opened table,
+   which scrolls): a raw HTML table in a message has no scroller of its own, so a long hash kept whole there would
+   make the whole thread pane scroll sideways. */
+.ib-body :is([data-block-type="table"], [data-popout]) :is(th, td) :not(pre) > code,
+.ib-body :is([data-block-type="table"], [data-popout]) :is(th, td) > code { overflow-wrap: break-word; word-break: normal; }
 
 /* The thread on a phone (PHONE_QUERY in phone.ts). */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {

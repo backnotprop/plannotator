@@ -139,6 +139,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
       ref={containerRef}
       className={view === 'scroll' && onExpand ? `${look.frame} [--pn-table-foot:34px]` : look.frame}
       data-block-id={block.id}
+      data-block-type="table"
       data-table-view={view === 'grid' ? undefined : view}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={onLeave}

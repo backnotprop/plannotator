@@ -87,7 +87,24 @@ const TablePopoutImpl: React.FC<TablePopoutProps> = ({
       // Sort, filter and copy read a coloured cell's words; the cell draws it as written.
       helper.accessor((row) => stripAuthorColor(row[id]), {
         id,
-        header: headers[i],
+        // Drawn as the inline table draws it (`**Status**` in bold, not its asterisks), so a highlight copied
+        // between the two drawings lands on the same words, and a comment made here is stored against the
+        // inline table's header (tablePopoutMarks). One wrapper, one flex item beside the sort arrows: it holds
+        // exactly what the inline header cell holds.
+        header: () => (
+          <span data-cell-text="">
+            <InlineMarkdown
+              imageBaseDir={imageBaseDir}
+              onImageClick={onImageClick}
+              text={headers[i] ?? ''}
+              onOpenLinkedDoc={onOpenLinkedDoc}
+              onOpenCodeFile={onOpenCodeFile}
+              onNavigateAnchor={onNavigateAnchor}
+              githubRepo={githubRepo}
+              repoHost={repoHost}
+            />
+          </span>
+        ),
         cell: (info) => (
           <InlineMarkdown
             imageBaseDir={imageBaseDir}

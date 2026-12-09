@@ -8,7 +8,9 @@
  *    the table scrolls in its own scroller with the fade on its right edge.
  *  - The opened table (TablePopout) is drawn above the docked sidebar: it is centred in the window, and the
  *    sidebar (z 10 in the shell) covered its left 200 px, the filter box and the first column, while the
- *    thread's scroll area that holds the dialog rose only to z 7.
+ *    thread's scroll area that holds the dialog rose only to z 7. The same in the file pane (Side by side): the
+ *    pane is a stacking context of its own at z 1, so its area's z 11 counted only inside it and the thread beside
+ *    the file covered the dialog's left part.
  *
  * Nothing is mocked: `plannotator inbox --background` runs under a temp PLANNOTATOR_DATA_DIR and HOME. Build the
  * binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
@@ -16,7 +18,7 @@
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -41,6 +43,32 @@ test.beforeAll(() => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
 });
 
+/** A markdown file with a table, attached to the message: it opens Side by side, beside the thread. */
+const CHECKS = [
+  '# harbor 0.9: the checks',
+  '',
+  '| Check | Computer | Owner | Result | Notes |',
+  '| --- | --- | --- | --- | --- |',
+  '| lint | Studio | Bob Tully | pass | No new warnings. |',
+  '| unit | Studio | Bob Tully | pass | 412 tests, 38 seconds. |',
+  '| upload | Laptop | Charlie Dunn | pass | 8 MB parts, a 2 GB file in 41 seconds. |',
+].join('\n');
+
+/** The parts of the opened table that something else on the page covers (the sidebar, the thread beside a file). */
+const coveredParts = (page: Page) =>
+  page.evaluate(() => {
+    const dialog = document.querySelector('[data-popout]')!;
+    const box = dialog.getBoundingClientRect();
+    const filter = dialog.querySelector('input')!.getBoundingClientRect();
+    const firstCell = dialog.querySelector('tbody td')!.getBoundingClientRect();
+    const points: Array<[string, number, number]> = [
+      ['left edge', box.left + 8, box.top + box.height / 2],
+      ['filter box', filter.left + 6, filter.top + filter.height / 2],
+      ['first column', firstCell.left + 6, firstCell.top + firstCell.height / 2],
+    ];
+    return { left: box.left, missed: points.filter(([, x, y]) => !dialog.contains(document.elementFromPoint(x, y))).map(([name]) => name) };
+  });
+
 /** How many lines each inline code in the table's cells takes, by its first characters. */
 const codeLines = (page: Page) =>
   page.locator('.ib-body table').first().evaluate((table) =>
@@ -61,7 +89,8 @@ test('Inbox at 1440 px: a path column keeps its words whole, and the opened tabl
   const agent = await SimAgent.connect({ binary, env, name: 'Claude', host: 'claude-code' });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
-    const sent = await agent.send({ project_path: project, subject: 'The upload change', body: BODY });
+    writeFileSync(join(project, 'checks.md'), CHECKS);
+    const sent = await agent.send({ project_path: project, subject: 'The upload change', body: BODY, attachments: ['checks.md'] });
     const page = await context.newPage();
     // Away from the sidebar peek's edge strip.
     await page.mouse.move(700, 450);
@@ -87,25 +116,28 @@ test('Inbox at 1440 px: a path column keeps its words whole, and the opened tabl
     await page.getByTitle('Expand table').first().click();
     const popout = page.locator('[data-popout]');
     await expect(popout).toBeVisible();
-    const hits = await page.evaluate(() => {
-      const dialog = document.querySelector('[data-popout]')!;
-      const side = document.querySelector('aside.ib-side')!.getBoundingClientRect();
-      const box = dialog.getBoundingClientRect();
-      const filter = dialog.querySelector('input')!.getBoundingClientRect();
-      const firstCell = dialog.querySelector('tbody td')!.getBoundingClientRect();
-      const points: Array<[string, number, number]> = [
-        ['left edge', box.left + 8, box.top + box.height / 2],
-        ['filter box', filter.left + 6, filter.top + filter.height / 2],
-        ['first column', firstCell.left + 6, firstCell.top + firstCell.height / 2],
-      ];
-      return {
-        underSidebar: box.left < side.right,
-        missed: points.filter(([, x, y]) => !dialog.contains(document.elementFromPoint(x, y))).map(([name]) => name),
-      };
-    });
+    const sideRight = await page.locator('aside.ib-side').evaluate((el) => el.getBoundingClientRect().right);
+    const hits = await coveredParts(page);
     // The dialog is centred in the window, so it reaches over the sidebar's column: there it must be on top.
-    expect(hits.underSidebar).toBe(true);
+    expect(hits.left).toBeLessThan(sideRight);
     expect(hits.missed, 'parts of the opened table covered by the sidebar').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(popout).toHaveCount(0);
+
+    // Side by side: the attached file beside the thread, its table opened. The file pane is a layer of its own
+    // (z 1 in the shell), so the dialog in it was drawn under the thread and the sidebar beside it.
+    await page.getByRole('button', { name: 'Open checks.md' }).first().click();
+    const fileTable = page.locator('.ib-docarea table').first();
+    await expect(fileTable).toBeVisible();
+    await fileTable.locator('tr').first().hover();
+    // The thread's table toolbar has gone: the one left is the file's.
+    await expect(page.getByTitle('Expand table')).toHaveCount(1);
+    await page.getByTitle('Expand table').click();
+    await expect(popout).toBeVisible();
+    await expect(popout).toContainText('412 tests');
+    const inFile = await coveredParts(page);
+    expect(inFile.left, 'the dialog reaches over the thread beside the file').toBeLessThan(400);
+    expect(inFile.missed, 'parts of the file\'s opened table covered by the thread or the sidebar').toEqual([]);
     await page.keyboard.press('Escape');
     await expect(popout).toHaveCount(0);
   } finally {

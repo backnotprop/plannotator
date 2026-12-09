@@ -15,14 +15,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { Block } from '../../types';
 import { TableBlock } from './TableBlock';
 import { TablePopout } from './TablePopout';
-import { useTablePopoutMarks } from './tablePopoutMarks';
+import { copyTableMarks, useTablePopoutMarks } from './tablePopoutMarks';
 
 const hasDom = typeof document !== 'undefined';
 // web-highlighter reads `window` when it loads.
 const Highlighter = hasDom ? (await import('@plannotator/web-highlighter')).default : null;
 
 const TABLE = [
-  '| File | Change | Owner |',
+  '| File | Change | **Owner** |',
   '| --- | --- | --- |',
   '| `apps/hook/server/config/defaults.ts` | Reads the part size | Charlie Dunn |',
   '| `packages/server/upload-handler.ts` | **Adds** the 50 MB cap | Bob Tully |',
@@ -142,6 +142,58 @@ describe.skipIf(!hasDom)('a comment on a table shows in both drawings', () => {
     expect(marks(inlineTable(), id)).toEqual([]);
     expect(marks(openedTable(), id)).toEqual([]);
     expect(inlineTable().textContent).toContain('Charlie Dunn');
+  });
+
+  test('a header written in bold: its highlight lands on the same word in the opened table, not on "**Own"', async () => {
+    const highlighter = await mount();
+    const id = paint(highlighter, inlineTable(), 'Owner');
+    await toggle(true);
+    expect(marks(openedTable(), id)).toEqual(['0:2:Owner']);
+  });
+
+  test('a cell whose words differ between the two drawings gets no copy on other letters', () => {
+    const doc = document.createElement('div');
+    doc.innerHTML = '<table><thead><tr><th>Ready</th></tr></thead></table><table><thead><tr><th>**Ready**</th></tr></thead></table>';
+    const [from, to] = [...doc.querySelectorAll('table')] as HTMLTableElement[];
+    const th = from!.querySelector('th')!;
+    th.innerHTML = '<mark data-highlight-id="h1">Ready</mark>';
+    expect(copyTableMarks(from!, to!, true)).toBe(0);
+    expect(to!.querySelector('mark')).toBeNull();
+  });
+
+  test('a highlight across two rows is drawn again in a row that comes back when the filter is cleared', async () => {
+    const highlighter = await mount();
+    const cells = [...inlineTable().querySelectorAll('tbody td')];
+    const range = document.createRange();
+    const owner = document.createTreeWalker(cells[2]!, NodeFilter.SHOW_TEXT).nextNode()!;
+    const path = document.createTreeWalker(cells[3]!, NodeFilter.SHOW_TEXT).nextNode()!;
+    range.setStart(owner, owner.nodeValue!.indexOf('Dunn'));
+    range.setEnd(path, 'packages'.length);
+    const id = highlighter.fromRange(range).id;
+    await toggle(true);
+    expect(marks(openedTable(), id)).toEqual(['1:2:Dunn', '2:0:packages']);
+    const filter = article!.querySelector('[data-popout] input') as HTMLInputElement;
+    const type = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, value);
+        filter.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { await Promise.resolve(); });
+    };
+    await type('Bob');
+    expect(marks(openedTable(), id)).toEqual(['1:0:packages']);
+    await type('');
+    expect(marks(openedTable(), id)).toEqual(['1:2:Dunn', '2:0:packages']);
+  });
+
+  test('a copy made while the comment is selected does not keep the two-second "focused" look', async () => {
+    const highlighter = await mount();
+    const id = paint(highlighter, inlineTable(), 'Bob');
+    inlineTable().querySelector(`mark[data-highlight-id="${id}"]`)!.classList.add('focused');
+    await toggle(true);
+    const copy = openedTable()!.querySelector(`mark[data-highlight-id="${id}"]`)!;
+    expect(copy.textContent).toBe('Bob');
+    expect(copy.classList.contains('focused')).toBe(false);
   });
 
   test('a highlight the Viewer draws itself (a restore by its words) is copied too, and its copy selects it', async () => {

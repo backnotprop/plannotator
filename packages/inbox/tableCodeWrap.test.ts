@@ -10,14 +10,13 @@
  * that fits draws exactly the plain grid it drew before.
  *
  * The cascade for the two selectors that style that code is read from inbox.css itself, at each width, and set
- * against the table's own query.
+ * against the table's own query. Which tables the rule reaches, and the grid's fade, are in
+ * tableCodeWrapScope.test.tsx (a DOM test).
  */
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TABLE_QUERY } from '@plannotator/ui/components/blocks/useTableView';
-import { tableLook } from '@plannotator/ui/components/blocks/tableLook';
-import { tableShape } from '@plannotator/ui/components/blocks/tableShape';
 
 const css = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -70,9 +69,10 @@ function matches(media: string, s: Screen): boolean {
 
 // The selectors that style a table cell's inline code in a message, least specific first: code inside a link or a
 // path's wrapper in the cell (`nested`), and code straight in the cell (a sha, a name in backticks).
+// Only a markdown table (TableBlock) and the opened table: a raw HTML table has no scroller (tableCodeWrapScope).
 const SELECTORS = {
-  nested: ['.ib-body :not(pre) > code', '.ib-body :is(th, td) :not(pre) > code'],
-  direct: ['.ib-body :not(pre) > code', '.ib-body :is(th, td) > code'],
+  nested: ['.ib-body :not(pre) > code', '.ib-body :is([data-block-type="table"], [data-popout]) :is(th, td) :not(pre) > code'],
+  direct: ['.ib-body :not(pre) > code', '.ib-body :is([data-block-type="table"], [data-popout]) :is(th, td) > code'],
 };
 
 function wordBreak(s: Screen, where: keyof typeof SELECTORS = 'nested'): string | undefined {
@@ -102,27 +102,17 @@ const SCREENS: Screen[] = [
   { width: 1440, height: 900, coarse: false },
 ];
 
-const PATHS = tableShape(['File', 'Change'], [['`packages/server/inbox-routes/upload-handler.ts`', 'Adds the cap']]);
-const NONE = { start: false, end: false, bottom: false };
-
 test('every width keeps a path whole in a table cell (no column two letters wide), the desktop included', () => {
   for (const s of SCREENS) {
     expect({ ...s, path: wordBreak(s, 'nested'), sha: wordBreak(s, 'direct') }).toEqual({ ...s, path: 'normal', sha: 'normal' });
   }
 });
 
-test('a table whose paths are kept whole and that does not fit says so: another view below 1024 px, the fade above', () => {
-  for (const s of SCREENS) {
-    if (matches(TABLE_QUERY, s)) continue;
-    // A wide window: the plain grid, in its own sideways scroller, with the fade while more is to its right.
-    const look = tableLook('grid', ['File', 'Change'], PATHS, false, { start: false, end: true, bottom: false });
-    expect(look.scroller.className).toContain('overflow-x-auto');
-    expect(look.frame).toContain('after:bg-gradient-to-l');
-    expect(look.frame).toContain('after:opacity-100');
-    // Scrolled to its end: the fade goes, the frame keeps its place for it.
-    expect(tableLook('grid', ['File', 'Change'], PATHS, false, { start: true, end: false, bottom: false }).frame).toContain('after:opacity-0');
-  }
+test('a table whose paths are kept whole changes view below 1024 px, the same width the narrow views start at', () => {
+  // Above it the grid scrolls in its own scroller with the fade (useGridEdges: tableCodeWrapScope.test.tsx, and
+  // its painting in tests/e2e/inbox-table-desktop.spec.ts).
   expect(matches(TABLE_QUERY, { width: 1023, height: 768, coarse: false })).toBe(true);
+  expect(matches(TABLE_QUERY, { width: 1024, height: 768, coarse: true })).toBe(false);
 });
 
 /** The z-index a top-level rule gives `selector`, read from inbox.css. */
@@ -131,18 +121,13 @@ function zIndex(selector: string): number {
   return Number(/z-index:\s*(\d+)/.exec(rule?.body ?? '')?.[1] ?? NaN);
 }
 
-test('an opened table is drawn above the docked sidebar and the peek\'s edge, in the thread and beside a file', () => {
-  // The dialog is centred in the window, so on a wide one it reaches over the sidebar's column; the layer that
-  // holds it (the thread's scroll area, or the file area beside it) shares the shell's layer with the sidebar.
+// This reads z-index numbers only: it cannot see stacking contexts (the file pane's own z 1 capped its area's
+// z 11 once). The browser case in tests/e2e/inbox-table-desktop.spec.ts is the proof that the dialog is on top,
+// in the thread and in the file pane; this keeps the numbers from being lowered under the sidebar's.
+test('an opened table\'s layers are numbered above the docked sidebar and the peek\'s edge', () => {
   const sidebar = Math.max(zIndex('.ib-sb-panel'), zIndex('.ib-peek-strip'));
   expect(sidebar).toBeGreaterThan(0);
   expect(zIndex('.ib-pbody:has([data-popout])')).toBeGreaterThan(sidebar);
   expect(zIndex('.ib-view .ib-docarea:has([data-popout])')).toBeGreaterThan(sidebar);
-});
-
-test('a wide window\'s grid that fits is the plain grid it always was: no fade, the same classes', () => {
-  expect(matches(TABLE_QUERY, { width: 1024, height: 768, coarse: true })).toBe(false);
-  const look = tableLook('grid', ['File', 'Change'], PATHS, false, NONE);
-  expect(look.frame).toBe('relative my-4');
-  expect(look.scroller).toEqual({ className: 'overflow-x-auto' });
+  expect(zIndex('.ib-view:not(.ib-full):has([data-popout])')).toBeGreaterThan(sidebar);
 });
