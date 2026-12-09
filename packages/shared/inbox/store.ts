@@ -7677,14 +7677,13 @@ export class InboxStore {
     if (doomed.length === 0) return;
     const ids = new Set(threadIds);
     const markups = this.markupsOf((record) => ids.has(record.thread_id));
-    const byProject = new Map<string, { project: InboxProject; threads: Set<string>; messages: Set<string> }>();
+    const byProject = new Map<string, { project: InboxProject; threads: Set<string>; messages: Set<string>; own: Array<{ threadId: string; messageIds: Set<string> }> }>();
     try {
       for (const { threadId, project } of doomed) {
         const messageIds = new Set(this.threadMembers.get(threadId) ?? []);
-        this.keepDecisionLines((question) => messageIds.has(question.message_id));
-        this.releaseScheduledThreads((id) => id === threadId);
-        const batch = byProject.get(project.id) ?? { project, threads: new Set<string>(), messages: new Set<string>() };
+        const batch = byProject.get(project.id) ?? { project, threads: new Set<string>(), messages: new Set<string>(), own: [] };
         byProject.set(project.id, batch);
+        batch.own.push({ threadId, messageIds });
         // Its ghost thread (Swarm) goes with it: a ghost thread is reached only through its parent, so one left behind
         // is words nobody can open or delete. Its swarm record is the parent's (`thread_id`) and goes in the parent's delete.
         for (const [ghost, parent] of this.ghostParents) {
@@ -7695,7 +7694,15 @@ export class InboxStore {
         batch.threads.add(threadId);
         for (const id of messageIds) batch.messages.add(id);
       }
-      for (const { project, threads, messages } of byProject.values()) this.log.deleteThreads(project, threads, messages, this.seq);
+      // A thread's decision lines are kept and its routine let go just before its own project's files are rewritten:
+      // a write that fails partway then leaves every thread of a project not yet reached exactly as it was.
+      for (const { project, threads, messages, own } of byProject.values()) {
+        for (const { threadId, messageIds } of own) {
+          this.keepDecisionLines((question) => messageIds.has(question.message_id));
+          this.releaseScheduledThreads((id) => id === threadId);
+        }
+        this.log.deleteThreads(project, threads, messages, this.seq);
+      }
     } finally {
       this.reload(markups);
     }
