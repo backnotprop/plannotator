@@ -46,7 +46,9 @@ export type ComposioErrorCode =
   | "response_too_large"
   | "http_error"
   | "invalid_toolkit"
-  | "not_connected";
+  | "not_connected"
+  | "inactive"
+  | "stale";
 
 export interface ComposioRawTriggerLog {
   id: string;
@@ -70,6 +72,7 @@ export interface ComposioTriggerLogsResult {
   /** True when the safety page cap was reached with a full page and another cursor still remaining. */
   truncated?: boolean;
   pollIntervalSeconds: number;
+  httpStatus?: number;
   unauthorized?: boolean;
   quotaExceeded?: boolean;
   rateLimited?: boolean;
@@ -100,6 +103,8 @@ interface TriggerInstanceBinding {
 export interface ComposioBacklogCursor {
   cursor: string;
   high_water_iso: string;
+  /** The `from` in force when the drain began: older items are dropped and end the drain. Absent in older state files. */
+  floor_ms?: number;
 }
 
 interface PersistedComposioState {
@@ -986,6 +991,7 @@ export function createComposioClient(options: {
                 ? {
                     cursor: parsed.backlog_cursor.cursor.trim(),
                     high_water_iso: parsed.backlog_cursor.high_water_iso,
+                    ...(Number.isFinite(parsed.backlog_cursor.floor_ms) ? { floor_ms: parsed.backlog_cursor.floor_ms } : {}),
                   }
                 : null,
           };
@@ -1469,21 +1475,28 @@ export function createComposioClient(options: {
     trigger: InboxSuperComposioTrigger,
     connectedAccountId: string,
     force = false,
-    isActive?: () => boolean,
+    /** "inactive": deleted or switched off; "stale": its trigger config changed. Either drops this upsert's bindings. */
+    threadState?: () => "current" | "inactive" | "stale",
   ): Promise<ComposioCallResult<TriggerInstanceBinding[]>> => {
     const st = loadState();
     const existing = st.trigger_instances[superThreadId] ?? [];
     const existingBySlug = new Map(existing.map((b) => [b.trigger_slug.toLowerCase(), b]));
     const nextBindings: TriggerInstanceBinding[] = [];
     const newlyCreatedIds: string[] = [];
+    const gone = (): "inactive" | "stale" | null => {
+      const state = threadState?.() ?? "current";
+      return state === "current" ? null : state;
+    };
 
-    const persistBindings = async (bindings: TriggerInstanceBinding[]) => {
-      if (isActive && !isActive()) {
-        // Thread was deleted or switched off while upserts were in flight: queue newly created triggers for cleanup.
+    /** Saves partial bindings; returns why it saved none when the thread is gone. */
+    const persistBindings = async (bindings: TriggerInstanceBinding[]): Promise<"inactive" | "stale" | null> => {
+      const why = gone();
+      if (why) {
+        // Thread was deleted, switched off or edited while upserts were in flight: queue newly created triggers for cleanup.
         if (newlyCreatedIds.length > 0) await queueTriggerDeletes(newlyCreatedIds, superThreadId);
-        return;
+        return why;
       }
-      if (bindings.length === 0) return;
+      if (bindings.length === 0) return null;
       const current = st.trigger_instances[superThreadId] ?? [];
       const bySlug = new Map<string, TriggerInstanceBinding>();
       for (const b of current) bySlug.set(b.trigger_slug.toLowerCase(), b);
@@ -1493,6 +1506,7 @@ export function createComposioClient(options: {
       st.pending_delete_trigger_ids = st.pending_delete_trigger_ids.filter((id) => !activeIds.has(id));
       st.trigger_instances[superThreadId] = merged;
       saveState();
+      return null;
     };
 
     for (const slug of trigger.triggers) {
@@ -1508,13 +1522,15 @@ export function createComposioClient(options: {
       });
       if (!res.ok) {
         // Save any triggers already created before failing so nothing is orphaned at Composio.
-        await persistBindings(nextBindings);
+        const why = await persistBindings(nextBindings);
+        if (why) return { ok: false, errorCode: why };
         return res as ComposioCallResult<TriggerInstanceBinding[]>;
       }
       const root = asObj(res.data);
       const triggerId = firstStr(root.trigger_id, root.triggerId, root.id, asObj(root.data).trigger_id);
       if (!triggerId) {
-        await persistBindings(nextBindings);
+        const why = await persistBindings(nextBindings);
+        if (why) return { ok: false, errorCode: why };
         return {
           ok: false,
           errorCode: "bad_shape",
@@ -1530,9 +1546,10 @@ export function createComposioClient(options: {
       });
     }
 
-    if (isActive && !isActive()) {
+    const goneNow = gone();
+    if (goneNow) {
       if (newlyCreatedIds.length > 0) await queueTriggerDeletes(newlyCreatedIds, superThreadId);
-      return { ok: true, data: [] };
+      return { ok: false, errorCode: goneNow };
     }
     const activeIds = new Set(nextBindings.map((b) => b.trigger_id));
     st.pending_delete_trigger_ids = st.pending_delete_trigger_ids.filter((id) => !activeIds.has(id));
@@ -1625,6 +1642,8 @@ export function createComposioClient(options: {
     limit?: number;
     maxPages?: number;
     requestedPollSeconds?: number;
+    /** Drop items older than this and stop paging at the first page that reaches below it. */
+    floorMs?: number;
   }): Promise<ComposioTriggerLogsResult> => {
     const pollIntervalSeconds = computeComposioPollSeconds(params.requestedPollSeconds);
     const maxPages = Math.max(1, Math.min(MAX_LOG_PAGES, params.maxPages ?? MAX_LOG_PAGES));
@@ -1657,6 +1676,7 @@ export function createComposioClient(options: {
           quotaExceeded: res.quotaExceeded,
           rateLimited: res.rateLimited,
           retryAfterSeconds: res.retryAfterSeconds,
+          httpStatus: res.httpStatus,
           errorCode: res.errorCode,
           error: res.error,
         };
@@ -1673,14 +1693,24 @@ export function createComposioClient(options: {
         };
       }
 
+      const floor = params.floorMs;
+      let belowFloor = false;
       for (const item of parsed.items) {
+        if (floor !== undefined && Date.parse(item.timestamp) < floor) {
+          belowFloor = true;
+          continue;
+        }
         if (pageSeenIds.has(item.id)) continue;
         pageSeenIds.add(item.id);
         collected.push(item);
       }
 
-      // Stop paging on a short page or when no new cursor is returned (keeps normal polls to 1 call),
-      // but keep paging across full pages even if a page contained already-seen overlap items.
+      // Stop paging on a short page, when no new cursor is returned (keeps normal polls to 1 call), or once a
+      // page reaches below the floor; keep paging across full pages even if a page contained already-seen overlap items.
+      if (belowFloor) {
+        lastNextCursor = undefined;
+        break;
+      }
       if (parsed.items.length < pageLimit || !parsed.nextCursor || parsed.nextCursor === cursor) {
         lastNextCursor = parsed.nextCursor;
         break;
@@ -1709,7 +1739,13 @@ export function createComposioClient(options: {
     },
     setBacklogCursor(backlog: ComposioBacklogCursor | null): void {
       const st = loadState();
-      st.backlog_cursor = backlog ? { cursor: backlog.cursor, high_water_iso: backlog.high_water_iso } : null;
+      st.backlog_cursor = backlog
+        ? {
+            cursor: backlog.cursor,
+            high_water_iso: backlog.high_water_iso,
+            ...(Number.isFinite(backlog.floor_ms) ? { floor_ms: backlog.floor_ms } : {}),
+          }
+        : null;
       saveState();
     },
     markLogIdsSeen(ids: readonly string[]): void {

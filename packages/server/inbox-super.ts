@@ -176,7 +176,6 @@ export function createInboxSuperThreads(deps: {
   let composioNextPollAt = composioRateLimitedUntil;
   let composioAuthBlocked = savedComposioCursor.last_error_code === "key_rejected";
   let composioConsecutiveErrors = 0;
-  let composioCursorHoldSinceMs = 0;
   let lastPruneAt = 0;
   let pendingResumed = false;
 
@@ -968,16 +967,22 @@ export function createInboxSuperThreads(deps: {
         }
         const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id, false, () => {
           const latest = store.scheduledThread(record.id);
-          return Boolean(latest && latest.enabled && !latest.deleted_at);
+          if (!latest || !latest.enabled || latest.deleted_at) return "inactive";
+          return JSON.stringify(composioTriggerOf(latest)) === JSON.stringify(trigger) ? "current" : "stale";
         });
         if (!deps.on()) return outcomes;
+        // Deleted, switched off or edited mid-upsert: skip it this poll (no ingest, no poll note); an edit is set up next poll.
+        if (upsertRes.errorCode === "inactive" || upsertRes.errorCode === "stale") {
+          if (upsertRes.errorCode === "stale") upsertFailedToolkits.add(toolkitLower);
+          continue;
+        }
         if (!upsertRes.ok) {
           upsertFailedToolkits.add(toolkitLower);
           const isTransient =
             upsertRes.rateLimited === true ||
             upsertRes.errorCode === "network" ||
             upsertRes.errorCode === "rate_limited" ||
-            (typeof upsertRes.httpStatus === "number" && upsertRes.httpStatus >= 500);
+            (typeof upsertRes.httpStatus === "number" && (upsertRes.httpStatus >= 500 || upsertRes.httpStatus === 408 || upsertRes.httpStatus === 425));
           if (isTransient) transientUpsertFailedToolkits.add(toolkitLower);
           const errorCode = upsertRes.errorCode ?? "upsert_failed";
           const error = upsertRes.error ?? `Could not activate triggers for ${trigger.toolkit}.`;
@@ -1011,7 +1016,7 @@ export function createInboxSuperThreads(deps: {
           : NaN;
       const result = await composioClient.fetchTriggerLogs(
         backlog
-          ? { cursor: backlog.cursor, requestedPollSeconds: requestedMin }
+          ? { cursor: backlog.cursor, requestedPollSeconds: requestedMin, ...(backlog.floor_ms !== undefined ? { floorMs: backlog.floor_ms } : {}) }
           : {
               ...(Number.isFinite(fromMs) ? { fromMs } : cur.last_modified ? { cursor: cur.last_modified } : {}),
               requestedPollSeconds: requestedMin,
@@ -1023,6 +1028,15 @@ export function createInboxSuperThreads(deps: {
         if (result.unauthorized) {
           composioAccountsCache = null;
           composioAuthBlocked = true;
+        }
+        // Composio rejected the backlog cursor itself (stale, expired, another project's): drop it and resume
+        // from the burst's high-water mark, so this one poll shows the error and the next proceeds normally.
+        const status = result.httpStatus;
+        if (backlog && typeof status === "number" && status >= 400 && status < 500 && ![401, 402, 408, 425, 429].includes(status) && !result.quotaExceeded) {
+          composioClient.setBacklogCursor(null);
+          if (backlog.high_water_iso > (cur.last_modified ?? "")) {
+            ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, { last_modified: backlog.high_water_iso });
+          }
         }
         const errorCode = result.errorCode ?? "poll_error";
         const error = result.error ?? "Composio poll failed.";
@@ -1085,13 +1099,16 @@ export function createInboxSuperThreads(deps: {
       }
 
       // Bounded transient-only cursor hold: hold at most 1 hour while a connected app hits 5xx/network/429
-      // during trigger setup. Permanent 4xx setup errors never freeze other apps' cursor.
+      // during trigger setup. Permanent 4xx setup errors never freeze other apps' cursor. The start is saved
+      // with the cursor so restarts never reset the hour; a start in the future (clock moved back) counts from now.
       let holdCursorForTransient = false;
+      let holdSince: string | null = null;
       if (transientUpsertFailedToolkits.size > 0) {
-        if (composioCursorHoldSinceMs === 0) composioCursorHoldSinceMs = now();
-        holdCursorForTransient = now() - composioCursorHoldSinceMs < COMPOSIO_CURSOR_HOLD_MAX_MS;
-      } else {
-        composioCursorHoldSinceMs = 0;
+        const nowMs = now();
+        const savedSinceMs = cur.hold_since ? Date.parse(cur.hold_since) : NaN;
+        const sinceMs = Number.isFinite(savedSinceMs) && savedSinceMs <= nowMs ? savedSinceMs : nowMs;
+        holdCursorForTransient = nowMs - sinceMs < COMPOSIO_CURSOR_HOLD_MAX_MS;
+        holdSince = new Date(sinceMs).toISOString();
       }
 
       let nextCursor = cur.last_modified;
@@ -1100,7 +1117,13 @@ export function createInboxSuperThreads(deps: {
         // the remaining older pages before advancing `last_modified` to the burst's high-water mark.
         const prevHigh = backlog?.high_water_iso ?? cur.last_modified ?? "";
         const highWater = batchMaxIso > prevHigh ? batchMaxIso : prevHigh || polledAt;
-        composioClient.setBacklogCursor({ cursor: result.nextCursor, high_water_iso: highWater });
+        // The drain's floor: the `from` in force when it began, kept while it continues.
+        const floorMs = backlog ? backlog.floor_ms : Number.isFinite(fromMs) ? fromMs : undefined;
+        composioClient.setBacklogCursor({
+          cursor: result.nextCursor,
+          high_water_iso: highWater,
+          ...(floorMs !== undefined ? { floor_ms: floorMs } : {}),
+        });
       } else {
         if (backlog) composioClient.setBacklogCursor(null);
         if (!holdCursorForTransient) {
@@ -1122,6 +1145,7 @@ export function createInboxSuperThreads(deps: {
         last_error: null,
         last_error_code: null,
         retry_at: null,
+        hold_since: holdSince,
       });
       return outcomes;
     })().finally(() => {
@@ -1353,6 +1377,8 @@ export function createInboxSuperThreads(deps: {
     const key = await composioKey.save(rawKey);
     composioAccountsCache = null;
     composioClient.invalidateCaches();
+    // A backlog cursor belongs to the old key's project: the new key would only have it rejected.
+    composioClient.setBacklogCursor(null);
     composioRateLimitedUntil = 0;
     composioNextPollAt = 0;
     composioAuthBlocked = false;

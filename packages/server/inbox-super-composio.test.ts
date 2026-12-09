@@ -1300,10 +1300,12 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     const seenCursors: Array<string | undefined> = [];
     const seenFroms: Array<number | undefined> = [];
 
-    // 1,050 newest-first events across 11 pages (10 pages of 100 + 1 final page of 50).
-    // Page 0 has newest (15:59:59 down to 15:58:20), Page 10 has oldest (15:43:20 down to 15:42:31).
+    // 1,050 newest-first events 200ms apart across 11 pages (10 pages of 100 + 1 final page of 50), all inside
+    // the first poll's 5-minute lookback (15:59:59 down to 15:56:29.2). The fake honours `from`: the cursor
+    // pages keep the `from` the drain began with, as a real cursor would.
     const totalEvents = 1050;
     const baseNewestMs = Date.parse("2026-12-09T15:59:59.000Z");
+    let drainFrom = 0;
 
     const fakeFetch: ComposioFetch = async (url, init) => {
       const body = init.body ? (JSON.parse(String(init.body)) as { cursor?: string; from?: number; limit?: number }) : {};
@@ -1321,12 +1323,14 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
           if (!body.cursor) seenFroms.push(body.from);
           seenCursors.push(body.cursor);
         }
+        if (!body.cursor) drainFrom = body.from ?? 0;
         const limit = body.limit ?? 100;
         const start = pageIdx * limit;
         const end = Math.min(totalEvents, start + limit);
         const items = [];
         for (let i = start; i < end; i++) {
-          const tsIso = new Date(baseNewestMs - i * 1000).toISOString();
+          if (baseNewestMs - i * 200 < drainFrom) break;
+          const tsIso = new Date(baseNewestMs - i * 200).toISOString();
           items.push({
             id: `burst_${i}`,
             trigger_slug: "SLACK_DIRECT_MESSAGE_RECEIVED",
