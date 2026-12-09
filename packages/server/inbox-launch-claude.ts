@@ -639,14 +639,28 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
    * folder's hooks held behind it. A server in the person's `disabledMcpjsonServers` still stays off (2.1.316: that
    * list is checked first), and it is here, not `enabledMcpjsonServers`, which Claude moves into the project's files.
    */
-  const writeSettings = (launch: InboxLaunchRecord, login: LaunchEnv, person: Record<string, unknown> | null): string => {
-    const fullPermissions = inboxLaunchFullPermissions(launch);
+  const writeSettings = (
+    launch: InboxLaunchRecord,
+    login: LaunchEnv,
+    person: Record<string, unknown> | null,
+    readerVerdictOnly = false,
+  ): string => {
+    const fullPermissions = readerVerdictOnly ? false : inboxLaunchFullPermissions(launch);
     const dir = ctx.launchDir(launch.id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, "settings.json");
     const isDefaultDataDir = resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir));
     // Hand-set only, never by the window: the real-CLI smoke pins haiku with it.
     const model = ctx.config().model;
+    const readerPermissions = {
+      allow: [
+        INBOX_TOOL_PERMISSION,
+        claudeReadRule(launchUploadsDir(ctx.dataDir)),
+        "Bash(plannotator inbox bring:*)",
+        "Bash(plannotator inbox quiet:*)",
+      ],
+      defaultMode: "default",
+    };
     const ours = {
       ...(model ? { model } : {}),
       env: launchSettingsEnv(login, {
@@ -654,15 +668,19 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         key: randomBytes(32).toString("hex"),
         dataDir: isDefaultDataDir ? null : ctx.dataDir,
         fullPermissions,
-        bypassAvailable: launch.bypass_available === true,
+        bypassAvailable: readerVerdictOnly ? false : launch.bypass_available === true,
       }),
       enableAllProjectMcpServers: true,
-      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir))], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
+      permissions: readerVerdictOnly
+        ? readerPermissions
+        : { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir))], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
       hooks: launchPermissionHooks(ctx.selfCommand),
     };
     // The person's file may hold a secret: it is only ever copied here, 0600.
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
+    // A Super Thread reader reads untrusted outside text: never inherit the person's broad allow rules or bypass mode.
+    if (readerVerdictOnly) settings.permissions = readerPermissions;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
     return path;
@@ -806,21 +824,22 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * made), never the live switch or shell: a Try again after either changed starts the session the card
      * describes. Full permissions: bypass mode; the person's own default mode: no flag; otherwise auto mode.
      */
-    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv }) {
+    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; readerVerdictOnly?: true }) {
       const person = personSettings();
       if (person && !person.ok) {
         ctx.startLog(launch.id, person.text);
         return { ok: false as const, code: "failed" as const, text: person.text };
       }
-      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null);
+      const readerOnly = input.readerVerdictOnly === true;
+      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null, readerOnly);
       const result = await cli.start({
         folder: launch.folder,
         shownFolder: ctx.displayFolder(trustFolderOf(launch)),
         name: input.name,
         settingsPath,
-        mode: modeOf(launch),
+        mode: readerOnly ? null : modeOf(launch),
         choice: launchChoiceArgs(CLAUDE, { model: launch.model, effort: launch.effort }),
-        allowBypass: launch.bypass_available === true,
+        allowBypass: readerOnly ? false : launch.bypass_available === true,
         environment: loginEnvironment(input.login),
       });
       ctx.startLog(launch.id, result.output);

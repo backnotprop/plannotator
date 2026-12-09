@@ -2855,7 +2855,19 @@ ${result.text}`);
      */
     async prepare(
       target: InboxLaunchTarget,
-      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean },
+      input: {
+        name: string | null;
+        body: string;
+        resolveProject: (path: string) => Promise<InboxProject>;
+        from?: InboxLaunchFrom | null;
+        background?: boolean;
+        keepLastChoice?: boolean;
+        inOrca?: boolean;
+        /** Super Thread reader launch: never inherit full permissions / bypass / auto mode on untrusted text. */
+        readerVerdictOnly?: true;
+        /** Reusable per-Super-Thread scratch directory (avoids creating a new scratch folder and project per event). */
+        reusableScratchFolder?: string;
+      },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
@@ -2991,17 +3003,32 @@ ${result.text}`);
         if (cloneOf && !createdFolder.made) throw new InboxError("folder_unavailable", `${toMake.shown} was just made by another start. Pick the folder again. Nothing was sent.`, { field: "to.launch" });
         folderTarget = createdFolder.real;
       }
-      const made = chosen || folderTarget ? null : makeScratch(input.name?.trim() || derivePersonThreadSubject(input.body));
-      const folder = made ? made.folder : chosen ? chosen.root : folderTarget!;
+      let made: { folder: string; inode: string } | null = null;
+      let folder: string;
       let project: InboxProject;
-      try {
-        project = chosen ?? (await input.resolveProject(folder));
-      } catch (error) {
-        if (made) rmSync(folder, { recursive: true, force: true });
-        if (createdFolder?.made) removeMadeFolder(createdFolder.real, createdFolder.inode);
-        throw error;
+      if (!chosen && !folderTarget && input.reusableScratchFolder) {
+        mkdirSync(input.reusableScratchFolder, { recursive: true, mode: 0o700 });
+        folder = realpathSync(input.reusableScratchFolder);
+        project = {
+          id: "",
+          key: folder,
+          name: input.name?.trim() || "Super Thread",
+          root: folder,
+          created_at: new Date(now()).toISOString(),
+          hidden: true,
+        };
+      } else {
+        made = chosen || folderTarget ? null : makeScratch(input.name?.trim() || derivePersonThreadSubject(input.body));
+        folder = made ? made.folder : chosen ? chosen.root : folderTarget!;
+        try {
+          project = chosen ?? (await input.resolveProject(folder));
+        } catch (error) {
+          if (made) rmSync(folder, { recursive: true, force: true });
+          if (createdFolder?.made) removeMadeFolder(createdFolder.real, createdFolder.inode);
+          throw error;
+        }
       }
-      const start = host.startOf(folder);
+      const start = input.readerVerdictOnly === true ? { full: false, ownMode: false, bypass: false } : host.startOf(folder);
       const launch: InboxLaunchRecord = {
         id,
         agent: host.agent,
@@ -3543,6 +3570,7 @@ ${result.text}`);
      * into `InboxStore`. Reuses `prepare`, login env, folder trust, and the host's own `start`.
      */
     async startEphemeral(input: {
+      superThreadId?: string;
       target: InboxLaunchTarget;
       name: string;
       promptText: string;
@@ -3554,6 +3582,10 @@ ${result.text}`);
       if (!enabled()) {
         return { ok: false, code: "launch_off", error: "Starting agents from the Inbox is off." };
       }
+      const reusableScratchFolder =
+        input.superThreadId && /^[A-Za-z0-9_-]{3,80}$/.test(input.superThreadId)
+          ? join(options.dataDir, "inbox", "super", input.superThreadId, "reader-workspace")
+          : undefined;
       let prepared: Awaited<ReturnType<typeof api.prepare>>;
       try {
         prepared = await api.prepare(input.target, {
@@ -3562,6 +3594,8 @@ ${result.text}`);
           resolveProject: input.resolveProject,
           background: !input.target.start_in || input.target.start_in === "inbox",
           keepLastChoice: true,
+          readerVerdictOnly: true,
+          ...(reusableScratchFolder ? { reusableScratchFolder } : {}),
         });
       } catch (error) {
         const code = error instanceof InboxError ? error.code : "prepare_failed";
@@ -3577,6 +3611,16 @@ ${result.text}`);
         const login = await readLogin();
         const trustHost = trustHostOf(prepared.launch, host);
         await trustMadeFolder(prepared.launch, trustHost);
+        if (reusableScratchFolder && !trustHost.trusts(prepared.launch.folder)) {
+          const offer = trustHost.trustOffer?.({ folder: prepared.launch.folder, scratch: false });
+          if (offer) {
+            try {
+              await offer.accept();
+            } catch {
+              // Fall through to untrusted refusal below.
+            }
+          }
+        }
         if (!trustHost.trusts(prepared.launch.folder)) {
           api.abandon(prepared.launch, prepared.project);
           return { ok: false, code: "untrusted", error: `${prepared.launch.folder} isn't a trusted folder yet.` };
@@ -3584,6 +3628,7 @@ ${result.text}`);
         const result = await host.start(prepared.launch, {
           name: input.name,
           login,
+          readerVerdictOnly: true,
           ...(host.startsWithTurn ? { firstTurn: input.promptText } : {}),
         });
         if (!result.ok) {

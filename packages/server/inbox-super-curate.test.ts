@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import type { InboxSuperIncomingEvent } from "@plannotator/core/inbox-types";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import { parseInboxRunBlocks, parseInboxSecretBlocks } from "@plannotator/core/inbox-run-blocks";
@@ -13,9 +14,10 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { runInboxSuperVerdictCommand } from "../../apps/hook/server/inbox-super-verdict-command";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createInboxSuperThreads } from "./inbox-super";
-import type { SuperCurateLauncher } from "./inbox-super-curate";
+import { createSuperCurator, createSuperCurateWakes, type SuperCurateLauncher } from "./inbox-super-curate";
 import { renderDefaultCuratePrompt, sanitizeCurateDraft, sanitizeCurateSummary } from "./inbox-super-curate-prompt";
 import type { GitHubNotificationApiItem } from "./inbox-super-github";
+import { createDayFileSuperLedger } from "./inbox-super-ledger";
 
 const tempDirs: string[] = [];
 const servers: InboxServer[] = [];
@@ -250,6 +252,8 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       curateLauncher: launcher,
       curateSessionDeliver: async () => ({ ok: false, code: "session_not_live", error: "Session offline" }),
       curateTimeoutMs: 10 * 60 * 1000,
+      paceMs: 1,
+      perThreadGapMs: 1,
       now: () => nowMs,
     });
 
@@ -271,22 +275,24 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(engine.curateWakes.pendingFor("ses-ephemeral-1").length).toBe(1);
       expect(store.listRows().length).toBe(0);
 
-      // Timeout stops the ephemeral launch and brings the event as-is!
+      // Timeout stops the ephemeral launch and routes the event through the pacer!
       nowMs += 10 * 60 * 1000 + 500;
       await engine.curator.tick();
+      await Bun.sleep(20);
       expect(stopped).toEqual(["lch_1"]);
       expect(store.listRows().length).toBe(1);
 
-      // B. Launch failure (signed out) -> fails safe IMMEDIATELY and brings event as-is!
+      // B. Launch failure (signed out) -> routes through the pacer and brings event as-is!
       failNextLaunch = true;
+      nowMs += 10;
       engine.ingest(launchRow.id, [sampleEvent(2)]);
-      await Bun.sleep(10);
+      await Bun.sleep(25);
       expect(store.listRows().length).toBe(2);
       const rows = store.listRows();
       const latestMsg = store.threadMessages(rows[0]!.thread_id)[0]!;
       expect(latestMsg.super_event?.curated_reason).toContain("Claude Code is signed out");
 
-      // C. Connected session offline -> fails safe IMMEDIATELY and brings event as-is!
+      // C. Connected session offline -> routes through the pacer and brings event as-is!
       const sessionRow = await engine.create({
         name: "Offline Session Curated",
         triggers: [{ kind: "github" }],
@@ -294,8 +300,9 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
         curator: { kind: "session", host: "claude-code", session: "ses-dead" },
         prompt: "Bring prod alerts.",
       });
+      nowMs += 10;
       engine.ingest(sessionRow.id, [sampleEvent(3)]);
-      await Bun.sleep(10);
+      await Bun.sleep(25);
       expect(store.listRows().length).toBe(3);
     } finally {
       engine.stop();
@@ -563,21 +570,267 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     expect(updated.super.start_in).toBe("rex");
     expect(updated.super.prompt).toBe("Updated bring me criteria.");
 
-    // 9. CLI stays hidden when `experimental.super` is off (`super_threads_off`, exit 1).
+    // 9. CLI stays completely inert when `experimental.super` is off (both `--help` and real verdict args never call `ensureRunning`).
     let offErr = "";
-    const offCode = await runInboxSuperVerdictCommand("bring", ["--help"], {
-      cwd: repoDir,
-      env: {},
-      ensureRunning: async () => {
-        throw new Error("should not start Inbox while super is off");
-      },
-      superOn: () => false,
-      out: () => {},
-      err: (t) => {
-        offErr += t;
-      },
+    for (const argv of [["--help"], ["sev_abc", "--why", "test"]]) {
+      offErr = "";
+      const offCode = await runInboxSuperVerdictCommand("bring", argv, {
+        cwd: repoDir,
+        env: {},
+        ensureRunning: async () => {
+          throw new Error("should not start Inbox while super is off");
+        },
+        superOn: () => false,
+        out: () => {},
+        err: (t) => {
+          offErr += t;
+        },
+      });
+      expect(offCode).toBe(1);
+      expect(offErr).toContain("super_threads_off");
+    }
+  });
+
+  test("review fixes: verdict stops ephemeral launch, mid-start pause keeps waiting intact, verdict binds session, cap doesn't block down reader, needs_me->every drains cleanly, and multi-line 4000-char bringMe", async () => {
+    const dataDir = makeTempDir("super-curate-fixes-");
+    const ledger = createDayFileSuperLedger(dataDir);
+    const wakes = createSuperCurateWakes();
+    let nowMs = Date.parse("2026-12-09T15:00:00.000Z");
+
+    const makeEvent = (id: string, title: string): InboxSuperIncomingEvent => ({
+      source: "github",
+      external_key: `gh:acme/api#${id}`,
+      version: `v_${id}`,
+      title,
+      body: title,
+      occurred_at: new Date(nowMs).toISOString(),
     });
-    expect(offCode).toBe(1);
-    expect(offErr).toContain("super_threads_off");
+    const makeCuratedRecord = (overrides: Partial<InboxScheduledThread>): InboxScheduledThread => ({
+      id: overrides.id ?? "sch_fix_1",
+      name: "Fix Test",
+      enabled: true,
+      approved_at: new Date(nowMs).toISOString(),
+      prompt: "Bring prod outages",
+      schedule: null,
+      if_missed: "skip",
+      runs_on: "this_computer",
+      folder: { scratch: true },
+      agent: "claude-code",
+      attachments: [],
+      thread_id: null,
+      handled_through: null,
+      triggers: [{ kind: "github" }],
+      reach: "needs_me",
+      grouping: "per_item",
+      created_at: new Date(nowMs).toISOString(),
+      updated_at: new Date(nowMs).toISOString(),
+      ...overrides,
+    });
+
+    // 1. Multi-line bringMe up to 4,000 chars preserved with newlines intact.
+    const longBringMe = `Line 1: prod outages\nLine 2: ${"a".repeat(3_500)}`;
+    const promptRendered = renderDefaultCuratePrompt({
+      superName: "Ops",
+      bringMe: longBringMe,
+      events: [{ id: "sev_long", event: makeEvent("1", "Down"), count: 1 }],
+    });
+    expect(promptRendered).toContain("Line 1: prod outages\nLine 2:");
+    expect(promptRendered.length).toBeGreaterThan(3_600);
+
+    // 2. Verdict stops ephemeral launch immediately, refuses cross-session verdict, and keeps event on mid-start disable.
+    const stopped: string[] = [];
+    const fallbackBatches: Array<{ count: number; reason: string }> = [];
+    let recordEnabled = true;
+    let releaseStart: (() => void) | null = null;
+    const launchRecord = makeCuratedRecord({
+      id: "sch_fix_launch",
+      reader: { kind: "new" },
+      curator: { kind: "launch", agent: "claude-code", folder: { scratch: true } },
+    });
+    let launchCounter = 0;
+
+    const curator = createSuperCurator({
+      ledger,
+      wakes,
+      on: () => true,
+      getRecord: (id) => (id === launchRecord.id ? { ...launchRecord, enabled: recordEnabled } : null),
+      listActiveCurated: () => (recordEnabled ? [launchRecord] : []),
+      launcher: {
+        startEphemeral: async () => {
+          launchCounter += 1;
+          if (launchCounter === 2) {
+            await new Promise<void>((r) => {
+              releaseStart = r;
+            });
+          }
+          return {
+            ok: true,
+            launchId: `lch_${launchCounter}`,
+            session: `ses_eph_${launchCounter}`,
+            host: "claude-code",
+            deliveredFirstTurn: true,
+          };
+        },
+        stopEphemeral: async (id) => {
+          stopped.push(id);
+        },
+      },
+      surfaceEvent: () => ({ thread_id: "msg_t1", message_id: "msg_t1" }),
+      fallbackSurface: (_rec, items, reason) => {
+        fallbackBatches.push({ count: items.length, reason });
+      },
+      maxPerHour: 2,
+      now: () => nowMs,
+    });
+
+    curator.enqueue(launchRecord, [makeEvent("e1", "First event")]);
+    await new Promise((r) => setTimeout(r, 15));
+    const inFlight1 = ledger.getInFlightCurate(launchRecord.id);
+    expect(inFlight1).toHaveLength(1);
+    const ticket1 = inFlight1[0]!;
+
+    // Wrong session is refused with `verdict_session_mismatch`.
+    expect(() =>
+      curator.applyVerdict({
+        action: "quiet",
+        event_id: ticket1.id,
+        why: "hijack attempt",
+        by: { host: "claude-code", session: "ses_other_attacker" },
+      }),
+    ).toThrow(/assigned to another reading session/);
+    expect(ledger.getInFlightCurate(launchRecord.id)).toHaveLength(1);
+
+    // Correct session succeeds and immediately calls `stopEphemeral(ticket1.launch_id)`.
+    curator.applyVerdict({
+      action: "quiet",
+      event_id: ticket1.id,
+      why: "Noise",
+      by: { host: "claude-code", session: "ses_eph_1" },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(stopped).toContain("lch_1");
+
+    // Mid-await disable keeps the event durably in `waiting_curate` and stops the newly started launch.
+    curator.enqueue(launchRecord, [makeEvent("e2", "Paused mid-start")]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(releaseStart).not.toBeNull();
+    recordEnabled = false;
+    releaseStart!();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(stopped).toContain("lch_2");
+    expect(ledger.getWaitingCurate(launchRecord.id)).toHaveLength(1);
+    expect(ledger.getWaitingCurate(launchRecord.id)[0]!.event.external_key).toBe("gh:acme/api#e2");
+
+    // 3. Down session reader bypasses exhausted 60/hr cap and routes waiting events through `fallbackSurface` (pacer).
+    const sessionRecord = makeCuratedRecord({
+      id: "sch_fix_down",
+      reader: { kind: "session", host: "claude-code", session: "ses_dead" },
+      curator: { kind: "session", host: "claude-code", session: "ses_dead" },
+    });
+    // Exhaust the 60/hr cap completely (2/2 slots used).
+    ledger.setCuratedHourMs(sessionRecord.id, [nowMs - 1_000, nowMs - 500]);
+    const curatorDown = createSuperCurator({
+      ledger,
+      wakes,
+      on: () => true,
+      getRecord: (id) => (id === sessionRecord.id ? sessionRecord : null),
+      listActiveCurated: () => [sessionRecord],
+      isSessionLive: () => false,
+      surfaceEvent: () => ({ thread_id: "msg_unused", message_id: "msg_unused" }),
+      fallbackSurface: (_rec, items, reason) => {
+        fallbackBatches.push({ count: items.length, reason });
+      },
+      maxPerHour: 2,
+      now: () => nowMs,
+    });
+    curatorDown.enqueue(sessionRecord, [makeEvent("d1", "Down 1"), makeEvent("d2", "Down 2")]);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(fallbackBatches).toHaveLength(1);
+    expect(fallbackBatches[0]!.count).toBe(2);
+    expect(ledger.getWaitingCurate(sessionRecord.id)).toHaveLength(0);
+
+    // 4. Connected session wake uses empty `thread_id` (no fake thread id).
+    const liveRec = makeCuratedRecord({
+      id: "sch_fix_wake",
+      reader: { kind: "session", host: "claude-code", session: "ses_live_ok" },
+      curator: { kind: "session", host: "claude-code", session: "ses_live_ok" },
+    });
+    const deliveredCmds: Array<{ thread_id: string }> = [];
+    const curatorWake = createSuperCurator({
+      ledger,
+      wakes,
+      on: () => true,
+      getRecord: (id) => (id === liveRec.id ? liveRec : null),
+      listActiveCurated: () => [liveRec],
+      isSessionLive: () => true,
+      deliverToSession: async ({ command }) => {
+        deliveredCmds.push({ thread_id: command.thread_id });
+        return { ok: true };
+      },
+      surfaceEvent: () => ({ thread_id: "msg_x", message_id: "msg_x" }),
+      sessionBatchMs: 0,
+      now: () => nowMs,
+    });
+    curatorWake.enqueue(liveRec, [makeEvent("w1", "Wake check")]);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(deliveredCmds).toEqual([{ thread_id: "" }]);
+
+    // 5. Switching `needs_me` -> `every` on the real server drains `waiting_curate` through the pacer (nothing stranded).
+    const srvDir = makeTempDir("super-curate-switch-");
+    setEnv("PLANNOTATOR_DATA_DIR", srvDir);
+    setEnv("PLANNOTATOR_EXPERIMENTAL", "super");
+    const srv = await startInboxServer({
+      dataDir: srvDir,
+      port: 0,
+      host: "127.0.0.1",
+      superGithubToken: () => "test-token",
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      // Exhaust 60/hr cap (1) or hold via batching so event sits in waiting_curate when we switch to `every`.
+      superCurateSessionBatchMs: 60_000,
+    });
+    servers.push(srv);
+    const srvBase = `http://127.0.0.1:${srv.port}`;
+    const sSettings = (await (await fetch(`${srvBase}/api/inbox/settings?store=0`)).json()) as { serverSession: string };
+    const sPost = (path: string, body: Record<string, unknown>) =>
+      fetch(`${srvBase}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Host: `127.0.0.1:${srv.port}`,
+          Origin: srvBase,
+          "Sec-Fetch-Site": "same-origin",
+        },
+        body: JSON.stringify({ serverSession: sSettings.serverSession, ...body }),
+      });
+
+    // Connect a live session so `create` accepts it.
+    await fetch(`${srvBase}/api/inbox/bridge/poll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.token}` },
+      body: JSON.stringify({ session: "ses_switch", host: "claude-code", waitMs: 0 }),
+    });
+    const created = (await (
+      await sPost("/api/inbox/super", {
+        name: "Switch test",
+        triggers: [{ kind: "github" }],
+        reach: "needs_me",
+        reader: { kind: "session", host: "claude-code", session: "ses_switch" },
+        prompt: "Only urgent",
+      })
+    ).json()) as { super: { id: string } };
+    // Send two test events: 1st dispatches to in_flight, 2nd stays in waiting_curate (60s batch window).
+    await sPost(`/api/inbox/super/${created.super.id}/test`, { title: "In-flight event", external_key: "gh:sw/1" });
+    await new Promise((r) => setTimeout(r, 20));
+    await sPost(`/api/inbox/super/${created.super.id}/test`, { title: "Waiting event", external_key: "gh:sw/2" });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Switch reach from `needs_me` to `every` -> BOTH in_flight and waiting events surface via pacer!
+    const swRes = await sPost(`/api/inbox/super/${created.super.id}`, { reach: "every" });
+    expect(swRes.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 80));
+    const surfacedSubjects = srv.store.listRows().map((r) => r.subject);
+    expect(surfacedSubjects.some((s) => s.includes("In-flight event"))).toBe(true);
+    expect(surfacedSubjects.some((s) => s.includes("Waiting event"))).toBe(true);
   });
 });

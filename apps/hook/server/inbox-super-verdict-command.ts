@@ -117,10 +117,11 @@ export async function runInboxSuperVerdictCommand(
     return exit;
   };
   const help = hasHelpFlag([...argv]) || argv.length === 0;
-  const parsed = help ? null : parseSuperVerdictCommand(action, argv);
-  if ((help || !parsed?.ok) && !(deps.superOn ?? superOnHere)()) {
+  // Stay completely inert when `experimental.super` is off: never start the Inbox or parse usage.
+  if (!(deps.superOn ?? superOnHere)()) {
     return refused("super_threads_off", "Super threads are off on this computer.");
   }
+  const parsed = help ? null : parseSuperVerdictCommand(action, argv);
   if (!parsed) {
     await out(`${INBOX_SUPER_VERDICT_USAGE}\n`);
     return argv.length === 0 ? 2 : 0;

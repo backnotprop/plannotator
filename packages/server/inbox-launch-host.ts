@@ -402,7 +402,7 @@ export interface LaunchHost {
    */
   start(
     launch: InboxLaunchRecord,
-    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean; message?: string },
+    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean; message?: string; readerVerdictOnly?: true },
   ): Promise<{ ok: true; session: string; ref: string; inner?: InboxLaunchInner; declined?: string; declined_effort?: string; notFull?: true } | ({ ok: false; away?: LaunchStartAway; why?: LaunchStartWhy; declined?: string; declined_effort?: string } & LaunchStartFailure)>;
   /**
    * Start in Rex (Settings → Agents' "Start new agents in"): the agent's ordinary interactive command, for a Rex tab

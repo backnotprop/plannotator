@@ -215,6 +215,8 @@ export interface SuperCurateDeps {
   }) => Promise<SuperCurateSessionDeliverResult> | SuperCurateSessionDeliverResult;
   /** Launch a fresh ephemeral agent per event (`kind: "launch"`). */
   launcher?: SuperCurateLauncher;
+  /** Optional live check for a connected session reader (used before the 60/hr cap so down readers fall back cleanly). */
+  isSessionLive?: (host: string, session: string) => boolean;
   /** Surface an event into a real Inbox thread (returns the created/updated thread_id and message_id). */
   surfaceEvent: (
     record: InboxScheduledThread,
@@ -222,7 +224,16 @@ export interface SuperCurateDeps {
     count: number,
     ctx: SuperCurateSurfaceContext,
   ) => { thread_id: string; message_id: string } | null;
-  /** Prompt renderer seam (defaults to provisional template until owner wording card settles). */
+  /**
+   * Route fail-safe fallback events (reader missing/down/launch error/10-min timeout) through
+   * the "Every event" pacer so bursts collapse into a paced digest instead of flooding the Inbox.
+   */
+  fallbackSurface?: (
+    record: InboxScheduledThread,
+    items: Array<{ event: InboxSuperIncomingEvent; count: number; ticketId?: string }>,
+    reason: string,
+  ) => void;
+  /** Prompt renderer seam (defaults to owner-approved wording). */
   renderPrompt?: CuratePromptRenderer;
   maxPerHour?: number;
   sessionBatchMs?: number;
@@ -238,7 +249,8 @@ function curateCommandOf(superName: string, batchId: string, promptText: string,
   return {
     type: "message",
     id: batchId,
-    thread_id: batchId,
+    // Empty thread_id: `inboxWakeText` omits `[thread ...]` so the agent never sees a fake thread id.
+    thread_id: "",
     reply_to: null,
     subject: superName,
     body: promptText,
@@ -327,31 +339,48 @@ export function createSuperCurator(deps: SuperCurateDeps) {
     }
   };
 
-  /** Surface an event immediately as-is when curation fails or times out (never drops or hides events). */
-  const failSafeSurface = (
+  /** Route fallback events through the "Every event" pacer (2s/10s cap + >=5 burst digest) so fallbacks never flood or drop. */
+  const failSafeSurfaceBatch = (
     record: InboxScheduledThread,
-    event: InboxSuperIncomingEvent,
-    count: number,
+    items: Array<{ event: InboxSuperIncomingEvent; count: number; ticketId?: string }>,
     reason: string,
-    ticketId?: string,
   ): void => {
-    const surfaced = deps.surfaceEvent(record, event, count, {
-      reason,
-      ticketId,
-      fallback: true,
-    });
-    if (surfaced && ticketId) {
-      ledger.recordSettledCurate(record.id, ticketId, {
-        super_thread_id: record.id,
-        action: "bring",
-        thread_id: surfaced.thread_id,
-        message_id: surfaced.message_id,
-        at: new Date(now()).toISOString(),
+    if (items.length === 0) return;
+    if (deps.fallbackSurface) {
+      deps.fallbackSurface(record, items, reason);
+      const settledAt = new Date(now()).toISOString();
+      for (const item of items) {
+        if (item.ticketId) {
+          ledger.recordSettledCurate(record.id, item.ticketId, {
+            super_thread_id: record.id,
+            action: "bring",
+            thread_id: null,
+            message_id: null,
+            at: settledAt,
+          });
+        }
+      }
+      return;
+    }
+    for (const item of items) {
+      const surfaced = deps.surfaceEvent(record, item.event, item.count, {
+        reason,
+        ticketId: item.ticketId,
+        fallback: true,
       });
+      if (surfaced && item.ticketId) {
+        ledger.recordSettledCurate(record.id, item.ticketId, {
+          super_thread_id: record.id,
+          action: "bring",
+          thread_id: surfaced.thread_id,
+          message_id: surfaced.message_id,
+          at: new Date(now()).toISOString(),
+        });
+      }
     }
   };
 
-  /** Fail-safe sweep: bring any in-flight event undecided for >= 10 minutes into the Inbox as-is. */
+  /** Fail-safe sweep: bring any in-flight event undecided for >= 10 minutes into the Inbox via the pacer. */
   const sweepTimeouts = async (): Promise<number> => {
     if (!deps.on()) return 0;
     let expiredCount = 0;
@@ -376,14 +405,12 @@ export function createSuperCurator(deps: SuperCurateDeps) {
             // Best-effort cleanup on timed-out ephemeral launch.
           }
         }
-        failSafeSurface(
-          record,
-          ticket.event,
-          ticket.count,
-          "Reading agent did not decide within 10 minutes — brought as-is.",
-          ticket.id,
-        );
       }
+      failSafeSurfaceBatch(
+        record,
+        expired.map((t) => ({ event: t.event, count: t.count, ticketId: t.id })),
+        "Reading agent did not decide within 10 minutes — brought as-is.",
+      );
     }
     scheduleNextTimeoutCheck();
     return expiredCount;
@@ -400,11 +427,25 @@ export function createSuperCurator(deps: SuperCurateDeps) {
 
       const curator = resolveRecordCurator(record);
       if (!curator) {
-        // Misconfigured record without a curator target: fail-safe immediately so events are never stuck.
+        // Misconfigured record without a curator target: route through the pacer immediately (never blocked by cap).
         ledger.setWaitingCurate(record.id, []);
-        for (const item of waiting) {
-          failSafeSurface(record, item.event, item.count, "No reading agent configured — brought as-is.", item.id);
-        }
+        failSafeSurfaceBatch(
+          record,
+          waiting.map((item) => ({ event: item.event, count: item.count, ticketId: item.id })),
+          "No reading agent configured — brought as-is.",
+        );
+        return;
+      }
+
+      // Check reader health BEFORE the 60/hr cap: when the session reader is ended/down,
+      // route waiting events through the "Every event" pacer instead of holding them behind a cap.
+      if (curator.kind === "session" && deps.isSessionLive && !deps.isSessionLive(curator.host, curator.session)) {
+        ledger.setWaitingCurate(record.id, []);
+        failSafeSurfaceBatch(
+          record,
+          waiting.map((item) => ({ event: item.event, count: item.count, ticketId: item.id })),
+          `Reading agent unavailable (session ${curator.session} ended) — brought as-is.`,
+        );
         return;
       }
 
@@ -423,7 +464,6 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         }
         const batchCount = Math.min(slots, maxBatchSize, waiting.length);
         const batch = waiting.slice(0, batchCount);
-        const rest = waiting.slice(batchCount);
 
         const batchId = inboxId("sev");
         const briefKey = `${record.id}\0${curator.session}\0${record.prompt}`;
@@ -446,9 +486,9 @@ export function createSuperCurator(deps: SuperCurateDeps) {
             })
           : { ok: false, code: "session_not_live", error: "Reading agent session delivery is not available." };
 
-        // Switch turned off or Super Thread disabled mid-await: leave waiting intact.
+        // Switch turned off, disabled, or mode left `needs_me` mid-await: leave waiting intact.
         const freshRec = deps.getRecord(record.id);
-        if (!deps.on() || !freshRec || !freshRec.enabled) return;
+        if (!deps.on() || !freshRec || !freshRec.enabled || freshRec.reach !== "needs_me") return;
 
         // Re-read waiting in case more events arrived during the async delivery call.
         const batchIds = new Set(batch.map((b) => b.id));
@@ -456,16 +496,12 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         ledger.setWaitingCurate(record.id, latestWaiting);
 
         if (!deliverResult.ok) {
-          log(`Super curate ${record.id}: session ${curator.session} unavailable (${deliverResult.code}) — bringing ${batch.length} event(s) as-is`);
-          for (const item of batch) {
-            failSafeSurface(
-              freshRec,
-              item.event,
-              item.count,
-              `Reading agent unavailable (${deliverResult.error}) — brought as-is.`,
-              item.id,
-            );
-          }
+          log(`Super curate ${record.id}: session ${curator.session} unavailable (${deliverResult.code}) — routing ${batch.length} event(s) through pacer`);
+          failSafeSurfaceBatch(
+            freshRec,
+            batch.map((item) => ({ event: item.event, count: item.count, ticketId: item.id })),
+            `Reading agent unavailable (${deliverResult.error}) — brought as-is.`,
+          );
           return;
         }
 
@@ -503,12 +539,11 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       const toStart = waiting.slice(0, launchCapacity);
       for (const item of toStart) {
         const freshRec = deps.getRecord(record.id);
-        if (!deps.on() || !freshRec || !freshRec.enabled) return;
+        if (!deps.on() || !freshRec || !freshRec.enabled || freshRec.reach !== "needs_me") return;
 
-        // Pop this single item from waiting before awaiting launch so a second drain can't double-start it.
-        const remaining = ledger.getWaitingCurate(record.id).filter((w) => w.id !== item.id);
-        ledger.setWaitingCurate(record.id, remaining);
-
+        // Keep `item` durably in `waiting_curate` while `startEphemeral` runs (`draining.has(record.id)`
+        // prevents double-starts); if the Inbox crashes or the thread is paused/switched mid-await,
+        // `item` stays safely in `waiting_curate` and is never lost.
         const promptText = renderPrompt({
           superName: freshRec.name,
           bringMe: freshRec.prompt,
@@ -527,21 +562,23 @@ export function createSuperCurator(deps: SuperCurateDeps) {
           : { ok: false, code: "launch_unavailable", error: "Agent launching is not configured on this Inbox." };
 
         const afterRec = deps.getRecord(record.id);
-        if (!deps.on() || !afterRec || !afterRec.enabled) {
+        if (!deps.on() || !afterRec || !afterRec.enabled || afterRec.reach !== "needs_me") {
           if (startRes.ok && deps.launcher?.stopEphemeral) {
             void Promise.resolve(deps.launcher.stopEphemeral(startRes.launchId)).catch(() => {});
           }
           return;
         }
 
+        // Remove `item` from waiting only after `startEphemeral` settled and the thread is still active.
+        const remaining = ledger.getWaitingCurate(record.id).filter((w) => w.id !== item.id);
+        ledger.setWaitingCurate(record.id, remaining);
+
         if (!startRes.ok) {
-          log(`Super curate ${record.id}: launch failed (${startRes.code}: ${startRes.error}) — bringing event as-is`);
-          failSafeSurface(
+          log(`Super curate ${record.id}: launch failed (${startRes.code}: ${startRes.error}) — routing event through pacer`);
+          failSafeSurfaceBatch(
             afterRec,
-            item.event,
-            item.count,
+            [{ event: item.event, count: item.count, ticketId: item.id }],
             `Reading agent could not start (${startRes.error}) — brought as-is.`,
-            item.id,
           );
           continue;
         }
@@ -673,6 +710,10 @@ export function createSuperCurator(deps: SuperCurateDeps) {
     }
 
     const rawBy = raw.by && typeof raw.by === "object" && !Array.isArray(raw.by) ? (raw.by as Record<string, unknown>) : null;
+    const bySession = typeof rawBy?.session === "string" && rawBy.session.trim() ? rawBy.session.trim() : null;
+    if (ticket.session && bySession && ticket.session !== bySession) {
+      throw new InboxError("verdict_session_mismatch", "This event is assigned to another reading session.", { field: "session" });
+    }
     const record = deps.getRecord(ticket.super_thread_id);
     const resolvedCurator = record ? resolveRecordCurator(record) : null;
     const byAgent =
@@ -688,6 +729,15 @@ export function createSuperCurator(deps: SuperCurateDeps) {
     // Remove ticket from in-flight list before writing verdict so concurrent retries see settled state.
     const nextInFlight = ledger.getInFlightCurate(ticket.super_thread_id).filter((t) => t.id !== ticket.id);
     ledger.setInFlightCurate(ticket.super_thread_id, nextInFlight);
+
+    // Stop the ephemeral reader launch right after its verdict lands so no idle agent process lingers.
+    if (
+      ticket.launch_id &&
+      deps.launcher?.stopEphemeral &&
+      !nextInFlight.some((t) => t.launch_id === ticket.launch_id)
+    ) {
+      void Promise.resolve(deps.launcher.stopEphemeral(ticket.launch_id)).catch(() => {});
+    }
 
     const settledAt = new Date(now()).toISOString();
 

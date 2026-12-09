@@ -1,6 +1,6 @@
 # Super Threads
 
-Super Threads bring external event streams (native GitHub notifications + any trigger-capable Composio app, every event, no AI yet) into the Plannotator Inbox without flooding the main message store or notification channels. Bun-only (no Pi server mirror).
+Super Threads bring external event streams (native GitHub notifications + any trigger-capable Composio app, either every event directly or curated by a reading agent) into the Plannotator Inbox without flooding the main message store or notification channels. Bun-only (no Pi server mirror).
 
 ## Experimental switch
 
@@ -18,8 +18,9 @@ Super Threads grow out of `InboxScheduledThread` in `scheduled.jsonl` by adding 
   - GitHub: `{ kind: "github", repos?, reasons?, poll_seconds? }`
   - Composio (any app): `{ kind: "composio", toolkit, toolkit_name?, triggers: string[], config?, filters?, poll_seconds? }`
 - `reach`: `"every"` (every event surfaces directly via pacer) or `"needs_me"` ("An agent curates").
-- `curator?`: reading-agent target when `reach === "needs_me"` — either `{ kind: "session", host, session, name? }` (existing connected session) or `{ kind: "launch", agent, model?, effort?, start_in?, folder }` (fresh launch per event, matching New message and Routines).
-- `prompt`: the person's "Bring me" criteria when `reach === "needs_me"`.
+- `reader?`: reading-agent target when `reach === "needs_me"` — either `{ kind: "session", host, session }` (existing connected session) or `{ kind: "new" }` (fresh agent per event, using `agent`, `model?`, `effort?`, `start_in?`, and `folder`). `GET /api/inbox/super` returns `modes: ["every", "needs_me"]` and attaches live `reader_state: { state: "ok" | "ended" | "cant_start", code? }` to every `needs_me` row.
+- `start_in?`: `"inbox" | "orca" | "rex" | "t3"` when `reader.kind === "new"`.
+- `prompt`: the person's "Bring me" criteria (up to 4,000 chars, preserving newlines) when `reach === "needs_me"`.
 - `grouping`: `"rolling" | "per_item" | "per_day"` (default `"per_item"` for GitHub and Composio).
 - `icon?`, `goal?`.
 
@@ -27,14 +28,14 @@ Routines (`packages/server/inbox-scheduled.ts`) and Super Threads (`packages/ser
 
 ## "An agent curates" (`reach: "needs_me"`)
 
-- **Model (`packages/server/inbox-super-curate.ts`)**: incoming events are NOT threads yet. They enter a durable `waiting_curate` queue in `state.json`, subject to a sliding 60-events/hour cap per Super Thread (overflow stays queued as `counts.waiting`, never dropped).
+- **Model (`packages/server/inbox-super-curate.ts`)**: incoming events are NOT threads yet. They enter a durable `waiting_curate` queue in `state.json`, subject to a sliding 60-events/hour cap per Super Thread (overflow stays queued as `counts.waiting`, never dropped; `POST /api/inbox/super/:id/read-now` lifts the cap for the current hour and drains immediately). Switching `reach` from `"needs_me"` back to `"every"` drains both `waiting_curate` and `in_flight_curate` through the `"every"` pacer so nothing is stranded.
 - **Two handoff paths**:
-  - **Existing connected session (`curator.kind === "session"`)**: batches events and delivers them at most once a minute (`SUPER_CURATE_SESSION_BATCH_MS = 60_000`) through `superCurateWakes` (bridge poll wakes, zero fake Inbox threads) or `launch.deliver`.
-  - **New agent per event (`curator.kind === "launch"`)**: starts a fresh ephemeral background agent via `launch.startEphemeral` (capped at 3 concurrent starts per Super Thread) with the saved `agent`, `model`, `effort`, and `folder`.
-- **Verdicts (`POST /api/inbox/super/verdict`, CLI `plannotator inbox bring|quiet <event-id> --why "..."`)**: only `"bring"` and `"quiet"` are accepted (no outward send). `bring` surfaces a real Inbox thread with the agent's one-line reason (+ optional summary/draft); `quiet` appends the full event (`body`, `author`, `repo`, `url`, `reason`) to the sidecar day-file ledger with zero writes to `InboxStore`. Retries are idempotent.
-- **Window "Bring to Inbox" (`POST /api/inbox/super/:id/quiet/:eventId/bring`)**: promotes any quiet ledger entry into a real Inbox thread idempotently and records `promoted_thread_id`.
-- **Fail-safe guarantee**: if the target session is disconnected, launch is off/unavailable/untrusted/fails, or an in-flight ticket goes undecided for 10 minutes (`SUPER_CURATE_TIMEOUT_MS`, persisted across restarts), the event is surfaced into the Inbox as-is so nothing is ever lost or silently hidden.
-- **Prompt seam (`packages/server/inbox-super-curate-prompt.ts`)**: keeps all reading-agent prompt text in one isolated module (provisional until the owner approves the wording card).
+  - **Existing connected session (`reader.kind === "session"`)**: batches events and delivers them at most once a minute (`SUPER_CURATE_SESSION_BATCH_MS = 60_000`) through `superCurateWakes` (bridge poll wakes with empty `thread_id`, zero fake Inbox threads) or `launch.deliver`.
+  - **New agent per event (`reader.kind === "new"`)**: starts a fresh ephemeral reader via `launch.startEphemeral` (capped at 3 concurrent starts per Super Thread, reusing one `<dataDir>/inbox/super/<id>/reader-workspace` folder when scratch with zero leaked projects). Reader launches NEVER inherit full permissions / bypass / auto mode on untrusted outside text — Claude settings pin `defaultMode: "default"` and allow only `Bash(plannotator inbox bring:*)`, `Bash(plannotator inbox quiet:*)`, and the Inbox MCP tool — and each ephemeral launch is stopped automatically as soon as its verdict lands.
+- **Verdicts (`POST /api/inbox/super/verdict`, CLI `plannotator inbox bring|quiet <event-id> --why "..."`)**: completely inert (refuses before starting the Inbox) while `experimental.super` is off; only `"bring"` and `"quiet"` are accepted (no outward send); refuses cross-session verdicts (`403 verdict_session_mismatch`) when `by.session` differs from the assigned reader session. `bring` surfaces a real Inbox thread stamped with `super_event.brought: { by, why, at }`; `quiet` appends the full event (`body`, `who`, `where`, `why`, `by`) to the sidecar day-file ledger with zero writes to `InboxStore`. Retries are idempotent.
+- **Window "Bring to Inbox" (`POST /api/inbox/super/:id/quiet/:entry/bring`)**: promotes any quiet ledger entry into a real Inbox thread (with no `brought` field), hides it from `/quiet` (tombstones expire with 30-day day-file retention so promoted entries never reappear), decrements `quiet`/`quiet_today`, returns `{ thread_id, message_id, already_brought }` idempotently, and returns `404 super_quiet_not_found` when gone.
+- **Fail-safe guarantee**: if the target session is ended/disconnected, launch is off/unavailable/untrusted/fails, or an in-flight ticket goes undecided for 10 minutes (`SUPER_CURATE_TIMEOUT_MS`, persisted across restarts), events route through the `"every"` pacer (2s global / 10s per-thread / >=5 burst digest, bypassing the 60/hr curation cap when the reader is down) so nothing is ever lost or floods the Inbox.
+- **Prompt seam (`packages/server/inbox-super-curate-prompt.ts`)**: carries the owner-approved reading-agent wording verbatim (full instructions on first turn / fresh launch, approved short reminder on subsequent batches to a running session), preserving up to 4,000 chars and newlines of the person's "Bring me" text.
 
 ## Polling, sidecar EventLedger, and pacing firewall
 

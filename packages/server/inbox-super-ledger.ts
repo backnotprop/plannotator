@@ -60,6 +60,7 @@ export interface InboxSuperKeyState {
 export interface InboxSuperPendingEntry {
   event: InboxSuperIncomingEvent;
   count: number;
+  fallback_reason?: string;
 }
 
 /** One incoming event waiting in the durable curation queue (behind the 60/hour cap or next 1-min batch). */
@@ -289,7 +290,6 @@ export function createDayFileSuperLedger(
   };
 
   const MAX_SETTLED_CURATE = 300;
-  const MAX_PROMOTED_QUIET = 300;
 
   const syncCurateCounts = (state: PersistedThreadState): void => {
     state.counts.waiting = state.waiting_curate.length;
@@ -652,7 +652,8 @@ export function createDayFileSuperLedger(
       const already = Object.hasOwn(state.promoted_quiet, eventId);
       if (already) delete state.promoted_quiet[eventId];
       state.promoted_quiet[eventId] = { ...info };
-      trimRecord(state.promoted_quiet, MAX_PROMOTED_QUIET);
+      // Never cap `promoted_quiet` at a small fixed count: entries expire with day-file retention in `prune()`
+      // so promoted quiet entries can never reappear while their day file still exists on disk.
       if (!already && quietRecord) {
         const n = Math.max(1, quietRecord.count);
         state.counts.quiet = Math.max(0, state.counts.quiet - n);
@@ -785,6 +786,17 @@ export function createDayFileSuperLedger(
             }
           }
         }
+        // Drop promoted-quiet tombstones older than the day-file retention cutoff (matching removed day files).
+        const st = loadState(entry);
+        let prunedPromoted = false;
+        for (const [eid, info] of Object.entries(st.promoted_quiet)) {
+          const atMs = Date.parse(info.at);
+          if (Number.isFinite(atMs) && atMs < cutoff) {
+            delete st.promoted_quiet[eid];
+            prunedPromoted = true;
+          }
+        }
+        if (prunedPromoted) persistState(entry, st);
       }
       return removed;
     },

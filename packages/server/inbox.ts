@@ -1151,6 +1151,7 @@ const ERROR_STATUS: Record<string, number> = {
   super_event_not_found: 404,
   super_quiet_not_found: 404,
   super_threads_off: 404,
+  verdict_session_mismatch: 403,
 };
 
 /**
@@ -6356,7 +6357,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     curateLauncher:
       options.superCurateLauncher ??
       {
-        startEphemeral: async ({ name, curator, promptText }) => {
+        startEphemeral: async ({ superThreadId, name, curator, promptText }) => {
           const where = curator.folder;
           const target = (
             "project_id" in where
@@ -6369,7 +6370,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             target.choice = { ...(curator.model ? { model: curator.model } : {}), ...(curator.effort ? { effort: curator.effort } : {}) };
           }
           if (curator.start_in) target.start_in = curator.start_in;
-          return launch.startEphemeral({ target, name, promptText, resolveProject });
+          return launch.startEphemeral({ superThreadId, target, name, promptText, resolveProject });
         },
         stopEphemeral: (launchId) => launch.stopEphemeral(launchId),
       },

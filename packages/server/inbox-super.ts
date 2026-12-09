@@ -501,10 +501,11 @@ export function createInboxSuperThreads(deps: {
 
     const { event, count } = emission;
     const version = event.version ?? event.occurred_at;
-    // Belt-and-suspenders guard: never re-surface an unchanged version if a race or restart re-enqueued it.
+    // Belt-and-suspenders guard: never re-surface an unchanged version that was already surfaced
+    // (`message_id != null`), while allowing fallback/mode-switched events that were only `markSeen`.
     const existingItem = ledger.lookupKey(record.id, event.external_key);
-    if (existingItem && (existingItem.version ?? existingItem.last_at) === version) {
-      return existingItem.message_id ? store.message(existingItem.message_id) : null;
+    if (existingItem?.message_id && (existingItem.version ?? existingItem.last_at) === version) {
+      return store.message(existingItem.message_id);
     }
 
     const projectId = projectFor(record, event.repo, event.toolkit_name);
@@ -524,7 +525,9 @@ export function createInboxSuperThreads(deps: {
       thread_id: targetThreadId,
       name: record.name,
       subject: grouping === "per_day" ? `${record.name} · ${event.occurred_at.slice(0, 10)}` : sanitizePlainText(event.title, 140),
-      body: formatSingleBody(event, count),
+      body: emission.fallback_reason
+        ? `${formatSingleBody(event, count)}\n\n_${escapeComposioMarkdown(emission.fallback_reason, 240)}_`
+        : formatSingleBody(event, count),
       key: idempotencyKey,
       thread_name: grouping === "rolling" ? record.name : null,
       super_event: {
@@ -538,6 +541,7 @@ export function createInboxSuperThreads(deps: {
         name: record.name,
         grouping,
         ...(record.icon ? { icon: record.icon } : {}),
+        ...(emission.fallback_reason ? { curated_reason: emission.fallback_reason } : {}),
       },
     });
     if (grouping === "rolling" && record.thread_id !== message.thread_id) {
@@ -594,7 +598,15 @@ export function createInboxSuperThreads(deps: {
         .filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at && r.reach === "needs_me"),
     deliverToSession: deps.curateSessionDeliver,
     launcher: deps.curateLauncher,
+    isSessionLive: (host, session) => (deps.isCurateSessionLive ? deps.isCurateSessionLive(session, host) : true),
     surfaceEvent: surfaceCuratedEvent,
+    fallbackSurface: (record, items, reason) => {
+      if (!deps.on() || items.length === 0) return;
+      pacer.enqueueBatch(
+        record.id,
+        items.map((item) => ({ event: item.event, count: item.count, fallback_reason: reason })),
+      );
+    },
     renderPrompt: deps.curateRenderPrompt,
     maxPerHour: deps.curateMaxPerHour,
     sessionBatchMs: deps.curateSessionBatchMs,
@@ -2165,6 +2177,22 @@ export function createInboxSuperThreads(deps: {
 
       const saved = store.putScheduledThread({ ...prev, ...patch });
       if (!saved.enabled) curatorEngine.clearSuper(saved.id);
+      if (prev.reach === "needs_me" && saved.reach === "every") {
+        // Never strand queued or in-flight curated events when switching back to "Every event":
+        // move both queues through the "Every event" pacer and stop any active ephemeral launches.
+        const strandedWaiting = ledger.getWaitingCurate(saved.id);
+        const strandedInFlight = ledger.getInFlightCurate(saved.id);
+        curatorEngine.clearSuper(saved.id);
+        ledger.setWaitingCurate(saved.id, []);
+        ledger.setInFlightCurate(saved.id, []);
+        const stranded = [
+          ...strandedWaiting.map((w) => ({ event: w.event, count: w.count })),
+          ...strandedInFlight.map((t) => ({ event: t.event, count: t.count })),
+        ];
+        if (stranded.length > 0 && saved.enabled && deps.on()) {
+          pacer.enqueueBatch(saved.id, stranded);
+        }
+      }
       if (input.triggers !== undefined && composioTriggerOf(prev)) {
         void composioClient.removeTriggerInstances(id).catch(() => {});
       }
