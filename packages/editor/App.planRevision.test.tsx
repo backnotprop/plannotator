@@ -368,4 +368,22 @@ describe.if(hasDom)("plan revisions and the decision control (#1057)", () => {
     expect(server.requests).not.toContain("/api/share-html");
     expect(writes[0]).toContain("#");
   });
+
+  test("approving an HTML plan with Obsidian on saves the page as markdown, not an empty note", async () => {
+    memory.set("plannotator-obsidian-enabled", "true");
+    memory.set("plannotator-obsidian-vault", "TestVault");
+    server.plan = H1;
+    server.revision = undefined;
+    const frame = () => document.querySelector<HTMLIFrameElement>("iframe[srcdoc]");
+    await mountPlan(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel alpha") ?? false);
+    // The page converts to markdown lazily; give it a moment before approving.
+    await waitFor(() => false, 300).catch(() => {});
+
+    await act(async () => approveButton()!.click());
+    await waitUntil(() => server.decisions.length > 0);
+
+    const obsidian = server.decisions[0]!.body.obsidian as { plan?: string } | undefined;
+    expect(obsidian?.plan).toContain("Page sentinel alpha");
+    expect(obsidian?.plan).not.toContain("<p>");
+  });
 });
