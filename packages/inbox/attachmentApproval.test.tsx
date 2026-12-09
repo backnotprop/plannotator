@@ -1,0 +1,142 @@
+/**
+ * A file the agent asked the person to approve, in the window (DOM_TESTS=1): its tile's second line says where it
+ * stands, and the file's header has the review's verdict control (Approve; Send Feedback once there is a comment)
+ * with no native title, sending the digest of the bytes the pane drew; a quiet "Approved" once it went; the
+ * Inbox's refusal of a changed file shows its words. Any other file has none of it.
+ */
+import { afterEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
+import type { AttachmentView } from './api';
+
+const hasDom = typeof document !== 'undefined';
+const { AttachmentTiles } = (hasDom ? await import('./components/AttachmentTiles') : {}) as typeof import('./components/AttachmentTiles');
+const { AttachmentApproval } = (hasDom ? await import('./components/AttachmentApproval') : {}) as typeof import('./components/AttachmentApproval');
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+const realFetch = globalThis.fetch;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  globalThis.fetch = realFetch;
+  window.localStorage.clear();
+});
+
+async function render(node: React.ReactNode) {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    root.render(node);
+  });
+}
+
+const SENT = 'a'.repeat(64);
+const SHOWN = 'b'.repeat(64);
+
+function spec(extra: Partial<InboxAttachmentState> = {}): InboxAttachmentState {
+  return {
+    id: 'att_01K7BBBBBBBBBBBBBBBBBBBBBB',
+    message_id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ',
+    name: 'billing-retry-spec.md',
+    path: '/work/harbor/docs/billing-retry-spec.md',
+    named_path: null,
+    kind: 'markdown',
+    size: 1_100,
+    sent_sha256: SENT,
+    sent_at: '2026-12-09T18:00:00.000Z',
+    sent_mtime: '2026-12-09T18:00:00.000Z',
+    current: { sha256: SENT, size: 1_100, mtime: '2026-12-09T18:00:00.000Z' },
+    changed_since_sent: false,
+    unavailable: null,
+    needs_approval: true,
+    ...extra,
+  };
+}
+
+const view = (attachment: InboxAttachmentState): AttachmentView => ({ serverSession: 's', attachment, version: 'current', text: '# Billing retry spec\n', html: null, content_sha256: SHOWN });
+
+const comment = (attachment: InboxAttachmentState): InboxAnnotationRecord =>
+  ({ id: 'ann_1', thread_id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', message_id: attachment.message_id, attachment_id: attachment.id, path: attachment.path, version: 'current', annotation: { id: 'a1', type: 'COMMENT', originalText: 'Four tries', text: 'Make it five', blockId: 'b1', startOffset: 0, endOffset: 10, createdA: 0 }, created_at: '2026-12-09T18:01:00.000Z', removed_at: null, sent_reply_id: null }) as unknown as InboxAnnotationRecord;
+
+function header(attachment: InboxAttachmentState, records: InboxAnnotationRecord[] = [], readOnly = false) {
+  return <AttachmentApproval attachment={attachment} version="current" view={view(attachment)} records={records} projectRoot="/work/harbor" readOnly={readOnly} />;
+}
+
+test.skipIf(!hasDom)("the tile's second line says where a gated file stands; any other file keeps its kind line", async () => {
+  const lines = async (attachment: InboxAttachmentState) => {
+    await render(<AttachmentTiles attachments={[attachment]} annotationCounts={new Map()} onOpen={() => {}} />);
+    const line = host!.querySelector('.ib-att-text > :not(.ib-nm)')!;
+    const out = { text: line.textContent, state: line.getAttribute('data-approval') };
+    act(() => root?.unmount());
+    host?.remove();
+    return out;
+  };
+  expect(await lines(spec({ approval: 'waiting' }))).toEqual({ text: 'Needs your approval', state: 'waiting' });
+  expect(await lines(spec({ approval: 'approved' }))).toEqual({ text: 'Approved', state: 'approved' });
+  expect(await lines(spec({ approval: 'approved_earlier' }))).toEqual({ text: 'Approved an earlier version', state: 'approved_earlier' });
+  const plain = await lines(spec({ needs_approval: undefined }));
+  expect(plain.state).toBeNull();
+  expect(plain.text).toContain('Markdown');
+});
+
+test.skipIf(!hasDom)('Approve sends the verdict on the bytes the pane drew, with no native title, then reads Approved', async () => {
+  const posts: { url: string; body: Record<string, any> }[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    posts.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) });
+    return new Response(JSON.stringify({ reply: { id: 'msg_reply' }, questions: [], replayed: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  await render(header(spec({ approval: 'waiting' })));
+  const primary = host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!;
+  expect(primary.textContent).toContain('Approve');
+  expect(primary.hasAttribute('title')).toBe(false);
+  await act(async () => primary.click());
+  const sent = posts.find((post) => post.url.endsWith('/reply'))!;
+  expect(sent.url).toContain('msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ');
+  expect(sent.body.attachment_verdict).toEqual({ attachment_id: 'att_01K7BBBBBBBBBBBBBBBBBBBBBB', sha256: SHOWN, verdict: 'approved' });
+  expect(sent.body.words).toBe('I approved billing-retry-spec.md.');
+  expect(host!.querySelector('[data-decision-primary]')).toBeNull();
+  expect(host!.querySelector('[data-approval-done]')?.textContent).toBe('Approved');
+});
+
+test.skipIf(!hasDom)('a comment on the file turns Approve into Send Feedback, and its comment rides the verdict', async () => {
+  const posts: Record<string, any>[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    posts.push(JSON.parse(String(init?.body ?? '{}')));
+    return new Response(JSON.stringify({ reply: { id: 'msg_reply' }, questions: [], replayed: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  const file = spec({ approval: 'waiting' });
+  await render(header(file, [comment(file)]));
+  const primary = host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!;
+  expect(primary.textContent).toMatch(/Send Feedback/i);
+  await act(async () => primary.click());
+  expect(posts[0]!.attachment_verdict.verdict).toBe('changes_requested');
+  expect(posts[0]!.annotation_ids).toEqual(['ann_1']);
+  expect(posts[0]!.words).toBe('I reviewed billing-retry-spec.md and I am asking for changes: my comment is below.');
+});
+
+test.skipIf(!hasDom)("the Inbox's refusal of a changed file shows its words and the control stays", async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: 'The file changed since you opened it. Read this version, then approve.', code: 'attachment_version_changed' }), { status: 409, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+  await render(header(spec({ approval: 'waiting' })));
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+  expect(host!.querySelector('[role="alert"]')?.textContent).toBe('The file changed since you opened it. Read this version, then approve.');
+  expect(host!.querySelector('[data-decision-primary]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('an approved file reads a quiet Approved; a read-only window, a file approved earlier, or an ungated file has no control', async () => {
+  await render(header(spec({ approval: 'approved' })));
+  expect(host!.querySelector('[data-approval-done]')?.textContent).toBe('Approved');
+  expect(host!.querySelector('button')).toBeNull();
+  for (const attachment of [spec({ approval: 'waiting' }), spec({ approval: 'approved_earlier' }), spec({ needs_approval: undefined })]) {
+    act(() => root?.unmount());
+    host?.remove();
+    await render(header(attachment, [], attachment.approval === 'waiting'));
+    expect(host!.innerHTML).toBe('');
+  }
+});
