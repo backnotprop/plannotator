@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -327,7 +327,7 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       // icon ChatGPT shows beside a Dot (no brand asset in the repo). The attributes are the fallback outside `.ib-mk`.
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-dot" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-          <path d="M10.61 4.22A4.85 4.85 0 0 1 17.09 6.33A4.79 4.79 0 0 1 19.89 12.49A4.74 4.74 0 0 1 16.44 18.27A4.74 4.74 0 0 1 9.86 19.7A4.79 4.79 0 0 1 4.9 15.09A4.74 4.74 0 0 1 5.15 8.37A4.9 4.9 0 0 1 10.61 4.22ZM7.5 11.2Q9 9.7 10.5 11.2M13.5 10.4Q15 8.9 16.5 10.4" />
+          <path d={CHATGPT_DOT_FACE_PATH} />
         </svg>
       );
     case 'cloud-hermes':
