@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { assistantRelayFenceEnd, assistantRelayFenceStart, assistantRelayFenceTag } from "@plannotator/core/inbox-assistant-fence";
+import { assistantRelayFenceEnd, assistantRelayFenceStart, assistantRelayFenceTag } from "@plannotator/core/inbox-cloud";
 import { INBOX_BRIDGE_POLL_PATH, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import { assistantRelayNotice } from "@plannotator/shared/inbox/coordinator-words";
 import { inboxWakeText as modWakeText } from "../../apps/hook/hooks/mod/inbox-contract";

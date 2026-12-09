@@ -76,7 +76,7 @@ import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, is
 import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-assistant-fence";
+import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-cloud";
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";

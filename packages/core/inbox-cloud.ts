@@ -1,6 +1,9 @@
 
 import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "./inbox-assistant-fence";
 
+// The fence is reached through this export (the package adds no export of its own for it).
+export { ASSISTANT_RELAY_FENCE_END_ROOM, assistantRelayFenced, assistantRelayFenceEnd, assistantRelayFenceStart, assistantRelayFenceTag, closeAssistantRelayFence, hasAssistantRelayFence } from "./inbox-assistant-fence";
+
 export const INBOX_CLOUD_HOST = "cloud";
 
 export const INBOX_CLOUD_HOSTS = {
