@@ -13427,3 +13427,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sknf { position: relative; display: block; }
 .ib-sknf > .ib-namer-in { width: 100%; }
 .pn-inbox .ib-namer-in[data-skill] { color: var(--primary); }
+/* An agent command's output, folded under "Ran /name" */
+.ib-cmdout { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-cmdout > summary { cursor: pointer; width: fit-content; }
+.ib-cmdout[data-ok='false'] > summary { color: var(--destructive, currentColor); }
+.ib-cmdout > pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ib-mono, ui-monospace, monospace); color: var(--foreground); }

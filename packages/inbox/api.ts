@@ -485,6 +485,8 @@ export interface LiveSession extends Pick<InboxComposeSession, 'runtime'> {
   send_now?: boolean;
   /** The session's label (issue #2450): Send to another session's rows. Absent when it has none and from an older Inbox. */
   label?: string;
+  /** The commands its connection offers in the `/` list. Absent when it listed none and from an older Inbox. */
+  commands?: { name: string; description: string; kind: 'skill' | 'run' }[];
 }
 
 export interface LiveSessionsModel {
@@ -1433,7 +1435,9 @@ export const inboxApi = {
        */
       quote?: { of: string; words?: string; time?: string };
       /** The answer carries the thread as a read of it would (`thread_read`): the Send's last reply asks, and reads nothing after. */
-      with_thread?: boolean; /** New thread from this message: no #tag read, no still-open line, no length noted. */ author_only?: boolean; /** A skill emoji pressed: drawn as a reply whose words are "🦃 /bro" (thread/skillReaction.ts). */ skill_reaction?: { emoji: string; skill: string };
+      with_thread?: boolean;
+      /** A `run` command picked from the `/` list (`InboxAgentCommand`): the session's connection runs `/name args`. The Inbox answers 409 `command_unavailable` when that session does not list it. */
+      command?: { name: string; args: string }; /** New thread from this message: no #tag read, no still-open line, no length noted. */ author_only?: boolean; /** A skill emoji pressed: drawn as a reply whose words are "🦃 /bro" (thread/skillReaction.ts). */ skill_reaction?: { emoji: string; skill: string };
     },
   ) =>
     // To another machine: the newest seq the person saw there rides along (rule 11), and a reply its Inbox has not

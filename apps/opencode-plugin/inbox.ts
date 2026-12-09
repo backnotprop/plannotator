@@ -38,6 +38,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import {
   discoverInboxTools,
   InboxAgentConnection,
+  InboxCommandHeld,
   inboxRegistryFileOf,
   InboxWake,
   type InboxLoadedPluginReport,
@@ -45,6 +46,7 @@ import {
 } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { contextMessageIds, isHeldCommandError, lastAssistantText, openCodeAgentCommands } from "./inbox-commands";
 import { createOpenCodeMessageId, isAskTurnActive } from "./opencode-session-bridge";
 import type { V2ContextLike } from "./v2-client";
 
@@ -457,6 +459,20 @@ interface SteerEntry {
 
 type SteerOutcome = boolean | "abandoned";
 
+type TurnEnd = "succeeded" | "failed" | "interrupted" | "lost" | "abandoned";
+
+/** One command's turn, over at the session's next execution end event. */
+interface TurnWait {
+  sessionID: string;
+  since: number;
+  started: boolean;
+  watch: ReturnType<typeof setInterval>;
+  settle: (end: TurnEnd) => void;
+}
+
+/** How long an idle session may show no turn after a command before the command counts as finished. */
+export const COMMAND_START_WAIT_MS = 10_000;
+
 /** The wakes of the sessions this OpenCode 2 process has seen, and what its events say about them. */
 class OpenCode2Wakes {
   private readonly wakes = new Map<string, InboxWake>();
@@ -467,6 +483,7 @@ class OpenCode2Wakes {
   private eventsAvailable = false;
   /** Send now: steer rows waiting for `session.inbox.delivered`, by row id. */
   private readonly steering = new Map<string, SteerEntry>();
+  private readonly turns = new Set<TurnWait>();
 
   constructor(
     private readonly v2: V2ContextLike,
@@ -578,6 +595,7 @@ class OpenCode2Wakes {
   dispose(): void {
     // Shutting down: no fallback is sent; the reply stays undelivered and is picked up at the next start.
     for (const entry of [...this.steering.values()]) entry.settle("abandoned");
+    for (const turn of [...this.turns]) turn.settle("abandoned");
     this.controller.abort();
     for (const wake of this.wakes.values()) wake.dispose();
     this.wakes.clear();
@@ -625,12 +643,14 @@ class OpenCode2Wakes {
         return;
       case "session.execution.started":
         state.running = true;
+        for (const turn of this.turns) if (turn.sessionID === sessionID) turn.started = true;
         this.discover(sessionID);
         return;
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         state.running = false;
+        for (const turn of [...this.turns]) if (turn.sessionID === sessionID) turn.settle(type.slice("session.execution.".length) as TurnEnd);
         // A steer row of this session not delivered yet: OpenCode may still promote it; past the grace, it is sent queued.
         for (const entry of this.steering.values()) if (entry.sessionID === sessionID) this.startGrace(entry);
         return;
@@ -674,6 +694,67 @@ class OpenCode2Wakes {
       ({ root }) => this.watch(root),
       () => undefined,
     );
+  }
+
+  /** Resolves with how the session's next turn ends. A turn that never shows, or a lost end event, is cross-checked against OpenCode. */
+  private awaitTurnEnd(sessionID: string): { done: Promise<TurnEnd>; cancel: () => void } {
+    let turn!: TurnWait;
+    const done = new Promise<TurnEnd>((resolve) => {
+      turn = {
+        sessionID,
+        since: Date.now(),
+        started: false,
+        watch: setInterval(() => void this.watchTurn(turn), STEER_WATCH_MS),
+        settle: (end) => {
+          if (!this.turns.delete(turn)) return;
+          clearInterval(turn.watch);
+          resolve(end);
+        },
+      };
+      this.turns.add(turn);
+    });
+    return { done, cancel: () => turn.settle("abandoned") };
+  }
+
+  private async watchTurn(turn: TurnWait): Promise<void> {
+    const state = this.state(turn.sessionID);
+    const quietFor = Date.now() - (turn.started ? state.lastEventAt : turn.since);
+    if (quietFor < (turn.started ? RUNNING_CROSS_CHECK_MS : COMMAND_START_WAIT_MS)) return;
+    if (!(await this.idleProbe(turn.sessionID))) return;
+    state.running = false;
+    turn.settle("lost");
+  }
+
+  /** Starts a prompt-template command on an idle session. Its output is the turn's last assistant reply. */
+  private async runCommand(sessionID: string, command: { name: string; args: string }): Promise<{ output: Promise<string> }> {
+    const run = this.v2.session?.command;
+    if (typeof run !== "function") throw new Error("this OpenCode cannot run a command from a plugin");
+    if (!this.eventsAvailable || isAskTurnActive(sessionID)) throw new InboxCommandHeld("the session cannot take a command now");
+    const context = this.v2.session?.context;
+    const before = contextMessageIds(typeof context === "function" ? await context({ sessionID }).catch(() => []) : []);
+    const turn = this.awaitTurnEnd(sessionID);
+    try {
+      await run({ sessionID, name: command.name, text: command.args });
+    } catch (error) {
+      turn.cancel();
+      if (isHeldCommandError(error)) throw new InboxCommandHeld(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+    const output = turn.done.then(async (end) => {
+      if (end === "failed") throw new Error(`/${command.name} failed.`);
+      if (end === "interrupted") throw new Error(`/${command.name} was stopped.`);
+      if (end === "abandoned") throw new Error("OpenCode is shutting down.");
+      const text = lastAssistantText(typeof context === "function" ? await context({ sessionID }).catch(() => []) : [], before);
+      return text || `/${command.name} finished with no reply.`;
+    });
+    return { output };
+  }
+
+  /** The list the Inbox's `/` shows: prompt-template commands as `run` (only where they can run and be seen end), skills as `skill`. */
+  private async commandList() {
+    const read = async (list: ((input?: unknown) => Promise<unknown>) | undefined) => (typeof list === "function" ? await list().catch(() => []) : []);
+    const [commands, skills] = await Promise.all([read(this.v2.command?.list), read(this.v2.skill?.list)]);
+    return openCodeAgentCommands({ commands, skills, canRun: typeof this.v2.session?.command === "function" && this.eventsAvailable });
   }
 
   /** Idle now: `session.wait` answers within the probe bound. */
@@ -757,6 +838,8 @@ class OpenCode2Wakes {
       label: () => this.title(sessionID),
       // What this service loaded and what is on disk now: the Inbox says `opencode2 reload` when it is behind.
       plugin: () => this.pluginReport(),
+      commands: () => this.commandList(),
+      runCommand: (command) => this.runCommand(sessionID, command),
     };
   }
 

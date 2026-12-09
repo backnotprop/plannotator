@@ -113,6 +113,17 @@ const windowSources: InboxSkillSources = {
   },
 };
 
+/** The catalog with a recipient's own skills after it. A catalog skill of the same name stays. */
+export function withAgentSkills(catalog: readonly SkillCatalogEntry[], skills: readonly SkillCatalogEntry[]): SkillCatalogEntry[] {
+  const own = new Set(catalog.map((entry) => entry.name));
+  return [...catalog, ...skills.filter((entry) => !own.has(entry.name))];
+}
+
+/** The window's sources with a recipient's own skills added to its catalog. */
+export function skillSourcesWith(skills: readonly SkillCatalogEntry[]): InboxSkillSources {
+  return { ...windowSources, catalog: async () => withAgentSkills(await windowSources.catalog(), skills) };
+}
+
 /**
  * The block a Send adds for the skills its texts reference, '' for none.
  * Reads each referenced human-only skill's SKILL.md now, so the message

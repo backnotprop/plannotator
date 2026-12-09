@@ -11,7 +11,8 @@
 import type { InboxDevicePublic } from '../../packages/shared/inbox/devices';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '../../packages/core/inbox-attachments';
 import type { InboxRowSnooze } from '../../packages/core/inbox-snooze';
-import type { InboxComposeProject, InboxDraft, InboxListRow, InboxMessageWire, InboxQuestion, InboxRecordKind, InboxReplyDraft, InboxUpload } from '../../packages/core/inbox-types';
+import type { InboxComposeProject, InboxDraft, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxRecordKind, InboxReplyDraft, InboxUpload } from '../../packages/core/inbox-types';
+import type { InboxLiveSession } from '../../packages/server/inbox-sessions';
 import type { QuestionAnswer } from '../../packages/core/question-block';
 import type { inboxPickBody } from '../../packages/core/inbox-answers';
 
@@ -127,6 +128,15 @@ export interface DoorReplyBody {
   with_thread?: boolean;
   /** The `cursor` of the thread read the person saw (`409 thread_moved_on` when an agent wrote after it). */
   seen_through_seq?: number;
+  /** A `run` command picked in the `/` list, taken from the target session's `commands` (`409 command_unavailable` when its last list lacks it). */
+  command?: { name: string; args: string };
+}
+
+/** `GET threads/:id/sessions` (packages/server/inbox-sessions.ts): the thread's live sessions, each with the commands its connection offers. */
+export interface DoorThreadSessionsAnswer {
+  serverSession: string;
+  project: InboxProject;
+  sessions: InboxLiveSession[];
 }
 
 // The thread actions (packages/server/inbox.ts, inbox-pins.ts, inbox-snooze.ts, inbox-priority.ts): each body is the

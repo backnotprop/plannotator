@@ -869,6 +869,7 @@ packages/inbox/routinesIntro.test.tsx
 packages/inbox/tabIconChoice.test.tsx
 packages/inbox/themeChooser.test.tsx
 packages/review-editor/App.guideGlobalComment.test.tsx
+packages/ui/hooks/agentCommandRows.test.tsx
 packages/ui/hooks/skillCatalogReload.test.tsx
 packages/ui/hooks/pickUndo.test.tsx
 packages/inbox/reviewVerdict.test.ts

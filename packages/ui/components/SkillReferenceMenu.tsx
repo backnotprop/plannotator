@@ -231,20 +231,21 @@ export const SkillReferenceMenu: React.FC<SkillReferenceMenuProps> = ({
             // a row's rendered size or the menu's geometry.
             onPointerDown={(e) => {
               e.preventDefault();
-              onSelect(index);
+              if (!item.disabled) onSelect(index);
             }}
+            aria-disabled={item.disabled ? true : undefined}
             className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[13px] leading-snug transition-colors ${
               index === activeIndex ? 'bg-muted' : 'hover:bg-muted/50'
-            }`}
+            }${item.disabled ? ' opacity-60' : ''}`}
           >
             {rowIcon?.(item) ?? <SkillIcon className={hostRow ? 'text-primary' : undefined} />}
             {/* data-skill-item-part: a host's styling hook (the Inbox lays a row out in two lines on a phone). */}
             <span data-skill-item-part="name" className="shrink-0 font-semibold text-foreground">{item.name}</span>
             <span data-skill-item-part="description" className="min-w-0 flex-1 truncate text-muted-foreground">
-              {item.description ?? ''}
+              {item.disabled ?? item.description ?? ''}
             </span>
             <span data-skill-item-part="root" className="shrink-0 pl-3 text-xs text-muted-foreground/80">
-              {ROOT_LABELS[item.root]}
+              {item.source ?? ROOT_LABELS[item.root]}
             </span>
           </button>
           {dividerAfter && <div aria-hidden="true" data-skill-menu-divider="true" className="mx-2.5 my-1 h-px shrink-0 bg-border" />}

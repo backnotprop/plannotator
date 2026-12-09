@@ -36,6 +36,7 @@
     "DoorTakeBackAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadAttachmentsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadDraftAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorThreadSessionsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorUploadAnswer": "scripts/mobile/door-shapes.ts",
     "InboxDelivery": "packages/core/inbox-types.ts",
     "InboxDevicePublic": "packages/shared/inbox/devices.ts",
@@ -958,6 +959,22 @@
         },
         "seen_through_seq": {
           "type": "integer"
+        },
+        "command": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "args": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "args"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -1365,6 +1382,30 @@
       "required": [
         "serverSession",
         "draft"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorThreadSessionsAnswer": {
+      "type": "object",
+      "properties": {
+        "serverSession": {
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/InboxProject"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxLiveSession"
+          }
+        }
+      },
+      "required": [
+        "serverSession",
+        "project",
+        "sessions"
       ],
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"
@@ -1977,6 +2018,32 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxAgentCommand": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "run",
+            "skill"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "kind"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/shared/inbox/connection.ts"
     },
     "InboxAgentFace": {
       "type": "string",
@@ -4701,6 +4768,81 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-attachments.ts"
     },
+    "InboxLiveSession": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "last_seen_at": {
+          "type": "string"
+        },
+        "busy": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idle_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wrote_thread": {
+          "type": "boolean"
+        },
+        "send_now": {
+          "type": "boolean"
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
+        },
+        "label": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "oh-my-pi"
+          ],
+          "x-open": true
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAgentCommand"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "host",
+        "started_at",
+        "last_seen_at",
+        "busy",
+        "idle_since",
+        "wrote_thread",
+        "send_now"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/server/inbox-sessions.ts"
+    },
     "InboxLiveSiteRef": {
       "type": "object",
       "properties": {
@@ -5195,6 +5337,42 @@
         "launch_note": {
           "type": "boolean",
           "const": true
+        },
+        "command": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "args": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "args"
+          ],
+          "additionalProperties": true
+        },
+        "command_result": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "reply": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "reply",
+            "ok"
+          ],
+          "additionalProperties": true
         },
         "swarm_plan": {
           "type": "boolean",
