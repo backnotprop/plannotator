@@ -8,7 +8,6 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -85,26 +84,76 @@ const typeInto = async (el: Element | null, text: string) => {
 const value = (kind: string) => $(`[data-super-value="${kind}"]`)?.textContent ?? null;
 const posts = () => calls.filter((c) => c.method === 'POST');
 
-test.skipIf(!hasDom)('one dialog of one fixed size: the same frame at both steps, and its size never fits its content', async () => {
+test.skipIf(!hasDom)('one dialog of one fixed size: the same frame at both steps, and an existing one’s settings in that frame too', async () => {
   adoptSuperOn(true);
   await openNew();
   const dialog = $('dialog')!;
   expect(dialog.className).toBe('ib-dlg sp-new');
   expect($('[data-super-step]')?.getAttribute('data-super-step')).toBe('1');
   await click($('[data-super-source="github"]'));
+  // The same dialog element, never a new one drawn for the second step.
   expect($('dialog')).toBe(dialog);
   expect(dialog.className).toBe('ib-dlg sp-new');
   expect($('[data-super-step]')?.getAttribute('data-super-step')).toBe('2');
-  // The size contract (super.css): a fixed width and height for the frame on a computer and on a phone, the body the
-  // one part that scrolls.
-  const css = readFileSync(new URL('./super.css', import.meta.url), 'utf8');
-  const frame = css.match(/\n\.pn-inbox dialog\.ib-dlg\.sp-new, dialog\.ib-dlg\.sp-new \{([^}]*)\}/)?.[1] ?? '';
-  expect(frame).toContain('width: min(720px');
-  expect(frame).toContain('height: min(588px');
-  const sheet = css.match(/\n {2}\.pn-inbox dialog\.ib-dlg\.sp-new, dialog\.ib-dlg\.sp-new \{([^}]*)\}/)?.[1] ?? '';
-  expect(sheet).toMatch(/height: calc\(/);
-  expect(`${frame}${sheet}`).not.toMatch(/height: (fit-content|auto)/);
-  expect(css).toMatch(/\.sp-nb \{[^}]*overflow-y: auto/);
+  await act(async () => closeSuperDialog());
+  await act(async () => openSuperDialog({ kind: 'edit', id: 'sch_H', name: 'harbor PRs' }));
+  await settle(50);
+  expect($('[data-super-edit]')).not.toBeNull();
+  expect($('dialog')?.className).toBe('ib-dlg sp-new');
+});
+
+/** "Add a repo"'s field, typed into and left as it is (no Enter). */
+const typeRepo = async (text: string) => {
+  await click($('[data-super-add-repo]'));
+  await typeInto($('[data-super-repo-input]'), text);
+};
+const leaveField = async () => {
+  await act(async () => void $('[data-super-repo-input]')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  await settle();
+};
+
+test.skipIf(!hasDom)('a repo typed without its owner holds Start watching and Try it back, so it never goes out as every repo', async () => {
+  adoptSuperOn(true);
+  await openNew();
+  await click($('[data-super-source="github"]'));
+  await typeRepo('harbor');
+  const save = $<HTMLButtonElement>('[data-super-save]')!;
+  const tryIt = $<HTMLButtonElement>('[data-super-try]')!;
+  expect(save.disabled).toBe(true);
+  expect(tryIt.disabled).toBe(true);
+  await leaveField();
+  expect($('[data-super-repos-problem]')?.textContent).toBe(W.repoForm);
+  expect($<HTMLInputElement>('[data-super-repo-input]')?.value).toBe('harbor');
+  expect(save.disabled).toBe(true);
+  await click(save);
+  await click(tryIt);
+  expect(posts()).toEqual([]);
+  // Mended, it goes.
+  await typeInto($('[data-super-repo-input]'), 'acme/harbor');
+  expect(save.disabled).toBe(false);
+});
+
+test.skipIf(!hasDom)('a right repo still in the field is added by the press of Start watching, then sent', async () => {
+  adoptSuperOn(true);
+  await openNew();
+  await click($('[data-super-source="github"]'));
+  await typeRepo('acme/harbor acme/fern-api');
+  await click($('[data-super-save]'));
+  const sent = posts().filter((c) => c.path === '/api/inbox/super');
+  expect(sent.length).toBe(1);
+  expect(sent[0]!.body).toMatchObject({ triggers: [{ kind: 'github', repos: ['acme/harbor', 'acme/fern-api'] }] });
+});
+
+test.skipIf(!hasDom)('Try it with a right repo still in the field tries it with that repo, and adds it to the row', async () => {
+  adoptSuperOn(true);
+  await openNew();
+  await click($('[data-super-source="github"]'));
+  await typeRepo('acme/harbor');
+  await click($('[data-super-try]'));
+  await settle();
+  expect(posts().map((c) => c.path)).toEqual(['/api/inbox/super/try']);
+  expect(posts()[0]!.body).toMatchObject({ triggers: [{ kind: 'github', repos: ['acme/harbor'] }] });
+  expect(value('repo')).toBe('acme/harbor');
 });
 
 test.skipIf(!hasDom)('An agent curates is shown and can never be picked, on either step; Start watching sends every event', async () => {

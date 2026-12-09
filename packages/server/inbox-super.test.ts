@@ -821,7 +821,8 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     const p403 = await engine.pollNow(row.id);
     expect(p403.error_code).toBe("forbidden");
     expect(p403.error).toContain("notifications");
-    expect(await engine.githubStatus()).toMatchObject({ state: "error" });
+    // Asking again never fixes a missing scope and signing in again does: it reads as signed out (the window's Sign in).
+    expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "signed_out", via: "gh" });
 
     // 429 during dryRun persists retry_at and blocks subsequent dryRun/poll without hitting GitHub again;
     // once retry_at passes, status clears back to "ok" (not stuck on "error").

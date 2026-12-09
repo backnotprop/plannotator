@@ -8,7 +8,7 @@
  *
  * The icon menu (`SuperIconMenu`) is the dialog head's, shared with an existing super thread's settings.
  */
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxSuperGrouping } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
@@ -19,16 +19,31 @@ import { reposProblem } from './githubWords';
 import { TriedList, type Tried } from './SuperGitHubLine';
 import { SUPER_WORDS as W } from './words';
 
-/** What the second step holds until Start watching. */
+/** What the second step (and an existing super thread's settings) holds until Start watching or Save. */
 export interface SuperDraft {
   name: string;
   icon: string;
   repos: readonly string[];
   reasons: readonly string[];
   grouping: InboxSuperGrouping;
+  /** "Add a repo"'s field as typed and not added yet, and the problem it said when the person left it (or null). */
+  pending: string;
+  pendingProblem: string | null;
 }
 
-export const superInputOfDraft = (draft: SuperDraft) => superInputOf({ ...draft, repos: draft.repos.join(' ') });
+/** The repos with the field's text added, as the server would read them. */
+const reposWithPending = (draft: SuperDraft): string[] => [...new Set([...draft.repos, ...reposOf(draft.pending)])];
+
+/**
+ * What is wrong with the field's text (the server's rule), or null: while it is wrong, Start watching, Save and Try it
+ * wait, so a typed "harbor" never goes out as no repos at all (every repo).
+ */
+export const pendingProblem = (draft: SuperDraft): string | null => (reposOf(draft.pending).length === 0 ? null : reposProblem(reposWithPending(draft)));
+
+/** The draft with the field's text added to the repos (a press of Start watching, Save or Try it adds it first). */
+export const withPendingAdded = (draft: SuperDraft): SuperDraft => (reposOf(draft.pending).length === 0 ? draft : { ...draft, repos: reposWithPending(draft), pending: '', pendingProblem: null });
+
+export const superInputOfDraft = (draft: SuperDraft) => superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') });
 
 type Popup = { portal: HTMLElement | null; phone: boolean };
 
@@ -62,15 +77,23 @@ const ItemWords = ({ label, what }: { label: string; what: string }) => (
 );
 const Tick = ({ on }: { on: boolean }) => <span className="sp-tick">{on && <Icon name="check" size={15} />}</span>;
 
-export function NewSuperRows({ draft, set, popup }: { draft: SuperDraft; set: (change: Partial<SuperDraft>) => void; popup: Popup }) {
+/**
+ * `tryIt`: the Try it row (the new-thread dialog's); an existing super thread's settings have the connection line's
+ * Try it instead (SuperGitHubLine.tsx), so it is drawn once.
+ */
+export function NewSuperRows({ draft, set, popup, tryIt: withTry = true }: { draft: SuperDraft; set: (change: Partial<SuperDraft>) => void; popup: Popup; tryIt?: boolean }) {
   const ids = useId();
-  const [tried, setTried] = useState<Tried | null>(null);
-  // A try's matches are for the filters it ran with: changing them puts the hint back.
-  useEffect(() => setTried(null), [draft.repos, draft.reasons]);
+  // A try's matches are for the filters it ran with (`key`): changing them puts the hint back.
+  const key = JSON.stringify(superInputOfDraft(draft).triggers);
+  const [tries, setTries] = useState<{ key: string; tried: Tried } | null>(null);
+  const tried = tries?.key === key ? tries.tried : null;
   const tryIt = async () => {
+    const sent = withPendingAdded(draft);
+    const setTried = (next: Tried) => setTries({ key, tried: next });
     setTried({ state: 'loading' });
+    if (sent !== draft) set({ repos: sent.repos, pending: '', pendingProblem: null });
     try {
-      setTried({ state: 'done', result: await trySuperFilters(superInputOfDraft(draft)) });
+      setTried({ state: 'done', result: await trySuperFilters(superInputOfDraft(sent)) });
     } catch (error) {
       setTried({ state: 'error', words: superErrorWords(error) });
     }
@@ -100,7 +123,7 @@ export function NewSuperRows({ draft, set, popup }: { draft: SuperDraft; set: (c
         {W.repos}
       </span>
       <div className="sp-rv">
-        <Repos repos={draft.repos} set={(repos) => set({ repos })} labelledBy={`${ids}-r`} popup={popup} />
+        <Repos draft={draft} set={set} labelledBy={`${ids}-r`} popup={popup} />
       </div>
       <span className="sp-rl" id={`${ids}-l`}>
         {W.listenFor}
@@ -135,9 +158,10 @@ export function NewSuperRows({ draft, set, popup }: { draft: SuperDraft; set: (c
           </Menu.RadioGroup>
         </ValueMenu>
       </div>
+      {withTry && (
       <div className="sp-rv sp-try">
         <span className="sp-try-line">
-          <button type="button" className="ib-btn sp-try-btn" disabled={tried?.state === 'loading'} onClick={() => void tryIt()} data-super-try="">
+          <button type="button" className="ib-btn sp-try-btn" disabled={tried?.state === 'loading' || pendingProblem(draft) !== null} onClick={() => void tryIt()} data-super-try="">
             <Icon name="play" size={13} />
             {W.tryIt}
           </button>
@@ -145,28 +169,29 @@ export function NewSuperRows({ draft, set, popup }: { draft: SuperDraft; set: (c
         </span>
         {tried && <TriedList tried={tried} />}
       </div>
+      )}
     </div>
   );
 }
 
-/** The repos: each one a button whose menu removes it; "Add a repo" turns into a field (Enter adds, Escape drops it). */
-function Repos({ repos, set, labelledBy, popup }: { repos: readonly string[]; set: (repos: readonly string[]) => void; labelledBy: string; popup: Popup }) {
-  const [adding, setAdding] = useState(false);
-  const [text, setText] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
+/**
+ * The repos: each one a button whose menu removes it; "Add a repo" turns into a field (Enter adds, Escape drops it).
+ * The field's text and its problem are the draft's (`pending`), so the dialog's foot waits while the text is wrong.
+ */
+function Repos({ draft, set, labelledBy, popup }: { draft: SuperDraft; set: (change: Partial<SuperDraft>) => void; labelledBy: string; popup: Popup }) {
+  const { repos, pending: text, pendingProblem: problem } = draft;
+  const [opened, setAdding] = useState(false);
+  // Text not added yet keeps the field open (Back and again, or a refusal).
+  const adding = opened || text !== '';
   const add = () => {
-    const more = reposOf(text);
-    if (more.length === 0) {
+    if (reposOf(text).length === 0) {
       setAdding(false);
-      setProblem(null);
+      set({ pending: '', pendingProblem: null });
       return;
     }
-    const all = [...new Set([...repos, ...more])];
-    const wrong = reposProblem(all);
-    if (wrong) return setProblem(wrong);
-    set(all);
-    setText('');
-    setProblem(null);
+    const wrong = pendingProblem(draft);
+    if (wrong) return set({ pendingProblem: wrong });
+    set({ repos: withPendingAdded(draft).repos, pending: '', pendingProblem: null });
     setAdding(false);
   };
   return (
@@ -174,7 +199,7 @@ function Repos({ repos, set, labelledBy, popup }: { repos: readonly string[]; se
       {repos.length === 0 && !adding && <span className="sp-all">{W.allRepos}</span>}
       {repos.map((repo) => (
         <ValueMenu key={repo} text={<span className="sp-mono">{repo}</span>} labelledBy={labelledBy} kind="repo" popup={popup}>
-          <Menu.Item className="ib-pmi" label={W.removeRepo(repo)} onClick={() => set(repos.filter((r) => r !== repo))} data-super-repo-remove={repo}>
+          <Menu.Item className="ib-pmi" label={W.removeRepo(repo)} onClick={() => set({ repos: repos.filter((r) => r !== repo) })} data-super-repo-remove={repo}>
             <Icon name="x" size={14} />
             {W.removeRepo(repo)}
           </Menu.Item>
@@ -188,10 +213,7 @@ function Repos({ repos, set, labelledBy, popup }: { repos: readonly string[]; se
           placeholder={W.repoPlaceholder}
           aria-label={W.addRepo}
           aria-invalid={problem ? true : undefined}
-          onChange={(e) => {
-            setText(e.target.value);
-            setProblem(null);
-          }}
+          onChange={(e) => set({ pending: e.target.value, pendingProblem: null })}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -200,8 +222,7 @@ function Repos({ repos, set, labelledBy, popup }: { repos: readonly string[]; se
               // Drops the field, not the dialog.
               e.preventDefault();
               e.stopPropagation();
-              setText('');
-              setProblem(null);
+              set({ pending: '', pendingProblem: null });
               setAdding(false);
             }
           }}

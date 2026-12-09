@@ -77,11 +77,9 @@ describe('the list filter', () => {
   test('a Super thread pick keeps only its rows while the switch is on, and steps aside while it is off', () => {
     const filter = { ...NO_LIST_FILTER, supers: ['sch_H'] };
     const rows = [row('a', { super: harbor }), row('b', { super: fern }), row('c')];
-    adoptSuperOn(true);
-    const on = appliedFilter(filter, false);
+    const on = appliedFilter(filter, false, false, false, true);
     expect(rows.filter((r) => rowMatches(r, on, Date.now())).map((r) => r.thread_id)).toEqual(['a']);
-    adoptSuperOn(false);
-    const off = appliedFilter(filter, false);
+    const off = appliedFilter(filter, false, false, false, false);
     expect(rows.filter((r) => rowMatches(r, off, Date.now())).map((r) => r.thread_id)).toEqual(['a', 'b', 'c']);
   });
 });

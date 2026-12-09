@@ -253,7 +253,7 @@ import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
 import { createInboxSuperThreads, type InboxSuperThreads } from "./inbox-super";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
-import { noSignInTerminal, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
+import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
 import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
@@ -6294,7 +6294,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
   });
   superThreads.changed();
-  const superSignInTerminal = options.superSignInTerminal ?? (underTest ? noSignInTerminal : systemSignInTerminal());
+  const superSignInTerminal = oncePerSignIn(options.superSignInTerminal ?? (underTest ? noSignInTerminal : systemSignInTerminal()));
   scheduled.sync();
   void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build

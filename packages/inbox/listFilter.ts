@@ -35,7 +35,6 @@ import type { InboxListRow, InboxListSection, InboxThreadPullState } from '@plan
 import { storage } from '@plannotator/ui/utils/storage';
 import { countUsage } from './usageApi';
 import { agentName } from './tags';
-import { superOnNow } from './super/superOn';
 
 /** A row's tags as the window reads them (threadTags.ts `rowTagsHere`): the filter's Tag group tests these. */
 export type RowTagsOf = (row: InboxListRow) => readonly string[];
@@ -136,14 +135,16 @@ export const UPDATED_OPTIONS: ReadonlyArray<{ value: UpdatedPreset; label: strin
 
 /**
  * The picks that apply where the list is: on a project's page (`scoped`) its Project picks step aside, on a tag's
- * list (`tagScoped`) its Tag picks, and while Routines are off or not read yet (`routinesOn` false) its Routine
- * picks. How many of them there are is the header's badge: one per ticked row of the menu.
+ * list (`tagScoped`) its Tag picks, while Routines are off or not read yet (`routinesOn` false) its Routine picks, and
+ * while Super threads are off or the settings not read yet (`superOn` false, super/superOn.ts `useSuperOn`) its Super
+ * thread picks (kept, so they apply once the switch reads on). How many of them there are is the header's badge: one
+ * per ticked row of the menu.
  */
-export function appliedFilter(filter: ListFilter, scoped: boolean, tagScoped = false, routinesOn = false): ListFilter {
+export function appliedFilter(filter: ListFilter, scoped: boolean, tagScoped = false, routinesOn = false, superOn = false): ListFilter {
   const projects = scoped && filter.projects.length > 0;
   const tags = tagScoped && filter.tags.length > 0;
   const routines = !routinesOn && filter.routines.length > 0;
-  const supers = !superOnNow() && (filter.supers?.length ?? 0) > 0;
+  const supers = !superOn && (filter.supers?.length ?? 0) > 0;
   if (!projects && !tags && !routines && !supers) return filter;
   return { ...filter, ...(projects ? { projects: [] } : {}), ...(tags ? { tags: [] } : {}), ...(routines ? { routines: [] } : {}), ...(supers ? { supers: [] } : {}) };
 }

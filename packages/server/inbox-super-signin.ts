@@ -6,8 +6,32 @@
  *
  * Only this computer's own window asks: a phone, the tailnet or a linked computer's window is refused, since the
  * terminal would open on a computer the person is not at (the window offers Check again there instead).
+ *
+ * The sign-in asks GitHub for the `notifications` scope on top of gh's own (a token without it gets a 403 from the
+ * notifications read, which the window shows as signed out: signing in again is its fix). One Terminal per sign-in:
+ * within two minutes of one that opened (the window's watch, packages/inbox/super/signIn.ts), another ask opens
+ * nothing and answers as the first did (`oncePerSignIn`).
  */
-export const GH_SIGN_IN_COMMAND = "gh auth login";
+export const GH_SIGN_IN_COMMAND = "gh auth login --scopes notifications";
+
+/** How long one sign-in's Terminal stands for a press: the window's watch of the sign-in, two minutes. */
+export const SIGN_IN_OPEN_MS = 2 * 60_000;
+
+/**
+ * `open`, at most once per `SIGN_IN_OPEN_MS`: a second ask while one sign-in's Terminal stands answers "opened"
+ * (it is open) and opens nothing. A Terminal that did not open stands for nothing: the next ask tries again.
+ */
+export function oncePerSignIn(open: SignInTerminal, now: () => number = Date.now): SignInTerminal {
+  let openedAt: number | null = null;
+  return async (command) => {
+    const at = now();
+    if (openedAt !== null && at - openedAt < SIGN_IN_OPEN_MS) return { ok: true };
+    openedAt = at;
+    const opened = await open(command);
+    if (!opened.ok) openedAt = null;
+    return opened;
+  };
+}
 
 /** Opens a terminal running `command`. Injected in tests and the sandbox, so neither opens one or runs `gh`. */
 export type SignInTerminal = (command: string) => Promise<{ ok: true } | { ok: false; error: string }>;

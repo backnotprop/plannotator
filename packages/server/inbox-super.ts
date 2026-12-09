@@ -723,6 +723,11 @@ export function createInboxSuperThreads(deps: {
       // Cooldown has passed: clear the stale rate-limit warning instead of flipping to "error".
       return { connected: true, state: "ok", via: probe.via, retry_at: null, error: null };
     }
+    // GitHub's 403 for a token without the notifications scope: asking again never fixes it, signing in again does
+    // (inbox-super-signin.ts asks for the scope), so it reads as not signed in, with its Sign in.
+    if (cur.last_error_code === "forbidden") {
+      return { connected: false, state: "signed_out", via: probe.via, retry_at: null, error: cur.last_error ?? "GitHub token lacks the notifications scope (403)." };
+    }
     if (cur.last_error_code && cur.last_error) {
       return {
         connected: true,
@@ -783,7 +788,7 @@ export function createInboxSuperThreads(deps: {
     });
     if (res.unauthorized) tokenCache.invalidate();
     if (res.error) {
-      const state = res.unauthorized ? "token_rejected" : res.rateLimited ? "rate_limited" : "error";
+      const state = res.unauthorized ? "token_rejected" : res.rateLimited ? "rate_limited" : res.errorCode === "forbidden" ? "signed_out" : "error";
       const retryAtMs = res.retryAfterSeconds ? now() + res.retryAfterSeconds * 1000 : 0;
       const retryAt = retryAtMs ? new Date(retryAtMs).toISOString() : null;
       if (res.rateLimited && retryAtMs > now()) {
@@ -797,7 +802,7 @@ export function createInboxSuperThreads(deps: {
       }
       return {
         dry_run: true,
-        github: { connected: !res.unauthorized, state, via: probe.via, retry_at: retryAt, error: res.error },
+        github: { connected: !res.unauthorized && state !== "signed_out", state, via: probe.via, retry_at: retryAt, error: res.error },
         total_fetched: 0,
         matched: 0,
         sample: [],

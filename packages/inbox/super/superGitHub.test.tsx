@@ -22,7 +22,7 @@ const { adoptSuperOn, adoptSuperTailnet } = (hasDom ? await import('./superOn') 
 const { PHONE_QUERY } = (hasDom ? await import('../phone') : {}) as typeof import('../phone');
 const { resetSuperStoreForTests, superCountsFrame } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { superErrorWords } = (hasDom ? await import('./superInput') : {}) as typeof import('./superInput');
-const { clockTime } = (hasDom ? await import('./githubWords') : {}) as typeof import('./githubWords');
+const { clockTime, lastCheckSays } = (hasDom ? await import('./githubWords') : {}) as typeof import('./githubWords');
 const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof import('./words');
 const { InboxApiError } = (hasDom ? await import('../apiError') : {}) as typeof import('../apiError');
 const { HeldNoticeLine } = (hasDom ? await import('../components/HeldNoticeLine') : {}) as typeof import('../components/HeldNoticeLine');
@@ -236,6 +236,8 @@ test.skipIf(!hasDom)('Sign in asks the Inbox to open the sign-in once and nothin
   // Nothing in the body says what to run: the command is the server's own.
   expect(Object.keys(sent[0]!.body ?? {}).filter((key) => key !== 'serverSession')).toEqual([]);
   expect(document.querySelector('[data-super-github="signed_out"]')?.textContent).toContain(W.signInOpened);
+  // While Terminal is open the line says so in place of the button: no press opens a second one.
+  expect(document.querySelector('[data-super-github="signed_out"]')?.querySelectorAll('button').length).toBe(0);
 
   github = { connected: true, state: 'ok', via: 'gh' };
   const reads = statusReads();
@@ -332,27 +334,32 @@ test.skipIf(!hasDom)('Try it lists up to five matches under the line, and only e
   for (const call of tests) expect(call.body).toEqual({ dry_run: true });
 });
 
-test.skipIf(!hasDom)('repos are checked as the person types; a refusal on them says the same words', async () => {
+test.skipIf(!hasDom)('settings: the new one’s rows (no tab-style switch), a wrong repo holds Save back, a right one left in the field is saved', async () => {
   adoptSuperOn(true);
   await draw(<SuperDialogHost />);
   await openEdit();
-  const input = document.querySelector('[data-super-repos]');
+  // The same rows as a new one's second step, each a value whose menu changes it; no segmented switch, no chips.
+  expect([...document.querySelectorAll('.sp-rows .sp-rl')].map((el) => el.textContent)).toEqual([W.mode, W.repos, W.listenFor, W.groupInto, W.recent]);
+  expect(document.querySelector('dialog [role="radiogroup"], dialog input[type="radio"], dialog input[type="checkbox"]')).toBeNull();
+  expect(document.querySelector('[data-super-value="repo"]')?.textContent).toBe('acme/harbor');
+  expect(document.querySelector('[data-super-value="listen"]')?.textContent).toBe(W.allEvents);
+  expect(document.querySelector('[data-super-value="group"]')?.textContent).toBe(W.perItem);
+  await click(document.querySelector('[data-super-value="group"]'));
+  await click(document.querySelector('[data-super-grouping="per_day"]'));
+  expect(document.querySelector('[data-super-value="group"]')?.textContent).toBe(W.perDay);
+
   const save = () => document.querySelector<HTMLButtonElement>('[data-super-save]')!;
-  await typeInto(input, 'acme/harbor, fern-api');
-  expect(document.querySelector('[data-super-repos-problem]')?.textContent).toBe(W.repoForm);
-  expect(input?.getAttribute('aria-invalid')).toBe('true');
+  await click(document.querySelector('[data-super-add-repo]'));
+  await typeInto(document.querySelector('[data-super-repo-input]'), 'fern-api');
   expect(save().disabled).toBe(true);
-  await typeInto(input, 'acme/harbor, acme/fern-api');
-  expect(document.querySelector('[data-super-repos-problem]')).toBeNull();
+  await typeInto(document.querySelector('[data-super-repo-input]'), 'acme/fern-api');
   expect(save().disabled).toBe(false);
-  await typeInto(input, Array.from({ length: 51 }, (_, i) => `acme/r${i}`).join(' '));
-  expect(document.querySelector('[data-super-repos-problem]')?.textContent).toBe(W.reposMany);
+  await click(save());
+  const sent = superCalls().find((c) => c.method === 'PATCH' || (c.method === 'POST' && c.path === `/api/inbox/super/${HARBOR}`));
+  expect(sent?.body).toMatchObject({ triggers: [{ kind: 'github', repos: ['acme/harbor', 'acme/fern-api'] }], grouping: 'per_day' });
   // The server's 422 on the repos (`field: triggers`) says the field's own words.
   expect(superErrorWords(new InboxApiError(422, 'validation_error', "triggers[].repos: invalid repository 'fern' (expected 'owner/repo').", 'triggers'))).toBe(W.repoForm);
   expect(superErrorWords(new InboxApiError(422, 'validation_error', 'triggers[].repos: at most 50 repositories.', 'triggers'))).toBe(W.reposMany);
-  // Notifications are choices ticked, never typed.
-  expect(document.querySelectorAll('[data-super-reason]').length).toBe(5);
-  expect([...document.querySelectorAll('[data-super-reason]')].every((el) => (el as HTMLInputElement).type === 'checkbox')).toBe(true);
 });
 
 test.skipIf(!hasDom)('a failed last check takes the top line, with one action, and marks the sidebar row; Try again too soon says when', async () => {
@@ -397,6 +404,8 @@ test.skipIf(!hasDom)('a sign-in failure points to the settings; a wait has no ac
   await click(top.querySelector('[data-super-top-act="settings"]'));
   await settle(50);
   expect(document.querySelector<HTMLInputElement>('[data-super-name]')?.value).toBe('harbor PRs');
+  // A token without the notifications scope (GitHub's 403) is fixed by signing in, never by trying again.
+  expect(lastCheckSays('forbidden', null)).toEqual({ words: W.lastSignedOut, action: 'settings' });
 
   await act(async () => closeSuperDialog());
   act(() => root?.unmount());

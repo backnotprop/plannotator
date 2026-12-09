@@ -3,8 +3,10 @@
  * `counts.last_error_code`), each with at most one action. No React, so a plain test reads it.
  *
  * Not signed in, or the sign-in turned down, offers Sign in (Terminal opens running `gh auth login`: signIn.ts); a
- * token in GITHUB_TOKEN that GitHub turned down is not fixed by signing in, so that one offers Check again.
- * Follow-up (not built here): "not on this computer" could install the GitHub CLI for the person the same way.
+ * token in GITHUB_TOKEN that GitHub turned down is not fixed by signing in, so that one offers Check again. A token
+ * without the notifications scope (GitHub's 403) comes from the server as `signed_out`: signing in again grants it.
+ * Follow-up (not built here): "not on this computer" could install the GitHub CLI for the person the same way; until
+ * then it says so and offers Check again.
  */
 import type { InboxSuperGitHubStatus } from '@plannotator/core/inbox-types';
 import { SUPER_WORDS as W } from './words';
@@ -49,6 +51,8 @@ export function lastCheckSays(code: string | null | undefined, gh: InboxSuperGit
     case 'gh_missing':
       return { words: W.lastMissing, action: 'settings' };
     case 'signed_out':
+    // GitHub's 403 for a token without the notifications scope: signing in again fixes it (the settings' Sign in).
+    case 'forbidden':
       return { words: W.lastSignedOut, action: 'settings' };
     case 'token_rejected':
       return { words: W.lastRejected, action: 'settings' };

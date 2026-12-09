@@ -30,7 +30,7 @@ const note = (id: string, repo: string, reason: string, title: string) => ({
   repository: { full_name: repo },
 });
 
-function world() {
+function world(o: { forbidden?: boolean } = {}) {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-super-try-")));
   restore.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const store = InboxStore.open(dataDir);
@@ -43,6 +43,8 @@ function world() {
     githubToken: async () => ({ token: "sandbox-not-a-token", via: "gh" }),
     githubFetch: async (url: string) => {
       asked.push(url);
+      // GitHub's answer to a token without the notifications scope: 403, no rate-limit headers.
+      if (o.forbidden) return new Response("missing scope", { status: 403 });
       return Response.json([note("1", "acme/harbor", "review_requested", "Fix the retry loop"), note("2", "acme/harbor", "mention", "Pin the base image"), note("3", "acme/fern-api", "review_requested", "Add retries")]);
     },
     githubApiBase: "http://127.0.0.1:9",
@@ -77,6 +79,16 @@ test("Try it refuses what Start watching would refuse", async () => {
   const { asked, send } = world();
   await expect(send("/api/inbox/super/try", { triggers: [{ kind: "github", repos: ["harbor"] }] })).rejects.toMatchObject({ code: "validation_error", details: { field: "triggers" } });
   expect(asked).toEqual([]);
+});
+
+test("a token without the notifications scope (403) reads as signed out, the state whose fix is Sign in, never 'try again'", async () => {
+  const { engine, send } = world({ forbidden: true });
+  const tried = (await (await send("/api/inbox/super/try", { triggers: [{ kind: "github" }] })).json()) as { github: { state: string; connected: boolean } };
+  expect(tried.github).toMatchObject({ state: "signed_out", connected: false });
+  const row = await engine.create({ name: "harbor PRs", triggers: [{ kind: "github" }], reach: "every", grouping: "per_item" });
+  expect((await engine.pollNow(row.id)).error_code).toBe("forbidden");
+  expect(await engine.githubStatus()).toMatchObject({ state: "signed_out", connected: false, via: "gh" });
+  expect(await engine.githubStatus(true)).toMatchObject({ state: "signed_out" });
 });
 
 test("a saved super thread's check still reads only the unread notifications", async () => {

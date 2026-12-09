@@ -9,8 +9,9 @@
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. The foot: Cancel.
  *
  * Step 2, the setup (NewSuperRows.tsx): back, the mark (its icon menu), the name, the GitHub connection line
- * (SuperGitHubLine.tsx: Signed in, or Sign in), then the rows and Try it. The foot: Cancel, Start watching. Back keeps
- * what was set: picking the same source or ready-made one again finds it as it was left.
+ * (SuperGitHubLine.tsx: Signed in, or Sign in), then the rows and Try it. The foot: Cancel, Start watching (held back
+ * while Add a repo's text is not owner/repo; a right one is added by the press). Back returns to step 1: picking the
+ * same source or ready-made one again finds step 2 as it was left, picking another starts fresh.
  */
 import { useEffect, useId, useState } from 'react';
 import { Icon } from '../icons';
@@ -22,7 +23,7 @@ import { closeSuperDialog } from './dialogState';
 import { createSuperThread, useSuperThreads } from './superStore';
 import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
-import { NewSuperRows, SuperIconMenu, superInputOfDraft, type SuperDraft } from './NewSuperRows';
+import { NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
 
 type Starter = (typeof SUPER_STARTERS)[number];
@@ -36,6 +37,8 @@ const draftOf = (starter: Starter | null): SuperDraft => ({
   repos: [],
   reasons: [...(starter?.reasons ?? GITHUB_DEFAULT.reasons)],
   grouping: starter?.grouping ?? GITHUB_DEFAULT.grouping,
+  pending: '',
+  pendingProblem: null,
 });
 
 export function NewSuperThread() {
@@ -66,10 +69,14 @@ export function NewSuperThread() {
     setError(null);
     setDraft((had) => ({ ...had, ...change }));
   };
+  // "Add a repo"'s text not added yet: a right one is added by the press, a wrong one holds the press back.
+  const held = pendingProblem(draft) !== null;
   const start = async () => {
+    const sent = withPendingAdded(draft);
+    if (sent !== draft) setDraft(sent);
     setBusy(true);
     try {
-      await createSuperThread(superInputOfDraft(draft));
+      await createSuperThread(superInputOfDraft(sent));
       closeSuperDialog();
     } catch (e) {
       setError(superErrorWords(e));
@@ -187,7 +194,7 @@ export function NewSuperThread() {
                   {W.cancel}
                 </button>
               )}
-              <button type="button" className="ib-btn ib-pri" disabled={busy} onClick={() => void start()} data-super-save="">
+              <button type="button" className="ib-btn ib-pri" disabled={busy || held} onClick={() => void start()} data-super-save="">
                 {W.start}
               </button>
             </div>

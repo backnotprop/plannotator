@@ -23,6 +23,7 @@ const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {})
 const { dispatchInboxFrame } = (hasDom ? await import('../eventFrames') : {}) as typeof import('../eventFrames');
 const { superLook, SuperTile } = (hasDom ? await import('./rowLook') : {}) as typeof import('./rowLook');
 const { RowSlot } = (hasDom ? await import('../components/RowSlot') : {}) as typeof import('../components/RowSlot');
+const { HeadMark } = (hasDom ? await import('../parts/MessageHead') : {}) as typeof import('../parts/MessageHead');
 const { LIST_FILTER_COOKIE, resetListFilterForTests, writeListFilter, NO_LIST_FILTER } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
 const { storage, setStorageBackend, resetStorageBackend } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
 const stored = new Map<string, string>();
@@ -273,4 +274,36 @@ test.skipIf(!hasDom)('on: a super row names its super thread where the project s
   expect(document.querySelector('[data-super-sender]')?.textContent).toBe('harbor PRs');
   expect(document.querySelector('[data-super-tile="github"]')?.getAttribute('aria-label')).toBe('GitHub');
   expect(document.body.textContent).not.toContain('scratch');
+});
+
+test.skipIf(!hasDom)("a message's mark: a super thread's event draws its source's logo; an agent whose host is named github keeps its own", async () => {
+  const author = { kind: 'agent' as const, host: 'github', session: null, name: 'harbor PRs' };
+  const event = { ...author, session: 's_plain' };
+  const message = (extra: Record<string, unknown>) => ({ id: 'msg_1', thread_id: 'msg_1', created_at: now, body: '', ...extra }) as unknown as Parameters<typeof HeadMark>[0]['message'];
+  const superEvent = message({ author, super_event: THREAD.messages[0]!.super_event });
+  const plain = message({ author: event });
+  const marks = async () => {
+    act(() => root?.unmount());
+    host?.remove();
+    await draw(
+      <>
+        <div data-m="super">
+          <HeadMark message={superEvent} />
+        </div>
+        <div data-m="plain">
+          <HeadMark message={plain} />
+        </div>
+      </>,
+    );
+    return { sup: document.querySelector('[data-m="super"]')!, plain: document.querySelector('[data-m="plain"]')! };
+  };
+  adoptSuperOn(true);
+  const on = await marks();
+  expect(on.sup.querySelector('[data-super-mark="github"] [data-mark="github"]')).not.toBeNull();
+  // An ordinary agent with the host "github": no source logo, whatever the switch.
+  expect(on.plain.querySelector('[data-super-mark], [data-mark="github"]')).toBeNull();
+  act(() => adoptSuperOn(false));
+  const off = await marks();
+  expect(off.sup.querySelector('[data-super-mark], [data-mark="github"]')).toBeNull();
+  expect(off.plain.querySelector('[data-super-mark], [data-mark="github"]')).toBeNull();
 });

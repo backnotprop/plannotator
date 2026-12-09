@@ -5,9 +5,10 @@
  * state but "asked to wait" offers "Check again": a saved super thread asks GitHub again (its poll), a new one reads
  * the connection again. A check asked for too soon says when the next one is, not a failure. Not signed in, or the
  * sign-in turned down, offers "Sign in" instead where a terminal opens in front of the person (signIn.ts): Terminal
- * opens running GitHub's sign-in, the line says so, and the window reads the connection again until it is signed in.
+ * opens running GitHub's sign-in, the line says so in place of the button for the watch's two minutes (no second
+ * Terminal; the server refuses one too), and the window reads the connection again until it is signed in.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -15,7 +16,7 @@ import { relativeTime, relativeWords } from '../relativeTime';
 import { clockTime, githubSays } from './githubWords';
 import { dryRunSuperThread, pollSuperThread, readGitHubStatus, type SuperGitHub, type SuperRecord } from './superStore';
 import { superErrorWords } from './superInput';
-import { openGitHubSignIn, useGitHubWatch, useSignInHere } from './signIn';
+import { openGitHubSignIn, SIGN_IN_WATCH_MS, useGitHubWatch, useSignInHere } from './signIn';
 import type { SuperDryRunResult } from './superTypes';
 import { SUPER_WORDS as W } from './words';
 
@@ -34,6 +35,12 @@ export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null
   const here = useSignInHere();
   const signIn = github ? githubSays(github).action === 'sign_in' : false;
   useGitHubWatch(signIn || github?.state === 'gh_missing', github && github.state !== 'ok' ? pressedAt : null);
+  // The press stands for the watch's two minutes: the line says Terminal is open, with no button to open another.
+  useEffect(() => {
+    if (pressedAt === null) return;
+    const timer = setTimeout(() => setPressedAt(null), Math.max(0, pressedAt + SIGN_IN_WATCH_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pressedAt]);
   if (!github) {
     return (
       <p className="sp-conn" data-super-github="reading">
@@ -81,8 +88,9 @@ export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null
   const ok = github.state === 'ok';
   // Sign in where a terminal opens in front of the person and it did not fail; anywhere else, Check again.
   const offerSignIn = signIn && here && !signInFailed;
-  const action = signIn ? (offerSignIn ? 'sign_in' : 'check') : says.action;
-  const words = next ? W.nextCheck(next) : signIn && signInFailed && here ? `${says.words} ${W.signInFailed}` : offerSignIn && pressedAt !== null ? W.signInOpened : says.words;
+  const opened = offerSignIn && pressedAt !== null;
+  const action = signIn ? (opened ? null : offerSignIn ? 'sign_in' : 'check') : says.action;
+  const words = next ? W.nextCheck(next) : signIn && signInFailed && here ? `${says.words} ${W.signInFailed}` : opened ? W.signInOpened : says.words;
   return (
     <>
       <p className="sp-conn" data-super-github={github.state}>

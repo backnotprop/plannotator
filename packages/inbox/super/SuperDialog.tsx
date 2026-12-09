@@ -3,24 +3,24 @@
  * never a pane. Ways in: the sidebar group's "+" (a new one: NewSuperThread.tsx), a super thread's top line in its
  * thread or a row's ⋯ (its settings, here) (dialogState.ts).
  *
- * An existing super thread's settings: name and icon, the GitHub connection in one line, what to watch (repos, which
- * notifications), Threads (one per PR or issue, one thread for all, one per day), its recent events and the ⋯ (Pause
- * or Turn on, Delete: no confirmation).
+ * An existing super thread's settings, in the new one's frame and with its rows: name and icon, the GitHub connection
+ * in one line (with Try it: the saved settings against GitHub), Mode, Repos, Listen for, Group into (each a value whose
+ * menu changes it, NewSuperRows.tsx), its recent events and the ⋯ (Pause or Turn on, Delete: no confirmation).
  */
 import { useEffect, useId, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import type { InboxSuperGrouping, InboxSuperQuietItem } from '@plannotator/core/inbox-types';
+import type { InboxSuperQuietItem } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { Modal } from '../components/Updates';
+import { usePhone } from '../phone';
 import { relativeTime, relativeWords } from '../relativeTime';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk } from './dialogState';
 import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
-import { reposOf, SUPER_GROUPINGS, SUPER_REASONS, superErrorWords, superInputOf } from './superInput';
-import { reposProblem } from './githubWords';
+import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
-import { SuperIconMenu } from './NewSuperRows';
+import { NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
 
 /** App mounts this once: nothing while the switch is off or no dialog is asked for. */
@@ -31,18 +31,21 @@ export function SuperDialogHost() {
   return ask.kind === 'new' ? <NewSuperThread key="new" /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} />;
 }
 
+/** The same frame as a new one's (super.css `.sp-new`: one fixed size, a sheet on a phone). */
 function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
   const id = useId();
   const record = useSuperRecord(superId, true);
   const { github } = useSuperThreads(true);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   return (
-    <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-dlg" initialFocus="[data-super-name]">
-      <div className="ib-dlg-in" ref={setPortal}>
+    <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-new" initialFocus="[data-super-name]">
+      <div className="sp-new-in" ref={setPortal} data-super-edit="">
         {!record ? (
-          <p className="sp-wait" id={`${id}-t`}>
-            {name ?? W.loading}
-          </p>
+          <div className="sp-nh">
+            <p className="sp-wait" id={`${id}-t`}>
+              {name ?? W.loading}
+            </p>
+          </div>
         ) : (
           <SuperSettings titleId={`${id}-t`} record={record} github={github} portal={portal} />
         )}
@@ -51,16 +54,33 @@ function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
   );
 }
 
-function SuperSettings({ titleId, record, github, portal }: { titleId: string; record: SuperRecord; github: SuperGitHub | null; portal: HTMLElement | null }) {
+const draftOf = (record: SuperRecord): SuperDraft => {
   const trigger = record.triggers?.find((t) => t.kind === 'github');
-  const [name, setName] = useState(record.name);
-  const [icon, setIcon] = useState<string>(record.icon ?? 'github');
-  const [repos, setRepos] = useState((trigger?.repos ?? []).join(', '));
-  const [reasons, setReasons] = useState<readonly string[]>(trigger?.reasons ?? []);
-  const [grouping, setGrouping] = useState<InboxSuperGrouping>(record.grouping ?? 'per_item');
+  return {
+    name: record.name,
+    icon: record.icon ?? 'github',
+    repos: trigger?.repos ?? [],
+    reasons: trigger?.reasons ?? [],
+    grouping: record.grouping ?? 'per_item',
+    pending: '',
+    pendingProblem: null,
+  };
+};
+
+/**
+ * Its settings: the head (the mark and its icon menu, the name, the ⋯), the connection line, then the new-thread
+ * dialog's own rows (NewSuperRows.tsx: Mode, Repos, Listen for, Group into, each a value whose menu changes it) and its
+ * recent events. The foot: Cancel, Save.
+ */
+function SuperSettings({ titleId, record, github, portal }: { titleId: string; record: SuperRecord; github: SuperGitHub | null; portal: HTMLElement | null }) {
+  const phone = usePhone();
+  const [draft, setDraft] = useState<SuperDraft>(() => draftOf(record));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setError(null), [name, repos, reasons, grouping, icon]);
+  const set = (change: Partial<SuperDraft>) => {
+    setError(null);
+    setDraft((had) => ({ ...had, ...change }));
+  };
   const run = async (work: () => Promise<unknown>, after?: () => void) => {
     setBusy(true);
     try {
@@ -72,16 +92,24 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
       setBusy(false);
     }
   };
-  const input = () => superInputOf({ name, repos, reasons, grouping, icon });
-  // The repos as typed, checked as the server checks them; a 422 on them says the same words (superErrorWords).
-  const repoProblem = reposProblem(reposOf(repos));
-  const save = () => run(() => saveSuperThread(record.id, input()), closeSuperDialog);
-  const ids = useId();
+  // "Add a repo"'s text not added yet: a right one is added by Save, a wrong one holds Save back; a 422 on the repos
+  // says the field's own words (superErrorWords).
+  const held = pendingProblem(draft) !== null;
+  const save = () => {
+    const sent = withPendingAdded(draft);
+    if (sent !== draft) setDraft(sent);
+    return run(() => saveSuperThread(record.id, superInputOfDraft(sent)), closeSuperDialog);
+  };
   return (
     <>
-      <div className="sp-head">
-        <SuperIconMenu icon={icon} set={setIcon} portal={portal} />
-        <input id={titleId} className="sp-name" value={name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => setName(e.target.value)} data-super-name="" />
+      <div className="sp-nh sp-nh2">
+        <div className="sp-nh-main">
+          <div className="sp-nh-title">
+            <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />
+            <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
+          </div>
+          <SuperGitHubLine github={github} record={record} />
+        </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">
             <Icon name="dots" size={16} />
@@ -101,68 +129,31 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
             </Menu.Positioner>
           </Menu.Portal>
         </Menu.Root>
+        {phone && (
+          <button type="button" className="ib-iconbtn sp-x" aria-label={W.close} onClick={closeSuperDialog} data-super-close="">
+            <Icon name="x" size={18} />
+          </button>
+        )}
       </div>
-      <SuperGitHubLine github={github} record={record} />
-      <div className="sp-grid">
-        <label className="sp-k" htmlFor={`${ids}-r`}>
-          {W.repos}
-        </label>
-        <div className="sp-v">
-          <input
-            id={`${ids}-r`}
-            className="sp-in"
-            value={repos}
-            placeholder={W.reposHint}
-            onChange={(e) => setRepos(e.target.value)}
-            aria-invalid={repoProblem ? true : undefined}
-            aria-describedby={repoProblem ? `${ids}-rp` : undefined}
-            data-super-repos=""
-          />
-          {repoProblem && (
-            <span className="sp-note sp-bad" id={`${ids}-rp`} data-super-repos-problem="">
-              {repoProblem}
-            </span>
-          )}
+      <div className="sp-nb">
+        <NewSuperRows draft={draft} set={set} popup={{ portal, phone }} tryIt={false} />
+        <div className="sp-rows sp-rows-recent">
+          <SuperRecent id={record.id} />
         </div>
-        <span className="sp-k" id={`${ids}-n`}>
-          {W.reasons}
-        </span>
-        <div className="sp-v sp-chips" role="group" aria-labelledby={`${ids}-n`}>
-          {SUPER_REASONS.map((r) => (
-            <label key={r.value} className="sp-chip" data-on={reasons.includes(r.value) ? '' : undefined}>
-              <input type="checkbox" checked={reasons.includes(r.value)} onChange={() => setReasons((all) => (all.includes(r.value) ? all.filter((v) => v !== r.value) : [...all, r.value]))} data-super-reason={r.value} />
-              {r.label}
-            </label>
-          ))}
-          <span className="sp-note">{reasons.length === 0 ? W.reasonsAll : W.reasonsSome}</span>
-        </div>
-        <span className="sp-k" id={`${ids}-g`}>
-          {W.threads}
-        </span>
-        <div className="sp-v">
-          <span className="ib-seg" role="radiogroup" aria-labelledby={`${ids}-g`}>
-            {SUPER_GROUPINGS.map((g) => (
-              <label key={g.value} className="ib-seg-o" data-on={grouping === g.value ? '' : undefined}>
-                <input type="radio" name={`${ids}-g`} value={g.value} checked={grouping === g.value} onChange={() => setGrouping(g.value)} data-super-grouping={g.value} />
-                {g.label}
-              </label>
-            ))}
-          </span>
-          <span className="sp-note">{W.groupingSays[grouping]}</span>
-        </div>
-        <SuperRecent id={record.id} />
+        {error && (
+          <p className="sp-err" role="alert">
+            {error}
+          </p>
+        )}
       </div>
-      {error && (
-        <p className="sp-err" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="sp-foot">
+      <div className="sp-nf">
         <span className="sp-sp" />
-        <button type="button" className="ib-btn" onClick={closeSuperDialog} data-super-cancel="">
-          {W.cancel}
-        </button>
-        <button type="button" className="ib-btn ib-pri" disabled={busy || !!repoProblem} onClick={() => void save()} data-super-save="">
+        {!phone && (
+          <button type="button" className="ib-btn" onClick={closeSuperDialog} data-super-cancel="">
+            {W.cancel}
+          </button>
+        )}
+        <button type="button" className="ib-btn ib-pri" disabled={busy || held} onClick={() => void save()} data-super-save="">
           {W.save}
         </button>
       </div>
@@ -192,10 +183,10 @@ function SuperRecent({ id }: { id: string }) {
   const now = Date.now();
   return (
     <>
-      <span className="sp-k" id={`${ids}-e`}>
+      <span className="sp-rl" id={`${ids}-e`}>
         {W.recent}
       </span>
-      <div className="sp-v" role="group" aria-labelledby={`${ids}-e`} data-super-recent="">
+      <div className="sp-rv" role="group" aria-labelledby={`${ids}-e`} data-super-recent="">
         {failed ? (
           <span className="sp-note">{W.recentUnread}</span>
         ) : items === null ? null : items.length === 0 ? (

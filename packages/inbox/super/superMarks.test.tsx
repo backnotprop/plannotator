@@ -2,8 +2,8 @@
  * A super thread's mark is its source's own logo (packages/ui/components/icons/SourceMarks.tsx, through `SuperMark`).
  * What this catches: two sources drawing the same mark (a copy-paste of one logo), a known source falling back to the
  * neutral mark, an unknown source drawing some brand's logo, a per-thread icon that is a generic glyph (the old
- * "pullRequest" pick) drawing that glyph instead of the source's logo, and a message by a source's host losing the
- * logo the rows draw.
+ * "pullRequest" pick) drawing that glyph instead of the source's logo, and an ordinary agent whose host is named
+ * "github" (or another source) drawing that source's logo: the shared mark must stay as it is for everyone.
  */
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -33,14 +33,14 @@ describe('source marks', () => {
     expect([...SUPER_ICONS].sort()).toEqual([...SOURCES].sort());
   });
 
-  test('a message by a source’s host draws that source’s logo, not the neutral agent glyph', () => {
+  // Hidden features stay hidden: an ordinary agent whose host is named like a source keeps the mark it has on main
+  // (the neutral glyph). Only a super thread's own event draws the logo (SuperMessageMark, superWindow.test.tsx).
+  test('an agent host named like a source ("github", "slack"…) keeps the ordinary neutral mark', () => {
     const unknownHost = renderToStaticMarkup(<HostMark host="no-such-host" />);
-    const hosts = SOURCES.map((s) => renderToStaticMarkup(<HostMark host={s} />));
-    expect(new Set(hosts).size).toBe(SOURCES.length);
-    for (const [i, s] of SOURCES.entries()) {
-      expect(hostHasMark(s)).toBe(true);
-      expect(hosts[i]).not.toBe(unknownHost);
+    for (const s of SOURCES) {
+      expect(hostHasMark(s)).toBe(false);
+      expect(renderToStaticMarkup(<HostMark host={s} />)).toBe(unknownHost);
+      expect(renderToStaticMarkup(<HostMark host={s} big />)).toBe(renderToStaticMarkup(<HostMark host="no-such-host" big />));
     }
-    expect(hostHasMark('pagerduty')).toBe(false);
   });
 });

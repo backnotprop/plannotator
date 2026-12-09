@@ -26,15 +26,12 @@
 .sp-top:hover .sp-top-set, .sp-top:focus-visible .sp-top-set { visibility: visible; }
 [data-thread-meta] .sp-top ~ .ib-tmeta-rest { display: none; }
 
-/* The dialog, in the house frame. */
-.pn-inbox dialog.ib-dlg.sp-dlg, dialog.ib-dlg.sp-dlg { width: min(620px, calc(100vw - 32px)); }
-.sp-dlg .ib-dlg-in { display: flex; flex-direction: column; gap: 14px; }
-.sp-head { display: flex; align-items: center; gap: 8px; }
-.sp-head h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; }
+/* The dialogs, in the house frame. */
 .sp-about { width: 26px; height: 26px; color: var(--muted-foreground); }
 .sp-tip { display: block; max-width: 320px; line-height: 1.5; }
 
-/* New super thread (NewSuperThread.tsx): ONE size for both steps, 720 x 588 (a sheet on a phone); its body scrolls
+/* New super thread (NewSuperThread.tsx), and an existing one's settings (SuperDialog.tsx) in the same frame and with
+   the same rows: ONE size for both steps, 720 x 588 (a sheet on a phone); its body scrolls
    inside if it ever must, the frame never grows or shrinks. Head 22 28 0; body 16 28; foot: a full-bleed hairline,
    12 28 16, its buttons on the right. */
 .pn-inbox dialog.ib-dlg.sp-new, dialog.ib-dlg.sp-new { width: min(720px, calc(100vw - 32px)); height: min(588px, calc(100vh - 48px)); max-height: none; overflow: hidden; border-radius: 14px; }
@@ -97,6 +94,8 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-new .sp-conn { margin: 5px 0 0; min-height: 22px; color: var(--muted-foreground); }
 .sp-new .sp-conn > span:not(.ib-tipwrap) { padding: 1px 0; }
 .sp-new .sp-conn > svg.ib-ic { margin-top: 4px; }
+/* The line's one action (an existing one's Try it, Check again) centred on its 22px first line, the line no taller. */
+.sp-new .sp-conn > :is(.sp-act, .ib-tipwrap) { margin-block: -5px; }
 /* Step 2's rows: a label, then the value as quiet words and a chevron that opens the menu. */
 .sp-rows { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 16px; row-gap: 6px; align-items: center; }
 .sp-rl { color: var(--muted-foreground); }
@@ -177,20 +176,12 @@ p.sp-tried { margin-top: -6px; }
 /* The sidebar's mark for a super thread whose last check failed. */
 .sp-side-warn { display: inline-flex; align-items: center; flex: none; color: var(--muted-foreground); }
 .sp-paused { color: var(--muted-foreground); }
-.sp-grid { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 14px 12px; align-items: start; }
-.sp-k { padding-top: 6px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
-.sp-v { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
-.sp-in { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
-.sp-in:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
-.sp-chips { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-.sp-chip { position: relative; display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 14px; background: var(--muted); font-size: var(--ib-fs-13, 13px); color: var(--foreground); cursor: pointer; }
-.sp-chip[data-on] { background: var(--primary); color: var(--primary-foreground); }
-.sp-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.sp-chip:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
-.sp-chips .sp-note { flex-basis: 100%; }
+/* An existing one's settings: its ⋯ at the head's end, and its recent events as one more row under the others. */
+.sp-nh2 > .sp-more { margin-top: 1px; }
+.sp-rows.sp-rows-recent { margin-top: 12px; align-items: start; }
+.sp-rows-recent > .sp-rl { padding-top: 6px; }
 .sp-note { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.45; }
 .sp-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
-.sp-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--ib-hair, var(--border)); }
 .sp-sp { flex: 1 1 auto; }
 .sp-wait { margin: 0; color: var(--muted-foreground); }
 @media (max-width: 640px) {
@@ -222,6 +213,7 @@ p.sp-tried { margin-top: -6px; }
   .sp-tpl-r { white-space: normal; display: flex; flex-wrap: wrap; }
   .sp-tpl-r > span { white-space: nowrap; }
   .sp-new .sp-conn { font-size: 14px; }
+  .sp-new .sp-conn > :is(.sp-act, .ib-tipwrap) { margin-block: -11px; }
   .sp-rows { grid-template-columns: 92px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; }
   .sp-rl { font-size: 14px; }
   .sp-pv { height: 40px; font-size: 15px; }
@@ -230,13 +222,6 @@ p.sp-tried { margin-top: -6px; }
   .sp-hint { font-size: 13px; }
   .ib-pm-pos[data-phone] .sp-pm { width: auto; }
   .ib-pm-pos[data-phone] .sp-pm .sp-mi { height: auto; min-height: 48px; padding: 8px 12px; }
-  .sp-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .sp-k { padding-top: 8px; }
-  /* One row of choices on a phone: each label wraps inside its own segment rather than the control wrapping. */
-  .sp-dlg .ib-seg { display: flex; flex-wrap: nowrap; width: 100%; }
-  .sp-dlg .ib-seg-o { flex: 1 1 auto; min-width: 0; justify-content: center; text-align: center; height: auto; min-height: 28px; padding-block: 5px; white-space: normal; line-height: 1.35; }
-  /* Back, Cancel and the main button fit inside the dialog. */
-  .sp-foot { gap: 6px; }
-  .sp-foot > .ib-btn { padding-inline: 10px; }
-  .sp-foot > .ib-btn.ib-ghost { padding-inline: 8px; margin-left: -8px; }
+  .sp-nh2 > .sp-more { width: 40px; height: 40px; margin-top: -6px; }
+  .sp-rows-recent > .sp-rl { padding-top: 8px; }
 }

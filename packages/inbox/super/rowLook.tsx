@@ -8,7 +8,9 @@
  * subscription per row. The drawn row is kept per row object (a WeakMap), so a list that draws again with the same
  * rows hands the memoized rows the same objects. Off (the switch), the row is returned untouched.
  */
-import type { InboxListRow, InboxListRowSuper } from '@plannotator/core/inbox-types';
+import type { ReactNode } from 'react';
+import type { InboxListRow, InboxListRowSuper, InboxSuperEventMeta } from '@plannotator/core/inbox-types';
+import { useSuperOn } from './superOn';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { isSourceMarkId, SOURCE_MARK_IDS, SOURCE_NAMES, sourceMark, type SourceMarkId } from '@plannotator/ui/components/icons/SourceMarks';
 import { Icon, type IconName } from '../icons';
@@ -44,6 +46,20 @@ export function SuperMark({ source, icon, size = 14 }: { source?: string | null;
   return sourceMark(isSourceMarkId(icon) ? icon : source, { size }) ?? <Icon name={NEUTRAL_MARK} size={size} />;
 }
 const NEUTRAL_MARK: IconName = 'globe';
+
+/**
+ * A super thread event's mark at the head of its message (parts/MessageHead.tsx), in the agents' mark box: drawn only
+ * for a message the server wrote as a super thread's event (`super_event`) while the switch is on, so an agent whose
+ * host happens to be named "github" keeps its ordinary mark. Off: `otherwise`, the mark it had before.
+ */
+export function SuperMessageMark({ event, otherwise }: { event: Pick<InboxSuperEventMeta, 'source' | 'icon'>; otherwise: ReactNode }) {
+  if (!useSuperOn()) return otherwise;
+  return (
+    <span className="ib-mk ib-big" data-super-mark={event.source}>
+      {sourceMark(isSourceMarkId(event.icon) ? event.icon : event.source) ?? <Icon name={NEUTRAL_MARK} />}
+    </span>
+  );
+}
 
 /** The sender's tile in a row: the super thread's mark in place of the agents' marks. */
 export function SuperTile({ row }: { row: InboxListRow }) {

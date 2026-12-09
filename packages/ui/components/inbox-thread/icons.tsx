@@ -9,7 +9,6 @@ import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentI
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
-import { sourceMark } from '../icons/SourceMarks';
 import type { InboxAuthor } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 
@@ -348,9 +347,7 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
         </svg>
       );
     default:
-      // A super thread's events (packages/server/inbox-super.ts writes them as host = their source, `github` today):
-      // the source's own logo (SourceMarks.tsx), null for any other host.
-      return sourceMark(host);
+      return null;
   }
 }
 
