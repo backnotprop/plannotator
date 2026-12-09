@@ -794,7 +794,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
       commands: async () => claudeAgentCommands(await $.command.list()),
-      runCommand: (command) => runClaudeCommand($, command),
+      runCommand: (command) => runClaudeCommand({ command: { run: (input) => $.command.run(input) }, session: { compact: (input) => $.session.compact(input) } }, command),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
       // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives
