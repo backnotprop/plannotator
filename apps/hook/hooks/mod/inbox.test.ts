@@ -1187,7 +1187,7 @@ describe('Inbox commands in Claude Code (real Inbox, real processes)', () => {
     const asked = await send(session, w, QUESTION)
     const replyId = await pickCommand(w, asked.message_id, 'context')
     const result = await waitFor('the result message', () => resultOf(w, asked.thread_id, replyId))
-    expect(result).toMatchObject({ body: 'context table', author: { kind: 'agent', session: 'session-commands' } })
+    expect(result).toMatchObject({ body: '```\ncontext table\n```', author: { kind: 'agent', session: 'session-commands' } })
     await Bun.sleep(3_000)
     expect(session.commandRuns).toEqual([{ name: 'context', args: '' }])
     expect(session.host.submits).toEqual([])

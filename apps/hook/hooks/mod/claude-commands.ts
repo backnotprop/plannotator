@@ -62,8 +62,9 @@ export async function runClaudeCommand($: ClaudeCommandEngine, command: { name: 
     }
     const result = await $.command.run({ command: command.name, args: command.args })
     // An interactive session draws `/context` as a panel and returns its table only as the model's notes.
-    const printed = result?.text?.trim() || (result?.context ?? []).join('\n\n').trim()
-    return printed || `/${command.name} printed nothing.`
+    const text = result?.text?.trim()
+    if (text) return '```\n' + text + '\n```'
+    return (result?.context ?? []).join('\n\n').trim() || `/${command.name} printed nothing.`
   } catch (error) {
     const reason = reasonOf(error)
     if (HELD_REASON.test(reason)) throw new CommandHeld(reason)

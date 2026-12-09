@@ -13431,4 +13431,4 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-cmdout { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-cmdout > summary { cursor: pointer; width: fit-content; }
 .ib-cmdout[data-ok='false'] > summary { color: var(--destructive, currentColor); }
-.ib-cmdout > pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ib-mono, ui-monospace, monospace); color: var(--foreground); }
+.ib-cmdout > :not(summary) { margin-top: 6px; color: var(--foreground); }

@@ -5034,7 +5034,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 {message.author.kind === 'person' && message.quote && (
                   <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
-                {message.command_result ? <CommandResult result={message.command_result} text={message.body} /> : voice.others.wrap(<MessageView data={bodyData(message, name)} draw={drawMessageBody} />)}
+                {message.command_result ? <CommandResult result={message.command_result}><MessageView data={bodyData(message, name)} draw={drawMessageBody} /></CommandResult> : voice.others.wrap(<MessageView data={bodyData(message, name)} draw={drawMessageBody} />)}
                 </>
                 )}
                 {(message.attachments?.length ?? 0) > 0 && (
