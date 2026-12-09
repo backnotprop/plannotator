@@ -14,6 +14,8 @@
  * minutes it watches the sign-in (packages/inbox/super/signIn.ts); the guard here is short so that a person who
  * closed that Terminal and opened the dialog again is not told one is open.
  */
+import { childEnv, childPath } from "@plannotator/shared/child-env";
+
 export const GH_SIGN_IN_COMMAND = "gh auth login";
 
 /** How long one opened Terminal answers for a second press: a double press, not the whole sign-in. */
@@ -43,10 +45,10 @@ const OPEN_TIMEOUT_MS = 15_000;
 /** Terminal.app through osascript (macOS); elsewhere, or without osascript, it says so and opens nothing. */
 export function systemSignInTerminal(platform: NodeJS.Platform = process.platform): SignInTerminal {
   return async (command) => {
-    const osascript = platform === "darwin" ? Bun.which("osascript") : null;
+    const osascript = platform === "darwin" ? Bun.which("osascript", { PATH: childPath() }) : null;
     if (!osascript) return { ok: false, error: "Terminal can't be opened on this computer." };
     const script = ["on run argv", 'tell application "Terminal"', "activate", "do script (item 1 of argv)", "end tell", "end run"];
-    const child = Bun.spawn([osascript, ...script.flatMap((line) => ["-e", line]), command], { stdout: "ignore", stderr: "pipe", windowsHide: true });
+    const child = Bun.spawn([osascript, ...script.flatMap((line) => ["-e", line]), command], { stdout: "ignore", stderr: "pipe", windowsHide: true, env: childEnv() });
     const timer = setTimeout(() => child.kill(), OPEN_TIMEOUT_MS);
     try {
       const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);

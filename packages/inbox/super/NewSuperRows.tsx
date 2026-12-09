@@ -72,7 +72,7 @@ function ValueMenu({ text, labelledBy, kind, wide, popup, children }: { text: Re
 const ItemWords = ({ label, what }: { label: string; what: string }) => (
   <span className="sp-mi-t">
     <span>{label}</span>
-    <span>{what}</span>
+    <span className="sp-mi-w">{what}</span>
   </span>
 );
 const Tick = ({ on }: { on: boolean }) => <span className="sp-tick">{on && <Icon name="check" size={15} />}</span>;
