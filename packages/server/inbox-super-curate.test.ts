@@ -591,7 +591,7 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     }
   });
 
-  test("review fixes: verdict stops ephemeral launch, mid-start pause keeps waiting intact, verdict binds session, cap doesn't block down reader, needs_me->every drains cleanly, and multi-line 4000-char bringMe", async () => {
+  test("review fixes: verdict stops ephemeral launch, mid-start pause keeps waiting intact, any session may answer, cap doesn't block down reader, needs_me->every drains cleanly, and multi-line 4000-char bringMe", async () => {
     const dataDir = makeTempDir("super-curate-fixes-");
     const ledger = createDayFileSuperLedger(dataDir);
     const wakes = createSuperCurateWakes();
@@ -689,24 +689,14 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     expect(inFlight1).toHaveLength(1);
     const ticket1 = inFlight1[0]!;
 
-    // Wrong session is refused with `verdict_session_mismatch`.
-    expect(() =>
-      curator.applyVerdict({
-        action: "quiet",
-        event_id: ticket1.id,
-        why: "hijack attempt",
-        by: { host: "claude-code", session: "ses_other_attacker" },
-      }),
-    ).toThrow(/assigned to another reading session/);
-    expect(ledger.getInFlightCurate(launchRecord.id)).toHaveLength(1);
-
-    // Correct session succeeds and immediately calls `stopEphemeral(ticket1.launch_id)`.
+    // A reader whose session id changed (started again) still answers, and its launch is stopped at once.
     curator.applyVerdict({
       action: "quiet",
       event_id: ticket1.id,
       why: "Noise",
-      by: { host: "claude-code", session: "ses_eph_1" },
+      by: { host: "claude-code", session: "ses_eph_1_restarted" },
     });
+    expect(ledger.getInFlightCurate(launchRecord.id)).toHaveLength(0);
     await new Promise((r) => setTimeout(r, 10));
     expect(stopped).toContain("lch_1");
 
