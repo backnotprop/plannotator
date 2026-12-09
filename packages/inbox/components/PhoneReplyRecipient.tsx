@@ -6,7 +6,7 @@
  * - One recipient: its mark and a small chevron, never a name (`AgentPill`; the owner: "It should only ever be one"),
  *   also when two of the thread's agents are of one kind. The accessible name says who, with the session's title, and
  *   the sheet lists every agent by name with the current one marked. Several recipients: the first mark with how many
- *   (`AgentMark`).
+ *   (`AgentMark`); with "Start a new one" ticked, their marks and the new one's "+" mark (thread/StartNewPill.tsx).
  * - The sheet: each agent by its session's title (issue #2450) with "<agent> · <folder>" under it. A tap on a row sends
  *   to that agent only and closes; the circle at a row's end adds it and the sheet stays; the last row types a real `@`.
  *   A start row (thread/replyStart.ts), "+ [mark] New Claude Code session" with "in ledger" under it, takes it alone.
@@ -27,6 +27,7 @@ import { BottomSheet } from './BottomSheet';
 import { SheetLine, SheetRow } from './SheetRow';
 import { SwipeToRemove } from './SwipeToRemove';
 import { SwarmToButton } from '../swarm/SwarmToButton';
+import { StartNewPill, startsNew } from '../thread/StartNewPill';
 
 
 const AtSign = () => (
@@ -112,6 +113,8 @@ export function PhoneReplyRecipient({
         <AgentPill {...control} label="Choose an agent" ask />
       ) : chosen.length === 1 ? (
         <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : null} />
+      ) : startsNew(chosen) ? (
+        <StartNewPill {...control} chosen={chosen} />
       ) : many ? (
         <SwarmToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
       ) : (

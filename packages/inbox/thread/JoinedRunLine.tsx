@@ -6,8 +6,10 @@
 import { inboxLaunchInRex, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 import { RunLine } from '../components/RunLine';
 
-// Thread.tsx (at its size ceiling) takes the thread's own line from here too.
+// Thread.tsx (at its size ceiling) takes the thread's own line from here too, and the reply's tags without a session
+// "Start a new one" has not started yet (joinedStart.ts).
 export { RunLine };
+export { startedTags } from './joinedStart';
 
 /** The reply's article, then its session's line, when it has one. */
 export function withJoinedRun(nodes: React.ReactNode[], message: InboxMessageWire, thread: InboxThread, at: { local: boolean; machine: { id: string; name: string } | null; onChanged?: () => void }): React.ReactNode[] {

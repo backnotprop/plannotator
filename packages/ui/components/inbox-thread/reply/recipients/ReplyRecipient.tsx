@@ -183,7 +183,10 @@ function recipientFace(rows: readonly RecipientRow[], chosen: readonly Recipient
   ) : (
     <TagStack participants={chosen} />
   );
-  const words = one ? pillOf(one) : w.recipientCount(chosen.length);
+  // A ticked "Start a new one" beside the others: their names, the new one by its row's own ("Codex, New Claude Code
+  // session"), never a count, so the closed box says what Send starts. Cut with "…" where it has no room.
+  const starts = chosen.length > 1 && chosen.some((row) => row.adds && row.start);
+  const words = one ? pillOf(one) : starts ? chosen.map(nameOf).join(w.listJoin) : w.recipientCount(chosen.length);
   /** The face leaves something out (several names, a title too long, the fallback name): the hover says it whole. */
   const partial = chosen.length > 1 || (one !== null && words !== nameOf(one));
   return { one, named, nameOf, pillOf, names, ended, tile, words, partial };

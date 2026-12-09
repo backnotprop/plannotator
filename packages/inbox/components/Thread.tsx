@@ -62,7 +62,7 @@ import { ReviewCard } from './ReviewCard';
 import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
 import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenus';
-import { RunLine, withJoinedRun } from '../thread/JoinedRunLine';
+import { RunLine, startedTags, withJoinedRun } from '../thread/JoinedRunLine';
 import { CloudWakeLine } from '../cloud/CloudWakeLine';
 import { isInboxCloudHost } from '@plannotator/core/inbox-cloud';
 import { PermissionCard } from './PermissionCard';
@@ -161,7 +161,6 @@ import {
   activeHandoff,
   effectiveTagMode,
   handoffName,
-  messageTags,
   namesList,
   readsConnection,
   sendTagsByTarget,
@@ -3478,7 +3477,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const ackConnection = ackWaiting && !replySession && pendingLive?.asker?.session === ackSession ? pendingLive.asker.connection : undefined;
   // A reply that tags agents (approval "inbox-tag-agents", Lines): one line per tagged session, each with
   // its own state and Send now, under the owner's line. Their connections are read while one still waits.
-  const lastTags = last.author.kind === 'person' && !isInboxNote(last) ? messageTags(last) : [];
+  const lastTags = last.author.kind === 'person' && !isInboxNote(last) ? startedTags(last) : [];
   // A reply waiting on a gone launched agent can still move: not taken, not archived. The line offers it while another session could take it.
   const waitingCanMove = !!lastTo && !isDelivered(last, thread.messages[0]!) && !resolved;
   const anotherCanTake = (pendingLive?.sessions ?? []).some((s) => s.session !== lastTo?.session && !lastTags.some((tag) => tag.session === s.session && tag.delivery && !tag.handed_away));
@@ -4912,7 +4911,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           const fileCount = isAgent ? Math.max(message.attachments?.length ?? 0, messageFiles.length) : 0;
           const filesOpen = fileCount > 0 && headerOpen.has(message.id);
           const bandId = `ib-hatts-${message.id}`;
-          const sentTags = messageTags(message).filter((t) => !t.handed_away);
+          const sentTags = startedTags(message).filter((t) => !t.handed_away);
           const ownerOfSent = message.to ?? (askedBy(message)?.author.kind === 'agent' ? askedBy(message)!.author : null);
           const tagNames = sentTags.map((t) => tagName(t, ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;
