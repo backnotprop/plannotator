@@ -2562,6 +2562,8 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-steppos { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px; min-width: 0; max-width: 420px; font-size: var(--ib-fs-13-5, 13.5px); }
 .pn-inbox .ib-steppos:hover, .pn-inbox .ib-steppos[aria-expanded="true"] { background: var(--muted); }
 .ib-steppos .ib-stepn { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+/* A file still read over a question's choices the carried records cannot place: the count's box, no number yet (filePending.tsx). */
+[data-count-unknown] :is(.ib-vfoot [data-step-label], .ib-fvposb) { visibility: hidden; }
 .ib-steppos .ib-stepnm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-steppos .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-endnote { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); background: var(--muted); border-radius: 6px; padding: 3px 8px; white-space: nowrap; opacity: 0; transition: opacity 160ms ease; pointer-events: none; }
@@ -12905,7 +12907,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall { padding-bottom: 120px; }
 .ib-wall-h { margin-bottom: 14px; }
 .ib-wall-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 20px; }
-.ib-wall-n { margin-left: 2px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* The count's slot has its width before the count comes (up to "9,999"), so the type chips beside never move. */
+.ib-wall-n { min-width: 5ch; margin-left: 2px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-wall-types { display: flex; gap: 4px; }
 .pn-inbox .ib-wall-type { height: 28px; padding: 0 10px; border-radius: 999px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-wall-type:hover { color: var(--foreground); background: var(--ib-hover, var(--muted)); }
@@ -12994,6 +12997,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
 .pn-inbox .ib-wall-linkbtn { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-wall-linkbtn:hover { color: var(--foreground); }
+/* Show more and Loading… in one cell, the other hidden: the button keeps the wider one's width. */
+.pn-inbox .ib-wall-morebtn { display: inline-grid; }
+.ib-wall-morebtn > span { grid-area: 1 / 1; }
+.ib-wall-morebtn > [data-off] { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .ib-wall-stage { transition: none; } }
 
 /* Nothing hovers: a pinned card shows its pin; to pin one, open it (the pin is in the viewer's bar). */
