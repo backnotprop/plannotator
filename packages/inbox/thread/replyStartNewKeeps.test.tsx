@@ -11,7 +11,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxMessageWire, InboxRun } from '@plannotator/core/inbox-types';
 import { startNewLast, startNewSend } from './replyStartNew';
-import { CLAUDE_AGENT, CODEX_AGENT, M1, PROJECT, TWO_AGENTS, click, hasDom, installStartNewWorld, launchOf, list, openList, openReply, openThread, q, replyPost, sendButton, startRows, until, world } from './replyStartNew.fixture';
+import { CLAUDE_AGENT, CODEX_AGENT, M1, PROJECT, TWO_AGENTS, click, hasDom, installStartNewWorld, key, launchOf, list, openList, openReply, openThread, q, replyPost, sendButton, startRows, until, world } from './replyStartNew.fixture';
 
 installStartNewWorld();
 
@@ -66,6 +66,54 @@ test('the tick is never the first recipient, and the Send finds it wherever it i
   const place = { agents: [{ agent: 'codex', name: 'Codex' }], project: 'harbor', projectId: PROJECT.id, root: PROJECT.root } as never;
   expect(startNewSend(place, ['add-new:codex'])).toEqual({ agent: 'codex', label: 'Codex' });
   expect(startNewSend(place, ['ses_pi', 'add-new:codex'])).toEqual({ agent: 'codex', label: 'Codex' });
+});
+
+const STARTS_IN = '[data-recipient-list] button[data-compose-starts-in]';
+const LEDGER = 'session:22222222-2222-4222-8222-222222222222';
+const placeRow = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-compose-starts-in-place-row]')].find((row) => row.textContent?.includes(name)) ?? null;
+const startsInText = () => (q(STARTS_IN)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+test.skipIf(!hasDom)('a Send refused because the place picked in "Starts in" is gone: it goes back to the default, as New message does, and the next Send carries no place', async () => {
+  world.launch = launchOf([CLAUDE_AGENT], { start_in: { default: 'rex', places: [{ id: 'rex', agents: ['claude-code'], here: true }], lists: true } });
+  world.refusals = 1;
+  world.refusal = { error: "That session isn't in Rex now. Nothing was sent.", code: 'place_unavailable' };
+  // Rex's places, read when "Choose a session…" is pressed (the fixture's afterEach puts the real fetch back).
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes('/launch/places')
+      ? Response.json({ start_in: 'rex', places: [{ place: { rex_session: 'session:11111111-1111-4111-8111-111111111111' }, name: 'harbor', whose: 'inbox', default: true }, { place: { rex_session: LEDGER }, name: 'ledger-ops', whose: 'yours' }] })
+      : inner(input, init)) as typeof fetch;
+  const text = await openReply(false);
+  const chip = await openList();
+  await until(() => startRows().length === 1, 'the start row');
+  await click(startRows()[0]!.querySelector('.ib-rpick-name'));
+  await click(chip);
+  await until(() => q(STARTS_IN) !== null, 'the Starts in button');
+  expect(startsInText()).toBe('Starts in Rex');
+  await click(q(STARTS_IN));
+  await until(() => q('[data-compose-starts-in-choose]') !== null, 'Choose a session…');
+  await click(q('[data-compose-starts-in-choose]'));
+  await until(() => placeRow('ledger-ops') !== null, 'the places');
+  await click(placeRow('ledger-ops'));
+  await until(() => startsInText() === 'Starts in Rex · ledger-ops', 'the place picked');
+  for (let i = 0; i < 3 && list(); i++) await key(window, 'Escape');
+  expect(list()).toBeNull();
+  await click(sendButton());
+  await until(() => q('.ib-error[role="alert"]') !== null, 'the error line');
+  expect(q('.ib-error[role="alert"]')!.textContent).toContain("That session isn't in Rex now. Nothing was sent.");
+  expect(replyPost().body.add_launch).toMatchObject({ agent: 'claude-code', start_in: 'rex', place: { rex_session: LEDGER } });
+  // The words and the tick stay; the place is back at Rex's default.
+  expect(text.value).toBe('Take the dead-letter page.');
+  expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:claude-code');
+  await click(chip);
+  await until(() => q(STARTS_IN) !== null, 'the Starts in button again');
+  expect(startsInText()).toBe('Starts in Rex');
+  await key(window, 'Escape');
+  await click(sendButton());
+  await until(() => world.posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second Send');
+  const second = world.posted.filter((p) => p.path.endsWith('/reply'))[1]!.body.add_launch as Record<string, unknown>;
+  expect(second).toMatchObject({ agent: 'claude-code' });
+  expect(second).not.toHaveProperty('place');
 });
 
 const JOINED = 'msg_01M4H8BBBBBBBBBBBBBBBBBBBB';
