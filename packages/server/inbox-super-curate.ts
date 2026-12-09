@@ -3,15 +3,14 @@
  *
  * Settled model:
  * - Incoming events are NOT threads yet. They enter a durable per-Super-Thread curation queue
- *   subject to a sliding 60-events/hour cap (overflow stays queued as `counts.waiting`, never dropped).
+ *   (`counts.waiting`) only until their reader has them: nothing of this engine holds them back.
  * - Two handoff paths:
- *   1. Existing connected session (`curator.kind === "session"`): batches new events and wakes that
- *      session at most once a minute (`SESSION_BATCH_MIN_MS = 60_000`), via bridge poll wakes
- *      (`createSuperCurateWakes`) or direct host delivery (`launch.deliver`), without writing a fake
- *      thread into the human's Inbox list.
- *   2. New agent per event (`curator.kind === "launch"`): starts a fresh ephemeral background agent
- *      using the saved launch settings (`agent`, `model`, `effort`, `folder`), capped at
- *      `MAX_CONCURRENT_LAUNCHES_PER_SUPER` concurrent starts so bursts stay controlled.
+ *   1. Existing connected session (`curator.kind === "session"`): wakes that session with what is
+ *      waiting (up to `SUPER_CURATE_MAX_BATCH_SIZE` per wake, the rest at once after), via bridge poll
+ *      wakes (`createSuperCurateWakes`) or direct host delivery (`launch.deliver`), without writing a
+ *      fake thread into the human's Inbox list.
+ *   2. New agent per event (`curator.kind === "launch"`): an ordinary launch with the saved launch
+ *      settings (`agent`, `model`, `effort`, `start_in`, `folder`), `launch.startEphemeral`.
  * - Verdicts: ONLY `"bring"` and `"quiet"` (each with `--why "<one short line>"`). No outward send.
  *   - `bring`: creates/surfaces the Inbox thread with the agent's why (+ optional summary/draft).
  *   - `quiet`: writes the full event + why to the sidecar day-file ledger (`GET /:id/quiet`), zero
@@ -51,12 +50,9 @@ import type {
   InboxSuperWaitingCurateEntry,
 } from "./inbox-super-ledger";
 
-export const SUPER_CURATE_MAX_PER_HOUR = 60;
 export const SUPER_CURATE_HOUR_MS = 60 * 60 * 1000;
-export const SUPER_CURATE_SESSION_BATCH_MS = 60 * 1000;
 export const SUPER_CURATE_TIMEOUT_MS = 10 * 60 * 1000;
 export const SUPER_CURATE_MAX_BATCH_SIZE = 20;
-export const SUPER_CURATE_MAX_CONCURRENT_LAUNCHES = 3;
 
 export interface SuperCurateWakeEntry {
   id: string;
@@ -215,7 +211,7 @@ export interface SuperCurateDeps {
   }) => Promise<SuperCurateSessionDeliverResult> | SuperCurateSessionDeliverResult;
   /** Launch a fresh ephemeral agent per event (`kind: "launch"`). */
   launcher?: SuperCurateLauncher;
-  /** Optional live check for a connected session reader (used before the 60/hr cap so down readers fall back cleanly). */
+  /** Optional live check for a connected session reader (down readers fall back cleanly). */
   isSessionLive?: (host: string, session: string) => boolean;
   /** Surface an event into a real Inbox thread (returns the created/updated thread_id and message_id). */
   surfaceEvent: (
@@ -244,6 +240,30 @@ export interface SuperCurateDeps {
   log?: (line: string) => void;
 }
 
+/**
+ * The waiting queue after `sent` went to a reader. A sent entry leaves only as it was sent (same version, same count);
+ * one updated meanwhile (a newer version, or more arrivals coalesced into it) stays, under a new id so its own verdict
+ * never meets the sent one's, counting only the arrivals the reader has not seen.
+ */
+export function keepNewerWaiting(
+  latest: readonly InboxSuperWaitingCurateEntry[],
+  sent: readonly InboxSuperWaitingCurateEntry[],
+): InboxSuperWaitingCurateEntry[] {
+  const sentById = new Map(sent.map((entry) => [entry.id, entry]));
+  const out: InboxSuperWaitingCurateEntry[] = [];
+  for (const entry of latest) {
+    const was = sentById.get(entry.id);
+    if (!was) {
+      out.push(entry);
+      continue;
+    }
+    const sameVersion = (entry.event.version ?? entry.event.occurred_at) === (was.event.version ?? was.event.occurred_at);
+    if (sameVersion && entry.count === was.count) continue;
+    out.push({ ...entry, id: inboxId("sev"), count: Math.max(1, entry.count - was.count) });
+  }
+  return out;
+}
+
 function curateCommandOf(superName: string, batchId: string, promptText: string, eventCount: number): InboxReplyCommand {
   const notice = `Super Thread "${superName}": ${eventCount} ${eventCount === 1 ? "event" : "events"} to curate`;
   return {
@@ -265,11 +285,13 @@ export function createSuperCurator(deps: SuperCurateDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? (() => {});
   const renderPrompt = deps.renderPrompt ?? renderDefaultCuratePrompt;
-  const maxPerHour = Math.max(1, deps.maxPerHour ?? SUPER_CURATE_MAX_PER_HOUR);
-  const sessionBatchMs = Math.max(0, deps.sessionBatchMs ?? SUPER_CURATE_SESSION_BATCH_MS);
+  // No cap, wait or limit of its own holds an event back from its reader: each goes to it as it comes (`maxPerHour`,
+  // `sessionBatchMs` and `maxConcurrentLaunches` are only set by tests).
+  const maxPerHour = Math.max(1, deps.maxPerHour ?? Infinity);
+  const sessionBatchMs = Math.max(0, deps.sessionBatchMs ?? 0);
   const timeoutMs = Math.max(1, deps.timeoutMs ?? SUPER_CURATE_TIMEOUT_MS);
   const maxBatchSize = Math.max(1, deps.maxBatchSize ?? SUPER_CURATE_MAX_BATCH_SIZE);
-  const maxConcurrentLaunches = Math.max(1, deps.maxConcurrentLaunches ?? SUPER_CURATE_MAX_CONCURRENT_LAUNCHES);
+  const maxConcurrentLaunches = Math.max(1, deps.maxConcurrentLaunches ?? Infinity);
 
   const lastSessionDispatchAt = new Map<string, number>();
   const capBypassUntilMs = new Map<string, number>();
@@ -416,11 +438,12 @@ export function createSuperCurator(deps: SuperCurateDeps) {
     return expiredCount;
   };
 
-  /** Drain queued events for one `needs_me` Super Thread according to its curator config & 60/hr cap. */
+  /** Drain queued events for one `needs_me` Super Thread to its reader. */
   const drainSuper = async (record: InboxScheduledThread): Promise<void> => {
     if (!deps.on() || !record.enabled || record.reach !== "needs_me") return;
     if (draining.has(record.id)) return;
     draining.add(record.id);
+    let startedAny = false;
     try {
       const waiting = ledger.getWaitingCurate(record.id);
       if (waiting.length === 0) return;
@@ -437,14 +460,14 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         return;
       }
 
-      // Check reader health BEFORE the 60/hr cap: when the session reader is ended/down,
-      // route waiting events through the "Every event" pacer instead of holding them behind a cap.
+      // Check reader health first (before any cap a test sets): when the session reader is ended/down,
+      // route waiting events through the "Every event" pacer instead of holding them.
       if (curator.kind === "session" && deps.isSessionLive && !deps.isSessionLive(curator.host, curator.session)) {
         ledger.setWaitingCurate(record.id, []);
         failSafeSurfaceBatch(
           record,
           waiting.map((item) => ({ event: item.event, count: item.count, ticketId: item.id })),
-          `Reading agent unavailable (session ${curator.session} ended) — brought as-is.`,
+          "Reading agent unavailable (session ended) — brought as-is.",
         );
         return;
       }
@@ -490,9 +513,8 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         const freshRec = deps.getRecord(record.id);
         if (!deps.on() || !freshRec || !freshRec.enabled || freshRec.reach !== "needs_me") return;
 
-        // Re-read waiting in case more events arrived during the async delivery call.
-        const batchIds = new Set(batch.map((b) => b.id));
-        const latestWaiting = ledger.getWaitingCurate(record.id).filter((w) => !batchIds.has(w.id));
+        // Re-read waiting in case more events arrived during the async delivery call: a newer version stays waiting.
+        const latestWaiting = keepNewerWaiting(ledger.getWaitingCurate(record.id), batch);
         ledger.setWaitingCurate(record.id, latestWaiting);
 
         if (!deliverResult.ok) {
@@ -523,7 +545,8 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         }));
         ledger.setInFlightCurate(record.id, [...existingInFlight, ...newTickets]);
         scheduleNextTimeoutCheck();
-        if (latestWaiting.length > 0 && sessionBatchMs > 0) {
+        // What came meanwhile, or did not fit in this wake, goes next (at once, unless a test set a wait).
+        if (latestWaiting.length > 0) {
           scheduleSessionBatch(record.id, sessionBatchMs);
         }
         return;
@@ -569,9 +592,11 @@ export function createSuperCurator(deps: SuperCurateDeps) {
           return;
         }
 
-        // Remove `item` from waiting only after `startEphemeral` settled and the thread is still active.
-        const remaining = ledger.getWaitingCurate(record.id).filter((w) => w.id !== item.id);
+        // Remove `item` from waiting only after `startEphemeral` settled and the thread is still active, and only as it
+        // was sent: an update that arrived while the reader started stays waiting for a reader of its own.
+        const remaining = keepNewerWaiting(ledger.getWaitingCurate(record.id), [item]);
         ledger.setWaitingCurate(record.id, remaining);
+        startedAny = true;
 
         if (!startRes.ok) {
           log(`Super curate ${record.id}: launch failed (${startRes.code}: ${startRes.error}) — routing event through pacer`);
@@ -609,6 +634,11 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       scheduleNextTimeoutCheck();
     } finally {
       draining.delete(record.id);
+    }
+    // Events that came while readers started get theirs now, not at the next poll.
+    if (startedAny && ledger.getWaitingCurate(record.id).length > 0) {
+      const again = deps.getRecord(record.id);
+      if (again) void drainSuper(again);
     }
   };
 
@@ -709,11 +739,9 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       throw new InboxError("super_event_not_found", `No pending curated event ${eventId}.`);
     }
 
+    // Any reader may answer: a session started again under a new id (or a T3 Code thread whose agent has its own id)
+    // is still the event's reader.
     const rawBy = raw.by && typeof raw.by === "object" && !Array.isArray(raw.by) ? (raw.by as Record<string, unknown>) : null;
-    const bySession = typeof rawBy?.session === "string" && rawBy.session.trim() ? rawBy.session.trim() : null;
-    if (ticket.session && bySession && ticket.session !== bySession) {
-      throw new InboxError("verdict_session_mismatch", "This event is assigned to another reading session.", { field: "session" });
-    }
     const record = deps.getRecord(ticket.super_thread_id);
     const resolvedCurator = record ? resolveRecordCurator(record) : null;
     const byAgent =

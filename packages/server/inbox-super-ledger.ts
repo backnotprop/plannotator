@@ -63,7 +63,7 @@ export interface InboxSuperPendingEntry {
   fallback_reason?: string;
 }
 
-/** One incoming event waiting in the durable curation queue (behind the 60/hour cap or next 1-min batch). */
+/** One incoming event waiting in the durable curation queue until its reader has it. */
 export interface InboxSuperWaitingCurateEntry {
   id: string;
   event: InboxSuperIncomingEvent;

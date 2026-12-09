@@ -91,7 +91,9 @@ function sanitizeBringMe(raw: string, maxLen = 4_000): string {
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
     .trim();
-  return normalized.length > maxLen ? `${normalized.slice(0, maxLen - 1)}…` : normalized;
+  const clipped = normalized.length > maxLen ? `${normalized.slice(0, maxLen - 1)}…` : normalized;
+  // A ``` is broken as it is in event text, so a line of theirs can never open or close the fences around the events.
+  return clipped.replace(/```/g, "`​``");
 }
 
 /**

@@ -87,7 +87,7 @@ import { inboxLaunchNotReadyWords } from "@plannotator/core/inbox-launch-ready";
 import { LaunchChoiceError, launchChoicesReadable, parseLaunchChoice, type InboxLaunchChoice } from "@plannotator/core/inbox-launch-choice";
 import { readLastLaunchChoice, withinLaunchWait, writeLastLaunchChoice } from "./inbox-launch-choice";
 import { claudeSettingsFilePath, readClaudeSettingsFile } from "./inbox-launch-claude-settings-file";
-import { accessSync, appendFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { accessSync, appendFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
@@ -126,6 +126,10 @@ import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, s
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
+
+/** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
+type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string };
+const EPHEMERAL_READER_FILE = "super-reader.json";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
@@ -1346,13 +1350,13 @@ export function createInboxLaunch(options: {
    * start again of an agent that started once (`resumeInRex`), never a first start or its Try again.
    */
   type RexStart = { ok: true; session: string; ref: string; line: string | null; pane: InboxPlace | null } | ({ ok: false } & LaunchStartFailure) | { away: RexAway };
-  const startInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart = false): Promise<RexStart> => {
+  const startInRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true }, restart = false): Promise<RexStart> => {
     const asked = await askRex(root, host, launch, input, restart);
     // A place the person picked in Rex for this message ("Starts in"): there or not at all, never the background. The
     // line says why in a reply's restart's words (nothing claims it started elsewhere); a restart's failure is main's.
     return launch.rex?.place && "away" in asked ? { ok: false, code: "failed", text: rexAwayText(asked.away) } : asked;
   };
-  const askRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart: boolean): Promise<RexStart> => {
+  const askRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true }, restart: boolean): Promise<RexStart> => {
     // Why Rex is not here: a Mac's app is not open; a headless Rex's server is not running.
     const absent = options.rex?.headless ? ("server" as const) : ("absent" as const);
     if (!options.rex || !host.rexCommand) return { away: absent };
@@ -1588,8 +1592,6 @@ export function createInboxLaunch(options: {
 
   /** The clones running now, by launch id: their percent for the line, and Cancel. */
   const clones = new Map<string, CloneRun>();
-  /** Ephemeral one-shot background launches started for Super Thread curation (no InboxStore thread). */
-  const ephemeral = new Map<string, { host: LaunchHost; ref: string; session: string }>();
   /** The last percent the windows were told of, by launch: they hear again every 5 points, never on every line git writes. */
   const clonePctSaid = new Map<string, number>();
 
@@ -2855,19 +2857,7 @@ ${result.text}`);
      */
     async prepare(
       target: InboxLaunchTarget,
-      input: {
-        name: string | null;
-        body: string;
-        resolveProject: (path: string) => Promise<InboxProject>;
-        from?: InboxLaunchFrom | null;
-        background?: boolean;
-        keepLastChoice?: boolean;
-        inOrca?: boolean;
-        /** Super Thread reader launch: never inherit full permissions / bypass / auto mode on untrusted text. */
-        readerVerdictOnly?: true;
-        /** Reusable per-Super-Thread scratch directory (avoids creating a new scratch folder and project per event). */
-        reusableScratchFolder?: string;
-      },
+      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
@@ -3003,32 +2993,17 @@ ${result.text}`);
         if (cloneOf && !createdFolder.made) throw new InboxError("folder_unavailable", `${toMake.shown} was just made by another start. Pick the folder again. Nothing was sent.`, { field: "to.launch" });
         folderTarget = createdFolder.real;
       }
-      let made: { folder: string; inode: string } | null = null;
-      let folder: string;
+      const made = chosen || folderTarget ? null : makeScratch(input.name?.trim() || derivePersonThreadSubject(input.body));
+      const folder = made ? made.folder : chosen ? chosen.root : folderTarget!;
       let project: InboxProject;
-      if (!chosen && !folderTarget && input.reusableScratchFolder) {
-        mkdirSync(input.reusableScratchFolder, { recursive: true, mode: 0o700 });
-        folder = realpathSync(input.reusableScratchFolder);
-        project = {
-          id: "",
-          key: folder,
-          name: input.name?.trim() || "Super Thread",
-          root: folder,
-          created_at: new Date(now()).toISOString(),
-          hidden: true,
-        };
-      } else {
-        made = chosen || folderTarget ? null : makeScratch(input.name?.trim() || derivePersonThreadSubject(input.body));
-        folder = made ? made.folder : chosen ? chosen.root : folderTarget!;
-        try {
-          project = chosen ?? (await input.resolveProject(folder));
-        } catch (error) {
-          if (made) rmSync(folder, { recursive: true, force: true });
-          if (createdFolder?.made) removeMadeFolder(createdFolder.real, createdFolder.inode);
-          throw error;
-        }
+      try {
+        project = chosen ?? (await input.resolveProject(folder));
+      } catch (error) {
+        if (made) rmSync(folder, { recursive: true, force: true });
+        if (createdFolder?.made) removeMadeFolder(createdFolder.real, createdFolder.inode);
+        throw error;
       }
-      const start = input.readerVerdictOnly === true ? { full: false, ownMode: false, bypass: false } : host.startOf(folder);
+      const start = host.startOf(folder);
       const launch: InboxLaunchRecord = {
         id,
         agent: host.agent,
@@ -3566,8 +3541,10 @@ ${result.text}`);
     },
 
     /**
-     * Start a background one-shot agent session for Super Thread curation without writing a thread
-     * into `InboxStore`. Reuses `prepare`, login env, folder trust, and the host's own `start`.
+     * Start a Super Thread reader for one event: an ordinary launch (`prepare`, the person's own settings, plugins, MCP
+     * servers and permission setting, any agent and "Starts in" place) with no InboxStore thread. Its one addition is
+     * `superReader` (a host that can pre-allow commands also allows the two verdict commands). The prompt is the first
+     * turn of a host that starts with one; any other is woken with it by the curate engine (`deliveredFirstTurn`).
      */
     async startEphemeral(input: {
       superThreadId?: string;
@@ -3582,82 +3559,109 @@ ${result.text}`);
       if (!enabled()) {
         return { ok: false, code: "launch_off", error: "Starting agents from the Inbox is off." };
       }
-      const reusableScratchFolder =
-        input.superThreadId && /^[A-Za-z0-9_-]{3,80}$/.test(input.superThreadId)
-          ? join(options.dataDir, "inbox", "super", input.superThreadId, "reader-workspace")
-          : undefined;
       let prepared: Awaited<ReturnType<typeof api.prepare>>;
       try {
+        // The person's own choice, as New message starts it: agent, model, effort, folder (none: a scratch folder, as
+        // any launch) and "Starts in" (none or "inbox": the background, as a routine's run).
         prepared = await api.prepare(input.target, {
           name: input.name,
           body: input.promptText,
           resolveProject: input.resolveProject,
           background: !input.target.start_in || input.target.start_in === "inbox",
           keepLastChoice: true,
-          readerVerdictOnly: true,
-          ...(reusableScratchFolder ? { reusableScratchFolder } : {}),
         });
       } catch (error) {
         const code = error instanceof InboxError ? error.code : "prepare_failed";
         const msg = (error instanceof Error ? error.message : String(error)).replace(/\s*Nothing was sent\.$/, "");
         return { ok: false, code, error: msg };
       }
-      const host = hostOf(prepared.launch);
+      const { launch, project } = prepared;
+      const discard = () => {
+        api.abandon(launch, project);
+        rmSync(launchDir(launch.id), { recursive: true, force: true });
+      };
+      const host = hostOf(launch);
       if (!host) {
-        api.abandon(prepared.launch, prepared.project);
-        return { ok: false, code: "agent_unavailable", error: `Agent ${prepared.launch.agent} is not available.` };
+        discard();
+        return { ok: false, code: "agent_unavailable", error: `Agent ${launch.agent} is not available.` };
       }
       try {
         const login = await readLogin();
-        const trustHost = trustHostOf(prepared.launch, host);
-        await trustMadeFolder(prepared.launch, trustHost);
-        if (reusableScratchFolder && !trustHost.trusts(prepared.launch.folder)) {
-          const offer = trustHost.trustOffer?.({ folder: prepared.launch.folder, scratch: false });
-          if (offer) {
-            try {
-              await offer.accept();
-            } catch {
-              // Fall through to untrusted refusal below.
-            }
+        const trustHost = trustHostOf(launch, host);
+        await trustMadeFolder(launch, trustHost);
+        if (!trustHost.trusts(launch.folder)) {
+          discard();
+          return { ok: false, code: "untrusted", error: `${launch.folder} isn't a trusted folder yet.` };
+        }
+        const name = input.name;
+        let used = host;
+        let viaRex = false;
+        let result: Awaited<ReturnType<LaunchHost["start"]>> | null = null;
+        // Start in Rex, as `run` does: a place picked there starts there or not at all; Rex not here, in the background.
+        if (launch.rex && host.rexCommand) {
+          const asked = await startInRex({ project_id: project.id }, host, launch, { name, login, resume: false, superReader: true });
+          if (!("away" in asked)) {
+            viaRex = asked.ok;
+            result = asked.ok ? { ok: true, session: asked.session, ref: asked.ref } : asked;
           }
         }
-        if (!trustHost.trusts(prepared.launch.folder)) {
-          api.abandon(prepared.launch, prepared.project);
-          return { ok: false, code: "untrusted", error: `${prepared.launch.folder} isn't a trusted folder yet.` };
+        if (!result) {
+          result = await host.start(launch, { name, login, superReader: true, ...(host.startsWithTurn ? { firstTurn: input.promptText } : {}) });
+          // T3 Code or Orca not open, or it said no: the agent's own host starts it in the background, as `run` does.
+          const pickedThere = (host === orca && !!launch.orca?.workspace) || (host === t3 && !!launch.t3?.worktree);
+          if (isAppHost(host) && !result.ok && "away" in result && result.away && !pickedThere && Object.hasOwn(hosts, launch.agent)) {
+            used = hosts[launch.agent]!;
+            result = await used.start(launch, { name, login, superReader: true, ...(used.startsWithTurn ? { firstTurn: input.promptText } : {}) });
+          }
         }
-        const result = await host.start(prepared.launch, {
-          name: input.name,
-          login,
-          readerVerdictOnly: true,
-          ...(host.startsWithTurn ? { firstTurn: input.promptText } : {}),
-        });
         if (!result.ok) {
-          api.abandon(prepared.launch, prepared.project);
+          discard();
           return { ok: false, code: result.code, error: result.text };
         }
-        ephemeral.set(prepared.launch.id, { host, ref: result.ref, session: result.session });
-        return {
-          ok: true,
-          launchId: prepared.launch.id,
-          session: result.session,
-          host: host.sessionHost ?? host.agent,
-          deliveredFirstTurn: Boolean(host.startsWithTurn),
-        };
+        // Kept with the launch's own files, so a stop after an Inbox restart still finds the session and its folder.
+        const kept: EphemeralReader = { via: viaRex ? "rex" : used === t3 ? "t3" : used === orca ? "orca" : "own", ref: result.ref, launch, project_id: project.id };
+        mkdirSync(launchDir(launch.id), { recursive: true, mode: 0o700 });
+        writeFileSync(join(launchDir(launch.id), EPHEMERAL_READER_FILE), `${JSON.stringify(kept)}\n`, { mode: 0o600 });
+        // A host the Inbox wakes itself (Codex: no plugin poll) gets the prompt as its turn now, as a reply's would go.
+        let delivered = !viaRex && !!used.startsWithTurn;
+        if (!delivered && !viaRex && used.deliver) {
+          const sent = await used.deliver({ ...launch, session_ref: result.ref }, input.promptText, new AbortController().signal).catch(() => null);
+          delivered = sent === "delivered";
+        }
+        return { ok: true, launchId: launch.id, session: result.session, host: used.sessionHost ?? used.agent, deliveredFirstTurn: delivered };
       } catch (error) {
-        api.abandon(prepared.launch, prepared.project);
+        discard();
         return { ok: false, code: "start_failed", error: error instanceof Error ? error.message : String(error) };
       }
     },
 
+    /**
+     * A reader's verdict came, or it timed out, or its Super Thread stopped needing it: its session is stopped and
+     * removed (so readers never pile up in the agent's list), and its launch files and the scratch folder it was given
+     * go, as `abandon` removes them. A folder the person chose is never touched.
+     */
     async stopEphemeral(launchId: string): Promise<void> {
-      const entry = ephemeral.get(launchId);
-      if (!entry) return;
-      ephemeral.delete(launchId);
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(launchId)) return;
+      let kept: EphemeralReader;
       try {
-        await entry.host.stop(entry.ref);
+        kept = JSON.parse(readFileSync(join(launchDir(launchId), EPHEMERAL_READER_FILE), "utf8")) as EphemeralReader;
       } catch {
-        // Best-effort cleanup.
+        return;
       }
+      const host = kept.via === "t3" ? t3 : kept.via === "orca" ? orca : Object.hasOwn(hosts, kept.launch.agent) ? hosts[kept.launch.agent]! : null;
+      if (host) {
+        for (const step of ["stop", "remove"] as const) {
+          try {
+            await host[step](kept.ref);
+          } catch {
+            // Best effort: the files go below either way.
+          }
+        }
+      }
+      const project = store.project(kept.project_id);
+      if (project) api.abandon(kept.launch, project);
+      else if (kept.launch.scratch && scratchIntact(kept.launch.folder, kept.launch.scratch_inode)) rmSync(kept.launch.folder, { recursive: true, force: true });
+      rmSync(launchDir(launchId), { recursive: true, force: true });
     },
   };
   return api;

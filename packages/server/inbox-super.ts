@@ -65,6 +65,7 @@ import {
   sourceForToolkit,
   type ComposioFetch,
 } from "./inbox-super-composio";
+import { formatCuratedBody } from "./inbox-super-curated-body";
 import {
   createSuperCurateWakes,
   createSuperCurator,
@@ -332,26 +333,6 @@ export function createInboxSuperThreads(deps: {
 
   const formatSingleBody = (event: InboxSuperIncomingEvent, count: number): string =>
     count > 1 ? `${event.body}\n\n_Collapsed ${count} occurrences._` : event.body;
-
-  const formatCuratedBody = (
-    event: InboxSuperIncomingEvent,
-    count: number,
-    ctx: SuperCurateSurfaceContext,
-  ): string => {
-    const parts: string[] = [];
-    if (ctx.summary) parts.push(ctx.summary);
-    if (event.body) parts.push(event.body);
-    if (ctx.draft) {
-      const quoted = ctx.draft
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
-      parts.push(`**Draft reply (not sent):**\n${quoted}`);
-    }
-    if (count > 1) parts.push(`_Collapsed ${count} occurrences._`);
-    if (ctx.reason) parts.push(`_${escapeComposioMarkdown(ctx.reason, 240)}_`);
-    return parts.join("\n\n") || escapeComposioMarkdown(event.title, 240);
-  };
 
   /** Surface one curated event directly into a real Inbox thread (on `bring`, fail-safe fallback, or "Bring to Inbox"). */
   const surfaceCuratedEvent = (
@@ -2182,16 +2163,24 @@ export function createInboxSuperThreads(deps: {
         // move both queues through the "Every event" pacer and stop any active ephemeral launches.
         const strandedWaiting = ledger.getWaitingCurate(saved.id);
         const strandedInFlight = ledger.getInFlightCurate(saved.id);
-        curatorEngine.clearSuper(saved.id);
-        ledger.setWaitingCurate(saved.id, []);
-        ledger.setInFlightCurate(saved.id, []);
         const stranded = [
           ...strandedWaiting.map((w) => ({ event: w.event, count: w.count })),
           ...strandedInFlight.map((t) => ({ event: t.event, count: t.count })),
         ];
-        if (stranded.length > 0 && saved.enabled && deps.on()) {
-          pacer.enqueueBatch(saved.id, stranded);
+        // Re-queued first, paused or not, and only then cleared. Switched off, the pacer is paused: they wait on disk
+        // with its other pending events and go when the switch is on again (`resumePending`).
+        if (stranded.length > 0) {
+          if (deps.on()) {
+            pacer.enqueueBatch(saved.id, stranded);
+          } else {
+            const pending = ledger.getPending(saved.id);
+            const held = new Set(pending.map((p) => p.event.external_key));
+            ledger.setPending(saved.id, [...pending, ...stranded.filter((s) => !held.has(s.event.external_key))]);
+          }
         }
+        curatorEngine.clearSuper(saved.id);
+        ledger.setWaitingCurate(saved.id, []);
+        ledger.setInFlightCurate(saved.id, []);
       }
       if (input.triggers !== undefined && composioTriggerOf(prev)) {
         void composioClient.removeTriggerInstances(id).catch(() => {});
