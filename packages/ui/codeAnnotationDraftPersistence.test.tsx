@@ -20,7 +20,7 @@ import { act } from 'react';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { useCodeAnnotationDraft } from './hooks/useCodeAnnotationDraft';
+import { useCodeAnnotationDraft, type CodeDraftMergeItems } from './hooks/useCodeAnnotationDraft';
 import { localReviewDraftTransport } from '../review-editor/utils/localReviewDraft';
 import { resetDraftTransport, setDraftTransport } from './hooks/useAnnotationDraft';
 import type { CodeAnnotation } from './types';
@@ -41,6 +41,19 @@ const ANNOTATION = {
   comment: 'fix this',
   originalText: 'const x = 1;',
 } as unknown as CodeAnnotation;
+
+const CONTEXT_NOTE: CodeAnnotation = {
+  id: 'context-1',
+  type: 'comment',
+  filePath: 'src/index.ts',
+  lineStart: 10,
+  lineEnd: 10,
+  side: 'new',
+  text: 'The caller expects this value on startup.',
+  createdAt: 1,
+  source: 'review-agent',
+  role: 'context',
+};
 
 // ---------------------------------------------------------------------------
 // Real-disk fetch shim (mirrors the review server's /api/draft handlers)
@@ -315,6 +328,75 @@ describe('code-review annotation draft persistence', () => {
     expect(restored!.viewedFiles).toEqual(['a.ts']);
     expect(restored!.autoViewSuppressed).toEqual(['b.ts']);
     await s.unmount();
+  });
+
+  test.skipIf(!hasDom)('a context-only draft can be restored and cleared without counting a reviewer comment', async () => {
+    const first = await mountSession(options({ contextNotes: [CONTEXT_NOTE] }));
+    try {
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toMatchObject({ codeAnnotations: [], contextNotes: [CONTEXT_NOTE] });
+    } finally { await first.unmount(); }
+
+    const second = await mountSession(options({ contextNotes: [] }));
+    try {
+      expect(second.result.current!.draftBanner).toMatchObject({ count: 0, contextNoteCount: 1 });
+      let restoredNotes: CodeAnnotation[] = [];
+      await act(async () => {
+        const restored = second.result.current!.restoreDraft();
+        expect(restored.annotations).toEqual([]);
+        restoredNotes = restored.contextNotes;
+      });
+      expect(restoredNotes).toEqual([CONTEXT_NOTE]);
+      await second.rerender(options({ contextNotes: restoredNotes }));
+      await second.rerender(options({ contextNotes: [] }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toBeNull();
+    } finally { await second.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('incoming context leaves an unrestored draft on disk', async () => {
+    const saved = { codeAnnotations: [ANNOTATION], contextNotes: [CONTEXT_NOTE], draftGeneration: 4, ts: Date.now() };
+    saveDraft(DRAFT_KEY, saved);
+    const s = await mountSession(options({ contextNotes: [] }));
+    try {
+      await s.rerender(options({ contextNotes: [{ ...CONTEXT_NOTE, id: 'new-live-note' }] }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toEqual(saved);
+      expect(s.result.current!.draftBanner).toMatchObject({ count: 1, contextNoteCount: 1 });
+      await act(async () => {
+        expect(s.result.current!.restoreDraft()).toMatchObject({
+          annotations: [ANNOTATION],
+          contextNotes: [CONTEXT_NOTE],
+        });
+      });
+    } finally { await s.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('switching targets offers the new draft context independently of reviewer comments', async () => {
+    saveDraft(DRAFT_KEY, { codeAnnotations: [], contextNotes: [CONTEXT_NOTE], draftGeneration: 2, ts: Date.now() });
+    const nextNote = { ...CONTEXT_NOTE, id: 'next-target-note', filePath: 'src/other.ts' };
+    const transport = {
+      load: async () => ({ data: { codeAnnotations: [], contextNotes: [nextNote], patchChanged: true }, generation: 3 }),
+      save: async () => {},
+      remove: async () => {},
+    };
+    const merged: CodeDraftMergeItems[] = [];
+    const s = await mountSession(options({ contextNotes: [], onDraftTargetMerge: items => merged.push(items) }));
+    try {
+      expect(s.result.current!.draftBanner?.contextNoteCount).toBe(1);
+      await act(async () => {
+        await s.result.current!.flushBeforeSwitch();
+        s.result.current!.adoptDraftTarget({ found: true, draftGeneration: 3 }, transport);
+      });
+      expect(s.result.current!.draftBanner).toBeNull();
+      expect(merged).toEqual([{
+        annotations: [],
+        contextNotes: [nextNote],
+        descriptionAnnotations: [],
+        commentAnnotations: [],
+        patchChanged: true,
+      }]);
+    } finally { await s.unmount(); }
   });
 
   test.skipIf(!hasDom)('independent progress never restores legacy viewed marks or puts them in annotation drafts', async () => {
