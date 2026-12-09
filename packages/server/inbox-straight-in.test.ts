@@ -15,7 +15,7 @@
  * window does not hear, the tip shown twice or to someone who already has the setting on.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -51,8 +51,10 @@ async function world(config: Record<string, unknown> | null) {
     return (await response.json()) as Frame;
   };
   const claim = async (key: string) => ((await (await post("/api/inbox/reveal", { id: "held_tip", key })).json()) as { show: boolean }).show;
-  const saved = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { inboxStraightIn?: boolean; inboxReveals?: { held_tip?: { shownAt?: string; key?: string } } };
-  return { base, read, post, save, claim, saved };
+  const saved = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { inboxStraightIn?: boolean };
+  // The tips' stamps are machine state: state.json, beside config.json (packages/shared/config.ts `MACHINE_STATE_KEYS`).
+  const stamped = () => (existsSync(join(dataDir, "state.json")) ? (JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8")) as { inboxReveals?: { held_tip?: { shownAt?: string; key?: string } } }).inboxReveals?.held_tip : undefined);
+  return { base, read, post, save, claim, saved, stamped };
 }
 
 /** A window's event stream: the `event: capabilities` frames, as they arrive. */
@@ -131,7 +133,7 @@ test("the tip: due while off, claimed once per person (the same page's retry yes
   const w = await world(LAUNCH_OFF);
   expect((await w.read()).reveal?.held_tip).toBe(true);
   expect(await w.claim("held-tip-page-1")).toBe(true);
-  expect(w.saved().inboxReveals?.held_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: "held-tip-page-1" });
+  expect(w.stamped()).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: "held-tip-page-1" });
   expect((await w.read()).reveal?.held_tip).toBe(false);
   expect(await w.claim("held-tip-page-2")).toBe(false);
   expect(await w.claim("held-tip-page-1")).toBe(true);
@@ -141,5 +143,5 @@ test("the tip: never due nor claimed while the setting is on, and nothing is sta
   const w = await world({ ...LAUNCH_OFF, inboxStraightIn: true });
   expect((await w.read()).reveal?.held_tip).toBe(false);
   expect(await w.claim("held-tip-page-1")).toBe(false);
-  expect(w.saved().inboxReveals?.held_tip).toBeUndefined();
+  expect(w.stamped()).toBeUndefined();
 });
