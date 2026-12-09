@@ -63,10 +63,17 @@ export function deleteDeviceRows(sql: SqlLike, id: string): void {
   sql.exec("DELETE FROM commands WHERE device_id = ?", id);
 }
 
-/** `POST .../claim`: refused only when the mailbox is tied to another account. */
+/**
+ * `POST .../claim`: refused (`409`) when the mailbox is tied to another
+ * account, or when it is untied but holds a device tied to another account.
+ * Devices with no tie never block a claim.
+ */
 export function claimRefusal(sql: SqlLike, person: Person): Refusal | null {
   const tie = mailboxTie(sql);
-  return tie && tie.sub !== person.sub ? { status: 409, code: "account_conflict" } : null;
+  const conflict = tie
+    ? tie.sub !== person.sub
+    : sql.exec("SELECT 1 FROM devices WHERE account_sub IS NOT NULL AND account_sub != ? LIMIT 1", person.sub).toArray().length > 0;
+  return conflict ? { status: 409, code: "account_conflict" } : null;
 }
 
 /** `PUT .../devices/:dev`: an untied mailbox takes a device as before; a tied one only with a token of its own account. */

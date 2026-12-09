@@ -374,7 +374,8 @@ export class Mailbox extends DurableObject<Env> {
    * `POST .../claim`: an RPC from the Worker, which checked the person's
    * token. The mailbox's own secret, then: `204` when it was untied or tied to
    * the same account (the new sign-in is recorded), `409 account_conflict`
-   * when it is tied to another. Safe to repeat.
+   * when it is tied to another, or untied but holding a device tied to
+   * another. Safe to repeat.
    */
   async claim(secret: string, person: Person, mailboxId: string): Promise<{ status: number; code?: string }> {
     const hash = this.secretHash();

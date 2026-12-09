@@ -277,10 +277,21 @@ describe("tying mailboxes and phones to an account, under wrangler dev", () => {
     expect((await register(tied, "ada-secret", "dev_phone", await person(someone, phone))).status).toBe(200);
     expect(readMailbox(relay, tied).devices.map((d) => [d.id, d.account_sid])).toEqual([["dev_phone", phone]]);
 
-    // An untied mailbox: claimed later, the same id; a phone may also be tied in one that stays untied.
+    // An untied mailbox: claimed later, the same id. A device with no tie does not block the claim.
     const free = await made(await create("later-secret"));
-    expect((await register(free, "later-secret", "dev_early", await person(bob, newId()))).status).toBe(200);
+    expect((await register(free, "later-secret", "dev_plain")).status).toBe(200);
     expect((await claim(free, "later-secret", await person(someone, newId()))).status).toBe(204);
+    expect(tieOf(readMailbox(relay, free).mailbox)?.sub).toBe(someone);
+
+    // A phone may be tied in a mailbox that stays untied; then another account's claim is a 409, and nothing changes.
+    const shared = await made(await create("shared-secret"));
+    expect((await register(shared, "shared-secret", "dev_early", await person(bob, newId()))).status).toBe(200);
+    expect((await claim(shared, "shared-secret", await person(someone, newId()))).status).toBe(409);
+    const stored = readMailbox(relay, shared);
+    expect(tieOf(stored.mailbox)).toEqual({ sub: null, sid: null });
+    expect(stored.devices.map((d) => [d.id, d.account_sub])).toEqual([["dev_early", bob]]);
+    // The same account's claim goes through.
+    expect((await claim(shared, "shared-secret", await person(bob, newId()))).status).toBe(204);
   }, 60_000);
 
   test("removals: a phone's sign-in drops that phone; the computer's unties and drops its phones; the account's refuses its tokens; the mailbox keeps working", async () => {

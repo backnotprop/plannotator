@@ -10,8 +10,8 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { usableKeys, type Keys } from "../src/accounts/keys";
 import { REMOVED_ACCOUNT_KEEP_MS, REMOVED_SIGN_IN_KEEP_MS, type SqlLike } from "../src/accounts/ledger";
-import { ACCOUNT_HEADER, forwardedMailbox, forwardedPerson, forwardHeaders, presentedPerson, type PersonDeps } from "../src/accounts/person";
-import { removeEverywhere, type AccountObjects } from "../src/accounts/routes";
+import { ACCOUNT_HEADER, forwardedMailbox, forwardedPerson, forwardHeaders, personDeps, presentedPerson, type PersonDeps } from "../src/accounts/person";
+import { accountRoute, accountRouteDeps, removeEverywhere, type AccountObjects } from "../src/accounts/routes";
 import { AccountStore, type AlarmStorage } from "../src/accounts/store";
 import { claimRefusal, deviceRefusal, deviceTie, mailboxTie, removeTies, tieAfterLink, tieDevice, tieMailbox, type Block, type Person } from "../src/accounts/ties";
 import { mailboxSchema } from "../src/mailbox-schema";
@@ -89,6 +89,39 @@ describe("one mailbox's ties", () => {
     expect(mailboxTie(box.sql)).toEqual(ADA_LATER);
     expect(claimRefusal(box.sql, BOB)).toEqual({ status: 409, code: "account_conflict" });
     expect(mailboxTie(box.sql)).toEqual(ADA_LATER);
+  });
+
+  test("a claim on an untied mailbox: a device tied to another account blocks it (409); devices with no tie, or of the same account, do not", () => {
+    const box = mailbox(["dev_free"]);
+    expect(claimRefusal(box.sql, ADA)).toBeNull();
+    addDevice(box.sql, "dev_ada");
+    tieDevice(box.sql, "dev_ada", ADA_PHONE);
+    expect(claimRefusal(box.sql, ADA)).toBeNull();
+    expect(claimRefusal(box.sql, ADA_LATER)).toBeNull();
+    addDevice(box.sql, "dev_bob");
+    tieDevice(box.sql, "dev_bob", BOB);
+    expect(claimRefusal(box.sql, ADA)).toEqual({ status: 409, code: "account_conflict" });
+    expect(claimRefusal(box.sql, BOB)).toEqual({ status: 409, code: "account_conflict" });
+    // Once that other account's devices are gone, the claim goes through.
+    removeTies(box.sql, BOB.sub, null);
+    expect(claimRefusal(box.sql, ADA)).toBeNull();
+    expect(mailboxTie(box.sql)).toBeNull();
+  });
+
+  test("a mailbox made before account ties gains the columns and reads as untied: no token needed, a claim allowed, no removal touches it", () => {
+    const { sql, db } = sqlite();
+    // R1's tables, with no tie columns.
+    sql.exec("CREATE TABLE mailbox (secret_sha256 TEXT NOT NULL)");
+    sql.exec("CREATE TABLE devices (id TEXT PRIMARY KEY, secret_sha256 TEXT NOT NULL, carriage INTEGER NOT NULL, cursor INTEGER NOT NULL, apns_token TEXT, apns_environment TEXT)");
+    sql.exec("INSERT INTO mailbox (secret_sha256) VALUES (?)", "a".repeat(64));
+    sql.exec("INSERT INTO devices (id, secret_sha256, carriage, cursor) VALUES ('dev_old', ?, 1, 0)", "b".repeat(64));
+    mailboxSchema(sql);
+    expect(mailboxTie(sql)).toBeNull();
+    expect(deviceTie(sql, "dev_old")).toBeNull();
+    expect(deviceRefusal(sql, null)).toBeNull();
+    expect(claimRefusal(sql, ADA)).toBeNull();
+    expect(removeTies(sql, ADA.sub, null)).toEqual({ dropped: [], stillTied: false });
+    expect((db.query("SELECT id FROM devices").all() as { id: string }[]).map((d) => d.id)).toEqual(["dev_old"]);
   });
 
   test("a tied mailbox takes a device only with a token of its own account", () => {
@@ -237,6 +270,19 @@ describe("the Account object", () => {
     expect(store.links()).toEqual([]);
   });
 
+  test("a mailbox forgotten and linked again gets a new gen, never one a removal still holds", () => {
+    const { store } = account();
+    store.link(MBX, ADA.sid);
+    const [first] = store.links();
+    store.forget(MBX, first!.gen);
+    expect(store.links()).toEqual([]);
+    store.link(MBX, ADA_LATER.sid);
+    const [again] = store.links();
+    expect(again!.gen).toBeGreaterThan(first!.gen);
+    store.forget(MBX, first!.gen);
+    expect(store.links()).toEqual([again!]);
+  });
+
   test("the alarm: armed by a removal, forgets what is due, and deletes the storage only when no mailbox is listed", async () => {
     const { store, clock, storage, fire } = account();
     store.link(MBX, ADA.sid);
@@ -337,6 +383,57 @@ describe("a removal visits every listed mailbox", () => {
     expect(mailboxTie(w.boxes.get(MBX)!.sql)).toBeNull();
     expect(w.boxes.get(MBX)!.held().devices).toEqual([]);
     expect(w.ada.store.links().map((l) => l.mailbox)).toEqual([MBX2]);
+  });
+
+  test("two removals together, the mailbox claimed again between them: the late one's forget keeps the new link, and the account's removal still visits it", async () => {
+    const w = world();
+    const box = w.boxes.get(MBX)!;
+    w.ada.store.link(MBX, ADA.sid);
+    tieMailbox(box.sql, ADA);
+    // R1 and R2, the same sign-in's removal sent twice: both recorded, both read the same list.
+    const r1 = await w.ada.store.removeSignIn(ADA.sid);
+    const r2 = await w.ada.store.removeSignIn(ADA.sid);
+    expect(r2).toEqual(r1);
+    // R1 visits, unties, and forgets.
+    expect(removeTies(box.sql, ADA.sub, ADA.sid).stillTied).toBe(false);
+    for (const link of r1) w.ada.store.forget(link.mailbox, link.gen);
+    // R2 visits and finds nothing tied, but has not forgotten yet.
+    expect(removeTies(box.sql, ADA.sub, ADA.sid).stillTied).toBe(false);
+    // The computer claims its mailbox again with a new sign-in.
+    expect(await tieAfterLink(ADA_LATER, async (p) => w.ada.store.link(MBX, p.sid), counted().block, () => claimRefusal(box.sql, ADA_LATER), () => tieMailbox(box.sql, ADA_LATER))).toBeNull();
+    // R2's late forget.
+    for (const link of r2) w.ada.store.forget(link.mailbox, link.gen);
+    expect(w.ada.store.links().map((l) => l.mailbox)).toEqual([MBX]);
+    // The account's removal still finds the mailbox, unties it, and unlists it.
+    await removeEverywhere(w.accounts, w.visit, ADA.sub, null);
+    expect(mailboxTie(box.sql)).toBeNull();
+    expect(w.ada.store.links()).toEqual([]);
+  });
+});
+
+describe("the kill switch, SIGN_IN_ORIGIN = \"\"", () => {
+  /** The Worker's env with the switch on: any object reached would throw. */
+  const env = {
+    SIGN_IN_ORIGIN: "",
+    ACCOUNT: { idFromName: () => { throw new Error("Account object reached"); }, get: () => { throw new Error("Account object reached"); } },
+    MAILBOX: { idFromName: () => { throw new Error("mailbox object reached"); }, get: () => { throw new Error("mailbox object reached"); } },
+  } as unknown as Parameters<typeof personDeps>[0];
+
+  test("both removal routes answer 503 and reach no object; a person's token answers 503; no header is as before", async () => {
+    const log = console.log;
+    console.log = () => {};
+    try {
+      for (const path of [`/v1/accounts/${ADA.sub}`, `/v1/accounts/${ADA.sub}/sign-ins/${ADA.sid}`]) {
+        const answer = await accountRoute(new Request(`https://relay.plannotator.ai${path}`, { method: "DELETE", headers: { Authorization: "Bearer a.service.token" } }), path, accountRouteDeps(env));
+        expect(answer.status).toBe(503);
+        expect(((await answer.json()) as { code: string }).code).toBe("sign_in_unavailable");
+      }
+      const tying = new Request("https://relay.plannotator.ai/v1/mailboxes", { method: "POST", headers: { [ACCOUNT_HEADER]: "a.person.token" } });
+      expect(await presentedPerson(tying, personDeps(env))).toEqual({ refusal: { status: 503, code: "sign_in_unavailable" } });
+      expect(await presentedPerson(new Request("https://relay.plannotator.ai/v1/mailboxes", { method: "POST" }), personDeps(env))).toEqual({ person: null });
+    } finally {
+      console.log = log;
+    }
   });
 });
 

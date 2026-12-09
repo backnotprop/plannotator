@@ -88,7 +88,7 @@ What the person sees after a rollback to 1.0:
 
 To stop all iPhone pushes without a rollback: `bunx wrangler secret delete APNS_KEY`. Every push then answers `no_apns_key`.
 
-To turn off everything that involves accounts without a rollback: set `SIGN_IN_ORIGIN = ""` under the top-level `[vars]` in `wrangler.toml` and run `bunx wrangler deploy`. Both removal routes then answer `503` (the sign-in service keeps trying), and a call that sends a person's token to tie answers `503`. Every call without that token, delivery included, works as before, and mailboxes and phones already tied keep working. Put the origin back and deploy to turn it on again.
+To turn off everything that involves accounts without a rollback: set `SIGN_IN_ORIGIN = ""` under the top-level `[vars]` in `wrangler.toml` and run `bunx wrangler deploy`. Both removal routes then answer `503` (the sign-in service keeps trying), and a call that sends a person's token to tie answers `503`. Every call without that token works as before, and delivery to mailboxes and devices already tied keeps working. But pairing a device (phone or cloud agent) into a tied mailbox, or registering one there again, fails while the switch is on: `401 account_required` without a token, `503` with one. Untied mailboxes pair as before. Put the origin back and deploy to turn it on again.
 
 ## 7. The sign-in service's removals
 
