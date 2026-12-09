@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { ViewerManifest } from './manifest-plugin';
 
 const BUDGETS = {
-  jsGzipBytes: 402 * 1024,
+  jsGzipBytes: 400 * 1024,
   cssGzipBytes: 64 * 1024,
 };
 
