@@ -339,6 +339,7 @@ function RecipientChip({
   chosen,
   open,
   onClick,
+  onKeyDown,
   labels = NO_LABELS,
   folderOf = NO_FOLDER,
   noun = 'reply',
@@ -351,6 +352,7 @@ function RecipientChip({
   chosen: readonly RecipientRow[];
   open: boolean;
   onClick: () => void;
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
   labels?: SessionLabels;
   folderOf?: (session: string) => string;
   noun?: 'reply' | 'message';
@@ -414,6 +416,7 @@ function RecipientChip({
         // The press must not take focus from the words.
         onMouseDown={(event) => event.preventDefault()}
         onClick={onClick}
+        onKeyDown={onKeyDown}
         {...attrs}
       >
         <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} />
@@ -523,6 +526,7 @@ export function ReplyRecipient({
       // The press must not take focus from the reply field.
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onOpen(!open)}
+      onKeyDown={intoList}
     >
       <Face tile={tile} full={faceWords} short={one ? one.short : faceWords} ended={ended} words={w} />
     </button>
@@ -709,14 +713,19 @@ export function ReplyRecipient({
   }
 
   /** ↓ ↑ move between the list's rows (a row's name, as Tab reaches it); Enter presses the row, as a button does. */
-  function moveInList(event: ReactKeyboardEvent<HTMLDivElement>) {
+  function moveInList(event: ReactKeyboardEvent<HTMLElement>) {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const names = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-more')];
+    // From the chip or pill (the list is portaled away from it, so neither ↓ nor Tab reaches its rows): into the list.
+    const names = [...(pillRef.current?.ownerDocument.getElementById(listId) ?? event.currentTarget).querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-more')];
     if (names.length === 0) return;
     event.preventDefault();
     const at = names.indexOf(event.target as HTMLButtonElement);
     const next = event.key === 'ArrowDown' ? (at + 1) % names.length : (at <= 0 ? names.length : at) - 1;
     names[next]!.focus();
+  }
+  /** The chip's or pill's keys: with its list open, ↓ ↑ go into it. */
+  function intoList(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (listOpen) moveInList(event);
   }
 
   function listAndFace(list: ReactNode) {
@@ -726,7 +735,7 @@ export function ReplyRecipient({
   if (chip) {
     return (
       <>
-        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} />
+        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} onKeyDown={intoList} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} />
         {portal}
       </>
     );

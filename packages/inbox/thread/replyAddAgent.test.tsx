@@ -210,7 +210,13 @@ test.skipIf(!hasDom)('a computer: ↓ ↑ move between the list\'s rows, Enter o
   await openReply(false);
   const chip = await openList();
   const names = () => [...document.querySelectorAll<HTMLButtonElement>('[data-recipient-list] .ib-rpick-name')];
-  act(() => names()[0]!.focus());
+  // From the chip that opened it (the list is portaled away, so Tab does not reach it): ↓ goes in, ↑ to its last row.
+  act(() => chip.focus());
+  await key(chip, 'ArrowUp');
+  expectFocusOn(q('[data-recipient-add="ses_fern"] .ib-rpick-name')!, 'the last row');
+  act(() => chip.focus());
+  await key(chip, 'ArrowDown');
+  expectFocusOn(names()[0]!, 'the first row');
   await key(names()[0]!, 'ArrowDown');
   expectFocusOn(names()[1]!, 'the second row');
   await key(names()[1]!, 'ArrowDown');
