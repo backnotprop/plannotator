@@ -54,7 +54,7 @@ bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, value,
 bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, grp, n FROM daily_usage_reports ORDER BY day, grp"
 ```
 
-A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (`inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`) stores its `0` too, so its rows alone add up to the reports that carried it:
+A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (`inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`, and every version-3 fact, its `few` included) stores its `0` too, so its rows alone add up to the reports that carried it:
 
 ```sh
 # Per day, how many Inbox reports had each experimental switch on (1) and off (0); older releases' reports are not in these rows.
@@ -67,10 +67,11 @@ A report's `v` is the version of the fact list it was built against. The Worker 
 
 - Version 1: the first list.
 - Version 2: adds the Inbox switches `swarm`, `coordinator` and `thread_pane`, so every experimental switch is reported. Only the `inbox` group changed: plan, annotate and code review reports are still version 1.
+- Version 3: adds twelve Inbox facts on how the person keeps up (`USAGE_KEEPING_UP_FACTS`; their rules and buckets: `docs/agent-guides/server-and-storage.md`, "Keeping up"): `inbox.threads.open` and `inbox.threads.idle_7d` (buckets `0`, `1-5`, `6-20`, `21-100`, `101-500`, `501+`), `inbox.answer_time.{under_5m,under_1h,under_1d,longer}`, `inbox.answered_how.{recommended,other_choice,own_words}` and `inbox.questions.withdrawn` (the usual buckets), `inbox.messages.ask_nothing` (`few`, `0-25%`, `25-50%`, `50-75%`, `75-100%`) and `inbox.answer_hours` (`0`, `1-3`, `4-8`, `9-12`, `13+`). A version-3 fact holds only a value from its own list (another fact's bucket, a number or any other text is `400`). Its rows are keyed by the fact's text like every other: no migration. They are not published: `GET /totals` is unchanged (below, "Why there is no public endpoint yet"). `test/fixtures/usage-report-v2.json` is a version-2 report as releases before version 3 send it.
 
 A fact added after version 1 writes its `0` row too. Releases from before it send the same group without that fact, so its `0` count cannot be worked out from `daily_usage_reports`. With the zero stored, the sum of the fact's rows is the number of reports that carried it. No new table and no migration: rows are keyed by the fact's text.
 
-The order matters. A newer report is refused by a Worker that does not know its version, and a client drops a refused report (a `400` is not tried again, unlike a `404` or an error). So deploy the Worker before the release that sends a new version. If a release reaches users first, that release's Inbox reports are lost until the Worker is deployed: only the `inbox` group, because the other groups are still version 1. The Worker is safe to deploy at any time: it accepts every report released clients send today.
+The order matters. A newer report is refused by a Worker that does not know its version (`parseUsageReport` returns null for an unknown `v` or an unknown key, and `/usage` answers `400` before any write). So deploy the Worker before the release that sends a new version. Releases from version 3 on lose little if a release reaches users first: on a `400` the client sends the same report once more at the version before (`fallback` in `packages/shared/usage-report.ts`), which the old Worker counts, so only the new facts are missing for those days; a report refused twice is dropped (a `400` is not tried again on a later day, unlike a `404` or an error). Releases before version 3 have no fallback: their Inbox reports were lost until the Worker was deployed. The Worker is safe to deploy at any time: it accepts every report released clients send today.
 
 To add a fact: give it `since` (the new version) in `packages/core/usage-metrics.ts`, add the version to `USAGE_SCHEMA_VERSIONS`, keep a fixture of the previous version's report under `test/fixtures/`, and deploy the Worker (steps 0, 1, 3 to 5, then 10 and 11 below; no migration) before the release.
 
@@ -183,7 +184,7 @@ bunx wrangler rollback                # asks to confirm, then serves the previou
 ```
 Expected: `Successfully rolled back` and the previous version id; then step 11's first line still prints `400`, and the second and third print `404` (the old Worker has no `/usage`). The two new tables can stay (nothing else reads them; no migration needs undoing). Clients that already send get the `404`, say nothing, and keep their counts for up to 7 days.
 
-Cost: a report writes one row for its group plus one per non-zero fact (an Inbox report at most 88 rows, a tool report at most 9; about 20 to 60 rows a computer on a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
+Cost: a report writes one row for its group plus one per non-zero fact (an Inbox report at most 100 rows, a tool report at most 9; about 20 to 60 rows a computer on a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
 
 ## Abuse
 
@@ -191,7 +192,7 @@ The Worker keeps no per-isolate rate limit, for `/ping` or `/usage`: isolates ar
 
 - Only `Content-Type: application/json` is read (else `415`, before the body). A web page cannot make a visitor's browser post that without a CORS preflight, and the Worker answers a preflight (`OPTIONS`) with `405` and no `Access-Control-Allow-*` header, so the browser never sends it.
 - A body over 8 KB is refused unread (`413`, by its Content-Length or once the read passes 8 KB).
-- One report per request: one D1 batch of one row per group it carries plus one per non-zero fact (at most 113 rows, 4 + 109, for a report carrying every group).
+- One report per request: one D1 batch of one row per group it carries plus one per non-zero fact (at most 125 rows, 4 + 121, for a report carrying every group).
 - Only the listed facts and values, only days 1 to 7 back: a forged report can only add 1 to counters that already exist for real days; it cannot add a new key, a larger number, or text.
 - Nothing is published from these tables (above, "Reading the usage totals"), because forged reports could be used to reveal a real report from published totals.
 

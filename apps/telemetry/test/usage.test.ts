@@ -27,7 +27,10 @@ import {
   usageZeroStored,
   type UsageFacts,
   type UsageGroup,
+  type UsageValue,
+  USAGE_KEEPING_UP_FACTS,
   usageFactGroup,
+  usageFactValues,
   usageReportBody,
 } from "../../../packages/core/usage-metrics";
 
@@ -96,7 +99,8 @@ const report = (groups: UsageGroup[], facts: UsageFacts = {}, day = YESTERDAY) =
 /** A report with every fact of `groups` set to its first non-zero value. */
 function busy(groups: UsageGroup[]): UsageFacts {
   const facts: UsageFacts = {};
-  for (const def of USAGE_FACTS) if (groups.includes(usageFactGroup(def.path))) facts[def.path] = def.kind === "switch" ? 1 : "2-5";
+  // "2-5" for the usual buckets; a version-3 fact's own third value ("6-20", "4-8", "25-50%").
+  for (const def of USAGE_FACTS) if (groups.includes(usageFactGroup(def.path))) facts[def.path] = def.kind === "switch" ? 1 : (usageFactValues(def)[2] as UsageValue);
   return facts;
 }
 
@@ -104,7 +108,8 @@ describe("POST /usage", () => {
   test("a report is one batch: +1 per group it carries and +1 per non-zero (day, fact, value); a zero writes nothing (but for a fact added after version 1); 204", async () => {
     const { db, batches, usage, reports } = fakeDb();
     const facts: UsageFacts = { "inbox.caps.board": 1, "inbox.sessions": "6-20", "inbox.agents.codex": 1, "plan.thumbs_up": "1" };
-    expect((await handleRequest(post(report(["inbox", "plan"], facts)), { DB: db }, NOW)).status).toBe(204);
+    // Version 2 (as released today); version 3's zeros: the "version 3" test below.
+    expect((await handleRequest(post(JSON.stringify(usageReportBody(YESTERDAY, ["inbox", "plan"], facts, 2))), { DB: db }, NOW)).status).toBe(204);
     expect(batches.length).toBe(1);
     expect([...reports.values()]).toEqual([
       { day: YESTERDAY, grp: "inbox", n: 1 },
@@ -154,7 +159,8 @@ describe("POST /usage", () => {
 
   test("anything the contract does not accept is refused and writes nothing", async () => {
     const { db, calls } = fakeDb();
-    const good = usageReportBody(YESTERDAY, ["inbox", "plan"], {}) as Record<string, any>;
+    // A version-2 report (version 3's own refusals: the test after "old and new releases").
+    const good = usageReportBody(YESTERDAY, ["inbox", "plan"], {}, 2) as Record<string, any>;
     const variant = (change: (r: Record<string, any>) => void) => {
       const r = structuredClone(good);
       change(r);
@@ -236,8 +242,45 @@ describe("POST /usage", () => {
     expect(rows("inbox.caps.swarm")).toEqual([["1", 1]]);
     expect(rows("inbox.caps.coordinator")).toEqual([["0", 1]]);
     expect(rows("inbox.caps.thread_pane")).toEqual([["0", 1]]);
-    // Only the facts version 2 added store a zero.
-    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
+    // Only the facts versions 2 and 3 added store a zero.
+    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane", ...USAGE_KEEPING_UP_FACTS.map((f) => f.path)]);
+  });
+
+  test("version 3: the keeping-up facts count, each value its own counter with its zero stored; a version-2 report (as released today) still counts and adds nothing to them", async () => {
+    const { db, batches, usage, reports } = fakeDb();
+    const v2 = readFileSync(join(import.meta.dir, "fixtures", "usage-report-v2.json"), "utf-8");
+    const v2Inbox = JSON.stringify({ v: 2, day: YESTERDAY, inbox: JSON.parse(v2).inbox });
+    const v3 = report(["inbox"], { "inbox.threads.open": "101-500", "inbox.answer_time.under_5m": "2-5", "inbox.messages.ask_nothing": "75-100%", "inbox.answer_hours": "9-12" });
+    for (const body of [v2Inbox, v3]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(2);
+    const rows = (fact: string) => [...usage.values()].filter((r) => r.fact === fact).map((r) => [r.value, r.n]);
+    expect(rows("inbox.threads.open")).toEqual([["101-500", 1]]);
+    expect(rows("inbox.threads.idle_7d")).toEqual([["0", 1]]);
+    expect(rows("inbox.answer_time.under_5m")).toEqual([["2-5", 1]]);
+    expect(rows("inbox.messages.ask_nothing")).toEqual([["75-100%", 1]]);
+    expect(rows("inbox.answer_hours")).toEqual([["9-12", 1]]);
+    // Every keeping-up fact has exactly one row: the version-3 report's (the version-2 one carried none).
+    for (const f of USAGE_KEEPING_UP_FACTS) expect({ f: f.path, n: rows(f.path).reduce((s, [, n]) => s + (n as number), 0) }).toEqual({ f: f.path, n: 1 });
+    // Each write is one (day, fact, value): never two facts in one row.
+    for (const call of batches.flat()) expect(call.values.length).toBeLessThanOrEqual(3);
+  });
+
+  test("version 3: a value outside a fact's own list, a raw number, a share as a number, or a keeping-up fact in a version-2 report is refused and writes nothing", async () => {
+    const { db, calls } = fakeDb();
+    const good = JSON.parse(report(["inbox"]));
+    const bad = [
+      { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, open: "21+" } } },
+      { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, open: 37 } } },
+      { ...good, inbox: { ...good.inbox, answer_hours: 5 } },
+      { ...good, inbox: { ...good.inbox, answer_hours: "2-5" } },
+      { ...good, inbox: { ...good.inbox, messages: { ask_nothing: 0.4 } } },
+      { ...good, inbox: { ...good.inbox, messages: { ask_nothing: "40%" } } },
+      { ...good, inbox: { ...good.inbox, answered_how: { ...good.inbox.answered_how, skipped: "1" } } },
+      { ...good, inbox: { ...good.inbox, answer_time: { ...good.inbox.answer_time, under_5m: "Charlie Dunn" } } },
+      { ...good, v: 2 },
+    ];
+    for (const b of bad) expect({ b, status: (await handleRequest(post(JSON.stringify(b)), { DB: db }, NOW)).status }).toEqual({ b, status: 400 });
+    expect(calls).toEqual([]);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

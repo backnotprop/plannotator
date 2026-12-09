@@ -13,13 +13,25 @@ import {
   USAGE_BUCKETS,
   USAGE_FACTS,
   USAGE_GROUPS,
+  USAGE_HOUR_BUCKETS,
+  USAGE_KEEPING_UP_FACTS,
   USAGE_SCHEMA_VERSION,
   USAGE_SCHEMA_VERSIONS,
+  USAGE_SHARE_BANDS,
+  USAGE_WIDE_BUCKETS,
   type UsageFacts,
   type UsageGroup,
+  type UsageValue,
   usageBucket,
+  usageFact,
   usageFactGroup,
+  usageFactValues,
+  usageHourBucket,
   usageReportBody,
+  usageShareBand,
+  usageValueOf,
+  usageVersionFor,
+  usageWideBucket,
 } from "./usage-metrics";
 
 describe("usageBucket", () => {
@@ -58,7 +70,7 @@ describe("usageReportBody", () => {
   });
 
   test("every report it can build, for every set of groups and any values, passes the Worker's validator and holds only fixed values", () => {
-    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS]);
+    const allowed = new Set<unknown>([0, 1, ...USAGE_BUCKETS, ...USAGE_WIDE_BUCKETS, ...USAGE_HOUR_BUCKETS, ...USAGE_SHARE_BANDS]);
     let seed = 7;
     const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
     for (let mask = 1; mask < 2 ** USAGE_GROUPS.length; mask++) {
@@ -66,7 +78,8 @@ describe("usageReportBody", () => {
       const facts: UsageFacts = {};
       for (const def of USAGE_FACTS) {
         if (!groups.includes(usageFactGroup(def.path))) continue;
-        facts[def.path] = def.kind === "switch" ? ([0, 1] as const)[rand(2)] : USAGE_BUCKETS[rand(USAGE_BUCKETS.length)];
+        const values = usageFactValues(def);
+        facts[def.path] = def.kind === "switch" ? ([0, 1] as const)[rand(2)] : (values[rand(values.length)] as UsageValue);
       }
       const text = JSON.stringify(usageReportBody("2026-11-30", groups, facts));
       const parsed = parseUsageReport(text, "2026-12-01");
@@ -109,10 +122,46 @@ describe("report versions (a release from before a fact list change keeps counti
     expect(parseUsageReport(JSON.stringify({ ...v1, v: USAGE_SCHEMA_VERSION + 1 }), "2026-12-01")).toBeNull();
   });
 
-  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 2", () => {
+  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 3", () => {
     for (const g of ["plan", "annotate", "review"] as const) expect(usageReportBody("2026-11-30", [g], {}).v).toBe(1);
-    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(2);
-    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(2);
+    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(3);
+    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(3);
+  });
+
+  test("an Inbox report whose version-3 facts were not all worked out is version 2, byte for byte what version 2 sends, and an old Worker's version-2 list accepts it", () => {
+    const worked = new Set(USAGE_KEEPING_UP_FACTS.map((f) => f.path));
+    expect(usageVersionFor(["inbox"], (p) => worked.has(p))).toBe(3);
+    worked.delete("inbox.answer_hours");
+    expect(usageVersionFor(["inbox"], (p) => worked.has(p))).toBe(2);
+    const v2 = usageReportBody("2026-11-30", ["inbox"], { "inbox.caps.board": 1, "inbox.threads.new": "2-5" }, 2) as Record<string, any>;
+    expect(v2.v).toBe(2);
+    expect(v2.inbox.answer_time).toBeUndefined();
+    expect(v2.inbox.threads).toEqual({ new: "2-5", active: "0", archived: "0" });
+    const parsed = parseUsageReport(JSON.stringify(v2), "2026-12-01");
+    expect(parsed?.facts.length).toBe(USAGE_FACTS.filter((f) => f.since <= 2 && f.path.startsWith("inbox.")).length);
+    // A version-2 body carrying one version-3 fact is refused (the Worker never stores a field it does not list).
+    expect(parseUsageReport(JSON.stringify({ ...v2, inbox: { ...v2.inbox, answer_hours: "1-3" } }), "2026-12-01")).toBeNull();
+  });
+
+  test("the version-3 facts' own buckets: each edge, and a value from another list is refused", () => {
+    expect([0, 1, 5, 6, 20, 21, 100, 101, 500, 501].map(usageWideBucket)).toEqual(["0", "1-5", "1-5", "6-20", "6-20", "21-100", "21-100", "101-500", "101-500", "501+"]);
+    expect([0, 1, 3, 4, 8, 9, 12, 13, 24].map(usageHourBucket)).toEqual(["0", "1-3", "1-3", "4-8", "4-8", "9-12", "9-12", "13+", "13+"]);
+    // Under 10 messages it is too few to say; quarters are half-open (25% is 25-50%), 100% is the top band.
+    expect([[0, 0], [9, 9], [2, 10], [3, 12], [5, 10], [9, 12], [12, 12]].map(([p, w]) => usageShareBand(p!, w!))).toEqual(["few", "few", "0-25%", "25-50%", "50-75%", "75-100%", "75-100%"]);
+    const share = usageFact("inbox.messages.ask_nothing")!;
+    expect([-1, 0, 24.9, 25, 50, 75, 100].map((n) => usageValueOf(share, n))).toEqual(["few", "0-25%", "0-25%", "25-50%", "50-75%", "75-100%", "75-100%"]);
+    const body = usageReportBody("2026-11-30", ["inbox"], {}) as Record<string, any>;
+    expect(body.inbox.threads.open).toBe("0");
+    expect(body.inbox.messages.ask_nothing).toBe("few");
+    for (const [path, wrong] of [["inbox.threads.open", "21+"], ["inbox.answer_hours", "2-5"], ["inbox.messages.ask_nothing", "0"], ["inbox.answer_time.under_5m", "1-5"], ["inbox.threads.idle_7d", 3]] as const) {
+      const parts = path.split(".").slice(1);
+      const bad = structuredClone(body);
+      let node = bad.inbox;
+      for (const part of parts.slice(0, -1)) node = node[part];
+      node[parts.at(-1)!] = wrong;
+      expect({ path, ok: parseUsageReport(JSON.stringify(bad), "2026-12-01") !== null }).toEqual({ path, ok: false });
+    }
+    expect(parseUsageReport(JSON.stringify(body), "2026-12-01")).not.toBeNull();
   });
 
   test("every fact's version is one the Worker accepts, and the newest accepted version is the current one", () => {
