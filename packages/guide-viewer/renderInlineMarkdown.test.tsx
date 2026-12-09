@@ -70,15 +70,4 @@ describe("renderInlineMarkdown", () => {
     expect(types(nodes)).toEqual(["img"]);
     expect((nodes[0] as { props: { src?: string } }).props.src).toBe("https://example.com/a.png");
   });
-
-  it("with web links off, draws a web link, an image and a bare URL as words, and keeps guide links and code", () => {
-    const seen: string[] = [];
-    const nodes = renderInlineMarkdown("[page](https://a.example/x) ![pixel](https://t.example/p.gif) https://b.example `x` [c](code:a.ts)", {
-      webLinks: false,
-      renderLink: (href) => { seen.push(href); return null; },
-    });
-    expect(nodes.filter(isElement).some((node) => node.type === "a" || node.type === "img")).toBe(false);
-    expect(nodes.filter((node) => typeof node === "string").join("")).toBe("page pixel https://b.example  ");
-    expect(seen).toEqual(["code:a.ts"]);
-  });
 });

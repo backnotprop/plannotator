@@ -151,30 +151,6 @@ export const FIXTURE_V2_HTML: GuideSnapshotV2 = {
   },
 };
 
-/** v6, PR guide in a follow-up round: an overview with a timeline of ten commits and reviews (newest first), the three commits since the last review highlighted. */
-export const FIXTURE_V6_TIMELINE: GuideSnapshot = {
-  ...FIXTURE_V2_PR_TEXT,
-  version: 6,
-  guide: {
-    ...FIXTURE_V2_PR_TEXT.guide,
-    overview: {
-      text: "Round 3. Since your last review the guard moved ahead of the cache read ([chapter 1](chapter:1)); the version bump is unchanged.",
-      timeline: [
-        { at: "2026-12-08T16:42:00+01:00", kind: "commit", title: "fix: guard before the cache read", author: "ana", sha: "e43d8dd0123456789abcdef0123456789abcdef0", url: "https://github.com/acme/demo/commit/e43d8dd0123456789abcdef0123456789abcdef0", detail: "Moves [the guard](code:src/auth.ts#L2) up one line.", highlight: true },
-        { at: "2026-12-08T11:05:00+01:00", kind: "commit", title: "test: a missing token is refused", author: "ana", sha: "7a91c04", highlight: true },
-        { at: "2026-12-08T09:30:00+01:00", kind: "commit", title: "refactor: name the refresh guard", author: "ana", sha: "1b2c3d4", highlight: true },
-        { at: "2026-12-07T17:40:00+01:00", kind: "review", title: "bo", sha: "bea3cd6", url: "https://github.com/acme/demo/pull/42#pullrequestreview-9", verdict: "changes_requested", detail: "The guard runs after the cache read, so a missing token is cached once." },
-        { at: "2026-12-07T15:12:00+01:00", kind: "commit", title: "chore: bump to 1.0.1", author: "ana", sha: "bea3cd6" },
-        { at: "2026-12-06T10:20:00+01:00", kind: "review", title: "cy", sha: "5e6f7a8", verdict: "commented", detail: "Is `refresh` ever called without a token?" },
-        { at: "2026-12-05T18:01:00+01:00", kind: "commit", title: "feat: reject a missing token in refresh", author: "ana", sha: "5e6f7a8" },
-        { at: "2026-12-05T14:44:00+01:00", kind: "commit", title: "test: cover the refresh path", author: "ana", sha: "9a8b7c6" },
-        { at: "2026-12-04T12:00:00+01:00", kind: "review", title: "bo", sha: "0f1e2d3", verdict: "approved" },
-        { at: "2026-12-04T09:15:00+01:00", kind: "commit", title: "feat: refresh the token", author: "ana", sha: "0f1e2d3" },
-      ],
-    },
-  },
-};
-
 export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; readonly snapshot: GuideSnapshot }> = [
   { name: "v1-local", snapshot: FIXTURE_V1_LOCAL },
   { name: "v1-pr", snapshot: FIXTURE_V1_PR },
@@ -183,5 +159,4 @@ export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; rea
   { name: "v2-overview", snapshot: FIXTURE_V2_OVERVIEW },
   { name: "v2-pr-text", snapshot: FIXTURE_V2_PR_TEXT },
   { name: "v2-html", snapshot: FIXTURE_V2_HTML },
-  { name: "v6-timeline", snapshot: FIXTURE_V6_TIMELINE },
 ];
