@@ -182,6 +182,8 @@ export interface ReplyBoxRecipients {
   section?: HTMLElement | null;
   /** The list picks several by tapping rows (`RecipientPicks`), with more than one to pick (`maxRecipients` over 1). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** A ticked "Start a new one" row's value buttons and menus. Absent: none. */
+  startValues?: RecipientStartValues;
 }
 
 /**
@@ -243,6 +245,21 @@ export interface RecipientControlProps {
   max?: number;
   /** Rows ticked in and out with the list open (`RecipientPicks`). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** A ticked "Start a new one" row's value buttons and their menus (`RecipientStartValues`). Absent: none. */
+  startValues?: RecipientStartValues;
+}
+
+/**
+ * The quiet value buttons a ticked "Start a new one" row carries (the host's own: the Inbox's are New message's, the
+ * agent, "Starts in" and model · effort), and the menu one of them opened, drawn beside the list.
+ */
+export interface RecipientStartValues {
+  /** The row's buttons; `phone`: in a phone's sheet. */
+  buttons: (row: RecipientRow, phone: boolean) => ReactNode;
+  /** The open menu, or null. */
+  menu: () => ReactNode;
+  /** A menu is open: Escape and a press in it are the menu's, never the list's. */
+  open: boolean;
 }
 
 // ── Skills, voice, mentions ───────────────────────────────────────────────────────────────────────────────────────

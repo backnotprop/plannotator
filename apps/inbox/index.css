@@ -79,6 +79,8 @@
 @import "../../packages/inbox/compose/reviewFirst.css";
 /* New message's "Starts in" beside Send and its menu (packages/inbox/compose/StartsIn.tsx). */
 @import "../../packages/inbox/compose/startsIn.css";
+/* The reply "to" list's "Start a new one": the ticked row's value buttons and their menu (packages/inbox/thread/StartNewValues.tsx). */
+@import "../../packages/inbox/thread/startNewValues.css";
 /* Ship: a Reviews row's ship mode, its menu and its log (packages/inbox/pulls/ShipRow.tsx, ShipMenu.tsx, ShipLog.tsx). */
 @import "../../packages/inbox/pulls/ship.css";
 /* Plans (packages/inbox/plans/). */

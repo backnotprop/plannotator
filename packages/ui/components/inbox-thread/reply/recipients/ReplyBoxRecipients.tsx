@@ -52,6 +52,7 @@ export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: { 
       folderOf={folderOf}
       max={max}
       many={max > 1 ? recipients.many : undefined}
+      startValues={recipients.startValues}
     />
   );
 }

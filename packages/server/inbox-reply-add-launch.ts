@@ -1,6 +1,8 @@
 /**
  * A reply that starts an additional session into a live thread (the reply's "to" list, "Start a new one"):
- * `POST /api/inbox/messages/:id/reply` with `add_launch: { agent, model?, effort?, primary_agent?, label? }`. Not
+ * `POST /api/inbox/messages/:id/reply` with `add_launch: { agent, model?, effort?, primary_agent?, start_in?, place?,
+ * trust?, label? }`: New message's own `to.launch` fields, checked by the same code (`target`, `prepare`: "Starts in"
+ * and its place, Trust and start, window and owner only, as New message's). Not
  * `to.launch`, which replaces a session that ended and is still refused while that session runs
  * (inbox-reply-launch.ts, `session_still_live`): here the reply keeps its own recipient and the new session joins the
  * thread beside it, as "Add instead" adds one. It starts in the thread's own project. It is checked and prepared before
@@ -12,6 +14,7 @@
 import type { InboxMessage, InboxProject } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxLaunchedWakeOf, inboxLaunchView } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { INBOX_WINDOW_ONLY_BODY } from "./inbox-cross-site";
 import type { InboxLaunch } from "./inbox-launch";
 import { replyLaunchRefusal, type ReplyLaunchDoor } from "./inbox-reply-launch";
 
@@ -40,12 +43,16 @@ export function joinedLaunchWake(reply: InboxMessage, session: string): { launch
 
 export function createInboxReplyAddLaunch(options: {
   store: { replyByKey(messageId: string, key: string): InboxMessage | null; message(id: string): InboxMessage | null | undefined };
-  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin">;
+  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "acceptTrust" | "abandon" | "begin">;
   resolveProject: (path: string) => Promise<InboxProject>;
 }) {
   return {
     /** The launch a reply adds, or null when the key was sent already (the store answers the reply it wrote). */
-    async prepare(messageId: string, body: Record<string, unknown>, door: ReplyLaunchDoor | null): Promise<ReplyAddLaunch | null> {
+    /**
+     * `presses`: whether a window made this call and whether its person is this computer's owner; Trust and start
+     * (`trust`) needs both, as New message's does (`window_only`, `owner_only`), and is refused before anything else.
+     */
+    async prepare(messageId: string, body: Record<string, unknown>, door: ReplyLaunchDoor | null, presses: { window: boolean; owner: boolean } = { window: false, owner: false }): Promise<ReplyAddLaunch | null> {
       if (body.to !== undefined && body.to !== null && typeof body.to === "object" && "launch" in body.to) {
         throw new InboxError("validation_error", "add_launch: not with to.launch.", { field: "add_launch" });
       }
@@ -58,24 +65,27 @@ export function createInboxReplyAddLaunch(options: {
       if (!answered) throw new InboxError("message_not_found", `No message ${messageId}.`);
       const value = body.add_launch && typeof body.add_launch === "object" && !Array.isArray(body.add_launch) ? (body.add_launch as Record<string, unknown>) : null;
       if (!value) throw new InboxError("validation_error", "add_launch: { agent, model?, effort? }.", { field: "add_launch" });
+      if (value.trust !== undefined) {
+        if (!presses.window) throw new InboxError("window_only", INBOX_WINDOW_ONLY_BODY.error);
+        if (!presses.owner) throw new InboxError("owner_only", "Only this computer's owner can trust a folder.");
+      }
       const label = value.label;
       if (label !== undefined && (typeof label !== "string" || label.length > 120 || /[\u0000-\u001f\u007f]/.test(label))) {
         throw new InboxError("validation_error", "add_launch: label a short line.", { field: "add_launch" });
       }
-      // Always the thread's own project: the agent, the machine's model, effort and OpenCode agent are the reply's.
-      const to = {
-        launch: {
-          agent: value.agent,
-          project_id: answered.project_id,
-          ...(value.model !== undefined ? { model: value.model } : {}),
-          ...(value.effort !== undefined ? { effort: value.effort } : {}),
-          ...(value.primary_agent !== undefined ? { primary_agent: value.primary_agent } : {}),
-        },
-      };
+      // Always the thread's own project: the agent, its model, effort and OpenCode agent, where it starts ("Starts in"
+      // and the place in it) and Trust and start's reading are the reply's, each New message's own field.
+      const pass = (name: "model" | "effort" | "primary_agent" | "start_in" | "place" | "trust") => (value[name] !== undefined ? { [name]: value[name] } : {});
+      const to = { launch: { agent: value.agent, project_id: answered.project_id, ...pass("model"), ...pass("effort"), ...pass("primary_agent"), ...pass("start_in"), ...pass("place"), ...pass("trust") } };
       const target = options.launch.target(to);
       if (!target) throw replyLaunchRefusal({ door, switchOn: false, askerEnded: () => true })!;
       const prepared = await options.launch.prepare(target, { name: null, body: typeof body.words === "string" ? body.words : "", resolveProject: options.resolveProject, from: door?.from ?? null });
       return { prepared, input: { launch: prepared.launch, to: prepared.to, ...(typeof label === "string" && label.trim() ? { label: label.trim() } : {}) } };
+    },
+
+    /** Trust and start: the folder trusted from the reading the press was made on, just before the reply is written (New message's order). */
+    async trust(added: ReplyAddLaunch | null): Promise<void> {
+      if (added?.prepared.trust) await options.launch.acceptTrust(added.prepared.trust);
     },
 
     /** After the reply's write: start the agent for a reply just written; a replay, or a write that failed (`reply` null), starts nothing. */

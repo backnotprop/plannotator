@@ -13,8 +13,9 @@
  *
  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
  */
-import { useCallback, useState } from 'react';
+import { Fragment, useCallback, useState } from 'react';
 import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
+import type { RecipientStartValues } from '@plannotator/ui/components/inbox-thread/reply/types';
 import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
 import { HostMark, Icon } from '../icons';
 import { canAddRecipient, type RecipientRow } from '../replyRecipients';
@@ -50,6 +51,7 @@ export function PhoneReplyRecipient({
   noun = 'reply',
   max,
   many,
+  startValues,
 }: {
   /** Every agent the sheet offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -82,6 +84,8 @@ export function PhoneReplyRecipient({
    * several-agents button (swarm/SwarmToButton.tsx). Absent: as ever.
    */
   many?: RecipientPicks;
+  /** A ticked "Start a new one" row's value buttons (New message's own) and their menu, New message's sheet. */
+  startValues?: RecipientStartValues;
 }) {
   const titleOf = (row: RecipientRow) => labelOf(labels, row.session);
   const names = recipientNames(rows, labels, folderOf);
@@ -114,7 +118,7 @@ export function PhoneReplyRecipient({
         <AgentMark {...control} host={first.host} agent={first.session} count={chosen.length} />
       )}
       {/* Escape, the scrim or a drag down with a row's menu or rename field open: that closes first, the sheet stays. */}
-      <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
+      <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : startValues?.open ? undefined : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
           {many?.head?.(true)}
           {rows.map((row, at) => [at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
@@ -125,6 +129,7 @@ export function PhoneReplyRecipient({
             </>
           )}
         </div>
+        {startValues?.open && <div className="ib-rpick-side">{startValues.menu()}</div>}
       </BottomSheet>
     </>
   );
@@ -136,7 +141,7 @@ export function PhoneReplyRecipient({
               const named = names.get(row.session);
               // "Start a new one": New message's start row ("Claude Code", "in <folder>" under it); showing the agents keeps the sheet open.
               const start = row.start;
-              return (
+              const sheetRow = (
                 <SheetRow
                   key={row.session}
                   host={row.host}
@@ -160,7 +165,8 @@ export function PhoneReplyRecipient({
                   attrs={{ 'data-recipient-row': row.session, 'data-recipient-add': row.session, ...(start ? { 'data-recipient-start-new': row.host ?? '' } : {}) }}
                   onClick={() => {
                     onToggle(row);
-                    if (!start?.choose) onOpen(false);
+                    // "Start a new one" keeps the sheet open: ticked, its row shows its value buttons.
+                    if (!start) onOpen(false);
                   }}
                   end={
                     <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
@@ -168,6 +174,17 @@ export function PhoneReplyRecipient({
                     </span>
                   }
                 />
+              );
+              // Ticked: New message's own value buttons for the new session, under its row (outside it: a tap on one is not the row's).
+              return start && on && startValues ? (
+                <Fragment key={row.session}>
+                  {sheetRow}
+                  <div className="ib-sheet-vals" data-start-new-values="">
+                    {startValues.buttons(row, true)}
+                  </div>
+                </Fragment>
+              ) : (
+                sheetRow
               );
             }
             if (row.start) {

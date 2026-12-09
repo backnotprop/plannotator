@@ -1148,7 +1148,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** Sessions a Send was refused for as not live any more (the race): ended in the list from then on. */
   const [rcptGone, setRcptGone] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   // "Add an agent"'s last row, "Start a new one" (thread/replyStartNew.ts): not beside the start row an ended asker offers.
-  const startNew = useReplyStartNew({ active: pillActive && !thread.swarm && !tagSeam && !replyStart, machine, thread });
+  const startNew = useReplyStartNew({ active: pillActive && !thread.swarm && !tagSeam && !replyStart, machine, thread, phone });
   const rcptAgents = useMemo((): RecipientRow[] => (pillActive ? [...replyRecipientList({ participants, also: swarmAlso.of(taggable), thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent'), adds: thread.swarm || tagSeam ? [] : addAgentPeople(tagOpts) }), ...startNew.rows] : []),
     [pillActive, participants, swarmAlso, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, agentNames, machine, tagSeam, tagOpts, startNew.rows]);
   /** Whether a session can be the first recipient (a typed tag's, not in the list, is live). */
@@ -4020,7 +4020,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     ...recipientRowActions({ threadId: thread.thread_id, onToast, changed: onChanged, labels: sessionLabels, folderOf: rcptFolderOf, rows: rcptAgents, picked: rcptPicked, aim: aimReply, field: () => textRef.current, machine, announce }),
     section: sectionRef.current,
     labels: sessionLabels,
-    folderOf: rcptFolderOf,
+    folderOf: rcptFolderOf, startValues: startNew.values, // "Start a new one"'s row: New message's own value buttons
   });
   const routeChoice = asking ? (
     <RouteChoice

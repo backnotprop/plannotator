@@ -30,7 +30,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from 'react-dom';
 import { graphemesOf } from '@plannotator/core/inbox-format';
 import { Icon } from '../../icons';
-import type { RecipientPicks, RecipientRename, RecipientRow, SessionLabels } from '../types';
+import type { RecipientPicks, RecipientRename, RecipientRow, RecipientStartValues, SessionLabels } from '../types';
 import { namesList } from './agentNames';
 import { skillMenuHost } from '../../field/ComposerFieldBase';
 import { isImeCompositionKey } from '../../../../utils/commentSubmitKey';
@@ -103,7 +103,7 @@ const RPICK_LEAST = 56;
  * clips) and in a short window not every agent shows (#3427). Above the pill by default; below it when the
  * pill sits too close to the thread's header for one whole row above it.
  */
-function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: boolean, start = false): CSSProperties | undefined {
+function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: boolean, start = false, wider = false): CSSProperties | undefined {
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
   const measure = useCallback(() => {
     const pill = pillRef.current;
@@ -114,7 +114,8 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
     const view = pill.ownerDocument.defaultView ?? window;
     const rect = pill.getBoundingClientRect();
     // inbox.css's widths: 300, or 360 with a "start a new session" row (`.ib-rpick:has([data-recipient-start])`).
-    const width = Math.min(wide ? 360 : 300, view.innerWidth - 24);
+    // 400 while a ticked "Start a new one" row shows its value buttons, on one line under its name.
+    const width = Math.min(wider ? 400 : wide ? 360 : 300, view.innerWidth - 24);
     // The pill's list ends at its right end; the chip's starts at its left end, over the words.
     const left = Math.max(12, Math.min(start ? rect.left : rect.right - width, view.innerWidth - width - 12));
     // The room under the thread's header; `--ib-tg-room` caps the list to it, under inbox.css's own cap.
@@ -131,7 +132,7 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
         : { top: rect.bottom + RPICK_GAP, bottom: 'auto', '--ib-tg-room': `${Math.round(Math.max(RPICK_LEAST, room.bottom - rect.bottom - RPICK_GAP - 8))}px` }),
     } as CSSProperties;
     setStyle((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
-  }, [open, pillRef, wide, start]);
+  }, [open, pillRef, wide, start, wider]);
   // The chip scrolls with the words: a list opened from code (Send for an ended asker, after a long reply) brings it
   // into view first, so the list opens against a chip the person can see.
   useLayoutEffect(() => {
@@ -443,6 +444,7 @@ export function ReplyRecipient({
   plain = false,
   words,
   many,
+  startValues,
 }: {
   /** Every agent the list offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -475,6 +477,8 @@ export function ReplyRecipient({
   words?: Partial<RecipientWords>;
   /** A row's tap ticks it in or out, under the host's `head` (`RecipientPicks`; needs `onToggle`). Absent: as ever. */
   many?: RecipientPicks;
+  /** A ticked "Start a new one" row's value buttons, and their menu beside the list. Absent: none. */
+  startValues?: RecipientStartValues;
 }) {
   const w = recipientWords(words);
   const Mark = useHostMark();
@@ -483,12 +487,13 @@ export function ReplyRecipient({
   const listOpen = open && !asWords;
   const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
   const pillRef = useRef<HTMLButtonElement | null>(null);
-  const spot = useListSpot(pillRef, listOpen, rows.some((row) => row.start), chip);
+  const spot = useListSpot(pillRef, listOpen, rows.some((row) => row.start), chip, !!startValues && chosen.some((row) => !!row.start && !!row.adds));
   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
   const chosenIds = chosen.map((r) => r.session);
   const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
   const renames = useRowRename(rename, listOpen, () => pillRef.current?.ownerDocument ?? null);
-  const holdsEscape = renames.holdsEscape;
+  // A start row's value menu open: its Escape closes it first.
+  const holdsEscape = renames.holdsEscape || !!startValues?.open;
   useListFocusBack(listOpen, pillRef);
 
   // A press outside the pill and its list (and a row's ⋯ menu) closes the list; so does Escape, before anything else
@@ -559,7 +564,8 @@ export function ReplyRecipient({
                 aria-label={start ? w.recipientStartLabel(row.label, start.project) : undefined}
                 onClick={() => {
                   onToggle(row);
-                  if (!start?.choose) onOpen(false);
+                  // "Start a new one" keeps the list open: ticked, its row shows its value buttons.
+                  if (!start) onOpen(false);
                 }}
               >
                 {start ? (
@@ -593,6 +599,12 @@ export function ReplyRecipient({
                   <Icon name="check" size={12} />
                 </span>
               </button>
+              {/* Ticked: New message's own value buttons for a new session, on the line under its name. */}
+              {start && on && startValues && (
+                <div className="ib-rpick-vals" data-start-new-values="">
+                  {startValues.buttons(row, false)}
+                </div>
+              )}
             </div>,
           ];
         }
@@ -751,7 +763,15 @@ export function ReplyRecipient({
 
   function listAndFace(list: ReactNode) {
   // The list portals out of the reply box's own boxes (see useListSpot): nothing renders in place.
-  const portal = list && host && spot ? createPortal(list, host) : null;
+  // A start row's value menu sits over the list, outside its scroll (and its press that keeps focus in the words): a box
+  // the list's own size and place (opened by a press in the list, so the list is drawn already), the menu above it.
+  const listHeight = startValues?.open ? (pillRef.current?.ownerDocument.getElementById(listId)?.offsetHeight ?? 0) : 0;
+  const side = list && startValues?.open ? (
+    <div className="ib-rpick-side" data-recipient-menu="" style={{ ...spot, height: listHeight }}>
+      {startValues.menu()}
+    </div>
+  ) : null;
+  const portal = list && host && spot ? createPortal(<>{list}{side}</>, host) : null;
   if (asWords) return <RecipientChip rows={rows} chosen={chosen} open={false} onClick={() => {}} labels={labels} folderOf={folderOf} noun={noun} words={w} plain />;
   if (chip) {
     return (

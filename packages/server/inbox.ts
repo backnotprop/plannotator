@@ -9851,7 +9851,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
             const launching = startsSession ? await replyLaunch.prepare(messageId, body, fromMachine ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null) : null;
             // "Start a new one" (`add_launch`): one more session, started into the live thread beside the reply's recipient.
-            const adding = replyAddsSession(body) ? await replyAddLaunch.prepare(messageId, body, fromMachine ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null) : null;
+            const adding = replyAddsSession(body) ? await replyAddLaunch.prepare(messageId, body, fromMachine ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null, { window: fromMachine ? door.window : isWindowRequest(req, body, serverSession), owner: !door || fromMachine }) : null;
             const asked = body.to === undefined || startsSession ? undefined : store.message(messageId);
             const to = launching ? launching.to : body.to === undefined || !asked ? undefined : live.replyTarget(asked.thread_id, body.to);
             const tagged = tagsNew ? tagModes(messageId, body.tags) : undefined;
@@ -9873,6 +9873,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (fresh && !store.replyByKey(messageId, replayKey)) assertInboxUploadsPending(store.dir, uploads, attachments);
             let result: ReturnType<typeof store.sendReply>;
             try {
+              await replyAddLaunch.trust(adding);
               result = store.sendReply(messageId, {
                 ...(attachments.length > 0 ? { attachments } : {}),
                 ...(to === undefined ? {} : { to }),

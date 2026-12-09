@@ -4,15 +4,19 @@
  * Offered only when the thread's machine can start an agent in the thread's project (New message's own read,
  * `data/replyLaunch.ts`: none, no row). With one agent there it is that agent's row; with several, a press shows one
  * row per agent, as New message's "Start new" does. The pick ticks "New <agent> session" (New message's name for a
- * session not started yet) beside the others, and starts nothing: the Send carries it as `add_launch` (the server's
- * inbox-reply-add-launch.ts), with that machine's last model and effort, as the reply's start row does.
+ * session not started yet) beside the others, and starts nothing. Ticked, the row carries New message's own value
+ * buttons for a new session (StartNewValues.tsx: the agent where several can start, "Starts in", model · effort),
+ * defaulting as New message does; Send reads "Trust and start" where New message's would. The Send carries it all as
+ * `add_launch` (the server's inbox-reply-add-launch.ts) in New message's `to.launch` field names.
  */
 import { useCallback, useMemo, useState } from 'react';
 import type { InboxComposeLaunch, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
-import { useReplyLaunchBlock } from '../data/replyLaunch';
+import { useReplyLaunchRead } from '../data/replyLaunch';
 import type { RecipientRow } from '../replyRecipients';
 import { REPLY_BOX_WORDS } from '@plannotator/ui/components/inbox-thread/reply';
+import type { RecipientStartValues } from '@plannotator/ui/components/inbox-thread/reply/types';
+import { useStartNewValues } from './StartNewValues';
 
 /** Its rows' ids (a draft keeps them with its `recipients`): never a session's. `add-new:` alone: the row that shows the agents. */
 const PREFIX = 'add-new:';
@@ -21,11 +25,11 @@ export const isStartNewRow = (id: string | null | undefined): boolean => !!id &&
 
 type Agent = InboxComposeLaunch['agents'][number];
 
-/** The agents that can start in the thread's project on its machine, and that project's name; null: no row. */
-export function startNewPlace(block: InboxComposeLaunch | null | undefined, thread: Pick<InboxThread, 'project'>): { agents: Agent[]; project: string } | null {
+/** The agents that can start in the thread's project on its machine, and that project; null: no row. */
+export function startNewPlace(block: InboxComposeLaunch | null | undefined, thread: Pick<InboxThread, 'project'>): { agents: Agent[]; project: string; projectId: string; root: string } | null {
   if (!block || block.agents.length === 0) return null;
   const project = block.projects.find((p) => p.exists && (p.id === thread.project.id || p.root === thread.project.root));
-  return project ? { agents: block.agents, project: project.name } : null;
+  return project ? { agents: block.agents, project: project.name, projectId: project.id, root: project.root } : null;
 }
 
 /** The rows: the agent picked ("New <agent> session"), else the agents (shown), else "Start a new one". */
@@ -33,37 +37,61 @@ export function startNewRows(place: ReturnType<typeof startNewPlace>, state: { p
   if (!place) return [];
   const row = (id: string, host: string, label: string, choose = false): RecipientRow => ({ session: id, host, label, short: label, state: 'live', alone: false, adds: true, start: { project: place.project, asleep, ...(choose ? { choose: true } : {}) } });
   const picked = place.agents.find((a) => a.agent === state.picked);
-  if (picked) return [row(`${PREFIX}${picked.agent}`, picked.agent, `New ${picked.name} session`)];
+  if (picked && !state.shown) return [row(`${PREFIX}${picked.agent}`, picked.agent, `New ${picked.name} session`)];
   if (place.agents.length === 1) return [row(`${PREFIX}${place.agents[0]!.agent}`, place.agents[0]!.agent, words.startNew)];
   if (state.shown) return place.agents.map((a) => row(`${PREFIX}${a.agent}`, a.agent, a.name));
   return [row(PREFIX, place.agents[0]!.agent, words.startNew, true)];
 }
 
-/** The Send's `add_launch` for the ids the reply goes to, or null. */
-export function startNewSend(place: ReturnType<typeof startNewPlace>, ids: readonly string[] | null | undefined): { agent: string; label: string; model?: string; effort?: string; primary_agent?: string } | null {
+/** What New message's `to.launch` takes besides the agent and folder: model, effort, OpenCode agent, `start_in`, `place`, `trust`. */
+export type StartNewChoice = { model?: string; effort?: string; primary_agent?: string; start_in?: string; place?: unknown; trust?: { folder: string; facts: string[] } };
+
+/** The Send's `add_launch` for the ids the reply goes to, or null: the agent picked, with the row's choices. */
+export function startNewSend(place: ReturnType<typeof startNewPlace>, ids: readonly string[] | null | undefined, choice: StartNewChoice = {}): ({ agent: string; label: string } & StartNewChoice) | null {
   const id = ids?.find((one) => isStartNewRow(one) && one !== PREFIX);
   const agent = id ? place?.agents.find((a) => a.agent === id.slice(PREFIX.length)) : undefined;
   if (!agent) return null;
-  const last = agent.choices?.last;
-  return { agent: agent.agent, label: agent.name, ...(last?.model ? { model: last.model } : {}), ...(last?.effort ? { effort: last.effort } : {}), ...(last?.primary_agent ? { primary_agent: last.primary_agent } : {}) };
+  return { agent: agent.agent, label: agent.name, ...choice };
+}
+
+/** Trust and start's reading for the agent and project (New message's: the block's `untrusted` entry), or null. */
+export function startNewTrust(agent: Agent | null | undefined, projectId: string | null | undefined): { folder: string; facts: string[] } | null {
+  const entry = agent && projectId ? agent.untrusted?.[projectId] : undefined;
+  return entry ? { folder: entry.folder, facts: entry.facts ?? [] } : null;
 }
 
 /**
  * The thread's "Start a new one": its rows, `pick` (a press or a tick on one of them; true when it only showed the
- * agents, so nothing is ticked), `send` (the Send's `add_launch`, `{}` without one) and `without` (the ids a Send's
- * tags take: never these rows).
+ * agents, so nothing is ticked), `send` (the Send's `add_launch`, `{}` without one), `without` (the ids a Send's tags
+ * take: never these rows), `values` (the ticked row's buttons and menus) and `words` (the Send's "Trust and start").
  */
-export function useReplyStartNew(input: { active: boolean; machine: MachineView | null; thread: InboxThread }) {
-  const block = useReplyLaunchBlock(input.active, input.machine);
-  const place = input.active ? startNewPlace(block, input.thread) : null;
+export function useReplyStartNew(input: { active: boolean; machine: MachineView | null; thread: InboxThread; phone?: boolean }) {
   const [state, setState] = useState<{ thread: string; picked: string | null; shown: boolean }>({ thread: '', picked: null, shown: false });
   const own = state.thread === input.thread.thread_id ? state : { picked: null, shown: false };
+  // Read as New message reads the folder To names once an agent is picked (its trust facts, its default model).
+  const first = useReplyLaunchRead(input.active, input.machine);
+  const firstPlace = input.active ? startNewPlace(first.block, input.thread) : null;
+  const trustPick = own.picked && firstPlace ? { agent: own.picked, project: firstPlace.projectId } : null;
+  const read = useReplyLaunchRead(input.active && !!trustPick, input.machine, trustPick);
+  const block = trustPick && read.block ? read.block : first.block;
+  const place = input.active ? startNewPlace(block, input.thread) : null;
   const asleep = !!input.machine && input.machine.state !== 'online';
   const placeKey = place ? `${place.project}\n${place.agents.map((a) => `${a.agent}:${a.name}`).join('\n')}` : '';
   // One array while nothing it shows changed: the list's rows are memoized on it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const rows = useMemo(() => startNewRows(place, own, { startNew: REPLY_BOX_WORDS.recipientStartNew }, asleep), [placeKey, own.picked, own.shown, asleep]);
   const threadId = input.thread.thread_id;
+  const agent = place?.agents.find((a) => a.agent === own.picked) ?? null;
+  const values = useStartNewValues({
+    agent,
+    agents: place?.agents.length ?? 0,
+    block,
+    project: place ? { id: place.projectId, name: place.project, root: place.root } : null,
+    home: (trustPick ? read.home : null) ?? first.home,
+    machine: input.machine ? { id: input.machine.id, name: input.machine.name } : null,
+    phone: input.phone === true,
+    onAgents: () => setState({ thread: threadId, picked: own.picked, shown: true }),
+  });
   const pick = useCallback(
     (row: RecipientRow): boolean => {
       if (!isStartNewRow(row.session)) return false;
@@ -71,19 +99,28 @@ export function useReplyStartNew(input: { active: boolean; machine: MachineView 
         setState({ thread: threadId, picked: null, shown: true });
         return true;
       }
-      const agent = row.session.slice(PREFIX.length);
-      setState((was) => ({ thread: threadId, picked: was.thread === threadId && was.picked === agent ? null : agent, shown: false }));
+      const next = row.session.slice(PREFIX.length);
+      setState((was) => ({ thread: threadId, picked: was.thread === threadId && was.picked === next && !was.shown ? null : next, shown: false }));
       return false;
     },
     [threadId],
   );
+  const trust = startNewTrust(agent, place?.projectId);
+  const startValues: RecipientStartValues = {
+    buttons: (row, phone) => (isStartNewRow(row.session) && row.session !== PREFIX ? values.buttons(phone ? 'ib-cp-startlineb' : 'ib-cp-tobtn') : null),
+    menu: values.menu,
+    open: values.open,
+  };
   return {
     rows,
     pick,
     send: (ids: readonly string[] | null | undefined) => {
-      const add = startNewSend(place, ids);
+      const add = startNewSend(place, ids, values.send);
       return add ? { add_launch: add } : {};
     },
     without: (ids: readonly string[]) => ids.filter((id) => !isStartNewRow(id)),
+    values: place ? startValues : undefined,
+    /** Trust and start's reading for the agent picked (`startNewTrust`); the reply box does not offer it yet. */
+    trust,
   };
 }
