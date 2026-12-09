@@ -142,6 +142,11 @@ export interface RecipientRow {
   start?: { project: string; asleep: boolean };
   /** Its row offers Remove: one of the thread's agents, not the last one there. */
   removable?: boolean;
+  /**
+   * A running session not in the thread yet, under "Add an agent": picked, it rides this reply as an added agent (the
+   * `@` tag's "Add instead"), beside whoever the reply goes to. Never the first recipient.
+   */
+  adds?: boolean;
 }
 
 /** Each session's title, where it has one, by session id (Inbox `sessionLabels.ts`). */
@@ -826,6 +831,8 @@ export interface ReplyBoxWords {
   recipientRemove: (name: string) => string;
   recipientAlso: (name: string) => string;
   recipientTagAnother: string;
+  /** The heading over the list's part of agents not in the thread yet (rows with `adds`) and its start row. */
+  recipientAddHead: string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;
