@@ -6,15 +6,20 @@ import type { Signal } from '../../signal';
 
 export function useThreadAttachments(threadId: string, revision: unknown, again: number, signal: Signal | null = null) {
   const [model, setModel] = useState<AttachmentsModel | null>(null);
+  /** The last read failed (the model stays as it was): a file still waiting on the read stops waiting (Thread.tsx). */
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     try {
       const next = await inboxApi.attachments(threadId);
       setModel((current) => (current === null ? next : current.serverSession === next.serverSession ? replaceEqualDeep(current, next) : current));
+      setFailed(false);
     } catch {
+      setFailed(true);
     }
   }, [threadId]);
   useEffect(() => {
     setModel(null);
+    setFailed(false);
   }, [threadId]);
   useEffect(() => {
     void load();
@@ -38,7 +43,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     dropRecord(id);
     return true;
   }, [dropRecord]);
-  return { model, load, patch, saveRecord, dropRecord, removeComment };
+  return { model, failed, load, patch, saveRecord, dropRecord, removeComment };
 }
 
 type FileCarrier = InboxThread['messages'][number];
