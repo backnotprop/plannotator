@@ -30,6 +30,7 @@ import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHig
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
 import { InboxApiError, type AttachmentView } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
+import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, selectionOnPhrase, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
 import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNavigation';
@@ -375,6 +376,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const viewerRef = useRef<ViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const source = useInboxFileSource();
+  const stage = useFileStage(source); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
   const pictures = useCommentPictures();
   const suggestion = source.suggestion?.(attachment) ?? null;
 
@@ -399,26 +401,22 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     setTooLarge(false);
     setError(null);
     setUnanchored(new Set());
+    // Kept or read ahead: drawn once the step's frame has painted (a long render never inside the click), then checked again in idle time.
+    const kept = readsText ? stage.drawKept(attachment, effectiveVersion, setView) : null;
+    if (kept) return kept;
     if (!readsText) return;
-    source
-      .view(attachment, effectiveVersion)
-      .then(async (next) => {
-        // Its code's grammars and KaTeX are chunks loaded on first use (#2593): the file draws once they are in,
-        // so its code paints highlighted and its math typeset, never plain first (threadDrawReady.ts).
-        await attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, next.text), attachment.name, next.text, next.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
-        if (!cancelled) setView(next);
-      })
+    stage
+      .read(attachment, effectiveVersion)
+      .then((next) => !cancelled && setView(next))
       .catch((cause) => {
         if (cancelled) return;
         if (cause instanceof InboxApiError && cause.code === 'attachment_too_large') setTooLarge(true);
         else setError(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.');
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => void (cancelled = true);
     // A changed file on disk (a new hash) reads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, source]);
+  }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, stage]);
 
   useEffect(() => setSelectedId(props.focusId), [props.focusId, attachment.id]);
 
@@ -604,6 +602,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // The image viewer's "⌘ + scroll to zoom" hint shows once while the pane is open, not once per file (#2127).
   const wheelHint = useRef<WheelHintGate>({ shown: false }).current;
   const remember = (id: string, patch: FileMemory) => memory.current.set(id, { ...memory.current.get(id), ...patch });
+  const stepVersion = (file: InboxAttachmentState) => (file.unavailable !== null ? 'sent' : (memory.current.get(file.id)?.version ?? 'current'));
+  useStageNeighbours(stage, multi ? steps : [], index, { attachment, version: effectiveVersion }, readsText ? view?.attachment.id === attachment.id : kind !== 'image', stepVersion);
   /** How the last step was asked for, so focus lands in the right place once the next file is in. */
   const pendingStep = useRef<StepSource | null>(null);
   /** Which of the option card's arrows asked for the step in flight, so focus can go back to it. */
@@ -2648,7 +2648,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               // A phone in full screen and a touch tablet: the pane's follow swipe (above); elsewhere a touch screen's swipe at Fit.
               onSwipe={multi && !(full && phone) && !touch.tablet ? (dir) => step(dir, 'key') : undefined}
               edgesRef={imageEdges}
-              onShown={swipe.settle}
+              onShown={() => { swipe.settle(); stage.shown(); }}
               wheelHint={wheelHint}
               suggestion={suggestion?.comment}
               onSelect={setSelectedId}
@@ -2662,7 +2662,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               steps={steps}
               index={index}
               area={docAreaRef}
-              urlOf={(file) => source.imageUrl(file, file.unavailable !== null ? 'sent' : (memory.current.get(file.id)?.version ?? 'current'))}
+              urlOf={(file) => viewerImageUrl(source.imageUrl(file, stepVersion(file)), file, stepVersion(file))}
             />
           )}
           {isVideo && (
