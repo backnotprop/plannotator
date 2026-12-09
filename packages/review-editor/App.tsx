@@ -194,6 +194,7 @@ import { PRSelector } from './components/PRSelector';
 import { PRSwitchOverlay } from './components/PRSwitchOverlay';
 import { usePRStack } from './hooks/usePRStack';
 import { useDiffFreshness } from './hooks/useDiffFreshness';
+import { useReviewContextNotes } from './hooks/useReviewContextNotes';
 import { useTreeScope } from './hooks/useTreeScope';
 import { compileReviewFileFilter } from '@plannotator/shared/review-file-filter';
 import { useRepoFiles } from './hooks/useRepoFiles';
@@ -1502,18 +1503,23 @@ const ReviewApp: React.FC = () => {
     } : undefined,
   });
 
-  // Merge local + SSE annotations, deduping draft-restored externals against
-  // live SSE versions. Prefer the SSE version when both exist (same source,
-  // type, and originalText). This avoids the timing issues of an effect-based
-  // cleanup — draft-restored externals persist until SSE actually re-delivers them.
+  const { contextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote } = useReviewContextNotes({
+    externalAnnotations,
+    target: prMetadata ? JSON.stringify([prMetadata.url, prDiffScope]) : localDraftTarget ?? snapshotId ?? diffData?.rawPatch,
+    prUrl: prMetadata?.url,
+    prDiffScope,
+    snapshotId,
+    files,
+  });
+
+  // Prefer live feedback annotations over copies restored from a draft.
   const sessionAnnotations = useMemo(() => {
-    if (externalAnnotations.length === 0) return annotations;
+    const externalFeedback = externalAnnotations.filter(a => !isContextAnnotation(a));
+    if (externalFeedback.length === 0 && contextNotes.length === 0) return annotations;
 
     const local = annotations.filter(a => {
       if (!a.source) return true;
-      // A context note (#2588) is never a live copy of a restored comment.
-      return !externalAnnotations.some(ext =>
-        !isContextAnnotation(ext) &&
+      return !externalFeedback.some(ext =>
         ext.source === a.source &&
         ext.type === a.type &&
         ext.filePath === a.filePath &&
@@ -1523,11 +1529,10 @@ const ReviewApp: React.FC = () => {
       );
     });
 
-    return [...local, ...externalAnnotations];
-  }, [annotations, externalAnnotations]);
+    return [...local, ...externalFeedback, ...contextNotes];
+  }, [annotations, externalAnnotations, contextNotes]);
   // The reviewer's own review: an outside tool's context notes (#2588) are
-  // drawn on the diff but are not the reviewer's comments, so the sidebar, the
-  // counts, the draft, the feedback and Post never see them.
+  // drawn on the diff and saved separately from the reviewer's comments.
   const allAnnotations = useMemo(
     () => (sessionAnnotations.some(isContextAnnotation) ? sessionAnnotations.filter(a => !isContextAnnotation(a)) : sessionAnnotations),
     [sessionAnnotations],
@@ -1546,6 +1551,7 @@ const ReviewApp: React.FC = () => {
   const { draftBanner, draftTargetChanged, restoreDraft, getDraftGeneration, dismissDraft, adoptDraftTarget, flushBeforeSwitch: flushDraftBeforeSwitch } = useCodeAnnotationDraft({
     transport: localDraftTransport,
     annotations: allAnnotations,
+    contextNotes,
     descriptionAnnotations,
     commentAnnotations,
     viewedFiles,
@@ -1566,6 +1572,7 @@ const ReviewApp: React.FC = () => {
   // the switched-to diff.
   const draftTargetMergeRef = useRef<(items: CodeDraftMergeItems) => void>(() => {});
   draftTargetMergeRef.current = (items) => {
+    restoreContextNotes(items.contextNotes, items.patchChanged);
     const merged = prMetadata || localDraftTarget
       ? reanchorCodeAnnotations(withLocalReviewTarget(items.annotations, localDraftTarget, files, snapshotId, items.patchChanged), files, {
           currentSnapshot: snapshotId,
@@ -1580,12 +1587,13 @@ const ReviewApp: React.FC = () => {
     if (items.descriptionAnnotations.length > 0) setDescriptionAnnotations((prev) => [...prev, ...items.descriptionAnnotations]);
     if (items.commentAnnotations.length > 0) setCommentAnnotations((prev) => [...prev, ...items.commentAnnotations]);
     const count = merged.length + items.descriptionAnnotations.length + items.commentAnnotations.length;
-    toast.success(`Restored ${count} unsent comment${count === 1 ? '' : 's'} for this ${prMetadata ? mrLabel : 'review'}`);
+    if (count > 0) toast.success(`Restored ${count} unsent comment${count === 1 ? '' : 's'} for this ${prMetadata ? mrLabel : 'review'}`);
   };
 
   const handleRestoreDraft = useCallback(() => {
     reviewHistory.clear();
     const restored = restoreDraft();
+    restoreContextNotes(restored.contextNotes, restored.patchChanged);
     // PR mode (#1590): re-check restored line comments against the diff on
     // screen. When the server served the draft for a different patch, every
     // in-scope line comment is verified (unstamped ones included); otherwise
@@ -1605,7 +1613,7 @@ const ReviewApp: React.FC = () => {
     const restoredViewed = restorableViewedFiles(restored.viewedFiles, restored.patchChanged, files);
     if (restoredViewed.length > 0) setViewedFiles(new Set(restoredViewed));
     if (restored.autoViewSuppressed.length > 0) setAutoViewSuppressed(new Set(restored.autoViewSuppressed));
-  }, [restoreDraft, reviewHistory, files, prMetadata, prDiffScope, snapshotId, localDraftTarget]);
+  }, [restoreDraft, restoreContextNotes, reviewHistory, files, prMetadata, prDiffScope, snapshotId, localDraftTarget]);
 
   // PR mode (#1590): whenever the diff on screen changes (push picked up,
   // layer/full-stack switch, in-place PR switch back), re-check line comments
@@ -3551,6 +3559,10 @@ const ReviewApp: React.FC = () => {
       updateExternalAnnotation(id, updates);
       return;
     }
+    if (ann && isContextAnnotation(ann)) {
+      editRestoredContextNote(id, updates);
+      return;
+    }
     const before = annotationsRef.current.find((annotation) => annotation.id === id);
     if (!before) return;
     const after = { ...before, ...updates };
@@ -3564,7 +3576,7 @@ const ReviewApp: React.FC = () => {
         afterSelection: selectedAnnotationIdRef.current,
       });
     }
-  }, [updateExternalAnnotation, externalAnnotations, reviewHistory]);
+  }, [updateExternalAnnotation, externalAnnotations, editRestoredContextNote, reviewHistory]);
 
   // selectedAnnotationId is cleared via a functional update (not a captured
   // value): this handler is captured by Pierre slot portals (inline annotation
@@ -3574,8 +3586,10 @@ const ReviewApp: React.FC = () => {
   const handleDeleteAnnotation = useCallback((id: string) => {
     const ann = allAnnotationsRef.current.find(a => a.id === id);
     if (ann?.source) reviewHistory.clear();
-    if (ann?.source && externalAnnotations.some(e => e.id === id)) {
-      deleteExternalAnnotation(id);
+    const liveExternal = ann?.source && externalAnnotations.some(e => e.id === id);
+    if (liveExternal || (ann && isContextAnnotation(ann))) {
+      if (liveExternal) deleteExternalAnnotation(id);
+      else deleteRestoredContextNote(id);
       if (selectedAnnotationIdRef.current === id) {
         selectedAnnotationIdRef.current = null;
         setSelectedAnnotationId(null);
@@ -3599,7 +3613,7 @@ const ReviewApp: React.FC = () => {
         afterSelection,
       });
     }
-  }, [deleteExternalAnnotation, externalAnnotations, reviewHistory]);
+  }, [deleteExternalAnnotation, externalAnnotations, deleteRestoredContextNote, reviewHistory]);
   const livePR = useMemo(() => (prMetadata ? { forge: getPlatformLabel(prMetadata), platform: prMetadata.platform, threads: prContext?.reviewThreads ?? null, load: () => void fetchPRContext() } : null), [prMetadata, prContext, fetchPRContext]);
   const revealLiveLines = useCallback((filePath: string, start: number, end: number, side: 'old' | 'new') => {
     handleScrollToAILines(filePath, start, end, side);
@@ -6791,6 +6805,7 @@ const ReviewApp: React.FC = () => {
               message={draftBanner ? (() => {
                 const parts: string[] = [];
                 if (draftBanner.count > 0) parts.push(`${draftBanner.count} annotation${draftBanner.count !== 1 ? 's' : ''}`);
+                if (draftBanner.contextNoteCount) parts.push(`${draftBanner.contextNoteCount} context note${draftBanner.contextNoteCount !== 1 ? 's' : ''}`);
                 if (draftBanner.viewedCount > 0) parts.push(`${draftBanner.viewedCount} viewed file${draftBanner.viewedCount !== 1 ? 's' : ''}`);
                 return `Found ${parts.join(' and ')} from ${draftBanner.timeAgo}. Would you like to restore them?`;
               })() : ''}

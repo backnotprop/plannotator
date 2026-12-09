@@ -350,7 +350,8 @@ describe('code-review annotation draft persistence', () => {
       await second.rerender(options({ contextNotes: restoredNotes }));
       await second.rerender(options({ contextNotes: [] }));
       await tick(DEBOUNCE_WAIT_MS);
-      expect(loadDraft(DRAFT_KEY)).toBeNull();
+      expect(loadDraft(DRAFT_KEY)).toMatchObject({ contextNotes: [], codeAnnotations: [] });
+      expect(draftCalls.some(call => call.method === 'DELETE')).toBe(false);
     } finally { await second.unmount(); }
   });
 

@@ -199,7 +199,8 @@ export function useCodeAnnotationDraft({
   const persistViewedRef = useRef(persistViewedFiles);
   persistViewedRef.current = persistViewedFiles;
   // Distinguish clearing draft content from a fresh page with nothing to save.
-  const hasHadDraftContentRef = useRef(false);
+  const hasHadAnnotationsRef = useRef(false);
+  const hasHadContextRef = useRef(false);
   // In-place switch bookkeeping (#1590). Every adoptDraftTarget call starts a
   // new switch id; a load that resolves for an older id is ignored. While the
   // current switch's draft load is in flight, autosave skips writing (it
@@ -303,13 +304,13 @@ export function useCodeAnnotationDraft({
     // Viewed files can be seeded from a platform, and ordinary external
     // findings have their own lifecycle. Context is explicit draft content.
     const hasContext = (contextNotes?.length ?? 0) > 0;
-    if (hasContext || annotations.some((a) => !a.source) || descriptionAnnotations.length > 0 || commentAnnotations.length > 0) {
-      hasHadDraftContentRef.current = true;
-    }
+    if (hasContext) hasHadContextRef.current = true;
+    if (annotations.some((a) => !a.source) || descriptionAnnotations.length > 0 || commentAnnotations.length > 0) hasHadAnnotationsRef.current = true;
 
+    const hadContext = hasHadContextRef.current;
     const isEmpty = !hasContext && annotations.length === 0 && descriptionAnnotations.length === 0 && commentAnnotations.length === 0 && (!persistViewedFiles || viewedFiles.size === 0);
     // Leave an unrestored draft alone while this page has never had content.
-    if (isEmpty && !hasHadDraftContentRef.current) return;
+    if (isEmpty && !hasHadAnnotationsRef.current && !hadContext) return;
 
     if (timerRef.current) clearTimeout(timerRef.current);
 
@@ -330,7 +331,9 @@ export function useCodeAnnotationDraft({
       const draftGeneration = draftGenerationRef.current + 1;
       draftGenerationRef.current = draftGeneration;
 
-      if (isEmpty) {
+      // Removing the last context note is a save to this target. A draft
+      // DELETE can also clear other local drafts touched by this page.
+      if (isEmpty && !hadContext) {
         // The user cleared everything (#948). Delete the draft with a generation
         // tombstone so it can't resurface on refresh and a late save can't revive
         // it. Mirrors useAnnotationDraft.persistNow — routed through the draft
@@ -341,7 +344,7 @@ export function useCodeAnnotationDraft({
 
       const payload: DraftData = {
         codeAnnotations: annotations,
-        ...(hasContext && { contextNotes }),
+        ...(hadContext && { contextNotes: contextNotes ?? [] }),
         descriptionAnnotations,
         commentAnnotations,
         ...(persistViewedFiles ? { viewedFiles: [...viewedFiles] } : {}),
@@ -353,6 +356,9 @@ export function useCodeAnnotationDraft({
       };
 
       await transport.save(payload, { keepalive: false });
+      if (!hasContext && seq === switchSeqRef.current && draftGeneration === draftGenerationRef.current && !latestRef.current.contextNotes?.length) {
+        hasHadContextRef.current = false;
+      }
     };
     const save = async () => {
       try { await persist(); } catch (error) {
@@ -411,11 +417,13 @@ export function useCodeAnnotationDraft({
     if (timerRef.current) clearTimeout(timerRef.current);
     pendingSaveRef.current = null;
     const data = draftDataRef.current;
+    const savedContext = readContextNotes(data, latestRef.current.contextNotes !== undefined);
+    if (savedContext.length > 0) hasHadContextRef.current = true;
     setDraftBanner(null);
     draftDataRef.current = null;
     return {
       annotations: data?.codeAnnotations ?? [],
-      contextNotes: readContextNotes(data, latestRef.current.contextNotes !== undefined),
+      contextNotes: savedContext,
       descriptionAnnotations: data?.descriptionAnnotations ?? [],
       commentAnnotations: data?.commentAnnotations ?? [],
       patchChanged: data?.patchChanged === true,
@@ -464,6 +472,8 @@ export function useCodeAnnotationDraft({
       // A restore banner belongs to the target that offered it.
       draftDataRef.current = null;
       setDraftBanner(null);
+      hasHadContextRef.current = false;
+      hasHadAnnotationsRef.current = false;
     }
     // An applied switch supersedes the page-load read (its seq guard drops
     // the result), so it must open autosave itself. A failed/superseded
@@ -507,6 +517,7 @@ export function useCodeAnnotationDraft({
       const fresh = <T extends { id: string }>(items: T[] | undefined) =>
         (Array.isArray(items) ? items : []).filter((item) => !skip.has(item.id));
       const savedContext = readContextNotes(draft, current.contextNotes !== undefined);
+      if (savedContext.length > 0) hasHadContextRef.current = true;
       const items: CodeDraftMergeItems = {
         annotations: fresh(draft.codeAnnotations),
         ...(savedContext.length > 0 && { contextNotes: savedContext }),

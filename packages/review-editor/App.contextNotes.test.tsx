@@ -2,10 +2,8 @@
  * An outside tool's context notes in code review (DOM_TESTS=1, issue #2588):
  * annotations posted to /api/external-annotations with `role: "context"`.
  *
- * Regressions guarded: the notes counted as the reviewer's comments (the
- * review panel's badge), saved in the reviewer's draft, sent back to the agent
- * with the reviewer's feedback, or listed as the reviewer's comments; and the
- * reviewer's own comment, written beside them, left out of any of those.
+ * Context notes survive draft recovery separately from the reviewer's
+ * comments, sidebar count, and submitted feedback.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import React, { act } from "react";
@@ -17,6 +15,7 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
+import type { CodeAnnotation } from "@plannotator/ui/types";
 
 // Vite-only virtual module (`?worker&inline`): stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -53,16 +52,19 @@ const LINE_NOTE = "Retries moved here so the caller stops double counting.";
 const FILE_NOTE = "Split out of the old reader in the design notes.";
 const MINE = "Cap the retries at three.";
 
-const CONTEXT_NOTES = [
+const CONTEXT_NOTES: CodeAnnotation[] = [
   { id: "note-line", type: "comment", scope: "line", filePath: "src/parse.ts", lineStart: 1, lineEnd: 1, side: "new", text: LINE_NOTE, createdAt: 1, source: "why", role: "context" },
   { id: "note-file", type: "comment", scope: "file", filePath: "src/parse.ts", lineStart: 0, lineEnd: 0, side: "new", text: FILE_NOTE, createdAt: 2, source: "why", role: "context" },
 ];
 
+let patchOnScreen = PATCH;
+let snapshotOnScreen = "snap-1";
+
 function diffPayload() {
   return {
-    rawPatch: PATCH,
+    rawPatch: patchOnScreen,
     gitRef: "HEAD",
-    snapshotId: "snap-1",
+    snapshotId: snapshotOnScreen,
     origin: "claude-code",
     diffType: "uncommitted",
     hideWhitespace: false,
@@ -99,8 +101,12 @@ class StubEventSource {
   close(): void {}
 }
 
-let draftPosts: string[] = [];
-let draftOnDisk: unknown = null;
+let draftOnDisk: {
+  codeAnnotations: CodeAnnotation[];
+  contextNotes?: CodeAnnotation[];
+  patchChanged?: boolean;
+  ts: number;
+} | null = null;
 let feedbackPosts: Array<{ feedback?: string; annotations?: Array<{ id?: string; text?: string }> }> = [];
 
 function makeFetch(): typeof fetch {
@@ -113,11 +119,15 @@ function makeFetch(): typeof fetch {
     if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: true });
     if (url.pathname === "/api/ai/capabilities") return Response.json({ available: false, providers: [] });
     if (url.pathname === "/api/draft" && init?.method === "POST") {
-      draftPosts.push(String(init.body));
+      draftOnDisk = JSON.parse(String(init.body));
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/api/draft" && init?.method === "DELETE") {
+      draftOnDisk = null;
       return Response.json({ ok: true });
     }
     if (url.pathname === "/api/draft") {
-      return draftOnDisk ? Response.json(draftOnDisk) : Response.json({ error: "Not found" }, { status: 404 });
+      return draftOnDisk ? Response.json(draftOnDisk) : new Response(null, { status: 204 });
     }
     if (url.pathname === "/api/feedback" && init?.method === "POST") {
       feedbackPosts.push(JSON.parse(String(init.body)));
@@ -207,14 +217,23 @@ async function addGeneralComment(text: string): Promise<void> {
   await settle();
 }
 
+async function restore(): Promise<void> {
+  const restoreButton = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Restore");
+  await waitFor(() => !!restoreButton(), 20);
+  expect(restoreButton()).toBeDefined();
+  await act(async () => restoreButton()!.click());
+  await settle();
+}
+
 afterEach(async () => {
   toast.dismiss();
   await unmount();
   globalThis.fetch = originalFetch;
   globalThis.EventSource = originalEventSource;
   memory.clear();
-  draftPosts = [];
   draftOnDisk = null;
+  patchOnScreen = PATCH;
+  snapshotOnScreen = "snap-1";
   feedbackPosts = [];
   streams.length = 0;
   resetStorageBackend();
@@ -231,7 +250,7 @@ const primaryButton = () => document.querySelector<HTMLButtonElement>("[data-dec
 const sidebar = () => document.querySelector<HTMLElement>("[data-add-general-comment]")?.closest<HTMLElement>("aside") ?? null;
 
 describe.if(hasDom)("an outside tool's context notes in code review", () => {
-  test("are not counted, listed, saved or sent as the reviewer's comments; the reviewer's own comment is", async () => {
+  test("restore beside the diff and stay out of the reviewer's comments and feedback", async () => {
     seedEarlierChainSeen();
     await mount();
     expect(annotationStreams().length).toBeGreaterThan(0);
@@ -251,9 +270,18 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     expect(listed).not.toContain(LINE_NOTE);
     expect(listed).not.toContain(FILE_NOTE);
 
-    await waitFor(() => draftPosts.some((body) => body.includes(MINE)));
-    expect(draftPosts.some((body) => body.includes(MINE))).toBe(true);
-    expect(draftPosts.some((body) => body.includes(LINE_NOTE) || body.includes(FILE_NOTE))).toBe(false);
+    await waitFor(() => draftOnDisk?.codeAnnotations.some(note => note.text === MINE) === true);
+    expect(draftOnDisk?.codeAnnotations.map(note => note.text)).toEqual([MINE]);
+    expect(draftOnDisk?.contextNotes?.map(note => note.text)).toEqual([LINE_NOTE, FILE_NOTE]);
+
+    await unmount();
+    streams.length = 0;
+    await mount();
+    await restore();
+    await waitFor(() => !!document.body.textContent?.includes(LINE_NOTE) && !!document.body.textContent?.includes(FILE_NOTE), 20);
+    expect(document.body.textContent).toContain(LINE_NOTE);
+    expect(document.body.textContent).toContain(FILE_NOTE);
+    expect(badge()?.textContent).toBe("1");
 
     await act(async () => primaryButton()!.click());
     await waitFor(() => feedbackPosts.length > 0);
@@ -263,6 +291,57 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     expect(sent.feedback).not.toContain(LINE_NOTE);
     expect(sent.feedback).not.toContain(FILE_NOTE);
     expect(sent.annotations?.map((a) => a.text)).toEqual([MINE]);
+  }, 20_000);
+
+  test("restores context alone without duplicating a live copy or reviving it after removal", async () => {
+    seedEarlierChainSeen();
+    draftOnDisk = { codeAnnotations: [], contextNotes: [CONTEXT_NOTES[1]], ts: Date.now() };
+    await mount();
+    expect(document.body.textContent).toContain("1 context note");
+    await restore();
+    expect(badge()).toBeNull();
+    expect(document.body.textContent).toContain(FILE_NOTE);
+
+    const liveNote = { ...CONTEXT_NOTES[1], id: "live-file-note" };
+    await streamEvent({ type: "snapshot", annotations: [liveNote] });
+    expect(document.body.textContent?.split(FILE_NOTE)).toHaveLength(2);
+    await streamEvent({ type: "remove", ids: [liveNote.id] });
+    expect(document.body.textContent).not.toContain(FILE_NOTE);
+    await waitFor(() => draftOnDisk?.contextNotes?.length === 0);
+    expect(draftOnDisk?.contextNotes).toEqual([]);
+  }, 20_000);
+
+  test("keeps file context while dropping a saved line note whose anchor changed", async () => {
+    seedEarlierChainSeen();
+    await mount();
+    await streamEvent({ type: "snapshot", annotations: CONTEXT_NOTES });
+    await waitFor(() => draftOnDisk?.contextNotes?.length === 2);
+    expect(draftOnDisk?.contextNotes?.[0]).toMatchObject({ anchorText: "b", anchorSnapshot: "snap-1" });
+    await unmount();
+
+    draftOnDisk = { ...draftOnDisk!, patchChanged: true };
+    patchOnScreen = PATCH.replace("+b", "+different");
+    snapshotOnScreen = "snap-2";
+    streams.length = 0;
+    await mount();
+    await restore();
+    await waitFor(() => !!document.body.textContent?.includes(FILE_NOTE), 20);
+    expect(document.body.textContent).toContain(FILE_NOTE);
+    expect(document.body.textContent).not.toContain(LINE_NOTE);
+    await waitFor(() => draftOnDisk?.contextNotes?.length === 1);
+    expect(draftOnDisk?.contextNotes?.map(note => note.text)).toEqual([FILE_NOTE]);
+  }, 20_000);
+
+  test("clears a context-only draft when none of its line anchors can be restored", async () => {
+    seedEarlierChainSeen();
+    draftOnDisk = {
+      codeAnnotations: [], contextNotes: [CONTEXT_NOTES[0]], patchChanged: true, ts: Date.now(),
+    };
+    await mount();
+    await restore();
+    await waitFor(() => draftOnDisk?.contextNotes?.length === 0);
+    expect(draftOnDisk?.contextNotes).toEqual([]);
+    expect(document.body.textContent).not.toContain(LINE_NOTE);
   }, 20_000);
 
   test("a context note does not hide the same tool's comment restored from the draft on the same lines", async () => {
@@ -275,11 +354,7 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
       ts: Date.now(),
     };
     await mount();
-    await waitFor(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Restore"), 20);
-    const restore = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Restore");
-    expect(restore).toBeDefined();
-    await act(async () => restore!.click());
-    await settle();
+    await restore();
     expect(badge()?.textContent).toBe("1");
 
     // Same source, type, file, lines and side as the restored comment, but a context note.
