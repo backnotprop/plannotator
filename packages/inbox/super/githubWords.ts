@@ -30,7 +30,8 @@ export function githubSays(gh: InboxSuperGitHubStatus): { words: string; action:
     case 'rate_limited':
       return { words: W.ghWait(clockTime(gh.retry_at)), action: null };
     default:
-      return { words: gh.error?.trim() || W.ghError, action: 'check' };
+      // GitHub's own error text is for the debug log, never the line (the owner's words: plain, no HTTP codes).
+      return { words: W.ghError, action: 'check' };
   }
 }
 

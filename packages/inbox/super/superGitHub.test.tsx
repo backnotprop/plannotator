@@ -153,7 +153,7 @@ test.skipIf(!hasDom)('each GitHub state says its own words, with at most one act
     [{ connected: false, state: 'token_rejected', via: 'gh' }, W.ghRejected, 'check'],
     [{ connected: false, state: 'token_rejected', via: 'env' }, W.ghRejectedEnv, 'check'],
     [{ connected: true, state: 'rate_limited', via: 'gh', retry_at: inTenMinutes }, W.ghWait(clockTime(inTenMinutes)), null],
-    [{ connected: true, state: 'error', via: 'gh', error: 'GitHub answered 502.' }, 'GitHub answered 502.', 'check'],
+    [{ connected: true, state: 'error', via: 'gh', error: 'GitHub answered 502.' }, W.ghError, 'check'],
   ];
   for (const [status, words, action] of states) {
     await act(async () => closeSuperDialog());
