@@ -80,6 +80,8 @@ interface PersistedThreadState {
   counts: InboxSuperCountEntry;
   today_day: string;
   keys: Record<string, InboxSuperKeyState>;
+  /** Dedicated map for `entity:*` thread links (`grouping: "per_entity"`), isolated from item-key eviction. */
+  entity_keys: Record<string, InboxSuperKeyState>;
   pending: InboxSuperPendingEntry[];
 }
 
@@ -113,6 +115,7 @@ const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const DEFAULT_RETENTION_DAYS = 30;
 const MAX_KEYS_PER_SUPER = 1_500;
+const MAX_ENTITY_KEYS_PER_SUPER = 5_000;
 const TAIL_CHUNK_BYTES = 64 * 1024;
 
 function utcDayOf(iso: string): string {
@@ -231,6 +234,7 @@ export function createDayFileSuperLedger(
       counts: emptySuperCounts(),
       today_day: day,
       keys: {},
+      entity_keys: {},
       pending: [],
     };
     const path = statePathOf(superThreadId);
@@ -255,6 +259,9 @@ export function createDayFileSuperLedger(
           if (parsed.keys && typeof parsed.keys === "object" && !Array.isArray(parsed.keys)) {
             blank.keys = parsed.keys;
           }
+          if (parsed.entity_keys && typeof parsed.entity_keys === "object" && !Array.isArray(parsed.entity_keys)) {
+            blank.entity_keys = parsed.entity_keys;
+          }
           if (Array.isArray(parsed.pending)) blank.pending = parsed.pending;
         }
       } catch {
@@ -271,17 +278,19 @@ export function createDayFileSuperLedger(
     writeAtomicPrivate(statePathOf(superThreadId), `${JSON.stringify(state)}\n`);
   };
 
-  const trimKeys = (state: PersistedThreadState): void => {
-    const names = Object.keys(state.keys);
-    if (names.length <= maxKeys) return;
-    const drop = names.length - maxKeys;
-    for (let i = 0; i < drop; i++) delete state.keys[names[i]!];
+  const trimMap = (map: Record<string, InboxSuperKeyState>, limit: number): void => {
+    const names = Object.keys(map);
+    if (names.length <= limit) return;
+    const drop = names.length - limit;
+    for (let i = 0; i < drop; i++) delete map[names[i]!];
   };
 
   const setKey = (state: PersistedThreadState, externalKey: string, value: InboxSuperKeyState): void => {
-    if (Object.hasOwn(state.keys, externalKey)) delete state.keys[externalKey];
-    state.keys[externalKey] = value;
-    trimKeys(state);
+    const isEntity = externalKey.startsWith("entity:");
+    const target = isEntity ? state.entity_keys : state.keys;
+    if (Object.hasOwn(target, externalKey)) delete target[externalKey];
+    target[externalKey] = value;
+    trimMap(target, isEntity ? MAX_ENTITY_KEYS_PER_SUPER : maxKeys);
   };
 
   const loadSources = (): void => {
@@ -388,13 +397,17 @@ export function createDayFileSuperLedger(
 
     lookupKey(superThreadId, externalKey) {
       const state = loadState(superThreadId);
-      const found = state.keys[externalKey];
+      const found = externalKey.startsWith("entity:")
+        ? (state.entity_keys[externalKey] ?? state.keys[externalKey])
+        : state.keys[externalKey];
       return found ? { ...found } : null;
     },
 
     linkSurfaced(superThreadId, externalKey, threadId, messageId, version) {
       const state = loadState(superThreadId);
-      const prev = state.keys[externalKey];
+      const prev = externalKey.startsWith("entity:")
+        ? (state.entity_keys[externalKey] ?? state.keys[externalKey])
+        : state.keys[externalKey];
       setKey(state, externalKey, {
         version: version ?? prev?.version,
         count: prev?.count ?? 1,

@@ -107,7 +107,7 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
-const COMPOSIO_ACCOUNTS_CACHE_MS = 6 * 60 * 60 * 1000;
+const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
 const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
 const COMPOSIO_MAX_BACKOFF_SECONDS = 1_800;
@@ -1413,17 +1413,17 @@ export function createInboxSuperThreads(deps: {
   const listComposioToolkitOptions = async (toolkit: string, fresh = false): Promise<InboxComposioToolkitOptions> => {
     const slug = toolkit.trim().toLowerCase();
     const accountsRes = await fetchComposioAccountsCached(fresh);
-    if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
+    if (!accountsRes.ok) {
       return {
         toolkit: slug,
         label: "Scope",
         options: [],
         supported: false,
-        error: accountsRes.error ?? "Composio is not connected.",
+        error: accountsRes.error ?? "Could not reach Composio.",
         error_code: accountsRes.errorCode ?? "error",
       };
     }
-    const rows = accountsRes.ok ? accountsRes.data ?? [] : [];
+    const rows = accountsRes.data ?? [];
     const activeAccount =
       rows.find((a) => a.toolkit.toLowerCase() === slug && (a.connection_state ?? classifyComposioAccountStatus(a.status)) === "connected") ??
       null;

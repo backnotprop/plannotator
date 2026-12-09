@@ -15,7 +15,7 @@
  * - External URLs are validated strictly to `https://` (dropping `javascript:`, `data:`, `http:`, etc.).
  * - Events are strictly scoped to this computer's Composio `user_id` / active `connected_account_id`s.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
@@ -53,7 +53,8 @@ export type ComposioErrorCode =
   | "http_error"
   | "invalid_toolkit"
   | "not_connected"
-  | "connection_expired";
+  | "connection_expired"
+  | "execute_failed";
 
 export interface ComposioRawTriggerLog {
   id: string;
@@ -299,8 +300,8 @@ const SAFE_ACCOUNT_LABEL_KEYS = [
   "domain",
 ] as const;
 
-/** Extract a safe non-secret account/workspace label from a Composio connected account row. */
-export function extractComposioAccountLabel(row: Record<string, unknown>, toolkit: string): string | undefined {
+/** Extract a safe non-secret account/workspace label from a Composio connected account row (generic across all apps). */
+export function extractComposioAccountLabel(row: Record<string, unknown>, _toolkit?: string): string | undefined {
   const containers = [
     row,
     asObj(row.meta),
@@ -311,43 +312,15 @@ export function extractComposioAccountLabel(row: Record<string, unknown>, toolki
     asObj(row.connectionParams),
     asObj(row.params),
   ];
-  let base = "";
   for (const obj of containers) {
     for (const key of SAFE_ACCOUNT_LABEL_KEYS) {
       const val = obj[key];
       if (typeof val === "string" && val.trim()) {
-        base = val.trim();
-        break;
+        return sanitizePlainText(val.trim(), 80) || undefined;
       }
     }
-    if (base) break;
   }
-  if (!base) return undefined;
-
-  if (toolkit.trim().toLowerCase() === "stripe") {
-    let livemode: boolean | undefined;
-    for (const obj of containers) {
-      if (typeof obj.livemode === "boolean") {
-        livemode = obj.livemode;
-        break;
-      }
-      if (typeof obj.mode === "string") {
-        const mode = obj.mode.trim().toLowerCase();
-        if (mode === "live") {
-          livemode = true;
-          break;
-        }
-        if (mode === "test") {
-          livemode = false;
-          break;
-        }
-      }
-    }
-    if (livemode === true && !/\blive\b/i.test(base)) base = `${base} live`;
-    else if (livemode === false && !/\btest\b/i.test(base)) base = `${base} test`;
-  }
-
-  return sanitizePlainText(base, 80) || undefined;
+  return undefined;
 }
 
 const SKIPPED_CONFIG_FIELD_KEYS: ReadonlySet<string> = new Set([
@@ -494,6 +467,23 @@ function firstStr(...values: unknown[]): string {
     if (typeof v === "string" && v.trim()) return v.trim();
   }
   return "";
+}
+
+/** Like `firstStr`, but also accepts finite numeric IDs (e.g. Zendesk `view_id: 101`) stringified cleanly. */
+function firstId(...values: unknown[]): string {
+  for (const v of values) {
+    if (typeof v === "string" && v.trim()) return v.trim();
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  }
+  return "";
+}
+
+/** Collision-free entity key segment: keeps short keys readable and adds an 8-char hash when truncating long ones. */
+function stableEntityPart(raw: string, maxLen = 64): string {
+  const clean = sanitizePlainText(raw.trim().toLowerCase(), 240);
+  if (clean.length <= maxLen) return clean;
+  const hash = createHash("sha256").update(clean).digest("hex").slice(0, 8);
+  return `${clean.slice(0, Math.max(8, maxLen - 9))}_${hash}`;
 }
 
 function parseMaybeJsonObject(value: unknown): Record<string, unknown> {
@@ -701,7 +691,8 @@ function normalizeSlackEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     lines.push("", `[Open in Slack](${permalink})`);
   }
 
-  const entityId = isDm ? sender || channelId : channelId || channelName;
+  // Group Slack DMs by the stable DM channel ID (falling back to sender only if channel ID is absent).
+  const entityId = isDm ? channelId || sender : channelId || channelName;
   const entityLabel = isDm ? sender || "Direct message" : place;
 
   return {
@@ -718,7 +709,7 @@ function normalizeSlackEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     reason: log.trigger_slug.toLowerCase(),
     ...(entityId
       ? {
-          entity_key: `composio:slack:${isDm ? "dm" : "channel"}:${sanitizePlainText(entityId.toLowerCase(), 64)}`,
+          entity_key: `composio:slack:${isDm ? "dm" : "channel"}:${stableEntityPart(entityId)}`,
           entity_label: sanitizePlainText(entityLabel, 80),
         }
       : {}),
@@ -864,8 +855,7 @@ function normalizeGmailEvent(log: ComposioRawTriggerLog, toolkitName: string): I
   const emailMatch = sender.match(/<([^<>\s]+@[^<>\s]+)>/);
   const senderEmail = (emailMatch ? emailMatch[1] : sender.includes("@") ? sender : "").trim().toLowerCase();
   const senderDisplay = emailMatch ? sender.slice(0, emailMatch.index).replace(/^["']|["']$/g, "").trim() : "";
-  const entityId = senderEmail || sender.toLowerCase();
-  const entityLabel = senderDisplay || senderEmail || sender;
+  const entityLabel = senderDisplay || senderEmail;
 
   return {
     source: "gmail",
@@ -879,9 +869,9 @@ function normalizeGmailEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     ...(url ? { url } : {}),
     occurred_at: log.timestamp,
     reason: log.trigger_slug.toLowerCase(),
-    ...(entityId
+    ...(senderEmail
       ? {
-          entity_key: `composio:gmail:sender:${sanitizePlainText(entityId, 80)}`,
+          entity_key: `composio:gmail:sender:${stableEntityPart(senderEmail)}`,
           entity_label: sanitizePlainText(entityLabel, 80),
         }
       : {}),
@@ -985,12 +975,12 @@ function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string;
   // 1. Customer (Stripe payments/disputes/subscriptions, billing, e-commerce, support)
   const custObj = asObj(record.customer ?? p.customer);
   const billingObj = asObj(record.billing_details ?? p.billing_details);
-  const customerId = firstStr(
+  const customerId = firstId(
     record.customer_id,
-    typeof record.customer === "string" ? record.customer : "",
+    typeof record.customer === "string" || typeof record.customer === "number" ? record.customer : "",
     custObj.id,
     p.customer_id,
-    typeof p.customer === "string" ? p.customer : "",
+    typeof p.customer === "string" || typeof p.customer === "number" ? p.customer : "",
   );
   const customerName = firstStr(
     record.customer_name,
@@ -1006,17 +996,17 @@ function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string;
     p.customer_email,
   );
   if (customerId || customerEmail || customerName) {
-    const keyPart = (customerId || customerEmail || customerName).toLowerCase();
+    const keyPart = customerId || customerEmail || customerName;
     const label = customerName || customerEmail || customerId;
     return {
-      entity_key: `composio:${slug}:customer:${sanitizePlainText(keyPart, 80)}`,
+      entity_key: `composio:${slug}:customer:${stableEntityPart(keyPart)}`,
       entity_label: sanitizePlainText(label, 80),
     };
   }
 
   // 2. Organization / Company / Account (Zendesk, HubSpot, Salesforce, Intercom, CRM)
   const orgObj = asObj(record.organization ?? p.organization ?? record.company ?? p.company ?? record.account ?? p.account);
-  const orgId = firstStr(
+  const orgId = firstId(
     record.organization_id,
     p.organization_id,
     record.company_id,
@@ -1036,16 +1026,16 @@ function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string;
     orgObj.domain,
   );
   if (orgId || orgName) {
-    const keyPart = (orgId || orgName).toLowerCase();
+    const keyPart = orgId || orgName;
     return {
-      entity_key: `composio:${slug}:org:${sanitizePlainText(keyPart, 80)}`,
+      entity_key: `composio:${slug}:org:${stableEntityPart(keyPart)}`,
       entity_label: sanitizePlainText(orgName || orgId, 80),
     };
   }
 
   // 3. Requester / Contact / Lead / Client (Zendesk, Intercom, HubSpot, Freshdesk)
   const contactObj = asObj(record.requester ?? p.requester ?? record.contact ?? p.contact ?? record.lead ?? p.lead ?? record.client ?? p.client);
-  const contactId = firstStr(
+  const contactId = firstId(
     record.requester_id,
     p.requester_id,
     record.contact_id,
@@ -1068,29 +1058,29 @@ function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string;
     contactObj.email,
   );
   if (contactId || contactEmail || contactName) {
-    const keyPart = (contactId || contactEmail || contactName).toLowerCase();
+    const keyPart = contactId || contactEmail || contactName;
     return {
-      entity_key: `composio:${slug}:contact:${sanitizePlainText(keyPart, 80)}`,
+      entity_key: `composio:${slug}:contact:${stableEntityPart(keyPart)}`,
       entity_label: sanitizePlainText(contactName || contactEmail || contactId, 80),
     };
   }
 
   // 4. Calendar / Organizer (Google Calendar, Outlook Calendar)
   const organizerObj = asObj(record.organizer ?? p.organizer ?? record.creator ?? p.creator);
-  const calendarId = firstStr(record.calendar_id, record.calendarId, p.calendar_id, p.calendarId);
+  const calendarId = firstId(record.calendar_id, record.calendarId, p.calendar_id, p.calendarId);
   const calendarName = firstStr(record.calendar_name, record.calendarName, p.calendar_name, p.calendarName);
   const organizerName = firstStr(organizerObj.displayName, organizerObj.name, organizerObj.email);
   if (calendarId || calendarName || organizerName) {
-    const keyPart = firstStr(calendarId, organizerObj.email, calendarName, organizerName).toLowerCase();
+    const keyPart = firstId(calendarId, organizerObj.email, calendarName, organizerName);
     return {
-      entity_key: `composio:${slug}:calendar:${sanitizePlainText(keyPart, 80)}`,
+      entity_key: `composio:${slug}:calendar:${stableEntityPart(keyPart)}`,
       entity_label: sanitizePlainText(calendarName || organizerName || calendarId, 80),
     };
   }
 
   // 5. Project / Workspace / Team / Repository fallback
   const containerObj = asObj(record.project ?? p.project ?? record.team ?? p.team ?? record.workspace ?? p.workspace ?? record.repository ?? p.repository);
-  const containerId = firstStr(
+  const containerId = firstId(
     record.project_key,
     record.project_id,
     p.project_key,
@@ -1113,9 +1103,9 @@ function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string;
     containerObj.full_name,
   );
   if (containerId || containerName) {
-    const keyPart = (containerId || containerName).toLowerCase();
+    const keyPart = containerId || containerName;
     return {
-      entity_key: `composio:${slug}:scope:${sanitizePlainText(keyPart, 80)}`,
+      entity_key: `composio:${slug}:scope:${stableEntityPart(keyPart)}`,
       entity_label: sanitizePlainText(containerName || containerId, 80),
     };
   }
@@ -1123,37 +1113,109 @@ function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string;
   return null;
 }
 
-/** Client-side scope matching for `filters.scope_values` (calendars, views, channels, projects, teams, accounts). */
-function matchesScopeValues(log: ComposioRawTriggerLog, scopeValues?: readonly string[]): boolean {
+const SCOPE_CONFIG_KEY_RE = /(?:calendar|view|channel|project|team|account|org|organization|workspace|board|queue|repo)/i;
+
+function triggerConfigHasScope(config?: Record<string, unknown>): boolean {
+  if (!config) return false;
+  for (const [k, v] of Object.entries(config)) {
+    if (!SCOPE_CONFIG_KEY_RE.test(k)) continue;
+    if (typeof v === "string" && v.trim()) return true;
+    if (typeof v === "number" && Number.isFinite(v)) return true;
+    if (Array.isArray(v) && v.length > 0) return true;
+  }
+  return false;
+}
+
+function scopeCandidatesForToolkit(toolkit: string, log: ComposioRawTriggerLog): string[] {
+  const p = log.payload;
+  const obj = asObj(p.object);
+  const ticket = asObj(p.ticket);
+  const issue = asObj(p.issue);
+  const fields = asObj(issue.fields ?? p.fields);
+
+  let raw: string[];
+  switch (toolkit.trim().toLowerCase()) {
+    case "googlecalendar":
+      raw = [
+        firstId(p.calendar_id, p.calendarId, obj.calendar_id),
+        firstStr(p.calendar_name, p.calendarName, obj.calendar_name),
+      ];
+      break;
+    case "zendesk":
+      raw = [
+        firstId(p.view_id, p.viewId, obj.view_id, ticket.view_id),
+        firstStr(p.view_name, p.viewName, obj.view_name, ticket.view_name),
+      ];
+      break;
+    case "slack":
+      raw = [
+        firstId(p.channel, p.channel_id, asObj(p.channel).id),
+        firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, ""),
+      ];
+      break;
+    case "jira":
+      raw = [
+        firstId(p.project_key, p.project_id, asObj(fields.project).key, asObj(fields.project).id, asObj(p.project).key, asObj(p.project).id),
+        firstStr(p.project_name, asObj(fields.project).name, asObj(p.project).name),
+      ];
+      break;
+    case "linear":
+      raw = [
+        firstId(p.team_id, p.team_key, asObj(issue.team).id, asObj(issue.team).key, asObj(p.team).id, asObj(p.team).key),
+        firstStr(p.team_name, asObj(issue.team).name, asObj(p.team).name),
+      ];
+      break;
+    case "stripe":
+      raw = [firstId(p.account_id, p.account, obj.account_id, obj.account)];
+      break;
+    default:
+      raw = [
+        firstId(p.calendar_id, p.calendarId, obj.calendar_id),
+        firstStr(p.calendar_name, p.calendarName, obj.calendar_name),
+        firstId(p.view_id, p.viewId, obj.view_id, ticket.view_id),
+        firstStr(p.view_name, p.viewName, obj.view_name, ticket.view_name),
+        firstId(p.channel, p.channel_id, asObj(p.channel).id),
+        firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, ""),
+        firstId(p.project_key, p.project_id, asObj(fields.project).key, asObj(fields.project).id, asObj(p.project).key, asObj(p.project).id),
+        firstStr(p.project_name, asObj(fields.project).name, asObj(p.project).name),
+        firstId(p.team_id, p.team_key, asObj(issue.team).id, asObj(issue.team).key, asObj(p.team).id, asObj(p.team).key),
+        firstStr(p.team_name, asObj(issue.team).name, asObj(p.team).name),
+        firstId(p.account_id, p.account, obj.account_id, obj.account),
+        firstId(p.organization_id, asObj(p.organization).id, ticket.organization_id),
+        firstStr(p.organization_name, asObj(p.organization).name),
+        firstId(p.workspace_id, asObj(p.workspace).id),
+        firstStr(p.workspace_name, asObj(p.workspace).name),
+        firstId(p.board_id, p.queue_id),
+        firstStr(p.repository, p.repo),
+      ];
+      break;
+  }
+  return raw.map((c) => c.trim().toLowerCase()).filter(Boolean);
+}
+
+/**
+ * Client-side scope matching for `filters.scope_values` (calendars, views, channels, projects, teams, accounts).
+ * - Handles both string and numeric IDs (e.g. Zendesk `view_id: 101`).
+ * - Skips client-side filtering when `trigger.config` already scopes the trigger server-side at Composio.
+ * - Lets events through when the upstream webhook payload carries no scope field for this toolkit (so apps
+ *   whose payloads omit e.g. `view_id` never silently drop every event).
+ */
+function matchesScopeValues(log: ComposioRawTriggerLog, trigger: InboxSuperComposioTrigger): boolean {
+  const scopeValues = trigger.filters?.scope_values;
   if (!scopeValues || scopeValues.length === 0) return true;
+  if (triggerConfigHasScope(trigger.config)) return true;
   const allowed = new Set(scopeValues.map((v) => v.trim().replace(/^#/, "").toLowerCase()).filter(Boolean));
   if (allowed.size === 0) return true;
 
-  const p = log.payload;
-  const obj = asObj(p.object);
-  const issue = asObj(p.issue);
-  const fields = asObj(issue.fields ?? p.fields);
-  const candidates = [
-    log.connected_account_id ?? "",
-    firstStr(p.calendar_id, p.calendarId, obj.calendar_id),
-    firstStr(p.calendar_name, p.calendarName, obj.calendar_name),
-    firstStr(p.view_id, p.viewId, obj.view_id),
-    firstStr(p.view_name, p.viewName, obj.view_name),
-    firstStr(p.channel, p.channel_id, asObj(p.channel).id),
-    firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, ""),
-    firstStr(p.project_key, p.project_id, asObj(fields.project).key, asObj(fields.project).id, asObj(p.project).key, asObj(p.project).id),
-    firstStr(p.project_name, asObj(fields.project).name, asObj(p.project).name),
-    firstStr(p.team_id, p.team_key, asObj(issue.team).id, asObj(issue.team).key, asObj(p.team).id, asObj(p.team).key),
-    firstStr(p.team_name, asObj(issue.team).name, asObj(p.team).name),
-    firstStr(p.account_id, p.account, obj.account_id, obj.account),
-    firstStr(p.organization_id, p.organization_name, asObj(p.organization).id, asObj(p.organization).name),
-    firstStr(p.workspace_id, p.workspace_name, asObj(p.workspace).id, asObj(p.workspace).name),
-    firstStr(p.board_id, p.queue_id, p.repository, p.repo),
-  ]
-    .map((c) => c.trim().toLowerCase())
-    .filter(Boolean);
+  const payloadCandidates = scopeCandidatesForToolkit(trigger.toolkit, log);
+  if (payloadCandidates.length === 0) {
+    return true;
+  }
 
-  return candidates.some((c) => allowed.has(c));
+  const allCandidates = log.connected_account_id
+    ? [...payloadCandidates, log.connected_account_id.trim().toLowerCase()]
+    : payloadCandidates;
+  return allCandidates.some((c) => allowed.has(c));
 }
 
 /** Generic "Any App" normalizer handling every Composio toolkit cleanly and safely. */
@@ -1265,7 +1327,7 @@ export function filterComposioEvents(
     if (targetToolkit === "linear" && !matchesLinearFilters(log, trigger.filters)) continue;
     if (targetToolkit === "gmail" && !matchesGmailFilters(log, trigger.filters)) continue;
     if (targetToolkit === "jira" && !matchesJiraFilters(log, trigger.filters)) continue;
-    if (!matchesScopeValues(log, trigger.filters?.scope_values)) continue;
+    if (!matchesScopeValues(log, trigger)) continue;
 
     out.push(normalizeComposioEvent(log, trigger.toolkit_name));
   }
@@ -1381,8 +1443,35 @@ interface ReadOnlyScopeFetcher {
   /** Strictly allowlisted read-only Composio tool slug. */
   toolSlug: string;
   label: string;
-  configKey: string;
-  extract: (payload: unknown) => InboxComposioScopeOption[];
+  /** Dot-paths or keys to inspect for an array of rows under the unwrapped execute payload. */
+  listPaths?: readonly string[];
+  /** For single-object responses (e.g. account retrieval), optional nested object key. */
+  singleObjectKey?: string;
+  /** Dot-paths or keys to extract the option value (string or finite number). */
+  idKeys: readonly string[];
+  /** Dot-paths or keys to extract the display label. */
+  labelKeys: readonly string[];
+  /** Dot-paths or keys to extract an optional secondary detail string. */
+  detailKeys?: readonly string[];
+  /** Optional prefix ensured on labels (e.g. `#` for chat channels). */
+  labelPrefix?: string;
+  /** Optional boolean field marking the default option. */
+  defaultFlagKey?: string;
+  defaultDetail?: string;
+  /** Optional boolean field distinguishing Private vs Public items. */
+  privateFlagKey?: string;
+  /** When true on a single-object response, mark the option as default. */
+  singleIsDefault?: boolean;
+}
+
+function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
+  if (!path.includes(".")) return obj[path];
+  let cur: unknown = obj;
+  for (const part of path.split(".")) {
+    if (!cur || typeof cur !== "object" || Array.isArray(cur)) return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
 }
 
 function unwrapExecuteData(payload: unknown): Record<string, unknown> {
@@ -1396,10 +1485,17 @@ function unwrapExecuteData(payload: unknown): Record<string, unknown> {
   return Object.keys(respData).length > 0 ? respData : root;
 }
 
-function arrayField(obj: Record<string, unknown>, ...keys: string[]): unknown[] {
-  for (const key of keys) {
-    const val = obj[key];
+function resolveOptionRows(payload: unknown, spec: ReadOnlyScopeFetcher): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  const obj = unwrapExecuteData(payload);
+  for (const path of spec.listPaths ?? []) {
+    const val = getNestedValue(obj, path);
     if (Array.isArray(val)) return val;
+  }
+  if (spec.singleObjectKey !== undefined) {
+    const nested = spec.singleObjectKey ? asObj(getNestedValue(obj, spec.singleObjectKey)) : {};
+    const target = Object.keys(nested).length > 0 ? nested : obj;
+    return Object.keys(target).length > 0 ? [target] : [];
   }
   return [];
 }
@@ -1424,155 +1520,94 @@ function cleanScopeOptions(raw: InboxComposioScopeOption[]): InboxComposioScopeO
   return out;
 }
 
+function extractScopeOptions(payload: unknown, spec: ReadOnlyScopeFetcher): InboxComposioScopeOption[] {
+  const rows = resolveOptionRows(payload, spec);
+  const raw: InboxComposioScopeOption[] = [];
+  for (const entry of rows) {
+    const row = asObj(entry);
+    const id = firstId(...spec.idKeys.map((k) => getNestedValue(row, k)));
+    const rawLabel = firstStr(...spec.labelKeys.map((k) => getNestedValue(row, k)), id);
+    const value = id || rawLabel;
+    if (!value) continue;
+    const cleanedLabel = spec.labelPrefix ? rawLabel.replace(new RegExp(`^${spec.labelPrefix}+`), "") : rawLabel;
+    const label = spec.labelPrefix && cleanedLabel ? `${spec.labelPrefix}${cleanedLabel}` : cleanedLabel || value;
+
+    const isDefault = Boolean((spec.defaultFlagKey && row[spec.defaultFlagKey] === true) || spec.singleIsDefault);
+    let detail = "";
+    if (isDefault && spec.defaultDetail) {
+      detail = spec.defaultDetail;
+    } else if (spec.privateFlagKey) {
+      detail = row[spec.privateFlagKey] === true ? "Private" : "Public";
+    } else if (spec.detailKeys && spec.detailKeys.length > 0) {
+      const candidate = firstStr(...spec.detailKeys.map((k) => getNestedValue(row, k)));
+      if (candidate && candidate !== label) detail = candidate;
+    }
+    raw.push({
+      value,
+      label,
+      ...(detail ? { detail } : {}),
+      ...(isDefault ? { is_default: true } : {}),
+    });
+  }
+  return cleanScopeOptions(raw);
+}
+
 /**
  * Strictly allowlisted read-only Composio actions for populating per-app scope pickers
- * (never executes arbitrary or mutating tools).
+ * (never executes arbitrary or mutating tools). `config_key` is derived from Composio's
+ * live trigger `config_schema` rather than guessed here.
  */
 const READ_ONLY_SCOPE_FETCHERS: Readonly<Record<string, ReadOnlyScopeFetcher>> = {
   googlecalendar: {
     toolSlug: "GOOGLECALENDAR_LIST_CALENDARS",
     label: "Calendar",
-    configKey: "calendar_id",
-    extract(payload) {
-      const obj = unwrapExecuteData(payload);
-      const list = Array.isArray(payload) ? payload : arrayField(obj, "items", "calendars", "data");
-      const raw: InboxComposioScopeOption[] = [];
-      for (const entry of list) {
-        const row = asObj(entry);
-        const id = firstStr(row.id, row.calendarId);
-        const summary = firstStr(row.summaryOverride, row.summary, row.name, id);
-        if (!id) continue;
-        const primary = row.primary === true;
-        const role = firstStr(row.accessRole);
-        raw.push({
-          value: id,
-          label: summary,
-          ...(primary ? { detail: "Primary", is_default: true } : role ? { detail: role } : {}),
-        });
-      }
-      return cleanScopeOptions(raw);
-    },
+    listPaths: ["items", "calendars", "data"],
+    idKeys: ["id", "calendarId"],
+    labelKeys: ["summaryOverride", "summary", "name"],
+    detailKeys: ["accessRole"],
+    defaultFlagKey: "primary",
+    defaultDetail: "Primary",
   },
   zendesk: {
     toolSlug: "ZENDESK_LIST_VIEWS",
     label: "View",
-    configKey: "view_id",
-    extract(payload) {
-      const obj = unwrapExecuteData(payload);
-      const list = Array.isArray(payload) ? payload : arrayField(obj, "views", "items", "data");
-      const raw: InboxComposioScopeOption[] = [];
-      for (const entry of list) {
-        const row = asObj(entry);
-        const id = typeof row.id === "number" ? String(row.id) : firstStr(row.id);
-        const title = firstStr(row.title, row.name, id);
-        if (!id) continue;
-        const desc = firstStr(row.description);
-        raw.push({
-          value: id,
-          label: title,
-          ...(desc ? { detail: desc } : {}),
-        });
-      }
-      return cleanScopeOptions(raw);
-    },
+    listPaths: ["views", "items", "data"],
+    idKeys: ["id"],
+    labelKeys: ["title", "name"],
+    detailKeys: ["description"],
   },
   slack: {
     toolSlug: "SLACK_LIST_ALL_CHANNELS",
     label: "Channel",
-    configKey: "channel_id",
-    extract(payload) {
-      const obj = unwrapExecuteData(payload);
-      const list = Array.isArray(payload) ? payload : arrayField(obj, "channels", "items", "data");
-      const raw: InboxComposioScopeOption[] = [];
-      for (const entry of list) {
-        const row = asObj(entry);
-        const id = firstStr(row.id, row.channel_id);
-        const name = firstStr(row.name, id).replace(/^#/, "");
-        if (!id) continue;
-        raw.push({
-          value: id,
-          label: name ? `#${name}` : id,
-          detail: row.is_private === true ? "Private" : "Public",
-        });
-      }
-      return cleanScopeOptions(raw);
-    },
+    listPaths: ["channels", "items", "data"],
+    idKeys: ["id", "channel_id"],
+    labelKeys: ["name"],
+    labelPrefix: "#",
+    privateFlagKey: "is_private",
   },
   jira: {
     toolSlug: "JIRA_GET_ALL_PROJECTS",
     label: "Project",
-    configKey: "project_key",
-    extract(payload) {
-      const obj = unwrapExecuteData(payload);
-      const list = Array.isArray(payload) ? payload : arrayField(obj, "values", "projects", "items", "data");
-      const raw: InboxComposioScopeOption[] = [];
-      for (const entry of list) {
-        const row = asObj(entry);
-        const key = firstStr(row.key, row.id);
-        const name = firstStr(row.name, key);
-        if (!key) continue;
-        raw.push({
-          value: key,
-          label: name,
-          ...(name !== key ? { detail: key } : {}),
-        });
-      }
-      return cleanScopeOptions(raw);
-    },
+    listPaths: ["values", "projects", "items", "data"],
+    idKeys: ["key", "id"],
+    labelKeys: ["name"],
+    detailKeys: ["key"],
   },
   linear: {
     toolSlug: "LINEAR_LIST_LINEAR_TEAMS",
     label: "Team",
-    configKey: "team_id",
-    extract(payload) {
-      const obj = unwrapExecuteData(payload);
-      const teamsObj = asObj(obj.teams);
-      const list = Array.isArray(payload)
-        ? payload
-        : Array.isArray(teamsObj.nodes)
-          ? teamsObj.nodes
-          : arrayField(obj, "teams", "nodes", "items", "data");
-      const raw: InboxComposioScopeOption[] = [];
-      for (const entry of list) {
-        const row = asObj(entry);
-        const id = firstStr(row.key, row.id);
-        const name = firstStr(row.name, id);
-        if (!id) continue;
-        const key = firstStr(row.key);
-        raw.push({
-          value: id,
-          label: name,
-          ...(key && key !== name ? { detail: key } : {}),
-        });
-      }
-      return cleanScopeOptions(raw);
-    },
+    listPaths: ["teams.nodes", "teams", "nodes", "items", "data"],
+    idKeys: ["key", "id"],
+    labelKeys: ["name"],
+    detailKeys: ["key"],
   },
   stripe: {
     toolSlug: "STRIPE_RETRIEVE_ACCOUNT",
     label: "Account",
-    configKey: "account_id",
-    extract(payload) {
-      const obj = unwrapExecuteData(payload);
-      const acct = Object.keys(asObj(obj.account)).length > 0 ? asObj(obj.account) : obj;
-      const id = firstStr(acct.id);
-      const displayName = firstStr(
-        asObj(asObj(acct.settings).dashboard).display_name,
-        asObj(acct.business_profile).name,
-        acct.email,
-        id,
-      );
-      if (!id && !displayName) return [];
-      const mode = acct.livemode === true ? "Live" : acct.livemode === false ? "Test" : "";
-      return cleanScopeOptions([
-        {
-          value: id || displayName,
-          label: mode && !new RegExp(`\\b${mode}\\b`, "i").test(displayName) ? `${displayName} ${mode.toLowerCase()}` : displayName,
-          ...(mode ? { detail: mode } : {}),
-          is_default: true,
-        },
-      ]);
-    },
+    singleObjectKey: "account",
+    idKeys: ["id"],
+    labelKeys: ["settings.dashboard.display_name", "business_profile.name", "email"],
+    singleIsDefault: true,
   },
 };
 
@@ -1993,6 +2028,13 @@ export function createComposioClient(options: {
     return { ok: true, data: items };
   };
 
+  const resolveScopeConfigKey = async (slug: string): Promise<string | undefined> => {
+    const triggersRes = await listTriggerTypes(slug);
+    if (!triggersRes.ok || !triggersRes.data || triggersRes.data.length === 0) return undefined;
+    const fields = mergeTriggerConfigFields(triggersRes.data);
+    return fields.find((f) => SCOPE_CONFIG_KEY_RE.test(f.key))?.key;
+  };
+
   /**
    * Fetch live selectable scope options (calendars, views, channels, projects, teams, Stripe account)
    * using strictly allowlisted read-only Composio actions. Cached 15 minutes per `(toolkit, accountId)`.
@@ -2029,7 +2071,6 @@ export function createComposioClient(options: {
         data: {
           toolkit: slug,
           label: fetcher.label,
-          config_key: fetcher.configKey,
           options: [],
           supported: true,
           error: expired
@@ -2046,6 +2087,7 @@ export function createComposioClient(options: {
       return { ok: true, data: cached.data };
     }
 
+    const configKey = await resolveScopeConfigKey(slug);
     const res = await requestJson(
       "POST",
       `/api/v3/tools/execute/${encodeURIComponent(fetcher.toolSlug)}`,
@@ -2062,7 +2104,7 @@ export function createComposioClient(options: {
         data: {
           toolkit: slug,
           label: fetcher.label,
-          config_key: fetcher.configKey,
+          ...(configKey ? { config_key: configKey } : {}),
           options: [],
           supported: true,
           error: res.error ?? `Could not load ${fetcher.label.toLowerCase()} options from ${appLabel}.`,
@@ -2071,17 +2113,42 @@ export function createComposioClient(options: {
       };
     }
 
-    const extracted = fetcher.extract(res.data);
-    // For Stripe, fall back to the connected account's non-secret label if execute returned no fields.
+    // Composio v3 `/tools/execute` can return HTTP 200 with `{ successful: false, error: "..." }`.
+    // Surface that as an uncached `execute_failed` error instead of caching an empty success for 15 minutes.
+    const execRoot = asObj(res.data);
+    const execFailed =
+      execRoot.successful === false ||
+      execRoot.success === false ||
+      (typeof execRoot.error === "string" && execRoot.error.trim().length > 0 && Object.keys(asObj(execRoot.data)).length === 0);
+    if (execFailed) {
+      const rawErr = firstStr(execRoot.error, execRoot.message, asObj(execRoot.data).error);
+      return {
+        ok: true,
+        data: {
+          toolkit: slug,
+          label: fetcher.label,
+          ...(configKey ? { config_key: configKey } : {}),
+          options: [],
+          supported: true,
+          error: rawErr
+            ? sanitizePlainText(rawErr, 200)
+            : `Could not load ${fetcher.label.toLowerCase()} options from ${appLabel}.`,
+          error_code: "execute_failed",
+        },
+      };
+    }
+
+    const extracted = extractScopeOptions(res.data, fetcher);
+    // For single-object account fetchers (e.g. Stripe), fall back to the connected account's non-secret label if empty.
     const optionsList =
-      extracted.length === 0 && slug === "stripe" && account.account_label
+      extracted.length === 0 && fetcher.singleObjectKey !== undefined && account.account_label
         ? [{ value: account.id, label: account.account_label, is_default: true }]
         : extracted;
 
     const payload: InboxComposioToolkitOptions = {
       toolkit: slug,
       label: fetcher.label,
-      config_key: fetcher.configKey,
+      ...(configKey ? { config_key: configKey } : {}),
       options: optionsList,
       supported: true,
       error: null,
@@ -2270,9 +2337,15 @@ export function createComposioClient(options: {
     }
 
     const activeIds = new Set(nextBindings.map((b) => b.trigger_id));
+    const replacedIds = existing
+      .map((b) => b.trigger_id)
+      .filter((id) => id && !activeIds.has(id));
     st.pending_delete_trigger_ids = st.pending_delete_trigger_ids.filter((id) => !activeIds.has(id));
     st.trigger_instances[superThreadId] = nextBindings;
     saveState();
+    if (replacedIds.length > 0) {
+      await queueTriggerDeletes(replacedIds, superThreadId);
+    }
     return { ok: true, data: nextBindings };
   };
 
