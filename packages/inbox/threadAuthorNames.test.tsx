@@ -306,6 +306,47 @@ test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New message
   expectFocusOn([...trigger('ses_b')].at(-1)!, 'the renamed author name');
 });
 
+test.skipIf(!hasDom)('"Add an agent" names a third Claude Code "Claude Code 3" beside the thread\'s own, as the messages number them; a rename on a message shows in the "to" list and renumbers nothing', async () => {
+  // A third Claude Code in the same folder runs but is not in the thread: the "to" list offers it under "Add an agent".
+  taggable = [...taggable, { ...live('ses_c', 'claude-code'), wrote_thread: false }];
+  setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex'), agent('ses_c', 'claude-code')]);
+  await render(threadOf(SEVERAL()));
+  expect(names()).toEqual(['Claude Code', 'Claude Code 2', 'Codex', 'You', 'Claude Code', 'Claude Code 2']);
+  const reply = [...host!.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply')!;
+  act(() => reply.click());
+  await settle();
+  const rowName = (session: string) => document.querySelector(`[data-recipient-list] [data-recipient-row="${session}"] .ib-rpick-l`)?.textContent ?? null;
+  const openList = async () => {
+    if (!document.querySelector('[data-recipient-list]')) act(() => host!.querySelector<HTMLButtonElement>('[data-recipient]')!.click());
+    await settle();
+  };
+  await openList();
+  expect(rowName('ses_a')).toBe('Claude Code');
+  expect(rowName('ses_b')).toBe('Claude Code 2');
+  // The added one takes the next free number; it never takes a name a message carries.
+  expect(document.querySelector('[data-recipient-list] [data-recipient-add="ses_c"]')).not.toBeNull();
+  expect(rowName('ses_c')).toBe('Claude Code 3');
+
+  // Rename… on the second session's message: the "to" list calls it the same, and the added one keeps its number.
+  await press([...trigger('ses_b')].at(-1)!);
+  await act(async () => document.querySelector<HTMLElement>('[data-author-menu="ses_b"] [data-agent-action="rename"]')!.click());
+  await settle();
+  const field = () => document.querySelector<HTMLInputElement>('[data-message-article] input.ib-proj-rename')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'Dead-letter page');
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(names()).toEqual(['Claude Code', 'Dead-letter page', 'Codex', 'You', 'Claude Code', 'Dead-letter page']);
+  await openList();
+  expect(rowName('ses_a')).toBe('Claude Code');
+  expect(rowName('ses_b')).toBe('Dead-letter page');
+  expect(rowName('ses_c')).toBe('Claude Code 3');
+});
+
 test.skipIf(!hasDom)('no menu on the person\'s own message or a script\'s post: their names stay plain text', async () => {
   setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code')]);
   // Every message open (one each, newest last, then the person's and the script's).
@@ -452,7 +493,10 @@ test.skipIf(!hasDom)('numbers hold for the life of the thread: a rename and a re
   await rerender(threadOf(after));
   expect(names()).toEqual(['Reviewer', 'Claude Code 2', 'Claude Code 3', 'You', 'Reviewer']);
   const { list } = await expectOneName(after, ['ses_b']);
-  expect([list.has('ses_b'), list.get('ses_c'), list.get('ses_a')]).toEqual([false, 'Claude Code 3', 'Reviewer']);
+  expect([list.get('ses_c'), list.get('ses_a')]).toEqual(['Claude Code 3', 'Reviewer']);
+  // The removed one is no longer one of the thread's rows: "Add an agent" offers it back, under the number it had.
+  expect(document.querySelector('[data-recipient-list] [data-recipient-row="ses_b"]')?.hasAttribute('data-recipient-add')).toBe(true);
+  expect(list.get('ses_b')).toBe('Claude Code 2');
 });
 
 test.skipIf(!hasDom)('"What X got" names who the reply went to as stored, never the thread\'s numbered name', async () => {
