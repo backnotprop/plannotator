@@ -31,6 +31,8 @@ export function replyRecipientList(input: {
   removeOn?: boolean;
   /** The thread's sessions as its header groups them (threadNames.ts): a continued conversation is one name. */
   groupOf?: GroupOf | null;
+  /** "Add an agent": running sessions the `@` list offers that are not in the thread (thread/replyAddAgent.ts). Drawn after the thread's agents. */
+  adds?: readonly RecipientPerson[];
 }): RecipientRow[] {
   const { thread, askerEnded, asking, live, taggable, gone, rcptDefault } = input;
   const people: RecipientPerson[] = [...input.participants];
@@ -56,9 +58,15 @@ export function replyRecipientList(input: {
   const folderOf = (session: string) => sessionFolder(session, thread, taggable) ?? (gone.has(session) || live?.sessions.some((s) => s.session === session) ? thread.project.name : null);
   // One name per session for the thread's messages and this list (threadNames.ts); a group's given name is the group's.
   const givenNameOf = (session: string) => [session, ...(groupOf?.(session) ?? [])].reduce<string | null>((name, id) => name || (input.givenNameOf?.(id) ?? null), null);
-  const names = threadRowNames({ thread, added: people, folderOf: (session) => threadFolderOf(session, thread, taggable, live), addedFolderOf: folderOf, groupOf });
-  const rows = recipientRows(people, folderOf, (session) => recipientState(session, taggable, ended), givenNameOf, names).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
-  return askerEnded && input.start ? [...rows, input.start.row] : rows;
+  // "Add an agent": running sessions not in the thread (a removed one too: adding it brings it back, as an `@` tag does).
+  const fresh = (input.adds ?? []).filter((p) => !people.some((own) => own.session === p.session));
+  // The thread's own keep their names; each added one is named after them, with the next free number (threadNames.ts).
+  const names = threadRowNames({ thread, added: [...people, ...fresh], folderOf: (session) => threadFolderOf(session, thread, taggable, live), addedFolderOf: folderOf, groupOf });
+  const named = (list: readonly RecipientPerson[]) => recipientRows(list, folderOf, (session) => recipientState(session, taggable, ended), givenNameOf, names);
+  const rows = named(people).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
+  // An added one never leads the reply: it rides it as an added agent, as the `@` tag's "Add instead" does.
+  const adds = named(fresh).map((row) => ({ ...row, alone: false, adds: true }));
+  return askerEnded && input.start ? [...rows, ...adds, input.start.row] : [...rows, ...adds];
 }
 
 /** A thread session's folder as its name counts it: never from what comes and goes in the list (threadNames.ts). */
