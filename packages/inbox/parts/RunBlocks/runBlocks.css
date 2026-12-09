@@ -51,7 +51,29 @@
 .pn-inbox .ib-sec-input::placeholder { font-family: var(--font-sans); color: var(--muted-foreground); }
 .pn-inbox .ib-sec-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-sec-err { flex-basis: 100%; margin: 6px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: color-mix(in oklab, var(--destructive) 80%, var(--foreground)); }
+/* A command in an action item (ActionCommandRun): Run in the code block's top-right tools beside Copy, the run under
+   the block in the card's own parts. Copy shows at rest there, as the why's lone Copy does (inbox.css). */
+.pn-inbox .ib-chk-why [data-code-tools] > [data-code-copy] { opacity: 1; }
+/* Room for "Run again" and Copy, so a long command wraps before the tools, never under them. */
+.pn-inbox .ib-chk-why [data-code-tools] + pre > code { padding-right: 140px; }
+.pn-inbox .ib-btn.ib-sm.ib-acr-run { height: 26px; padding: 0 9px; gap: 5px; }
+.pn-inbox .ib-acr-run .ib-ic { width: 12px; height: 12px; }
+.pn-inbox .ib-acr-run[aria-disabled="true"], .pn-inbox .ib-acr-run:disabled { opacity: 0.55; cursor: default; }
+.pn-inbox .ib-chk-run-top .ib-acr-run { margin-right: 6px; }
+.pn-inbox .ib-chk-run-top .ib-btn.ib-sm.ib-acr-run { height: 28px; }
+.pn-inbox .ib-acr { margin: -12px 0 12px; min-width: 0; }
+.pn-inbox .ib-chk-run + .ib-acr { margin-top: -4px; }
+.pn-inbox .ib-acr .ib-rb-where { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 2px; margin-top: 0; }
+.pn-inbox .ib-acr .ib-rb-out { margin-top: 8px; padding-top: 8px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  /* 34 px to the eye, 44 px to the touch (the ::after reaches 5 px past it above and below): a 44 px filled button
+     per command reads as a wall of buttons. */
+  .pn-inbox .ib-btn.ib-sm.ib-acr-run { position: relative; height: 34px; padding: 0 10px; font-size: var(--ib-fs-13, 13px); }
+  .pn-inbox .ib-btn.ib-sm.ib-acr-run::after { content: ""; position: absolute; inset: -5px 0; }
+  /* As the item's Command box on a phone: Run and Copy on the block's top line, the command below them across the
+     block's whole width, so a short command never breaks mid-word beside the tools. */
+  .pn-inbox .ib-chk-why [data-code-tools] + pre > code { padding-top: 50px; padding-right: 1rem; }
+  .pn-inbox .ib-chk-run-top > .ib-tipwrap { margin-left: auto; }
   .pn-inbox .ib-rb { padding: 12px 12px 14px; }
   .pn-inbox .ib-rb-acts .ib-btn, .pn-inbox .ib-sec-form .ib-btn { height: 44px; }
   .pn-inbox .ib-rb-acts .ib-btn.ib-pri { flex: 1 1 auto; justify-content: center; }
