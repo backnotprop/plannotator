@@ -2,6 +2,7 @@ import React from 'react';
 import { ClampedCommentBody } from './ClampedCommentBody';
 import { SEVERITY_STYLES, DiffAnnotationMetadata } from '@plannotator/ui/types';
 import { SuggestionBlock } from './SuggestionBlock';
+import { hasSuggestion } from '@plannotator/ui/utils/suggestionRemoval';
 import { CommentMeta } from './CommentMeta';
 import { CommentActions } from './CommentActions';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
@@ -61,9 +62,9 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
           {metadata.reasoning}
         </div>
       )}
-      {(metadata.suggestedCode || (metadata.suggestedCode === '' && metadata.originalCode)) && (
+      {hasSuggestion(metadata) && (
         <div className="mt-2">
-          <SuggestionBlock code={metadata.suggestedCode} originalCode={metadata.originalCode} filePath={filePath} />
+          <SuggestionBlock code={metadata.suggestedCode ?? ''} originalCode={metadata.originalCode} filePath={filePath} />
         </div>
       )}
       <CommentActions

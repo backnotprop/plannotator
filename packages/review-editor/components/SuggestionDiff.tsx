@@ -3,7 +3,8 @@ import React from 'react';
 /** Renders original vs suggested code as inline diff lines (git-style) */
 export const SuggestionDiff: React.FC<{ original: string; suggested: string }> = ({ original, suggested }) => {
   const oldLines = original.split('\n');
-  // STUDY (#4797): an empty suggestion over original lines is a removal.
+  // An emptied suggestion removes the lines (#4797): struck out, nothing added.
+  // Indentation stays unstruck so the strike starts at the code.
   const isRemoval = suggested === '';
   const newLines = isRemoval ? [] : suggested.split('\n');
 

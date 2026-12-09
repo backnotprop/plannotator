@@ -11,6 +11,7 @@ import { CommentActions } from './CommentActions';
 import { commentCopyText } from '../utils/annotationDisplay';
 import { HighlightedCode } from './HighlightedCode';
 import { SuggestionDiff } from './SuggestionDiff';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 import { fileHighlightLanguage } from '../utils/highlightLanguage';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { FileNameChip } from './FileNameChip';
@@ -128,8 +129,8 @@ interface ReviewSidebarProps {
 }
 
 const SuggestionPreview: React.FC<{ code: string; originalCode?: string; language?: string }> = ({ code, originalCode, language }) => {
-  // STUDY (#4797): an empty suggestion over original lines is a removal.
-  const isRemoval = code === '' && !!originalCode;
+  // An emptied suggestion over its lines is a removal (#4797).
+  const isRemoval = suggestsRemoval({ suggestedCode: code, originalCode });
   const diffStats = originalCode ? {
     removed: originalCode.split('\n').length,
     added: isRemoval ? 0 : code.split('\n').length,
@@ -541,9 +542,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             {renderInlineMarkdown(annotation.text)}
           </div>
         )}
-        {(annotation.suggestedCode || (annotation.suggestedCode === '' && annotation.originalCode)) && !isGeneralScope && (
+        {hasSuggestion(annotation) && !isGeneralScope && (
           <div className="mt-1.5">
-            <SuggestionPreview code={annotation.suggestedCode} originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
+            <SuggestionPreview code={annotation.suggestedCode ?? ''}originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
           </div>
         )}
         {editingOutdated?.id !== annotation.id && (

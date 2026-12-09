@@ -147,6 +147,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   const toolbarWidth = Math.min(TOOLBAR_MAX_WIDTH, visibleBounds.width);
   const horizontalInset = toolbarWidth / 2;
   const suggestedCodeRef = useRef<HTMLTextAreaElement>(null);
+  // The open suggestion box emptied over selected lines suggests removing them (#4797).
+  const removingLines = showSuggestedCode && !!selectedOriginalCode && !suggestedCode.trim();
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const liveSource = useLiveCommentSource();
   const mention = useMentionAutocomplete({ text: commentText, setText: setCommentText, textareaRef: commentRef, source: liveSource });
@@ -364,7 +366,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 onChange={(e) => setSuggestedCode(e.target.value)}
                 placeholder={selectedOriginalCode ? 'Remove these lines' : 'Enter code suggestion...'}
                 className="suggested-code-input"
-                rows={4}
+                rows={removingLines ? 1 : 4}
                 autoFocus={!coarsePointer}
                 spellCheck={false}
                 onKeyDown={(e) => {
@@ -375,10 +377,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                   }
                 }}
               />
-              {/* STUDY (#4797): an emptied box over selected lines previews their removal. */}
-              {selectedOriginalCode && !suggestedCode.trim() && (
-                <div className="mt-1.5">
-                  <SuggestionDiff original={selectedOriginalCode} suggested="" />
+              {/* An emptied box over selected lines suggests removing them (#4797). */}
+              {removingLines && (
+                <div className="mt-1.5 suggestion-removal-preview">
+                  <SuggestionDiff original={selectedOriginalCode!} suggested="" />
                 </div>
               )}
             </div>
@@ -430,7 +432,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             {/* Add Comment button — right side */}
             <button
               onClick={submitWithTags}
-              disabled={voiceBusy || (!commentText.trim() && !suggestedCode.trim() && !(showSuggestedCode && selectedOriginalCode))}
+              disabled={voiceBusy || (!commentText.trim() && !suggestedCode.trim() && !removingLines)}
               className="review-toolbar-btn primary disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
             >
               {isEditing ? 'Update' : 'Add Comment'}

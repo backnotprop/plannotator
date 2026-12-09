@@ -30,6 +30,8 @@ export const SuggestionModal: React.FC<SuggestionModalProps> = ({
 }) => {
   const language = detectLanguage(filePath);
   const handleTabIndent = useTabIndent(setSuggestedCode);
+  // Emptied over selected lines: a removal (#4797), so the original lines show struck out.
+  const removingLines = !!selectedOriginalCode && !suggestedCode.trim();
 
   return (
     <div className="fixed inset-0 z-[2000] flex items-center justify-center">
@@ -87,7 +89,7 @@ export const SuggestionModal: React.FC<SuggestionModalProps> = ({
             <div className="px-3 py-1.5 border-b border-border/50 bg-muted/30">
               <span className="text-xs font-medium text-muted-foreground">Original</span>
             </div>
-            <pre className="flex-1 overflow-auto p-3 m-0 text-xs leading-relaxed suggestion-modal-original">
+            <pre className={`flex-1 overflow-auto p-3 m-0 text-xs leading-relaxed suggestion-modal-original${removingLines ? ' removal' : ''}`}>
               <HighlightedCode code={selectedOriginalCode || '(no lines selected)'} language={fileHighlightLanguage(filePath)} />
             </pre>
           </div>
@@ -100,7 +102,7 @@ export const SuggestionModal: React.FC<SuggestionModalProps> = ({
             <textarea
               value={suggestedCode}
               onChange={(e) => setSuggestedCode(e.target.value)}
-              placeholder={selectedOriginalCode || 'Enter code suggestion...'}
+              placeholder={selectedOriginalCode ? 'Remove these lines' : 'Enter code suggestion...'}
               className="suggested-code-input flex-1 rounded-none border-0 min-h-[300px]"
               autoFocus
               spellCheck={false}
