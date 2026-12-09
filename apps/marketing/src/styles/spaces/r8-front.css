@@ -32,7 +32,8 @@ html:root.pn-os-linux body {
   }
 }
 
-/* theme.css gives every element a 150ms colour transition once the page is marked
+/* theme.css turns off every element's transition (only surfaces carrying
+   starting-style / ending-style variants get theirs back) once the page is marked
    .transitions-ready (the page head does that, so the page's own transitions run).
    Inside the page only its own transitions apply. */
 .sfd-r8 * {

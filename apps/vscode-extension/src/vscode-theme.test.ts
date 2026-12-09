@@ -189,8 +189,8 @@ describe.skipIf(!hasDom)("theme bridge precedence", () => {
   });
 
   // The IDE's theme changing swaps classes and tokens outside ThemeProvider.
-  // Without the hold, every element runs theme.css's 150 ms colour transition
-  // and the panel freezes, then fades; a hold that stays stops hover fades.
+  // Without the hold, every part with its own colour transition fades; a hold
+  // that stays stops menus and dialogs from moving.
   it("lands an IDE theme change in one frame, then lets transitions back", async () => {
     const bridge = mountBridge(DEFAULT_THEME_CLASS, "plannotator-theme=system");
 
