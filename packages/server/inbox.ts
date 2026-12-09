@@ -250,6 +250,8 @@ import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
+import { childPath } from "@plannotator/shared/child-env";
+import { fileVault, spawnVaultRun, systemSecretVault, type InboxSecretVault } from "./inbox-secret-vault";
 import { createInboxSuperThreads, type InboxSuperThreads } from "./inbox-super";
 import type { ComposioFetch } from "./inbox-super-composio";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
@@ -698,7 +700,7 @@ export interface InboxServerOptions {
   superGithubApiBase?: string;
   superComposioFetch?: ComposioFetch;
   superComposioApiBase?: string;
-  superComposioEnv?: Record<string, string | undefined>;
+  superComposioVault?: InboxSecretVault;
   superPaceMs?: number;
   superPerThreadGapMs?: number;
   superBurstThreshold?: number;
@@ -6273,6 +6275,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     log: (line) => process.stderr.write(`${line}\n`),
   });
+  const composioSandbox = !!process.env.PLANNOTATOR_TEST_SANDBOX;
+  const composioVault =
+    options.superComposioVault ??
+    (composioSandbox
+      ? fileVault(join(dataDir, "inbox", "secrets"))
+      : systemSecretVault({
+          platform: process.platform,
+          dir: join(dataDir, "inbox", "secrets"),
+          run: spawnVaultRun,
+          env: process.env,
+          which: (cmd) => Bun.which(cmd, { PATH: childPath() }) ?? null,
+        }));
+  const composioFetch: ComposioFetch | undefined =
+    options.superComposioFetch ??
+    (composioSandbox
+      ? async () => {
+          throw new Error("Composio network fetch is disabled in test sandbox without superComposioFetch.");
+        }
+      : undefined);
   superThreads = createInboxSuperThreads({
     dataDir,
     store,
@@ -6281,9 +6302,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     githubToken: options.superGithubToken,
     githubFetch: options.superGithubFetch,
     githubApiBase: options.superGithubApiBase,
-    composioFetch: options.superComposioFetch,
+    composioVault,
+    composioFetch,
     composioApiBase: options.superComposioApiBase,
-    composioEnv: options.superComposioEnv,
     paceMs: options.superPaceMs,
     perThreadGapMs: options.superPerThreadGapMs,
     burstDigestThreshold: options.superBurstThreshold,

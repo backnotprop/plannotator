@@ -46,6 +46,7 @@ export type { InboxSuperDryRunResult, InboxSuperPollResult };
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createComposioKeyStore, type ComposioKeyStore } from "./inbox-composio-key";
+import type { InboxSecretVault } from "./inbox-secret-vault";
 import {
   computeComposioPollSeconds,
   createComposioClient,
@@ -101,7 +102,9 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
-const COMPOSIO_ACCOUNTS_CACHE_MS = 60_000;
+const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
+const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
+const COMPOSIO_MAX_BACKOFF_SECONDS = 1_800;
 const GITHUB_SOURCE_KEY = "github:notifications";
 const COMPOSIO_SOURCE_KEY = "composio:triggers";
 
@@ -117,7 +120,7 @@ export function createInboxSuperThreads(deps: {
   githubFetch?: GitHubFetch;
   githubApiBase?: string;
   composioKeyStore?: ComposioKeyStore;
-  composioEnv?: Record<string, string | undefined>;
+  composioVault?: InboxSecretVault;
   composioFetch?: ComposioFetch;
   composioApiBase?: string;
   paceMs?: number;
@@ -142,7 +145,7 @@ export function createInboxSuperThreads(deps: {
     deps.composioKeyStore ??
     createComposioKeyStore({
       dataDir: deps.dataDir,
-      env: deps.composioEnv,
+      vault: deps.composioVault,
     });
   const composioClient = createComposioClient({
     dataDir: deps.dataDir,
@@ -168,6 +171,8 @@ export function createInboxSuperThreads(deps: {
   const savedComposioRetryMs = savedComposioCursor.retry_at ? Date.parse(savedComposioCursor.retry_at) : NaN;
   let composioRateLimitedUntil = Number.isFinite(savedComposioRetryMs) && savedComposioRetryMs > now() ? savedComposioRetryMs : 0;
   let composioNextPollAt = composioRateLimitedUntil;
+  let composioAuthBlocked = savedComposioCursor.last_error_code === "key_rejected";
+  let composioConsecutiveErrors = 0;
   let lastPruneAt = 0;
   let pendingResumed = false;
 
@@ -525,10 +530,10 @@ export function createInboxSuperThreads(deps: {
       const poll_seconds =
         v.poll_seconds === undefined
           ? undefined
-          : typeof v.poll_seconds === "number" && Number.isFinite(v.poll_seconds) && v.poll_seconds >= 15
+          : typeof v.poll_seconds === "number" && Number.isFinite(v.poll_seconds) && v.poll_seconds >= 60
             ? computeComposioPollSeconds(v.poll_seconds)
             : (() => {
-                throw new InboxError("validation_error", "triggers[].poll_seconds: number >= 15.", { field: "triggers" });
+                throw new InboxError("validation_error", "triggers[].poll_seconds: number >= 60.", { field: "triggers" });
               })();
       return {
         kind: "composio",
@@ -823,7 +828,7 @@ export function createInboxSuperThreads(deps: {
     return run;
   };
 
-  /** Cached connected accounts lookup for Composio (invalidated on key/connect/disconnect/fresh). */
+  /** Cached connected accounts lookup for Composio (15-min TTL; invalidated on key/connect/disconnect/fresh/401). */
   const fetchComposioAccountsCached = async (fresh = false) => {
     if (!fresh && composioAccountsCache && now() - composioAccountsCache.at < COMPOSIO_ACCOUNTS_CACHE_MS) {
       return { ok: true as const, data: composioAccountsCache.accounts };
@@ -831,16 +836,27 @@ export function createInboxSuperThreads(deps: {
     const res = await composioClient.listConnectedAccounts();
     if (res.ok && res.data) {
       composioAccountsCache = { at: now(), accounts: res.data };
+      composioAuthBlocked = false;
       return { ok: true as const, data: res.data };
     }
-    if (res.unauthorized) composioAccountsCache = null;
+    if (res.unauthorized) {
+      composioAccountsCache = null;
+      composioAuthBlocked = true;
+    }
     return res;
+  };
+
+  /** Compute exponential backoff seconds for Composio transient failures (capped at 30 minutes). */
+  const composioBackoffSeconds = (baseSec: number): number => {
+    composioConsecutiveErrors = Math.min(composioConsecutiveErrors + 1, 6);
+    return Math.min(COMPOSIO_MAX_BACKOFF_SECONDS, baseSec * 2 ** (composioConsecutiveErrors - 1));
   };
 
   /**
    * One shared Composio trigger-logs poll fanned out to every target Composio Super Thread.
-   * Ensures remote trigger instances for active connected accounts and persists all targets'
-   * `pending` queues BEFORE advancing the shared cursor in `sources.json`.
+   * Skips cleanly when no key is saved, auth is rejected, or no target app is connected;
+   * surfaces upsert failures per thread; persists all targets' `pending` queues BEFORE
+   * advancing the shared cursor and `seen_log_ids`.
    */
   const pollComposioShared = (
     targets: readonly InboxScheduledThread[],
@@ -860,7 +876,7 @@ export function createInboxSuperThreads(deps: {
       const requestedMin = Math.min(...compTargets.map((r) => computeComposioPollSeconds(composioTriggerOf(r)!.poll_seconds)));
       const polledAt = iso();
 
-      if (!composioKey.apiKey()) {
+      if (!composioKey.hasSavedKey()) {
         const error = "Add your Composio API key to connect apps.";
         composioNextPollAt = now() + requestedMin * 1000;
         ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
@@ -877,43 +893,29 @@ export function createInboxSuperThreads(deps: {
         return outcomes;
       }
 
-      // Best-effort ensure remote trigger instances for any target with an active connected account.
-      const accountsRes = await fetchComposioAccountsCached();
-      if (!deps.on()) return outcomes;
-      if (accountsRes.ok && accountsRes.data) {
-        const activeByToolkit = new Map<string, InboxComposioAccount>();
-        for (const acc of accountsRes.data) {
-          if (acc.status === "ACTIVE" && !activeByToolkit.has(acc.toolkit.toLowerCase())) {
-            activeByToolkit.set(acc.toolkit.toLowerCase(), acc);
-          }
-        }
+      if (composioAuthBlocked) {
+        const error = "Composio API key was rejected (401). Replace your key to resume.";
+        composioNextPollAt = now() + COMPOSIO_MAX_BACKOFF_SECONDS * 1000;
         for (const record of compTargets) {
-          const trigger = composioTriggerOf(record)!;
-          const acc = activeByToolkit.get(trigger.toolkit.toLowerCase());
-          if (acc) {
-            await composioClient.ensureTriggerInstances(record.id, trigger, acc.id).catch(() => {});
-          }
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "key_rejected" });
         }
+        return outcomes;
       }
 
-      const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
-      const fromMs = cur.last_modified ? Date.parse(cur.last_modified) : NaN;
-      const result = await composioClient.fetchTriggerLogs({
-        ...(Number.isFinite(fromMs) ? { fromMs } : cur.last_modified ? { cursor: cur.last_modified } : {}),
-        requestedPollSeconds: requestedMin,
-      });
+      const accountsRes = await fetchComposioAccountsCached();
       if (!deps.on()) return outcomes;
-
-      if (result.unauthorized) composioAccountsCache = null;
-      const waitSec = result.quotaExceeded ? Math.max(result.pollIntervalSeconds, 300) : result.pollIntervalSeconds;
-      const nextAt = now() + waitSec * 1000;
-      composioNextPollAt = nextAt;
-      if (result.rateLimited) composioRateLimitedUntil = nextAt;
-      const retryAtIso = result.rateLimited ? new Date(nextAt).toISOString() : null;
-
-      if (!result.ok || result.error) {
-        const errorCode = result.errorCode ?? "poll_error";
-        const error = result.error ?? "Composio poll failed.";
+      if (!accountsRes.ok || !accountsRes.data) {
+        const errorCode = accountsRes.errorCode ?? "poll_error";
+        const error = accountsRes.error ?? "Could not reach Composio.";
+        const waitSec = accountsRes.unauthorized
+          ? COMPOSIO_MAX_BACKOFF_SECONDS
+          : accountsRes.rateLimited && accountsRes.retryAfterSeconds
+            ? accountsRes.retryAfterSeconds
+            : composioBackoffSeconds(requestedMin);
+        const nextAt = now() + waitSec * 1000;
+        composioNextPollAt = nextAt;
+        if (accountsRes.rateLimited) composioRateLimitedUntil = nextAt;
+        const retryAtIso = accountsRes.rateLimited ? new Date(nextAt).toISOString() : null;
         ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
           poll_interval_s: waitSec,
           last_poll_at: polledAt,
@@ -928,28 +930,137 @@ export function createInboxSuperThreads(deps: {
         return outcomes;
       }
 
-      // Persist every target's pending queue BEFORE advancing the shared Composio cursor.
+      const activeByToolkit = new Map<string, InboxComposioAccount>();
+      const activeAccountIds = new Set<string>();
+      for (const acc of accountsRes.data) {
+        if (acc.status === "ACTIVE") {
+          activeAccountIds.add(acc.id);
+          if (!activeByToolkit.has(acc.toolkit.toLowerCase())) {
+            activeByToolkit.set(acc.toolkit.toLowerCase(), acc);
+          }
+        }
+      }
+
+      // Ensure remote trigger instances per target; surface errors cleanly instead of swallowing them.
+      const readyTargets: InboxScheduledThread[] = [];
+      const skippedToolkits = new Set<string>();
       for (const record of compTargets) {
         const trigger = composioTriggerOf(record)!;
-        const filtered = filterComposioEvents(result.items, trigger);
+        const toolkitLower = trigger.toolkit.toLowerCase();
+        const acc = activeByToolkit.get(toolkitLower);
+        if (!acc) {
+          skippedToolkits.add(toolkitLower);
+          const appLabel = displayNameForToolkit(trigger.toolkit, trigger.toolkit_name);
+          const error = `Connect ${appLabel} to receive events.`;
+          ledger.notePoll(record.id, polledAt, error, "not_connected");
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "not_connected" });
+          continue;
+        }
+        const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id);
+        if (!deps.on()) return outcomes;
+        if (!upsertRes.ok) {
+          skippedToolkits.add(toolkitLower);
+          const errorCode = upsertRes.errorCode ?? "upsert_failed";
+          const error = upsertRes.error ?? `Could not activate triggers for ${trigger.toolkit}.`;
+          if (upsertRes.unauthorized) {
+            composioAccountsCache = null;
+            composioAuthBlocked = true;
+          }
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
+          continue;
+        }
+        readyTargets.push(record);
+      }
+
+      // Nothing connected or ready: skip `/trigger/logs` cleanly to preserve the Composio call budget.
+      if (readyTargets.length === 0) {
+        composioNextPollAt = now() + requestedMin * 1000;
+        return outcomes;
+      }
+
+      const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
+      const savedFromMs = cur.last_modified ? Date.parse(cur.last_modified) : NaN;
+      // First poll uses a 5-minute lookback instead of epoch 0 so new Super Threads never pull old history.
+      const fromMs = Number.isFinite(savedFromMs) ? savedFromMs : !cur.last_modified ? now() - COMPOSIO_FIRST_POLL_LOOKBACK_MS : NaN;
+      const result = await composioClient.fetchTriggerLogs({
+        ...(Number.isFinite(fromMs) ? { fromMs } : cur.last_modified ? { cursor: cur.last_modified } : {}),
+        requestedPollSeconds: requestedMin,
+      });
+      if (!deps.on()) return outcomes;
+
+      if (!result.ok || result.error) {
+        if (result.unauthorized) {
+          composioAccountsCache = null;
+          composioAuthBlocked = true;
+        }
+        const errorCode = result.errorCode ?? "poll_error";
+        const error = result.error ?? "Composio poll failed.";
+        const waitSec = result.unauthorized
+          ? COMPOSIO_MAX_BACKOFF_SECONDS
+          : result.quotaExceeded
+            ? Math.max(result.pollIntervalSeconds, COMPOSIO_MAX_BACKOFF_SECONDS)
+            : result.rateLimited && result.retryAfterSeconds
+              ? result.retryAfterSeconds
+              : composioBackoffSeconds(result.pollIntervalSeconds);
+        const nextAt = now() + waitSec * 1000;
+        composioNextPollAt = nextAt;
+        if (result.rateLimited) composioRateLimitedUntil = nextAt;
+        const retryAtIso = result.rateLimited ? new Date(nextAt).toISOString() : null;
+        ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
+          poll_interval_s: waitSec,
+          last_poll_at: polledAt,
+          last_error: error,
+          last_error_code: errorCode,
+          retry_at: retryAtIso,
+        });
+        for (const record of readyTargets) {
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
+        }
+        return outcomes;
+      }
+
+      composioConsecutiveErrors = 0;
+      const waitSec = result.pollIntervalSeconds;
+      composioNextPollAt = now() + waitSec * 1000;
+
+      const seenIds = composioClient.seenLogIds();
+      const freshLogs = result.items.filter((item) => !seenIds.has(item.id));
+      const scope = { userId: composioClient.userId(), activeAccountIds };
+
+      // Persist every target's pending queue BEFORE marking log IDs seen and advancing the shared cursor.
+      for (const record of readyTargets) {
+        const trigger = composioTriggerOf(record)!;
+        const filtered = filterComposioEvents(freshLogs, trigger, scope);
         const { queued, deduped } = ingest(record.id, filtered);
         ledger.notePoll(record.id, polledAt, null, null);
         outcomes.set(record.id, {
           queued,
           deduped,
-          not_modified: result.items.length === 0,
+          not_modified: freshLogs.length === 0,
           error: null,
           error_code: null,
         });
       }
 
-      let nextCursor = result.nextCursor ?? cur.last_modified;
-      if (!result.nextCursor && result.items.length > 0) {
-        let maxIso = cur.last_modified ?? "";
-        for (const item of result.items) {
-          if (item.timestamp > maxIso) maxIso = item.timestamp;
+      // Only mark log IDs seen for toolkits where every target was ready (so a transiently failed
+      // upsert never loses events on recovery), and advance the shared cursor only when all targets ran.
+      composioClient.markLogIdsSeen(
+        freshLogs.filter((item) => !skippedToolkits.has(item.toolkit_slug.toLowerCase())).map((item) => item.id),
+      );
+
+      let nextCursor = cur.last_modified;
+      if (skippedToolkits.size === 0) {
+        if (result.items.length > 0) {
+          let maxIso = cur.last_modified ?? "";
+          for (const item of result.items) {
+            if (item.timestamp > maxIso) maxIso = item.timestamp;
+          }
+          if (maxIso) nextCursor = maxIso;
+        } else if (!nextCursor) {
+          nextCursor = polledAt;
         }
-        if (maxIso) nextCursor = maxIso;
       }
 
       ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
@@ -1028,9 +1139,9 @@ export function createInboxSuperThreads(deps: {
     return { polled: false, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
   };
 
-  const composioStatus = async (fresh = false): Promise<InboxSuperComposioStatus> => {
+  const composioStatus = async (fresh = false, live = true): Promise<InboxSuperComposioStatus> => {
     const keyState = composioKey.state();
-    if (!composioKey.apiKey()) {
+    if (!composioKey.hasSavedKey()) {
       return {
         connected: false,
         state: "key_missing",
@@ -1042,8 +1153,55 @@ export function createInboxSuperThreads(deps: {
       };
     }
     const userId = composioClient.userId();
+    const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
+
+    // Non-live read (e.g. `GET /api/inbox/super`): never hits Composio over the network.
+    if (!live) {
+      if (composioAuthBlocked || cur.last_error_code === "key_rejected") {
+        return {
+          connected: false,
+          state: "key_rejected",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: null,
+          error: cur.last_error ?? "Composio API key was rejected (401).",
+        };
+      }
+      if (now() < composioRateLimitedUntil) {
+        return {
+          connected: true,
+          state: "rate_limited",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: new Date(composioRateLimitedUntil).toISOString(),
+          error: cur.last_error ?? "Composio rate limit reached.",
+        };
+      }
+      if (cur.last_error_code === "quota_exceeded") {
+        return {
+          connected: true,
+          state: "quota_exceeded",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: null,
+          error: cur.last_error ?? "Composio usage limit reached.",
+        };
+      }
+      return {
+        connected: true,
+        state: "ok",
+        key: keyState,
+        user_id: userId,
+        accounts: composioAccountsCache?.accounts ?? [],
+        retry_at: null,
+        error: null,
+      };
+    }
+
     if (!fresh && now() < composioRateLimitedUntil) {
-      const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
       return {
         connected: true,
         state: "rate_limited",
@@ -1052,6 +1210,17 @@ export function createInboxSuperThreads(deps: {
         accounts: composioAccountsCache?.accounts ?? [],
         retry_at: new Date(composioRateLimitedUntil).toISOString(),
         error: cur.last_error ?? "Composio rate limit reached.",
+      };
+    }
+    if (!fresh && composioAuthBlocked) {
+      return {
+        connected: false,
+        state: "key_rejected",
+        key: keyState,
+        user_id: userId,
+        accounts: [],
+        retry_at: null,
+        error: cur.last_error ?? "Composio API key was rejected (401).",
       };
     }
     const accountsRes = await fetchComposioAccountsCached(fresh);
@@ -1070,9 +1239,9 @@ export function createInboxSuperThreads(deps: {
             ? "rate_limited"
             : "error";
       return {
-        connected: !accountsRes.unauthorized && !accountsRes.quotaExceeded,
-        state,
-        key: keyState,
+        connected: !accountsRes.unauthorized && !accountsRes.quotaExceeded && accountsRes.errorCode !== "key_missing",
+        state: accountsRes.errorCode === "key_missing" ? "key_missing" : state,
+        key: composioKey.state(),
         user_id: userId,
         accounts: composioAccountsCache?.accounts ?? [],
         retry_at: retryAt,
@@ -1080,7 +1249,6 @@ export function createInboxSuperThreads(deps: {
       };
     }
 
-    const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
     if (cur.last_error_code === "quota_exceeded") {
       return {
         connected: true,
@@ -1104,17 +1272,19 @@ export function createInboxSuperThreads(deps: {
   };
 
   const saveComposioKey = async (rawKey: unknown): Promise<{ key: InboxComposioKeyState; composio: InboxSuperComposioStatus }> => {
-    const key = composioKey.save(rawKey);
+    const key = await composioKey.save(rawKey);
     composioAccountsCache = null;
     composioClient.invalidateCaches();
     composioRateLimitedUntil = 0;
     composioNextPollAt = 0;
+    composioAuthBlocked = false;
+    composioConsecutiveErrors = 0;
     ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
       last_error: null,
       last_error_code: null,
       retry_at: null,
     });
-    const composio = await composioStatus(true);
+    const composio = await composioStatus(true, true);
     return { key, composio };
   };
 
@@ -1123,7 +1293,16 @@ export function createInboxSuperThreads(deps: {
     error: string | null;
     error_code: string | null;
   }> => {
-    const res = await composioClient.listToolkits(opts);
+    const accountsRes = await fetchComposioAccountsCached(Boolean(opts.fresh));
+    if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
+      return { toolkits: [], error: accountsRes.error ?? "Composio is not connected.", error_code: accountsRes.errorCode ?? "error" };
+    }
+    const activeToolkits = new Set(
+      (accountsRes.ok ? accountsRes.data ?? [] : [])
+        .filter((a) => a.status === "ACTIVE")
+        .map((a) => a.toolkit.toLowerCase()),
+    );
+    const res = await composioClient.listToolkits({ ...opts, activeToolkits });
     if (!res.ok) {
       return { toolkits: [], error: res.error ?? "Could not load Composio apps.", error_code: res.errorCode ?? "error" };
     }
@@ -1229,10 +1408,11 @@ export function createInboxSuperThreads(deps: {
     const record = found(id);
     const compTrigger = composioTriggerOf(record);
     if (compTrigger) {
-      const comp = await composioStatus(true);
+      const [gh, comp] = await Promise.all([githubStatus(), composioStatus(true, true)]);
       if (!comp.connected || comp.state !== "ok") {
         return {
           dry_run: true,
+          github: gh,
           composio: comp,
           total_fetched: 0,
           matched: 0,
@@ -1241,6 +1421,7 @@ export function createInboxSuperThreads(deps: {
           error_code: comp.state === "ok" ? null : comp.state,
         };
       }
+      const activeAccountIds = new Set(comp.accounts.filter((acc) => acc.status === "ACTIVE").map((acc) => acc.id));
       const hasActiveAccount = comp.accounts.some(
         (acc) => acc.status === "ACTIVE" && acc.toolkit.toLowerCase() === compTrigger.toolkit.toLowerCase(),
       );
@@ -1248,6 +1429,7 @@ export function createInboxSuperThreads(deps: {
         const appLabel = displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
         return {
           dry_run: true,
+          github: gh,
           composio: comp,
           total_fetched: 0,
           matched: 0,
@@ -1256,7 +1438,7 @@ export function createInboxSuperThreads(deps: {
           error_code: "not_connected",
         };
       }
-      const res = await composioClient.fetchTriggerLogs({ limit: 50, requestedPollSeconds: compTrigger.poll_seconds });
+      const res = await composioClient.fetchTriggerLogs({ limit: 50, maxPages: 1, requestedPollSeconds: compTrigger.poll_seconds });
       if (!res.ok || res.error) {
         const retryAtMs = res.retryAfterSeconds ? now() + res.retryAfterSeconds * 1000 : 0;
         const retryAt = retryAtMs ? new Date(retryAtMs).toISOString() : null;
@@ -1278,6 +1460,7 @@ export function createInboxSuperThreads(deps: {
               : "error";
         return {
           dry_run: true,
+          github: gh,
           composio: {
             ...comp,
             connected: !res.unauthorized && !res.quotaExceeded,
@@ -1292,9 +1475,13 @@ export function createInboxSuperThreads(deps: {
           error_code: res.errorCode ?? state,
         };
       }
-      const filtered = filterComposioEvents(res.items, compTrigger);
+      const filtered = filterComposioEvents(res.items, compTrigger, {
+        userId: composioClient.userId(),
+        activeAccountIds,
+      });
       return {
         dry_run: true,
+        github: gh,
         composio: comp,
         total_fetched: res.items.length,
         matched: filtered.length,
@@ -1514,9 +1701,13 @@ export function createInboxSuperThreads(deps: {
         approved_at: on ? (prev.approved_at ?? at) : prev.approved_at,
         updated_at: at,
       });
-      // Turning a Super Thread on should check its source soon unless actively rate-limited.
+      // Turning a Super Thread on should check its source soon unless actively rate-limited;
+      // turning a Composio Super Thread off cleans up its unshared remote trigger instances.
       if (on && githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
-      if (on && composioTriggerOf(saved) && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
+      if (on && composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
+      if (!on && composioTriggerOf(saved)) {
+        void composioClient.removeTriggerInstances(id).catch(() => {});
+      }
       return rowOf(saved);
     },
 

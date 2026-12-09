@@ -177,8 +177,9 @@ export interface InboxSuperGitHubStatus {
 
 /** Masked Composio API key state (never returns the raw key). */
 export interface InboxComposioKeyState {
-  source: "saved" | "env" | null;
+  source: "saved" | null;
   last4: string | null;
+  store?: "keychain" | "secret-service" | "dpapi" | "file" | null;
 }
 
 export type InboxSuperComposioState = "ok" | "key_missing" | "key_rejected" | "quota_exceeded" | "rate_limited" | "error";
@@ -245,7 +246,7 @@ export interface InboxSuperPollResult {
 /** Response shape for `POST /api/inbox/super/:id/test` with `{ dry_run: true }`. */
 export interface InboxSuperDryRunResult {
   dry_run: true;
-  github?: InboxSuperGitHubStatus;
+  github: InboxSuperGitHubStatus;
   composio?: InboxSuperComposioStatus;
   total_fetched: number;
   matched: number;

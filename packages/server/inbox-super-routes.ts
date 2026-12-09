@@ -16,7 +16,9 @@ function composioHttpStatus(errorCode: string): number {
   switch (errorCode) {
     case "key_missing":
     case "key_rejected":
-      return 401;
+    case "vault_locked":
+      // Never return 401 here: a phone or remote client can mistake 401 for its own Inbox auth failing.
+      return 424;
     case "quota_exceeded":
       return 402;
     case "forbidden":
@@ -52,7 +54,7 @@ export async function superThreadsRoute(
 
   if (req.method === "GET") {
     if (parts.length === 0) {
-      const [gh, composio] = await Promise.all([superThreads.githubStatus(), superThreads.composioStatus()]);
+      const [gh, composio] = await Promise.all([superThreads.githubStatus(), superThreads.composioStatus(false, false)]);
       return json({
         super: superThreads.list(),
         counts: superThreads.counts(),

@@ -2,14 +2,18 @@
  * Composio "Any App" client, trigger lifecycle, and event normalizers for Super Threads.
  *
  * Local-first over plain HTTPS (`https://backend.composio.dev`) using a single Composio
- * project API key (`inbox-composio-key.ts`). Supports every trigger-capable Composio app
- * out of the box via a generic normalizer, with dedicated formatting and plain-language
- * client-side filters layered on top for Slack, Linear, Gmail, and Jira.
+ * project API key stored in the Inbox's secret vault (`inbox-composio-key.ts`). Supports
+ * every trigger-capable Composio app out of the box via a generic normalizer, with dedicated
+ * formatting and plain-language client-side filters layered on top for Slack, Linear, Gmail, and Jira.
  *
  * Security invariants:
  * - Every request uses `redirect: "manual"` so `x-api-key` is never forwarded across redirects.
- * - All untrusted external text is escaped via `escapeMarkdownText` / `sanitizePlainText`.
+ * - Response bodies are size-capped (2 MB) and `Retry-After` is clamped to `[5, 3600]` seconds.
+ * - All untrusted external text escapes markdown + live-block delimiters (`:` and `~`), and no
+ *   markdown body line ever starts with untrusted text (`> ` prefix on snippets), preventing
+ *   `:::question` / `:::action` / `:::run` / `:::secret` injection from external messages.
  * - External URLs are validated strictly to `https://` (dropping `javascript:`, `data:`, `http:`, etc.).
+ * - Events are strictly scoped to this computer's Composio `user_id` / active `connected_account_id`s.
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -24,19 +28,22 @@ import type {
   InboxSuperIncomingEvent,
   InboxSuperSource,
 } from "@plannotator/core/inbox-types";
-import { escapeMarkdownText, sanitizePlainText } from "./inbox-super-github";
+import { sanitizePlainText } from "./inbox-super-github";
 
 export type ComposioFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type ComposioErrorCode =
   | "key_missing"
   | "key_rejected"
+  | "vault_locked"
   | "quota_exceeded"
   | "rate_limited"
   | "forbidden"
   | "redirect"
   | "network"
   | "bad_json"
+  | "bad_shape"
+  | "response_too_large"
   | "http_error"
   | "invalid_toolkit"
   | "not_connected";
@@ -49,6 +56,11 @@ export interface ComposioRawTriggerLog {
   user_id?: string | null;
   timestamp: string;
   payload: Record<string, unknown>;
+}
+
+export interface ComposioEventScope {
+  userId: string;
+  activeAccountIds?: ReadonlySet<string>;
 }
 
 export interface ComposioTriggerLogsResult {
@@ -85,14 +97,20 @@ interface TriggerInstanceBinding {
 interface PersistedComposioState {
   user_id: string;
   trigger_instances: Record<string, TriggerInstanceBinding[]>;
+  seen_log_ids: string[];
 }
 
 export const DEFAULT_COMPOSIO_API_BASE = "https://backend.composio.dev";
-export const COMPOSIO_MIN_POLL_SECONDS = 15;
-export const COMPOSIO_DEFAULT_POLL_SECONDS = 30;
+export const COMPOSIO_MIN_POLL_SECONDS = 60;
+export const COMPOSIO_DEFAULT_POLL_SECONDS = 300;
 export const COMPOSIO_MAX_POLL_SECONDS = 3_600;
 const FETCH_TIMEOUT_MS = 15_000;
-const CATALOG_TTL_MS = 10 * 60 * 1_000;
+const CATALOG_TTL_MS = 15 * 60 * 1_000;
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_LOG_PAGES = 3;
+const MAX_SEEN_LOG_IDS = 200;
+const MIN_RETRY_AFTER_SECONDS = 5;
+const MAX_RETRY_AFTER_SECONDS = 3_600;
 const TITLE_MAX = 160;
 const SNIPPET_MAX = 400;
 
@@ -109,6 +127,15 @@ const AUTOMATED_GMAIL_LABELS: ReadonlySet<string> = new Set([
   "CATEGORY_FORUMS",
   "SPAM",
 ]);
+
+/**
+ * Escape untrusted external text so it can NEVER inject markdown images, links, HTML,
+ * code fences (`~~~`, ```` ``` ````), or Plannotator live blocks (`:::question`, `:::action`, `:::run`, `:::secret`).
+ */
+export function escapeComposioMarkdown(input: string, maxLen = TITLE_MAX): string {
+  const plain = sanitizePlainText(input, maxLen);
+  return plain.replace(/([\\`*_{}[\]()#+\-.!<>|:~])/g, "\\$1");
+}
 
 /** Map any Composio toolkit slug to a first-class `InboxSuperSource` or `"composio"`. */
 export function sourceForToolkit(toolkit: string): InboxSuperSource {
@@ -134,11 +161,13 @@ export function displayNameForToolkit(slug: string, explicit?: string): string {
     googlesheets: "Google Sheets",
   };
   if (overrides[clean]) return overrides[clean]!;
-  return clean
-    .split(/[_-]+/)
-    .filter(Boolean)
-    .map((part) => part[0]!.toUpperCase() + part.slice(1))
-    .join(" ") || "Composio";
+  return (
+    clean
+      .split(/[_-]+/)
+      .filter(Boolean)
+      .map((part) => part[0]!.toUpperCase() + part.slice(1))
+      .join(" ") || "Composio"
+  );
 }
 
 /** Validate an external URL strictly to `https://` and encode markdown-breaking characters. */
@@ -173,10 +202,18 @@ export function safeCallbackUrl(raw: unknown): string | undefined {
   }
 }
 
-/** Clamp a Composio poll cadence to `[15, 3600]` seconds. */
+/** Clamp a Composio poll cadence to `[60, 3600]` seconds (default 300s to stay well within free plans). */
 export function computeComposioPollSeconds(requested?: number): number {
   if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0) return COMPOSIO_DEFAULT_POLL_SECONDS;
   return Math.min(COMPOSIO_MAX_POLL_SECONDS, Math.max(COMPOSIO_MIN_POLL_SECONDS, Math.floor(requested)));
+}
+
+/** Clamp an untrusted `Retry-After` header value into `[5, 3600]` seconds. */
+export function clampRetryAfterSeconds(raw: string | null, fallback = 60): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.min(MAX_RETRY_AFTER_SECONDS, Math.max(MIN_RETRY_AFTER_SECONDS, parsed));
 }
 
 /** Turn a slug like `STRIPE_PAYMENT_SUCCEEDED` into `"Payment succeeded"`. */
@@ -239,21 +276,26 @@ function inferToolkitFromTriggerSlug(triggerSlug: string): string {
   return part.toLowerCase().replace(/[^a-z0-9]/g, "") || "composio";
 }
 
-/** Extract normalized raw trigger log records defensively from Composio trigger log responses. */
-export function parseComposioTriggerLogs(body: unknown, fallbackIso = new Date().toISOString()): {
+/**
+ * Parse a Composio trigger logs response. Returns `recognized: false` when the shape is
+ * unrecognized so an upstream API change surfaces an explicit error instead of silent empty success.
+ */
+export function parseComposioTriggerLogs(
+  body: unknown,
+  fallbackIso = new Date().toISOString(),
+): {
+  recognized: boolean;
   items: ComposioRawTriggerLog[];
   nextCursor?: string;
 } {
   const root = asObj(body);
-  const rawList = Array.isArray(body)
-    ? body
-    : Array.isArray(root.data)
-      ? root.data
-      : Array.isArray(root.items)
-        ? root.items
-        : Array.isArray(root.logs)
-          ? root.logs
-          : [];
+  let rawList: unknown[] | null = null;
+  if (Array.isArray(body)) rawList = body;
+  else if (Array.isArray(root.data)) rawList = root.data;
+  else if (Array.isArray(root.items)) rawList = root.items;
+  else if (Array.isArray(root.logs)) rawList = root.logs;
+
+  if (!rawList) return { recognized: false, items: [] };
 
   const nextCursor = firstStr(root.next_cursor, root.nextCursor, root.cursor) || undefined;
   const items: ComposioRawTriggerLog[] = [];
@@ -262,7 +304,6 @@ export function parseComposioTriggerLogs(body: unknown, fallbackIso = new Date()
     const row = asObj(entry);
     const meta = asObj(row.metadata);
     const rawPayload = parseMaybeJsonObject(row.payload ?? row.data ?? row.event_data ?? row.response);
-    // Some trigger log rows wrap the actual event under `{ data: { ... } }` inside payload.
     const nestedData = asObj(rawPayload.data);
     const payload =
       Object.keys(nestedData).length > 0 && (rawPayload.type === "composio.trigger.message" || rawPayload.metadata)
@@ -312,20 +353,28 @@ export function parseComposioTriggerLogs(body: unknown, fallbackIso = new Date()
       trigger_slug: sanitizePlainText(triggerSlug, 120),
       toolkit_slug: sanitizePlainText(toolkitSlug, 64).toLowerCase(),
       connected_account_id:
-        firstStr(row.connected_account_id, row.connectedAccountId, meta.connected_account_id) || null,
-      user_id: firstStr(row.user_id, row.userId, row.entity_id, meta.user_id) || null,
+        firstStr(row.connected_account_id, row.connectedAccountId, meta.connected_account_id, asObj(rawPayload.metadata).connected_account_id) ||
+        null,
+      user_id:
+        firstStr(row.user_id, row.userId, row.entity_id, meta.user_id, asObj(rawPayload.metadata).user_id) || null,
       timestamp,
       payload,
     });
   }
 
-  return { items, nextCursor };
+  return { recognized: true, items, nextCursor };
 }
 
 // ---------------------------------------------------------------------------
 // Polished normalizers & client-side filters (Slack, Linear, Gmail, Jira)
 // + Generic "Any App" normalizer (foundation for every Composio toolkit)
+// Every untrusted snippet line is prefixed (`> `) AND escaped (`:` and `~` too)
+// so external event text can never open a `:::question`/`:::action`/`:::run`/`:::secret` block.
 // ---------------------------------------------------------------------------
+
+function quoteUntrustedSnippet(text: string): string {
+  return `> ${escapeComposioMarkdown(text, SNIPPET_MAX)}`;
+}
 
 function matchesSlackFilters(log: ComposioRawTriggerLog, filters?: InboxSuperComposioFilters): boolean {
   if (!filters) return true;
@@ -340,8 +389,7 @@ function matchesSlackFilters(log: ComposioRawTriggerLog, filters?: InboxSuperCom
   if (filters.channels && filters.channels.length > 0) {
     const allowed = new Set(filters.channels.map((c) => c.trim().replace(/^#/, "").toLowerCase()).filter(Boolean));
     const matched =
-      (channelId && allowed.has(channelId.toLowerCase())) ||
-      (channelName && allowed.has(channelName.toLowerCase()));
+      (channelId && allowed.has(channelId.toLowerCase())) || (channelName && allowed.has(channelName.toLowerCase()));
     if (!matched) return false;
   }
 
@@ -386,11 +434,11 @@ function normalizeSlackEvent(log: ComposioRawTriggerLog, toolkitName: string): I
     : `${place}${plainSnippet ? `: ${plainSnippet}` : ""}`;
   const title = sanitizePlainText(titleBase, TITLE_MAX);
 
-  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`, escapeMarkdownText(place, 60)];
-  if (sender) headerParts.push(escapeMarkdownText(sender, 60));
+  const headerParts = [`**${escapeComposioMarkdown(toolkitName, 40)}**`, escapeComposioMarkdown(place, 60)];
+  if (sender) headerParts.push(escapeComposioMarkdown(sender, 60));
   const lines = [headerParts.join(" · ")];
   if (plainSnippet) {
-    lines.push("", escapeMarkdownText(plainSnippet, SNIPPET_MAX));
+    lines.push("", quoteUntrustedSnippet(plainSnippet));
   }
   if (permalink) {
     lines.push("", `[Open in Slack](${permalink})`);
@@ -449,22 +497,28 @@ function normalizeLinearEvent(log: ComposioRawTriggerLog, toolkitName: string): 
   const issueTitle = firstStr(data.title, p.title, p.summary) || humanTriggerLabel(log.trigger_slug, "linear");
   const stateName = firstStr(asObj(data.state).name, data.state_name, p.state_name);
   const assignee = firstStr(asObj(data.assignee).displayName, asObj(data.assignee).name, data.assignee_name);
-  const actor = firstStr(asObj(p.user).displayName, asObj(p.user).name, asObj(p.actor).name, asObj(data.creator).name, assignee);
+  const actor = firstStr(
+    asObj(p.user).displayName,
+    asObj(p.user).name,
+    asObj(p.actor).name,
+    asObj(data.creator).name,
+    assignee,
+  );
   const commentBody = firstStr(asObj(p.comment).body, p.body, data.description);
   const url = safeExternalUrl(data.url ?? p.url);
   const itemId = firstStr(identifier, data.id, p.id, log.id);
 
   const titlePlain = sanitizePlainText(identifier ? `${identifier}: ${issueTitle}` : issueTitle, TITLE_MAX);
-  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`];
-  if (identifier) headerParts.push(escapeMarkdownText(identifier, 32));
-  if (stateName) headerParts.push(escapeMarkdownText(stateName, 40));
-  if (actor) headerParts.push(escapeMarkdownText(actor, 60));
+  const headerParts = [`**${escapeComposioMarkdown(toolkitName, 40)}**`];
+  if (identifier) headerParts.push(escapeComposioMarkdown(identifier, 32));
+  if (stateName) headerParts.push(escapeComposioMarkdown(stateName, 40));
+  if (actor) headerParts.push(escapeComposioMarkdown(actor, 60));
 
   const lines = [headerParts.join(" · "), ""];
-  const escapedTitle = escapeMarkdownText(issueTitle, TITLE_MAX);
+  const escapedTitle = escapeComposioMarkdown(issueTitle, TITLE_MAX);
   lines.push(url ? `[${escapedTitle}](${url})` : `**${escapedTitle}**`);
   if (commentBody && commentBody !== issueTitle) {
-    lines.push("", escapeMarkdownText(commentBody, SNIPPET_MAX));
+    lines.push("", quoteUntrustedSnippet(commentBody));
   }
 
   return {
@@ -515,18 +569,20 @@ function normalizeGmailEvent(log: ComposioRawTriggerLog, toolkitName: string): I
   const snippet = firstStr(p.snippet, p.messageText, p.preview, p.body);
   const threadId = firstStr(p.threadId, p.thread_id, p.messageId, p.message_id, p.id, log.id);
   const messageId = firstStr(p.messageId, p.message_id, p.id, log.id);
-  const url = safeExternalUrl(p.url ?? p.webLink) ?? (threadId ? safeExternalUrl(`https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(threadId)}`) : undefined);
+  const url =
+    safeExternalUrl(p.url ?? p.webLink) ??
+    (threadId ? safeExternalUrl(`https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(threadId)}`) : undefined);
 
   const titlePlain = sanitizePlainText(sender ? `${subject} — ${sender}` : subject, TITLE_MAX);
   const lines = [
     sender
-      ? `**${escapeMarkdownText(toolkitName, 40)}** · From ${escapeMarkdownText(sender, 80)}`
-      : `**${escapeMarkdownText(toolkitName, 40)}** · New message`,
+      ? `**${escapeComposioMarkdown(toolkitName, 40)}** · From ${escapeComposioMarkdown(sender, 80)}`
+      : `**${escapeComposioMarkdown(toolkitName, 40)}** · New message`,
     "",
-    url ? `[${escapeMarkdownText(subject, TITLE_MAX)}](${url})` : `**${escapeMarkdownText(subject, TITLE_MAX)}**`,
+    url ? `[${escapeComposioMarkdown(subject, TITLE_MAX)}](${url})` : `**${escapeComposioMarkdown(subject, TITLE_MAX)}**`,
   ];
   if (snippet && snippet !== subject) {
-    lines.push("", escapeMarkdownText(snippet, SNIPPET_MAX));
+    lines.push("", quoteUntrustedSnippet(snippet));
   }
 
   return {
@@ -592,16 +648,16 @@ function normalizeJiraEvent(log: ComposioRawTriggerLog, toolkitName: string): In
   const itemId = firstStr(key, issue.id, p.id, log.id);
 
   const titlePlain = sanitizePlainText(key ? `${key}: ${summary}` : summary, TITLE_MAX);
-  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`];
-  if (key) headerParts.push(escapeMarkdownText(key, 32));
-  if (status) headerParts.push(escapeMarkdownText(status, 40));
-  if (actor) headerParts.push(escapeMarkdownText(actor, 60));
+  const headerParts = [`**${escapeComposioMarkdown(toolkitName, 40)}**`];
+  if (key) headerParts.push(escapeComposioMarkdown(key, 32));
+  if (status) headerParts.push(escapeComposioMarkdown(status, 40));
+  if (actor) headerParts.push(escapeComposioMarkdown(actor, 60));
 
   const lines = [headerParts.join(" · "), ""];
-  const escapedSummary = escapeMarkdownText(summary, TITLE_MAX);
+  const escapedSummary = escapeComposioMarkdown(summary, TITLE_MAX);
   lines.push(url ? `[${escapedSummary}](${url})` : `**${escapedSummary}**`);
   if (snippet && snippet !== summary) {
-    lines.push("", escapeMarkdownText(snippet, SNIPPET_MAX));
+    lines.push("", quoteUntrustedSnippet(snippet));
   }
 
   return {
@@ -652,14 +708,14 @@ function normalizeGenericComposioEvent(log: ComposioRawTriggerLog, toolkitName: 
   const itemId = firstStr(p.id, p.event_id, p.identifier, p.key, p.object_id, asObj(p.object).id, log.id);
 
   const titlePlain = sanitizePlainText(rawTitle, TITLE_MAX);
-  const headerParts = [`**${escapeMarkdownText(toolkitName, 40)}**`, escapeMarkdownText(triggerLabel, 60)];
-  if (actor) headerParts.push(escapeMarkdownText(actor, 60));
+  const headerParts = [`**${escapeComposioMarkdown(toolkitName, 40)}**`, escapeComposioMarkdown(triggerLabel, 60)];
+  if (actor) headerParts.push(escapeComposioMarkdown(actor, 60));
 
   const lines = [headerParts.join(" · "), ""];
-  const escapedTitle = escapeMarkdownText(titlePlain, TITLE_MAX);
+  const escapedTitle = escapeComposioMarkdown(titlePlain, TITLE_MAX);
   lines.push(url ? `[${escapedTitle}](${url})` : `**${escapedTitle}**`);
   if (snippet && sanitizePlainText(snippet, TITLE_MAX) !== titlePlain) {
-    lines.push("", escapeMarkdownText(snippet, SNIPPET_MAX));
+    lines.push("", quoteUntrustedSnippet(snippet));
   }
 
   return {
@@ -694,16 +750,29 @@ export function normalizeComposioEvent(log: ComposioRawTriggerLog, explicitToolk
   }
 }
 
+/** Verify a trigger log belongs to this computer's Composio `user_id` or active connected accounts. */
+function matchesEventScope(log: ComposioRawTriggerLog, scope: ComposioEventScope): boolean {
+  if (log.user_id && log.user_id !== scope.userId) return false;
+  if (log.connected_account_id && scope.activeAccountIds && !scope.activeAccountIds.has(log.connected_account_id)) {
+    return false;
+  }
+  const userMatches = log.user_id === scope.userId;
+  const accountMatches = Boolean(log.connected_account_id && scope.activeAccountIds?.has(log.connected_account_id));
+  return userMatches || accountMatches;
+}
+
 /** Filter and normalize shared Composio trigger logs for one Super Thread's `kind: "composio"` trigger. */
 export function filterComposioEvents(
   logs: readonly ComposioRawTriggerLog[],
   trigger: InboxSuperComposioTrigger,
+  scope?: ComposioEventScope,
 ): InboxSuperIncomingEvent[] {
   const targetToolkit = trigger.toolkit.trim().toLowerCase();
   const allowedSlugs = new Set(trigger.triggers.map((s) => s.trim().toLowerCase()).filter(Boolean));
   const out: InboxSuperIncomingEvent[] = [];
 
   for (const log of logs) {
+    if (scope && !matchesEventScope(log, scope)) continue;
     if (log.toolkit_slug.toLowerCase() !== targetToolkit) continue;
     if (allowedSlugs.size > 0 && !allowedSlugs.has(log.trigger_slug.toLowerCase())) continue;
 
@@ -744,9 +813,47 @@ function writeAtomicPrivate(path: string, content: string): void {
   renameSync(tmp, path);
 }
 
+/** Stream a response body up to `maxBytes` so a huge or hostile upstream payload can never exhaust memory. */
+async function readResponseTextBounded(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<{ ok: true; text: string } | { ok: false }> {
+  const clHeader = res.headers.get("Content-Length");
+  if (clHeader) {
+    const cl = Number.parseInt(clHeader, 10);
+    if (Number.isFinite(cl) && cl > maxBytes) return { ok: false };
+  }
+  if (!res.body) {
+    const text = await res.text().catch(() => "");
+    return Buffer.byteLength(text, "utf8") > maxBytes ? { ok: false } : { ok: true, text };
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: true, text: "" };
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder("utf-8").decode(merged) };
+}
+
 export function createComposioClient(options: {
   dataDir: string;
-  apiKey: () => string | null;
+  apiKey: () => Promise<string | null> | string | null;
   fetchImpl?: ComposioFetch;
   apiBase?: string;
   now?: () => number;
@@ -773,6 +880,9 @@ export function createComposioClient(options: {
               parsed.trigger_instances && typeof parsed.trigger_instances === "object" && !Array.isArray(parsed.trigger_instances)
                 ? parsed.trigger_instances
                 : {},
+            seen_log_ids: Array.isArray(parsed.seen_log_ids)
+              ? parsed.seen_log_ids.filter((id): id is string => typeof id === "string").slice(-MAX_SEEN_LOG_IDS)
+              : [],
           };
           return persisted;
         }
@@ -783,6 +893,7 @@ export function createComposioClient(options: {
     persisted = {
       user_id: `plannotator_${randomBytes(8).toString("hex")}`,
       trigger_instances: {},
+      seen_log_ids: [],
     };
     ensurePrivateDir(stateDir);
     writeAtomicPrivate(statePath, `${JSON.stringify(persisted, null, 2)}\n`);
@@ -795,12 +906,30 @@ export function createComposioClient(options: {
     writeAtomicPrivate(statePath, `${JSON.stringify(persisted, null, 2)}\n`);
   };
 
+  const isTriggerIdShared = (triggerId: string, excludingSuperId?: string): boolean => {
+    const st = loadState();
+    for (const [sid, list] of Object.entries(st.trigger_instances)) {
+      if (sid === excludingSuperId) continue;
+      if (list.some((b) => b.trigger_id === triggerId)) return true;
+    }
+    return false;
+  };
+
   const requestJson = async (
     method: "GET" | "POST" | "PATCH" | "DELETE",
     pathAndQuery: string,
     body?: unknown,
   ): Promise<ComposioCallResult<unknown>> => {
-    const key = options.apiKey();
+    let key: string | null;
+    try {
+      key = await options.apiKey();
+    } catch (error) {
+      return {
+        ok: false,
+        errorCode: "vault_locked",
+        error: error instanceof Error ? error.message : "Could not read Composio API key from your secret store.",
+      };
+    }
     if (!key) {
       return {
         ok: false,
@@ -849,11 +978,19 @@ export function createComposioClient(options: {
       };
     }
 
+    const bounded = await readResponseTextBounded(res);
+    if (!bounded.ok) {
+      return {
+        ok: false,
+        errorCode: "response_too_large",
+        error: "Composio returned a response that was too large.",
+      };
+    }
+
     let parsed: unknown = null;
-    const rawText = await res.text().catch(() => "");
-    if (rawText.trim()) {
+    if (bounded.text.trim()) {
       try {
-        parsed = JSON.parse(rawText);
+        parsed = JSON.parse(bounded.text);
       } catch {
         if (res.ok) {
           return {
@@ -868,8 +1005,6 @@ export function createComposioClient(options: {
     if (!res.ok) {
       const errObj = asObj(parsed);
       const errMsg = firstStr(errObj.message, errObj.error, asObj(errObj.error).message);
-      const retryAfterRaw = res.headers.get("Retry-After");
-      const retryAfterParsed = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : NaN;
 
       if (res.status === 401) {
         return {
@@ -888,7 +1023,7 @@ export function createComposioClient(options: {
         };
       }
       if (res.status === 429) {
-        const retryAfterSeconds = Number.isFinite(retryAfterParsed) && retryAfterParsed > 0 ? retryAfterParsed : 60;
+        const retryAfterSeconds = clampRetryAfterSeconds(res.headers.get("Retry-After"), 60);
         return {
           ok: false,
           rateLimited: true,
@@ -907,7 +1042,9 @@ export function createComposioClient(options: {
       return {
         ok: false,
         errorCode: "http_error",
-        error: errMsg ? `Composio returned HTTP ${res.status}: ${sanitizePlainText(errMsg, 140)}` : `Composio returned HTTP ${res.status}.`,
+        error: errMsg
+          ? `Composio returned HTTP ${res.status}: ${sanitizePlainText(errMsg, 140)}`
+          : `Composio returned HTTP ${res.status}.`,
       };
     }
 
@@ -921,7 +1058,16 @@ export function createComposioClient(options: {
     const res = await requestJson("GET", `/api/v3/connected_accounts?${params.toString()}`);
     if (!res.ok) return res as ComposioCallResult<InboxComposioAccount[]>;
     const root = asObj(res.data);
-    const list = Array.isArray(res.data) ? res.data : Array.isArray(root.items) ? root.items : Array.isArray(root.data) ? root.data : [];
+    const list = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(root.items)
+        ? root.items
+        : Array.isArray(root.data)
+          ? root.data
+          : null;
+    if (!list) {
+      return { ok: false, errorCode: "bad_shape", error: "Composio returned an unexpected connected accounts shape." };
+    }
     const accounts: InboxComposioAccount[] = [];
     for (const entry of list) {
       const row = asObj(entry);
@@ -938,15 +1084,20 @@ export function createComposioClient(options: {
     return { ok: true, data: accounts };
   };
 
-  const listToolkits = async (opts: { q?: string; limit?: number; fresh?: boolean } = {}): Promise<ComposioCallResult<InboxComposioToolkit[]>> => {
-    const accountsRes = await listConnectedAccounts();
-    const activeSet = new Set(
-      (accountsRes.ok ? accountsRes.data ?? [] : [])
-        .filter((a) => a.status === "ACTIVE")
-        .map((a) => a.toolkit.toLowerCase()),
-    );
-    if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
-      return accountsRes as unknown as ComposioCallResult<InboxComposioToolkit[]>;
+  const listToolkits = async (
+    opts: { q?: string; limit?: number; fresh?: boolean; activeToolkits?: ReadonlySet<string> } = {},
+  ): Promise<ComposioCallResult<InboxComposioToolkit[]>> => {
+    let activeSet = opts.activeToolkits;
+    if (!activeSet) {
+      const accountsRes = await listConnectedAccounts();
+      if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
+        return accountsRes as unknown as ComposioCallResult<InboxComposioToolkit[]>;
+      }
+      activeSet = new Set(
+        (accountsRes.ok ? accountsRes.data ?? [] : [])
+          .filter((a) => a.status === "ACTIVE")
+          .map((a) => a.toolkit.toLowerCase()),
+      );
     }
 
     let base: InboxComposioToolkit[];
@@ -956,7 +1107,16 @@ export function createComposioClient(options: {
       const res = await requestJson("GET", "/api/v3/toolkits?limit=500");
       if (!res.ok) return res as ComposioCallResult<InboxComposioToolkit[]>;
       const root = asObj(res.data);
-      const list = Array.isArray(res.data) ? res.data : Array.isArray(root.items) ? root.items : Array.isArray(root.data) ? root.data : [];
+      const list = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(root.items)
+          ? root.items
+          : Array.isArray(root.data)
+            ? root.data
+            : null;
+      if (!list) {
+        return { ok: false, errorCode: "bad_shape", error: "Composio returned an unexpected toolkits catalog shape." };
+      }
       const collected: InboxComposioToolkit[] = [];
       for (const entry of list) {
         const row = asObj(entry);
@@ -982,7 +1142,6 @@ export function createComposioClient(options: {
           polished: POLISHED_COMPOSIO_TOOLKITS.has(slug),
         });
       }
-      // Put polished apps first, then alphabetical so the catalog feels curated while keeping every app searchable.
       collected.sort((a, b) => {
         if (a.polished !== b.polished) return a.polished ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -994,7 +1153,7 @@ export function createComposioClient(options: {
     const q = (opts.q ?? "").trim().toLowerCase();
     const limit = Math.max(1, Math.min(200, opts.limit ?? 60));
     const filtered = base
-      .map((tk) => ({ ...tk, connected: activeSet.has(tk.slug) }))
+      .map((tk) => ({ ...tk, connected: activeSet!.has(tk.slug) }))
       .filter((tk) => {
         if (!q) return true;
         return (
@@ -1020,7 +1179,16 @@ export function createComposioClient(options: {
     const res = await requestJson("GET", `/api/v3.1/triggers_types?toolkit_slugs=${encodeURIComponent(slug)}`);
     if (!res.ok) return res as ComposioCallResult<InboxComposioTriggerType[]>;
     const root = asObj(res.data);
-    const list = Array.isArray(res.data) ? res.data : Array.isArray(root.items) ? root.items : Array.isArray(root.data) ? root.data : [];
+    const list = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(root.items)
+        ? root.items
+        : Array.isArray(root.data)
+          ? root.data
+          : null;
+    if (!list) {
+      return { ok: false, errorCode: "bad_shape", error: "Composio returned an unexpected trigger types shape." };
+    }
     const items: InboxComposioTriggerType[] = [];
     for (const entry of list) {
       const row = asObj(entry);
@@ -1106,11 +1274,49 @@ export function createComposioClient(options: {
     };
   };
 
+  const removeTriggerInstances = async (superThreadId: string): Promise<void> => {
+    const st = loadState();
+    const existing = st.trigger_instances[superThreadId];
+    if (!existing || existing.length === 0) return;
+    delete st.trigger_instances[superThreadId];
+    saveState();
+    for (const binding of existing) {
+      // Never delete a remote trigger id still shared by another active Super Thread.
+      if (isTriggerIdShared(binding.trigger_id, superThreadId)) continue;
+      await requestJson("DELETE", `/api/v3.1/trigger_instances/manage/${encodeURIComponent(binding.trigger_id)}`).catch(() => {});
+    }
+  };
+
+  const removeTriggerInstancesForAccount = async (accountId: string): Promise<void> => {
+    const st = loadState();
+    const toDelete = new Set<string>();
+    let changed = false;
+    for (const [sid, bindings] of Object.entries(st.trigger_instances)) {
+      const keep = bindings.filter((b) => {
+        if (b.connected_account_id === accountId) {
+          toDelete.add(b.trigger_id);
+          changed = true;
+          return false;
+        }
+        return true;
+      });
+      if (keep.length === 0) delete st.trigger_instances[sid];
+      else st.trigger_instances[sid] = keep;
+    }
+    if (changed) saveState();
+    for (const triggerId of toDelete) {
+      if (isTriggerIdShared(triggerId)) continue;
+      await requestJson("DELETE", `/api/v3.1/trigger_instances/manage/${encodeURIComponent(triggerId)}`).catch(() => {});
+    }
+  };
+
   const disconnectAccount = async (accountId: string): Promise<ComposioCallResult<{ disconnected: true }>> => {
     const clean = accountId.trim();
     if (!/^[A-Za-z0-9_-]{2,120}$/.test(clean)) {
       return { ok: false, errorCode: "http_error", error: "Invalid connected account id." };
     }
+    // Clean up remote triggers bound to this connected account before removing it.
+    await removeTriggerInstancesForAccount(clean);
     const res = await requestJson("DELETE", `/api/v3/connected_accounts/${encodeURIComponent(clean)}`);
     if (!res.ok) return res as ComposioCallResult<{ disconnected: true }>;
     return { ok: true, data: { disconnected: true } };
@@ -1141,14 +1347,19 @@ export function createComposioClient(options: {
       if (!res.ok) return res as ComposioCallResult<TriggerInstanceBinding[]>;
       const root = asObj(res.data);
       const triggerId = firstStr(root.trigger_id, root.triggerId, root.id, asObj(root.data).trigger_id);
-      if (triggerId) {
-        nextBindings.push({
-          trigger_slug: slug,
-          trigger_id: triggerId,
-          toolkit: trigger.toolkit.toLowerCase(),
-          connected_account_id: connectedAccountId,
-        });
+      if (!triggerId) {
+        return {
+          ok: false,
+          errorCode: "bad_shape",
+          error: `Composio did not return a trigger id when subscribing to ${slug}.`,
+        };
       }
+      nextBindings.push({
+        trigger_slug: slug,
+        trigger_id: triggerId,
+        toolkit: trigger.toolkit.toLowerCase(),
+        connected_account_id: connectedAccountId,
+      });
     }
 
     st.trigger_instances[superThreadId] = nextBindings;
@@ -1156,56 +1367,100 @@ export function createComposioClient(options: {
     return { ok: true, data: nextBindings };
   };
 
-  const removeTriggerInstances = async (superThreadId: string): Promise<void> => {
-    const st = loadState();
-    const existing = st.trigger_instances[superThreadId];
-    if (!existing || existing.length === 0) return;
-    delete st.trigger_instances[superThreadId];
-    saveState();
-    for (const binding of existing) {
-      await requestJson("DELETE", `/api/v3.1/trigger_instances/manage/${encodeURIComponent(binding.trigger_id)}`).catch(() => {});
-    }
-  };
-
+  /**
+   * Pull trigger logs across up to `maxPages` pages (default 3).
+   * Note: `POST /api/v3/internal/trigger/logs` is the provisional desktop-pull endpoint;
+   * isolated here so it can swap cleanly once Composio confirms their official pull/stream API.
+   * Unrecognized response shapes return `bad_shape` (never silent empty success).
+   */
   const fetchTriggerLogs = async (params: {
     fromMs?: number;
     cursor?: string;
     limit?: number;
+    maxPages?: number;
     requestedPollSeconds?: number;
   }): Promise<ComposioTriggerLogsResult> => {
     const pollIntervalSeconds = computeComposioPollSeconds(params.requestedPollSeconds);
-    const body: Record<string, unknown> = {
-      limit: Math.max(1, Math.min(100, params.limit ?? 50)),
-    };
-    if (params.cursor) body.cursor = params.cursor;
-    if (typeof params.fromMs === "number" && Number.isFinite(params.fromMs) && params.fromMs > 0) {
-      body.from = params.fromMs;
-    }
-    const res = await requestJson("POST", "/api/v3/internal/trigger/logs", body);
-    if (!res.ok) {
-      return {
-        ok: false,
-        items: [],
-        pollIntervalSeconds: res.retryAfterSeconds ?? pollIntervalSeconds,
-        unauthorized: res.unauthorized,
-        quotaExceeded: res.quotaExceeded,
-        rateLimited: res.rateLimited,
-        retryAfterSeconds: res.retryAfterSeconds,
-        errorCode: res.errorCode,
-        error: res.error,
+    const maxPages = Math.max(1, Math.min(MAX_LOG_PAGES, params.maxPages ?? MAX_LOG_PAGES));
+    const userId = loadState().user_id;
+
+    const collected: ComposioRawTriggerLog[] = [];
+    const pageSeenIds = new Set<string>();
+    let cursor = params.cursor;
+    let lastNextCursor: string | undefined;
+
+    for (let page = 0; page < maxPages; page++) {
+      const body: Record<string, unknown> = {
+        limit: Math.max(1, Math.min(100, params.limit ?? 50)),
+        user_id: userId,
       };
+      if (cursor) body.cursor = cursor;
+      if (page === 0 && typeof params.fromMs === "number" && Number.isFinite(params.fromMs) && params.fromMs > 0) {
+        body.from = params.fromMs;
+      }
+
+      const res = await requestJson("POST", "/api/v3/internal/trigger/logs", body);
+      if (!res.ok) {
+        return {
+          ok: false,
+          items: [],
+          pollIntervalSeconds: res.retryAfterSeconds ?? pollIntervalSeconds,
+          unauthorized: res.unauthorized,
+          quotaExceeded: res.quotaExceeded,
+          rateLimited: res.rateLimited,
+          retryAfterSeconds: res.retryAfterSeconds,
+          errorCode: res.errorCode,
+          error: res.error,
+        };
+      }
+
+      const parsed = parseComposioTriggerLogs(res.data, new Date(now()).toISOString());
+      if (!parsed.recognized) {
+        return {
+          ok: false,
+          items: [],
+          pollIntervalSeconds,
+          errorCode: "bad_shape",
+          error: "Composio returned an unexpected trigger logs shape.",
+        };
+      }
+
+      for (const item of parsed.items) {
+        if (pageSeenIds.has(item.id)) continue;
+        pageSeenIds.add(item.id);
+        collected.push(item);
+      }
+
+      if (!parsed.nextCursor || parsed.nextCursor === cursor) {
+        lastNextCursor = parsed.nextCursor;
+        break;
+      }
+      cursor = parsed.nextCursor;
+      lastNextCursor = parsed.nextCursor;
     }
-    const parsed = parseComposioTriggerLogs(res.data, new Date(now()).toISOString());
+
     return {
       ok: true,
-      items: parsed.items,
-      nextCursor: parsed.nextCursor,
+      items: collected,
+      nextCursor: lastNextCursor,
       pollIntervalSeconds,
     };
   };
 
   return {
     userId: () => loadState().user_id,
+    seenLogIds: () => new Set(loadState().seen_log_ids),
+    markLogIdsSeen(ids: readonly string[]): void {
+      if (ids.length === 0) return;
+      const st = loadState();
+      const set = new Set(st.seen_log_ids);
+      for (const id of ids) {
+        set.delete(id);
+        set.add(id);
+      }
+      st.seen_log_ids = [...set].slice(-MAX_SEEN_LOG_IDS);
+      saveState();
+    },
     invalidateCaches(): void {
       toolkitsCache = null;
       triggersCache.clear();
@@ -1217,6 +1472,7 @@ export function createComposioClient(options: {
     disconnectAccount,
     ensureTriggerInstances,
     removeTriggerInstances,
+    removeTriggerInstancesForAccount,
     fetchTriggerLogs,
   };
 }
