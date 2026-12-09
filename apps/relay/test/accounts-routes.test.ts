@@ -27,9 +27,14 @@ function accountRows(relay: Relay, user: string): { account: number; signIns: st
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite")) {
     const db = new Database(join(dir, file), { readonly: true });
     try {
+      let name: string | undefined;
+      try {
+        name = (db.query("SELECT name FROM __miniflare_do_name").get() as { name: string } | null)?.name;
+      } catch {
+        continue;
+      }
+      if (name !== user) continue;
       const tables = (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
-      if (!tables.includes("__miniflare_do_name")) continue;
-      if ((db.query("SELECT name FROM __miniflare_do_name").get() as { name: string } | null)?.name !== user) continue;
       if (!tables.includes("sign_ins_removed")) return null;
       return {
         account: (db.query("SELECT COUNT(*) AS n FROM account_removed").get() as { n: number }).n,
