@@ -215,6 +215,7 @@ import { readRepoFile, repoFileErrorBody, REPO_FILE_ERROR_STATUS } from "@planno
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { decodeBunText } from "./git";
 import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill } from "./review-skill-loader";
+import { NO_REVIEW_SUBJECT, type ReviewSubject } from "@plannotator/shared/skill-sources";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import {
   BUILTIN_DEFAULT_PROFILE,
@@ -1146,6 +1147,12 @@ export async function startReviewServer(
     if (workspace) return workspace.root;
     return resolveVcsCwd(currentDiffType as DiffType, gitContext?.cwd) ?? gitContext?.cwd ?? undefined;
   };
+  const skillSubject = (): ReviewSubject => {
+    if (isPRMode || isStaticPatchMode || workspace || !gitContext) return NO_REVIEW_SUBJECT;
+    const tree = resolveVcsCwd(currentDiffType as DiffType, gitContext.cwd);
+    if (!tree) return NO_REVIEW_SUBJECT;
+    return { kind: "local", repo: tree === gitContext.cwd ? gitContext.root ?? tree : tree };
+  };
   const resolveAgentCwd = (): string => {
     if (workspace) return workspace.root;
     if (options.worktreePool && prMetadata) {
@@ -1430,7 +1437,7 @@ export async function startReviewServer(
       // non-default id (renamed/removed skill, stale cookie, malformed request)
       // never silently downgrades to the default — explicit selection is
       // authoritative at this boundary.
-      const reviewProfile = resolveRequestedReviewProfile(requestedProfileId);
+      const reviewProfile = resolveRequestedReviewProfile(requestedProfileId, skillSubject());
 
       // Agents run inside the PR checkout — wait out the background warmup so
       // the spawn-time getCwd() below resolves to a path that exists.
@@ -4234,7 +4241,7 @@ export async function startReviewServer(
                   source: BUILTIN_DEFAULT_PROFILE.source,
                   default: BUILTIN_DEFAULT_PROFILE.default,
                 },
-                ...discoverCuratedSkills().map((s) => ({
+                ...discoverCuratedSkills(skillSubject()).map((s) => ({
                   id: `skill:${s.name}`,
                   label: s.name,
                   source: "user" as const,
@@ -4248,7 +4255,7 @@ export async function startReviewServer(
           // API: All discovered skills, for the "add a review" picker. Each is
           // flagged with whether it is already enabled as a review.
           if (url.pathname === "/api/agents/skills" && req.method === "GET") {
-            return Response.json({ skills: listAllSkills() });
+            return Response.json({ skills: listAllSkills(skillSubject()) });
           }
 
           // API: Enable a skill as a review (curation write to review-skills.json).
@@ -4263,7 +4270,7 @@ export async function startReviewServer(
               return Response.json({ error: "`name` is required." }, { status: 400 });
             }
             try {
-              return Response.json(enableReviewSkill(name));
+              return Response.json(enableReviewSkill(name, skillSubject()));
             } catch (err) {
               return Response.json(
                 { error: err instanceof Error ? err.message : "Could not enable review." },

@@ -30,7 +30,7 @@ import { checkoutIsScratch, makeOutsideScratch } from "../../tests/helpers/outsi
 
 // Launch-time resolution used by review.ts / serverReview.ts. Tested directly so
 // both runtimes' resolution stays pinned without standing up a full review server.
-const resolveLaunchProfile = resolveRequestedReviewProfile;
+const resolveLaunchProfile = (id: string | undefined) => resolveRequestedReviewProfile(id, NO_REVIEW_SUBJECT);
 
 // ---------------------------------------------------------------------------
 // Test 1 — Body extraction (no frontmatter parsing)
@@ -371,7 +371,7 @@ describe("loadReviewProfiles — curation filter", () => {
     writeSkill(root, "not-curated");
     writeCuration(["security-review"]);
 
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     const ids = profiles.map((p) => p.id);
     expect(ids).toContain(BUILTIN_DEFAULT_ID);
     expect(ids).toContain("skill:security-review");
@@ -388,14 +388,14 @@ describe("loadReviewProfiles — curation filter", () => {
     writeSkill(join(home, ".claude", "skills"), "present");
     writeCuration(["present", "ghost"]);
 
-    const ids = loadReviewProfiles().map((p) => p.id);
+    const ids = loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id);
     expect(ids).toContain("skill:present");
     expect(ids).not.toContain("skill:ghost");
   });
 
   test("absent curation → only builtin:default", () => {
     writeSkill(join(home, ".claude", "skills"), "available");
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     expect(profiles).toHaveLength(1);
     expect(profiles[0].id).toBe(BUILTIN_DEFAULT_ID);
   });
@@ -403,7 +403,7 @@ describe("loadReviewProfiles — curation filter", () => {
   test("malformed curation (bad version) → only builtin:default", () => {
     writeSkill(join(home, ".claude", "skills"), "available");
     writeCuration(["available"], 2);
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     expect(profiles).toHaveLength(1);
     expect(profiles[0].id).toBe(BUILTIN_DEFAULT_ID);
   });
@@ -411,7 +411,7 @@ describe("loadReviewProfiles — curation filter", () => {
   test("empty enabled array → only builtin:default", () => {
     writeSkill(join(home, ".claude", "skills"), "available");
     writeCuration([]);
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     expect(profiles).toHaveLength(1);
     expect(profiles[0].id).toBe(BUILTIN_DEFAULT_ID);
   });
@@ -459,7 +459,7 @@ describe("launch resolution", () => {
   test("a skill too long for the prompt is kept and listed: the agent is told to read its SKILL.md whole", () => {
     const dir = writeSkill(join(home, ".claude", "skills"), "long-review", `# Long\n\n${"check every line. ".repeat(2_000)}`);
     writeCuration(["long-review"]);
-    expect(loadReviewProfiles().map((p) => p.id)).toContain("skill:long-review");
+    expect(loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id)).toContain("skill:long-review");
     const profile = resolveLaunchProfile("skill:long-review");
     expect(profile.id).toBe("skill:long-review");
     expect(profile.instructions).toContain(`read all of ${join(dir, "SKILL.md")}`);
@@ -502,31 +502,73 @@ describe("skill files pointer (point at the real folder, no copy)", () => {
   });
 });
 
-describe("trust gating — global roots only", () => {
-  test("a repo-local .claude/skills/<name>/SKILL.md is not discovered", () => {
-    // A project checkout living somewhere under the fake home, with its own
-    // .claude/skills — must never be scanned (global-only).
+describe("trust gating — which reviews read a repository's skills", () => {
+  test("a review of no repository never reads a repo-local .claude/skills", () => {
     const repo = join(home, "work", "some-repo");
     writeSkill(join(repo, ".claude", "skills"), "repo-only-skill");
     writeCuration(["repo-only-skill"]);
 
-    const ids = loadReviewProfiles().map((p) => p.id);
-    expect(ids).not.toContain("skill:repo-only-skill");
-    expect(ids).toEqual([BUILTIN_DEFAULT_ID]);
+    expect(loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id)).toEqual([BUILTIN_DEFAULT_ID]);
   });
 
-  test("a review subject naming the repo still reads none of its skills", () => {
+  test("a pull request reads none of the repository's skills", () => {
     const repo = join(home, "work", "some-repo");
     writeSkill(join(repo, ".agents", "skills"), "repo-agents-skill");
     writeSkill(join(repo, ".claude", "skills"), "repo-claude-skill");
     writeSkill(join(home, ".claude", "skills"), "global-skill");
 
-    for (const subject of [
-      { kind: "local", repo },
-      { kind: "pr", repo, base: "origin/main" },
-    ] as const) {
-      expect(discoverSkills(subject).map((s) => s.name)).toEqual(["global-skill"]);
-    }
+    const pullRequest = { kind: "pr", repo, base: "origin/main" } as const;
+    expect(discoverSkills(pullRequest).map((s) => s.name)).toEqual(["global-skill"]);
+  });
+});
+
+describe("a local review reads the repository's skills from its working tree", () => {
+  const repoOf = () => join(home, "work", "some-repo");
+  const local = () => ({ kind: "local", repo: repoOf() }) as const;
+
+  test("skills in .claude/skills and .agents/skills come before the person's own, labelled repo", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeSkill(join(repoOf(), ".claude", "skills"), "style-review");
+    writeSkill(join(home, ".claude", "skills"), "global-skill");
+
+    expect(listAllSkills(local()).map(({ name, root, origin }) => ({ name, root, origin }))).toEqual([
+      { name: "style-review", root: "claude", origin: "repo" },
+      { name: "pr-review", root: "universal", origin: "repo" },
+      { name: "global-skill", root: "claude", origin: "personal" },
+    ]);
+  });
+
+  test("the repository's skill wins a name clash with the person's own", () => {
+    writeSkill(join(home, ".agents", "skills"), "pr-review");
+    const repoDir = writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+
+    expect(discoverSkills(local()).map(({ sourcePath, origin }) => ({ sourcePath, origin }))).toEqual([
+      { sourcePath: repoDir, origin: "repo" },
+    ]);
+  });
+
+  test("a .claude/skills that links to .agents/skills lists each skill once", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    mkdirSync(join(repoOf(), ".claude"));
+    symlinkSync("../.agents/skills", join(repoOf(), ".claude", "skills"));
+
+    expect(discoverSkills(local()).map((s) => s.name)).toEqual(["pr-review"]);
+  });
+
+  test("a repository skill can be enabled and launched, with the working tree's body", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review", "# Team review\n\nour rules");
+
+    expect(enableReviewSkill("pr-review", local()).enabled).toEqual(["pr-review"]);
+    expect(resolveRequestedReviewProfile("skill:pr-review", local()).instructions).toBe("# Team review\n\nour rules");
+  });
+
+  test("an enabled repository skill is not available to a review of another repository", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeCuration(["pr-review"]);
+    const otherRepo = { kind: "local", repo: join(home, "work", "other-repo") } as const;
+
+    expect(() => resolveRequestedReviewProfile("skill:pr-review", otherRepo)).toThrow("not available");
+    expect(() => enableReviewSkill("pr-review", NO_REVIEW_SUBJECT)).toThrow('No skill named "pr-review" is available to this review.');
   });
 });
 
@@ -534,7 +576,7 @@ describe("the documented ~/.agents/skills root is scanned", () => {
   test("a skill in ~/.agents/skills is discovered and loadable", () => {
     writeSkill(join(home, ".agents", "skills"), "agents-review");
     writeCuration(["agents-review"]);
-    expect(loadReviewProfiles().map((p) => p.id)).toContain("skill:agents-review");
+    expect(loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id)).toContain("skill:agents-review");
   });
 });
 
@@ -545,7 +587,7 @@ describe("listAllSkills — the add-a-review picker source", () => {
     writeSkill(root, "perf-review");
     writeCuration(["security-review"]);
 
-    const all = listAllSkills();
+    const all = listAllSkills(NO_REVIEW_SUBJECT);
     const byName = new Map(all.map((s) => [s.name, s.enabled]));
     expect(byName.get("security-review")).toBe(true);
     expect(byName.get("perf-review")).toBe(false);
@@ -553,14 +595,14 @@ describe("listAllSkills — the add-a-review picker source", () => {
 
   test("no curation file → everything is not-enabled", () => {
     writeSkill(join(home, ".claude", "skills"), "perf-review");
-    expect(listAllSkills().every((s) => !s.enabled)).toBe(true);
+    expect(listAllSkills(NO_REVIEW_SUBJECT).every((s) => !s.enabled)).toBe(true);
   });
 });
 
 describe("enableReviewSkill — curation write", () => {
   test("adds a real skill name to review-skills.json (creates the file)", () => {
     writeSkill(join(home, ".claude", "skills"), "security-review");
-    const { enabled } = enableReviewSkill("security-review");
+    const { enabled } = enableReviewSkill("security-review", NO_REVIEW_SUBJECT);
     expect(enabled).toEqual(["security-review"]);
     expect([...(readCuratedSkillNames() ?? [])]).toEqual(["security-review"]);
   });
@@ -571,13 +613,13 @@ describe("enableReviewSkill — curation write", () => {
     writeSkill(root, "perf-review");
     writeCuration(["security-review"]);
 
-    enableReviewSkill("security-review"); // already enabled → no duplicate
-    const { enabled } = enableReviewSkill("perf-review");
+    enableReviewSkill("security-review", NO_REVIEW_SUBJECT); // already enabled → no duplicate
+    const { enabled } = enableReviewSkill("perf-review", NO_REVIEW_SUBJECT);
     expect(enabled.sort()).toEqual(["perf-review", "security-review"]);
   });
 
   test("rejects a name with no matching discovered skill", () => {
-    expect(() => enableReviewSkill("does-not-exist")).toThrow();
+    expect(() => enableReviewSkill("does-not-exist", NO_REVIEW_SUBJECT)).toThrow();
   });
 });
 
@@ -1070,7 +1112,7 @@ describe("plugin skills in the catalog", () => {
 
   test("listAllSkills lists a plugin skill for the add-a-review picker", () => {
     installClaudePlugin("plug", [{ name: "audit" }]);
-    expect(listAllSkills()).toContainEqual(
+    expect(listAllSkills(NO_REVIEW_SUBJECT)).toContainEqual(
       expect.objectContaining({ name: "plug:audit", root: "claude", enabled: false }),
     );
   });

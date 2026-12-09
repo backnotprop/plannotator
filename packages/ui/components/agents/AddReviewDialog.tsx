@@ -4,6 +4,7 @@ import { Loader2, Plus, Search, X } from 'lucide-react';
 interface CatalogSkill {
   name: string;
   root: string;
+  origin: 'personal' | 'repo';
   sourcePath: string;
   enabled: boolean;
 }
@@ -105,7 +106,7 @@ export function AddReviewDialog({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-surface-1/50 disabled:opacity-50"
               >
                 <span className="min-w-0 flex-1 truncate text-[12px] text-foreground/90">{s.name}</span>
-                <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/40">{s.root}</span>
+                <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/40">{s.origin === 'repo' ? 'repo' : s.root}</span>
                 {busy === s.name ? <Loader2 className="shrink-0 animate-spin" size={11} /> : <Plus className="shrink-0 text-muted-foreground/40" size={11} />}
               </button>
             ))

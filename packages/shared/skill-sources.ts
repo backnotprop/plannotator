@@ -7,11 +7,13 @@
  * plugins count stays in plugin-skills.ts. No disk I/O here, so the policy is
  * checked by table tests alone.
  *
- * Today every subject reads the person's own skills only (global roots, then
- * user-installed plugins). Nothing from the project under review is read: a
- * pull request from a fork could otherwise put instructions into the reviewer.
- * Repository skills come next (#3727): a local review reads the working tree,
- * a pull request reads its base branch, never the branch under review.
+ * Every subject reads the person's own skills (global roots, then
+ * user-installed plugins). A local review also reads the repository's skills
+ * from its working tree, ahead of the person's own: the person wrote those
+ * changes, so there is no one to distrust, and a team's skill for this
+ * repository is the more specific one. A pull request reads no repository
+ * skills yet; it will read them from its base branch, never from the branch
+ * under review, so a pull request cannot change its own reviewer (#3727).
  * See docs/custom-reviews.md.
  */
 
@@ -42,13 +44,27 @@ export type SkillSource =
   /** A global skills folder the person owns (`~/.claude/skills`, ...). */
   | { kind: "root"; dir: string; root: SkillRoot }
   /** Skills from harness plugins the person installed at user scope. */
-  | { kind: "plugins" };
+  | { kind: "plugins" }
+  /** The skill folders (REPO_SKILL_DIRS) in the working tree at `repo`. */
+  | { kind: "worktree"; repo: string };
+
+/** Whose a skill is, as the picker labels it: the person's own, or the repository's. */
+export type SkillOrigin = "personal" | "repo";
+
+/**
+ * The folders a repository keeps skills in, relative to its top level, in clash
+ * order. A `.claude/skills` that links to `.agents/skills` lists each skill once.
+ */
+export const REPO_SKILL_DIRS: ReadonlyArray<{ path: string; root: SkillRoot }> = [
+  { path: ".claude/skills", root: "claude" },
+  { path: ".agents/skills", root: "universal" },
+];
 
 /**
  * The ordered sources a review of `subject` may read. `roots` are the
  * resolved global roots (resolveGlobalSkillRoots), already in clash order.
- * Earlier sources win a name clash, so the person's own folders hide a plugin
- * skill of the same name.
+ * Earlier sources win a name clash: a repository's skill hides the person's
+ * own of the same name, and their own folders hide a plugin skill.
  */
 export function sourcesFor(
   subject: ReviewSubject,
@@ -60,7 +76,7 @@ export function sourcesFor(
   ];
   switch (subject.kind) {
     case "local":
-      return own;
+      return [{ kind: "worktree", repo: subject.repo }, ...own];
     case "pr":
       return own;
     case "none":

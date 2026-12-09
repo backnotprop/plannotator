@@ -370,9 +370,11 @@ Plugin skills follow (`discoverPluginSkills`, `packages/server/plugin-skills*.ts
 | Qwen Code | `qwen` | `$QWEN_HOME/extensions/<name>` (a linked extension's from the `source` in its `.qwen-extension-install.json`), with Gemini's enablement rules | `extension:skill` |
 | OpenCode | `opencode` | absolute and `~/` entries of the `skills` array in `opencode.json` or `opencode.jsonc` | `skill` |
 
+Which sources a picker reads is one pure policy, `sourcesFor` in `packages/shared/skill-sources.ts`, over the `ReviewSubject` its caller names: `none` for the reference pickers and the Inbox, and for code review what its server is showing (`skillSubject` in `packages/server/review.ts` and `apps/pi-extension/server/serverReview.ts`). A local code review (`local`) also reads the repository's `.claude/skills` and `.agents/skills` (`REPO_SKILL_DIRS`) from the working tree its diff reads, the git top level or the worktree it switched to, before every other source, so the repository's skill wins a clash with the person's own; those skills are `origin: "repo"` and labelled `repo` in the custom-review picker. A pull request (`pr`), a static patch and a workspace read none, so a pull request cannot change the instructions it is reviewed with (#3727). Tests: `packages/shared/skill-sources.test.ts`, `packages/server/review-repo-skills.test.ts` (both servers).
+
 Left out:
 
-- Project-scoped installs. A cloned repository could otherwise put instructions into a reply.
+- Project-scoped installs, and repository skills outside a local code review. A cloned repository could otherwise put instructions into a reply.
 - Claude's legacy plugin `commands/*.md`. A command has no `SKILL.md`, which the catalog, the `humanOnly` flag and the content route all read.
 - Skills that OpenCode, Amp and Hermes plugins register by running their own code. No file lists them.
 - Copilot CLI, Kiro, Factory Droid, Cursor and OpenClaw. Their plugin folders, enabled state or skill names are undocumented.

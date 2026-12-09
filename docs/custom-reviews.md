@@ -47,9 +47,19 @@ The instructions are the `SKILL.md` body with the leading frontmatter block
 stripped off. Plannotator does not read the frontmatter: no `name`, no
 `description`, no YAML.
 
-Nothing from the project under review is ever read: a skill or plugin checked
-into a repo is ignored. (A pull request from a fork could otherwise drop
-instructions straight into your reviewer.)
+## Skills checked into the repo
+
+When you review your own changes (uncommitted work, a local branch, another
+worktree), the skills in the working tree under review are listed too:
+`.claude/skills/` and `.agents/skills/` at the top of the repo. They are named
+by their folder name and labelled `repo` in the picker. Enable one the same way;
+it is offered in any local review of a repo that has a skill of that name. If
+one of your own skills has the same name, the repo's wins in that repo's local
+reviews: it is the team's version for that code.
+
+A pull request lists none of the repo's skills, so a pull request cannot change
+the instructions it is reviewed with. Neither does a plugin installed for one
+project.
 
 ## Coming from JSON profiles
 

@@ -268,6 +268,7 @@ import type { CallFlowInstallCoordinatorOptions } from "../generated/call-flow-i
 import { parseCallFlowInstallRequest, resolveCallFlowInstallTargets } from "../generated/call-flow-languages.ts";
 import type { CallFlowResponse } from "../generated/call-flow-types.ts";
 import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill } from "../generated/review-skill-loader.ts";
+import { NO_REVIEW_SUBJECT, type ReviewSubject } from "../generated/skill-sources.ts";
 import { readGuideInstructions, writeGuideInstructions } from "../generated/guide-instructions-store.ts";
 import {
 	BUILTIN_DEFAULT_PROFILE,
@@ -1038,6 +1039,13 @@ export async function startReviewServer(options: {
 		if (workspace) return workspace.root;
 		return resolveVcsCwd(currentDiffType as DiffType, options.gitContext?.cwd) ?? options.gitContext?.cwd ?? undefined;
 	}
+	function skillSubject(): ReviewSubject {
+		const git = options.gitContext;
+		if (isPRMode || isStaticPatchMode || workspace || !git) return NO_REVIEW_SUBJECT;
+		const tree = resolveVcsCwd(currentDiffType as DiffType, git.cwd);
+		if (!tree) return NO_REVIEW_SUBJECT;
+		return { kind: "local", repo: tree === git.cwd ? git.root ?? tree : tree };
+	}
 	function resolveAgentCwd(): string {
 		if (workspace) return workspace.root;
 		if (options.worktreePool && prMeta) {
@@ -1411,7 +1419,7 @@ export async function startReviewServer(options: {
 			// non-default id (renamed/removed skill, stale cookie, malformed request)
 			// never silently downgrades to the default — explicit selection is
 			// authoritative at this boundary.
-			const reviewProfile = resolveRequestedReviewProfile(requestedProfileId);
+			const reviewProfile = resolveRequestedReviewProfile(requestedProfileId, skillSubject());
 
 			const diffContext: AgentJobInfo["diffContext"] | undefined = workspacePrompt
 				? { mode: String(launchDiffType), worktreePath: null }
@@ -4028,7 +4036,7 @@ export async function startReviewServer(options: {
 						source: BUILTIN_DEFAULT_PROFILE.source,
 						default: BUILTIN_DEFAULT_PROFILE.default,
 					},
-					...discoverCuratedSkills().map((s) => ({
+					...discoverCuratedSkills(skillSubject()).map((s) => ({
 						id: `skill:${s.name}`,
 						label: s.name,
 						source: "user" as const,
@@ -4040,7 +4048,7 @@ export async function startReviewServer(options: {
 		} else if (url.pathname === "/api/agents/skills" && req.method === "GET") {
 			// All discovered skills for the "add a review" picker, each flagged
 			// with whether it is already enabled.
-			json(res, { skills: listAllSkills() });
+			json(res, { skills: listAllSkills(skillSubject()) });
 		} else if (url.pathname === "/api/agents/review-skills" && req.method === "POST") {
 			// Enable a skill as a review (curation write to review-skills.json).
 			let name: unknown;
@@ -4056,7 +4064,7 @@ export async function startReviewServer(options: {
 				return;
 			}
 			try {
-				json(res, enableReviewSkill(name));
+				json(res, enableReviewSkill(name, skillSubject()));
 			} catch (err) {
 				json(res, { error: err instanceof Error ? err.message : "Could not enable review." }, 400);
 			}

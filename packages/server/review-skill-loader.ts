@@ -10,13 +10,14 @@
  * spine lives in @plannotator/shared/review-profiles; this file only does disk
  * I/O + curation, then hands a ResolvedReviewProfile to that composer.
  *
- * Trust model (v1): global, user-owned roots only (`~/.claude/skills`,
+ * Trust model: the person's own skills (`~/.claude/skills`,
  * `~/.codex/skills`, `~/.config/opencode/skills`, `~/.config/agents/skills`,
  * the claude.ai-synced `~/.claude/skills/synced/<account>/`) plus skills from
  * user-installed harness plugins (plugin-skills.ts), honoring
  * the standard env overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
- * `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`). Project/repo skills are NOT
- * discovered (the fork-trust problem). See docs/custom-reviews.md.
+ * `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`). A local code review also reads the
+ * repository's skills from its working tree; nothing else reads a repository
+ * (@plannotator/shared/skill-sources decides). See docs/custom-reviews.md.
  *
  * Skip-and-log discipline: an unreadable dir / file is skipped with one log
  * line and never throws. Read on each request — no file watching, no cache.
@@ -49,7 +50,9 @@ import {
 } from "./skill-dirs";
 import {
   NO_REVIEW_SUBJECT,
+  REPO_SKILL_DIRS,
   type ReviewSubject,
+  type SkillOrigin,
   type SkillSource,
   sourcesFor,
 } from "@plannotator/shared/skill-sources";
@@ -70,6 +73,11 @@ import {
 export const MAX_SKILL_BODY_LEN = 20_000;
 
 export type { DiscoveredSkill, SkillRoot } from "./skill-dirs";
+
+/** A discovered skill and whose it is: the person's own or the repository's. */
+export interface SkillWithOrigin extends DiscoveredSkill {
+  origin: SkillOrigin;
+}
 
 // ---------------------------------------------------------------------------
 // Root resolution
@@ -140,9 +148,10 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
 
 /**
  * Discover skills from the sources a review of `subject` may read
- * (@plannotator/shared/skill-sources decides which; this only reads them). Today that is the
- * global roots, then skills from installed harness plugins, for every subject.
- * A skill is any directory containing a SKILL.md. A global skill's
+ * (@plannotator/shared/skill-sources decides which; this only reads them):
+ * for a local review, the repository's skill folders in its working tree, then
+ * the global roots, then skills from installed harness plugins.
+ * A skill is any directory containing a SKILL.md. A folder skill's
  * `name` is its directory name. A plugin skill's is spelled the way its
  * harness invokes it (plugin-skills.ts).
  *
@@ -151,36 +160,43 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
  * A child dir that itself holds a SKILL.md is taken as the skill and not
  * descended into.
  *
- * Dedup by skill `name`: first-seen wins, ordered Claude → Codex → OpenCode →
- * universal → claude.ai-synced → plugins, so a person's own skill hides a plugin skill of the
- * same plain name.
+ * Dedup by skill `name`: first-seen wins, ordered repository → Claude → Codex →
+ * OpenCode → universal → claude.ai-synced → plugins, so a repository's skill
+ * hides the person's own of the same name, and theirs hides a plugin skill.
  */
-export function discoverSkills(subject: ReviewSubject): DiscoveredSkill[] {
+export function discoverSkills(subject: ReviewSubject): SkillWithOrigin[] {
   return firstByName(sourcesFor(subject, resolveGlobalSkillRoots()).flatMap(skillsFrom));
 }
 
 /** Keep the first skill of each name, in order: an earlier source wins a clash. */
-function firstByName(skills: readonly DiscoveredSkill[]): DiscoveredSkill[] {
-  const byName = new Map<string, DiscoveredSkill>();
+function firstByName(skills: readonly SkillWithOrigin[]): SkillWithOrigin[] {
+  const byName = new Map<string, SkillWithOrigin>();
   for (const skill of skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
   return [...byName.values()];
 }
 
 /** Read the skills in one source. A missing or unreadable source has none. */
-function skillsFrom(source: SkillSource): DiscoveredSkill[] {
+function skillsFrom(source: SkillSource): SkillWithOrigin[] {
   switch (source.kind) {
-    case "root": {
-      if (!existsSync(source.dir)) return [];
-      return skillsInside(source.dir).map((dir) => ({
-        name: dir.replace(/^.*[\\/]/, ""),
-        sourcePath: dir,
-        skillMdPath: join(dir, "SKILL.md"),
-        root: source.root,
-      }));
-    }
+    case "root":
+      return skillsInFolder(source.dir, source.root, "personal");
     case "plugins":
-      return discoverPluginSkills();
+      return discoverPluginSkills().map((skill) => ({ ...skill, origin: "personal" }));
+    case "worktree":
+      return REPO_SKILL_DIRS.flatMap(({ path, root }) => skillsInFolder(join(source.repo, path), root, "repo"));
   }
+}
+
+/** The skills in one skills folder, each named after its directory. */
+function skillsInFolder(folder: string, root: SkillRoot, origin: SkillOrigin): SkillWithOrigin[] {
+  if (!existsSync(folder)) return [];
+  return skillsInside(folder).map((dir) => ({
+    name: dir.replace(/^.*[\\/]/, ""),
+    sourcePath: dir,
+    skillMdPath: join(dir, "SKILL.md"),
+    root,
+    origin,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -590,20 +606,22 @@ export function readCuratedSkillNames(): Set<string> | null {
 export interface CatalogSkill {
   name: string;
   root: SkillRoot;
+  origin: SkillOrigin;
   sourcePath: string;
   enabled: boolean;
 }
 
 /**
- * Every discovered skill, each flagged with whether it is enabled as a review.
- * Drives the "add a review" picker: the user sees all their skills and turns one
- * on.
+ * Every skill a review of `subject` may use, each flagged with whether it is
+ * enabled as a review. Drives the "add a review" picker: the user sees all
+ * their skills (and the repository's, on a local review) and turns one on.
  */
-export function listAllSkills(): CatalogSkill[] {
+export function listAllSkills(subject: ReviewSubject): CatalogSkill[] {
   const enabled = readCuratedSkillNames() ?? new Set<string>();
-  return discoverSkills(NO_REVIEW_SUBJECT).map((s) => ({
+  return discoverSkills(subject).map((s) => ({
     name: s.name,
     root: s.root,
+    origin: s.origin,
     sourcePath: s.sourcePath,
     enabled: enabled.has(s.name),
   }));
@@ -614,14 +632,14 @@ export function listAllSkills(): CatalogSkill[] {
  * `${dataDir}/review-skills.json`. Creates the file (and the data dir) if absent,
  * keeps `version: 1`, and dedupes. Returns the updated enabled list.
  *
- * Only a name that matches a real discovered skill is accepted, so curation never
- * points at something that is not there. A malformed existing file is replaced
+ * Only a name that matches a skill a review of `subject` can use is accepted,
+ * so curation never points at something that is not there. A malformed existing file is replaced
  * with a clean one (it was already being ignored).
  */
-export function enableReviewSkill(name: string): { enabled: string[] } {
-  const known = new Set(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name));
+export function enableReviewSkill(name: string, subject: ReviewSubject): { enabled: string[] } {
+  const known = new Set(discoverSkills(subject).map((s) => s.name));
   if (!known.has(name)) {
-    throw new Error(`No skill named "${name}" found in any global skill root.`);
+    throw new Error(`No skill named "${name}" is available to this review.`);
   }
   const current = readCuratedSkillNames() ?? new Set<string>();
   current.add(name);
@@ -690,27 +708,27 @@ export function resolveSkillProfile(skill: DiscoveredSkill): ResolvedReviewProfi
 }
 
 /**
- * Discover global skills and filter to the curated set.
+ * Discover the skills a review of `subject` may use and filter to the curated set.
  *
  * A discovered skill becomes a curated review iff its `name` is in
  * `review-skills.json.enabled`. Names in `enabled` with no matching discovered
  * skill are dropped with one log line. Absent/malformed curation → empty.
  */
-export function discoverCuratedSkills(): DiscoveredSkill[] {
+export function discoverCuratedSkills(subject: ReviewSubject): SkillWithOrigin[] {
   const enabled = readCuratedSkillNames();
   if (!enabled || enabled.size === 0) return [];
 
-  const discovered = discoverSkills(NO_REVIEW_SUBJECT);
+  const discovered = discoverSkills(subject);
   const byName = new Map(discovered.map((s) => [s.name, s]));
 
-  const curated: DiscoveredSkill[] = [];
+  const curated: SkillWithOrigin[] = [];
   for (const name of enabled) {
     const skill = byName.get(name);
     if (skill) {
       curated.push(skill);
     } else {
       console.error(
-        `[plannotator] Curated review skill "${name}" not found in any global skill root; skipping.`,
+        `[plannotator] Curated review skill "${name}" is not available to this review; skipping.`,
       );
     }
   }
@@ -728,11 +746,12 @@ export function discoverCuratedSkills(): DiscoveredSkill[] {
  */
 export function resolveRequestedReviewProfile(
   requestedProfileId: string | undefined,
+  subject: ReviewSubject,
 ): ResolvedReviewProfile {
   if (!requestedProfileId || requestedProfileId === BUILTIN_DEFAULT_PROFILE.id) {
     return BUILTIN_DEFAULT_PROFILE;
   }
-  const skill = discoverCuratedSkills().find((s) => `skill:${s.name}` === requestedProfileId);
+  const skill = discoverCuratedSkills(subject).find((s) => `skill:${s.name}` === requestedProfileId);
   if (!skill) {
     throw new Error(
       `Review "${requestedProfileId}" is not available — it may have been renamed or removed. Pick another review.`,
@@ -756,9 +775,9 @@ export function resolveRequestedReviewProfile(
  * this is harmless (it only reads `id`/`label`/`source`/`sourcePath`); a future
  * catalog-only path can swap in `discoverCuratedSkills()` directly.
  */
-export function loadReviewProfiles(): ResolvedReviewProfile[] {
+export function loadReviewProfiles(subject: ReviewSubject): ResolvedReviewProfile[] {
   const profiles: ResolvedReviewProfile[] = [BUILTIN_DEFAULT_PROFILE];
-  for (const skill of discoverCuratedSkills()) {
+  for (const skill of discoverCuratedSkills(subject)) {
     const profile = resolveSkillProfile(skill);
     if (profile) profiles.push(profile);
   }

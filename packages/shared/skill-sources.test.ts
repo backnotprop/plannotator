@@ -13,11 +13,17 @@ const ownSources: SkillSource[] = [
 ];
 
 describe("sourcesFor", () => {
+  test("local work reads the repository's working tree first, then the person's own skills", () => {
+    expect(sourcesFor({ kind: "local", repo: "/work/repo" }, roots)).toEqual([
+      { kind: "worktree", repo: "/work/repo" },
+      ...ownSources,
+    ]);
+  });
+
   test.each<[string, ReviewSubject]>([
-    ["local work", { kind: "local", repo: "/work/repo" }],
     ["a pull request", { kind: "pr", repo: "/work/repo", base: "origin/main" }],
     ["no repository", { kind: "none" }],
-  ])("%s reads only the person's own skills, roots before plugins", (_, subject) => {
+  ])("%s reads only the person's own skills, never a working tree", (_, subject) => {
     expect(sourcesFor(subject, roots)).toEqual(ownSources);
   });
 });
