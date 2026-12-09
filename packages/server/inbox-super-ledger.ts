@@ -36,6 +36,7 @@ import {
   type InboxSuperIncomingEvent,
   type InboxSuperQuietItem,
   type InboxSuperQuietPage,
+  type InboxSuperReaderBy,
   type InboxSuperVerdict,
 } from "@plannotator/core/inbox-types";
 
@@ -104,6 +105,8 @@ export interface InboxSuperRecordInput {
   id?: string;
   super_thread_id: string;
   source: InboxSuperActivityRecord["source"];
+  toolkit?: string;
+  toolkit_name?: string;
   external_key: string;
   version?: string;
   title: string;
@@ -113,6 +116,7 @@ export interface InboxSuperRecordInput {
   url?: string;
   verdict: Exclude<InboxSuperVerdict, "deduped">;
   reason?: string;
+  by?: InboxSuperReaderBy;
   count?: number;
   thread_id?: string | null;
   message_id?: string | null;
@@ -157,7 +161,7 @@ export interface InboxSuperEventLedger {
   /** Look up one quiet ledger entry by its `sev_…` id (scans tail-first across day files). */
   findQuietById(superThreadId: string, eventId: string): InboxSuperActivityRecord | null;
   getPromotedQuiet(superThreadId: string, eventId: string): InboxSuperPromotedQuiet | null;
-  markPromotedQuiet(superThreadId: string, eventId: string, info: InboxSuperPromotedQuiet): void;
+  markPromotedQuiet(superThreadId: string, eventId: string, info: InboxSuperPromotedQuiet, quietRecord?: { count: number; recorded_at: string }): void;
   /** Delete the entire per-thread ledger directory and in-memory state (on Super Thread delete). */
   purge(superThreadId: string): void;
   listQuiet(
@@ -280,6 +284,7 @@ export function createDayFileSuperLedger(
     if (state.today_day !== day) {
       state.today_day = day;
       state.counts.today = 0;
+      state.counts.quiet_today = 0;
     }
   };
 
@@ -322,6 +327,7 @@ export function createDayFileSuperLedger(
               surfaced: typeof c.surfaced === "number" ? c.surfaced : 0,
               deduped: typeof c.deduped === "number" ? c.deduped : 0,
               today: typeof c.today === "number" ? c.today : 0,
+              quiet_today: typeof c.quiet_today === "number" ? c.quiet_today : 0,
               waiting: typeof c.waiting === "number" ? c.waiting : 0,
               curating: typeof c.curating === "number" ? c.curating : 0,
               last_event_at: typeof c.last_event_at === "string" ? c.last_event_at : null,
@@ -434,6 +440,8 @@ export function createDayFileSuperLedger(
         id: input.id && SAFE_ID.test(input.id) ? input.id : inboxId("sev"),
         super_thread_id: input.super_thread_id,
         source: input.source,
+        ...(input.toolkit ? { toolkit: input.toolkit } : {}),
+        ...(input.toolkit_name ? { toolkit_name: input.toolkit_name } : {}),
         external_key: input.external_key,
         title: input.title,
         ...(input.body !== undefined ? { body: input.body } : {}),
@@ -442,6 +450,7 @@ export function createDayFileSuperLedger(
         ...(input.url ? { url: input.url } : {}),
         verdict: input.verdict,
         ...(input.reason ? { reason: input.reason } : {}),
+        ...(input.by ? { by: input.by } : {}),
         count: n,
         ...(input.thread_id !== undefined ? { thread_id: input.thread_id } : {}),
         ...(input.message_id !== undefined ? { message_id: input.message_id } : {}),
@@ -452,8 +461,10 @@ export function createDayFileSuperLedger(
       ensurePrivateDir(dir);
       appendFileSync(join(dir, `${utcDayOf(recorded_at)}.jsonl`), `${JSON.stringify(rec)}\n`, { encoding: "utf8", mode: 0o600 });
 
-      if (rec.verdict === "quiet") state.counts.quiet += n;
-      else if (rec.verdict === "surfaced" || rec.verdict === "digest") {
+      if (rec.verdict === "quiet") {
+        state.counts.quiet += n;
+        if (todayLocal() === state.today_day) state.counts.quiet_today += n;
+      } else if (rec.verdict === "surfaced" || rec.verdict === "digest") {
         state.counts.surfaced += n;
         if (todayLocal() === state.today_day) state.counts.today += n;
       }
@@ -636,12 +647,22 @@ export function createDayFileSuperLedger(
       return hit ? { ...hit } : null;
     },
 
-    markPromotedQuiet(superThreadId, eventId, info) {
+    markPromotedQuiet(superThreadId, eventId, info, quietRecord) {
       const state = loadState(superThreadId);
-      if (Object.hasOwn(state.promoted_quiet, eventId)) delete state.promoted_quiet[eventId];
+      const already = Object.hasOwn(state.promoted_quiet, eventId);
+      if (already) delete state.promoted_quiet[eventId];
       state.promoted_quiet[eventId] = { ...info };
       trimRecord(state.promoted_quiet, MAX_PROMOTED_QUIET);
+      if (!already && quietRecord) {
+        const n = Math.max(1, quietRecord.count);
+        state.counts.quiet = Math.max(0, state.counts.quiet - n);
+        const recMs = Date.parse(quietRecord.recorded_at);
+        if (Number.isFinite(recMs) && localDayOf(recMs) === state.today_day) {
+          state.counts.quiet_today = Math.max(0, state.counts.quiet_today - n);
+        }
+      }
       persistState(superThreadId, state);
+      notify(superThreadId);
     },
 
     purge(superThreadId) {
@@ -673,26 +694,29 @@ export function createDayFileSuperLedger(
             return true;
           }
           if (!filterSet.has(rec.verdict)) return true;
+          // Promoted quiet entries ("Bring to Inbox") leave the quiet list immediately.
+          if (rec.verdict === "quiet" && Object.hasOwn(state.promoted_quiet, rec.id)) return true;
           if (!pastCursor) {
             if (rec.id === beforeCursor) pastCursor = true;
             return true;
           }
           if (items.length < limit) {
-            const promoted = state.promoted_quiet[rec.id];
+            const why = rec.reason ?? rec.verdict;
             items.push({
               id: rec.id,
               key: rec.external_key,
               source: rec.source,
               title: rec.title,
-              ...(rec.body !== undefined ? { body: rec.body } : {}),
-              ...(rec.author ? { author: rec.author } : {}),
-              ...(rec.repo ? { repo: rec.repo } : {}),
-              reason: rec.reason ?? rec.verdict,
+              body: rec.body ?? "",
+              who: rec.author ?? null,
+              where: rec.repo ?? rec.toolkit_name ?? null,
+              why,
+              by: rec.by ?? { agent: "agent", name: "Agent" },
+              reason: why,
               count: rec.count,
               at: rec.occurred_at,
               ...(rec.url ? { url: rec.url } : {}),
               verdict: rec.verdict,
-              ...(promoted ? { promoted_thread_id: promoted.thread_id } : {}),
             });
             return true;
           }

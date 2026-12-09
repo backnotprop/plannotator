@@ -27,9 +27,11 @@
 import type { InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import {
   inboxId,
+  type InboxSuperBroughtMeta,
   type InboxSuperCurator,
   type InboxSuperIncomingEvent,
   type InboxSuperPromoteResult,
+  type InboxSuperReaderBy,
   type InboxSuperVerdictAction,
   type InboxSuperVerdictInput,
   type InboxSuperVerdictResult,
@@ -143,11 +145,55 @@ export interface SuperCurateLauncher {
 
 export interface SuperCurateSurfaceContext {
   reason: string;
+  /** Reading-agent attribution when brought by an agent (`bring` verdict). Omitted on manual "Bring to Inbox" and fail-safe fallback. */
+  brought?: InboxSuperBroughtMeta;
   summary?: string;
   draft?: string;
   ticketId?: string;
   /** True when surfaced via fail-safe (offline, launch error, or 10-min timeout). */
   fallback?: boolean;
+}
+
+const AGENT_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  pi: "Pi",
+  "oh-my-pi": "Oh My Pi",
+  opencode: "OpenCode",
+  "mistral-vibe": "Mistral Vibe",
+  antigravity: "Antigravity",
+  t3: "T3 Code",
+};
+
+export function readerDisplayName(agentId: string, override?: string | null): string {
+  const cleanOverride = typeof override === "string" ? override.trim() : "";
+  if (cleanOverride) return cleanOverride.slice(0, 80);
+  const key = agentId.trim().toLowerCase();
+  if (AGENT_DISPLAY_NAMES[key]) return AGENT_DISPLAY_NAMES[key]!;
+  if (!key) return "Agent";
+  return key
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.slice(0, 1).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+/** Resolve the effective curator target from `record.reader` (CONTRACT.md) or legacy `record.curator`. */
+export function resolveRecordCurator(record: InboxScheduledThread): InboxSuperCurator | null {
+  if (record.reader?.kind === "session") {
+    return { kind: "session", host: record.reader.host, session: record.reader.session };
+  }
+  if (record.reader?.kind === "new") {
+    return {
+      kind: "launch",
+      agent: record.agent || "claude-code",
+      ...(record.model ? { model: record.model } : {}),
+      ...(record.effort ? { effort: record.effort } : {}),
+      ...(record.start_in ? { start_in: record.start_in } : {}),
+      folder: record.folder,
+    };
+  }
+  return record.curator ?? null;
 }
 
 export interface SuperCurateDeps {
@@ -214,6 +260,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
   const maxConcurrentLaunches = Math.max(1, deps.maxConcurrentLaunches ?? SUPER_CURATE_MAX_CONCURRENT_LAUNCHES);
 
   const lastSessionDispatchAt = new Map<string, number>();
+  const capBypassUntilMs = new Map<string, number>();
   const briefedSessions = new Set<string>();
   const batchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const draining = new Set<string>();
@@ -351,7 +398,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       const waiting = ledger.getWaitingCurate(record.id);
       if (waiting.length === 0) return;
 
-      const curator = record.curator;
+      const curator = resolveRecordCurator(record);
       if (!curator) {
         // Misconfigured record without a curator target: fail-safe immediately so events are never stuck.
         ledger.setWaitingCurate(record.id, []);
@@ -362,7 +409,9 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       }
 
       const hourStamps = pruneHourWindow(record.id);
-      const slots = Math.max(0, maxPerHour - hourStamps.length);
+      const bypassUntil = capBypassUntilMs.get(record.id) ?? 0;
+      const capLifted = bypassUntil > now();
+      const slots = capLifted ? waiting.length : Math.max(0, maxPerHour - hourStamps.length);
       if (slots <= 0) return;
 
       if (curator.kind === "session") {
@@ -623,7 +672,19 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       throw new InboxError("super_event_not_found", `No pending curated event ${eventId}.`);
     }
 
+    const rawBy = raw.by && typeof raw.by === "object" && !Array.isArray(raw.by) ? (raw.by as Record<string, unknown>) : null;
     const record = deps.getRecord(ticket.super_thread_id);
+    const resolvedCurator = record ? resolveRecordCurator(record) : null;
+    const byAgent =
+      (typeof rawBy?.host === "string" && rawBy.host.trim()) ||
+      (resolvedCurator?.kind === "session" ? resolvedCurator.host : resolvedCurator?.agent) ||
+      record?.agent ||
+      "agent";
+    const by: InboxSuperReaderBy = {
+      agent: byAgent,
+      name: readerDisplayName(byAgent, typeof rawBy?.name === "string" ? rawBy.name : null),
+    };
+
     // Remove ticket from in-flight list before writing verdict so concurrent retries see settled state.
     const nextInFlight = ledger.getInFlightCurate(ticket.super_thread_id).filter((t) => t.id !== ticket.id);
     ledger.setInFlightCurate(ticket.super_thread_id, nextInFlight);
@@ -635,6 +696,8 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         id: ticket.id,
         super_thread_id: ticket.super_thread_id,
         source: ticket.event.source,
+        ...(ticket.event.toolkit ? { toolkit: ticket.event.toolkit } : {}),
+        ...(ticket.event.toolkit_name ? { toolkit_name: ticket.event.toolkit_name } : {}),
         external_key: ticket.event.external_key,
         version: ticket.event.version,
         title: ticket.event.title,
@@ -644,6 +707,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         ...(ticket.event.url ? { url: ticket.event.url } : {}),
         verdict: "quiet",
         reason: why,
+        by,
         count: ticket.count,
         thread_id: null,
         message_id: null,
@@ -673,6 +737,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
 
     const surfaced = deps.surfaceEvent(record, ticket.event, ticket.count, {
       reason: why,
+      brought: { by, why, at: settledAt },
       summary,
       draft,
       ticketId: ticket.id,
@@ -716,11 +781,13 @@ export function createSuperCurator(deps: SuperCurateDeps) {
 
     const quietRec = ledger.findQuietById(superThreadId, cleanId);
     if (!quietRec) {
-      throw new InboxError("super_event_not_found", `No quiet event ${cleanId} in ${superThreadId}.`);
+      throw new InboxError("super_quiet_not_found", `No quiet event ${cleanId} in ${superThreadId}.`);
     }
 
     const event: InboxSuperIncomingEvent = {
       source: quietRec.source,
+      ...(quietRec.toolkit ? { toolkit: quietRec.toolkit } : {}),
+      ...(quietRec.toolkit_name ? { toolkit_name: quietRec.toolkit_name } : {}),
       external_key: quietRec.external_key,
       title: quietRec.title,
       body: quietRec.body ?? "",
@@ -730,24 +797,43 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       occurred_at: quietRec.occurred_at,
     };
 
+    // CONTRACT.md: a thread brought manually via "Bring to Inbox" has no `brought` field.
     const surfaced = deps.surfaceEvent(record, event, quietRec.count, {
-      reason: quietRec.reason ? `Brought from quiet (${quietRec.reason})` : "Brought from quiet",
+      reason: "",
     });
     if (!surfaced) {
       throw new InboxError("super_threads_off", "Super threads are off on this computer.");
     }
 
-    ledger.markPromotedQuiet(superThreadId, cleanId, {
-      thread_id: surfaced.thread_id,
-      message_id: surfaced.message_id,
-      at: new Date(now()).toISOString(),
-    });
+    ledger.markPromotedQuiet(
+      superThreadId,
+      cleanId,
+      {
+        thread_id: surfaced.thread_id,
+        message_id: surfaced.message_id,
+        at: new Date(now()).toISOString(),
+      },
+      { count: quietRec.count, recorded_at: quietRec.recorded_at },
+    );
 
     return {
       thread_id: surfaced.thread_id,
       message_id: surfaced.message_id,
       already_brought: false,
     };
+  };
+
+  /** Window "Read them now": lifts the hourly cap for this hour and drains waiting events immediately. */
+  const readNow = async (superThreadId: string): Promise<{ ok: true }> => {
+    const record = deps.getRecord(superThreadId);
+    if (!record) throw new InboxError("super_thread_not_found", `No super thread ${superThreadId}.`);
+    capBypassUntilMs.set(superThreadId, now() + SUPER_CURATE_HOUR_MS);
+    lastSessionDispatchAt.delete(superThreadId);
+    clearBatchTimer(superThreadId);
+    if (record.enabled && record.reach === "needs_me" && deps.on()) {
+      await drainSuper(record);
+    }
+    return { ok: true };
   };
 
   /** Periodic tick: sweep 10-min fail-safe timeouts and drain any waiting queues as hourly slots free up. */
@@ -792,6 +878,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
     sweepTimeouts,
     applyVerdict,
     promoteQuiet,
+    readNow,
     tick,
     clearSuper,
     stop,

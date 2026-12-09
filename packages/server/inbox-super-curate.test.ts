@@ -95,11 +95,12 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
         name: "Harbor PRs",
         triggers: [{ kind: "github", repos: ["acme/web"] }],
         reach: "needs_me",
-        curator: { kind: "session", host: "claude-code", session: "ses-live-1", name: "Claude Code" },
+        reader: { kind: "session", host: "claude-code", session: "ses-live-1" },
         prompt: "Bring PRs needing my review; ignore bot bumps.",
       });
       expect(row.reach).toBe("needs_me");
-      expect(row.curator?.kind).toBe("session");
+      expect(row.reader).toEqual({ kind: "session", host: "claude-code", session: "ses-live-1" });
+      expect(row.reader_state).toEqual({ state: "ok" });
 
       // 1. First event dispatches immediately with full approved prompt; ZERO Inbox threads exist before a verdict!
       engine.ingest(row.id, [sampleEvent(1)]);
@@ -150,6 +151,8 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(store.listRows().length).toBe(1);
       const threadMsgs = store.threadMessages(brought.thread_id!);
       expect(threadMsgs[0]!.super_event?.curated_reason).toBe("Directly requests your review on checkout perf.");
+      expect(threadMsgs[0]!.super_event?.brought?.by).toEqual({ agent: "claude-code", name: "Claude Code" });
+      expect(threadMsgs[0]!.super_event?.brought?.why).toBe("Directly requests your review on checkout perf.");
       expect(threadMsgs[0]!.body).toContain("Draft reply (not sent):");
 
       const broughtAgain = engine.applyVerdict({ action: "bring", event_id: ev1, why: "Duplicate" });
@@ -157,7 +160,7 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(broughtAgain.thread_id).toBe(brought.thread_id);
       expect(store.listRows().length).toBe(1);
 
-      // 6. Verdict "quiet" writes ZERO Inbox threads, stores full event + reason in `/quiet`.
+      // 6. Verdict "quiet" writes ZERO Inbox threads, stores full event + who/where/why/by in `/quiet` and bumps `quiet_today`.
       const quieted = engine.applyVerdict({
         action: "quiet",
         event_id: ev2,
@@ -168,16 +171,22 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(store.listRows().length).toBe(1);
       const quietPage = engine.quiet(row.id);
       expect(quietPage.items.length).toBe(1);
+      expect(quietPage.counts.quiet_today).toBe(1);
       expect(quietPage.items[0]!.id).toBe(ev2);
-      expect(quietPage.items[0]!.reason).toBe("Routine dependency bump from bot.");
+      expect(quietPage.items[0]!.source).toBe("github");
+      expect(quietPage.items[0]!.who).toBe("alice");
+      expect(quietPage.items[0]!.where).toBe("acme/web");
+      expect(quietPage.items[0]!.why).toBe("Routine dependency bump from bot.");
+      expect(quietPage.items[0]!.by).toEqual({ agent: "claude-code", name: "Claude Code" });
       expect(quietPage.items[0]!.body).toContain("PR #102");
-      expect(quietPage.items[0]!.repo).toBe("acme/web");
 
-      // 7. Window "Bring to Inbox" promotes the quiet entry into a real Inbox thread, idempotently.
+      // 7. Window "Bring to Inbox" promotes the quiet entry into a real Inbox thread (with NO `brought`), removes it from `/quiet`, idempotently.
       const promoted = engine.promoteQuiet(row.id, ev2);
       expect(promoted.already_brought).toBe(false);
       expect(store.listRows().length).toBe(2);
-      expect(engine.quiet(row.id).items[0]!.promoted_thread_id).toBe(promoted.thread_id);
+      expect(store.threadMessages(promoted.thread_id)[0]!.super_event?.brought).toBeUndefined();
+      expect(engine.quiet(row.id).items.length).toBe(0);
+      expect(engine.get(row.id).counts.quiet_today).toBe(0);
       const promotedAgain = engine.promoteQuiet(row.id, ev2);
       expect(promotedAgain.already_brought).toBe(true);
       expect(promotedAgain.thread_id).toBe(promoted.thread_id);
@@ -193,9 +202,10 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(late.already_settled).toBe(true);
       expect(late.action).toBe("bring");
 
-      // 9. Sliding 1-hour cap expires -> the 4th waiting event drains automatically!
-      nowMs += 60 * 60 * 1000;
-      await engine.curator.tick();
+      // 9. "Read them now" lifts the hourly cap and immediately drains the 4th waiting event!
+      expect(engine.get(row.id).counts.waiting).toBe(1);
+      const readNowRes = await engine.readNow(row.id);
+      expect(readNowRes).toEqual({ ok: true });
       expect(deliveredBatches.length).toBe(3);
       expect(engine.get(row.id).counts.waiting).toBe(0);
       expect(engine.get(row.id).counts.curating).toBe(1);
@@ -372,6 +382,28 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
         body: JSON.stringify({ serverSession: settings.serverSession, ...body }),
       });
 
+    // 0. GET /api/inbox/super advertises `modes: ["every", "needs_me"]`, and ended session / empty prompt are refused 422.
+    const listBefore = (await (await fetch(`${base}/api/inbox/super`)).json()) as { modes?: string[] };
+    expect(listBefore.modes).toEqual(["every", "needs_me"]);
+
+    const deadSessionRes = await winPost("/api/inbox/super", {
+      name: "Dead Reader",
+      triggers: [{ kind: "github" }],
+      reach: "needs_me",
+      reader: { kind: "session", host: "claude-code", session: "ses-never-connected" },
+      prompt: "Bring urgent bugs.",
+    });
+    expect(deadSessionRes.status).toBe(422);
+
+    const emptyPromptRes = await winPost("/api/inbox/super", {
+      name: "No Prompt",
+      triggers: [{ kind: "github" }],
+      reach: "needs_me",
+      reader: { kind: "new" },
+      prompt: "   ",
+    });
+    expect(emptyPromptRes.status).toBe(422);
+
     // 1. Register a live connected session via bridge poll (Bearer token, waitMs=0).
     const bridgeHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` };
     const regPoll = await fetch(`${base}/api/inbox/bridge/poll`, {
@@ -389,16 +421,18 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     });
     expect(regPoll.status).toBe(200);
 
-    // 2. Create a curated Super Thread targeting that connected session.
+    // 2. Create a curated Super Thread targeting that connected session using CONTRACT.md `reader`.
     const createRes = await winPost("/api/inbox/super", {
       name: "Harbor Curated",
       triggers: [{ kind: "github", repos: ["acme/harbor"] }],
       reach: "needs_me",
-      curator: { kind: "session", host: "claude-code", session: "ses-curator-live" },
+      reader: { kind: "session", host: "claude-code", session: "ses-curator-live" },
       prompt: "Bring billing bugs, file chores quietly.",
     });
     expect(createRes.status).toBe(201);
-    const created = (await createRes.json()) as { super: { id: string } };
+    const created = (await createRes.json()) as { super: { id: string; reader?: { kind: string }; reader_state?: { state: string } } };
+    expect(created.super.reader?.kind).toBe("session");
+    expect(created.super.reader_state?.state).toBe("ok");
     const superId = created.super.id;
 
     const listThreads = async () => {
@@ -491,13 +525,42 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     expect(quietRes.items[0]!.id).toBe(ids[1]);
     expect(quietRes.items[0]!.reason).toBe("Just an eslint bump");
 
-    // 8. Window clicks "Bring to Inbox" on the quiet item -> creates the 2nd thread!
+    // 8. Window clicks "Bring to Inbox" on the quiet item -> creates the 2nd thread and removes it from `/quiet`!
+    const missingQuiet = await winPost(`/api/inbox/super/${superId}/quiet/sev_does_not_exist/bring`, {});
+    expect(missingQuiet.status).toBe(404);
+    expect(((await missingQuiet.json()) as { code?: string }).code).toBe("super_quiet_not_found");
+
     const promoteRes = await winPost(`/api/inbox/super/${superId}/quiet/${ids[1]}/bring`, {});
     expect(promoteRes.status).toBe(200);
     const promoted = (await promoteRes.json()) as { thread_id: string; already_brought: boolean };
     expect(promoted.already_brought).toBe(false);
     expect(promoted.thread_id).toBeTruthy();
     expect((await listThreads()).length).toBe(2);
+    const quietAfterPromote = (await (await fetch(`${base}/api/inbox/super/${superId}/quiet`)).json()) as { items: unknown[] };
+    expect(quietAfterPromote.items.length).toBe(0);
+
+    // 8b. Window "Read them now" route returns `{ ok: true }`, and update patches agent/model/effort/start_in/reader.
+    const readNowHttp = await winPost(`/api/inbox/super/${superId}/read-now`, {});
+    expect(readNowHttp.status).toBe(200);
+    expect(await readNowHttp.json()).toEqual({ ok: true });
+    const updatedRes = await winPost(`/api/inbox/super/${superId}`, {
+      reader: { kind: "new" },
+      agent: "codex",
+      model: "gpt-5",
+      effort: "medium",
+      start_in: "rex",
+      prompt: "Updated bring me criteria.",
+    });
+    expect(updatedRes.status).toBe(200);
+    const updated = (await updatedRes.json()) as {
+      super: { reader?: { kind: string }; agent: string; model?: string; effort?: string; start_in?: string; prompt: string };
+    };
+    expect(updated.super.reader).toEqual({ kind: "new" });
+    expect(updated.super.agent).toBe("codex");
+    expect(updated.super.model).toBe("gpt-5");
+    expect(updated.super.effort).toBe("medium");
+    expect(updated.super.start_in).toBe("rex");
+    expect(updated.super.prompt).toBe("Updated bring me criteria.");
 
     // 9. CLI stays hidden when `experimental.super` is off (`super_threads_off`, exit 1).
     let offErr = "";

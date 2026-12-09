@@ -1149,6 +1149,7 @@ const ERROR_STATUS: Record<string, number> = {
   live_site_not_found: 404,
   super_thread_not_found: 404,
   super_event_not_found: 404,
+  super_quiet_not_found: 404,
   super_threads_off: 404,
 };
 
@@ -6372,6 +6373,27 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         },
         stopEphemeral: (launchId) => launch.stopEphemeral(launchId),
       },
+    isCurateSessionLive: (session, host) => {
+      const conn = live.deliveryConnectionOf(session);
+      if (conn && !conn.inbox_off) return true;
+      return launchReady && launch.launched(host, session);
+    },
+    checkCurateLaunchReady: async (agent) => {
+      if (!launch.enabled()) return { ok: false, code: "unknown" };
+      const avail = launch.availableFor(agent);
+      if (!avail) return { ok: false, code: "missing" };
+      const res = await avail;
+      if (res.ok) return { ok: true };
+      const code =
+        res.code === "missing" ||
+        res.code === "too_old" ||
+        res.code === "plugin_off" ||
+        res.code === "tool_off" ||
+        res.code === "signed_out"
+          ? res.code
+          : "unknown";
+      return { ok: false, code };
+    },
     curateMaxPerHour: options.superCurateMaxPerHour,
     curateSessionBatchMs: options.superCurateSessionBatchMs,
     curateTimeoutMs: options.superCurateTimeoutMs,

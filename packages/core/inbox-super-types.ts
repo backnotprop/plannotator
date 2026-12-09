@@ -4,7 +4,7 @@
  * Browser-safe: types and pure helpers only.
  */
 import type { InboxScheduledFolder } from "./inbox-scheduled-types";
-import type { InboxStartIn } from "./inbox-types";
+import type { InboxLaunchNotReady, InboxStartIn } from "./inbox-types";
 
 /** Closed set of Super Thread source identifiers (known apps + `"composio"` for any other Composio app). */
 export type InboxSuperSource = "github" | "composio" | "sentry" | "linear" | "jira" | "gitlab" | "slack" | "gmail" | "webhook" | "schedule";
@@ -71,27 +71,56 @@ export interface InboxSuperComposioTrigger {
 export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger;
 
 /**
- * Who reads incoming events when `reach === "needs_me"` ("An agent curates"):
- * either an existing connected agent session (batched at most once a minute) or a new
- * agent launched per event with the same settings New message and Routines use.
+ * Who reads incoming events when `reach === "needs_me"` ("An agent curates", window contract):
+ * - `{ kind: "session", host, session }`: an existing running session reads every event (batched <= 1/min).
+ * - `{ kind: "new" }`: a new agent launched per event from the record's `agent`, `model?`, `effort?`, `start_in?`, `folder`.
  */
-export type InboxSuperCurator =
+export type InboxSuperReader =
   | {
       kind: "session";
-      /** Host name of the connected session (e.g. `claude-code`, `codex`, `pi`, `opencode`, `antigravity`). */
+      /** Host name of the connected session (e.g. `claude-code`, `codex`, `pi`, `opencode`). */
       host: string;
       /** Connected session id to wake with incoming event batches. */
       session: string;
-      /** Optional display label remembered for the UI. */
+    }
+  | {
+      kind: "new";
+    };
+
+/** Live health of the reading agent on a `needs_me` Super Thread. While not `ok`, events fall back to ordinary threads. */
+export interface InboxSuperReaderState {
+  state: "ok" | "ended" | "cant_start";
+  code?: InboxLaunchNotReady;
+}
+
+/** Reading agent identity attached to brought threads (`super_event.brought.by`) and quiet entries (`by`). */
+export interface InboxSuperReaderBy {
+  /** Agent host id for the mark (e.g. `claude-code`, `codex`, `pi`). */
+  agent: string;
+  /** Display name (e.g. `Claude Code`, `Codex`, `Pi`). */
+  name: string;
+}
+
+/** Shown under a message brought by the reading agent ("<name> brought this to you · <why>"). Omitted on manual "Bring to Inbox". */
+export interface InboxSuperBroughtMeta {
+  by: InboxSuperReaderBy;
+  why: string;
+  at: string;
+}
+
+/** Internal normalized curator config (still accepted as input alias alongside `reader`). */
+export type InboxSuperCurator =
+  | {
+      kind: "session";
+      host: string;
+      session: string;
       name?: string;
     }
   | {
       kind: "launch";
-      /** Launch agent id (`claude-code`, `codex`, `opencode`, `pi`, `oh-my-pi`, `mistral-vibe`). */
       agent: string;
       model?: string;
       effort?: string;
-      /** Optional runtime place (`inbox` background, `rex`, `t3`, `orca`), matching New message's "Starts in". */
       start_in?: InboxStartIn;
       folder: InboxScheduledFolder;
     };
@@ -122,6 +151,8 @@ export interface InboxSuperEventMeta {
   icon?: string;
   /** Grouping mode when surfaced (fallback if the record was later deleted). */
   grouping?: InboxSuperGrouping;
+  /** Reading-agent attribution when brought by an agent in `needs_me` mode (absent on manual "Bring to Inbox"). */
+  brought?: InboxSuperBroughtMeta;
   /** One-line reason from the reading agent (or fail-safe note) when curated in `needs_me` mode. */
   curated_reason?: string;
 }
@@ -169,6 +200,8 @@ export interface InboxSuperActivityRecord {
   id: string;
   super_thread_id: string;
   source: InboxSuperSource;
+  toolkit?: string;
+  toolkit_name?: string;
   external_key: string;
   title: string;
   /** Full event text retained on quiet entries so opening one shows the event and "Bring to Inbox" can surface it. */
@@ -178,6 +211,7 @@ export interface InboxSuperActivityRecord {
   url?: string;
   verdict: InboxSuperVerdict;
   reason?: string;
+  by?: InboxSuperReaderBy;
   count: number;
   thread_id?: string | null;
   message_id?: string | null;
@@ -190,10 +224,12 @@ export interface InboxSuperCountEntry {
   quiet: number;
   surfaced: number;
   deduped: number;
-  /** Surfaced events counted for the current local calendar day. */
+  /** Surfaced (brought) events counted for the current local calendar day. */
   today: number;
+  /** Quietly filed events counted for the current local calendar day. */
+  quiet_today: number;
   /** Events queued behind the 60/hour curation cap or next 1-minute batch window (shown as "Waiting · N"). */
-  waiting?: number;
+  waiting: number;
   /** Events currently with the reading agent awaiting a bring/quiet verdict. */
   curating?: number;
   last_event_at: string | null;
@@ -305,19 +341,23 @@ export interface InboxSuperDryRunResult {
 export interface InboxSuperQuietItem {
   id: string;
   key: string;
-  source?: InboxSuperSource;
+  source: InboxSuperSource;
   title: string;
   /** Event body shown when opening a quiet entry in the Super Thread list. */
-  body?: string;
-  author?: string;
-  repo?: string;
+  body: string;
+  /** Event author (null when unknown). */
+  who: string | null;
+  /** Repo or channel where the event came from (e.g. `acme/harbor`, `#harbor-dev`, null when unknown). */
+  where: string | null;
+  /** The reading agent's one-line reason for filing it quietly. */
+  why: string;
+  /** Reading agent that filed it quietly (mark + display name). */
+  by: InboxSuperReaderBy;
   reason: string;
   count: number;
   at: string;
   url?: string;
   verdict: InboxSuperVerdict;
-  /** Set once the person clicks "Bring to Inbox" on this quiet entry. */
-  promoted_thread_id?: string | null;
 }
 
 /** Wire shape for `GET /api/inbox/super/:id/quiet?before=<cursor>`. */
@@ -368,6 +408,7 @@ export function emptySuperCounts(): InboxSuperCountEntry {
     surfaced: 0,
     deduped: 0,
     today: 0,
+    quiet_today: 0,
     waiting: 0,
     curating: 0,
     last_event_at: null,

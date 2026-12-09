@@ -56,10 +56,15 @@ export async function superThreadsRoute(
 
   if (req.method === "GET") {
     if (parts.length === 0) {
-      const [gh, composio] = await Promise.all([superThreads.githubStatus(), superThreads.composioStatus(false, false)]);
+      const [superRows, gh, composio] = await Promise.all([
+        superThreads.listWithReaderState(),
+        superThreads.githubStatus(),
+        superThreads.composioStatus(false, false),
+      ]);
       return json({
-        super: superThreads.list(),
+        super: superRows,
         counts: superThreads.counts(),
+        modes: superThreads.modes,
         sources: { github: gh, composio },
       });
     }
@@ -98,7 +103,7 @@ export async function superThreadsRoute(
       return json({ error: "Not found.", code: "not_found" }, 404);
     }
     if (parts.length === 1) {
-      return json({ super: superThreads.get(parts[0]!) });
+      return json({ super: await superThreads.getWithReaderState(parts[0]!) });
     }
     if (parts.length === 2 && parts[1] === "quiet") {
       const url = new URL(req.url);
@@ -179,6 +184,8 @@ export async function superThreadsRoute(
       return json({ deleted: true });
     case "poll":
       return json(await superThreads.pollNow(id));
+    case "read-now":
+      return json(await superThreads.readNow(id));
     case "test":
       if (body.dry_run === true) {
         return json(await superThreads.dryRun(id));

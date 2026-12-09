@@ -3,7 +3,8 @@
  * one Inbox thread. The records and the wire shapes the window reads; the routes are in
  * docs/agent-guides/inbox-routines.md. Browser-safe: types only.
  */
-import type { InboxSuperCurator, InboxSuperGoal, InboxSuperGrouping, InboxSuperReach, InboxSuperTrigger } from "./inbox-super-types";
+import type { InboxSuperCurator, InboxSuperGoal, InboxSuperGrouping, InboxSuperReach, InboxSuperReader, InboxSuperTrigger } from "./inbox-super-types";
+import type { InboxStartIn } from "./inbox-types";
 
 /** A cron with its time zone, a one-time date and time with its zone, or null: it runs only when someone runs it. */
 export type InboxScheduledSchedule = { cron: string; tz: string } | { at: string; tz: string } | null;
@@ -68,7 +69,11 @@ export interface InboxScheduledThread {
   triggers?: InboxSuperTrigger[];
   /** Super Thread delivery mode: every event directly, or only what needs you (absent on classic Routines). */
   reach?: InboxSuperReach;
-  /** Reading agent target when `reach === "needs_me"` (existing connected session, or new launch per event). */
+  /** Reading agent choice when `reach === "needs_me"` (`{ kind: "session", host, session }` or `{ kind: "new" }`). */
+  reader?: InboxSuperReader;
+  /** Where a new reading agent starts (`inbox` background, `orca`, `rex`, `t3`; absent = computer default). */
+  start_in?: InboxStartIn;
+  /** Normalized curator alias kept for backward compatibility. */
   curator?: InboxSuperCurator;
   /** Super Thread thread grouping: one rolling thread, one per item, or one per day. */
   grouping?: InboxSuperGrouping;
