@@ -111,6 +111,16 @@ import {
   type InboxReplyCommand,
   type InboxToolInfo,
 } from './inbox-contract'
+import {
+  INBOX_COMMAND_OUTPUT_EVENT,
+  INBOX_COMMAND_TEXT_MAX,
+  INBOX_COMMANDS_POLL_FIELD,
+  inboxAgentCommandsKey,
+  parseInboxCommandsWanted,
+  parseInboxRunCommand,
+  type InboxAgentCommand,
+} from './inbox-contract'
+import { CommandHeld } from './claude-commands'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
@@ -1529,6 +1539,10 @@ export interface InboxLinkOptions {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  /** The commands this session offers in the Inbox's `/` list (INBOX_COMMANDS_POLL_FIELD). On a rejection the poll leaves the field out. */
+  commands?: () => Promise<InboxAgentCommand[]>
+  /** Runs a `run` command and resolves its text. Rejects with `CommandHeld` when the engine refused it before it ran. */
+  runCommand?: (command: { name: string; args: string }) => Promise<string>
   /**
    * The session's first start, given this link's (`STORE_INBOX_SESSION_STARTS`): earlier when an earlier link of the
    * same session kept one (a module reload makes a new link). Sent as INBOX_FIRST_STARTED_POLL_FIELD, so the Agents
@@ -1634,6 +1648,11 @@ export class InboxLink {
   private pending = new Map<string, InboxReplyCommand>()
   /** Replies settled here (delivered, dropped, claimed elsewhere, reported). */
   private settled = new Set<string>()
+  /** The command list the Inbox last took (its key), and whether its last answer asked for it again. */
+  private commandsSent: string | null = null
+  private commandsWanted = false
+  /** `run` results the Inbox has not taken yet, posted again each tick. */
+  private outputs = new Map<string, { ok: boolean; text: string }>()
   /** Delivered here (or by a claimant that quit), not yet acknowledged to the Inbox. */
   private unacked = new Set<string>()
   /** The last poll's `continues`, named again in an acknowledgement (an item taken for one of them is recorded there). */
@@ -2036,6 +2055,7 @@ export class InboxLink {
       for (const id of [...this.elsewhere.keys()]) await this.watchElsewhere(id, now)
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
+    for (const id of [...this.outputs.keys()]) await this.sendOutput(id)
     if (!this.leader) return
     if (!this.polling && now >= this.retryAt) void this.poll()
     // Auto reload looks at the same idle state, outside any hook (this is a $.clock timer). Not awaited:
@@ -2203,6 +2223,9 @@ export class InboxLink {
     const context = this.options.contextPercent ? await this.options.contextPercent().catch(() => null) : null
     const place = this.options.place ? await this.options.place().catch(() => null) : null
     const orcaChat = this.options.orcaChat ? await this.options.orcaChat().catch(() => null) : null
+    const offered = this.options.commands ? await this.options.commands().catch(() => null) : null
+    const offeredKey = offered ? inboxAgentCommandsKey(offered) : null
+    const sendCommands = offered !== null && (offeredKey !== this.commandsSent || this.commandsWanted)
     if (this.startedAt && !this.firstStartedAt && this.options.firstStart) {
       const started = this.startedAt
       this.firstStartedAt = await this.options.firstStart(started).catch(() => started)
@@ -2217,6 +2240,7 @@ export class InboxLink {
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
       // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
       ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
+      ...(sendCommands ? { [INBOX_COMMANDS_POLL_FIELD]: offered } : {}),
       ...(project ? { project_path: project } : {}),
       // The session's title (additive): the To picker's name for it; empty clears it.
       ...(label === null ? {} : { label }),
@@ -2247,6 +2271,8 @@ export class InboxLink {
       ...(this.options.reload ? { [INBOX_AUTO_RELOAD_POLL_FIELD]: true } : {}),
     })
     if (!response || response.status !== 200) return null
+    if (sendCommands) this.commandsSent = offeredKey
+    this.commandsWanted = parseInboxCommandsWanted(response.text)
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {
       this.options.reload.setOffer(parseInboxReloadOffer(response.text))
@@ -2384,6 +2410,14 @@ export class InboxLink {
     this.submitting = command.id
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+    if (command.command) {
+      if (this.options.isBusy()) {
+        this.submitting = null
+        await this.release(command.id)
+        return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
+      }
+      return await this.runCommandReply(command, dir)
+    }
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
     const owed = this.options.owedSentence?.() ?? null
@@ -2470,7 +2504,8 @@ export class InboxLink {
     let handed = false
     try {
       const fresh = await this.pendingNow(0)
-      const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id))
+      // A command runs only between turns (`deliverNext`), never as the doorbell's prompt.
+      const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id) && !candidate.command)
       if (!command || this.disposed || !(await this.holdLease(await this.host.now()))) return null
       const dir = this.claimDir(command.id)
       const claim = await this.host.run(inboxClaimArgv(dir, this.options.instanceId), { timeoutMs: 5_000 }).catch(() => null)
@@ -2519,6 +2554,46 @@ export class InboxLink {
     if (last !== undefined && now - last < NOT_DELIVERING_LOG_EVERY_MS) return
     this.notDeliveringLogged.set(reason, now)
     this.host.debug(`inbox: not delivering ${id}: ${reason} (${why})`)
+  }
+
+  /**
+   * A `run` command the person picked (`InboxReplyCommand.command`). Marked delivered before it runs. It then runs at most
+   * once, even when this process ends mid-run. Its text goes to the Inbox as INBOX_COMMAND_OUTPUT_EVENT.
+   */
+  private async runCommandReply(command: InboxReplyCommand, dir: string): Promise<void> {
+    const run = parseInboxRunCommand(command.command)
+    await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
+    let output: { ok: boolean; text: string }
+    try {
+      if (!run || !this.options.runCommand) throw new Error('This session cannot run commands from the Inbox.')
+      this.host.debug(`inbox: running /${run.name} for ${command.id}`)
+      output = { ok: true, text: await this.options.runCommand(run) }
+    } catch (error) {
+      if (error instanceof CommandHeld) {
+        // Nothing ran: it waits for the person's next input, as a refused wake does.
+        this.heldForInput = true
+        this.submitting = null
+        this.host.debug(`inbox: ${command.id} was not run (${error.message}); it waits for the person's next input`)
+        await this.host.run(['rm', '-f', `${dir}/delivered`], { timeoutMs: 5_000 }).catch(() => null)
+        await this.release(command.id)
+        return
+      }
+      output = { ok: false, text: error instanceof Error ? error.message : String(error) }
+    }
+    this.submitting = null
+    this.settle(command.id)
+    this.unacked.add(command.id)
+    await this.acknowledge(command.id)
+    this.outputs.set(command.id, { ok: output.ok, text: output.text.slice(0, INBOX_COMMAND_TEXT_MAX) })
+    await this.sendOutput(command.id)
+  }
+
+  private async sendOutput(id: string): Promise<void> {
+    const output = this.outputs.get(id)
+    if (!output) return
+    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_COMMAND_OUTPUT_EVENT, id, ...output })
+    if (!response) return
+    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.outputs.delete(id)
   }
 
   /** Give back a claim nothing was submitted under; it stays pending here, for a later claim. */

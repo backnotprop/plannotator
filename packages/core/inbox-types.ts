@@ -885,6 +885,17 @@ export interface InboxMessage {
    */
   launch_note?: true;
   /**
+   * On the person's reply: a `run` command they picked in the `/` list (`InboxAgentCommand`, connection.ts). The
+   * session's connection runs `/name args` between turns. A connection whose list lacks `name` is never handed it. Absent
+   * on every other message. Additive.
+   */
+  command?: { name: string; args: string };
+  /**
+   * On the session's message holding what a `command` reply printed (`reply`: that reply's id), or the Inbox's word
+   * that it could not run (`ok` false). The window folds it under "Ran /<name>". Absent otherwise. Additive.
+   */
+  command_result?: { name: string; reply: string; ok: boolean };
+  /**
    * A swarm's plan card (docs/agent-guides/inbox-swarm.md): the agent reply its first `swarm propose` wrote. Its body
    * is the plan as plain words, for any reader that does not know the card; the window draws the swarm's plan in its
    * place while Swarm is on. Written only by the Inbox itself. Absent otherwise. Additive.
@@ -4224,8 +4235,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * a Mark read (packages/inbox/undoMarkUnread.ts).
  * `agent-rename`: its `threads/:id/name` also takes an agent's `rename_thread` from a linked machine (`agent`, and
  * `subject` with or without `name`). An agent's rename of a thread on a machine without it is refused, nothing sent.
+ * `agent-commands`: its reply route takes `command` (a `run` command from the `/` list) and its sessions list `commands`.
+ * The window hides agent commands on a thread whose machine lacks it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "agent-commands"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

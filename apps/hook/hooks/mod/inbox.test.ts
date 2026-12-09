@@ -131,8 +131,8 @@ function registry(w: World): { pid: number; port: number; url: string; token: st
   return JSON.parse(readFileSync(join(w.dataDir, 'inbox', 'inbox.json'), 'utf8'))
 }
 
-async function open(w: World, sessionId: string): Promise<ClaudeSession> {
-  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir })
+async function open(w: World, sessionId: string, options: { commands?: boolean } = {}): Promise<ClaudeSession> {
+  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir, ...options })
   sessions.push(session)
   return session
 }
@@ -168,13 +168,13 @@ async function send(session: ClaudeSession, w: World, body: string): Promise<{ m
 }
 
 /** The person's Send, through the route the window posts to. */
-async function personSends(w: World, messageId: string, words: string): Promise<string> {
+async function personSends(w: World, messageId: string, words: string, extra: Record<string, unknown> = {}): Promise<string> {
   const { port } = registry(w)
   const health = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
   const response = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${messageId}/reply`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` },
-    body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: `window-${messageId}-${words.length}`, words }),
+    body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: `window-${messageId}-${words.length}`, words, ...extra }),
   })
   expect(response.status).toBe(200)
   const reply = ((await response.json()) as { reply: { id: string; body: string } }).reply
@@ -1163,4 +1163,83 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(session.host.appended[1]!).toContain(`(${newer})`)
     expect(session.host.submits).toEqual([])
   }, 120_000)
+})
+
+describe('Inbox commands in Claude Code (real Inbox, real processes)', () => {
+  /** The person picks `/name` in the `/` list and presses Send. Retried until the session's poll has sent its list to the Inbox. */
+  async function pickCommand(w: World, messageId: string, name: string, args = ''): Promise<string> {
+    const words = args ? `/${name} ${args}` : `/${name}`
+    return waitFor(`/${name} to be offered`, async () => {
+      try {
+        return await personSends(w, messageId, words, { command: { name, args } })
+      } catch {
+        return null
+      }
+    })
+  }
+  const resultOf = async (w: World, threadId: string, replyId: string) =>
+    (await thread(w, threadId)).messages.find((m) => (m as { command_result?: { reply: string } }).command_result?.reply === replyId)
+
+  test('a /context reply runs once through the command engine, never as a prompt or a row, and its text comes back as the session\'s message', async () => {
+    const w = world('commands-01-run-once')
+    startInbox(w)
+    const session = await open(w, 'session-commands', { commands: true })
+    const asked = await send(session, w, QUESTION)
+    const replyId = await pickCommand(w, asked.message_id, 'context')
+    const result = await waitFor('the result message', () => resultOf(w, asked.thread_id, replyId))
+    expect(result).toMatchObject({ body: 'context table', author: { kind: 'agent', session: 'session-commands' } })
+    await Bun.sleep(3_000)
+    expect(session.commandRuns).toEqual([{ name: 'context', args: '' }])
+    expect(session.host.submits).toEqual([])
+    expect(session.host.appended).toEqual([])
+    w.proof(`reply ${replyId} ran /context once: ${JSON.stringify(result)}`)
+  }, 90_000)
+
+  test('a command sent while the person stopped the session waits, then runs once after they type', async () => {
+    const w = world('commands-02-held')
+    startInbox(w)
+    const session = await open(w, 'session-held', { commands: true })
+    const asked = await send(session, w, QUESTION)
+    await session.type('Work on it.')
+    session.stop()
+    const replyId = await pickCommand(w, asked.message_id, 'compact', 'keep the API notes')
+    await Bun.sleep(4_000)
+    expect(session.commandRuns).toEqual([])
+    expect(await resultOf(w, asked.thread_id, replyId)).toBeUndefined()
+    await session.type('Carry on.')
+    session.endTurn()
+    await waitFor('the result message', () => resultOf(w, asked.thread_id, replyId))
+    await Bun.sleep(2_000)
+    expect(session.commandRuns).toEqual([{ name: 'compact', args: 'keep the API notes' }])
+  }, 90_000)
+
+  test('two processes on one session run a command once', async () => {
+    const w = world('commands-03-two-processes')
+    startInbox(w)
+    const first = await open(w, 'session-twice-commands', { commands: true })
+    const second = await open(w, 'session-twice-commands', { commands: true })
+    const asked = await send(first, w, QUESTION)
+    const replyId = await pickCommand(w, asked.message_id, 'cost')
+    await waitFor('the result message', () => resultOf(w, asked.thread_id, replyId))
+    await Bun.sleep(4_000)
+    expect(first.commandRuns.length + second.commandRuns.length).toBe(1)
+  }, 90_000)
+
+  test('a process that quits mid-run leaves the command delivered, and the next process never runs it again', async () => {
+    const w = world('commands-04-quit-mid-run')
+    startInbox(w)
+    const first = await open(w, 'session-quits', { commands: true })
+    first.onCommandRun = () => {
+      first.quit()
+      return new Promise<void>(() => undefined)
+    }
+    const asked = await send(first, w, QUESTION)
+    const replyId = await pickCommand(w, asked.message_id, 'context')
+    await waitFor('the run to start', () => first.commandRuns.length === 1)
+    const next = await open(w, 'session-quits', { commands: true })
+    await waitFor('the delivery record', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    await Bun.sleep(4_000)
+    expect(next.commandRuns).toEqual([])
+    expect(next.host.submits).toEqual([])
+  }, 90_000)
 })

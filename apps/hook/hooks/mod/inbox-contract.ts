@@ -1553,6 +1553,12 @@ export interface InboxReplyCommand {
   subject: string | null
   /** The reply or message, markdown, verbatim. */
   body: string
+  /**
+   * A `run` command the person picked in the `/` list (INBOX_COMMANDS_POLL_FIELD): the connection runs `/name args`
+   * once the session is idle and posts INBOX_COMMAND_OUTPUT_EVENT, in place of a wake. It never goes into a
+   * running turn, and is only handed to a connection whose last poll listed `name` as `run`. Absent on every other command.
+   */
+  command?: { name: string; args: string }
   /** The thread in the Inbox page. */
   url: string
   /**
@@ -2711,3 +2717,75 @@ export function inboxMarkSaysOn(text: string): boolean {
   }
 }
 
+/**
+ * A command a session offers in the Inbox's `/` list (INBOX_COMMANDS_POLL_FIELD). Each connection picks its host's
+ * commands and runs them. The Inbox has no list of any agent's command names. `skill`: the agent invokes it itself, and
+ * it is sent as a skill reference in the person's words. `run`: the connection runs it when the session is idle and
+ * posts what it printed (`command_output`).
+ */
+export interface InboxAgentCommand {
+  name: string
+  description: string
+  kind: 'skill' | 'run'
+}
+
+/**
+ * The poll field with the session's commands (`InboxAgentCommand[]`), sent on a connection's first poll, when the
+ * list changes, and when an answer sets INBOX_COMMANDS_WANTED_FIELD. The Inbox keeps the last list across polls
+ * that leave it out. A connection that sends it says it runs `run` replies (`InboxReplyCommand.command`).
+ */
+export const INBOX_COMMANDS_POLL_FIELD = 'commands'
+
+/** Set (`true`) on a poll answer while the Inbox has not stored the session's command list (after a restart): send it again. */
+export const INBOX_COMMANDS_WANTED_FIELD = 'commands_wanted'
+
+/** The bridge event a connection posts with a `run` command's result: `{ type, id, ok, text }`. */
+export const INBOX_COMMAND_OUTPUT_EVENT = 'command_output'
+
+export const INBOX_AGENT_COMMANDS_MAX = 300
+export const INBOX_COMMAND_TEXT_MAX = 60_000
+/** How long the Inbox waits for `command_output` after the reply was delivered before it says none came. */
+export const INBOX_COMMAND_RESULT_WAIT_MS = 10 * 60_000
+
+const INBOX_COMMAND_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$/
+
+export function isInboxCommandName(value: unknown): value is string {
+  return typeof value === 'string' && INBOX_COMMAND_NAME.test(value)
+}
+
+/** A poll's command list, cleaned; null when the field is not a list (left out, or an older connection). */
+export function parseInboxAgentCommands(value: unknown): InboxAgentCommand[] | null {
+  if (!Array.isArray(value)) return null
+  const out: InboxAgentCommand[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (out.length >= INBOX_AGENT_COMMANDS_MAX) break
+    if (!item || typeof item !== 'object') continue
+    const { name, description, kind } = item as Record<string, unknown>
+    if (!isInboxCommandName(name) || seen.has(name) || (kind !== 'skill' && kind !== 'run')) continue
+    seen.add(name)
+    out.push({ name, description: typeof description === 'string' ? description.replace(/\s+/g, ' ').trim().slice(0, 300) : '', kind })
+  }
+  return out
+}
+
+/** One string per list, the same for the same commands in any order: a connection resends only when it changes. */
+export function inboxAgentCommandsKey(list: readonly InboxAgentCommand[]): string {
+  return JSON.stringify([...list].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((c) => [c.name, c.kind, c.description]))
+}
+
+/** `InboxReplyCommand.command`, read from a poll answer's item; null when absent or malformed. */
+export function parseInboxRunCommand(value: unknown): { name: string; args: string } | null {
+  if (!value || typeof value !== 'object') return null
+  const { name, args } = value as Record<string, unknown>
+  if (!isInboxCommandName(name)) return null
+  return { name, args: typeof args === 'string' ? args : '' }
+}
+
+export function parseInboxCommandsWanted(text: string): boolean {
+  try {
+    return (JSON.parse(text) as Record<string, unknown>)[INBOX_COMMANDS_WANTED_FIELD] === true
+  } catch {
+    return false
+  }
+}

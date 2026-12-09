@@ -295,6 +295,8 @@ export interface InboxSendInput {
   launch_note?: boolean;
   /** Server only (`swarm propose`, packages/shared/inbox/swarm.ts): a swarm's plan card (`InboxMessage.swarm_plan`). */
   swarm_plan?: boolean;
+  /** Server only (`writeCommandResult`): what a `command` reply printed (`InboxMessage.command_result`). */
+  command_result?: { name: string; reply: string; ok: boolean };
   /** Server only (packages/server/inbox-scheduled.ts): an agent's routine change (`InboxMessage.scheduled_change`). */
   scheduled_change?: InboxScheduledChange;
   body: string;
@@ -394,8 +396,20 @@ export interface InboxAnswerEntry {
   answer?: unknown;
 }
 
+/**
+ * What `pendingReplies` hands. `tags` false leaves out what the session was only tagged in. `commands`: the names the
+ * session's connection runs (INBOX_COMMANDS_POLL_FIELD); a reply with `command` waits only for one that lists its name,
+ * and `"any"` lists every command reply.
+ */
+export interface InboxPendingOptions {
+  tags?: boolean;
+  commands?: ReadonlySet<string> | "any";
+}
+
 export interface InboxReplyInput {
   words?: string;
+  /** A `run` command the person picked (`InboxMessage.command`); the server checked the session lists it. */
+  command?: { name: string; args: string };
   review_anchor?: InboxReviewAnchor;
   review_batch?: InboxReviewBatch;
   questions?: InboxAnswerEntry[];
@@ -5146,6 +5160,7 @@ export class InboxStore {
       ...(input.turn_error === true ? { turn_error: true as const } : {}),
       ...(input.launch_note === true ? { launch_note: true as const } : {}),
       ...(input.swarm_plan === true ? { swarm_plan: true as const } : {}),
+      ...(input.command_result ? { command_result: input.command_result } : {}),
       ...(input.scheduled_change ? { scheduled_change: input.scheduled_change } : {}),
       ...(replyThread !== null ? { reply_thread: replyThread } : {}),
       ...(naming ? { thread_naming: naming } : {}),
@@ -6202,6 +6217,7 @@ export class InboxStore {
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
       ...(nudge ? { nudge } : {}),
+      ...(input.command ? { command: { name: input.command.name, args: input.command.args } } : {}),
       // Their own words apart from what the Send added, for the window to draw as they are (never what an agent reads).
       // A skills block a client put in the words (Picture it, Guided review, a branch review's ask) is the Send's too:
       // the window folds it behind the skills line, so it is never kept here.
@@ -7861,6 +7877,56 @@ export class InboxStore {
 
   // ──────────── agent connections (step 6: the reply wake) ────────────
 
+  /** The message holding what a `command` reply printed, or null while none came. */
+  commandResultOf(replyId: string): InboxMessage | null {
+    const reply = this.messages.get(replyId);
+    if (!reply) return null;
+    for (const id of this.threadMessageIds(reply.thread_id)) {
+      const message = this.messages.get(id);
+      if (message?.command_result?.reply === replyId) return message;
+    }
+    return null;
+  }
+
+  /**
+   * Writes what a `command` reply printed as the session's message (`command_result`), under the thread's latest
+   * message. Once per reply: a later result for the same reply returns the first. Null when `replyId` is no command.
+   */
+  writeCommandResult(replyId: string, author: Extract<InboxAuthor, { kind: "agent" }>, result: { ok: boolean; text: string }): InboxMessage | null {
+    const reply = this.messages.get(replyId);
+    if (!reply?.command) return null;
+    const written = this.commandResultOf(replyId);
+    if (written) return written;
+    const latest = this.threadMessageIds(reply.thread_id).at(-1) ?? reply.id;
+    const body = result.text.trim() || `/${reply.command.name} printed nothing.`;
+    return this.sendMessage({
+      project_id: reply.project_id,
+      author,
+      body,
+      reply_to: latest,
+      idempotency_key: `command-result:${replyId}`,
+      command_result: { name: reply.command.name, reply: replyId, ok: result.ok },
+    }).message as InboxMessage;
+  }
+
+  /** `command` replies still waiting for their session to take them. */
+  undeliveredCommands(): InboxMessage[] {
+    const out: InboxMessage[] = [];
+    for (const message of this.messages.values()) if (message.command && !message.delivery && !message.taken_back_at) out.push(message);
+    return out;
+  }
+
+  /** `command` replies delivered at least `waitMs` ago that no result answered yet. */
+  commandsAwaitingResult(waitMs: number): InboxMessage[] {
+    const before = this.now().getTime() - waitMs;
+    const out: InboxMessage[] = [];
+    for (const message of this.messages.values()) {
+      if (!message.command || !message.delivery || Date.parse(message.delivery.at) > before) continue;
+      if (!this.commandResultOf(message.id)) out.push(message);
+    }
+    return out;
+  }
+
   /**
    * The person's replies waiting for an agent connection's `session`: replies
    * to a message that session sent, and New messages and replies addressed to
@@ -7877,7 +7943,7 @@ export class InboxStore {
    * leaves out what this session was only tagged in: its wake would say "the
    * person replied to you", which is not true.
    */
-  pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
+  pendingReplies(session: string, options: InboxPendingOptions = {}): InboxMessage[] {
     const out: { message: InboxMessage; seq: number }[] = [];
     for (const message of this.messages.values()) {
       if (message.author.kind !== "person" && !this.isGhostSay(message)) continue;
@@ -7892,7 +7958,7 @@ export class InboxStore {
    * that has something waiting, with its items oldest first. A person's item
    * is looked at only for its owner and the sessions it tags.
    */
-  pendingRepliesFor(sessions: ReadonlySet<string>, options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
+  pendingRepliesFor(sessions: ReadonlySet<string>, options: InboxPendingOptions = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions.size === 0) return new Map();
     for (const message of this.messages.values()) {
@@ -7919,7 +7985,7 @@ export class InboxStore {
   }
 
   /** Whether a person's `message` waits for `session` (the rules of `pendingReplies`). */
-  private pendingFor(message: InboxMessage, session: string, options: { tags?: boolean }): boolean {
+  private pendingFor(message: InboxMessage, session: string, options: InboxPendingOptions): boolean {
     // Swarm: an agent's words reach other agents only inside a ghost thread, and only its swarm's members.
     if (message.author.kind !== "person") {
       const tag = this.isGhostSay(message) ? tagOf(message, session) : null;
@@ -7943,6 +8009,8 @@ export class InboxStore {
     const tag = owner ? null : tagOf(message, session);
     if (tag) return !tag.delivery && options.tags !== false;
     if (message.delivery || !owner) return false;
+    // A command goes only to a connection that runs it (its last poll listed the name), never as words to anyone else.
+    if (message.command && options.commands !== "any" && !options.commands?.has(message.command.name)) return false;
     if (message.review_batch && !message.review_batch.lead) return false;
     // A Tidy note in a thread other than the one carrying the session's wake is never delivered.
     if (message.tidy && !message.tidy.wake) return false;
@@ -7960,7 +8028,7 @@ export class InboxStore {
     // agent's read; so is a reply that tags agents. One sent again (`sendAgain`) waits whatever was read.
     // So is the note telling a session its questions moved: no read shows it (it is never listed), so only its wake
     // to that session settles it.
-    if (!message.to && !hasTags(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session && (this.messages.get(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
+    if (!message.to && !message.command && !hasTags(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session && (this.messages.get(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
     return true;
   }
 
@@ -8263,6 +8331,7 @@ export class InboxStore {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (message.taken_back_at) throw takenBackError();
+    if (message.command) throw new InboxError("command_between_turns", "A command runs when the session is between turns. Send now doesn't apply to it.");
     const tag = session && !this.isOwner(message, session) ? tagOf(message, session) : null;
     if (session && !tag && !this.isOwner(message, session)) {
       throw new InboxError("not_addressed", "That session is not one this message goes to.");
@@ -8314,8 +8383,8 @@ export class InboxStore {
       // The Inbox's own notes wait for the turn to end, the moved-questions note too: never pushed into a busy turn.
       if ((item.set_aside?.length ?? 0) > 0 || (item.reopened?.length ?? 0) > 0 || (item.not_marked?.length ?? 0) > 0 || item.moved_note) continue;
       if (!INBOX_AUTO_SEND_ACK_NOTES && item.ack_of) continue;
-      // Tidy goes to a busy session when its turn ends, never into it.
-      if (item.tidy) continue;
+      // Tidy goes to a busy session when its turn ends, never into it. So does a command.
+      if (item.tidy || item.command) continue;
       const clock = options.clockOf(item.id);
       if (!clock || clock.autoSince === null || clock.autoSince + options.afterMs > now) continue;
       const owner = this.isOwner(item, session);
