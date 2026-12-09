@@ -36,3 +36,4 @@
 .ib-sf-phone .ib-sf-row .ib-sf-label { order: 3; margin-inline-start: 21px; }
 /* A row under a file's heading with nothing to say where on the file: its words beside the icon, not under it. */
 .ib-sf-phone .ib-sf-bare .ib-sf-words { flex: 1 1 0; padding-inline-start: 0; }
+.ib-sf-phone .ib-sf-bare .ib-sf-label { order: 0; margin-inline-start: 0; }
