@@ -111,6 +111,7 @@
     "./inbox-open-questions": "./inbox-open-questions.ts",
     "./inbox-format": "./inbox-format.ts",
     "./inbox-snooze": "./inbox-snooze.ts",
+    "./inbox-done": "./inbox-done.ts",
     "./inbox-sidebar": "./inbox-sidebar.ts",
     "./inbox-artifact-pins": "./inbox-artifact-pins.ts",
     "./inbox-html-blocks": "./inbox-html-blocks.ts",

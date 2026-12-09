@@ -32,6 +32,7 @@
 import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
+import { INBOX_DONE_BAND } from '@plannotator/core/inbox-done';
 import { agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
 import type { MachinesModel } from '../machines';
 import type { ListSort } from '../listView';
@@ -213,8 +214,10 @@ export function agentsLayout(inputs: AgentsInputs, places: AgentPlaces | null, s
   for (const section of inputs.sections) {
     if (section.id === INBOX_SNOOZED_BAND.id) continue;
     for (const row of section.threads) {
+      // A Done row stays under its agent as it was before the Done pile: drawn in its own section (Quiet or Sent).
+      const group: InboxListGroupId = section.id === INBOX_DONE_BAND.id ? row.section : section.id;
       const old = places?.rows.get(row.thread_id);
-      const holds = old !== undefined && old.group === section.id && (!sorted || row.thread_id === sort.keep);
+      const holds = old !== undefined && old.group === group && (!sorted || row.thread_id === sort.keep);
       let agent: string | null;
       if (holds) {
         agent = old.agent;
@@ -227,10 +230,10 @@ export function agentsLayout(inputs: AgentsInputs, places: AgentPlaces | null, s
         agent = now?.key ?? null;
         if (now) found.set(now.key, now);
       }
-      const place = holds ? old : { agent, group: section.id, rank: rankOf(section.id), at: rowTimeIso(row) };
+      const place = holds ? old : { agent, group, rank: rankOf(group), at: rowTimeIso(row) };
       rowPlaces.set(row.thread_id, place);
       const list = rowsOf.get(agent) ?? [];
-      list.push({ row, drawn: section.id, rank: place.rank, at: place.at });
+      list.push({ row, drawn: group, rank: place.rank, at: place.at });
       rowsOf.set(agent, list);
     }
   }

@@ -143,6 +143,12 @@ export function RowTime({ row, relative = false }: { row: InboxListRow; relative
           <Icon name="clock" size={13} />
         </span>
       )}
+      {/* Back from the Done pile (core inbox-done.ts) with news not read yet: the return's small arrow, as a snooze's clock. */}
+      {row.done?.back && row.unread && (
+        <span className="ib-zback" data-done-back-mark="" role="img" aria-label="Back from Done">
+          <Icon name="reply" size={13} />
+        </span>
+      )}
       <TimeWithTick delivery={row.delivery} time={time} />
     </>
   );

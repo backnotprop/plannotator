@@ -32,6 +32,7 @@ import type { InboxReviewSource } from "./inbox-reviews";
 import type { InboxTidyMark } from "./inbox-tidy";
 import type { InboxLaunchChoices } from "./inbox-launch-choice";
 import type { InboxRowSnooze } from "./inbox-snooze";
+import type { InboxRowDone } from "./inbox-done";
 import type { InboxSentFrom } from "./inbox-sent-from";
 import { INBOX_CODEX_QUEUE_MIN_VERSION } from "./inbox-codex";
 import { INBOX_QWEN_WAKE_MIN_VERSION } from "./inbox-qwen";
@@ -2470,6 +2471,12 @@ export interface InboxListRow extends InboxThreadSummary {
    * A thread whose open PRs are all hidden is left out of that list (it stays in search and in Reviews' Hidden).
    */
   hide_pulls?: string[];
+  /**
+   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done or dropped;
+   * how and when, and `back` once someone wrote after. The window draws it in the Done band (`inboxRowInDone`). Only on
+   * the list model the window and the phone read; absent otherwise, and from an older Inbox.
+   */
+  done?: InboxRowDone;
 
   /**
    * Agent messages after the person's last look (a reply of theirs counts as
@@ -2641,10 +2648,11 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
 
 /**
  * A group the list draws: a section, the Priority group above them all (`INBOX_PRIORITY_GROUP`), or the Snoozed band
- * under Quiet (`INBOX_SNOOZED_BAND`). The server places no row in either: the window draws them from the row. The
- * window's Archived group under them all (approval "inbox-archived-group") reads its own rows, never the list's.
+ * under Quiet (`INBOX_SNOOZED_BAND`), or the Done band under it (`INBOX_DONE_BAND`). The server places no row in any of
+ * them: the window draws them from the row. The window's Archived group under them all (approval
+ * "inbox-archived-group") reads its own rows, never the list's.
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "priority" | "archived";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "done" | "priority" | "archived";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no

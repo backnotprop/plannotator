@@ -22,6 +22,7 @@
 import { useSyncExternalStore } from 'react';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
+import { INBOX_DONE_BAND } from '@plannotator/core/inbox-done';
 import { storage } from '@plannotator/ui/utils/storage';
 
 export type ListView = 'grouped' | 'list' | 'agents';
@@ -120,7 +121,7 @@ export interface FlatRow {
 }
 
 /**
- * List's rows: every group's rows but the Snoozed band's, newest first (ties on the thread id, as the server sorts a
+ * List's rows: every group's rows but the Snoozed and Done bands', newest first (ties on the thread id, as the server sorts a
  * section), each placed by the time it had when it took its place (`places`) unless the list was sorted whole since
  * (`sort`) or it changed group. Returns the rows and the places to keep for the next call. Pure.
  */
@@ -129,7 +130,7 @@ export function flatRows(sections: readonly InboxListSection[], places: ListPlac
   const keys = new Map<string, { key: string; group: InboxListGroupId }>();
   const rows: Array<FlatRow & { key: string }> = [];
   for (const section of sections) {
-    if (section.id === INBOX_SNOOZED_BAND.id) continue;
+    if (section.id === INBOX_SNOOZED_BAND.id || section.id === INBOX_DONE_BAND.id) continue;
     for (const row of section.threads) {
       const old = places?.keys.get(row.thread_id);
       const holds = old !== undefined && old.group === section.id && (!sorted || row.thread_id === sort.keep);
