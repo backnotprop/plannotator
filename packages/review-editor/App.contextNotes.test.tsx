@@ -4,9 +4,10 @@
  *
  * Regressions guarded: live notes remain visible across refreshes and diff
  * switches. Saved notes recover automatically, without stale anchors, missing
- * files, or duplicate live notes. Context stays separate from the reviewer's
- * draft comments, panel badge, sidebar list, and submitted feedback, and the
- * reviewer's own comment still appears in each of those places.
+ * files, or duplicate live notes. Recovered notes with valid anchors survive
+ * refreshes without a local draft target. Context stays separate from the
+ * reviewer's draft comments, panel badge, sidebar list, and submitted feedback,
+ * and the reviewer's own comment still appears in each of those places.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import React, { act } from "react";
@@ -246,6 +247,19 @@ async function restore(): Promise<void> {
   await settle();
 }
 
+async function refreshDiff(patch: string): Promise<void> {
+  diffIsFresh = false;
+  const refresh = () => document.querySelector<HTMLButtonElement>("[data-review-status='stale-diff'] button");
+  await waitFor(() => !!refresh(), 140);
+  expect(refresh()).not.toBeNull();
+  patchOnScreen = patch;
+  snapshotOnScreen = "snap-2";
+  diffIsFresh = true;
+  await act(async () => refresh()!.click());
+  await waitFor(() => !refresh());
+  expect(refresh()).toBeNull();
+}
+
 afterEach(async () => {
   toast.dismiss();
   await unmount();
@@ -387,6 +401,31 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     expect(document.body.textContent).not.toContain(LINE_NOTE);
   }, 20_000);
 
+  test("keeps recovered context with an unchanged anchor after refreshing without a local draft target", async () => {
+    seedEarlierChainSeen();
+    patchOnScreen = PATCH + "@@ -10 +10 @@\n-c\n+d\n";
+    const unchangedNote = {
+      ...CONTEXT_NOTES[0], id: "unchanged-line", lineStart: 10, lineEnd: 10, text: "The fallback is shared with the reader.",
+    };
+    await mount();
+    await streamEvent({ type: "snapshot", annotations: [CONTEXT_NOTES[0], unchangedNote] });
+    await waitFor(() => draftOnDisk?.contextNotes?.length === 2);
+    expect(draftOnDisk?.contextNotes?.map(note => note.anchorText)).toEqual(["b", "d"]);
+
+    await unmount();
+    streams.length = 0;
+    await mount();
+    await waitFor(() => !!document.body.textContent?.includes(unchangedNote.text), 20);
+    expect(document.body.textContent).toContain(LINE_NOTE);
+    expect(document.body.textContent).toContain(unchangedNote.text);
+
+    await refreshDiff(patchOnScreen.replace("+b", "+different"));
+    expect(document.body.textContent).not.toContain(LINE_NOTE);
+    expect(document.body.textContent).toContain(unchangedNote.text);
+    await waitFor(() => draftOnDisk?.contextNotes?.[0]?.anchorSnapshot === "snap-2");
+    expect(draftOnDisk?.contextNotes?.map(note => [note.id, note.anchorSnapshot])).toEqual([[unchangedNote.id, "snap-2"]]);
+  }, 20_000);
+
   test("keeps a live line note visible after refreshing a shifted diff", async () => {
     seedEarlierChainSeen();
     useLocalDraftTargets = true;
@@ -398,16 +437,7 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     await waitFor(() => savedNote()?.anchorSnapshot === "snap-1");
     expect(savedNote()).toMatchObject({ anchorText: "b", anchorSnapshot: "snap-1" });
 
-    diffIsFresh = false;
-    const refresh = () => document.querySelector<HTMLButtonElement>("[data-review-status='stale-diff'] button");
-    await waitFor(() => !!refresh(), 140);
-    expect(refresh()).not.toBeNull();
-    patchOnScreen = SHIFTED_PATCH;
-    snapshotOnScreen = "snap-2";
-    diffIsFresh = true;
-    await act(async () => refresh()!.click());
-    await waitFor(() => !refresh());
-    expect(refresh()).toBeNull();
+    await refreshDiff(SHIFTED_PATCH);
     expect(document.body.textContent).toContain(LINE_NOTE);
   }, 20_000);
 

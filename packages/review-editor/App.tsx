@@ -1503,9 +1503,12 @@ const ReviewApp: React.FC = () => {
     } : undefined,
   });
 
+  // Without a server draft target, keep context scoped to this view for the
+  // lifetime of the review. A refresh changes the snapshot used to check anchors.
+  const sessionContextTarget = diffData ? JSON.stringify(['session', diffType, selectedBase]) : undefined;
   const { contextNotes, draftContextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote } = useReviewContextNotes({
     externalAnnotations,
-    target: prMetadata ? JSON.stringify([prMetadata.url, prDiffScope]) : localDraftTarget ?? snapshotId ?? diffData?.rawPatch,
+    target: prMetadata ? JSON.stringify([prMetadata.url, prDiffScope]) : localDraftTarget ?? sessionContextTarget,
     prUrl: prMetadata?.url,
     prDiffScope,
     snapshotId,
