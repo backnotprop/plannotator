@@ -52,10 +52,22 @@ stripped off. Plannotator does not read the frontmatter: no `name`, no
 When you review your own changes (uncommitted work, a local branch, another
 worktree), the skills in the working tree under review are listed too:
 `.claude/skills/` and `.agents/skills/` at the top of the repo. They are named
-by their folder name and labelled `repo` in the picker. Enable one the same way;
-it is offered in any local review of a repo that has a skill of that name. If
-one of your own skills has the same name, the repo's wins in that repo's local
-reviews: it is the team's version for that code.
+by their folder name and labelled `repo` in the picker. Enable one from the
+picker; it is enabled for that repo only, in every worktree of the same clone.
+Another repo with a skill of the same name starts with it off. The picker
+records it under the clone's folder in `review-skills.json`:
+
+```json
+{
+  "version": 1,
+  "enabled": ["security-review"],
+  "repos": { "/Users/you/code/shop": ["pr-review"] }
+}
+```
+
+If one of your own skills has the same name, the repo's wins in that repo's
+local reviews: it is the team's version for that code, and enabling yours does
+not enable it.
 
 A pull request lists none of the repo's skills, so a pull request cannot change
 the instructions it is reviewed with. Neither does a plugin installed for one

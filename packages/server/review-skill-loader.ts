@@ -20,9 +20,11 @@
  * (@plannotator/shared/skill-sources decides). See docs/custom-reviews.md.
  *
  * Skip-and-log discipline: an unreadable dir / file is skipped with one log
- * line and never throws. Read on each request — no file watching, no cache.
+ * line and never throws. Read on each request — no file watching, no cache,
+ * except which clone a working tree belongs to (repoKeyOf), asked of git once.
  */
 
+import { execFileSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -36,7 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { discoverPluginSkills } from "./plugin-skills";
 import { opencodeConfigDir } from "./plugin-skills-opencode";
 import {
@@ -49,12 +51,18 @@ import {
   skillsInside,
 } from "./skill-dirs";
 import {
+  enabledFor,
+  type EnabledSkills,
+  NO_ENABLED_SKILLS,
   NO_REVIEW_SUBJECT,
   REPO_SKILL_DIRS,
+  type RepoKey,
+  repoKey,
   type ReviewSubject,
   type SkillOrigin,
   type SkillSource,
   sourcesFor,
+  withEnabled,
 } from "@plannotator/shared/skill-sources";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import {
@@ -179,11 +187,56 @@ function firstByName(skills: readonly SkillWithOrigin[]): SkillWithOrigin[] {
 function skillsFrom(source: SkillSource): SkillWithOrigin[] {
   switch (source.kind) {
     case "root":
-      return skillsInFolder(source.dir, source.root, "personal");
+      return skillsInFolder(source.dir, source.root, PERSONAL);
     case "plugins":
-      return discoverPluginSkills().map((skill) => ({ ...skill, origin: "personal" }));
-    case "worktree":
-      return REPO_SKILL_DIRS.flatMap(({ path, root }) => skillsInFolder(join(source.repo, path), root, "repo"));
+      return discoverPluginSkills().map((skill) => ({ ...skill, origin: PERSONAL }));
+    case "worktree": {
+      const origin: SkillOrigin = { kind: "repo", key: source.key };
+      return REPO_SKILL_DIRS.flatMap(({ path, root }) => skillsInFolder(join(source.repo, path), root, origin));
+    }
+  }
+}
+
+const PERSONAL: SkillOrigin = { kind: "personal" };
+
+const repoKeys = new Map<string, RepoKey>();
+
+/**
+ * The clone the working tree at `tree` belongs to: the main folder of its git
+ * common dir, so every worktree of one clone shares a key and a skill enabled
+ * in one is enabled in all. Asked of git once per working tree per process, as
+ * a synchronous `git rev-parse`: the review servers build a review's subject
+ * inside request handlers that snapshot their state before any await. A tree
+ * git cannot place is keyed by its own folder, with one log line.
+ */
+export function repoKeyOf(tree: string): RepoKey {
+  const known = repoKeys.get(tree);
+  if (known) return known;
+  const main = cloneMainFolder(tree);
+  if (main === null) return repoKey(tree);
+  const key = repoKey(main);
+  repoKeys.set(tree, key);
+  return key;
+}
+
+function cloneMainFolder(tree: string): string | null {
+  try {
+    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: tree,
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+      windowsHide: true,
+    }).trim();
+    if (common) return basename(common) === ".git" ? dirname(common) : common;
+    throw new Error("git printed no common dir");
+  } catch (err) {
+    console.error(
+      `[plannotator] Could not tell which clone ${tree} belongs to (git rev-parse --git-common-dir: ${
+        err instanceof Error ? err.message.trim() : String(err)
+      }); its repository skills are enabled for this folder alone.`,
+    );
+    return null;
   }
 }
 
@@ -558,19 +611,23 @@ export function readReferenceSkillContent(name: string): ReferenceSkillContent |
 // Curation
 // ---------------------------------------------------------------------------
 
+const ENABLED_SKILLS_FILE = "review-skills.json";
+
 /**
- * Read the curated skill names from `${dataDir}/review-skills.json`.
+ * Read the enabled skills from `${dataDir}/review-skills.json`.
  *
- * Schema (v1): `{ version: 1, enabled: string[] }`. `enabled` may be empty.
- * Anything that fails these checks — missing/non-1 `version`, `enabled` not an
- * array of strings, or unparseable JSON — is treated as no curation (zero
- * custom reviews), logged once. Absent file → no curation, silent.
- *
- * Returns the set of enabled names, or `null` when there is no valid curation.
+ * Schema (v1): `{ version: 1, enabled: string[], repos?: { [mainFolder]: string[] } }`.
+ * `enabled` names the person's own skills; `repos` names each clone's
+ * repository skills under the clone's main folder (repoKeyOf). `repos` is
+ * written only once a repository skill is enabled, and an older Plannotator
+ * ignores it, so it still reads `enabled`. Anything that fails these checks
+ * (missing/non-1 `version`, a list that is not an array of strings, or
+ * unparseable JSON) is treated as nothing enabled, logged once. Absent file:
+ * nothing enabled, silent.
  */
-export function readCuratedSkillNames(): Set<string> | null {
-  const path = join(getPlannotatorDataDir(), "review-skills.json");
-  if (!existsSync(path)) return null;
+function readEnabledSkills(): EnabledSkills {
+  const path = join(getPlannotatorDataDir(), ENABLED_SKILLS_FILE);
+  if (!existsSync(path)) return NO_ENABLED_SKILLS;
 
   let parsed: unknown;
   try {
@@ -581,32 +638,65 @@ export function readCuratedSkillNames(): Set<string> | null {
         err instanceof Error ? err.message : String(err)
       }`,
     );
-    return null;
+    return NO_ENABLED_SKILLS;
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     console.error("[plannotator] Ignoring review-skills.json: not an object.");
-    return null;
+    return NO_ENABLED_SKILLS;
   }
-  const { version, enabled } = parsed as Record<string, unknown>;
+  const { version, enabled, repos } = parsed;
   if (version !== 1) {
     console.error("[plannotator] Ignoring review-skills.json: version must be 1.");
-    return null;
+    return NO_ENABLED_SKILLS;
   }
-  if (!Array.isArray(enabled) || !enabled.every((n) => typeof n === "string")) {
+  if (!isNameList(enabled)) {
     console.error(
       "[plannotator] Ignoring review-skills.json: `enabled` must be an array of strings.",
     );
-    return null;
+    return NO_ENABLED_SKILLS;
   }
-  return new Set(enabled as string[]);
+  const badRepos =
+    "[plannotator] Ignoring review-skills.json: `repos` must map each repository folder to an array of strings.";
+  if (repos !== undefined && !isRecord(repos)) {
+    console.error(badRepos);
+    return NO_ENABLED_SKILLS;
+  }
+  const repoLists = new Map<RepoKey, readonly string[]>();
+  for (const [folder, names] of Object.entries(repos ?? {})) {
+    if (!isNameList(names)) {
+      console.error(badRepos);
+      return NO_ENABLED_SKILLS;
+    }
+    repoLists.set(repoKey(folder), names);
+  }
+  return { personal: enabled, repos: repoLists };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNameList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((name) => typeof name === "string");
+}
+
+function writeEnabledSkills(enabled: EnabledSkills): void {
+  const dir = getPlannotatorDataDir();
+  mkdirSync(dir, { recursive: true });
+  const file = {
+    version: 1,
+    enabled: enabled.personal,
+    ...(enabled.repos.size > 0 && { repos: Object.fromEntries(enabled.repos) }),
+  };
+  writeFileSync(join(dir, ENABLED_SKILLS_FILE), JSON.stringify(file, null, 2) + "\n");
 }
 
 /** A discovered skill plus whether it is currently enabled as a review. */
 export interface CatalogSkill {
   name: string;
   root: SkillRoot;
-  origin: SkillOrigin;
+  origin: SkillOrigin["kind"];
   sourcePath: string;
   enabled: boolean;
 }
@@ -617,41 +707,35 @@ export interface CatalogSkill {
  * their skills (and the repository's, on a local review) and turns one on.
  */
 export function listAllSkills(subject: ReviewSubject): CatalogSkill[] {
-  const enabled = readCuratedSkillNames() ?? new Set<string>();
+  const enabled = readEnabledSkills();
   return discoverSkills(subject).map((s) => ({
     name: s.name,
     root: s.root,
-    origin: s.origin,
+    origin: s.origin.kind,
     sourcePath: s.sourcePath,
-    enabled: enabled.has(s.name),
+    enabled: enabledFor(enabled, s.origin).includes(s.name),
   }));
 }
 
 /**
- * Enable a skill as a review by adding its name to
- * `${dataDir}/review-skills.json`. Creates the file (and the data dir) if absent,
- * keeps `version: 1`, and dedupes. Returns the updated enabled list.
+ * Enable the skill named `name` that a review of `subject` would use, in
+ * `${dataDir}/review-skills.json`: a personal skill everywhere, a repository
+ * skill in its clone. Creates the file (and the data dir) if absent, keeps
+ * `version: 1`, and dedupes. Returns the reviews now enabled for `subject`.
  *
- * Only a name that matches a skill a review of `subject` can use is accepted,
- * so curation never points at something that is not there. A malformed existing file is replaced
+ * Only a skill a review of `subject` can use is accepted, so curation never
+ * points at something that is not there. A malformed existing file is replaced
  * with a clean one (it was already being ignored).
  */
 export function enableReviewSkill(name: string, subject: ReviewSubject): { enabled: string[] } {
-  const known = new Set(discoverSkills(subject).map((s) => s.name));
-  if (!known.has(name)) {
+  const skills = discoverSkills(subject);
+  const skill = skills.find((s) => s.name === name);
+  if (!skill) {
     throw new Error(`No skill named "${name}" is available to this review.`);
   }
-  const current = readCuratedSkillNames() ?? new Set<string>();
-  current.add(name);
-  const enabled = [...current];
-
-  const dir = getPlannotatorDataDir();
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "review-skills.json"),
-    JSON.stringify({ version: 1, enabled }, null, 2) + "\n",
-  );
-  return { enabled };
+  const enabled = withEnabled(readEnabledSkills(), skill.origin, name);
+  writeEnabledSkills(enabled);
+  return { enabled: curated(skills, enabled).map((s) => s.name) };
 }
 
 // ---------------------------------------------------------------------------
@@ -710,29 +794,31 @@ export function resolveSkillProfile(skill: DiscoveredSkill): ResolvedReviewProfi
 /**
  * Discover the skills a review of `subject` may use and filter to the curated set.
  *
- * A discovered skill becomes a curated review iff its `name` is in
- * `review-skills.json.enabled`. Names in `enabled` with no matching discovered
- * skill are dropped with one log line. Absent/malformed curation → empty.
+ * A discovered skill becomes a curated review when its name is enabled for its
+ * origin: the person's own list, or its clone's list for a repository skill.
+ * Enabled personal names with no personal skill here are dropped with one log
+ * line. Absent/malformed curation → empty.
  */
 export function discoverCuratedSkills(subject: ReviewSubject): SkillWithOrigin[] {
-  const enabled = readCuratedSkillNames();
-  if (!enabled || enabled.size === 0) return [];
-
-  const discovered = discoverSkills(subject);
-  const byName = new Map(discovered.map((s) => [s.name, s]));
-
-  const curated: SkillWithOrigin[] = [];
-  for (const name of enabled) {
-    const skill = byName.get(name);
-    if (skill) {
-      curated.push(skill);
-    } else {
+  const skills = discoverSkills(subject);
+  const enabled = readEnabledSkills();
+  for (const name of enabled.personal) {
+    if (!skills.some((s) => s.name === name && s.origin.kind === "personal")) {
       console.error(
         `[plannotator] Curated review skill "${name}" is not available to this review; skipping.`,
       );
     }
   }
-  return curated;
+  return curated(skills, enabled);
+}
+
+/** The enabled ones of `skills`, in the order they were enabled; a tie keeps discovery order. */
+function curated(skills: readonly SkillWithOrigin[], enabled: EnabledSkills): SkillWithOrigin[] {
+  return skills
+    .map((skill) => ({ skill, at: enabledFor(enabled, skill.origin).indexOf(skill.name) }))
+    .filter(({ at }) => at >= 0)
+    .sort((a, b) => a.at - b.at)
+    .map(({ skill }) => skill);
 }
 
 /**

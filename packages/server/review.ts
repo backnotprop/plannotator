@@ -214,7 +214,7 @@ import { handleCodeNavResolve, handleCodeNavHover, extractChangedFiles } from ".
 import { readRepoFile, repoFileErrorBody, REPO_FILE_ERROR_STATUS } from "@plannotator/shared/repo-file";
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { decodeBunText } from "./git";
-import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill } from "./review-skill-loader";
+import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill, repoKeyOf } from "./review-skill-loader";
 import { NO_REVIEW_SUBJECT, type ReviewSubject } from "@plannotator/shared/skill-sources";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import {
@@ -1151,7 +1151,8 @@ export async function startReviewServer(
     if (isPRMode || isStaticPatchMode || workspace || !gitContext) return NO_REVIEW_SUBJECT;
     const tree = resolveVcsCwd(currentDiffType as DiffType, gitContext.cwd);
     if (!tree) return NO_REVIEW_SUBJECT;
-    return { kind: "local", repo: tree === gitContext.cwd ? gitContext.root ?? tree : tree };
+    const repo = tree === gitContext.cwd ? gitContext.root ?? tree : tree;
+    return { kind: "local", repo, key: repoKeyOf(repo) };
   };
   const resolveAgentCwd = (): string => {
     if (workspace) return workspace.root;

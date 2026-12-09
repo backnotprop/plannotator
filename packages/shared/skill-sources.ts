@@ -20,13 +20,31 @@
 /** The harness a skill belongs to. An unknown root reads as "universal" in the UI. */
 export type SkillRoot = "claude" | "codex" | "universal" | "opencode" | "gemini" | "qwen";
 
+declare const repoKeyBrand: unique symbol;
+
+/**
+ * Which clone a repository skill belongs to, for remembering whether it is
+ * enabled: the clone's main folder, shared by all its worktrees. Made only by
+ * `repoKey`, so a working-tree path cannot pass for one.
+ */
+export type RepoKey = string & { readonly [repoKeyBrand]: true };
+
+/** The key of the clone whose main folder is `mainFolder`. */
+export function repoKey(mainFolder: string): RepoKey {
+  // SAFETY: the brand records that the string names a clone's main folder; this is its one constructor.
+  return mainFolder as RepoKey;
+}
+
 /**
  * What a review is looking at. The kind decides which repository skills a
  * review may trust, so a new kind is a compile error in `sourcesFor`.
  */
 export type ReviewSubject =
-  /** The person's own changes in `repo`: its working tree is theirs to trust. */
-  | { kind: "local"; repo: string }
+  /**
+   * The person's own changes in the working tree at `repo`, a worktree of the
+   * clone `key`: its working tree is theirs to trust.
+   */
+  | { kind: "local"; repo: string; key: RepoKey }
   /**
    * A pull request or remote branch in `repo`. Skills may come only from
    * `base`, the branch it merges into (`origin/main`), so a pull request cannot
@@ -45,11 +63,54 @@ export type SkillSource =
   | { kind: "root"; dir: string; root: SkillRoot }
   /** Skills from harness plugins the person installed at user scope. */
   | { kind: "plugins" }
-  /** The skill folders (REPO_SKILL_DIRS) in the working tree at `repo`. */
-  | { kind: "worktree"; repo: string };
+  /** The skill folders (REPO_SKILL_DIRS) in the working tree at `repo`, a worktree of the clone `key`. */
+  | { kind: "worktree"; repo: string; key: RepoKey };
 
-/** Whose a skill is, as the picker labels it: the person's own, or the repository's. */
-export type SkillOrigin = "personal" | "repo";
+/**
+ * Whose a skill is: the person's own, or the repository's. A repository skill
+ * carries its clone, so whether it is enabled is remembered per clone.
+ */
+export type SkillOrigin =
+  | { kind: "personal" }
+  | { kind: "repo"; key: RepoKey };
+
+/**
+ * The skills the person enabled as reviews: their own by name, and each
+ * clone's repository skills by name under its key. Decoded from
+ * `review-skills.json` by the loader.
+ */
+export interface EnabledSkills {
+  personal: readonly string[];
+  repos: ReadonlyMap<RepoKey, readonly string[]>;
+}
+
+export const NO_ENABLED_SKILLS: EnabledSkills = { personal: [], repos: new Map() };
+
+/** The names enabled for skills of `origin`, in the order they were enabled. */
+export function enabledFor(enabled: EnabledSkills, origin: SkillOrigin): readonly string[] {
+  switch (origin.kind) {
+    case "personal":
+      return enabled.personal;
+    case "repo":
+      return enabled.repos.get(origin.key) ?? [];
+    default:
+      return unreachable(origin);
+  }
+}
+
+/** `enabled` with `name` enabled for skills of `origin`; unchanged when it already is. */
+export function withEnabled(enabled: EnabledSkills, origin: SkillOrigin, name: string): EnabledSkills {
+  const names = enabledFor(enabled, origin);
+  if (names.includes(name)) return enabled;
+  switch (origin.kind) {
+    case "personal":
+      return { ...enabled, personal: [...names, name] };
+    case "repo":
+      return { ...enabled, repos: new Map(enabled.repos).set(origin.key, [...names, name]) };
+    default:
+      return unreachable(origin);
+  }
+}
 
 /**
  * The folders a repository keeps skills in, relative to its top level, in clash
@@ -76,7 +137,7 @@ export function sourcesFor(
   ];
   switch (subject.kind) {
     case "local":
-      return [{ kind: "worktree", repo: subject.repo }, ...own];
+      return [{ kind: "worktree", repo: subject.repo, key: subject.key }, ...own];
     case "pr":
       return own;
     case "none":
@@ -86,6 +147,6 @@ export function sourcesFor(
   }
 }
 
-function unreachable(subject: never): never {
-  throw new Error(`skill-sources: unknown review subject ${JSON.stringify(subject)}`);
+function unreachable(value: never): never {
+  throw new Error(`skill-sources: unknown variant ${JSON.stringify(value)}`);
 }

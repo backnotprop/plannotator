@@ -267,7 +267,7 @@ import { CallFlowInstallCoordinator, callFlowInstallOriginAllowed } from "../gen
 import type { CallFlowInstallCoordinatorOptions } from "../generated/call-flow-install.ts";
 import { parseCallFlowInstallRequest, resolveCallFlowInstallTargets } from "../generated/call-flow-languages.ts";
 import type { CallFlowResponse } from "../generated/call-flow-types.ts";
-import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill } from "../generated/review-skill-loader.ts";
+import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill, repoKeyOf } from "../generated/review-skill-loader.ts";
 import { NO_REVIEW_SUBJECT, type ReviewSubject } from "../generated/skill-sources.ts";
 import { readGuideInstructions, writeGuideInstructions } from "../generated/guide-instructions-store.ts";
 import {
@@ -1044,7 +1044,8 @@ export async function startReviewServer(options: {
 		if (isPRMode || isStaticPatchMode || workspace || !git) return NO_REVIEW_SUBJECT;
 		const tree = resolveVcsCwd(currentDiffType as DiffType, git.cwd);
 		if (!tree) return NO_REVIEW_SUBJECT;
-		return { kind: "local", repo: tree === git.cwd ? git.root ?? tree : tree };
+		const repo = tree === git.cwd ? git.root ?? tree : tree;
+		return { kind: "local", repo, key: repoKeyOf(repo) };
 	}
 	function resolveAgentCwd(): string {
 		if (workspace) return workspace.root;

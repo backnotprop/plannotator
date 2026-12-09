@@ -150,6 +150,68 @@ for (const [runtime, start, setRuntime] of [
       ]);
     }, 30_000);
 
+    async function enable(url: string, name: string): Promise<Response> {
+      return fetch(`${url}/api/agents/review-skills`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+      });
+    }
+
+    async function localReview(cwd: string) {
+      if (runtime === "Pi") process.env.PLANNOTATOR_PORT = String(await reservePort());
+      const server = await start({
+        rawPatch: PATCH, gitRef: "HEAD", htmlContent: "<html></html>", diffType: "uncommitted",
+        gitContext: await getVcsContext(cwd, "git"), gitRemoteCheck: false,
+      });
+      stops.push(() => server.stop());
+      return server;
+    }
+
+    test("a repository skill enabled in one repository stays off in another that has one of the same name", async () => {
+      await environment();
+      const first = await localReview(repoWithTeamSkill());
+      expect((await enable(first.url, "pr-review")).status).toBe(200);
+
+      const second = await localReview(repoWithTeamSkill());
+      expect((await skillsListed(second.url)).find((s) => s.name === "pr-review")?.enabled).toBe(false);
+      const { profiles } = (await (await fetch(`${second.url}/api/agents/review-profiles`)).json()) as { profiles: { id: string }[] };
+      expect(profiles.map((p) => p.id)).not.toContain("skill:pr-review");
+    }, 30_000);
+
+    test("a repository skill enabled in the main checkout stays on in the same clone's other worktrees", async () => {
+      await environment();
+      const repo = repoWithTeamSkill();
+      const worktree = join(tempDir("plannotator-repo-skills-worktree-"), "feature");
+      git(repo, ["worktree", "add", "-qb", "feature", worktree]);
+      writeSkill(join(worktree, ".agents", "skills"), "pr-review", "# Feature branch review");
+      const server = await localReview(repo);
+      expect((await enable(server.url, "pr-review")).status).toBe(200);
+
+      const switched = await fetch(`${server.url}/api/diff/switch`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ diffType: `worktree:${worktree}:uncommitted` }),
+      });
+      expect(switched.status).toBe(200);
+      expect(await skillsListed(server.url)).toContainEqual(expect.objectContaining({
+        name: "pr-review", origin: "repo", sourcePath: expect.stringContaining("feature"), enabled: true,
+      }));
+    }, 30_000);
+
+    test("a personal skill enabled once stays on in every repository, unless a repository skill of its name hides it", async () => {
+      await environment();
+      writeSkill(join(process.env.HOME!, ".agents", "skills"), "pr-review", "# Mine");
+      writeSkill(join(process.env.HOME!, ".agents", "skills"), "my-review", "# Mine");
+      const plain = tempDir("plannotator-repo-skills-plain-");
+      git(plain, ["init", "-q"]);
+      const first = await localReview(plain);
+      expect((await enable(first.url, "pr-review")).status).toBe(200);
+      expect((await enable(first.url, "my-review")).status).toBe(200);
+
+      const second = await localReview(repoWithTeamSkill());
+      const listed = await skillsListed(second.url);
+      expect(listed.find((s) => s.name === "my-review")?.enabled).toBe(true);
+      expect(listed.find((s) => s.name === "pr-review")).toEqual(expect.objectContaining({ origin: "repo", enabled: false }));
+    }, 30_000);
+
     test("a pull request lists none of the skills in its checkout", async () => {
       await environment();
       const repo = repoWithTeamSkill();

@@ -132,7 +132,7 @@ During normal plan review, an Archive sidebar tab provides the same browsing via
 | `/api/agents/engine-choices?engine=antigravity` | POST | An ACP engine's models and efforts, read from its own session when a person picks it (`{ models, efforts }`; 502 when the read failed, retried on the next call; 404 for another engine) |
 | `/api/agents/review-profiles` | GET | List launchable review profiles (enabled skills + builtin default) |
 | `/api/agents/skills` | GET | List the skills this review may use for the add-a-review picker (each flagged `enabled`, with `origin: "personal" \| "repo"`; a local review adds the working tree's `.claude/skills` and `.agents/skills`) |
-| `/api/agents/review-skills` | POST | Enable a skill as a review (body: `{ name }`); writes `review-skills.json` |
+| `/api/agents/review-skills` | POST | Enable a skill as a review (body: `{ name }`); writes `review-skills.json`: a personal skill under `enabled`, a repo skill under `repos[<clone main folder>]` (the main folder of `git rev-parse --git-common-dir`, shared by the clone's worktrees) |
 | `/api/agents/guide-instructions` | GET/PUT | Read or replace the Guided Review standing instructions, stored in `${dataDir}/guide-instructions.md` (trimmed, capped; blank PUT deletes). Guide launches whose body carries no `instructions` apply this stored text, and the Inbox's `get_guide_brief` appends it to the methodology it gives agents. |
 | `/api/agents/jobs/stream` | GET | SSE stream for real-time agent job status updates |
 | `/api/agents/jobs` | GET | Snapshot of agent jobs (polling fallback, `?since=N` for version gating) |

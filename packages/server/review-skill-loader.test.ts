@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_DEFAULT_ID } from "@plannotator/shared/review-profiles";
-import { NO_REVIEW_SUBJECT } from "@plannotator/shared/skill-sources";
+import { NO_REVIEW_SUBJECT, repoKey } from "@plannotator/shared/skill-sources";
 import {
   BUILTIN_DEFAULT_PROFILE,
   type ResolvedReviewProfile,
@@ -19,7 +19,6 @@ import {
   MAX_INJECTED_SKILL_CONTENT_LEN,
   MAX_REFERENCE_SKILLS,
   parseSkillFrontmatterMeta,
-  readCuratedSkillNames,
   readReferenceSkillContent,
   resolveRequestedReviewProfile,
   SKILL_CONTENT_HEAD_BYTES,
@@ -85,11 +84,15 @@ function writeSkill(root: string, name: string, body = `# ${name}\n\ninstruction
   return dir;
 }
 
-function writeCuration(enabled: unknown, version: unknown = 1) {
+function writeCuration(enabled: unknown, version: unknown = 1, repos?: unknown) {
   writeFileSync(
     join(dataDir, "review-skills.json"),
-    JSON.stringify({ version, enabled }),
+    JSON.stringify({ version, enabled, ...(repos !== undefined && { repos }) }),
   );
+}
+
+function readCuration(): unknown {
+  return JSON.parse(readFileSync(join(dataDir, "review-skills.json"), "utf-8"));
 }
 
 beforeEach(() => {
@@ -524,7 +527,7 @@ describe("trust gating — which reviews read a repository's skills", () => {
 
 describe("a local review reads the repository's skills from its working tree", () => {
   const repoOf = () => join(home, "work", "some-repo");
-  const local = () => ({ kind: "local", repo: repoOf() }) as const;
+  const local = () => ({ kind: "local", repo: repoOf(), key: repoKey(repoOf()) }) as const;
 
   test("skills in .claude/skills and .agents/skills come before the person's own, labelled repo", () => {
     writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
@@ -543,7 +546,7 @@ describe("a local review reads the repository's skills from its working tree", (
     const repoDir = writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
 
     expect(discoverSkills(local()).map(({ sourcePath, origin }) => ({ sourcePath, origin }))).toEqual([
-      { sourcePath: repoDir, origin: "repo" },
+      { sourcePath: repoDir, origin: { kind: "repo", key: repoKey(repoOf()) } },
     ]);
   });
 
@@ -562,10 +565,43 @@ describe("a local review reads the repository's skills from its working tree", (
     expect(resolveRequestedReviewProfile("skill:pr-review", local()).instructions).toBe("# Team review\n\nour rules");
   });
 
-  test("an enabled repository skill is not available to a review of another repository", () => {
+  test("enabling a repository skill records it under its clone, leaving the person's own list alone", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeSkill(join(home, ".claude", "skills"), "my-review");
+    writeCuration(["my-review"]);
+
+    expect(enableReviewSkill("pr-review", local()).enabled).toEqual(["pr-review", "my-review"]);
+    expect(readCuration()).toEqual({ version: 1, enabled: ["my-review"], repos: { [repoOf()]: ["pr-review"] } });
+  });
+
+  test("a personal name in the enabled list does not enable the repository skill that hides it", () => {
+    writeSkill(join(home, ".agents", "skills"), "pr-review");
     writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
     writeCuration(["pr-review"]);
-    const otherRepo = { kind: "local", repo: join(home, "work", "other-repo") } as const;
+
+    expect(listAllSkills(local()).map(({ origin, enabled }) => ({ origin, enabled }))).toEqual([
+      { origin: "repo", enabled: false },
+    ]);
+    expect(discoverCuratedSkills(local())).toEqual([]);
+  });
+
+  test("a review-skills.json whose repos is not a map of name lists is ignored, with one log line", () => {
+    writeSkill(join(home, ".claude", "skills"), "my-review");
+    writeCuration(["my-review"], 1, { [repoOf()]: "pr-review" });
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(listAllSkills(local()).find((s) => s.name === "my-review")?.enabled).toBe(false);
+      expect(logged.mock.calls.flat().join(" ")).toContain("`repos` must map each repository folder");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  test("an enabled repository skill is not available to a review of another repository", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeCuration([], 1, { [repoOf()]: ["pr-review"] });
+    const otherRepoDir = join(home, "work", "other-repo");
+    const otherRepo = { kind: "local", repo: otherRepoDir, key: repoKey(otherRepoDir) } as const;
 
     expect(() => resolveRequestedReviewProfile("skill:pr-review", otherRepo)).toThrow("not available");
     expect(() => enableReviewSkill("pr-review", NO_REVIEW_SUBJECT)).toThrow('No skill named "pr-review" is available to this review.');
@@ -604,7 +640,7 @@ describe("enableReviewSkill — curation write", () => {
     writeSkill(join(home, ".claude", "skills"), "security-review");
     const { enabled } = enableReviewSkill("security-review", NO_REVIEW_SUBJECT);
     expect(enabled).toEqual(["security-review"]);
-    expect([...(readCuratedSkillNames() ?? [])]).toEqual(["security-review"]);
+    expect(readCuration()).toEqual({ version: 1, enabled: ["security-review"] });
   });
 
   test("dedupes and preserves existing enabled names", () => {
