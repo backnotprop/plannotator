@@ -289,6 +289,7 @@
   "inbox-supersede-read-webkit.spec.ts": 9,
   "inbox-swarm-add-linked.spec.ts": 24,
   "inbox-swarm.spec.ts": 47,
+  "inbox-table-desktop.spec.ts": 20,
   "inbox-tag-across-computers.spec.ts": 10,
   "inbox-tag-colors.spec.ts": 3,
   "inbox-tag-handoff.spec.ts": 46,
