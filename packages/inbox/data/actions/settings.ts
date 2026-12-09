@@ -170,17 +170,18 @@ let oldArchivedHost: {
 
 /**
  * Settings → Storage's "Delete old archived threads" (#4776): the archived threads whose last message is older than
- * `days`, in every project, through the server's own thread delete. Then exactly what Delete from Inbox does after one
- * thread: the sizes from the answer, the list read again, a failure said in Settings' error line with the sizes read
- * again.
+ * `days`, in every project, through the server's own thread delete; only the `threadIds` the person was shown can go.
+ * Then exactly what Delete from Inbox does after one thread: the sizes from the answer, the list read again, a failure
+ * said in Settings' error line with the sizes read again. A write that failed partway answers what went and why.
  */
-export async function deleteOldArchived(days: number): Promise<void> {
+export async function deleteOldArchived(days: number, threadIds: readonly string[]): Promise<void> {
   const host = oldArchivedHost;
   host?.setError(null);
   try {
-    const answer = await post<{ thread_ids: string[]; store: InboxStorageModel }>(inboxUrl('/settings/storage/old-archived/delete'), { days });
+    const answer = await post<{ thread_ids: string[]; store: InboxStorageModel; error?: string }>(inboxUrl('/settings/storage/old-archived/delete'), { days, thread_ids: [...threadIds] });
     for (const thread of answer.thread_ids) noteDeletedHere({ thread });
     host?.adoptStore(answer.store);
+    if (answer.error) host?.setError(answer.error);
   } catch (cause) {
     host?.setError(cause instanceof Error ? cause.message : String(cause));
     host?.readStore();

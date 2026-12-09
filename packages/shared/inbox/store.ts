@@ -7661,8 +7661,10 @@ export class InboxStore {
   }
 
   /**
-   * Delete several threads, each exactly as `deleteThread` does, with one read of the store at the end (Settings →
-   * Storage's "Delete old archived threads"). Every id is checked before anything is deleted.
+   * Delete several threads, each exactly as `deleteThread` does, with one rewrite of each project's files for the whole
+   * batch and one read of the store at the end (Settings → Storage's "Delete old archived threads"). Every id is
+   * checked before anything is deleted. The store is read again even when a write fails partway, so memory always
+   * matches the disk; the caller tells what went by which ids are gone (`thread(id)` null).
    */
   deleteThreads(threadIds: readonly string[]): void {
     const doomed = threadIds.map((threadId) => {
@@ -7675,19 +7677,28 @@ export class InboxStore {
     if (doomed.length === 0) return;
     const ids = new Set(threadIds);
     const markups = this.markupsOf((record) => ids.has(record.thread_id));
-    for (const { threadId, project } of doomed) {
-      const messageIds = new Set(this.threadMembers.get(threadId) ?? []);
-      this.keepDecisionLines((question) => messageIds.has(question.message_id));
-      this.releaseScheduledThreads((id) => id === threadId);
-      // Its ghost thread (Swarm) goes with it: a ghost thread is reached only through its parent, so one left behind is
-      // words nobody can open or delete. Its swarm record is the parent's (`thread_id`) and goes in the parent's delete.
-      for (const [ghost, parent] of this.ghostParents) {
-        if (parent !== threadId || !this.messages.has(ghost)) continue;
-        this.log.deleteThread(project, ghost, new Set(this.threadMembers.get(ghost) ?? []), this.seq);
+    const byProject = new Map<string, { project: InboxProject; threads: Set<string>; messages: Set<string> }>();
+    try {
+      for (const { threadId, project } of doomed) {
+        const messageIds = new Set(this.threadMembers.get(threadId) ?? []);
+        this.keepDecisionLines((question) => messageIds.has(question.message_id));
+        this.releaseScheduledThreads((id) => id === threadId);
+        const batch = byProject.get(project.id) ?? { project, threads: new Set<string>(), messages: new Set<string>() };
+        byProject.set(project.id, batch);
+        // Its ghost thread (Swarm) goes with it: a ghost thread is reached only through its parent, so one left behind
+        // is words nobody can open or delete. Its swarm record is the parent's (`thread_id`) and goes in the parent's delete.
+        for (const [ghost, parent] of this.ghostParents) {
+          if (parent !== threadId || !this.messages.has(ghost)) continue;
+          batch.threads.add(ghost);
+          for (const id of this.threadMembers.get(ghost) ?? []) batch.messages.add(id);
+        }
+        batch.threads.add(threadId);
+        for (const id of messageIds) batch.messages.add(id);
       }
-      this.log.deleteThread(project, threadId, messageIds, this.seq);
+      for (const { project, threads, messages } of byProject.values()) this.log.deleteThreads(project, threads, messages, this.seq);
+    } finally {
+      this.reload(markups);
     }
-    this.reload(markups);
   }
 
   /**

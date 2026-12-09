@@ -19,6 +19,8 @@ interface OldArchivedAge {
   days: number;
   threads: number;
   bytes: number;
+  /** The threads counted: the delete sends them, so it never removes more than the ask said. */
+  thread_ids: string[];
 }
 
 const TITLE = 'Delete old archived threads';
@@ -29,6 +31,8 @@ const AGES: { days: number; words: string }[] = [
 ];
 /** The ask stands a little longer than Delete from Inbox's 4 s: it is a sentence to read, not two words. */
 const CONFIRM_MS = 6000;
+/** A press this soon after the ask appears is the one that picked the age (a quick or held Enter): it never deletes. */
+export const ASK_SETTLE_MS = 500;
 
 const readAges = () => get<{ ages: OldArchivedAge[] }>(inboxUrl('/settings/storage/old-archived'));
 
@@ -47,8 +51,14 @@ export function OldArchivedDelete({ phone, storeKey }: { phone: boolean; storeKe
   useEffect(() => setAges(null), [storeKey]);
   // The ask takes the button's place, so it takes its focus too, and gives it back when it goes.
   const asked = useRef(false);
+  // When the ask appeared: a press sooner than `ASK_SETTLE_MS` after it (the Enter that picked the age, held or
+  // pressed twice) never deletes.
+  const askedAt = useRef(0);
   useEffect(() => {
-    if (asking) asked.current = true;
+    if (asking) {
+      asked.current = true;
+      askedAt.current = Date.now();
+    }
     if (asked.current) ref.current?.focus();
   }, [asking]);
   useEffect(() => {
@@ -74,9 +84,18 @@ export function OldArchivedDelete({ phone, storeKey }: { phone: boolean; storeKe
         className="ib-btn ib-sm ib-oldarc-ask"
         data-old-archived-confirm={asking.days}
         disabled={busy}
+        onKeyDown={(event) => {
+          // A held key repeats: only a fresh press counts. Escape takes the ask back (the plain button keeps the focus).
+          if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          setAsking(null);
+        }}
         onClick={() => {
+          if (Date.now() - askedAt.current < ASK_SETTLE_MS) return;
           setBusy(true);
-          void deleteOldArchived(asking.days).finally(() => {
+          void deleteOldArchived(asking.days, asking.thread_ids).finally(() => {
             setBusy(false);
             setAsking(null);
             setAges(null);
