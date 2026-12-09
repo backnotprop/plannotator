@@ -153,6 +153,9 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
     if (m.author.kind === "agent") {
       out[`inbox.agents.${usageAgentKind(m.author.host)}`] = 1;
       sessions.add(`${m.author.host}\u0000${m.author.session}`);
+    }
+    // An agent's own messages: a Super Thread's event line (hidden experimental `super`) is not one.
+    if (m.author.kind === "agent" && !m.super_event) {
       inc("inbox.messages.agent");
       // The pictures its body shows, as the store captured them (`inline_images`; videos and sounds are not pictures).
       const pictures = (m.inline_images ?? []).filter((i) => i.kind === "image").length;
