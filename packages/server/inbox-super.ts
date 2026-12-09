@@ -49,6 +49,7 @@ import {
   type InboxSuperTrigger,
   type InboxSuperVerdict,
   type InboxSuperVerdictResult,
+  inboxHostName,
 } from "@plannotator/core/inbox-types";
 export type { InboxSuperDryRunResult, InboxSuperPollResult, InboxSuperPromoteResult, InboxSuperVerdictResult };
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -65,9 +66,12 @@ import {
   sourceForToolkit,
   type ComposioFetch,
 } from "./inbox-super-composio";
+import { formatCuratedBody } from "./inbox-super-curated-body";
+import { superReaderAllowed } from "./inbox-super-reader";
 import {
   createSuperCurateWakes,
   createSuperCurator,
+  resolveRecordCurator,
   type SuperCurateLauncher,
   type SuperCurateSessionDeliverResult,
   type SuperCurateSurfaceContext,
@@ -332,26 +336,6 @@ export function createInboxSuperThreads(deps: {
 
   const formatSingleBody = (event: InboxSuperIncomingEvent, count: number): string =>
     count > 1 ? `${event.body}\n\n_Collapsed ${count} occurrences._` : event.body;
-
-  const formatCuratedBody = (
-    event: InboxSuperIncomingEvent,
-    count: number,
-    ctx: SuperCurateSurfaceContext,
-  ): string => {
-    const parts: string[] = [];
-    if (ctx.summary) parts.push(ctx.summary);
-    if (event.body) parts.push(event.body);
-    if (ctx.draft) {
-      const quoted = ctx.draft
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
-      parts.push(`**Draft reply (not sent):**\n${quoted}`);
-    }
-    if (count > 1) parts.push(`_Collapsed ${count} occurrences._`);
-    if (ctx.reason) parts.push(`_${escapeComposioMarkdown(ctx.reason, 240)}_`);
-    return parts.join("\n\n") || escapeComposioMarkdown(event.title, 240);
-  };
 
   /** Surface one curated event directly into a real Inbox thread (on `bring`, fail-safe fallback, or "Bring to Inbox"). */
   const surfaceCuratedEvent = (
@@ -942,9 +926,25 @@ export function createInboxSuperThreads(deps: {
     return { kind: "new" };
   };
 
+  /**
+   * Only a new Claude Code agent started in the background may read outside text (inbox-super-reader.ts): any other
+   * agent, "Starts in" place or running session is refused with the reader field's own error.
+   */
+  const assertReaderAllowed = (record: InboxScheduledThread): void => {
+    if (record.reach !== "needs_me") return;
+    const curator = resolveRecordCurator(record);
+    if (superReaderAllowed(curator)) return;
+    const agent = curator?.kind === "session" ? curator.host : (curator?.agent ?? record.agent);
+    throw new InboxError("validation_error", `${inboxHostName(agent)} can't be started here.`, { field: "reader" });
+  };
+
+  /** A reader saved before it was refused reads as one that can't start; its events land as-is (inbox-super-curate.ts). */
+  const readerRefused = (record: InboxScheduledThread): boolean => !superReaderAllowed(resolveRecordCurator(record));
+
   const readerStateSync = (record: InboxScheduledThread): InboxSuperReaderState | undefined => {
     const reader = readerOfRecord(record);
     if (!reader) return undefined;
+    if (readerRefused(record)) return { state: "cant_start" };
     if (reader.kind === "session") {
       if (!deps.isCurateSessionLive) return { state: "ok" };
       return deps.isCurateSessionLive(reader.session, reader.host) ? { state: "ok" } : { state: "ended" };
@@ -955,6 +955,7 @@ export function createInboxSuperThreads(deps: {
   const readerStateAsync = async (record: InboxScheduledThread): Promise<InboxSuperReaderState | undefined> => {
     const reader = readerOfRecord(record);
     if (!reader) return undefined;
+    if (readerRefused(record)) return { state: "cant_start" };
     if (reader.kind === "session") {
       if (!deps.isCurateSessionLive) return { state: "ok" };
       return deps.isCurateSessionLive(reader.session, reader.host) ? { state: "ok" } : { state: "ended" };
@@ -2083,6 +2084,7 @@ export function createInboxSuperThreads(deps: {
         created_at: at,
         updated_at: at,
       };
+      assertReaderAllowed(record);
       const saved = store.putScheduledThread(record);
       return rowOf(saved, await readerStateAsync(saved));
     },
@@ -2175,6 +2177,10 @@ export function createInboxSuperThreads(deps: {
         }
       }
 
+      // A change to who reads (or to "An agent curates" itself) must name a reader that may read; an untouched one saved
+      // before stays as it is, and its events land as-is.
+      const readerTouched = [input.reach, input.reader, input.curator, input.agent, input.start_in].some((v) => v !== undefined);
+      if (readerTouched) assertReaderAllowed({ ...prev, ...patch });
       const saved = store.putScheduledThread({ ...prev, ...patch });
       if (!saved.enabled) curatorEngine.clearSuper(saved.id);
       if (prev.reach === "needs_me" && saved.reach === "every") {
@@ -2182,16 +2188,24 @@ export function createInboxSuperThreads(deps: {
         // move both queues through the "Every event" pacer and stop any active ephemeral launches.
         const strandedWaiting = ledger.getWaitingCurate(saved.id);
         const strandedInFlight = ledger.getInFlightCurate(saved.id);
-        curatorEngine.clearSuper(saved.id);
-        ledger.setWaitingCurate(saved.id, []);
-        ledger.setInFlightCurate(saved.id, []);
         const stranded = [
           ...strandedWaiting.map((w) => ({ event: w.event, count: w.count })),
           ...strandedInFlight.map((t) => ({ event: t.event, count: t.count })),
         ];
-        if (stranded.length > 0 && saved.enabled && deps.on()) {
-          pacer.enqueueBatch(saved.id, stranded);
+        // Re-queued first, paused or not, and only then cleared. Switched off, the pacer is paused: they wait on disk
+        // with its other pending events and go when the switch is on again (`resumePending`).
+        if (stranded.length > 0) {
+          if (deps.on()) {
+            pacer.enqueueBatch(saved.id, stranded);
+          } else {
+            const pending = ledger.getPending(saved.id);
+            const held = new Set(pending.map((p) => p.event.external_key));
+            ledger.setPending(saved.id, [...pending, ...stranded.filter((s) => !held.has(s.event.external_key))]);
+          }
         }
+        curatorEngine.clearSuper(saved.id);
+        ledger.setWaitingCurate(saved.id, []);
+        ledger.setInFlightCurate(saved.id, []);
       }
       if (input.triggers !== undefined && composioTriggerOf(prev)) {
         void composioClient.removeTriggerInstances(id).catch(() => {});

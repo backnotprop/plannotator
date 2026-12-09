@@ -520,16 +520,20 @@ export function createClaudeHost(options: {
       choice?: readonly string[];
       allowBypass: boolean;
       environment: AgentEnvironment;
+      /** A Super Thread reader: its flag-only args (`claudeReaderArgs`), then `--` and its prompt as the first turn. */
+      reader?: { args: readonly string[]; prompt: string };
     }): Promise<({ ok: true; session: string; short: string } | ({ ok: false; missing: boolean } & ClaudeStartFailure)) & { output: string; modeRefused?: string }> {
       // A name that starts with "-" would read as a flag.
       // Windows: a `claude.cmd` starts through cmd.exe, which can't carry `"`, `%`, `!`, `^` or a line break.
       const plain = process.platform === "win32" ? input.name.replace(/["%!^\u0000-\u001f\u007f]/g, "") : input.name;
       const name = plain.replace(/^-+/, "").trim() || "Inbox";
       const base = ["--bg", "--name", name, "--settings", input.settingsPath, ...(input.choice ?? []), ...(input.allowBypass ? ["--allow-dangerously-skip-permissions"] : [])];
-      let { result, missing } = await run([...base, ...(input.mode ? ["--permission-mode", input.mode] : [])], input.folder, START_TIMEOUT_MS, input.environment);
+      // The reader's variadic flags end at the next flag, and `--` ends them all before the prompt (bg-test: a prompt after a variadic flag was read as one more value).
+      const tail = input.reader ? [...input.reader.args, "--", input.reader.prompt] : input.mode ? ["--permission-mode", input.mode] : [];
+      let { result, missing } = await run([...base, ...tail], input.folder, START_TIMEOUT_MS, input.environment);
       let output = `${result.stdout}${result.stderr ? `\n[stderr]\n${result.stderr}` : ""}`;
       let modeRefused: string | undefined;
-      if (input.mode === "auto" && !missing && refusedForMode(result)) {
+      if (!input.reader && input.mode === "auto" && !missing && refusedForMode(result)) {
         modeRefused = startFailureOf(result, input.shownFolder).text;
         ({ result, missing } = await run(base, input.folder, START_TIMEOUT_MS, input.environment));
         output = `${output}\n[auto mode refused; started again with no --permission-mode]\n${result.stdout}${result.stderr ? `\n[stderr]\n${result.stderr}` : ""}`;
@@ -588,6 +592,28 @@ export type ClaudeHost = ReturnType<typeof createClaudeHost>;
 const CLAUDE = "claude-code" as const;
 /** The agent's own Inbox call never prompts, whatever the person's permission mode. */
 const INBOX_TOOL_PERMISSION = `mcp__plannotator__${INBOX_TOOL_NAME}`;
+
+/** A Super Thread reader may run exactly the two verdict commands; `dontAsk` denies everything else without asking. */
+export const CLAUDE_READER_ALLOW = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)"] as const;
+
+/**
+ * A Super Thread reader's flags, each in Claude Code's own `--help` from 2.1.287 (below launch's floor,
+ * CLAUDE_LAUNCH_MIN_VERSION) through 2.1.330: no user, project or local settings (`--setting-sources ""`: none, so
+ * no plugins, hooks, CLAUDE.md, allow rules or added folders of the person's), MCP servers only from an empty config,
+ * the built-in Bash tool alone, and `dontAsk` ("deny if not pre-approved"): a request outside the two verdict
+ * commands fails at once and never waits on a prompt no one sees.
+ */
+export const claudeReaderArgs = (mcpConfigPath: string): string[] => [
+  "--setting-sources",
+  "",
+  "--strict-mcp-config",
+  "--mcp-config",
+  mcpConfigPath,
+  "--tools",
+  "Bash",
+  "--permission-mode",
+  "dontAsk",
+];
 /**
  * Read of everything under a folder, whatever folder the session runs in: `//` makes a rule's path absolute (a single
  * `/` means the project's root). Windows: Claude matches rules in POSIX form, the drive first (`//c/Users/me/**`).
@@ -639,28 +665,14 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
    * folder's hooks held behind it. A server in the person's `disabledMcpjsonServers` still stays off (2.1.316: that
    * list is checked first), and it is here, not `enabledMcpjsonServers`, which Claude moves into the project's files.
    */
-  const writeSettings = (
-    launch: InboxLaunchRecord,
-    login: LaunchEnv,
-    person: Record<string, unknown> | null,
-    readerVerdictOnly = false,
-  ): string => {
-    const fullPermissions = readerVerdictOnly ? false : inboxLaunchFullPermissions(launch);
+  const writeSettings = (launch: InboxLaunchRecord, login: LaunchEnv, person: Record<string, unknown> | null): string => {
+    const fullPermissions = inboxLaunchFullPermissions(launch);
     const dir = ctx.launchDir(launch.id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, "settings.json");
     const isDefaultDataDir = resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir));
     // Hand-set only, never by the window: the real-CLI smoke pins haiku with it.
     const model = ctx.config().model;
-    const readerPermissions = {
-      allow: [
-        INBOX_TOOL_PERMISSION,
-        claudeReadRule(launchUploadsDir(ctx.dataDir)),
-        "Bash(plannotator inbox bring:*)",
-        "Bash(plannotator inbox quiet:*)",
-      ],
-      defaultMode: "default",
-    };
     const ours = {
       ...(model ? { model } : {}),
       env: launchSettingsEnv(login, {
@@ -668,22 +680,48 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         key: randomBytes(32).toString("hex"),
         dataDir: isDefaultDataDir ? null : ctx.dataDir,
         fullPermissions,
-        bypassAvailable: readerVerdictOnly ? false : launch.bypass_available === true,
+        bypassAvailable: launch.bypass_available === true,
       }),
       enableAllProjectMcpServers: true,
-      permissions: readerVerdictOnly
-        ? readerPermissions
-        : { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir))], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
+      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir))], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
       hooks: launchPermissionHooks(ctx.selfCommand),
     };
     // The person's file may hold a secret: it is only ever copied here, 0600.
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
-    // A Super Thread reader reads untrusted outside text: never inherit the person's broad allow rules or bypass mode.
-    if (readerVerdictOnly) settings.permissions = readerPermissions;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
     return path;
+  };
+
+  /**
+   * A Super Thread reader's files (inbox-super-reader.ts): settings that are ours alone (never merged with the person's
+   * settings file; their own Claude files are not read at all, `CLAUDE_READER_ARGS`), allowing only the two verdict
+   * commands in `dontAsk` mode, with no hooks and no MCP servers; and an empty MCP config for `--mcp-config`.
+   */
+  const writeReaderFiles = (launch: InboxLaunchRecord, login: LaunchEnv): { settingsPath: string; mcpPath: string } => {
+    const dir = ctx.launchDir(launch.id);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const settingsPath = join(dir, "settings.json");
+    const mcpPath = join(dir, "mcp.json");
+    const isDefaultDataDir = resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir));
+    const model = ctx.config().model;
+    const settings = {
+      ...(model ? { model } : {}),
+      env: launchSettingsEnv(login, {
+        launchId: launch.id,
+        key: randomBytes(32).toString("hex"),
+        dataDir: isDefaultDataDir ? null : ctx.dataDir,
+        fullPermissions: false,
+        bypassAvailable: false,
+      }),
+      permissions: { allow: [...CLAUDE_READER_ALLOW], defaultMode: "dontAsk" },
+    };
+    writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(settingsPath, 0o600);
+    writeFileSync(mcpPath, `${JSON.stringify({ mcpServers: {} })}\n`, { mode: 0o600 });
+    chmodSync(mcpPath, 0o600);
+    return { settingsPath, mcpPath };
   };
 
   let version: string | null = null;
@@ -824,22 +862,39 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * made), never the live switch or shell: a Try again after either changed starts the session the card
      * describes. Full permissions: bypass mode; the person's own default mode: no flag; otherwise auto mode.
      */
-    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; readerVerdictOnly?: true }) {
+    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; readerVerdictOnly?: true; firstTurn?: string }) {
+      // A Super Thread reader (inbox-super-reader.ts): flag-only, its prompt on argv after `--` (no plugin, so no wake).
+      if (input.readerVerdictOnly === true) {
+        if (!input.firstTurn) return { ok: false as const, code: "failed" as const, text: "No prompt for the reading agent." };
+        const files = writeReaderFiles(launch, input.login);
+        const result = await cli.start({
+          folder: launch.folder,
+          shownFolder: ctx.displayFolder(trustFolderOf(launch)),
+          name: input.name,
+          settingsPath: files.settingsPath,
+          mode: null,
+          choice: launchChoiceArgs(CLAUDE, { model: launch.model, effort: launch.effort }),
+          allowBypass: false,
+          environment: loginEnvironment(input.login),
+          reader: { args: claudeReaderArgs(files.mcpPath), prompt: input.firstTurn },
+        });
+        ctx.startLog(launch.id, result.output);
+        return result.ok ? { ok: true as const, session: result.session, ref: result.short } : { ok: false as const, code: result.missing ? ("missing" as const) : result.code, text: result.text };
+      }
       const person = personSettings();
       if (person && !person.ok) {
         ctx.startLog(launch.id, person.text);
         return { ok: false as const, code: "failed" as const, text: person.text };
       }
-      const readerOnly = input.readerVerdictOnly === true;
-      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null, readerOnly);
+      const settingsPath = writeSettings(launch, input.login, person?.settings ?? null);
       const result = await cli.start({
         folder: launch.folder,
         shownFolder: ctx.displayFolder(trustFolderOf(launch)),
         name: input.name,
         settingsPath,
-        mode: readerOnly ? null : modeOf(launch),
+        mode: modeOf(launch),
         choice: launchChoiceArgs(CLAUDE, { model: launch.model, effort: launch.effort }),
-        allowBypass: readerOnly ? false : launch.bypass_available === true,
+        allowBypass: launch.bypass_available === true,
         environment: loginEnvironment(input.login),
       });
       ctx.startLog(launch.id, result.output);

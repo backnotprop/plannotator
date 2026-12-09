@@ -85,13 +85,17 @@ function formatEventDataBlock(item: CuratePromptEvent): string {
   return ["```json", jsonText, "```"].join("\n");
 }
 
-/** Preserve the person's full multi-line "Bring me" instructions (up to 4,000 chars), stripping only control/bidi chars. */
+/**
+ * Preserve the person's full multi-line "Bring me" instructions (up to 4,000 chars), stripping only control/bidi chars.
+ * A ``` is broken as it is in event text, so a line of theirs can never open or close the fences around the events.
+ */
 function sanitizeBringMe(raw: string, maxLen = 4_000): string {
   const normalized = raw
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
     .trim();
-  return normalized.length > maxLen ? `${normalized.slice(0, maxLen - 1)}…` : normalized;
+  const clipped = normalized.length > maxLen ? `${normalized.slice(0, maxLen - 1)}…` : normalized;
+  return clipped.replace(/```/g, "`​``");
 }
 
 /**

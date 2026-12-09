@@ -126,6 +126,7 @@ import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, s
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
+import { createSuperReaderLaunches, superReaderAllowed, superReaderWorkspaceRoot } from "./inbox-super-reader";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
@@ -1588,8 +1589,14 @@ export function createInboxLaunch(options: {
 
   /** The clones running now, by launch id: their percent for the line, and Cancel. */
   const clones = new Map<string, CloneRun>();
-  /** Ephemeral one-shot background launches started for Super Thread curation (no InboxStore thread). */
-  const ephemeral = new Map<string, { host: LaunchHost; ref: string; session: string }>();
+  /** Super Thread reader launches (no InboxStore thread): kept on disk until stopped and cleaned (inbox-super-reader.ts). */
+  const readers = createSuperReaderLaunches({
+    dataDir: options.dataDir,
+    launchDir,
+    hostOf: (agent) => (Object.hasOwn(hosts, agent) ? hosts[agent]! : null),
+    now,
+    log,
+  });
   /** The last percent the windows were told of, by launch: they hear again every 5 points, never on every line git writes. */
   const clonePctSaid = new Map<string, number>();
 
@@ -2865,8 +2872,8 @@ ${result.text}`);
         inOrca?: boolean;
         /** Super Thread reader launch: never inherit full permissions / bypass / auto mode on untrusted text. */
         readerVerdictOnly?: true;
-        /** Reusable per-Super-Thread scratch directory (avoids creating a new scratch folder and project per event). */
-        reusableScratchFolder?: string;
+        /** Super Thread reader launch: a fresh empty folder for this launch id (inbox-super-reader.ts), no project. */
+        readerFolder?: (launchId: string) => string;
       },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
@@ -3006,9 +3013,8 @@ ${result.text}`);
       let made: { folder: string; inode: string } | null = null;
       let folder: string;
       let project: InboxProject;
-      if (!chosen && !folderTarget && input.reusableScratchFolder) {
-        mkdirSync(input.reusableScratchFolder, { recursive: true, mode: 0o700 });
-        folder = realpathSync(input.reusableScratchFolder);
+      if (!chosen && !folderTarget && input.readerFolder) {
+        folder = realpathSync(input.readerFolder(id));
         project = {
           id: "",
           key: folder,
@@ -3582,37 +3588,43 @@ ${result.text}`);
       if (!enabled()) {
         return { ok: false, code: "launch_off", error: "Starting agents from the Inbox is off." };
       }
-      const reusableScratchFolder =
-        input.superThreadId && /^[A-Za-z0-9_-]{3,80}$/.test(input.superThreadId)
-          ? join(options.dataDir, "inbox", "super", input.superThreadId, "reader-workspace")
-          : undefined;
+      // Only a new Claude Code agent in the background reads outside text (inbox-super-reader.ts), whatever the record says.
+      const superThreadId = input.superThreadId ?? "";
+      const root = superReaderWorkspaceRoot(options.dataDir, superThreadId);
+      if (!superReaderAllowed({ kind: "launch", agent: input.target.agent }) || !root) {
+        return { ok: false, code: "agent_unavailable", error: `${inboxHostName(input.target.agent)} can't be started here.` };
+      }
+      // Always a fresh folder of its own, never the record's folder or "Starts in" place: the reader needs no files.
+      const target = { agent: input.target.agent, scratch: true, ...(input.target.choice ? { choice: input.target.choice } : {}) } as InboxLaunchTarget;
+      let made: string | null = null;
       let prepared: Awaited<ReturnType<typeof api.prepare>>;
       try {
-        prepared = await api.prepare(input.target, {
+        prepared = await api.prepare(target, {
           name: input.name,
           body: input.promptText,
           resolveProject: input.resolveProject,
-          background: !input.target.start_in || input.target.start_in === "inbox",
+          background: true,
           keepLastChoice: true,
           readerVerdictOnly: true,
-          ...(reusableScratchFolder ? { reusableScratchFolder } : {}),
+          readerFolder: (launchId) => (made = readers.makeFolder(superThreadId, launchId)),
         });
       } catch (error) {
         const code = error instanceof InboxError ? error.code : "prepare_failed";
         const msg = (error instanceof Error ? error.message : String(error)).replace(/\s*Nothing was sent\.$/, "");
         return { ok: false, code, error: msg };
       }
+      const launchId = prepared.launch.id;
+      const discard = () => readers.discard(superThreadId, launchId, made ?? prepared.launch.folder);
       const host = hostOf(prepared.launch);
       if (!host) {
-        api.abandon(prepared.launch, prepared.project);
+        discard();
         return { ok: false, code: "agent_unavailable", error: `Agent ${prepared.launch.agent} is not available.` };
       }
       try {
         const login = await readLogin();
-        const trustHost = trustHostOf(prepared.launch, host);
-        await trustMadeFolder(prepared.launch, trustHost);
-        if (reusableScratchFolder && !trustHost.trusts(prepared.launch.folder)) {
-          const offer = trustHost.trustOffer?.({ folder: prepared.launch.folder, scratch: false });
+        // Trust once for the super thread's reader root: each launch's own folder below it is covered.
+        if (!host.trusts(prepared.launch.folder)) {
+          const offer = host.trustOffer?.({ folder: root, scratch: false });
           if (offer) {
             try {
               await offer.accept();
@@ -3621,44 +3633,39 @@ ${result.text}`);
             }
           }
         }
-        if (!trustHost.trusts(prepared.launch.folder)) {
-          api.abandon(prepared.launch, prepared.project);
+        if (!host.trusts(prepared.launch.folder)) {
+          discard();
           return { ok: false, code: "untrusted", error: `${prepared.launch.folder} isn't a trusted folder yet.` };
         }
-        const result = await host.start(prepared.launch, {
-          name: input.name,
-          login,
-          readerVerdictOnly: true,
-          ...(host.startsWithTurn ? { firstTurn: input.promptText } : {}),
-        });
+        const result = await host.start(prepared.launch, { name: input.name, login, readerVerdictOnly: true, firstTurn: input.promptText });
         if (!result.ok) {
-          api.abandon(prepared.launch, prepared.project);
+          discard();
           return { ok: false, code: result.code, error: result.text };
         }
-        ephemeral.set(prepared.launch.id, { host, ref: result.ref, session: result.session });
-        return {
-          ok: true,
-          launchId: prepared.launch.id,
+        readers.started({
+          id: launchId,
+          super_id: superThreadId,
+          agent: host.agent,
+          ref: result.ref,
           session: result.session,
-          host: host.sessionHost ?? host.agent,
-          deliveredFirstTurn: Boolean(host.startsWithTurn),
-        };
+          folder: prepared.launch.folder,
+          started_at_ms: now(),
+        });
+        // The prompt went in with the start (`--` and the prompt): no wake is needed.
+        return { ok: true, launchId, session: result.session, host: host.sessionHost ?? host.agent, deliveredFirstTurn: true };
       } catch (error) {
-        api.abandon(prepared.launch, prepared.project);
+        discard();
         return { ok: false, code: "start_failed", error: error instanceof Error ? error.message : String(error) };
       }
     },
 
+    /** A reader launch ended: its session is stopped and removed, its folder and settings go (inbox-super-reader.ts). */
     async stopEphemeral(launchId: string): Promise<void> {
-      const entry = ephemeral.get(launchId);
-      if (!entry) return;
-      ephemeral.delete(launchId);
-      try {
-        await entry.host.stop(entry.ref);
-      } catch {
-        // Best-effort cleanup.
-      }
+      await readers.stop(launchId);
     },
+
+    /** At Inbox start: reader launches from before (a restart, a crash) are kept to be stopped later, or cleaned now. */
+    sweepReaders: (): Promise<void> => readers.sweep(),
   };
   return api;
 }
