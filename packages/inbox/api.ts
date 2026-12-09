@@ -1408,7 +1408,7 @@ export const inboxApi = {
       /** Sent from the thread's canvas (canvas/canvasApi.ts): the Inbox writes what the agent reads of the drawing. */ sketch?: { kind: 'sketch' | 'selection'; elements: string[]; pictures: Record<string, string> };
       /** Another live session takes the reply, or a new one starts for it (`launch`): the session that asked has ended. */
       to?: { host?: string; session: string } | { launch: { agent: string; project_id: string; model?: string; effort?: string } };
-      /** "Start a new one" (thread/replyStartNew.ts): one more session, started in the thread's project, joins it with this reply. */ add_launch?: { agent: string; label?: string; model?: string; effort?: string; primary_agent?: string };
+      /** "Start a new one" (thread/replyStartNew.ts): one more session, started in the thread's project, joins it with this reply. */ add_launch?: { agent: string; label?: string; model?: string; effort?: string; primary_agent?: string; start_in?: string; place?: unknown; trust?: { folder: string; facts: string[] } };
       /** The open questions the person chose to skip ("Skip them"), on this message or (with `message_id`) another of the same session. A Send never skips anything else. */
       skip?: { message_id?: string; key: string }[];
       /** The action items whose Done or Can't do it waits in the draft (approval "inbox-action-items-in-reply"); one on another message of the same session names it. */

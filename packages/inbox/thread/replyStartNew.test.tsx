@@ -1,8 +1,10 @@
 /**
  * "Start a new one" in the reply's "to" list (thread/replyStartNew.ts), in the real ThreadPane over a mocked fetch.
  * What this catches: the row showing when nothing can start; one startable agent not picked directly, or several not
- * shown to choose from; a pick that starts something or posts anything before Send; the Send not carrying
- * `add_launch` (or carrying the row as a tag); the list's keys not reaching the row; a phone's sheet without it.
+ * shown to choose from; a pick that starts something or posts anything before Send, or leaves the list open (or focus
+ * off the words) where "Add an agent" closes it; the Send not carrying `add_launch` (or carrying the row as a tag); an
+ * untrusted folder without Trust and start or its reading; a refusal losing the words or the pick; the list's keys
+ * not reaching the row; a phone's sheet without it.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -32,11 +34,13 @@ function session(id: string, host: string, extra: Partial<TaggableSession> = {})
   return { session: id, host, kind: 'live', name: null, project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, started_at: null, last_at: '2026-11-01T10:50:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false, ...extra };
 }
 const TAGGABLE = [session('ses_claude', 'claude-code', { owner: true, wrote_thread: true }), session('ses_pi', 'pi', { wrote_thread: true })];
-const CLAUDE_AGENT = { agent: 'claude-code', name: 'Claude Code', scratch_trusted: true, choices: { models: [], efforts: [], last: { model: 'opus', effort: 'high' } } };
+const CLAUDE_AGENT = { agent: 'claude-code', name: 'Claude Code', scratch_trusted: true, choices: { models: ['opus', 'sonnet'], efforts: ['low', 'high'], effort_word: 'Effort', last: { model: 'opus', effort: 'high' } } };
 const CODEX_AGENT = { agent: 'codex', name: 'Codex', scratch_trusted: true };
 const launchOf = (agents: unknown[]) => ({ agents, projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }] });
 
 let launch: unknown = null;
+/** How many reply Sends the mocked server refuses before it takes one. */
+let refusals = 0;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
@@ -47,6 +51,7 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   posted = [];
   launch = null;
+  refusals = 0;
   setSessionLabels({});
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -54,6 +59,7 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
       posted.push({ path, body });
       if (path.endsWith('/draft')) return Response.json({ draft: { thread_id: M1, body: body.body, updated_at: new Date(Date.now() + posted.length).toISOString(), ...(body.recipients ? { recipients: body.recipients } : {}) } });
+      if (path.endsWith('/reply') && refusals-- > 0) return Response.json({ error: 'Starting agents from the Inbox is off. Turn it on in Settings → Agents.', code: 'launch_off' }, { status: 409 });
       if (path.endsWith('/reply')) return Response.json({ reply: {}, questions: [], replayed: false });
       return Response.json({ questions: [] });
     }
@@ -82,11 +88,7 @@ afterEach(async () => {
   if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
-async function settle(ms = 0) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
+const settle = (ms = 0) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
 async function until(check: () => boolean, what: string) {
   for (let i = 0; i < 150; i++) {
     if (check()) return;
@@ -124,10 +126,8 @@ const click = async (el: Element | null) => {
   act(() => (el as HTMLElement).click());
   await settle();
 };
-const key = async (el: Element, name: string) => {
-  act(() => {
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
-  });
+const key = async (el: EventTarget, name: string) => {
+  act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
   await settle();
 };
 const send = async () => {
@@ -154,28 +154,33 @@ test.skipIf(!hasDom)('nothing can start here: no "Start a new one" row', async (
   expect(list()?.textContent).not.toContain('Start a new one');
 });
 
-test.skipIf(!hasDom)('one agent can start: the row reads "Start a new one" "in harbor"; a press ticks it, starts nothing, and Send carries add_launch', async () => {
+test.skipIf(!hasDom)('one agent can start: the row reads "Start a new one" "in harbor"; a press ticks it, closes the list as "Add an agent" does, starts nothing, and Send carries add_launch', async () => {
   launch = launchOf([CLAUDE_AGENT]);
-  await openReply(false);
+  const text = await openReply(false);
   const chip = await openList();
   await until(() => startRows().length === 1, 'the start row');
   const row = startRows()[0]!;
   expect(row.textContent).toContain('Start a new one');
   expect(row.querySelector('.ib-cp-stin')?.textContent).toBe('in harbor');
-  await click(row.querySelector('.ib-rpick-name'));
+  // Unticked: no value buttons yet.
+  expect(row.querySelector('[data-start-new-values]')).toBeNull();
+  const name = row.querySelector<HTMLButtonElement>('.ib-rpick-name')!;
+  act(() => name.focus());
+  await click(name);
   expect(list()).toBeNull();
+  // Focus that was in the list goes back to the reply's words.
+  expectFocusOn(text, 'the reply words after the pick');
   expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:claude-code');
   // The pick starts nothing: no request but the draft's.
   expect(postedBeyondDrafts()).toEqual([]);
-  // Open again: the row is ticked and named as New message names a session not started yet.
+  // Open again: the row is ticked, named as New message names a session not started yet, with New message's value buttons.
   await click(chip);
   await until(() => startRows().length === 1, 'the list again');
   expect(startRows()[0]!.textContent).toContain('New Claude Code session');
   expect(startRows()[0]!.querySelector('[data-recipient-tick]')?.getAttribute('aria-checked')).toBe('true');
-  act(() => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  });
-  await settle();
+  expect(startRows()[0]!.querySelector('[data-start-new-values]')).not.toBeNull();
+  await key(window, 'Escape');
+  expect(list()).toBeNull();
   await send();
   const { path, body } = replyPost();
   expect(path).toContain(M2);
@@ -211,14 +216,15 @@ test.skipIf(!hasDom)('several agents can start: a press shows one row per agent 
   expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi');
   await click(startRows()[1]!.querySelector('.ib-rpick-name'));
   expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:codex');
+  expect(list()).toBeNull();
   expect(postedBeyondDrafts()).toEqual([]);
   await send();
   expect(replyPost().body.add_launch).toEqual({ agent: 'codex', label: 'Codex' });
 });
 
-test.skipIf(!hasDom)('keys: ↑ from the chip reaches the row (the last), Enter picks it, Escape closes the list', async () => {
+test.skipIf(!hasDom)('keys: ↑ from the chip reaches the row (the last), Enter picks it and focus goes back to the words, Escape closes the list', async () => {
   launch = launchOf([CLAUDE_AGENT]);
-  await openReply(false);
+  const text = await openReply(false);
   const chip = await openList();
   await until(() => startRows().length === 1, 'the start row');
   act(() => chip.focus());
@@ -228,12 +234,11 @@ test.skipIf(!hasDom)('keys: ↑ from the chip reaches the row (the last), Enter 
   // Enter on a focused button presses it (the browser's own): the press is a click.
   await click(document.activeElement);
   expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:claude-code');
+  expect(list()).toBeNull();
+  expectFocusOn(text, 'the reply words after Enter');
   await click(chip);
   await until(() => list() !== null, 'the list again');
-  act(() => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  });
-  await settle();
+  await key(window, 'Escape');
   expect(list()).toBeNull();
 });
 
@@ -250,4 +255,40 @@ test.skipIf(!hasDom)('a phone: the sheet has the row; a tap ticks it and closes 
   expect(q('[data-reply-row] [data-recipient]')?.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:claude-code');
   await send();
   expect(replyPost().body.add_launch).toEqual({ agent: 'claude-code', label: 'Claude Code', model: 'opus', effort: 'high' });
+});
+
+const sendButton = () => q<HTMLButtonElement>('[data-reply-send]')!;
+
+test.skipIf(!hasDom)('a folder the agent does not trust yet: Send reads "Trust and start" as New message\'s does, and carries the reading it was pressed on', async () => {
+  const facts = ['It has hooks that run when the agent starts.'];
+  launch = launchOf([{ ...CLAUDE_AGENT, untrusted: { [PROJECT.id]: { folder: PROJECT.root, facts } } }]);
+  await openReply(false);
+  await openList();
+  await until(() => startRows().length === 1, 'the start row');
+  // Not picked: Send is plain.
+  expect(sendButton().textContent?.trim()).toBe('Send');
+  await click(startRows()[0]!.querySelector('.ib-rpick-name'));
+  await until(() => sendButton().textContent?.trim() === 'Trust and start', 'Trust and start');
+  await click(sendButton());
+  await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the reply');
+  expect(replyPost().body.add_launch).toEqual({ agent: 'claude-code', label: 'Claude Code', model: 'opus', effort: 'high', trust: { folder: PROJECT.root, facts } });
+});
+
+test.skipIf(!hasDom)('a refused start: the box says why and keeps the words and the pick; Send again carries add_launch again', async () => {
+  launch = launchOf([CLAUDE_AGENT]);
+  refusals = 1;
+  const text = await openReply(false);
+  const chip = await openList();
+  await until(() => startRows().length === 1, 'the start row');
+  await click(startRows()[0]!.querySelector('.ib-rpick-name'));
+  await click(sendButton());
+  await until(() => q('.ib-error[role="alert"]') !== null, 'the error line');
+  expect(q('.ib-error[role="alert"]')!.textContent).toContain('Starting agents from the Inbox is off.');
+  expect(text.value).toBe('Take the dead-letter page.');
+  expect(chip.getAttribute('data-recipient-chosen')).toBe('ses_pi add-new:claude-code');
+  await click(sendButton());
+  await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'the second Send');
+  const [first, second] = posted.filter((p) => p.path.endsWith('/reply'));
+  expect(second!.body.add_launch).toEqual(first!.body.add_launch);
+  expect(second!.body.add_launch).toEqual({ agent: 'claude-code', label: 'Claude Code', model: 'opus', effort: 'high' });
 });

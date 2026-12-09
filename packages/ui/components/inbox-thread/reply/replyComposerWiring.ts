@@ -31,7 +31,7 @@
  */
 import type { ReactNode } from 'react';
 import type { ReplyComposerHost, ReplyComposerSlotsOf } from './replyComposerHost';
-import type { ReplyBoxRecipients, ReplyBoxSkills, ReplyBoxVoice, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine } from './types';
+import type { ReplyBoxRecipients, ReplyBoxSkills, ReplyBoxVoice, ReplyBoxWords, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine } from './types';
 
 /** The page a drafts engine makes. */
 export type ReplyDraftPageOf<Drafts extends ReplyDraftEngine> = ReturnType<Drafts['create']>['page'];
@@ -56,6 +56,8 @@ export interface ReplyComposerWiringView<Slots = ReplyComposerSlotsOf<ReplyDraft
   recipients?: ReplyBoxRecipients;
   voice?: Voice;
   skills?: ReplyBoxSkills;
+  /** Words for this render over the host's own (the Inbox's Send reading "Trust and start"). Absent: the host's. */
+  words?: Partial<ReplyBoxWords>;
   /** The line under the box as the host draws it, from the controller's line (`handle.wired.error`). */
   errorLine: ReactNode;
   /** The words changed (never called while a Send is out). */

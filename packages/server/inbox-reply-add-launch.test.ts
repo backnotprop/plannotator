@@ -5,7 +5,9 @@
  * before the reply is written and it starts once, in the thread's project; the reply keeps its own recipient (the
  * live asker) and the new session joins it as a tag, moved to the real session once it started, so the reply is
  * pending for it and it is one of the thread's agents; its wake facts are added + launched and never redirected; a
- * failed start keeps the reply with the failed line; the reply launch's own guards refuse it; and the old `to.launch`
+ * failed start keeps the reply with the failed line; the reply launch's own guards refuse it, and an agent that cannot
+ * start or a Trust and start not pressed by the owner in a window, before anything is written; a linked computer's
+ * window starts it; the wake built from the written reply has the approved lines in order; and the old `to.launch`
  * is still refused while the asker runs.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -14,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxLaunchView } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { INBOX_ADDED_INSTRUCTION, INBOX_LAUNCHED_LINE, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxReplyAddLaunch, joinedLaunchWake } from "./inbox-reply-add-launch";
@@ -189,6 +192,54 @@ describe("a reply that starts one more session into a live thread", () => {
     expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
     await Bun.sleep(20);
     expect(fake.calls).toEqual([]);
+  });
+
+  test("an agent that cannot start there is refused before the write: the thread is unchanged and nothing starts", async () => {
+    const { store, fake, asked, addLaunch } = setup();
+    await expect(addLaunch.prepare(asked.id, { idempotency_key: "k1", words: "Go.", add_launch: { agent: "no-such-agent" } }, null)).rejects.toMatchObject({ code: "validation_error" });
+    expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
+    await Bun.sleep(20);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("Trust and start is a press in a window by this computer's owner, refused otherwise before anything is written", async () => {
+    const { store, fake, asked, addLaunch } = setup();
+    const body = { idempotency_key: "k1", words: "Go.", add_launch: { agent: FAKE, trust: { folder: "/x", facts: [] } } };
+    // An agent's call (no window) and a window whose person is not the owner (a device door's).
+    await expect(addLaunch.prepare(asked.id, body, null, { window: false, owner: true })).rejects.toMatchObject({ code: "window_only" });
+    await expect(addLaunch.prepare(asked.id, body, null, { window: true, owner: false })).rejects.toMatchObject({ code: "owner_only" });
+    expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
+    await Bun.sleep(20);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("a linked computer's window starts it here and the launch names that computer; its agent's call does not", async () => {
+    const { store, asked, addLaunch } = setup();
+    const from = { machine: "mach_laptop", name: "Laptop" };
+    const body = { idempotency_key: "k1", words: "Go.", add_launch: { agent: FAKE } };
+    await expect(addLaunch.prepare(asked.id, body, { from, window: false })).rejects.toMatchObject({ code: "window_only" });
+    const added = await addLaunch.prepare(asked.id, body, { from, window: true });
+    expect(added!.input.launch).toMatchObject({ agent: FAKE, from });
+    const { reply } = store.sendReply(asked.id, { words: "Go.", idempotency_key: "k1", add_launch: added!.input });
+    addLaunch.settle(added, { message: reply, replayed: false });
+    await until(() => !!store.message(reply.id)!.launch!.session_ref);
+  });
+
+  test("the wake the new session gets: the launched line first, then the added line, then the owner line, from the reply as written", async () => {
+    const { store, asked, send } = setup();
+    const { reply } = await send("k1", "Take the dead-letter page.");
+    await until(() => !!store.message(reply.id)!.launch!.session_ref);
+    const now = store.message(reply.id)!;
+    const wake = inboxWakeText({ type: "reply", id: now.id, thread_id: now.thread_id, subject: "Retry queue for webhook deliveries", body: "Take the dead-letter page.", tagged: { owner: "Claude Code" }, added: true, ...joinedLaunchWake(now, "session-f1") });
+    const lines = wake.split("\n");
+    expect(lines.slice(1, 3)).toEqual([INBOX_LAUNCHED_LINE, INBOX_ADDED_INSTRUCTION]);
+    expect(lines[3]).toStartWith("The thread's owner is Claude Code.");
+    expect(wake).not.toContain("has ended");
+    // The asker's own wake for the same reply carries neither.
+    const asker = inboxWakeText({ type: "reply", id: now.id, thread_id: now.thread_id, subject: "Retry queue for webhook deliveries", body: "Take the dead-letter page.", ...joinedLaunchWake(now, "ses-asker") });
+    expect(asker).not.toContain(INBOX_LAUNCHED_LINE);
+    expect(asker).not.toContain(INBOX_ADDED_INSTRUCTION);
+    expect(asked.thread_id).toBe(now.thread_id);
   });
 
   test("the old to.launch is still refused while the asker runs", async () => {

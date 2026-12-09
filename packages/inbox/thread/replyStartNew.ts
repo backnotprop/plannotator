@@ -20,6 +20,8 @@ import { useStartNewValues } from './StartNewValues';
 
 /** Its rows' ids (a draft keeps them with its `recipients`): never a session's. `add-new:` alone: the row that shows the agents. */
 const PREFIX = 'add-new:';
+/** New message's Send for a folder its agent does not trust yet (compose/ComposeDialog.tsx `sendLabel`). */
+const TRUST_AND_START = 'Trust and start';
 
 export const isStartNewRow = (id: string | null | undefined): boolean => !!id && id.startsWith(PREFIX);
 
@@ -114,13 +116,16 @@ export function useReplyStartNew(input: { active: boolean; machine: MachineView 
   return {
     rows,
     pick,
+    // The press is the consent, to the reading it was made on (New message's `to.launch.trust`): the server refuses a folder that changed since.
     send: (ids: readonly string[] | null | undefined) => {
-      const add = startNewSend(place, ids, values.send);
+      const add = startNewSend(place, ids, { ...values.send, ...(trust ? { trust } : {}) });
       return add ? { add_launch: add } : {};
     },
     without: (ids: readonly string[]) => ids.filter((id) => !isStartNewRow(id)),
     values: place ? startValues : undefined,
-    /** Trust and start's reading for the agent picked (`startNewTrust`); the reply box does not offer it yet. */
+    /** Trust and start's reading for the agent picked (`startNewTrust`), or null. */
     trust,
+    /** The reply box's words while the agent picked waits for Trust and start: Send reads it, as New message's does. */
+    words: (ids: readonly string[] | null | undefined) => (trust && startNewSend(place, ids) ? { send: TRUST_AND_START } : undefined),
   };
 }

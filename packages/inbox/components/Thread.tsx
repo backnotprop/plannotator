@@ -4496,7 +4496,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
       replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,
     },
-    recipients: rcptBox,
+    recipients: rcptBox, words: startNew.words(pillActive && !handingTo ? rcptPicked : null), // Send reads Trust and start ("Start a new one")
     voice: { handle: voice, parts: replyVoiceParts },
     skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: replyCommands },
     errorLine: lineError && errorLine, change: changeReply,

@@ -552,7 +552,7 @@ export function ReplyRecipient({
           // Not in the thread yet: a pick adds it beside whoever the reply goes to (never alone), as the `@` tag's "Add instead".
           const on = chosenIds.includes(row.session);
           const { agent } = named.get(row.session)!;
-          // "Start a new one": the start row's look ("+ [mark] Start a new one in harbor"); a press that shows the agents keeps the list open.
+          // "Start a new one": the start row's look ("+ [mark] Start a new one in harbor").
           const start = row.start;
           return [
             head,
@@ -564,8 +564,9 @@ export function ReplyRecipient({
                 aria-label={start ? w.recipientStartLabel(row.label, start.project) : undefined}
                 onClick={() => {
                   onToggle(row);
-                  // "Start a new one" keeps the list open: ticked, its row shows its value buttons.
-                  if (!start) onOpen(false);
+                  // A pick closes the list, as "Add an agent" and New message's To do; only the press that shows the
+                  // agents keeps it open. Ticked, the row shows its value buttons when the list opens again.
+                  if (!start?.choose) onOpen(false);
                 }}
               >
                 {start ? (

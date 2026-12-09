@@ -165,8 +165,8 @@ export function PhoneReplyRecipient({
                   attrs={{ 'data-recipient-row': row.session, 'data-recipient-add': row.session, ...(start ? { 'data-recipient-start-new': row.host ?? '' } : {}) }}
                   onClick={() => {
                     onToggle(row);
-                    // "Start a new one" keeps the sheet open: ticked, its row shows its value buttons.
-                    if (!start) onOpen(false);
+                    // A pick closes the sheet, as "Add an agent" does; only the tap that shows the agents keeps it open.
+                    if (!start?.choose) onOpen(false);
                   }}
                   end={
                     <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
