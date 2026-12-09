@@ -7,15 +7,17 @@
  * Only this computer's own window asks: a phone, the tailnet or a linked computer's window is refused, since the
  * terminal would open on a computer the person is not at (the window offers Check again there instead).
  *
- * The sign-in asks GitHub for the `notifications` scope on top of gh's own (a token without it gets a 403 from the
- * notifications read, which the window shows as signed out: signing in again is its fix). One Terminal per sign-in:
- * within two minutes of one that opened (the window's watch, packages/inbox/super/signIn.ts), another ask opens
- * nothing and answers as the first did (`oncePerSignIn`).
+ * The command is gh's plain sign-in: the token it makes carries gh's own scopes (`repo` among them), which is what
+ * GitHub's notifications read asks for. It names no scopes of its own, so it never narrows or reshapes what the
+ * person's gh sign-in is allowed. One Terminal per press: within ten seconds of one that opened, another ask opens
+ * nothing and answers as the first did (`oncePerSignIn`; a double press). The window hides its button for the two
+ * minutes it watches the sign-in (packages/inbox/super/signIn.ts); the guard here is short so that a person who
+ * closed that Terminal and opened the dialog again is not told one is open.
  */
-export const GH_SIGN_IN_COMMAND = "gh auth login --scopes notifications";
+export const GH_SIGN_IN_COMMAND = "gh auth login";
 
-/** How long one sign-in's Terminal stands for a press: the window's watch of the sign-in, two minutes. */
-export const SIGN_IN_OPEN_MS = 2 * 60_000;
+/** How long one opened Terminal answers for a second press: a double press, not the whole sign-in. */
+export const SIGN_IN_OPEN_MS = 10_000;
 
 /**
  * `open`, at most once per `SIGN_IN_OPEN_MS`: a second ask while one sign-in's Terminal stands answers "opened"

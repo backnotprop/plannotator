@@ -48,11 +48,11 @@ test("this computer's window: the terminal opens once with the fixed command, ne
   expect(answer.status).toBe(200);
   expect(await answer.json()).toEqual({ ok: true });
   expect(ran).toEqual([GH_SIGN_IN_COMMAND]);
-  // It asks for what the notifications read needs (a token without it gets GitHub's 403).
-  expect(GH_SIGN_IN_COMMAND).toBe("gh auth login --scopes notifications");
+  // gh's plain sign-in: it names no scopes, so it cannot reshape what the person's gh sign-in already allows.
+  expect(GH_SIGN_IN_COMMAND).toBe("gh auth login");
 });
 
-test("a second press while the first sign-in's Terminal stands opens nothing and answers as opened; two minutes on, it opens again", async () => {
+test("a second press while the first sign-in's Terminal stands opens nothing and answers as opened; once the double-press window has passed, it opens again", async () => {
   let clock = 1_000_000;
   const ran: string[] = [];
   let opens: Awaited<ReturnType<SignInTerminal>> = { ok: true };
