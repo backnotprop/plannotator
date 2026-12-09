@@ -38,6 +38,8 @@ interface PlanResponse {
   }];
   readonly sharingEnabled: false;
   readonly serverConfig: Record<string, never>;
+  readonly renderAs?: "html";
+  readonly rawHtml?: string;
 }
 
 class SilentEventSource {
@@ -299,6 +301,31 @@ describe.if(hasDom)("App document permissions", () => {
     if (!exportButton) throw new Error("Export menu item did not render");
     await act(async () => exportButton.click());
     expect(findButton("Notes")).toBeUndefined();
+  });
+
+  test("standalone archive renders an archived HTML plan as the page, not its source", async () => {
+    const page = "<!doctype html><html><head><title>Archived page</title></head><body><h1>Archived page sentinel</h1></body></html>";
+    await mountApp({
+      plan: page,
+      renderAs: "html",
+      rawHtml: page,
+      origin: "codex",
+      mode: "archive",
+      archivePlans: [{
+        filename: "archived-page-2026-12-07-approved.html",
+        status: "approved",
+        timestamp: "2026-12-07T00:00:00.000Z",
+        title: "archived page",
+      }],
+      sharingEnabled: false,
+      serverConfig: {},
+    });
+    for (let attempt = 0; attempt < 20 && !document.querySelector("iframe[srcdoc]"); attempt += 1) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    }
+
+    expect(document.querySelector<HTMLIFrameElement>("iframe[srcdoc]")?.getAttribute("srcdoc")).toContain("Archived page sentinel");
+    expect(document.body.textContent).not.toContain("<!doctype html>");
   });
 
   test("normal annotate remains writable", async () => {

@@ -1729,9 +1729,17 @@ const App: React.FC = () => {
   });
 
   // Archive browser
+  // An archived HTML plan (`.html` snapshot) shows as the page, like annotate's HTML files.
+  const showArchivedHtml = useCallback((html: string | null) => {
+    setRenderAs(html === null ? 'markdown' : 'html');
+    setRawHtml(html ?? '');
+    setShareHtml('');
+    setHtmlDiffHtml(null);
+  }, []);
   const archive = useArchive({
     markdown, viewerRef, linkedDocHook,
     setMarkdown, setAnnotations, setSelectedAnnotationId, setSubmitted,
+    setHtml: showArchivedHtml,
   });
   const documentReadOnly = archive.archiveMode;
   useEffect(() => {
@@ -4124,7 +4132,9 @@ const App: React.FC = () => {
           setSharingEnabled(false);
         } else if (data.mode === 'archive') {
           // Archive mode: show first archived plan or clear demo content
-          setMarkdown(data.plan || '');
+          // (an archived HTML plan shows as the page).
+          showArchivedHtml(data.renderAs === 'html' && data.rawHtml ? data.rawHtml : null);
+          setMarkdown(data.renderAs === 'html' && data.rawHtml ? '' : data.plan || '');
           if (data.archivePlans) archive.init(data.archivePlans);
           archive.fetchPlans();
           setSharingEnabled(false);

@@ -16,5 +16,6 @@ export {
   parseArchiveFilename,
   listArchivedPlans,
   readArchivedPlan,
+  archivedPlanDocument,
   type ArchivedPlan,
 } from "@plannotator/shared/storage";

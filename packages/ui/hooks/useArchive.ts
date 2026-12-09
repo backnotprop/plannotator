@@ -21,6 +21,19 @@ export interface UseArchiveOptions {
   setAnnotations: (anns: Annotation[]) => void;
   setSelectedAnnotationId: (id: string | null) => void;
   setSubmitted: (s: "approved" | "denied" | null) => void;
+  /**
+   * Show an archived HTML plan (an `.html` snapshot) as the page itself, or
+   * null to go back to markdown. Without it, standalone archive mode shows
+   * every plan as markdown.
+   */
+  setHtml?: (html: string | null) => void;
+}
+
+/** An `/api/archive/plan` answer: markdown, or an HTML plan's page. */
+interface ArchivedPlanBody {
+  markdown: string;
+  renderAs?: string;
+  rawHtml?: string;
 }
 
 export interface UseArchiveReturn {
@@ -57,7 +70,15 @@ export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
     setAnnotations,
     setSelectedAnnotationId,
     setSubmitted,
+    setHtml,
   } = options;
+
+  // Show one archived plan in the standalone viewer: the page, or markdown.
+  const showArchived = useCallback((data: ArchivedPlanBody) => {
+    const html = data.renderAs === "html" && typeof data.rawHtml === "string" ? data.rawHtml : null;
+    setHtml?.(html);
+    setMarkdown(html === null ? data.markdown : "");
+  }, [setHtml, setMarkdown]);
 
   const [archiveMode, setArchiveMode] = useState(false);
   const [plans, setPlans] = useState<ArchivedPlan[]>([]);
@@ -87,12 +108,12 @@ export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
       if (customPath) params.set("customPath", customPath);
       const res = await fetch(`/api/archive/plan?${params}`);
       if (!res.ok) return;
-      const data = await res.json() as { markdown: string; filepath: string };
+      const data = await res.json() as ArchivedPlanBody & { filepath: string };
 
       if (archiveMode) {
         // Standalone: direct swap
         viewerRef.current?.clearAllHighlights();
-        setMarkdown(data.markdown);
+        showArchived(data);
         setAnnotations([]);
         setSelectedAnnotationId(null);
         setSelectedFile(filename);
@@ -107,7 +128,7 @@ export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
         setSelectedFile(filename);
       }
     } catch { /* ignore */ }
-  }, [archiveMode, customPath, viewerRef, setMarkdown, setAnnotations, setSelectedAnnotationId, linkedDocHook]);
+  }, [archiveMode, customPath, viewerRef, showArchived, setAnnotations, setSelectedAnnotationId, linkedDocHook]);
 
   const fetchPlans = useCallback(async () => {
     if (hasFetched.current || isLoading) return;
@@ -130,8 +151,7 @@ export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
         if (customPath) fetchParams.set("customPath", customPath);
         const planRes = await fetch(`/api/archive/plan?${fetchParams}`);
         if (planRes.ok) {
-          const planData = await planRes.json() as { markdown: string };
-          setMarkdown(planData.markdown);
+          showArchived(await planRes.json() as ArchivedPlanBody);
         }
       }
     } catch {
@@ -139,7 +159,7 @@ export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [archiveMode, customPath, isLoading, setMarkdown]);
+  }, [archiveMode, customPath, isLoading, showArchived]);
 
   const done = useCallback(async () => {
     try {

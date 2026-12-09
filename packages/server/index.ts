@@ -50,6 +50,7 @@ import {
   getVersionCount,
   listVersions,
   listArchivedPlans,
+  archivedPlanDocument,
   readArchivedPlan,
   type ArchivedPlan,
 } from "./storage";
@@ -527,7 +528,7 @@ export async function startPlannotatorServer(
             if (content === null) {
               return Response.json({ error: "Plan not found" }, { status: 404 });
             }
-            return Response.json({ markdown: content, filepath: filename });
+            return Response.json({ ...archivedPlanDocument(filename, content), filepath: filename });
           }
 
           // API: Close archive browser (archive mode only)
@@ -543,8 +544,10 @@ export async function startPlannotatorServer(
           // API: Get plan content
           if (url.pathname === "/api/plan") {
             if (mode === "archive") {
+              const firstArchived = archivePlans[0] ? archivedPlanDocument(archivePlans[0].filename, initialArchivePlan) : null;
               return Response.json({
                 plan: initialArchivePlan,
+                ...(firstArchived?.renderAs ? { renderAs: firstArchived.renderAs, rawHtml: firstArchived.rawHtml } : {}),
                 origin,
                 mode: "archive",
                 archivePlans,
@@ -924,7 +927,7 @@ export async function startPlannotatorServer(
               if (annotations) {
                 saveAnnotations(slug, annotations, planSaveCustomPath);
               }
-              savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath);
+              savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath, renderAs);
             }
 
             // Archive the submission BEFORE the draft (the reviewer's other
@@ -981,7 +984,7 @@ export async function startPlannotatorServer(
             let savedPath: string | undefined;
             if (planSaveEnabled) {
               saveAnnotations(slug, feedback, planSaveCustomPath);
-              savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath);
+              savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath, renderAs);
             }
 
             archivePlanDecision("denied", feedback);

@@ -23,6 +23,7 @@ import {
 	getPlanVersionPath,
 	getVersionCount,
 	listArchivedPlans,
+	archivedPlanDocument,
 	listVersions,
 	readArchivedPlan,
 	saveAnnotations,
@@ -425,7 +426,7 @@ export async function startPlanReviewServer(options: {
 				json(res, { error: "Not found" }, 404);
 				return;
 			}
-			json(res, { markdown, filepath: filename });
+			json(res, { ...archivedPlanDocument(filename, markdown), filepath: filename });
 		} else if (url.pathname === "/api/plan/version") {
 			const vParam = url.searchParams.get("v");
 			if (!vParam) {
@@ -449,8 +450,10 @@ export async function startPlanReviewServer(options: {
 			json(res, { project, slug: historySlug, versions: listVersions(project, historySlug) });
 		} else if (url.pathname === "/api/plan") {
 			if (options.mode === "archive") {
+				const firstArchived = archivePlans[0] ? archivedPlanDocument(archivePlans[0].filename, initialArchivePlan) : null;
 				json(res, {
 					plan: initialArchivePlan,
+					...(firstArchived?.renderAs ? { renderAs: firstArchived.renderAs, rawHtml: firstArchived.rawHtml } : {}),
 					origin: options.origin ?? "pi",
 					mode: "archive",
 					archivePlans,
@@ -772,6 +775,7 @@ export async function startPlanReviewServer(options: {
 					currentPlan,
 					annotations,
 					planSaveCustomPath,
+					currentRenderAs,
 				);
 			}
 			// Archive before the draft delete (#678 ordering, generalized).
@@ -841,6 +845,7 @@ export async function startPlanReviewServer(options: {
 					currentPlan,
 					feedback,
 					planSaveCustomPath,
+					currentRenderAs,
 				);
 			}
 			archivePlanDecision("denied", feedback);

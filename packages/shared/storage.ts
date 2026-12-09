@@ -92,14 +92,18 @@ export function saveFinalSnapshot(
   status: "approved" | "denied",
   plan: string,
   annotations: string,
-  customPath?: string | null
+  customPath?: string | null,
+  format: "markdown" | "html" = "markdown",
 ): string {
   const planDir = getPlanDir(customPath);
-  const filePath = join(planDir, `${slug}-${status}.md`);
+  // An HTML plan keeps its ending so the archive renders it as the page; its
+  // annotations live only in `{slug}.annotations.md` (markdown appended after
+  // a page would land outside its </html>).
+  const filePath = join(planDir, `${slug}-${status}.${format === "html" ? "html" : "md"}`);
 
   // Combine plan with annotations appended
   let content = plan;
-  if (annotations && annotations !== "No changes detected.") {
+  if (format !== "html" && annotations && annotations !== "No changes detected.") {
     content += "\n\n---\n\n" + annotations;
   }
 
@@ -120,7 +124,7 @@ export function parseArchiveFilename(filename: string): ArchivedPlan | null {
   // Skip non-decision files
   if (filename.endsWith(".annotations.md") || filename.endsWith(".diff.md")) return null;
 
-  const base = filename.replace(/\.md$/, "");
+  const base = filename.replace(/\.(md|html)$/, "");
 
   // Extract status suffix
   let status: ArchivedPlan["status"] = "unknown";
@@ -160,7 +164,7 @@ export function listArchivedPlans(customPath?: string | null): ArchivedPlan[] {
     const entries = readdirSync(planDir);
     const plans: ArchivedPlan[] = [];
     for (const entry of entries) {
-      if (!entry.endsWith(".md")) continue;
+      if (!entry.endsWith(".md") && !entry.endsWith(".html")) continue;
       const parsed = parseArchiveFilename(entry);
       if (!parsed) continue;
       try {
@@ -190,6 +194,18 @@ export function readArchivedPlan(filename: string, customPath?: string | null): 
   } catch {
     return null;
   }
+}
+
+/**
+ * What the archive routes answer for one archived plan: an `.html` snapshot
+ * (an HTML plan) as the page itself, like annotate's HTML files, so the viewer
+ * renders it rather than showing its source; anything else as markdown.
+ */
+export function archivedPlanDocument(
+  filename: string,
+  content: string,
+): { markdown: string; renderAs?: "html"; rawHtml?: string } {
+  return /\.html$/i.test(filename) ? { markdown: "", renderAs: "html", rawHtml: content } : { markdown: content };
 }
 
 // --- Version History ---

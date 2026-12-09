@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, readFileSync, readdirSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateSlug, getPlanDir, savePlan, saveToHistory, getPlanVersion, getVersionCount, listVersions, resolveHistoryChain, resolveHistorySlug } from "./storage";
+import { archivedPlanDocument, generateSlug, getPlanDir, listArchivedPlans, readArchivedPlan, saveFinalSnapshot, savePlan, saveToHistory, getPlanVersion, getVersionCount, listVersions, resolveHistoryChain, resolveHistorySlug } from "./storage";
 import { PLAN_HISTORY_CONTINUE_WINDOW_MS } from "@plannotator/shared/storage";
 
 const tempDirs: string[] = [];
@@ -100,6 +100,35 @@ describe("savePlan", () => {
     const path = savePlan("test-slug", "# Content", dir);
     expect(path).toBe(join(dir, "test-slug.md"));
     expect(readFileSync(path, "utf-8")).toBe("# Content");
+  });
+});
+
+describe("HTML plans in the archive", () => {
+  const page = "<!doctype html><html><head><title>Rollout</title></head><body><h1>Rollout</h1></body></html>";
+
+  test("a decision snapshot keeps the .html ending and the page alone; markdown keeps .md with the notes appended", () => {
+    const dir = makeTempDir();
+    const html = saveFinalSnapshot("rollout-2026-12-07", "approved", page, "## Notes\n\nShip it.", dir, "html");
+    expect(html).toBe(join(dir, "rollout-2026-12-07-approved.html"));
+    expect(readFileSync(html, "utf-8")).toBe(page);
+
+    const md = saveFinalSnapshot("notes-2026-12-07", "denied", "# Notes", "Split it.", dir);
+    expect(md).toBe(join(dir, "notes-2026-12-07-denied.md"));
+    expect(readFileSync(md, "utf-8")).toBe("# Notes\n\n---\n\nSplit it.");
+  });
+
+  test("the archive lists .html snapshots and answers them as the page", () => {
+    const dir = makeTempDir();
+    saveFinalSnapshot("rollout-2026-12-07", "approved", page, "", dir, "html");
+    saveFinalSnapshot("notes-2026-12-06", "denied", "# Notes", "", dir);
+    const listed = listArchivedPlans(dir).map((p) => [p.filename, p.status, p.title]);
+    expect(listed).toEqual([
+      ["rollout-2026-12-07-approved.html", "approved", "rollout"],
+      ["notes-2026-12-06-denied.md", "denied", "notes"],
+    ]);
+    expect(archivedPlanDocument("rollout-2026-12-07-approved.html", readArchivedPlan("rollout-2026-12-07-approved.html", dir)!))
+      .toEqual({ markdown: "", renderAs: "html", rawHtml: page });
+    expect(archivedPlanDocument("notes-2026-12-06-denied.md", "# Notes")).toEqual({ markdown: "# Notes" });
   });
 });
 

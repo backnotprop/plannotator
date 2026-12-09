@@ -8,7 +8,7 @@
  * `planRevision` and its tab polls for nothing.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startPlannotatorServer } from "./index";
@@ -170,6 +170,39 @@ describe("plan server revisions (Bun)", () => {
       expect(data.rawHtml).toBeUndefined();
     } finally {
       await server.stop();
+    }
+  });
+
+  test("approving an HTML plan saves an .html snapshot, and the archive serves it as the page", async () => {
+    const { v1 } = htmlPlanPair();
+    const plansDir = mkdtempSync(join(tmpdir(), "plannotator-html-archive-"));
+    try {
+      const server = await startPlannotatorServer({ plan: v1, renderAs: "html", htmlContent: MINIMAL_HTML, origin: "pi" });
+      try {
+        const res = await fetch(`${server.url}/api/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: "Looks good.", planSave: { enabled: true, customPath: plansDir } }) });
+        expect(res.ok).toBe(true);
+        await server.waitForDecision();
+      } finally {
+        await server.stop();
+      }
+      const saved = readdirSync(plansDir).sort();
+      const snapshot = saved.find((name) => name.endsWith("-approved.html"));
+      expect(snapshot).toBeTruthy();
+      expect(saved.some((name) => name.endsWith("-approved.md"))).toBe(false);
+      expect(readFileSync(join(plansDir, snapshot!), "utf-8")).toBe(v1);
+
+      const archive = await startPlannotatorServer({ plan: "", htmlContent: MINIMAL_HTML, origin: "pi", mode: "archive", customPlanPath: plansDir });
+      try {
+        const first = (await (await fetch(`${archive.url}/api/plan`)).json()) as Record<string, any>;
+        expect(first.renderAs).toBe("html");
+        expect(first.rawHtml).toBe(v1);
+        const one = (await (await fetch(`${archive.url}/api/archive/plan?filename=${encodeURIComponent(snapshot!)}&customPath=${encodeURIComponent(plansDir)}`)).json()) as Record<string, any>;
+        expect(one).toMatchObject({ renderAs: "html", rawHtml: v1, filepath: snapshot });
+      } finally {
+        await archive.stop();
+      }
+    } finally {
+      rmSync(plansDir, { recursive: true, force: true });
     }
   });
 });
