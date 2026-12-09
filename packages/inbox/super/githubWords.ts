@@ -2,9 +2,9 @@
  * What the window says about GitHub for super threads, by the server's states (inbox-super.ts `githubStatus`,
  * `counts.last_error_code`), each with at most one action. No React, so a plain test reads it.
  *
- * Follow-up (not built here): "not on this computer" and "not signed in" are fixed outside the Inbox today. The
- * Inbox's Run card (a `:::run` block the person presses) could install the GitHub CLI or start `gh auth login` for
- * them; then these two lines would offer that instead of saying it.
+ * Not signed in, or the sign-in turned down, offers Sign in (Terminal opens running `gh auth login`: signIn.ts); a
+ * token in GITHUB_TOKEN that GitHub turned down is not fixed by signing in, so that one offers Check again.
+ * Follow-up (not built here): "not on this computer" could install the GitHub CLI for the person the same way.
  */
 import type { InboxSuperGitHubStatus } from '@plannotator/core/inbox-types';
 import { SUPER_WORDS as W } from './words';
@@ -16,17 +16,20 @@ export function clockTime(iso: string | null | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-/** The connection line: its words and its one action (`check`: read the connection again), or none. */
-export function githubSays(gh: InboxSuperGitHubStatus): { words: string; action: 'check' | null } {
+/**
+ * The connection line: its words and its one action (`check`: read the connection again; `sign_in`: open the sign-in,
+ * which the line turns into `check` where no terminal can open in front of the person), or none.
+ */
+export function githubSays(gh: InboxSuperGitHubStatus): { words: string; action: 'check' | 'sign_in' | null } {
   switch (gh.state) {
     case 'ok':
       return { words: gh.via === 'gh' ? W.ghViaCli : gh.via === 'env' ? W.ghViaEnv : W.ghSignedIn, action: null };
     case 'gh_missing':
       return { words: W.ghMissing, action: 'check' };
     case 'signed_out':
-      return { words: W.ghSignedOut, action: 'check' };
+      return { words: W.ghSignedOut, action: gh.via === 'env' ? 'check' : 'sign_in' };
     case 'token_rejected':
-      return { words: gh.via === 'env' ? W.ghRejectedEnv : W.ghRejected, action: 'check' };
+      return gh.via === 'env' ? { words: W.ghRejectedEnv, action: 'check' } : { words: W.ghRejected, action: 'sign_in' };
     case 'rate_limited':
       return { words: W.ghWait(clockTime(gh.retry_at)), action: null };
     default:

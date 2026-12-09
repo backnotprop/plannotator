@@ -36,6 +36,10 @@ export const SUPER_WORDS = {
   ghWait: (time: string | null) => (time ? `GitHub asked to wait. Trying again at ${time}.` : 'GitHub asked to wait. Trying again soon.'),
   ghError: "GitHub didn't answer. It'll try again soon.",
   checkAgain: 'Check again',
+  // "Sign in": Terminal opens on this computer running GitHub's sign-in (signIn.ts); the line then says so.
+  signIn: 'Sign in',
+  signInOpened: 'Terminal is open. Finish signing in there.',
+  signInFailed: "Terminal didn't open.",
   // A super thread whose last check of GitHub failed: its top line and its sidebar mark.
   lastMissing: "GitHub's command-line tool isn't installed on this computer.",
   lastSignedOut: 'Not signed in to GitHub.',

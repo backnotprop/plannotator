@@ -12,7 +12,7 @@ export { SuperDialogHost } from '../super/SuperDialog';
 /** Whether the Inbox page is a first run: rows in super threads' hidden project count (App.tsx's imports are at its size ceiling). */
 export { isFirstRun } from './firstRun';
 
-export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimental'> | null): void {
+export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimental' | 'via'> | null): void {
   useSwarmOn(settings);
   useThreadPaneOn(settings);
   useSuperOnFromSettings(settings);

@@ -7,6 +7,7 @@ import type { InboxSuperVerdict } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
 import type { InboxSuperThreads } from "./inbox-super";
+import { superGitHubSignIn, type SignInTerminal } from "./inbox-super-signin";
 
 type Json = (body: unknown, status?: number) => Response;
 
@@ -22,6 +23,9 @@ export async function superThreadsRoute(
     json: Json;
     readBody: (req: Request) => Promise<Record<string, unknown>>;
     farWindow?: (req: Request) => boolean;
+    /** This computer's own window (inbox.ts `thisComputersWindow`), and the terminal "Sign in" opens (inbox-super-signin.ts). */
+    here?: (req: Request) => boolean;
+    signInTerminal?: SignInTerminal;
   },
 ): Promise<Response | null> {
   if (path !== "/api/inbox/super" && !path.startsWith("/api/inbox/super/")) return null;
@@ -72,6 +76,7 @@ export async function superThreadsRoute(
     return json({ ...INBOX_WINDOW_ONLY_BODY, error: "Super threads are changed in the Inbox window." }, 403);
   }
 
+  if (parts.join("/") === "sources/github/sign-in") return superGitHubSignIn(req, { here: deps.here, open: deps.signInTerminal, json });
   if (parts.length === 0) {
     const row = await superThreads.create(body);
     return json({ super: row }, 201);

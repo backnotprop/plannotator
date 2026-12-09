@@ -18,7 +18,8 @@ const { SuperSection, SUPER_OPEN_COOKIE } = (hasDom ? await import('./SuperSecti
 const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
 const { useSuperLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeof import('./SuperTopLine');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
-const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
+const { adoptSuperOn, adoptSuperTailnet } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
+const { PHONE_QUERY } = (hasDom ? await import('../phone') : {}) as typeof import('../phone');
 const { resetSuperStoreForTests, superCountsFrame } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { superErrorWords } = (hasDom ? await import('./superInput') : {}) as typeof import('./superInput');
 const { clockTime } = (hasDom ? await import('./githubWords') : {}) as typeof import('./githubWords');
@@ -68,9 +69,25 @@ let github: Record<string, unknown> = { connected: true, state: 'ok', via: 'gh',
 let lastCode: string | null = null;
 let pollAnswer: Record<string, unknown> = { polled: true, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
 let dryAnswer: () => Promise<Response> = async () => Response.json({});
+let signInAnswer: () => Response = () => Response.json({ ok: true });
+const undo: (() => void)[] = [];
+/** The window's computer as the browser says it (signIn.ts reads `navigator.platform`): a Mac unless a test says not. */
+const onPlatform = (platform: string) => {
+  const before = Object.getOwnPropertyDescriptor(navigator, 'platform');
+  Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+  undo.push(() => (before ? Object.defineProperty(navigator, 'platform', before) : delete (navigator as { platform?: string }).platform));
+};
+/** A phone-sized window (phone.ts `usePhone` reads PHONE_QUERY). */
+const onPhone = () => {
+  const before = window.matchMedia;
+  window.matchMedia = ((query: string) => ({ media: query, matches: query === PHONE_QUERY, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
+  undo.push(() => void (window.matchMedia = before));
+};
 
 beforeEach(() => {
   if (!hasDom) return;
+  onPlatform('MacIntel');
+  signInAnswer = () => Response.json({ ok: true });
   savedFetch = globalThis.fetch;
   calls = [];
   github = { connected: true, state: 'ok', via: 'gh', retry_at: null, error: null };
@@ -86,6 +103,7 @@ beforeEach(() => {
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     calls.push({ path, method, body });
+    if (path.endsWith('/sources/github/sign-in')) return signInAnswer();
     if (path.endsWith('/test')) return dryAnswer();
     if (path.endsWith('/poll')) return Response.json(pollAnswer);
     if (path.endsWith('/sources/github/status')) return Response.json(github);
@@ -104,6 +122,8 @@ afterEach(() => {
   closeSuperDialog();
   globalThis.fetch = savedFetch;
   adoptSuperOn(false);
+  adoptSuperTailnet(false);
+  for (const step of undo.splice(0).reverse()) step();
   storage.removeItem(SUPER_OPEN_COOKIE);
   resetStorageBackend();
 });
@@ -149,8 +169,9 @@ test.skipIf(!hasDom)('each GitHub state says its own words, with at most one act
     [{ connected: true, state: 'ok', via: 'gh' }, W.ghViaCli, 'try-it'],
     [{ connected: true, state: 'ok', via: 'env' }, W.ghViaEnv, 'try-it'],
     [{ connected: false, state: 'gh_missing', via: null }, W.ghMissing, 'check'],
-    [{ connected: false, state: 'signed_out', via: null }, W.ghSignedOut, 'check'],
-    [{ connected: false, state: 'token_rejected', via: 'gh' }, W.ghRejected, 'check'],
+    [{ connected: false, state: 'signed_out', via: null }, W.ghSignedOut, 'sign-in'],
+    [{ connected: false, state: 'token_rejected', via: 'gh' }, W.ghRejected, 'sign-in'],
+    [{ connected: false, state: 'token_rejected', via: null }, W.ghRejected, 'sign-in'],
     [{ connected: false, state: 'token_rejected', via: 'env' }, W.ghRejectedEnv, 'check'],
     [{ connected: true, state: 'rate_limited', via: 'gh', retry_at: inTenMinutes }, W.ghWait(clockTime(inTenMinutes)), null],
     [{ connected: true, state: 'error', via: 'gh', error: 'GitHub answered 502.' }, W.ghError, 'check'],
@@ -166,6 +187,9 @@ test.skipIf(!hasDom)('each GitHub state says its own words, with at most one act
     expect(buttons.length).toBe(action ? 1 : 0);
     if (action === 'try-it') expect(line?.querySelector('[data-super-try-it]')).not.toBeNull();
     if (action === 'check') expect(line?.querySelector('[data-super-check]')).not.toBeNull();
+    if (action === 'sign-in') expect(line?.querySelector('[data-super-sign-in]')?.textContent).toBe(W.signIn);
+    // Sign in only where signing in fixes it: a GITHUB_TOKEN turned down, a missing CLI or GitHub down never offer it.
+    if (action !== 'sign-in') expect(line?.querySelector('[data-super-sign-in]')).toBeNull();
   }
   // The wait says a clock time, from the server's retry_at.
   expect(W.ghWait(clockTime(inTenMinutes))).toMatch(/Trying again at \d{1,2}:\d{2}/);
@@ -173,7 +197,7 @@ test.skipIf(!hasDom)('each GitHub state says its own words, with at most one act
 
 test.skipIf(!hasDom)('Check again: a new one reads the connection again; a saved one asks GitHub, and too soon says when the next check is', async () => {
   adoptSuperOn(true);
-  github = { connected: false, state: 'signed_out', via: null };
+  github = { connected: false, state: 'gh_missing', via: null };
   await draw(<SuperDialogHost />);
   await act(async () => openSuperDialog({ kind: 'new' }));
   await settle(50);
@@ -186,7 +210,7 @@ test.skipIf(!hasDom)('Check again: a new one reads the connection again; a saved
 
   await act(async () => closeSuperDialog());
   resetSuperStoreForTests();
-  github = { connected: false, state: 'token_rejected', via: 'gh' };
+  github = { connected: false, state: 'token_rejected', via: 'env' };
   pollAnswer = { polled: false, queued: 0, deduped: 0, not_modified: true, error: null, error_code: null, retry_at: inTenMinutes };
   await openEdit();
   await click(document.querySelector('[data-super-check]'));
@@ -194,7 +218,79 @@ test.skipIf(!hasDom)('Check again: a new one reads the connection again; a saved
   expect(superCalls().find((c) => c.path.endsWith('/poll'))?.path).toBe(`/api/inbox/super/${HARBOR}/poll`);
   const line = document.querySelector('[data-super-github]')!;
   expect(line.textContent).toContain(W.nextCheck(clockTime(inTenMinutes)!));
-  expect(line.textContent).not.toContain(W.ghRejected);
+  expect(line.textContent).not.toContain(W.ghRejectedEnv);
+});
+
+const statusReads = () => superCalls().filter((c) => c.method === 'GET' && c.path.endsWith('/sources/github/status')).length;
+
+test.skipIf(!hasDom)('Sign in asks the Inbox to open the sign-in once and nothing else; back in front, the window reads it signed in', async () => {
+  adoptSuperOn(true);
+  github = { connected: false, state: 'signed_out', via: null };
+  await draw(<SuperDialogHost />);
+  await openEdit();
+  const before = calls.length;
+  await click(document.querySelector('[data-super-sign-in]'));
+  const sent = calls.slice(before);
+  expect(sent.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /api/inbox/super/sources/github/sign-in']);
+  // Nothing in the body says what to run: the command is the server's own.
+  expect(Object.keys(sent[0]!.body ?? {}).filter((key) => key !== 'serverSession')).toEqual([]);
+  expect(document.querySelector('[data-super-github="signed_out"]')?.textContent).toContain(W.signInOpened);
+
+  github = { connected: true, state: 'ok', via: 'gh' };
+  const reads = statusReads();
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  await settle(50);
+  expect(statusReads()).toBe(reads + 1);
+  expect(document.querySelector('[data-super-github="ok"]')?.textContent).toContain(W.ghViaCli);
+  expect(document.querySelector('[data-super-try-it]')).not.toBeNull();
+
+  // Signed in, or the dialog closed: coming back to the front reads nothing.
+  const signedIn = statusReads();
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  await settle(50);
+  expect(statusReads()).toBe(signedIn);
+  act(() => resetSuperStoreForTests());
+  github = { connected: false, state: 'signed_out', via: null };
+  await act(async () => closeSuperDialog());
+  const closed = statusReads();
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  await settle(50);
+  expect(statusReads()).toBe(closed);
+});
+
+test.skipIf(!hasDom)('a terminal that did not open says so, and the line offers Check again', async () => {
+  adoptSuperOn(true);
+  github = { connected: false, state: 'token_rejected', via: 'gh' };
+  signInAnswer = () => Response.json({ error: 'Terminal did not open.', code: 'open_unavailable' }, { status: 409 });
+  await draw(<SuperDialogHost />);
+  await openEdit();
+  await click(document.querySelector('[data-super-sign-in]'));
+  const line = document.querySelector('[data-super-github="token_rejected"]')!;
+  expect(line.textContent).toContain(`${W.ghRejected} ${W.signInFailed}`);
+  expect([...line.querySelectorAll('button')].map((b) => b.textContent)).toEqual([W.checkAgain]);
+});
+
+test.skipIf(!hasDom)('where no terminal opens in front of the person (a phone, a page over the tailnet, not a Mac), the line keeps Check again', async () => {
+  adoptSuperOn(true);
+  github = { connected: false, state: 'signed_out', via: null };
+  await draw(<SuperDialogHost />);
+  const offered = async () => {
+    await act(async () => closeSuperDialog());
+    await openEdit();
+    const line = document.querySelector('[data-super-github="signed_out"]')!;
+    expect(line.textContent).toContain(W.ghSignedOut);
+    return [...line.querySelectorAll('button')].map((b) => b.textContent);
+  };
+  expect(await offered()).toEqual([W.signIn]);
+  act(() => adoptSuperTailnet(true));
+  expect(await offered()).toEqual([W.checkAgain]);
+  act(() => adoptSuperTailnet(false));
+  onPlatform('Linux x86_64');
+  expect(await offered()).toEqual([W.checkAgain]);
+  onPlatform('MacIntel');
+  onPhone();
+  expect(await offered()).toEqual([W.checkAgain]);
+  expect(calls.some((c) => c.path.endsWith('/sign-in'))).toBe(false);
 });
 
 test.skipIf(!hasDom)('Try it lists up to five matches under the line, and only ever asks for the dry run', async () => {

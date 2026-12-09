@@ -25,10 +25,32 @@ export function adoptSuperOn(next: boolean): void {
 /** The switch now, outside React (the list filter's step-aside). */
 export const superOnNow = (): boolean => on;
 
-/** App: the settings read's switch, adopted after the draw. */
-export function useSuperOnFromSettings(settings: Pick<SettingsModel, 'experimental'> | null): void {
+/** App: the settings read's switch, adopted after the draw; and whether this page reached the Inbox over the tailnet. */
+export function useSuperOnFromSettings(settings: Pick<SettingsModel, 'experimental' | 'via'> | null): void {
   const next = settings?.experimental?.super?.on === true;
   useEffect(() => adoptSuperOn(next), [next]);
+  const far = settings?.via === 'tailnet';
+  useEffect(() => adoptSuperTailnet(far), [far]);
+}
+
+// The page reached the Inbox over the tailnet: another computer than the one its terminal would open on (signIn.ts).
+let tailnet = false;
+const tailnetListeners = new Set<() => void>();
+const subscribeTailnet = (listener: () => void) => {
+  tailnetListeners.add(listener);
+  return () => void tailnetListeners.delete(listener);
+};
+
+/** What the settings read says (App; tests). */
+export function adoptSuperTailnet(next: boolean): void {
+  if (next === tailnet) return;
+  tailnet = next;
+  for (const listener of [...tailnetListeners]) listener();
+}
+
+/** Whether this page reached the Inbox over the tailnet. */
+export function useSuperTailnet(): boolean {
+  return useSyncExternalStore(subscribeTailnet, () => tailnet, () => false);
 }
 
 /** Whether Super threads are on, for any piece of the window. */
