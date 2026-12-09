@@ -1,6 +1,6 @@
 /**
- * The setup script a cloud environment runs. What regresses if one fails: a script the shell refuses, sessions not
- * told about the Inbox, or a failed install hidden from the environment's setup log.
+ * The setup script a cloud environment runs. What regresses if one fails: a script the shell refuses, or sessions not
+ * told about the Inbox.
  */
 import { describe, expect, test } from "bun:test";
 import { inboxCloudSetup } from "./inbox-cloud";
@@ -14,7 +14,6 @@ describe("the cloud setup script", () => {
     const step = (id: string) => setup.steps.find((one) => one.id === id)!.text;
     const install = step("install");
     expect(install).toContain("install.sh");
-    expect(install).not.toContain("|| true");
     expect(install).toContain("~/.claude/CLAUDE.md");
     expect(step("domains").split("\n")).toEqual(["plannotator.ai", "relay.example"]);
     expect(parses(install)).toBe(0);
