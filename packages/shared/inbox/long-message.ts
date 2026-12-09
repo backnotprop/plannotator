@@ -25,9 +25,13 @@ export const INBOX_LONG_BEFORE_QUESTION_WORDS = 300;
 const CARD_KINDS = new Set(["question", "question-multi", "question-text", "action"]);
 const QUESTION_KINDS = new Set(["question", "question-multi", "question-text"]);
 
-const PICTURE_RE = /!\[[^\]]*\]\([^)]*\)/g;
-const LINK_RE = /\[([^\]]*)\]\([^)]*\)/g;
-const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+// Bounded on purpose: an open-ended `[^\]]*` or scheme run rescans to the end of a long line from every start, which
+// took seconds on a 200,000-character line with no spaces, and the count runs while the agent waits for its send.
+const PICTURE_RE = /!\[[^\]]{0,500}\]\([^)]{0,2000}\)/g;
+const LINK_RE = /\[([^\]]{0,500})\]\([^)]{0,2000}\)/g;
+const URL_RE = /\b[a-z][a-z0-9+.-]{0,31}:\/\/\S+/gi;
+/** One line is read this far; a longer one (a pasted blob) is no more prose than its start. */
+const LINE_READ_MAX = 20_000;
 // A Chinese or Japanese character is a word of its own (those scripts put no spaces between words); any other run of
 // letters and digits, with ' â€™ . - inside it, is one word.
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}";
@@ -35,7 +39,8 @@ const WORD_RE = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}])+(?:['â
 
 /** The words of one line of prose: pictures and link targets left out. */
 export function proseWordsOf(line: string): number {
-  const text = line.replace(PICTURE_RE, " ").replace(LINK_RE, "$1").replace(URL_RE, " ");
+  const read = line.length > LINE_READ_MAX ? line.slice(0, LINE_READ_MAX) : line;
+  const text = read.replace(PICTURE_RE, " ").replace(LINK_RE, "$1").replace(URL_RE, " ");
   return text.match(WORD_RE)?.length ?? 0;
 }
 

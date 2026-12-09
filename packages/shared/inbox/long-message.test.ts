@@ -69,6 +69,14 @@ describe("isLongInboxMessage", () => {
     expect(isLongInboxMessage("字".repeat(INBOX_LONG_MESSAGE_WORDS + 1))).toBe(true);
   });
 
+  test("a huge line of brackets or dashes is counted at once: the agent's send waits on this", () => {
+    for (const unit of ["![", "[", "a-", "![a]("]) {
+      const started = performance.now();
+      isLongInboxMessage(unit.repeat(200_000));
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
+
   test("an empty or non-string body is never long", () => {
     expect(isLongInboxMessage("")).toBe(false);
     expect(isLongInboxMessage(undefined as unknown as string)).toBe(false);
