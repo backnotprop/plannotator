@@ -17,6 +17,7 @@ import { InlineMarkdown } from '../InlineMarkdown';
 import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions, QuestionGoalLine } from './QuestionGoal';
+import { QuestionLooks } from './QuestionLooks';
 import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
@@ -1014,7 +1015,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </p>
       )}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
-      {question.shows && !place && showsHeld !== '' && (
+      {question.looks && question.looks.length > 1 && (
+        <QuestionLooks looks={question.looks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} inline={inline} />
+      )}
+      {question.shows && !(question.looks && question.looks.length > 1) && !place && showsHeld !== '' && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-question-shows="">
           <span className="annotation-exclude select-none text-muted-foreground" data-pinpoint-ignore="">Shows</span>
           {question.shows.kind === 'image' ? (
@@ -1044,6 +1048,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           ) : (
             <span className="min-w-0 text-foreground">{inline(`[${question.shows.label}](${question.shows.src})`)}</span>
           )}
+          {question.shows.why && <span className="min-w-0 text-muted-foreground" data-question-shows-why="">{inline(question.shows.why)}</span>}
         </div>
       )}
       {renderBelowPrompt?.(indexed)}

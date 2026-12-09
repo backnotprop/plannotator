@@ -27,6 +27,7 @@ import { QuestionAskedContext } from '@plannotator/ui/components/blocks/Question
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
+import { DecisionLookPane, useDecisionLook } from './DecisionLook';
 
 /**
  * A line the card draws as a sentence: its first letter capitalised, but only when its first word is plain lower-case
@@ -129,6 +130,8 @@ export function DecisionCard(props: DecisionCardProps) {
     if (hasReason) setField('cant');
   }, [hasReason]);
   const locked = props.sent === true || props.sending === true;
+  // A thing the question lists to look at, open beside it in the dialog (DecisionLook.tsx).
+  const { look, setLook, looksHost, closeLook } = useDecisionLook(decision.id, articleRef);
   /** Pressed with a pointer since the last key: a pick by a click or a tap moves the queue on, one by the keyboard does not. */
   const pointer = useRef(false);
 
@@ -220,6 +223,7 @@ export function DecisionCard(props: DecisionCardProps) {
                   onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
                   onOpenOptionSet={props.onOptionSet}
                   onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
+                  looksHost={looksHost}
                 />
                 </QuestionAskedContext.Provider>
               </div>
@@ -331,6 +335,9 @@ export function DecisionCard(props: DecisionCardProps) {
           </div>
         )}
       </div>
+      {look && props.body && (
+        <DecisionLookPane open={look} message={props.body.message} projectRoot={props.body.projectRoot} onStep={(index) => setLook({ ...look, index })} onClose={closeLook} />
+      )}
       {props.stamp && (
         <div className="ib-dm-stamp" aria-hidden="true">
           <Icon name="check" size={18} />

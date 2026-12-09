@@ -177,7 +177,7 @@ export function inboxQuestionMedia(markdown: string): { key: string; prompt: str
   const sides = (group: { before?: QuestionChangeValue; after?: QuestionChangeValue }) => [...side(group.before), ...side(group.after)];
   for (const { key, parsed } of questionBlocksOf(markdown, false, true)) {
     const sources = [
-      ...(parsed.shows?.kind === "image" ? [parsed.shows.src] : []),
+      ...(parsed.looks ?? []).flatMap((look) => (look.kind === "image" ? [look.src] : [])),
       ...(parsed.change?.groups ?? []).flatMap(sides),
       ...parsed.choices.flatMap((choice) => [...(choice.image ? [choice.image.src] : []), ...sides(choice), ...(choice.places ?? []).flatMap(sides)]),
     ];
@@ -276,13 +276,28 @@ function scenariosFact(table: InboxQuestionScenarios | undefined): InboxQuestion
   };
 }
 
-function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios">): InboxQuestionContract {
+/** The things to look at as stored and served (copies): only when they say more than `shows` (two or more, or a reason). */
+function looksFact(looks: readonly NonNullable<InboxQuestionContract["looks"]>[number][] | undefined): Pick<InboxQuestionContract, "looks"> {
+  if (!looks?.length || (looks.length < 2 && !looks[0]!.why)) return {};
+  return {
+    looks: looks.map((look) => ({
+      kind: look.kind === "image" ? ("image" as const) : ("link" as const),
+      label: look.label,
+      src: look.src,
+      ...(typeof look.why === "string" && look.why ? { why: look.why } : {}),
+      ...(typeof look.at === "number" && Number.isFinite(look.at) ? { at: look.at } : {}),
+    })),
+  };
+}
+
+function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios">): InboxQuestionContract {
   const scenarios = scenariosFact(parsed.scenarios);
   return {
     ...(scenarios ? { scenarios } : {}),
     ...(parsed.prototype ? { prototype: prototypeFact(parsed.prototype) } : {}),
     ...(parsed.stakes ? { stakes: parsed.stakes } : {}),
     ...(parsed.shows ? { shows: { kind: parsed.shows.kind, label: parsed.shows.label, src: parsed.shows.src } } : {}),
+    ...looksFact(parsed.looks),
     ...(parsed.why ? { why: parsed.why } : {}),
     ...(parsed.reversible ? { reversible: { value: false as const, why: parsed.reversible.why ?? null } } : {}),
     ...(parsed.goal ? { goal: parsed.goal } : {}),
@@ -295,6 +310,7 @@ function wireContract(facts: InboxQuestionContract): InboxQuestionContract {
   return {
     ...(typeof facts.stakes === "string" && facts.stakes ? { stakes: facts.stakes } : {}),
     ...(facts.shows ? { shows: { ...facts.shows } } : {}),
+    ...looksFact(Array.isArray(facts.looks) ? facts.looks.filter((look) => typeof look?.src === "string" && typeof look.label === "string") : undefined),
     ...(typeof facts.why === "string" && facts.why ? { why: facts.why } : {}),
     ...(facts.reversible ? { reversible: { value: false as const, why: facts.reversible.why ?? null } } : {}),
     ...(typeof facts.goal === "string" && facts.goal ? { goal: facts.goal } : {}),
