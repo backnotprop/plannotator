@@ -1162,9 +1162,9 @@ export function InboxList(props: InboxListProps) {
           <HoldViewOnBar body={bodyRef} lines={bar.lines}>
             <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
           </HoldViewOnBar>
-          {/* The band alone is an empty list with a band under it: nothing else says the list is clear. */}
+          {/* A folded band alone is an empty list with a band under it: nothing else says the list is clear (Agents draws Done's rows under their agents). */}
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
-          {visible.every((section) => foldedBand(section.id) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
+          {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
           {flat && flat.rows.length > 0 && (

@@ -8,6 +8,7 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { inboxRowBackFromDone } from '@plannotator/core/inbox-done';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
 import { reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
@@ -143,8 +144,8 @@ export function RowTime({ row, relative = false }: { row: InboxListRow; relative
           <Icon name="clock" size={13} />
         </span>
       )}
-      {/* Back from the Done pile (core inbox-done.ts) with news not read yet: the return's small arrow, as a snooze's clock. */}
-      {row.done?.back && row.unread && (
+      {/* Back from the Done pile (core inbox-done.ts): the return's small arrow, as a snooze's clock, while the message that brought it back is unread. */}
+      {inboxRowBackFromDone(row) && (
         <span className="ib-zback" data-done-back-mark="" role="img" aria-label="Back from Done">
           <Icon name="reply" size={13} />
         </span>

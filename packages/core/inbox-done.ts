@@ -1,13 +1,14 @@
 /**
  * Plannotator Inbox: the Done pile. A thread is done when its work ended: every pull request on it is merged or
- * closed (at least one), or every step of its checklist is done or dropped (at least one). Never by age. The server
+ * closed, and every step of its checklist is done or dropped (at least one of the two; both when it has both). Never
+ * by age. The server
  * works out how it ended and when (`inboxDoneOf`, the row's `done`); the window draws the thread in the folded Done
  * band under the list's groups while nothing else claims it (`inboxRowInDone`): an open question or action item,
  * news, Priority, a snooze or the archive always win. A message from anyone after it ended brings it back to its
  * place (`back`), except an agent's own wrap-up just after the end. Pure: no runtime APIs.
  */
 
-import { inboxRowArchived, inboxRowWaitsOnPerson, type InboxListRow } from "./inbox-types";
+import { inboxRowWaitsOnPerson, type InboxListRow } from "./inbox-types";
 import type { InboxThreadPullState } from "./inbox-thread-pulls";
 
 /** The Done band under the list's groups. Not a section a row is placed in: the window draws it from the row. */
@@ -26,6 +27,17 @@ export interface InboxRowDone {
   how: { kind: "pulls"; merged: string[]; closed: string[] } | { kind: "steps"; done: number; total: number };
   /** Someone wrote in the thread after it ended: it is back in its place. Absent otherwise. */
   back?: true;
+  /**
+   * An agent's message brought it back from Done (`inboxDoneBackAt`): when. The row's return mark shows only while
+   * that message is the thread's latest agent message and unread (`inboxRowBackFromDone`). Absent otherwise.
+   */
+  back_at?: string;
+}
+
+/** A message as the return reads it: who wrote it and when (the Inbox's own notes left out). */
+export interface InboxDoneLogEntry {
+  by: "agent" | "person";
+  at: string;
 }
 
 /** A PR as the rule reads it (the stored record's fields). */
@@ -61,13 +73,15 @@ function stepsEnd(steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "a
 }
 
 /**
- * The row's `done`: how and when the thread's work ended, from its PRs and its newest checklist (both ended: the
- * later end), or null. `last`: the latest agent message (`last_agent_at`) and the person's latest send
- * (`last_sent.at`); either after the end brings it back (`back`), an agent's within `INBOX_DONE_WRAP_UP_MS` aside.
+ * The row's `done`: how and when the thread's work ended, from its PRs and its newest checklist, or null. Every signal
+ * the thread has must have ended (a PR still open, or a step still to do, keeps it out); both ended: the later end.
+ * `last`: the latest agent message (`last_agent_at`) and the person's latest send (`last_sent.at`); either after the
+ * end brings it back (`back`), an agent's within `INBOX_DONE_WRAP_UP_MS` aside.
  */
 export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, last: { agent: string | null; person: string | null }): InboxRowDone | null {
   const byPulls = pullsEnd(pulls);
   const bySteps = stepsEnd(steps);
+  if ((pulls.length > 0 && !byPulls) || steps?.some((step) => step.status !== "done" && step.status !== "dropped")) return null;
   const end = byPulls && bySteps ? (bySteps.at > byPulls.at ? bySteps : byPulls) : (byPulls ?? bySteps);
   if (!end) return null;
   const ended = Date.parse(end.at);
@@ -76,17 +90,63 @@ export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly Inb
 }
 
 /**
+ * The person's last word is not answered: their reply or message is the thread's last (`sent`, the Re-ask note), or
+ * the delivery of one is not through yet. They asked something and no agent wrote since.
+ */
+function personAwaitsAnswer(row: Pick<InboxListRow, "sent" | "reask_pending" | "delivery">): boolean {
+  if (row.sent != null || row.reask_pending === true) return true;
+  return row.delivery != null && row.delivery.kind !== "ack" && row.delivery.state !== "delivered";
+}
+
+/** What keeps a done row out of the band, whatever its news: Priority, a snooze, the archive, a step waiting on the person. */
+function claimedElsewhere(row: Pick<InboxListRow, "priority" | "snoozed" | "resolved_at" | "back_from_archive" | "steps_waiting">): boolean {
+  return row.priority != null || !!row.snoozed || row.resolved_at != null || row.back_from_archive === true || row.steps_waiting === true;
+}
+
+type InDoneRow = Pick<
+  InboxListRow,
+  "done" | "section" | "unseen" | "unread" | "answered_not_sent" | "questions" | "priority" | "snoozed" | "resolved_at" | "back_from_archive" | "steps_waiting" | "run" | "sent" | "reask_pending" | "delivery"
+>;
+
+/**
  * The row is drawn in the Done band: it ended and nobody wrote since, and nothing else claims it. Never with an open
  * question or action item, news or anything in New or above (the list's "needs you" rules win), in Priority, snoozed
- * or archived.
+ * or archived, with a checklist step waiting on the person, while its agent runs (starting, working, cloning), or
+ * while the person's last word waits on an answer (queued, not delivered, or never answered by an agent).
  */
-export function inboxRowInDone(
-  row: Pick<InboxListRow, "done" | "section" | "unseen" | "unread" | "answered_not_sent" | "questions" | "priority" | "snoozed" | "resolved_at" | "back_from_archive">,
-): boolean {
+export function inboxRowInDone(row: InDoneRow): boolean {
   if (!row.done || row.done.back) return false;
-  if (row.priority != null || row.snoozed || inboxRowArchived(row)) return false;
-  if (row.unread || row.questions.open > 0 || inboxRowWaitsOnPerson(row)) return false;
+  if (claimedElsewhere(row) || row.run != null) return false;
+  if (row.unread || row.questions.open > 0 || inboxRowWaitsOnPerson(row) || personAwaitsAnswer(row)) return false;
   return row.section === "quiet" || row.section === "sent";
+}
+
+/**
+ * The agent message that brought a done thread back (`InboxRowDone.back_at`), or null: the first agent message after
+ * the end's wrap-up time, when the person wrote nothing after the end and the last word before it was not the
+ * person's (a request nobody answered kept the thread out of Done, so it did not come back from there). `log`: the
+ * thread's messages in order.
+ */
+export function inboxDoneBackAt(endAt: string, log: readonly InboxDoneLogEntry[]): string | null {
+  const after = Date.parse(endAt) + INBOX_DONE_WRAP_UP_MS;
+  let lastBy: InboxDoneLogEntry["by"] | null = null;
+  for (const entry of log) {
+    if (entry.by === "person" && entry.at > endAt) return null;
+    if (entry.by === "agent" && Date.parse(entry.at) > after) return lastBy === "person" ? null : entry.at;
+    lastBy = entry.by;
+  }
+  return null;
+}
+
+/**
+ * The row's return mark (the small arrow and how it ended): an agent's message brought it back from Done, that
+ * message is still the thread's latest agent message and unread, and nothing else had claimed the row (Priority, a
+ * snooze, the archive, a question asked before the return). Gone once read or once the agent writes again.
+ */
+export function inboxRowBackFromDone(row: Pick<InboxListRow, "done" | "unread" | "last_agent_at" | "waiting_since" | "priority" | "snoozed" | "resolved_at" | "back_from_archive" | "steps_waiting">): boolean {
+  const backAt = row.done?.back ? row.done.back_at : undefined;
+  if (!backAt || !row.unread || row.last_agent_at !== backAt || claimedElsewhere(row)) return false;
+  return row.waiting_since == null || row.waiting_since >= backAt;
 }
 
 /** The band's order: the latest to end first, ties on the thread id. */

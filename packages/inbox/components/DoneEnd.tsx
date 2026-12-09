@@ -3,7 +3,7 @@
  * this week") and how a row ended, quietly, where the row's PR mark sits ("Merged #214", "Closed #219", "3 of 3
  * steps"). A row that is not done keeps its PR mark alone, as before.
  */
-import { INBOX_DONE_BAND, inboxDoneCounts, inboxRowInDone, type InboxRowDone } from '@plannotator/core/inbox-done';
+import { INBOX_DONE_BAND, inboxDoneCounts, inboxRowBackFromDone, inboxRowInDone, type InboxRowDone } from '@plannotator/core/inbox-done';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
@@ -35,7 +35,7 @@ export function doneEndWords(how: InboxRowDone['how']): string {
  * (Rows' "Pull requests" off): no PR mark and no PR words; a checklist's end still shows.
  */
 export function RowEnd({ row, noPulls }: { row: InboxListRow; noPulls: boolean }) {
-  const done = row.done && (inboxRowInDone(row) || (row.done.back && row.unread)) ? row.done : null;
+  const done = row.done && (inboxRowInDone(row) || inboxRowBackFromDone(row)) ? row.done : null;
   const mark = <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />;
   if (!done || (noPulls && done.how.kind === 'pulls')) return mark;
   return (

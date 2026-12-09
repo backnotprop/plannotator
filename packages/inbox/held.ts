@@ -38,7 +38,7 @@ function groupOf(row: InboxListRow): InboxListGroupId {
 }
 
 /** A folded band under the groups (Snoozed, Done): Simple list and Agents draw it as the groups do, and it holds nothing the person reads in place. */
-export function foldedBand(id: string): boolean {
+export function foldedBand(id: string): id is typeof INBOX_SNOOZED_BAND.id | typeof INBOX_DONE_BAND.id {
   return id === INBOX_SNOOZED_BAND.id || id === INBOX_DONE_BAND.id;
 }
 

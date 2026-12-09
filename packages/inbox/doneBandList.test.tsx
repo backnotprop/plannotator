@@ -93,7 +93,7 @@ const LIST = listGroups({
   snoozed: [row('zz', 'quiet', { snoozed: { until: ago(-600), at: ago(60) } })],
 });
 
-function render(): HTMLElement {
+function render(sections = LIST): HTMLElement {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.append(host);
@@ -101,7 +101,7 @@ function render(): HTMLElement {
   act(() =>
     root!.render(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={LIST} sort={{ epoch: 1, keep: null }} filtered={false} narrow={false} phone={false} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} />
+        <InboxList title="Inbox" path={null} sections={sections} sort={{ epoch: 1, keep: null }} filtered={false} narrow={false} phone={false} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} empty={<p data-test-empty="">Nothing here</p>} />
       </SidebarProvider>,
     ),
   );
@@ -144,5 +144,47 @@ describe.skipIf(!hasDom)('Simple list', () => {
     expect(band(el, 'done').textContent).toContain('Done 3 this week');
     act(() => band(el, 'done').click());
     expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-steps', 'd-88', 'd-old']);
+  });
+
+  test('a list whose every row ended says it is clear above the folded Done line', () => {
+    stored.set(LIST_VIEW_COOKIE, 'list');
+    const el = render(listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [row('d-214', 'quiet', { done: merged(214, 0), ...pulls(214) })] }] }));
+    expect(el.querySelector('[data-test-empty]')).not.toBeNull();
+  });
+});
+
+describe.skipIf(!hasDom)('Agents view', () => {
+  test('a scope whose threads all ended draws them under their agent, with no empty-list words above', () => {
+    stored.set(LIST_VIEW_COOKIE, 'agents');
+    const el = render(listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [row('d-214', 'quiet', { done: merged(214, 0), ...pulls(214) })] }] }));
+    expect(el.querySelector('[data-agent="ses_1"] [data-agent-threads]')?.getAttribute('data-agent-threads')).toBe('1');
+    expect(el.querySelector('[data-test-empty]')).toBeNull();
+  });
+});
+
+describe.skipIf(!hasDom)('the return mark', () => {
+  const backRow = (id: string, extra: Partial<InboxListRow>) =>
+    row(id, 'new', { unread: true, unseen: 1, last_at: ago(1), last_agent_at: ago(1), done: { ...merged(214, 60), back: true, back_at: ago(1) }, ...pulls(214), ...extra });
+  const mark = (el: HTMLElement, id: string) => el.querySelector(`[data-thread-id="${id}"] [data-done-back-mark]`);
+
+  test('shows on the message that brought the thread back while unread; not once the agent wrote again, nor once read', () => {
+    const later = new Date(NOW - 60_000 + 21 * DAY * 60_000).toISOString();
+    const el = render(
+      listGroups({
+        sections: [
+          {
+            id: 'new',
+            label: 'New since you looked',
+            threads: [backRow('fresh', {}), backRow('weeks', { unseen: 1, last_at: later, last_agent_at: later })],
+          },
+          { id: 'quiet', label: 'Quiet', threads: [backRow('read', { section: 'quiet', unread: false, unseen: 0 })] },
+        ],
+      }),
+    );
+    act(() => band(el, 'quiet').click());
+    expect(mark(el, 'fresh')).not.toBeNull();
+    expect(mark(el, 'weeks')).toBeNull();
+    expect(el.querySelector('[data-thread-id="read"]')).not.toBeNull();
+    expect(mark(el, 'read')).toBeNull();
   });
 });
