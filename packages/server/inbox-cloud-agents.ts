@@ -366,6 +366,7 @@ export function createInboxCloudAgents(options: {
   };
 
   const lastCall = new Map<string, number>();
+  let latestCall = 0;
   const lastCallOf = (agent: InboxCloudAgent) => lastCall.get(`${agent.parent} ${agent.remote?.kind} ${agent.remote?.id}`) ?? Date.parse(agent.last_call_at ?? agent.created_at);
 
   /** A label another session of the pairing already has gets the end of this session's id added. */
@@ -377,7 +378,9 @@ export function createInboxCloudAgents(options: {
   const replace = (next: InboxCloudAgent) => save(agents.map((candidate) => (candidate.session === next.session ? next : candidate)));
 
   const child = (parent: InboxCloudAgent, remote: InboxCloudSessionIdentity): InboxCloudAgent => {
-    lastCall.set(`${parent.session} ${remote.kind} ${remote.id}`, now().getTime());
+    // Calls in the same millisecond still have an order.
+    latestCall = Math.max(now().getTime(), latestCall + 1);
+    lastCall.set(`${parent.session} ${remote.kind} ${remote.id}`, latestCall);
     const found = agents.find((candidate) => candidate.parent === parent.session && candidate.remote?.kind === remote.kind && candidate.remote.id !== "" && remoteKey(remote.kind, candidate.remote.id) === remoteKey(remote.kind, remote.id));
     // A session the Inbox started is kept under the id its own environment gives.
     if (found && found.remote!.id !== remote.id) replace({ ...found, remote: { kind: remote.kind, id: remote.id } });
