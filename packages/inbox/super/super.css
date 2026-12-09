@@ -184,6 +184,26 @@ p.sp-tried { margin-top: -6px; }
 .sp-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
 .sp-sp { flex: 1 1 auto; }
 .sp-wait { margin: 0; color: var(--muted-foreground); }
+/* "An agent curates" (CurateRows.tsx): Runs as is one row of quiet values; Bring me a field with its starting points. */
+.sp-dim { color: var(--muted-foreground); }
+.sp-rl.sp-rl-top { align-self: start; padding-top: 6px; }
+.sp-runs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; min-width: 0; }
+.sp-runs .sp-pv .ib-hostmark, .sp-runs .sp-pv > .ib-mk { flex: none; }
+.sp-runs-more { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 2px; }
+.sp-runs-sep { flex: none; width: 1px; height: 16px; margin: 0 8px 0 6px; background: var(--border); }
+.sp-runs-more .sp-pv { margin-left: 0; }
+.sp-runs-at { position: relative; display: inline-flex; }
+.sp-runs-at .ib-cp-picker:not([data-phone]) { top: calc(100% + 4px); left: 0; right: auto; }
+.sp-runs-at .ib-cp-picker.ib-cp-folders:not([data-phone]) { width: min(420px, calc(100vw - 48px)); }
+.sp-runs > .sp-note { flex-basis: 100%; }
+.sp-bring { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 4px; }
+.sp-bring-in { width: 100%; min-height: 52px; resize: none; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); color: var(--foreground); font: inherit; line-height: 1.45; }
+.sp-bring-in:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+.sp-bring-starts { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.sp-bring-starts > .sp-pv { margin-left: -8px; }
+.sp-lately { display: flex; gap: 16px; }
+.sp-app-mk { display: block; flex: none; border-radius: 4px; object-fit: contain; }
+.sp-new .sp-app-icon { display: inline-grid; place-items: center; width: 30px; padding: 0; border-radius: 7px; }
 @media (max-width: 640px) {
   /* New super thread: a sheet from under the window's header, the same height at both steps; the close at the head's
      end, no Cancel; step 2's foot is Start watching alone. */

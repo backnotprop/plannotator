@@ -3,8 +3,8 @@
  * changes between its two steps (super.css `.sp-new`). An existing super thread's settings are SuperDialog.tsx's.
  *
  * Step 1, the chooser: the title and a quiet "?" whose Tip says what a super thread is; the two modes as two cards
- * with a radio dot (Event per thread, picked; An agent curates, shown and never pickable: the server refuses
- * `reach: needs_me`); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
+ * with a radio dot (Event per thread; An agent curates, pickable only while the server lists `needs_me` in `modes`,
+ * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. The foot: Cancel.
  *
@@ -23,7 +23,10 @@ import { closeSuperDialog } from './dialogState';
 import { createSuperThread, useSuperThreads } from './superStore';
 import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
-import { NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
+import { readComposioApps } from './composioApps';
+import { AppLine, AppMark } from './AppParts';
+import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
 
 type Starter = (typeof SUPER_STARTERS)[number];
@@ -31,31 +34,49 @@ type Starter = (typeof SUPER_STARTERS)[number];
 /** The sources the first step offers: those the back end watches today. */
 const SOURCES: readonly { id: 'github'; name: string; what: string }[] = [{ id: 'github', name: 'GitHub', what: W.githubWhat }];
 
-const draftOf = (starter: Starter | null): SuperDraft => ({
-  name: starter?.name ?? W.defaultName,
-  icon: 'github',
+const draftOf = (starter: Starter | null, reach: SuperDraft['reach'], app: InboxComposioToolkit | null = null): SuperDraft => ({
+  name: app?.name ?? starter?.name ?? W.defaultName,
+  icon: app ? '' : 'github',
+  app: app ? { slug: app.slug, name: app.name } : null,
   repos: [],
-  reasons: [...(starter?.reasons ?? GITHUB_DEFAULT.reasons)],
+  reasons: app ? [] : [...(starter?.reasons ?? GITHUB_DEFAULT.reasons)],
   grouping: starter?.grouping ?? GITHUB_DEFAULT.grouping,
   pending: '',
   pendingProblem: null,
+  reach,
+  reader: null,
+  prompt: '',
 });
 
 export function NewSuperThread() {
   const id = useId();
   const phone = usePhone();
-  const { github } = useSuperThreads(true);
+  const { github, curate } = useSuperThreads(true);
   const [step, setStep] = useState<1 | 2>(1);
   // Where the second step came from (a source or a ready-made one) and what it holds.
   const [from, setFrom] = useState<string | null>(null);
-  const [draft, setDraft] = useState<SuperDraft>(() => draftOf(null));
+  const [draft, setDraft] = useState<SuperDraft>(() => draftOf(null, 'every'));
+  // The first step's mode card: "An agent curates" only while the server says it reads events with an agent.
+  const mode: SuperDraft['reach'] = curate ? draft.reach : 'every';
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const go = (key: string, starter: Starter | null) => {
+  // The Composio apps (composioApps.ts), connected first, read once with the dialog; none when Composio is not set up.
+  const [apps, setApps] = useState<InboxComposioToolkit[]>([]);
+  useEffect(() => {
+    let live = true;
+    readComposioApps().then(
+      (read) => live && setApps(read),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const go = (key: string, starter: Starter | null, app: InboxComposioToolkit | null = null) => {
     if (key !== from) {
       setFrom(key);
-      setDraft(draftOf(starter));
+      setDraft(draftOf(starter, mode, app));
     }
     setError(null);
     setStep(2);
@@ -70,7 +91,7 @@ export function NewSuperThread() {
     setDraft((had) => ({ ...had, ...change }));
   };
   // "Add a repo"'s text not added yet: a right one is added by the press, a wrong one holds the press back.
-  const held = pendingProblem(draft) !== null;
+  const held = pendingProblem(draft) !== null || appHeld(draft) || curateHeld({ ...draft, reach: mode });
   const start = async () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);
@@ -105,18 +126,26 @@ export function NewSuperThread() {
             </div>
             <div className="sp-nb">
               <div className="sp-modes" role="radiogroup" aria-label={W.mode} data-super-modes="">
-                <button type="button" role="radio" aria-checked="true" className="sp-mode" data-super-mode="every">
+                <button type="button" role="radio" aria-checked={mode === 'every'} className="sp-mode" onClick={() => set({ reach: 'every' })} data-super-mode="every">
                   <span className="sp-radio" aria-hidden="true" />
                   <span className="sp-mode-t">
                     <b>{W.modeEvery}</b>
                     <span>{W.modeEveryWhat}</span>
                   </span>
                 </button>
-                <button type="button" role="radio" aria-checked="false" aria-disabled="true" className="sp-mode" data-super-mode="agent">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'needs_me'}
+                  aria-disabled={curate ? undefined : true}
+                  className="sp-mode"
+                  onClick={curate ? () => set({ reach: 'needs_me' }) : undefined}
+                  data-super-mode="agent"
+                >
                   <span className="sp-radio" aria-hidden="true" />
                   <span className="sp-mode-t">
                     <b>{W.modeAgent}</b>
-                    <span>{W.modeAgentWhat}</span>
+                    <span>{curate ? W.modeAgentWhatOn : W.modeAgentWhat}</span>
                   </span>
                 </button>
               </div>
@@ -130,6 +159,17 @@ export function NewSuperThread() {
                     <span className="sp-src-t">
                       <b>{s.name}</b>
                       <span>{s.what}</span>
+                    </span>
+                  </button>
+                ))}
+                {apps.slice(0, 5).map((app) => (
+                  <button key={app.slug} type="button" className="sp-src" onClick={() => go(`app:${app.slug}`, null, app)} data-super-source={`app:${app.slug}`} data-super-pick={`app:${app.slug}`}>
+                    <span className="sp-src-mk" aria-hidden="true">
+                      <AppMark slug={app.slug} size={22} />
+                    </span>
+                    <span className="sp-src-t">
+                      <b>{app.name}</b>
+                      <span>{app.description ?? ''}</span>
                     </span>
                   </button>
                 ))}
@@ -172,10 +212,10 @@ export function NewSuperThread() {
               </button>
               <div className="sp-nh-main">
                 <div className="sp-nh-title">
-                  <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />
+                  {draft.app ? <span className="sp-icon sp-app-icon"><AppMark slug={draft.app.slug} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
                   <input id={`${id}-t`} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
                 </div>
-                <SuperGitHubLine github={github} record={null} />
+                {draft.app ? <AppLine app={draft.app} connected={apps.find((a) => a.slug === draft.app!.slug)?.connected ?? null} /> : <SuperGitHubLine github={github} record={null} />}
               </div>
               {close}
             </div>

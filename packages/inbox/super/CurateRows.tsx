@@ -1,0 +1,256 @@
+/**
+ * "An agent curates"'s two rows, after Listen for (NewSuperRows.tsx, the new dialog's and the settings'):
+ *
+ * - Runs as: one quiet value whose menu offers "Running now" (the live sessions New message's To lists, by its names,
+ *   without one the Inbox cannot wake: Inbox tool off, or a cloud agent) and "A new agent for each event" (the agents
+ *   New message can start here, and those it can't, disabled with New message's own words). A new agent then shows
+ *   its model · effort (Routines' LaunchChoiceButton and menu) and "in <project>" (New message's folder menu).
+ * - Bring me: the person's own words, with three starting points under the field that add a sentence to it.
+ *
+ * Every server read goes through curateApi.ts.
+ */
+import { useEffect, useState } from 'react';
+import { Menu } from '@base-ui/react/menu';
+import { initialLaunchChoice } from '@plannotator/core/inbox-launch-choice';
+import { inboxLaunchNotReadyWords } from '@plannotator/core/inbox-launch-ready';
+import type { InboxScheduledFolder } from '@plannotator/core/inbox-scheduled-types';
+import { inboxHostName } from '@plannotator/core/inbox-types';
+import type { ComposeSessionsModel } from '../api';
+import { LaunchChoiceButton, LaunchChoiceMenu } from '../compose/LaunchChoiceMenu';
+import { FolderMenu } from '../compose/FolderMenu';
+import { StartsInButton, StartsInMenu, type StartsInPlaces } from '../compose/StartsIn';
+import { startInDefault, startInOffered, startInPlace, startInRows } from '../compose/startIn';
+import { SCRATCH_PICK, composeTargets, hostLabel } from '../compose/model';
+import { composeSessionName, isCloudTarget } from '../compose/sessionNames';
+import { tildePath } from '../format';
+import { HostMark, Icon } from '../icons';
+import { curateServer, type CurateReaderState, type ReaderPick } from './curateApi';
+import { SUPER_WORDS as W } from './words';
+
+type Popup = { portal: HTMLElement | null; phone: boolean };
+
+/** "Starts in"'s right column with nothing of a runtime's own list to choose: the place it starts in is the folder's. */
+const NO_PLACES: StartsInPlaces = { picked: null, canChoose: false, read: null, choose: () => {}, back: () => {}, pick: () => {} };
+
+/** New message's read (running sessions and what can start here), once per dialog. */
+function useCurateSessions(): ComposeSessionsModel | null {
+  const [model, setModel] = useState<ComposeSessionsModel | null>(null);
+  useEffect(() => {
+    let live = true;
+    curateServer()
+      .sessions()
+      .then(
+        (read) => live && setModel(read),
+        () => live && setModel(null),
+      );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return model;
+}
+
+/** The sessions Runs as offers: live, and ones the Inbox can wake (not Inbox off, not a cloud agent). */
+export const wakeableTargets = (model: ComposeSessionsModel | null) => composeTargets(model?.projects ?? []).filter((t) => !t.inbox_off && !isCloudTarget(t));
+
+const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+export function folderWords(folder: InboxScheduledFolder | null, model: ComposeSessionsModel | null): string {
+  if (!folder) return W.pickFolder;
+  if ('scratch' in folder) return W.inScratch;
+  if ('path' in folder) return W.inFolder(lastPart(folder.path));
+  const project = model?.launch?.projects.find((p) => p.id === folder.project_id);
+  return W.inFolder(project?.name ?? folder.project_id);
+}
+
+export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: ReaderPick | null; set: (pick: ReaderPick) => void; popup: Popup; labelledBy: string; state?: CurateReaderState | null }) {
+  const model = useCurateSessions();
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const running = wakeableTargets(model);
+  const launch = model?.launch ?? null;
+  const startable = launch?.agents ?? [];
+  const blocked = launch?.not_ready ?? [];
+  const home = model?.home ?? null;
+  const firstProject = launch?.projects.find((p) => p.exists)?.id ?? null;
+  const agentName = (agent: string) => startable.find((a) => a.agent === agent)?.name ?? inboxHostName(agent);
+  const chosenSession = pick?.kind === 'session' ? running.find((t) => t.session === pick.session) ?? null : null;
+  // A running session as To names it: its project, its own name, and where it runs when the Inbox knows (Rex's line).
+  const sessionSaid = (t: (typeof running)[number]) => {
+    const name = composeSessionName(t, null);
+    return `${t.project.name}${name ? ` · ${name}` : ''}${t.place ? ` · Runs in ${t.place.line}` : ''}`;
+  };
+  const value =
+    pick?.kind === 'session' ? (
+      <>
+        <HostMark host={pick.host} />
+        <span className="sp-pv-t">
+          {hostLabel(pick.host, chosenSession?.runtime)} {chosenSession && <span className="sp-dim">{sessionSaid(chosenSession)}</span>}
+        </span>
+      </>
+    ) : pick?.kind === 'new' ? (
+      <>
+        <HostMark host={pick.agent} />
+        <span className="sp-pv-t">{popup.phone ? W.newPer(agentName(pick.agent)) : W.newFor(agentName(pick.agent))}</span>
+      </>
+    ) : (
+      <span className="sp-pv-t sp-dim">{W.runsAsPick}</span>
+    );
+  const tick = (on: boolean) => <span className="sp-tick">{on && <Icon name="check" size={15} />}</span>;
+  const choices = pick?.kind === 'new' ? startable.find((a) => a.agent === pick.agent)?.choices : undefined;
+  const offered = !!choices && (choices.models.length > 0 || choices.efforts.length > 0);
+  const choice = pick?.kind === 'new' ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
+  const scratch = launch?.scratch && pick?.kind === 'new' ? { folder: tildePath(launch.scratch.root, home), root: tildePath(launch.scratch.root, home), trusted: true, agentName: agentName(pick.agent) } : null;
+  // Where a new agent starts (New message's "Starts in"): offered only where this computer can start it more than one way.
+  const [startOpen, setStartOpen] = useState(false);
+  const startsIn = pick?.kind === 'new' && startInOffered(launch?.start_in, pick.agent) ? launch!.start_in! : null;
+  const startId = pick?.kind === 'new' ? (pick.start_in ?? startInDefault(launch?.start_in, pick.agent)) : 'inbox';
+  const startProject = pick?.kind === 'new' && pick.folder && 'project_id' in pick.folder ? (launch?.projects.find((p) => p.id === (pick.folder as { project_id: string }).project_id) ?? null) : null;
+  const note =
+    state?.state === 'ended' ? W.readerEnded : state?.state === 'cant_start' && pick?.kind === 'new' ? W.readerCantStart(inboxLaunchNotReadyWords({ agent: agentName(pick.agent), code: state.code ?? 'unknown', machine: null }).line) : null;
+  return (
+    <div className="sp-runs" data-super-runs-as={pick?.kind ?? ''}>
+      <Menu.Root>
+        <Menu.Trigger className="sp-pv" aria-labelledby={labelledBy} data-super-value="runs-as">
+          {value}
+          <Icon name="chevD" size={12} />
+        </Menu.Trigger>
+        <Menu.Portal container={popup.portal ?? undefined}>
+          <Menu.Positioner className="ib-pm-pos" side="bottom" align="start" sideOffset={4} data-phone={popup.phone ? '' : undefined}>
+            <Menu.Popup className="ib-pm sp-pm sp-pm-wide" data-super-menu="runs-as">
+              {running.length > 0 && (
+                <Menu.Group>
+                  <Menu.GroupLabel className="ib-pm-glabel">{W.runningNow}</Menu.GroupLabel>
+                  {running.map((t) => (
+                    <Menu.Item key={t.session} className="ib-pmi sp-mi" label={hostLabel(t.host, t.runtime)} onClick={() => set({ kind: 'session', host: t.host, session: t.session })} data-super-runs-session={t.session}>
+                      <HostMark host={t.host} />
+                      <span className="ib-pmi-l">
+                        {hostLabel(t.host, t.runtime)} <span className="sp-dim">{sessionSaid(t)}</span>
+                      </span>
+                      {tick(pick?.kind === 'session' && pick.session === t.session)}
+                    </Menu.Item>
+                  ))}
+                </Menu.Group>
+              )}
+              {running.length > 0 && startable.length + blocked.length > 0 && <Menu.Separator className="ib-pm-sep" />}
+              {startable.length + blocked.length > 0 && (
+                <Menu.Group>
+                  <Menu.GroupLabel className="ib-pm-glabel">{W.newEach}</Menu.GroupLabel>
+                  {startable.map((a) => (
+                    <Menu.Item
+                      key={a.agent}
+                      className="ib-pmi sp-mi"
+                      label={a.name}
+                      onClick={() =>
+                        set({ kind: 'new', agent: a.agent, ...initialLaunchChoice(a.choices), folder: pick?.kind === 'new' && pick.folder ? pick.folder : firstProject ? { project_id: firstProject } : null })
+                      }
+                      data-super-runs-new={a.agent}
+                    >
+                      <HostMark host={a.agent} />
+                      <span className="ib-pmi-l">{a.name}</span>
+                      {tick(pick?.kind === 'new' && pick.agent === a.agent)}
+                    </Menu.Item>
+                  ))}
+                  {blocked.map((n) => (
+                    <Menu.Item key={n.agent} className="ib-pmi sp-mi" disabled label={n.name} data-super-runs-blocked={n.agent}>
+                      <HostMark host={n.agent} />
+                      <span className="sp-mi-t">
+                        <span>{n.name}</span>
+                        <span>{inboxLaunchNotReadyWords({ agent: n.name, code: n.code, machine: null, overSsh: n.over_ssh === true }).line}</span>
+                      </span>
+                    </Menu.Item>
+                  ))}
+                </Menu.Group>
+              )}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+      {pick?.kind === 'new' && (
+        <span className="sp-runs-more">
+          <span className="sp-runs-sep" aria-hidden="true" />
+          {startsIn && (
+            <span className="sp-runs-at">
+              <StartsInButton id={startId} open={startOpen} className="sp-pv" onToggle={() => setStartOpen((was) => !was)} />
+              {startOpen && (
+                <StartsInMenu
+                  rows={startInRows(startsIn, pick.agent, null)}
+                  chosen={startId}
+                  place={startProject ? startInPlace(startId, startProject, home) : null}
+                  places={NO_PLACES}
+                  phone={popup.phone}
+                  onPick={(id) => {
+                    setStartOpen(false);
+                    set({ ...pick, start_in: id });
+                  }}
+                  onClose={() => setStartOpen(false)}
+                />
+              )}
+            </span>
+          )}
+          {offered && (
+            <span className="sp-runs-at">
+              <LaunchChoiceButton choice={choice} choices={choices!} open={choiceOpen} className="sp-pv" onToggle={() => setChoiceOpen((was) => !was)} />
+              {choiceOpen && <LaunchChoiceMenu choice={choice} choices={choices!} phone={popup.phone} onClose={() => setChoiceOpen(false)} onChoice={(next) => set({ ...pick, model: next.model, effort: next.effort })} />}
+            </span>
+          )}
+          <span className="sp-runs-at">
+            <button type="button" className="sp-pv" aria-haspopup="true" aria-expanded={folderOpen} disabled={!launch} onClick={() => setFolderOpen((was) => !was)} data-super-value="folder">
+              <span className="sp-pv-t">{folderWords(pick.folder, model)}</span>
+              <Icon name="chevD" size={12} />
+            </button>
+            {folderOpen && launch && (
+              <FolderMenu
+                projects={launch.projects}
+                selected={pick.folder && 'scratch' in pick.folder ? SCRATCH_PICK : pick.folder && 'project_id' in pick.folder ? pick.folder.project_id : null}
+                home={home}
+                phone={popup.phone}
+                onPick={(picked) => {
+                  setFolderOpen(false);
+                  set({ ...pick, folder: { project_id: picked.id } });
+                }}
+                onFolder={(path) => {
+                  setFolderOpen(false);
+                  set({ ...pick, folder: { path } });
+                }}
+                folderPicked={pick.folder && 'path' in pick.folder ? { folder: tildePath(pick.folder.path, home), machine: null } : null}
+                scratch={scratch}
+                onScratch={() => {
+                  setFolderOpen(false);
+                  set({ ...pick, folder: { scratch: true } });
+                }}
+                onClose={() => setFolderOpen(false)}
+              />
+            )}
+          </span>
+        </span>
+      )}
+      {note && (
+        <span className="sp-note sp-bad" data-super-reader-state={state?.state}>
+          {note}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** "Bring me": the person's words, and three starting points that add a sentence to them. */
+export function BringMeValue({ text, set, labelledBy }: { text: string; set: (text: string) => void; labelledBy: string }) {
+  const add = (words: string) => {
+    if (text.includes(words)) return;
+    set(text.trim() ? `${text.trim()} ${words}` : words);
+  };
+  return (
+    <div className="sp-bring">
+      <textarea className="sp-bring-in" rows={2} value={text} aria-labelledby={labelledBy} onChange={(e) => set(e.target.value)} data-super-bring="" />
+      <span className="sp-bring-starts">
+        {W.bringStarts.map((s) => (
+          <button key={s.label} type="button" className="sp-pv sp-quiet" onClick={() => add(s.words)} data-super-bring-start={s.label}>
+            <Icon name="plus" size={12} />
+            {s.label}
+          </button>
+        ))}
+      </span>
+    </div>
+  );
+}

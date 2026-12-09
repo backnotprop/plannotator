@@ -15,6 +15,7 @@ import type { SuperDryRunResult, SuperPollResult } from './superTypes';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { superOnNow, useSuperOn } from './superOn';
+import { curateSupportedOf, type CurateInput } from './curateApi';
 
 /** One super thread as the server lists it (inbox-super.ts `InboxSuperRow`): a record with triggers, and its counts. */
 export type SuperRecord = InboxScheduledThread & { counts?: InboxSuperCountEntry };
@@ -31,20 +32,24 @@ export interface SuperSnapshot {
   /** Each super thread's counts by id: the read's, then each `super-counts` frame's changed entries. */
   counts: Counts;
   error: string | null;
+  /** The server reads events with an agent (`modes` has `needs_me`, curateApi.ts): only then is "An agent curates" offered. */
+  curate: boolean;
 }
 
-/** What the dialog sends (`POST /api/inbox/super`, `POST /api/inbox/super/:id`). Step 1: `reach` is `every` only (the server refuses `needs_me`). */
-export interface SuperInput {
+/**
+ * What the dialog sends (`POST /api/inbox/super`, `POST /api/inbox/super/:id`): `reach: every`, or the agent mode's
+ * fields (curateApi.ts `CurateInput`) while the server says it reads events with an agent.
+ */
+export type SuperInput = {
   name: string;
-  triggers: { kind: 'github'; repos?: string[]; reasons?: string[] }[];
-  reach: 'every';
+  triggers: ({ kind: 'github'; repos?: string[]; reasons?: string[] } | { kind: 'composio'; toolkit: string; toolkit_name?: string; triggers: string[] })[];
   grouping: InboxSuperGrouping;
   icon?: string;
   enabled?: boolean;
-}
+} & ({ reach: 'every' } | CurateInput);
 
 const NO_COUNTS: Counts = {};
-const EMPTY: SuperSnapshot = { records: null, github: null, counts: NO_COUNTS, error: null };
+const EMPTY: SuperSnapshot = { records: null, github: null, counts: NO_COUNTS, error: null, curate: false };
 let snap: SuperSnapshot = EMPTY;
 let reading: Promise<void> | null = null;
 let again = false;
@@ -58,7 +63,7 @@ const emit = (next: Partial<SuperSnapshot>) => {
   for (const listener of [...listeners]) listener();
 };
 
-type ListWire = { super?: SuperRecord[]; counts?: Record<string, InboxSuperCountEntry>; sources?: { github?: SuperGitHub } };
+type ListWire = { super?: SuperRecord[]; counts?: Record<string, InboxSuperCountEntry>; sources?: { github?: SuperGitHub }; modes?: unknown };
 
 /** Read the records (one read at a time; a call during a read reads once more after it). */
 export function readSuperThreads(): Promise<void> {
@@ -69,7 +74,7 @@ export function readSuperThreads(): Promise<void> {
   reading = (async () => {
     try {
       const wire = await get<ListWire>(inboxUrl('/super'));
-      emit({ records: wire.super ?? [], github: wire.sources?.github ?? null, counts: { ...snap.counts, ...(wire.counts ?? {}) }, error: null });
+      emit({ records: wire.super ?? [], github: wire.sources?.github ?? null, counts: { ...snap.counts, ...(wire.counts ?? {}) }, error: null, curate: curateSupportedOf(wire) });
     } catch (error) {
       emit({ error: error instanceof Error ? error.message : String(error) });
     } finally {
