@@ -97,14 +97,16 @@ function serve() {
   }) as typeof fetch;
 }
 
-async function mount(fileId: string) {
+/** `view`: the view the address names; a tile on the Artifacts page names none. */
+async function mount(fileId: string, named: 'side' | 'none' = 'side') {
+  const view = named === 'side' ? 'side' : undefined;
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
     root.render(
       <div className="pn-inbox">
-        <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={{ id: fileId, version: 'current', focus: null, view: 'side' }} onOpenFile={() => {}} onOpenGuide={() => {}} />
+        <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={{ id: fileId, version: 'current', focus: null, view }} onOpenFile={() => {}} onOpenGuide={() => {}} />
       </div>,
     );
   });
@@ -141,6 +143,22 @@ test.skipIf(!hasDom)('while the files are read, the thread already has its colum
   expect(threadSection()).toBe(section);
   expect(threadSection()!.classList.contains('ib-withfile')).toBe(true);
   expect(message()).toBe(article);
+});
+
+test.skipIf(!hasDom)('a picture the text shows opens full screen: its held place is the full-screen box from the first frame', async () => {
+  // The kind the message carries says the view before the files are read (an image the text shows opens full screen).
+  const picture = { ...NOTES, id: 'att_01K7PENDINGPANEPICTUREPI01', name: 'choice-1.png', path: '/work/harbor/choice-1.png', kind: 'image', ref: 'choice-1.png' };
+  (MESSAGE as unknown as { inline_images: unknown[] }).inline_images = [picture];
+  try {
+    serve();
+    await mount(picture.id, 'none');
+    await until(() => message() !== null, 'the message');
+    const held = document.querySelector('[data-file-pending]');
+    expect(held?.classList.contains('ib-full')).toBe(true);
+    expect(threadSection()!.classList.contains('ib-withfile')).toBe(true);
+  } finally {
+    delete (MESSAGE as unknown as { inline_images?: unknown[] }).inline_images;
+  }
 });
 
 test.skipIf(!hasDom)('a file this thread does not carry holds no column: the thread stays as it was', async () => {
