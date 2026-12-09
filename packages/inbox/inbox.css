@@ -7204,7 +7204,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-hold { color: var(--muted-foreground); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
 /* A question's thing to look at, open beside it in the dialog (decisions/DecisionLook.tsx); above the card on a phone. */
-.ib-dm-look { flex: 0 0 48%; min-width: 0; display: flex; flex-direction: column; background: color-mix(in oklab, var(--muted) 55%, var(--card)); }
+.ib-dm-look { position: relative; flex: 0 0 48%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: color-mix(in oklab, var(--muted) 55%, var(--card)); }
 .ib-dm-look-bar { flex: none; display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 6px 8px 6px 14px; box-sizing: border-box; }
 .ib-dm-look-kind { flex: none; display: inline-grid; place-items: center; width: 20px; color: var(--muted-foreground); }
 .ib-dm-look-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; font-size: var(--ib-fs-13, 13px); line-height: 1.35; }
@@ -7217,7 +7217,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-look-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (pointer: coarse) { .ib-dm-look-btn { width: 44px; height: 44px; } }
 .ib-dm-look-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 14px 14px; overflow: auto; }
-.ib-dm-look-media { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; }
+.ib-dm-look-media { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; }
 .ib-dm-look-img { max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; border-radius: 8px; }
 .ib-dm-look-text { margin: 0; flex: 1 1 auto; min-width: 0; overflow: auto; padding: 12px 14px; border-radius: 8px; background: var(--card); font: 12.5px/1.55 var(--font-mono, ui-monospace, monospace); white-space: pre; color: var(--foreground); }
 .ib-dm-look-doc { flex: 1 1 auto; overflow: auto; padding: 12px 16px; border-radius: 8px; background: var(--card); }

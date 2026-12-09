@@ -56,7 +56,7 @@ interface QuestionLooksProps {
 }
 
 const ROW =
-  '-mx-1.5 flex min-h-8 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2.5 rounded-md border-0 bg-transparent px-1.5 py-1 text-left no-underline hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:min-h-11';
+  '-mx-1.5 flex min-h-8 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2.5 rounded-md border-0 px-1.5 py-1 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:min-h-11';
 const ROW_OPEN = 'bg-[var(--ib-sel,var(--muted))] hover:bg-[var(--ib-sel-hover,var(--muted))]';
 
 export function QuestionLooks({ looks, pictureSrc, onImageClick, inline }: QuestionLooksProps) {
@@ -82,7 +82,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, inline }: Quest
               </span>
             </>
           );
-          const cls = [ROW, open && ROW_OPEN].filter(Boolean).join(' ');
+          const cls = `${ROW} ${open ? ROW_OPEN : 'bg-transparent hover:bg-muted'}`;
           const picture = look.kind === 'image' ? pictureSrc(look.src) : null;
           const resolved = !WEB_RE.test(look.src) && resolveLink && matchLink(look.src) ? resolveLink(look.src) : null;
           const opensHere = !!host?.open;
@@ -96,7 +96,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, inline }: Quest
           } else if (!opensHere && !(picture && onImageClick) && resolved?.kind === 'unavailable') {
             row = (
               <Tip content={resolved.title}>
-                <span className={`${cls} hover:bg-transparent`} data-question-look={kind} data-question-look-unavailable="">
+                <span className={`${ROW} bg-transparent`} data-question-look={kind} data-question-look-unavailable="">
                   {words}
                 </span>
               </Tip>

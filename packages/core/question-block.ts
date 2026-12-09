@@ -449,7 +449,8 @@ function splitAssumptions(value: string): string[] {
 const SHOWS_IMAGE_RE = /^!\[([^\]\n]*)\]\(([^)\n]+)\)\.?$/;
 const SHOWS_LINK_RE = /^\[([^\]\n]+)\]\(([^)\n]+)\)\.?$/;
 // A `Shows:` value with words after its picture or link (its reason), after a dash, an en or em dash, a colon or a space.
-const SHOWS_WHY_TAIL = String.raw`\.?(?:\s*[—–:]\s*|\s+-{1,2}\s+|\s+)(\S.*)$`;
+// (The em and en dash by code, so the packed window keeps to ASCII outside regular expressions.)
+const SHOWS_WHY_TAIL = String.raw`\.?(?:\s*[${String.fromCharCode(0x2014, 0x2013)}:]\s*|\s+-{1,2}\s+|\s+)(\S.*)$`;
 const SHOWS_IMAGE_WHY_RE = new RegExp(String.raw`^!\[([^\]\n]*)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
 const SHOWS_LINK_WHY_RE = new RegExp(String.raw`^\[([^\]\n]+)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
 // A moment in a reason: `0:42`, `12:05`, `1:05:10` (not part of a longer run of digits and colons).
