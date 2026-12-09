@@ -20,7 +20,7 @@ export interface StartsInPlaces {
 }
 
 /** A runtime's own logo (Orca's, Rex's, T3 Code's); the background has none: its name alone, its slot empty. */
-function StartInLogo({ id }: { id: InboxStartIn }) {
+export function StartInLogo({ id }: { id: InboxStartIn }) {
   if (id === 't3') return <T3Icon className="ib-cp-sinlogo" />;
   if (id === 'orca') return <OrcaIcon className="ib-cp-sinlogo" />;
   if (id === 'rex') return <AppIcon id="rex" className="ib-cp-sinlogo" />;

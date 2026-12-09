@@ -18,8 +18,8 @@ import { inboxHostName } from '@plannotator/core/inbox-types';
 import type { ComposeSessionsModel } from '../api';
 import { LaunchChoiceButton, LaunchChoiceMenu } from '../compose/LaunchChoiceMenu';
 import { FolderMenu } from '../compose/FolderMenu';
-import { StartsInButton, StartsInMenu, type StartsInPlaces } from '../compose/StartsIn';
-import { startInDefault, startInOffered, startInPlace, startInRows } from '../compose/startIn';
+import { StartInLogo } from '../compose/StartsIn';
+import { START_IN_NAMES, startInDefault, startInOffered, startInRows } from '../compose/startIn';
 import { SCRATCH_PICK, composeTargets, hostLabel } from '../compose/model';
 import { composeSessionName, isCloudTarget } from '../compose/sessionNames';
 import { tildePath } from '../format';
@@ -28,9 +28,6 @@ import { curateServer, type CurateReaderState, type ReaderPick } from './curateA
 import { SUPER_WORDS as W } from './words';
 
 type Popup = { portal: HTMLElement | null; phone: boolean };
-
-/** "Starts in"'s right column with nothing of a runtime's own list to choose: the place it starts in is the folder's. */
-const NO_PLACES: StartsInPlaces = { picked: null, canChoose: false, read: null, choose: () => {}, back: () => {}, pick: () => {} };
 
 /** New message's read (running sessions and what can start here), once per dialog. */
 function useCurateSessions(): ComposeSessionsModel | null {
@@ -80,6 +77,10 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
     const name = composeSessionName(t, null);
     return `${t.project.name}${name ? ` · ${name}` : ''}${t.place ? ` · Runs in ${t.place.line}` : ''}`;
   };
+  // Where a new agent starts (New message's "Starts in"): a group in this menu, offered only where this computer can
+  // start it more than one way; a place besides the background shows as its logo after the agent's name.
+  const startsIn = pick?.kind === 'new' && startInOffered(launch?.start_in, pick.agent) ? launch!.start_in! : null;
+  const startId = pick?.kind === 'new' ? (pick.start_in ?? startInDefault(launch?.start_in, pick.agent)) : 'inbox';
   const value =
     pick?.kind === 'session' ? (
       <>
@@ -92,6 +93,12 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
       <>
         <HostMark host={pick.agent} />
         <span className="sp-pv-t">{popup.phone ? W.newPer(agentName(pick.agent)) : W.newFor(agentName(pick.agent))}</span>
+        {startsIn && startId !== 'inbox' && (
+          <span className="sp-pv-at" data-super-starts-in-value={startId}>
+            <StartInLogo id={startId} />
+            <span className="ib-sr">{W.startsInPlace(START_IN_NAMES[startId])}</span>
+          </span>
+        )}
       </>
     ) : (
       <span className="sp-pv-t sp-dim">{W.runsAsPick}</span>
@@ -101,11 +108,6 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
   const offered = !!choices && (choices.models.length > 0 || choices.efforts.length > 0);
   const choice = pick?.kind === 'new' ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) } : {};
   const scratch = launch?.scratch && pick?.kind === 'new' ? { folder: tildePath(launch.scratch.root, home), root: tildePath(launch.scratch.root, home), trusted: true, agentName: agentName(pick.agent) } : null;
-  // Where a new agent starts (New message's "Starts in"): offered only where this computer can start it more than one way.
-  const [startOpen, setStartOpen] = useState(false);
-  const startsIn = pick?.kind === 'new' && startInOffered(launch?.start_in, pick.agent) ? launch!.start_in! : null;
-  const startId = pick?.kind === 'new' ? (pick.start_in ?? startInDefault(launch?.start_in, pick.agent)) : 'inbox';
-  const startProject = pick?.kind === 'new' && pick.folder && 'project_id' in pick.folder ? (launch?.projects.find((p) => p.id === (pick.folder as { project_id: string }).project_id) ?? null) : null;
   const note =
     state?.state === 'ended' ? W.readerEnded : state?.state === 'cant_start' && pick?.kind === 'new' ? W.readerCantStart(inboxLaunchNotReadyWords({ agent: agentName(pick.agent), code: state.code ?? 'unknown', machine: null }).line) : null;
   return (
@@ -162,6 +164,25 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
                   ))}
                 </Menu.Group>
               )}
+              {startsIn && pick?.kind === 'new' && (
+                <>
+                  <Menu.Separator className="ib-pm-sep" />
+                  <Menu.Group>
+                    <Menu.GroupLabel className="ib-pm-glabel">{W.startsIn}</Menu.GroupLabel>
+                    {startInRows(startsIn, pick.agent, null).map((row) => (
+                      <Menu.Item key={row.id} className="ib-pmi sp-mi" disabled={row.off} label={row.name} onClick={() => set({ ...pick, start_in: row.id })} data-super-starts-in={row.id}>
+                        <span className="sp-mi-mk" aria-hidden="true">
+                          <StartInLogo id={row.id} />
+                        </span>
+                        <span className="ib-pmi-l">
+                          {row.name} {row.note && <span className="sp-dim">{row.note}</span>}
+                        </span>
+                        {tick(row.id === startId)}
+                      </Menu.Item>
+                    ))}
+                  </Menu.Group>
+                </>
+              )}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
@@ -169,25 +190,6 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
       {pick?.kind === 'new' && (
         <span className="sp-runs-more">
           <span className="sp-runs-sep" aria-hidden="true" />
-          {startsIn && (
-            <span className="sp-runs-at">
-              <StartsInButton id={startId} open={startOpen} className="sp-pv" onToggle={() => setStartOpen((was) => !was)} />
-              {startOpen && (
-                <StartsInMenu
-                  rows={startInRows(startsIn, pick.agent, null)}
-                  chosen={startId}
-                  place={startProject ? startInPlace(startId, startProject, home) : null}
-                  places={NO_PLACES}
-                  phone={popup.phone}
-                  onPick={(id) => {
-                    setStartOpen(false);
-                    set({ ...pick, start_in: id });
-                  }}
-                  onClose={() => setStartOpen(false)}
-                />
-              )}
-            </span>
-          )}
           {offered && (
             <span className="sp-runs-at">
               <LaunchChoiceButton choice={choice} choices={choices!} open={choiceOpen} className="sp-pv" onToggle={() => setChoiceOpen((was) => !was)} />

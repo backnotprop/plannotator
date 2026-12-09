@@ -187,6 +187,35 @@ test.skipIf(!hasDom)('Start watching waits for both rows, a starting point fills
   expect('model' in sent).toBe(false);
 });
 
+test.skipIf(!hasDom)('"Starts in" is a group in Runs as’s menu, not another control on the row, and its pick is sent', async () => {
+  const launch = SESSIONS.launch!;
+  SESSIONS.launch = { ...launch, start_in: { default: 'inbox', places: [{ id: 'orca', agents: ['claude-code'], here: true }, { id: 't3', agents: ['codex'], here: true }] } };
+  try {
+    adoptSuperOn(true);
+    await openNew();
+    await click(agentCard());
+    await click($('[data-super-source="github"]'));
+    await click($('[data-super-value="runs-as"]'));
+    // Before a new agent is picked there is nothing to start anywhere.
+    expect($('[data-super-starts-in]')).toBeNull();
+    await click($('[data-super-runs-new="claude-code"]'));
+    // The row: the value, model · effort and the folder; no Starts in button of its own.
+    expect($('.sp-runs [data-compose-starts-in]')).toBeNull();
+    expect($('[data-super-starts-in-value]')).toBeNull();
+    await click($('[data-super-value="runs-as"]'));
+    // Only where this agent can start: the background and Orca (T3 Code takes only Codex here).
+    expect($$('[data-super-starts-in]').map((el) => el.getAttribute('data-super-starts-in'))).toEqual(['inbox', 'orca']);
+    expect($('[data-super-menu="runs-as"]')!.contains($('[data-super-starts-in="orca"]'))).toBe(true);
+    await click($('[data-super-starts-in="orca"]'));
+    expect($('[data-super-starts-in-value]')?.getAttribute('data-super-starts-in-value')).toBe('orca');
+    await click($(`[data-super-bring-start="${W.bringStarts[1]!.label}"]`));
+    await click($('[data-super-save]'));
+    expect(posted()[0]!.start_in).toBe('orca');
+  } finally {
+    SESSIONS.launch = launch;
+  }
+});
+
 test.skipIf(!hasDom)('a running session is sent as the reader, with no new agent fields', async () => {
   adoptSuperOn(true);
   await openNew();

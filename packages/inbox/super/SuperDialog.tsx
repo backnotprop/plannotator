@@ -20,7 +20,8 @@ import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, u
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
-import { AppLine, AppMark } from './AppParts';
+import { AppLine } from './AppParts';
+import { SuperMark } from './rowLook';
 import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { readerPickOf, readerStateOf } from './curateApi';
 import { SuperLately } from './SuperLately';
@@ -117,7 +118,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
       <div className="sp-nh sp-nh2">
         <div className="sp-nh-main">
           <div className="sp-nh-title">
-            {draft.app ? <span className="sp-icon sp-app-icon"><AppMark slug={draft.app.slug} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
+            {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
             <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
           </div>
           {draft.app ? <AppLine app={draft.app} connected={true} /> : <SuperGitHubLine github={github} record={record} />}

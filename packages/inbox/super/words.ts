@@ -20,6 +20,9 @@ export const SUPER_WORDS = {
   runningNow: 'Running now',
   newEach: 'A new agent for each event',
   newFor: (agent: string) => `New ${agent} for each event`,
+  // New message's own words for where a new agent starts (compose/StartsIn.tsx), as a group in Runs as's menu.
+  startsIn: 'Starts in',
+  startsInPlace: (place: string) => `, starts in ${place}`,
   newPer: (agent: string) => `New ${agent} per event`,
   inFolder: (folder: string) => `in ${folder}`,
   pickFolder: 'Pick a folder',

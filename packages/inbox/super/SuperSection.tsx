@@ -14,7 +14,7 @@ import { storage } from '@plannotator/ui/utils/storage';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { useListFilter } from '../listFilter';
-import { SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
+import { recordApp, SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
@@ -54,7 +54,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const shown = filter.supers ?? [];
   const list: SuperRowStats[] = useMemo(() => {
     if (!records) return [...stats.values()];
-    return records.map((r) => stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 });
+    return records.map((r) => {
+      const { toolkit, name } = recordApp(r);
+      const s = stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 };
+      return toolkit && !s.toolkit ? { ...s, toolkit, toolkit_name: name } : s;
+    });
   }, [records, stats]);
   const fresh = [...stats.values()].filter((s) => s.unread > 0).length;
   const toggle = (superId: string) => {
@@ -99,7 +103,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 data-super-row={s.id}
               >
                 <span className="sp-side-mk" aria-hidden="true">
-                  <SuperMark source={s.source} icon={s.icon} size={phone ? 18 : 15} />
+                  <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}

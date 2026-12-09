@@ -13,7 +13,7 @@ import type { InboxListRow, InboxListRowSuper, InboxSuperEventMeta } from '@plan
 import { useSuperOn } from './superOn';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { isSourceMarkId, SOURCE_MARK_IDS, SOURCE_NAMES, sourceMark, type SourceMarkId } from '@plannotator/ui/components/icons/SourceMarks';
-import { Icon, type IconName } from '../icons';
+import { AppLogo, LetterTile } from './AppLogo';
 
 /** A drawn row that `superLook` marked: the field is the window's own (no server sends it), so a memoized row that compares rows by value draws again when the switch turns. */
 type SuperLookRow = InboxListRow & { super_look?: true };
@@ -38,25 +38,44 @@ export function superLook(row: InboxListRow, on: boolean): InboxListRow {
 /** The super thread a drawn row belongs to (only a row `superLook` marked, so only while the switch is on). */
 export const superOf = (row: InboxListRow): InboxListRowSuper | undefined => ((row as SuperLookRow).super_look ? row.super : undefined);
 
+/** The mark's inputs: a super thread's source, its picked icon, and the Composio app it watches (slug, name). */
+export interface SuperMarkOf {
+  source?: string | null;
+  icon?: string | null;
+  toolkit?: string | null;
+  name?: string | null;
+  /** The app list's answer: false when the app has no logo (no request is made). */
+  logo?: boolean;
+}
+
 /**
  * The mark of a super thread: the logo the person picked for it (another source's), else its source's own logo, else
- * a neutral globe (a source without a mark). An icon that names no source (an older generic pick) counts as none.
+ * the Composio app's own logo (AppLogo.tsx: the server's cached logo over a letter tile), else a letter tile. Never a
+ * generic glyph. An icon that names no source (an older generic pick) counts as none.
  */
-export function SuperMark({ source, icon, size = 14 }: { source?: string | null; icon?: string | null; size?: number }) {
-  return sourceMark(isSourceMarkId(icon) ? icon : source, { size }) ?? <Icon name={NEUTRAL_MARK} size={size} />;
+export function SuperMark({ source, icon, toolkit, name, logo, size = 14 }: SuperMarkOf & { size?: number }) {
+  const own = isSourceMarkId(icon) ? icon : isSourceMarkId(source) ? source : isSourceMarkId(toolkit) ? toolkit : null;
+  if (own) return sourceMark(own, { size });
+  if (toolkit) return <AppLogo slug={toolkit} name={name} size={size} logo={logo} />;
+  return <LetterTile seed={source ?? name ?? ''} name={name} size={size} />;
 }
-const NEUTRAL_MARK: IconName = 'globe';
+
+/** The Composio app a super thread record watches, for its mark. */
+export const recordApp = (record: { triggers?: readonly { kind: string; toolkit?: string; toolkit_name?: string }[] } | null | undefined): { toolkit?: string; name?: string } => {
+  const app = record?.triggers?.find((t) => t.kind === 'composio');
+  return app?.toolkit ? { toolkit: app.toolkit, name: app.toolkit_name ?? app.toolkit } : {};
+};
 
 /**
  * A super thread event's mark at the head of its message (parts/MessageHead.tsx), in the agents' mark box: drawn only
  * for a message the server wrote as a super thread's event (`super_event`) while the switch is on, so an agent whose
  * host happens to be named "github" keeps its ordinary mark. Off: `otherwise`, the mark it had before.
  */
-export function SuperMessageMark({ event, otherwise }: { event: Pick<InboxSuperEventMeta, 'source' | 'icon'>; otherwise: ReactNode }) {
+export function SuperMessageMark({ event, otherwise }: { event: Pick<InboxSuperEventMeta, 'source' | 'icon' | 'toolkit' | 'toolkit_name'>; otherwise: ReactNode }) {
   if (!useSuperOn()) return otherwise;
   return (
     <span className="ib-mk ib-big" data-super-mark={event.source}>
-      {sourceMark(isSourceMarkId(event.icon) ? event.icon : event.source) ?? <Icon name={NEUTRAL_MARK} />}
+      <SuperMark source={event.source} icon={event.icon} toolkit={event.toolkit} name={event.toolkit_name} size={17} />
     </span>
   );
 }
@@ -66,8 +85,8 @@ export function SuperTile({ row }: { row: InboxListRow }) {
   const s = superOf(row);
   if (!s) return null;
   return (
-    <span className="sp-tile" role="img" aria-label={superSourceName(s.source) ?? 'Super thread'} data-super-tile={s.source ?? ''}>
-      <SuperMark source={s.source} icon={s.icon} size={13} />
+    <span className="sp-tile" role="img" aria-label={superSourceName(s.source) ?? s.toolkit_name ?? 'Super thread'} data-super-tile={s.source ?? ''}>
+      <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={s.toolkit && !isSourceMarkId(s.toolkit) ? 16 : 13} />
     </span>
   );
 }
@@ -90,6 +109,9 @@ export interface SuperRowStats {
   name: string;
   source?: string;
   icon?: string;
+  /** The Composio app it watches (slug, name), for its mark. */
+  toolkit?: string;
+  toolkit_name?: string;
   /** Rows of this super thread drawn bold (`unread`). */
   unread: number;
   /** Events in its rows that last changed today. */
@@ -107,7 +129,7 @@ export function superRowStats(rows: readonly InboxListRow[], dayStart: number): 
     if (!s) continue;
     let stats = out.get(s.id);
     if (!stats) {
-      stats = { id: s.id, name: s.name ?? 'Super thread', ...(s.source ? { source: s.source } : {}), ...(s.icon ? { icon: s.icon } : {}), unread: 0, today: 0 };
+      stats = { id: s.id, name: s.name ?? 'Super thread', ...(s.source ? { source: s.source } : {}), ...(s.icon ? { icon: s.icon } : {}), ...(s.toolkit ? { toolkit: s.toolkit, toolkit_name: s.toolkit_name ?? s.toolkit } : {}), unread: 0, today: 0 };
       out.set(s.id, stats);
     }
     if (row.unread) stats.unread += 1;

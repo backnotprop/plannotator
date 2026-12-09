@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
-import { SuperMark } from './rowLook';
+import { recordApp, SuperMark } from './rowLook';
 import { useSuperRecord } from './superStore';
 import { bringQuiet } from './QuietBand';
 import { openQuietEntry, useQuietOpen } from './quietList';
@@ -45,7 +45,7 @@ export function QuietPane() {
       <div className="ib-pbody">
         <div className="sp-qev">
           <span className="sp-qmk" aria-hidden="true">
-            <SuperMark source={entry.source} icon={record?.icon} size={16} />
+            <SuperMark source={entry.source} icon={record?.icon} {...recordApp(record)} size={16} />
           </span>
           <span className="sp-qwho" dir="auto">
             <b>{entry.who ?? record?.name ?? ''}</b>

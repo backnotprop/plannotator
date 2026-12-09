@@ -194,6 +194,17 @@ p.sp-tried { margin-top: -6px; }
 .sp-runs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; min-width: 0; }
 .sp-runs .sp-pv .ib-hostmark, .sp-runs .sp-pv > .ib-mk { flex: none; }
 .sp-runs-more { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 2px; }
+/* One line at the dialog's width: the value gives way (its name cut with "…"), never a second line; "Starts in" is a
+   group in its menu, a place besides the background a logo after the name. */
+@media (min-width: 641px) {
+  .sp-runs:not(:has(> .sp-note)) { flex-wrap: nowrap; }
+  .sp-runs > .sp-pv { flex: 0 1 auto; min-width: 0; }
+  .sp-runs-more { flex: none; flex-wrap: nowrap; }
+}
+.sp-pv-at { display: inline-flex; flex: none; align-items: center; }
+.sp-pv-at > svg { width: 14px; height: 14px; }
+.sp-mi-mk { display: inline-grid; place-items: center; width: 16px; height: 20px; flex: none; }
+.sp-mi-mk > svg { width: 15px; height: 15px; }
 .sp-runs-sep { flex: none; width: 1px; height: 16px; margin: 0 8px 0 6px; background: var(--border); }
 .sp-runs-more .sp-pv { margin-left: 0; }
 .sp-runs-at { position: relative; display: inline-flex; }
@@ -227,7 +238,12 @@ p.sp-tried { margin-top: -6px; }
 .sp-bring-starts { display: flex; flex-wrap: wrap; column-gap: 10px; }
 .sp-bring-starts > .sp-pv { margin-left: -8px; }
 .sp-lately { display: flex; gap: 16px; }
-.sp-app-mk { display: block; flex: none; border-radius: 4px; object-fit: contain; }
+/* An app's logo (AppLogo.tsx): a fixed box; its letter tile until the image is ready, then the image alone. */
+.sp-applogo { position: relative; display: inline-grid; place-items: center; flex: none; border-radius: 22%; overflow: hidden; background: oklch(0.56 0.11 var(--sp-hue)); color: #fff; font-weight: 650; line-height: 1; vertical-align: middle; }
+.sp-applogo.sp-ready { background: none; }
+.sp-applogo-l { font-size: inherit; }
+.sp-applogo-i { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+.sp-applogo.sp-ready > .sp-applogo-i { opacity: 1; }
 .sp-new .sp-app-icon { display: inline-grid; place-items: center; width: 30px; padding: 0; border-radius: 7px; }
 @media (max-width: 640px) {
   /* A phone shows one screen at a time: an open quiet entry covers the list as an open thread does (inbox.css). */

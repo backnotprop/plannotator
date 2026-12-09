@@ -11,7 +11,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { InboxSuperEventMeta } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
-import { SuperMark, todayStart } from './rowLook';
+import { recordApp, SuperMark, todayStart } from './rowLook';
 import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
 import { pollSuperThread, useSuperCounts, useSuperRecord, useSuperThreads } from './superStore';
@@ -43,12 +43,13 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const today = counts?.today ?? own;
   const name = record?.name ?? meta.name ?? W.loading;
   const icon = record ? record.icon : meta.icon;
+  const app = meta.toolkit ? { toolkit: meta.toolkit, name: meta.toolkit_name ?? meta.toolkit } : recordApp(record);
   const failed = lastCheckSays(counts?.last_error_code, github);
-  if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
+  if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} {...app} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
   return (
     <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} data-super-top={meta.super_id}>
       <span className="sp-top-mk" aria-hidden="true">
-        <SuperMark source={meta.source} icon={icon} size={15} />
+        <SuperMark source={meta.source} icon={icon} {...app} size={15} />
       </span>
       <b dir="auto">{name}</b>
       <span className="sp-top-d">

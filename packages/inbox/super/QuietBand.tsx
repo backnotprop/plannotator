@@ -21,7 +21,7 @@ import { GroupBand } from '../components/GroupBand';
 import { useListFilter } from '../listFilter';
 import { readRoute } from '../app/route';
 import { hashOf } from '../app/writeRoute';
-import { SuperMark } from './rowLook';
+import { recordApp, SuperMark } from './rowLook';
 import { useSuperOn } from './superOn';
 import { useSuperCounts, useSuperThreads, type SuperRecord } from './superStore';
 import { openSuperDialog } from './dialogState';
@@ -184,7 +184,7 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
                 <div className="ib-l1">
                   <span className="ib-from sp-qfrom">
                     <span className="ib-atile" aria-hidden="true">
-                      <SuperMark source={entry.source} icon={record.icon} size={14} />
+                      <SuperMark source={entry.source} icon={record.icon} {...recordApp(record)} size={14} />
                     </span>
                     <span className="ib-p" dir="auto">
                       {record.name}

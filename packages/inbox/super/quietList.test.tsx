@@ -25,7 +25,7 @@ const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {})
 const { setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) as typeof import('./curateApi');
 const { NO_LIST_FILTER, resetListFilterForTests, writeListFilter } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
 
-const ENTRY: QuietEntry = { id: 'q1', source: 'zendesk', title: 'How do I change my invoice email?', body: 'Bob Tully asks.', who: 'Bob Tully', where: 'Billing', at: new Date().toISOString(), why: 'A how-to the help page answers.', by: { agent: 'claude-code', name: 'Claude Code' } };
+const ENTRY: QuietEntry = { id: 'q1', source: 'composio', title: 'How do I change my invoice email?', body: 'Bob Tully asks.', who: 'Bob Tully', where: 'Billing', at: new Date().toISOString(), why: 'A how-to the help page answers.', by: { agent: 'claude-code', name: 'Claude Code' } };
 const record = (id: string, reach: 'every' | 'needs_me') => ({ id, name: id === 'sch_cur' ? 'Support tickets' : 'Sentry errors', triggers: [{ kind: 'composio', toolkit: 'zendesk', triggers: ['T'] }], reach, ...(reach === 'needs_me' ? { reader: { kind: 'new' }, agent: 'claude-code', folder: { scratch: true }, prompt: 'Money.' } : {}) });
 
 let root: Root | null = null;

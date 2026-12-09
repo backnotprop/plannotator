@@ -25,7 +25,13 @@ import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
 import { readComposioApps } from './composioApps';
-import { AppLine, AppMark } from './AppParts';
+import { AppLine } from './AppParts';
+
+/** What the app list says of an app's logo: false when it has none (no request), unknown when the list does not name it. */
+const logoKnown = (apps: readonly InboxComposioToolkit[], slug: string): boolean | undefined => {
+  const app = apps.find((a) => a.slug === slug);
+  return app ? !!app.logo : undefined;
+};
 import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
 
@@ -227,7 +233,7 @@ export function NewSuperThread() {
               </button>
               <div className="sp-nh-main">
                 <div className="sp-nh-title">
-                  {draft.app ? <span className="sp-icon sp-app-icon"><AppMark slug={draft.app.slug} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
+                  {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} logo={logoKnown(apps, draft.app.slug)} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
                   <input id={`${id}-t`} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
                 </div>
                 {draft.app ? <AppLine app={draft.app} connected={apps.find((a) => a.slug === draft.app!.slug)?.connected ?? null} /> : <SuperGitHubLine github={github} record={null} />}
@@ -265,7 +271,7 @@ function AppCard({ app, pick }: { app: InboxComposioToolkit; pick: () => void })
   return (
     <button type="button" className="sp-src" onClick={pick} data-super-source={`app:${app.slug}`} data-super-pick={`app:${app.slug}`}>
       <span className="sp-src-mk" aria-hidden="true">
-        <AppMark slug={app.slug} size={22} />
+        <SuperMark toolkit={app.slug} name={app.name} logo={!!app.logo} size={22} />
       </span>
       <span className="sp-src-t">
         <b>{app.name}</b>
