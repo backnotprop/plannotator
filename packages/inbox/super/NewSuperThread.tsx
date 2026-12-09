@@ -63,9 +63,12 @@ export function NewSuperThread() {
   const [error, setError] = useState<string | null>(null);
   // The Composio apps (composioApps.ts), connected first, read once with the dialog; none when Composio is not set up.
   const [apps, setApps] = useState<InboxComposioToolkit[]>([]);
+  // "Any app": the sources give way to a search over every app Composio has.
+  const [anyApp, setAnyApp] = useState(false);
+  const composio = apps.length > 0;
   useEffect(() => {
     let live = true;
-    readComposioApps().then(
+    readComposioApps(50).then(
       (read) => live && setApps(read),
       () => {},
     );
@@ -74,6 +77,8 @@ export function NewSuperThread() {
     };
   }, []);
   const go = (key: string, starter: Starter | null, app: InboxComposioToolkit | null = null) => {
+    // An app found by the search joins the read ones, so step 2's line knows whether it is connected.
+    if (app && !apps.some((a) => a.slug === app.slug)) setApps((had) => [...had, app]);
     if (key !== from) {
       setFrom(key);
       setDraft(draftOf(starter, mode, app));
@@ -150,6 +155,10 @@ export function NewSuperThread() {
                 </button>
               </div>
               <p className="sp-hd">{W.sourcesTitle}</p>
+              {anyApp ? (
+                <AnyAppSearch pick={(app) => go(`app:${app.slug}`, null, app)} back={() => setAnyApp(false)} />
+              ) : (
+              <>
               <div className="sp-srcs">
                 {SOURCES.map((s) => (
                   <button key={s.id} type="button" className="sp-src" onClick={() => go(s.id, null)} data-super-source={s.id} data-super-pick={s.id}>
@@ -162,17 +171,21 @@ export function NewSuperThread() {
                     </span>
                   </button>
                 ))}
-                {apps.slice(0, 5).map((app) => (
-                  <button key={app.slug} type="button" className="sp-src" onClick={() => go(`app:${app.slug}`, null, app)} data-super-source={`app:${app.slug}`} data-super-pick={`app:${app.slug}`}>
+                {/* The apps the person connected (a few: the rest are a search away), then "Any app". */}
+                {apps.filter((app) => app.connected).slice(0, 4).map((app) => (
+                  <AppCard key={app.slug} app={app} pick={() => go(`app:${app.slug}`, null, app)} />
+                ))}
+                {composio && (
+                  <button type="button" className="sp-src" onClick={() => setAnyApp(true)} data-super-source="any">
                     <span className="sp-src-mk" aria-hidden="true">
-                      <AppMark slug={app.slug} size={22} />
+                      <Icon name="search" size={20} />
                     </span>
                     <span className="sp-src-t">
-                      <b>{app.name}</b>
-                      <span>{app.description ?? ''}</span>
+                      <b>{W.anyApp}</b>
+                      <span>{W.anyAppWhat}</span>
                     </span>
                   </button>
-                ))}
+                )}
               </div>
               <p className="sp-hd sp-hd2">{W.startersTitle}</p>
               <div className="sp-tpls">
@@ -194,6 +207,8 @@ export function NewSuperThread() {
                   </button>
                 ))}
               </div>
+              </>
+              )}
             </div>
             {!phone && (
               <div className="sp-nf">
@@ -242,5 +257,55 @@ export function NewSuperThread() {
         )}
       </div>
     </Modal>
+  );
+}
+
+/** A Composio app as a source card: its mark, its name and one line (cut with "…"). */
+function AppCard({ app, pick }: { app: InboxComposioToolkit; pick: () => void }) {
+  return (
+    <button type="button" className="sp-src" onClick={pick} data-super-source={`app:${app.slug}`} data-super-pick={`app:${app.slug}`}>
+      <span className="sp-src-mk" aria-hidden="true">
+        <AppMark slug={app.slug} size={22} />
+      </span>
+      <span className="sp-src-t">
+        <b>{app.name}</b>
+        <span>{app.description ?? ''}</span>
+      </span>
+    </button>
+  );
+}
+
+/** "Any app": one field, and the apps whose name has its words (the server's search, connected first), as cards. */
+function AnyAppSearch({ pick, back }: { pick: (app: InboxComposioToolkit) => void; back: () => void }) {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<{ q: string; apps: InboxComposioToolkit[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      readComposioApps(9, q).then(
+        (apps) => live && setFound({ q, apps }),
+        () => live && setFound({ q, apps: [] }),
+      );
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [q]);
+  return (
+    <>
+      <div className="sp-find">
+        <button type="button" className="ib-iconbtn" aria-label={W.back} onClick={back} data-super-any-back="">
+          <Icon name="chevL" size={16} />
+        </button>
+        <input className="sp-find-in" type="search" value={q} autoFocus placeholder={W.anyAppSearch} aria-label={W.anyAppSearch} onChange={(e) => setQ(e.target.value)} data-super-app-search="" />
+      </div>
+      <div className="sp-srcs">
+        {(found?.apps ?? []).map((app) => (
+          <AppCard key={app.slug} app={app} pick={() => pick(app)} />
+        ))}
+      </div>
+      {found && found.q === q && found.apps.length === 0 && <p className="sp-note">{W.anyAppNone}</p>}
+    </>
   );
 }

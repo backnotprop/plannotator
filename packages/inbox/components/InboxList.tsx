@@ -54,6 +54,7 @@ import { useListPicks } from './useListPicks';
 import { PickBox, PickMark } from './PickBar';
 import type { BulkWrites } from '../bulkWrites';
 import { FoldedBlocker, GroupBand, newSince } from './GroupBand';
+import { CuratedLine, QuietBand } from '../super/QuietBand';
 import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
@@ -280,21 +281,6 @@ function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; p
       {withProject && <RowProjectMark row={row} />}
       {(withProject || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
       {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgentTiles participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} tip={tip} script={rowScriptOf(row, rowAgent(row), project)} />}
-    </span>
-  );
-}
-
-/**
- * The thread's name as a soft pill, cut with "…" (its tooltip shows it whole), or nothing.
- * `name` is what `threadChipName` gave. The open thread (Thread.tsx) draws it first in its
- * meta line. The list's
- * rows no longer draw it: their title is the name (approval "list-rows-mail-icons").
- */
-export function ThreadChip({ name }: { name: string | null }) {
-  if (!name) return null;
-  return (
-    <span className="ib-key">
-      <ClipText className="ib-keyt" text={name} />
     </span>
   );
 }
@@ -1152,6 +1138,7 @@ export function InboxList(props: InboxListProps) {
           {onRowAction && <RowSwipeLayer ref={swipeLayerRef} />}
           {props.stale}
           {props.ask}
+          {props.listFilter && <CuratedLine />}
           {awayLines.map((line) => (
             // A linked machine that is away: one quiet line, as a thread's meta line reads (its rows are greyed below).
             <p key={line.id} className="ib-away" data-machine-away={line.id}>
@@ -1209,6 +1196,8 @@ export function InboxList(props: InboxListProps) {
               </div>
             );
           })}
+          {/* An agent-curated super thread's list: "Handled quietly", under its brought threads (super/QuietBand.tsx). */}
+          {props.listFilter && <QuietBand selected={props.selectedThreadId} />}
           {archived && showArchived && <ArchivedGroup host={archived} renderRow={renderRow} onRows={setArchivedRows} phone={props.phone === true} onSearch={props.onSearch} />}
           </ListRows>
         </ThreadRowMenu>

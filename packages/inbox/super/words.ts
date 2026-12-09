@@ -14,7 +14,7 @@ export const SUPER_WORDS = {
   modeAgent: 'An agent curates',
   modeAgentWhat: 'An agent reads every event; only what matters reaches you. Coming later.',
   // The server reads events with an agent (`modes`, curateApi.ts): the card is pickable and says what it does.
-  modeAgentWhatOn: 'An agent reads every event and brings you only what matters. The rest stays quiet.',
+  modeAgentWhatOn: 'An agent reads every event and brings you only what matters.',
   runsAs: 'Runs as',
   runsAsPick: 'Pick an agent',
   runningNow: 'Running now',
@@ -25,7 +25,7 @@ export const SUPER_WORDS = {
   pickFolder: 'Pick a folder',
   inScratch: 'in a new scratch folder',
   bringMe: 'Bring me',
-  // "Bring me"'s starting points: a press adds its sentence to the field.
+  // "Bring me"'s starting points: a press adds its sentence to the field. GitHub's three; an app has the last only.
   bringStarts: [
     { label: 'Reviews waiting on me', words: 'Pull requests waiting on my review.' },
     { label: 'Failures on my PRs', words: 'Checks that fail on pull requests I opened.' },
@@ -41,10 +41,14 @@ export const SUPER_WORDS = {
   bringToInbox: 'Bring to Inbox',
   leftQuiet: (agent: string) => `${agent} left this quiet`,
   broughtBy: (agent: string) => `${agent} brought this to you`,
-  inWhere: (where: string) => `in ${where}`,
-  quietMore: 'Show more',
+  // The open thread's top line for an agent-curated super thread, in place of "every event, no AI".
+  readsEach: (agent: string) => `${agent} reads each event`,
   waiting: (n: number) => `Waiting · ${n}`,
   readNow: 'Read them now',
+  anyApp: 'Any app',
+  anyAppWhat: 'Search every app',
+  anyAppSearch: 'Search apps',
+  anyAppNone: 'No app by that name.',
   // A Composio app (AppParts.tsx): its connection line, and Listen for from its own triggers.
   appConnected: (app: string) => `Connected to ${app}.`,
   appNotConnected: (app: string) => `Not connected to ${app}.`,

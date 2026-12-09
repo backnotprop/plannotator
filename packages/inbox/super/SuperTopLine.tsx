@@ -16,6 +16,7 @@ import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
 import { pollSuperThread, useSuperCounts, useSuperRecord, useSuperThreads } from './superStore';
 import { clockTime, lastCheckSays } from './githubWords';
+import { readerName } from './QuietBand';
 import { SUPER_WORDS as W } from './words';
 
 type Messages = readonly { created_at: string; super_event?: InboxSuperEventMeta }[];
@@ -51,7 +52,7 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
       </span>
       <b dir="auto">{name}</b>
       <span className="sp-top-d">
-        · {W.everyEvent} · {W.today(formatCount(today))}
+        · {record?.reach === 'needs_me' ? W.readsEach(readerName(record)) : W.everyEvent} · {W.today(formatCount(today))}
       </span>
       <span className="sp-top-set" aria-hidden="true">
         <Icon name="settings" size={14} />

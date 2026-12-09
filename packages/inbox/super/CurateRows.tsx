@@ -235,7 +235,9 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
 }
 
 /** "Bring me": the person's words, and three starting points that add a sentence to them. */
-export function BringMeValue({ text, set, labelledBy }: { text: string; set: (text: string) => void; labelledBy: string }) {
+export function BringMeValue({ text, set, labelledBy, app = false }: { text: string; set: (text: string) => void; labelledBy: string; app?: boolean }) {
+  // GitHub's reviews and checks mean nothing to another app: it keeps the one about the person.
+  const starts = app ? W.bringStarts.slice(-1) : W.bringStarts;
   const add = (words: string) => {
     if (text.includes(words)) return;
     set(text.trim() ? `${text.trim()} ${words}` : words);
@@ -244,7 +246,7 @@ export function BringMeValue({ text, set, labelledBy }: { text: string; set: (te
     <div className="sp-bring">
       <textarea className="sp-bring-in" rows={2} value={text} aria-labelledby={labelledBy} onChange={(e) => set(e.target.value)} data-super-bring="" />
       <span className="sp-bring-starts">
-        {W.bringStarts.map((s) => (
+        {starts.map((s) => (
           <button key={s.label} type="button" className="sp-pv sp-quiet" onClick={() => add(s.words)} data-super-bring-start={s.label}>
             <Icon name="plus" size={12} />
             {s.label}

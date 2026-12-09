@@ -186,7 +186,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
             {W.bringMe}
           </span>
           <div className="sp-rv">
-            <BringMeValue text={draft.prompt} set={(prompt) => set({ prompt })} labelledBy={`${ids}-b`} />
+            <BringMeValue text={draft.prompt} set={(prompt) => set({ prompt })} labelledBy={`${ids}-b`} app={draft.app !== null} />
           </div>
         </>
       )}
