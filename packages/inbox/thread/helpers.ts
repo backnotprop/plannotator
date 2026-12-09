@@ -13,6 +13,8 @@ import type { SentAnswerGroup } from '../sentReply';
 import { answersItself, routeSendAnnotations, sendTargetsOf } from '../sendTargets';
 /** A script's post in the thread: its name and how it is told apart (Thread.tsx imports them here). */
 export { isScriptPost, messageAuthorName, SCRIPT_AUTHOR_NAME, threadAskerName } from '../scriptAuthor';
+/** A file named by the route and still being read holds its pane's place (Thread.tsx imports them here). */
+export { FilePanePending, fileNamedIn } from './filePending';
 
 export const noop = () => {};
 export const NO_ANNOTATIONS: never[] = [];

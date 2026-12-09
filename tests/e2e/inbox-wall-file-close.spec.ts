@@ -475,3 +475,40 @@ test('in a short window with motion on, the Wall comes back at the exact scroll 
   }
   await context.close();
 });
+
+// A slow link (the owner's "no layout shifts"): the Wall's reads and a thread's files read answer seconds late. The
+// Show buttons' counts used to push the type chips right when they came, and a file opened from the Wall drew its
+// thread full width, then squeezed it into its column when the files came (a layout shift of 0.18).
+test('nothing moves when a read answers late: the type chips as the counts come, the thread beside a file opened from the Wall', async () => {
+  test.setTimeout(90_000);
+  const context = await world.browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  let release = () => {};
+  let gate = Promise.resolve();
+  const hold = () => (gate = new Promise<void>((done) => (release = done)));
+  await page.route(/\/api\/inbox\/(artifacts\?|threads\/[^/]+\/attachments$)/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  hold();
+  await page.goto(`${world.url}#artifacts`);
+  const chip = wallOf(page).locator('[data-wall-type="images"]');
+  await expect(chip).toBeVisible({ timeout: 20_000 });
+  const chipHeld = (await chip.boundingBox())!;
+  release();
+  await expect(wallOf(page).locator('[data-wall-show="all"] .ib-wall-n')).toHaveText(/\d/, { timeout: 20_000 });
+  expect((await chip.boundingBox())!.x, 'the chip where it was before the counts came').toBe(chipHeld.x);
+
+  hold();
+  await tilesOf(page).first().locator('.ib-wall-tile').click();
+  const thread = page.locator('section.ib-pane');
+  await expect(page.locator('[data-file-pending]')).toBeVisible({ timeout: 20_000 });
+  await expect(thread.locator('[data-message-article]').first()).toBeVisible();
+  const threadHeld = (await thread.boundingBox())!;
+  const headHeld = (await thread.locator('[data-open-head]').first().boundingBox())!;
+  release();
+  await expect(page.locator('[data-attachment-pane]')).toBeVisible({ timeout: 20_000 });
+  expect(await thread.boundingBox(), 'the thread column as it was while the files were read').toEqual(threadHeld);
+  expect(await thread.locator('[data-open-head]').first().boundingBox(), 'the message head as it was').toEqual(headHeld);
+  await context.close();
+});

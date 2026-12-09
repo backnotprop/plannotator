@@ -12880,7 +12880,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall { padding-bottom: 120px; }
 .ib-wall-h { margin-bottom: 14px; }
 .ib-wall-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 20px; }
-.ib-wall-n { margin-left: 2px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* The count's slot has its width before the count comes (three figures), so the type chips beside never move. */
+.ib-wall-n { min-width: 3ch; margin-left: 2px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-wall-types { display: flex; gap: 4px; }
 .pn-inbox .ib-wall-type { height: 28px; padding: 0 10px; border-radius: 999px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-wall-type:hover { color: var(--foreground); background: var(--ib-hover, var(--muted)); }
@@ -12969,6 +12970,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
 .pn-inbox .ib-wall-linkbtn { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-wall-linkbtn:hover { color: var(--foreground); }
+/* Show more and Loading… in one cell, the other hidden: the button keeps the wider one's width. */
+.pn-inbox .ib-wall-morebtn { display: inline-grid; }
+.ib-wall-morebtn > span { grid-area: 1 / 1; }
+.ib-wall-morebtn > [data-off] { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .ib-wall-stage { transition: none; } }
 
 /* Nothing hovers: a pinned card shows its pin; to pin one, open it (the pin is in the viewer's bar). */
