@@ -9,8 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_CLOUD_TEXT_MAX, inboxCloudWakeText } from "@plannotator/core/inbox-cloud";
-import { assistantRelayFenceEnd, assistantRelayFenceStart, assistantRelayFenceTag } from "@plannotator/core/inbox-assistant-fence";
+import { assistantRelayFenceEnd, assistantRelayFenceStart, assistantRelayFenceTag, INBOX_CLOUD_TEXT_MAX, inboxCloudWakeText } from "@plannotator/core/inbox-cloud";
 import { isInboxNote, type InboxMessage } from "@plannotator/core/inbox-types";
 import { INBOX_ANSWERS_WAKE_LINE, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import { assistantRelayBody, assistantRelayNotice, coordinatorTellNotice, coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
@@ -162,8 +161,10 @@ describe("the person's assistant passes their words on", () => {
     expect(neither.split("\n")[0]).toBe("Plannotator Inbox: the person's coordinator and assistant wrote to you (Night helper).");
   });
 
-  test("the notice vouches for nothing and is one line under the wake's 300 characters", () => {
-    expect(assistantRelayNotice("Charlie's dot")).toContain("says it is passing on a request from the person. The person did not write this.");
+  test("the notice names the pairing and is one line under the wake's 300 characters", () => {
+    expect(assistantRelayNotice("Charlie's dot").startsWith("Charlie's dot, ")).toBe(true);
+    // A name with a replacement pattern in it is kept as typed.
+    expect(assistantRelayNotice("$& dot").startsWith("$& dot, ")).toBe(true);
     const longest = assistantRelayNotice("x".repeat(60));
     expect(longest).not.toContain("\n");
     expect(longest.length).toBeLessThanOrEqual(300);

@@ -6,7 +6,7 @@
  */
 import { INBOX_LAUNCHED_LINE, INBOX_MOVED_WAKE_INSTRUCTION, inboxLaunchedLines } from "./connection";
 import { COORDINATOR_MADE_NOTE, coordinatorWatchNoticeOf } from "./coordinator-watch-words";
-import { assistantRelayFenced } from "@plannotator/core/inbox-assistant-fence";
+import { assistantRelayFenced } from "@plannotator/core/inbox-cloud";
 
 /**
  * The launched line without its first sentence ("they started this session from it"), which is not true of a session
@@ -33,12 +33,14 @@ export const coordinatorTellNotice = (host: string) =>
   `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
 
 /**
- * The person's assistant passed their words on into this thread (server inbox-assistant-relay.ts): the wake's first
- * line. DRAFT, awaiting the owner's approval of the exact words. `name` is the pairing's name, which the person gave it.
- * It vouches for nothing: the assistant says the request is the person's; the Inbox cannot know.
+ * The line the thread's agent reads above the words the person's assistant passed on (server inbox-assistant-relay.ts):
+ * the wake's first line. DRAFT, awaiting the owner's choice of wording: swap it here, in this one constant. `{name}` is
+ * the pairing's name, which the person gave it ("Charlie's dot"). One line, under the wake's 300 characters.
  */
-export const assistantRelayNotice = (name: string) =>
-  `${name}, the person's assistant, says it is passing on a request from the person. The person did not write this. Questions for the person still go to the person in this thread; ask them before anything that cannot be undone.`;
+export const ASSISTANT_RELAY_NOTICE_TEMPLATE = "{name}, the person's assistant, is passing this on for the person.";
+
+/** The notice for one pairing: the template with its name. */
+export const assistantRelayNotice = (name: string) => ASSISTANT_RELAY_NOTICE_TEMPLATE.replace("{name}", () => name);
 
 /** DRAFT: how read_thread names the assistant's passed-on words (server inbox-mcp-read.ts `agentAuthor`), never "the person". */
 export const assistantRelayAuthor = (name: string | null | undefined) => `${name?.trim() || "An assistant"}, the person's assistant (passed on)`;
