@@ -102,7 +102,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://relay.plannotator.ai/
 
 # A made-up token, signed by no real key: 401
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE https://relay.plannotator.ai/v1/accounts/00000000-0000-0000-0000-000000000000 \
-  -H 'Authorization: Bearer eyJhbGciOiJFZERTQSIsImtpZCI6Im1hZGUtdXAifQ.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAifQ.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+  -H 'Authorization: Bearer eyJhbGciOiJFZERTQSIsImtpZCI6Im1hZGUtdXAifQ.e30.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
 
 # Plain http: 403 (or 301 to https, when the zone's Always Use HTTPS is on)
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://relay.plannotator.ai/v1/accounts/00000000-0000-0000-0000-000000000000
