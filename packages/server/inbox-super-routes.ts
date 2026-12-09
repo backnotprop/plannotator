@@ -80,6 +80,19 @@ export async function superThreadsRoute(
       if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "triggers") {
         return json(await superThreads.listComposioTriggerTypes(decodeURIComponent(parts[3]!), fresh));
       }
+      if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "logo") {
+        const logo = await superThreads.fetchComposioToolkitLogo(decodeURIComponent(parts[3]!));
+        if (!logo) return json({ error: "Logo not found.", code: "not_found" }, 404);
+        return new Response(new Uint8Array(logo.bytes), {
+          status: 200,
+          headers: {
+            "Content-Type": logo.contentType,
+            "Cache-Control": "public, max-age=604800",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          },
+        });
+      }
       return json({ error: "Not found.", code: "not_found" }, 404);
     }
     if (parts.length === 1) {

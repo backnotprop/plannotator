@@ -97,22 +97,41 @@ interface TriggerInstanceBinding {
 interface PersistedComposioState {
   user_id: string;
   trigger_instances: Record<string, TriggerInstanceBinding[]>;
+  pending_delete_trigger_ids: string[];
   seen_log_ids: string[];
 }
 
 export const DEFAULT_COMPOSIO_API_BASE = "https://backend.composio.dev";
 export const COMPOSIO_MIN_POLL_SECONDS = 60;
-export const COMPOSIO_DEFAULT_POLL_SECONDS = 300;
+export const COMPOSIO_DEFAULT_POLL_SECONDS = 600;
 export const COMPOSIO_MAX_POLL_SECONDS = 3_600;
 const FETCH_TIMEOUT_MS = 15_000;
+const LOGO_FETCH_TIMEOUT_MS = 8_000;
 const CATALOG_TTL_MS = 15 * 60 * 1_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_LOGO_BYTES = 64 * 1024;
 const MAX_LOG_PAGES = 3;
-const MAX_SEEN_LOG_IDS = 200;
+const MAX_SEEN_LOG_IDS = 500;
 const MIN_RETRY_AFTER_SECONDS = 5;
 const MAX_RETRY_AFTER_SECONDS = 3_600;
 const TITLE_MAX = 160;
 const SNIPPET_MAX = 400;
+
+const LOGO_TYPES: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/svg+xml": "svg",
+};
+const EXT_TO_MIME: Readonly<Record<string, string>> = {
+  png: "image/png",
+  webp: "image/webp",
+  jpg: "image/jpeg",
+  gif: "image/gif",
+  svg: "image/svg+xml",
+};
+const UNSAFE_SVG_RE = /<script\b|<foreignobject\b|<!entity\b|javascript:|vbscript:|\bon[a-z]+\s*=/i;
 
 export const POLISHED_COMPOSIO_TOOLKITS: ReadonlySet<string> = new Set(["slack", "linear", "gmail", "jira"]);
 
@@ -813,34 +832,53 @@ function writeAtomicPrivate(path: string, content: string): void {
   renameSync(tmp, path);
 }
 
-/** Stream a response body up to `maxBytes` so a huge or hostile upstream payload can never exhaust memory. */
-async function readResponseTextBounded(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<{ ok: true; text: string } | { ok: false }> {
+/** Stream a response body up to `maxBytes` while honoring `signal` so a slow body never hangs polling. */
+async function readResponseBytesBounded(
+  res: Response,
+  maxBytes = MAX_RESPONSE_BYTES,
+  signal?: AbortSignal,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reason: "too_large" | "aborted" | "read_error" }> {
   const clHeader = res.headers.get("Content-Length");
   if (clHeader) {
     const cl = Number.parseInt(clHeader, 10);
-    if (Number.isFinite(cl) && cl > maxBytes) return { ok: false };
+    if (Number.isFinite(cl) && cl > maxBytes) return { ok: false, reason: "too_large" };
   }
+  if (signal?.aborted) return { ok: false, reason: "aborted" };
   if (!res.body) {
-    const text = await res.text().catch(() => "");
-    return Buffer.byteLength(text, "utf8") > maxBytes ? { ok: false } : { ok: true, text };
+    try {
+      const buf = new Uint8Array(await res.arrayBuffer());
+      return buf.byteLength > maxBytes ? { ok: false, reason: "too_large" } : { ok: true, bytes: buf };
+    } catch {
+      return { ok: false, reason: signal?.aborted ? "aborted" : "read_error" };
+    }
   }
   const reader = res.body.getReader();
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, reason: "aborted" };
+      }
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => {});
-        return { ok: false };
+        return { ok: false, reason: "too_large" };
       }
       chunks.push(value);
     }
   } catch {
-    return { ok: true, text: "" };
+    return { ok: false, reason: signal?.aborted ? "aborted" : "read_error" };
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
   }
   const merged = new Uint8Array(total);
   let offset = 0;
@@ -848,7 +886,28 @@ async function readResponseTextBounded(res: Response, maxBytes = MAX_RESPONSE_BY
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return { ok: true, text: new TextDecoder("utf-8").decode(merged) };
+  return { ok: true, bytes: merged };
+}
+
+async function readResponseTextBounded(
+  res: Response,
+  maxBytes = MAX_RESPONSE_BYTES,
+  signal?: AbortSignal,
+): Promise<{ ok: true; text: string } | { ok: false; reason: "too_large" | "aborted" | "read_error" }> {
+  const bytesRes = await readResponseBytesBounded(res, maxBytes, signal);
+  if (!bytesRes.ok) return bytesRes;
+  return { ok: true, text: new TextDecoder("utf-8").decode(bytesRes.bytes) };
+}
+
+function writeAtomicBinaryPrivate(path: string, bytes: Uint8Array): void {
+  const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  writeFileSync(tmp, bytes, { mode: 0o600 });
+  try {
+    chmodSync(tmp, 0o600);
+  } catch {
+    // Ignore on platforms without POSIX chmod.
+  }
+  renameSync(tmp, path);
 }
 
 export function createComposioClient(options: {
@@ -863,6 +922,7 @@ export function createComposioClient(options: {
   const now = options.now ?? Date.now;
   const stateDir = join(options.dataDir, "inbox", "super");
   const statePath = join(stateDir, "composio-state.json");
+  const logosDir = join(stateDir, "logos");
 
   let persisted: PersistedComposioState | null = null;
   let toolkitsCache: { at: number; items: InboxComposioToolkit[] } | null = null;
@@ -880,6 +940,9 @@ export function createComposioClient(options: {
               parsed.trigger_instances && typeof parsed.trigger_instances === "object" && !Array.isArray(parsed.trigger_instances)
                 ? parsed.trigger_instances
                 : {},
+            pending_delete_trigger_ids: Array.isArray(parsed.pending_delete_trigger_ids)
+              ? [...new Set(parsed.pending_delete_trigger_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0))]
+              : [],
             seen_log_ids: Array.isArray(parsed.seen_log_ids)
               ? parsed.seen_log_ids.filter((id): id is string => typeof id === "string").slice(-MAX_SEEN_LOG_IDS)
               : [],
@@ -893,6 +956,7 @@ export function createComposioClient(options: {
     persisted = {
       user_id: `plannotator_${randomBytes(8).toString("hex")}`,
       trigger_instances: {},
+      pending_delete_trigger_ids: [],
       seen_log_ids: [],
     };
     ensurePrivateDir(stateDir);
@@ -952,6 +1016,7 @@ export function createComposioClient(options: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     let res: Response;
+    let bounded: { ok: true; text: string } | { ok: false; reason: "too_large" | "aborted" | "read_error" };
     try {
       res = await fetchImpl(`${apiBase}${pathAndQuery}`, {
         method,
@@ -960,6 +1025,14 @@ export function createComposioClient(options: {
         redirect: "manual",
         signal: controller.signal,
       });
+      if (res.status >= 300 && res.status < 400) {
+        return {
+          ok: false,
+          errorCode: "redirect",
+          error: `Composio returned unexpected redirect (${res.status}).`,
+        };
+      }
+      bounded = await readResponseTextBounded(res, MAX_RESPONSE_BYTES, controller.signal);
     } catch (error) {
       return {
         ok: false,
@@ -970,20 +1043,18 @@ export function createComposioClient(options: {
       clearTimeout(timer);
     }
 
-    if (res.status >= 300 && res.status < 400) {
-      return {
-        ok: false,
-        errorCode: "redirect",
-        error: `Composio returned unexpected redirect (${res.status}).`,
-      };
-    }
-
-    const bounded = await readResponseTextBounded(res);
     if (!bounded.ok) {
+      if (bounded.reason === "too_large") {
+        return {
+          ok: false,
+          errorCode: "response_too_large",
+          error: "Composio returned a response that was too large.",
+        };
+      }
       return {
         ok: false,
-        errorCode: "response_too_large",
-        error: "Composio returned a response that was too large.",
+        errorCode: "network",
+        error: bounded.reason === "aborted" ? "Composio request timed out while reading the response." : "Composio response read failed.",
       };
     }
 
@@ -1274,17 +1345,44 @@ export function createComposioClient(options: {
     };
   };
 
+  /** Retry deleting any remote trigger ids queued while offline; removes each only after Composio confirms (or 404). */
+  const flushPendingTriggerDeletes = async (): Promise<void> => {
+    const st = loadState();
+    if (st.pending_delete_trigger_ids.length === 0) return;
+    const stillPending: string[] = [];
+    for (const triggerId of st.pending_delete_trigger_ids) {
+      if (isTriggerIdShared(triggerId)) continue;
+      const res = await requestJson("DELETE", `/api/v3.1/trigger_instances/manage/${encodeURIComponent(triggerId)}`);
+      // Confirmed deleted, or already gone (404): drop from pending queue.
+      const alreadyGone = !res.ok && res.errorCode === "http_error" && /\bHTTP 404\b/.test(res.error ?? "");
+      if (res.ok || alreadyGone) continue;
+      stillPending.push(triggerId);
+    }
+    st.pending_delete_trigger_ids = stillPending;
+    saveState();
+  };
+
+  const queueTriggerDeletes = async (triggerIds: Iterable<string>, excludingSuperId?: string): Promise<void> => {
+    const st = loadState();
+    const pendingSet = new Set(st.pending_delete_trigger_ids);
+    for (const triggerId of triggerIds) {
+      if (isTriggerIdShared(triggerId, excludingSuperId)) continue;
+      pendingSet.add(triggerId);
+    }
+    st.pending_delete_trigger_ids = [...pendingSet];
+    saveState();
+    await flushPendingTriggerDeletes();
+  };
+
   const removeTriggerInstances = async (superThreadId: string): Promise<void> => {
     const st = loadState();
     const existing = st.trigger_instances[superThreadId];
     if (!existing || existing.length === 0) return;
     delete st.trigger_instances[superThreadId];
-    saveState();
-    for (const binding of existing) {
-      // Never delete a remote trigger id still shared by another active Super Thread.
-      if (isTriggerIdShared(binding.trigger_id, superThreadId)) continue;
-      await requestJson("DELETE", `/api/v3.1/trigger_instances/manage/${encodeURIComponent(binding.trigger_id)}`).catch(() => {});
-    }
+    await queueTriggerDeletes(
+      existing.map((b) => b.trigger_id),
+      superThreadId,
+    );
   };
 
   const removeTriggerInstancesForAccount = async (accountId: string): Promise<void> => {
@@ -1304,10 +1402,7 @@ export function createComposioClient(options: {
       else st.trigger_instances[sid] = keep;
     }
     if (changed) saveState();
-    for (const triggerId of toDelete) {
-      if (isTriggerIdShared(triggerId)) continue;
-      await requestJson("DELETE", `/api/v3.1/trigger_instances/manage/${encodeURIComponent(triggerId)}`).catch(() => {});
-    }
+    if (toDelete.size > 0) await queueTriggerDeletes(toDelete);
   };
 
   const disconnectAccount = async (accountId: string): Promise<ComposioCallResult<{ disconnected: true }>> => {
@@ -1362,13 +1457,86 @@ export function createComposioClient(options: {
       });
     }
 
+    const activeIds = new Set(nextBindings.map((b) => b.trigger_id));
+    st.pending_delete_trigger_ids = st.pending_delete_trigger_ids.filter((id) => !activeIds.has(id));
     st.trigger_instances[superThreadId] = nextBindings;
     saveState();
     return { ok: true, data: nextBindings };
   };
 
   /**
-   * Pull trigger logs across up to `maxPages` pages (default 3).
+   * Fetch and cache one Composio app's logo locally so the Inbox renders it from `'self'`
+   * without loosening CSP. Size-capped (64 KB), `redirect: "manual"`, strict image MIME check,
+   * and rejects SVGs containing script/event handlers.
+   */
+  const fetchToolkitLogo = async (toolkit: string): Promise<{ bytes: Uint8Array; contentType: string } | null> => {
+    const slug = toolkit.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) return null;
+
+    // 1. Check local disk cache first (zero network, works offline).
+    for (const [ext, mime] of Object.entries(EXT_TO_MIME)) {
+      const cachedPath = join(logosDir, `${slug}.${ext}`);
+      if (existsSync(cachedPath)) {
+        try {
+          const buf = readFileSync(cachedPath);
+          if (buf.byteLength > 0 && buf.byteLength <= MAX_LOGO_BYTES) {
+            return { bytes: new Uint8Array(buf), contentType: mime };
+          }
+        } catch {
+          // Fall through to re-fetch if unreadable.
+        }
+      }
+    }
+
+    // 2. Look up logo URL from cached toolkits catalog (fetching catalog once if needed).
+    let logoUrl = toolkitsCache?.items.find((tk) => tk.slug === slug)?.logo;
+    if (!logoUrl && !toolkitsCache) {
+      const catalog = await listToolkits({ q: slug, limit: 20, activeToolkits: new Set() });
+      if (catalog.ok && catalog.data) logoUrl = catalog.data.find((tk) => tk.slug === slug)?.logo;
+    }
+    const safeUrl = safeExternalUrl(logoUrl);
+    if (!safeUrl) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LOGO_FETCH_TIMEOUT_MS);
+    let res: Response;
+    let bounded: { ok: true; bytes: Uint8Array } | { ok: false; reason: "too_large" | "aborted" | "read_error" };
+    try {
+      res = await fetchImpl(safeUrl, {
+        method: "GET",
+        headers: { Accept: "image/png,image/webp,image/jpeg,image/gif,image/svg+xml", "User-Agent": "plannotator-inbox" },
+        redirect: "manual",
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      bounded = await readResponseBytesBounded(res, MAX_LOGO_BYTES, controller.signal);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!bounded.ok || bounded.bytes.byteLength === 0) return null;
+    const rawMime = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    const ext = LOGO_TYPES[rawMime];
+    if (!ext) return null;
+    if (ext === "svg") {
+      const text = new TextDecoder("utf-8").decode(bounded.bytes);
+      if (UNSAFE_SVG_RE.test(text)) return null;
+    }
+
+    try {
+      ensurePrivateDir(logosDir);
+      writeAtomicBinaryPrivate(join(logosDir, `${slug}.${ext}`), bounded.bytes);
+    } catch {
+      // Serve bytes even if disk cache write failed.
+    }
+    return { bytes: bounded.bytes, contentType: rawMime };
+  };
+
+  /**
+   * Pull trigger logs across up to `maxPages` pages (default 3), stopping immediately on a
+   * short page so normal polls cost exactly 1 API call.
    * Note: `POST /api/v3/internal/trigger/logs` is the provisional desktop-pull endpoint;
    * isolated here so it can swap cleanly once Composio confirms their official pull/stream API.
    * Unrecognized response shapes return `bad_shape` (never silent empty success).
@@ -1382,6 +1550,7 @@ export function createComposioClient(options: {
   }): Promise<ComposioTriggerLogsResult> => {
     const pollIntervalSeconds = computeComposioPollSeconds(params.requestedPollSeconds);
     const maxPages = Math.max(1, Math.min(MAX_LOG_PAGES, params.maxPages ?? MAX_LOG_PAGES));
+    const pageLimit = Math.max(1, Math.min(100, params.limit ?? 50));
     const userId = loadState().user_id;
 
     const collected: ComposioRawTriggerLog[] = [];
@@ -1391,7 +1560,7 @@ export function createComposioClient(options: {
 
     for (let page = 0; page < maxPages; page++) {
       const body: Record<string, unknown> = {
-        limit: Math.max(1, Math.min(100, params.limit ?? 50)),
+        limit: pageLimit,
         user_id: userId,
       };
       if (cursor) body.cursor = cursor;
@@ -1431,7 +1600,8 @@ export function createComposioClient(options: {
         collected.push(item);
       }
 
-      if (!parsed.nextCursor || parsed.nextCursor === cursor) {
+      // Stop paging on a short page or when no new cursor is returned (keeps normal polls to 1 call).
+      if (parsed.items.length < pageLimit || !parsed.nextCursor || parsed.nextCursor === cursor) {
         lastNextCursor = parsed.nextCursor;
         break;
       }
@@ -1449,6 +1619,7 @@ export function createComposioClient(options: {
 
   return {
     userId: () => loadState().user_id,
+    pendingDeleteTriggerIds: () => [...loadState().pending_delete_trigger_ids],
     seenLogIds: () => new Set(loadState().seen_log_ids),
     markLogIdsSeen(ids: readonly string[]): void {
       if (ids.length === 0) return;
@@ -1473,6 +1644,8 @@ export function createComposioClient(options: {
     ensureTriggerInstances,
     removeTriggerInstances,
     removeTriggerInstancesForAccount,
+    flushPendingTriggerDeletes,
+    fetchToolkitLogo,
     fetchTriggerLogs,
   };
 }

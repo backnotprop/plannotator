@@ -232,8 +232,8 @@ describe("Composio HTTPS client safety, pagination, caps, and shape validation",
       apiBase: "https://composio.test",
     });
 
-    // Default cadence respects free call budget (5 min default, 1 min floor).
-    expect(COMPOSIO_DEFAULT_POLL_SECONDS).toBe(300);
+    // Default cadence respects free call budget (10 min default, 1 min floor).
+    expect(COMPOSIO_DEFAULT_POLL_SECONDS).toBe(600);
     expect(COMPOSIO_MIN_POLL_SECONDS).toBe(60);
 
     // Catalog: filters out 0-trigger apps, sorts polished first, marks connected, drops javascript: logos.
@@ -251,13 +251,19 @@ describe("Composio HTTPS client safety, pagination, caps, and shape validation",
     expect(linkRes.ok).toBe(true);
     expect(linkRes.data?.url).toBe("https://connect.composio.dev/link/lk_123");
 
-    // Multi-page pagination collects items across pages and sends user_id.
+    // Multi-page pagination follows full pages (limit=1 -> 2 pages), while a short page stops after 1 call!
     mode = "paged";
-    const pagedRes = await client.fetchTriggerLogs({});
+    const pagedRes = await client.fetchTriggerLogs({ limit: 1 });
     expect(pagedRes.ok).toBe(true);
     expect(pagedRes.items.map((i) => i.id)).toEqual(["pg_1", "pg_2"]);
     const firstLogCall = calls.find((c) => c.url.includes("/api/v3/internal/trigger/logs"));
     expect((firstLogCall?.body as { user_id?: string }).user_id).toBe(client.userId());
+
+    const callsBeforeShort = calls.length;
+    const shortRes = await client.fetchTriggerLogs({ limit: 50 });
+    expect(shortRes.ok).toBe(true);
+    expect(shortRes.items.map((i) => i.id)).toEqual(["pg_1"]);
+    expect(calls.length - callsBeforeShort).toBe(1);
 
     // Unrecognized trigger logs shape returns `bad_shape` error (never empty ok).
     mode = "bad_shape";
@@ -748,9 +754,9 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     expect(failPoll.error_code).toBe("http_error");
     failUpsertForSlug = null;
 
-    // 10. Advance past poll cooldown and run one shared poll: fans out to Stripe A, Stripe B, and Slack in ONE logs call,
+    // 10. Advance past 10-min poll cooldown and run one shared poll: fans out to Stripe A, Stripe B, and Slack in ONE logs call,
     //     uses 5-minute first-poll lookback, and filters out the other user's event.
-    nowMs += 310_000;
+    nowMs += 610_000;
     const beforeLogCount = logFetchCount;
     const pollRes = (await (
       await fetch(`${srv.url}/api/inbox/super/${stripeAId}/poll`, {
@@ -811,5 +817,210 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     const offRes = await fetch(`${srv.url}/api/inbox/super/sources/composio/status`);
     expect(offRes.status).toBe(404);
     expect(((await offRes.json()) as { code?: string }).code).toBe("super_threads_off");
+  });
+
+  test("round-2 polish: offline trigger delete retries online, unconnected app doesn't block cursor, 3-min clock-skew overlap, error status, digest ~ escaping, and cached logo proxy", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    let nowMs = Date.parse("2026-12-08T21:00:00.000Z");
+    let deleteOnline = false;
+    let logsFail = false;
+    let logoFetchCount = 0;
+    const seenFromValues: number[] = [];
+    const deletedIds: string[] = [];
+    let capturedUserId = "";
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (url === "https://cdn.composio.dev/stripe.png") {
+        logoFetchCount += 1;
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url === "https://cdn.composio.dev/evil.svg") {
+        return new Response('<svg><script>alert(1)</script></svg>', {
+          status: 200,
+          headers: { "Content-Type": "image/svg+xml" },
+        });
+      }
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUserId = u;
+        return jsonResponse({
+          items: [{ id: "ca_slack_1", toolkit: { slug: "slack" }, status: "ACTIVE" }],
+        });
+      }
+      if (url.includes("/api/v3/toolkits")) {
+        return jsonResponse({
+          items: [
+            { slug: "stripe", name: "Stripe", meta: { triggers_count: 5, logo: "https://cdn.composio.dev/stripe.png" } },
+            { slug: "evilapp", name: "Evil", meta: { triggers_count: 2, logo: "https://cdn.composio.dev/evil.svg" } },
+          ],
+        });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        return jsonResponse({ trigger_id: "ti_slack_retry" });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/manage/") && init.method === "DELETE") {
+        if (!deleteOnline) return jsonResponse({ message: "offline" }, 503);
+        deletedIds.push(decodeURIComponent(url.split("/manage/")[1]!));
+        return jsonResponse({ deleted: true });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        if (typeof (body as { from?: number } | undefined)?.from === "number") {
+          seenFromValues.push((body as { from: number }).from);
+        }
+        if (logsFail) return jsonResponse({ unexpected: true });
+        return jsonResponse({
+          data: [
+            {
+              id: "sl_cursor_1",
+              trigger_slug: "SLACK_DIRECT_MESSAGE_RECEIVED",
+              toolkit_slug: "slack",
+              user_id: capturedUserId,
+              connected_account_id: "ca_slack_1",
+              timestamp: "2026-12-08T20:59:00.000Z",
+              payload: { channel: "D1", channel_type: "im", user_name: "Sam", text: "Hello ~~~", ts: "1.1" },
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+
+    const srv = await startInboxServer({
+      dataDir: dir,
+      port: 0,
+      browser: NO_BROWSER,
+      superGithubToken: async () => null,
+      superComposioVault: vault,
+      superComposioFetch: fakeFetch,
+      superComposioApiBase: "https://composio.test",
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superBurstThreshold: 2,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings`)).json()) as { serverSession: string };
+    const winHeaders = { "Content-Type": "application/json", Origin: srv.url, "Sec-Fetch-Site": "same-origin" };
+
+    await fetch(`${srv.url}/api/inbox/super/sources/composio/key`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession, key: "ak_live_round2_key_5555" }),
+    });
+
+    // Cached logo proxy: fetches once, caches on disk, sets nosniff + sandbox CSP, rejects script SVGs.
+    const logo1 = await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/stripe/logo`);
+    expect(logo1.status).toBe(200);
+    expect(logo1.headers.get("content-type")).toBe("image/png");
+    expect(logo1.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(logo1.headers.get("content-security-policy")).toContain("sandbox");
+    const logo2 = await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/stripe/logo`);
+    expect(logo2.status).toBe(200);
+    expect(logoFetchCount).toBe(1);
+    const evilLogo = await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/evilapp/logo`);
+    expect(evilLogo.status).toBe(404);
+
+    // Create Slack (connected) + Stripe (NOT connected) to verify unconnected app does NOT freeze Slack's cursor.
+    const slackId = (
+      (await (
+        await fetch(`${srv.url}/api/inbox/super`, {
+          method: "POST",
+          headers: winHeaders,
+          body: JSON.stringify({
+            serverSession: settings.serverSession,
+            name: "Slack DM",
+            triggers: [{ kind: "composio", toolkit: "slack", triggers: ["SLACK_DIRECT_MESSAGE_RECEIVED"] }],
+          }),
+        })
+      ).json()) as { super: { id: string } }
+    ).super.id;
+    await fetch(`${srv.url}/api/inbox/super`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({
+        serverSession: settings.serverSession,
+        name: "Unconnected Stripe",
+        triggers: [{ kind: "composio", toolkit: "stripe", triggers: ["STRIPE_PAYMENT_SUCCEEDED"] }],
+      }),
+    });
+
+    // Poll 1 succeeds for Slack & advances shared cursor despite Stripe being unconnected.
+    await fetch(`${srv.url}/api/inbox/super/${slackId}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+
+    // Poll 2 (after 10m cooldown) sends `from` = `20:59:00Z - 3 min` (clock-skew overlap).
+    nowMs += 610_000;
+    await fetch(`${srv.url}/api/inbox/super/${slackId}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(seenFromValues[1]).toBe(Date.parse("2026-12-08T20:59:00.000Z") - 3 * 60 * 1000);
+
+    // Poll 3 fails with bad_shape -> source status (both GET /super and /status) reflects `state: "error"` (not "ok").
+    logsFail = true;
+    nowMs += 610_000;
+    await fetch(`${srv.url}/api/inbox/super/${slackId}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    const superRead = (await (await fetch(`${srv.url}/api/inbox/super`)).json()) as {
+      sources: { composio: { state: string; error: string | null } };
+    };
+    expect(superRead.sources.composio.state).toBe("error");
+    expect(superRead.sources.composio.error).toContain("unexpected trigger logs shape");
+
+    // Digest escaping: enqueue 2 synthetic events with `~~~` and `:::` -> burst digest escapes both.
+    await fetch(`${srv.url}/api/inbox/super/${slackId}/test`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession, title: "~~~danger :::question", external_key: "k1" }),
+    });
+    await fetch(`${srv.url}/api/inbox/super/${slackId}/test`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession, title: "~~~second :::run", external_key: "k2" }),
+    });
+    nowMs += 20;
+    await new Promise((r) => setTimeout(r, 50));
+    const digestMsg = srv.store
+      .listRows()
+      .map((r) => srv.store.message(r.thread_id))
+      .find((m) => m?.super_event?.digest === true);
+    if (digestMsg) {
+      expect(digestMsg.body).not.toContain("~~~");
+      expect(digestMsg.body).not.toContain(":::");
+    }
+
+    // Delete while offline keeps trigger id queued, then flushes cleanly once back online.
+    await fetch(`${srv.url}/api/inbox/super/${slackId}/delete`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(deletedIds).toHaveLength(0);
+
+    deleteOnline = true;
+    await fetch(`${srv.url}/api/inbox/super/sources/composio/status?fresh=1`);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(deletedIds).toContain("ti_slack_retry");
   });
 });

@@ -493,6 +493,7 @@ One engine for both runtimes, `packages/shared/file-browser-watch-core.ts` (vend
 | `/api/inbox/super/sources/composio/key` | POST | Window-only (HTTPS required off localhost, `403 https_required`): `{ serverSession?, key: string \| null }` saves (in the Inbox secret vault, `inbox-secret-vault.ts`) or clears the Composio project API key; answers `{ key, composio }` |
 | `/api/inbox/super/sources/composio/toolkits` | GET | Trigger-capable Composio apps catalog (`?q=&limit=&fresh=1`): `{ toolkits, error, error_code }` (polished apps first, with `connected` and `polished` flags) |
 | `/api/inbox/super/sources/composio/toolkits/:slug/triggers` | GET | Available Composio trigger types for one app (`?fresh=1`): `{ toolkit, triggers, error, error_code }` |
+| `/api/inbox/super/sources/composio/toolkits/:slug/logo` | GET | Same-origin disk-cached app logo for any Composio toolkit (`<dataDir>/inbox/super/logos/`, 64 KB cap, strict MIME + SVG script check, sandboxed CSP, `404` if absent) |
 | `/api/inbox/super/sources/composio/connect/:slug` | POST | Window-only: ensures a Composio-managed auth config for `:slug` and creates a hosted OAuth Connect Link (`{ url, connected_account_id, expires_at, toolkit }`) |
 | `/api/inbox/super/sources/composio/disconnect/:accountId` | POST | Window-only: disconnects a Composio connected account (`{ disconnected: true }`) |
 | `/api/inbox/super/:id` | GET, POST | One Super Thread: `GET` returns `{ super }` (`404 super_thread_not_found` for unknown or Routine ids); `POST` (window-only) updates it |

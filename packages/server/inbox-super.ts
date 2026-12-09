@@ -51,6 +51,7 @@ import {
   computeComposioPollSeconds,
   createComposioClient,
   displayNameForToolkit,
+  escapeComposioMarkdown,
   filterComposioEvents,
   safeExternalUrl,
   sourceForToolkit,
@@ -102,8 +103,9 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
-const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
+const COMPOSIO_ACCOUNTS_CACHE_MS = 6 * 60 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
+const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
 const COMPOSIO_MAX_BACKOFF_SECONDS = 1_800;
 const GITHUB_SOURCE_KEY = "github:notifications";
 const COMPOSIO_SOURCE_KEY = "composio:triggers";
@@ -270,11 +272,11 @@ export function createInboxSuperThreads(deps: {
     const shown = events.slice(0, DIGEST_MAX_LINES);
     const overflow = events.length - shown.length;
     const lines = [
-      `**${totalCount} new events** from ${escapeMarkdownText(record.name, NAME_MAX)} (collapsed to keep your Inbox calm):`,
+      `**${totalCount} new events** from ${escapeComposioMarkdown(record.name, NAME_MAX)} (collapsed to keep your Inbox calm):`,
       "",
       ...shown.map(({ event, count }) => {
         const suffix = count > 1 ? ` (×${count})` : "";
-        const safeTitle = escapeMarkdownText(event.title, 160);
+        const safeTitle = escapeComposioMarkdown(event.title, 160);
         const link = safeEventUrl(event);
         return link ? `- [${safeTitle}](${link})${suffix}` : `- ${safeTitle}${suffix}`;
       }),
@@ -902,6 +904,10 @@ export function createInboxSuperThreads(deps: {
         return outcomes;
       }
 
+      // Retry any remote trigger deletes queued while offline before polling.
+      await composioClient.flushPendingTriggerDeletes();
+      if (!deps.on()) return outcomes;
+
       const accountsRes = await fetchComposioAccountsCached();
       if (!deps.on()) return outcomes;
       if (!accountsRes.ok || !accountsRes.data) {
@@ -942,14 +948,15 @@ export function createInboxSuperThreads(deps: {
       }
 
       // Ensure remote trigger instances per target; surface errors cleanly instead of swallowing them.
+      // Track only transient upsert failures (never unconnected apps) so an unconnected app can never
+      // stall cursor advancement or events for healthy connected apps.
       const readyTargets: InboxScheduledThread[] = [];
-      const skippedToolkits = new Set<string>();
+      const upsertFailedToolkits = new Set<string>();
       for (const record of compTargets) {
         const trigger = composioTriggerOf(record)!;
         const toolkitLower = trigger.toolkit.toLowerCase();
         const acc = activeByToolkit.get(toolkitLower);
         if (!acc) {
-          skippedToolkits.add(toolkitLower);
           const appLabel = displayNameForToolkit(trigger.toolkit, trigger.toolkit_name);
           const error = `Connect ${appLabel} to receive events.`;
           ledger.notePoll(record.id, polledAt, error, "not_connected");
@@ -959,7 +966,7 @@ export function createInboxSuperThreads(deps: {
         const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id);
         if (!deps.on()) return outcomes;
         if (!upsertRes.ok) {
-          skippedToolkits.add(toolkitLower);
+          upsertFailedToolkits.add(toolkitLower);
           const errorCode = upsertRes.errorCode ?? "upsert_failed";
           const error = upsertRes.error ?? `Could not activate triggers for ${trigger.toolkit}.`;
           if (upsertRes.unauthorized) {
@@ -981,8 +988,13 @@ export function createInboxSuperThreads(deps: {
 
       const cur = ledger.sourceCursor(COMPOSIO_SOURCE_KEY);
       const savedFromMs = cur.last_modified ? Date.parse(cur.last_modified) : NaN;
-      // First poll uses a 5-minute lookback instead of epoch 0 so new Super Threads never pull old history.
-      const fromMs = Number.isFinite(savedFromMs) ? savedFromMs : !cur.last_modified ? now() - COMPOSIO_FIRST_POLL_LOOKBACK_MS : NaN;
+      // First poll looks back 5 minutes; subsequent polls overlap by 3 minutes so clock skew never skips events
+      // (already-seen logs in that overlap are deduped cleanly by `seen_log_ids` and each thread's EventLedger).
+      const fromMs = Number.isFinite(savedFromMs)
+        ? Math.max(0, savedFromMs - COMPOSIO_CLOCK_SKEW_LOOKBACK_MS)
+        : !cur.last_modified
+          ? Math.max(0, now() - COMPOSIO_FIRST_POLL_LOOKBACK_MS)
+          : NaN;
       const result = await composioClient.fetchTriggerLogs({
         ...(Number.isFinite(fromMs) ? { fromMs } : cur.last_modified ? { cursor: cur.last_modified } : {}),
         requestedPollSeconds: requestedMin,
@@ -1044,23 +1056,22 @@ export function createInboxSuperThreads(deps: {
         });
       }
 
-      // Only mark log IDs seen for toolkits where every target was ready (so a transiently failed
-      // upsert never loses events on recovery), and advance the shared cursor only when all targets ran.
+      // Only mark log IDs seen for toolkits without a failed upsert (so transient upsert failures
+      // recover cleanly within the clock-skew overlap), and always advance the shared cursor for
+      // healthy connected apps so an unconnected app can never stall them.
       composioClient.markLogIdsSeen(
-        freshLogs.filter((item) => !skippedToolkits.has(item.toolkit_slug.toLowerCase())).map((item) => item.id),
+        freshLogs.filter((item) => !upsertFailedToolkits.has(item.toolkit_slug.toLowerCase())).map((item) => item.id),
       );
 
       let nextCursor = cur.last_modified;
-      if (skippedToolkits.size === 0) {
-        if (result.items.length > 0) {
-          let maxIso = cur.last_modified ?? "";
-          for (const item of result.items) {
-            if (item.timestamp > maxIso) maxIso = item.timestamp;
-          }
-          if (maxIso) nextCursor = maxIso;
-        } else if (!nextCursor) {
-          nextCursor = polledAt;
+      if (result.items.length > 0) {
+        let maxIso = cur.last_modified ?? "";
+        for (const item of result.items) {
+          if (item.timestamp > maxIso) maxIso = item.timestamp;
         }
+        if (maxIso) nextCursor = maxIso;
+      } else if (!nextCursor) {
+        nextCursor = polledAt;
       }
 
       ledger.saveSourceCursor(COMPOSIO_SOURCE_KEY, {
@@ -1190,6 +1201,17 @@ export function createInboxSuperThreads(deps: {
           error: cur.last_error ?? "Composio usage limit reached.",
         };
       }
+      if (cur.last_error_code && cur.last_error_code !== "key_missing" && cur.last_error_code !== "rate_limited" && cur.last_error) {
+        return {
+          connected: true,
+          state: "error",
+          key: keyState,
+          user_id: userId,
+          accounts: composioAccountsCache?.accounts ?? [],
+          retry_at: null,
+          error: cur.last_error,
+        };
+      }
       return {
         connected: true,
         state: "ok",
@@ -1199,6 +1221,10 @@ export function createInboxSuperThreads(deps: {
         retry_at: null,
         error: null,
       };
+    }
+
+    if (fresh) {
+      void composioClient.flushPendingTriggerDeletes().catch(() => {});
     }
 
     if (!fresh && now() < composioRateLimitedUntil) {
@@ -1258,6 +1284,17 @@ export function createInboxSuperThreads(deps: {
         accounts: accountsRes.data ?? [],
         retry_at: null,
         error: cur.last_error ?? "Composio usage limit reached.",
+      };
+    }
+    if (cur.last_error_code && cur.last_error_code !== "key_missing" && cur.last_error_code !== "rate_limited" && cur.last_error) {
+      return {
+        connected: true,
+        state: "error",
+        key: keyState,
+        user_id: userId,
+        accounts: accountsRes.data ?? [],
+        retry_at: null,
+        error: cur.last_error,
       };
     }
     return {
@@ -1745,6 +1782,8 @@ export function createInboxSuperThreads(deps: {
       if (compTrigger) {
         const toolkitName = displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
         const url = overrides.url ? safeExternalUrl(overrides.url) : undefined;
+        const safeCompName = escapeComposioMarkdown(record.name, NAME_MAX);
+        const safeCompTitle = escapeComposioMarkdown(titlePlain, 160);
         const event: InboxSuperIncomingEvent = {
           source: sourceForToolkit(compTrigger.toolkit),
           toolkit: compTrigger.toolkit,
@@ -1755,8 +1794,8 @@ export function createInboxSuperThreads(deps: {
           version: overrides.version ?? at,
           title: titlePlain,
           body: url
-            ? `**Test event** for **${safeName}** (${escapeMarkdownText(toolkitName, 40)})\n\n[${titleEscaped}](${url})`
-            : `**Test event** for **${safeName}** (${escapeMarkdownText(toolkitName, 40)})\n\n**${titleEscaped}**`,
+            ? `**Test event** for **${safeCompName}** (${escapeComposioMarkdown(toolkitName, 40)})\n\n[${safeCompTitle}](${url})`
+            : `**Test event** for **${safeCompName}** (${escapeComposioMarkdown(toolkitName, 40)})\n\n**${safeCompTitle}**`,
           ...(url ? { url } : {}),
           occurred_at: overrides.occurred_at ?? at,
           reason: overrides.reason ? sanitizePlainText(overrides.reason, 40) : (compTrigger.triggers[0]?.toLowerCase() ?? "test"),
@@ -1799,6 +1838,7 @@ export function createInboxSuperThreads(deps: {
     listComposioTriggerTypes,
     createComposioConnectLink,
     disconnectComposioAccount,
+    fetchComposioToolkitLogo: (slug: string) => composioClient.fetchToolkitLogo(slug),
 
     /** Throttled count subscription (at most once every 10s across all Super Threads). */
     subscribeCounts(listener: (counts: Record<string, InboxSuperCountEntry>) => void): () => void {
