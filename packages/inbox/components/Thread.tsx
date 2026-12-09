@@ -3488,7 +3488,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const waitingTags = lastTags.filter((t) => readsConnection(t.wakes, t.host) && !t.delivery).map((t) => t.session);
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
   const tagLines = lastTags.map((tag) => {
-    const name = authors.sessionName(tag.session) ?? tagName(tag, ownerHost, replySession);
+    const name = (tag.handed_away ? null : authors.sessionName(tag.session)) ?? tagName(tag, ownerHost, replySession);
     const line = tagDeliveryLine(tag, name, tagConnections[tag.session], whenTime, last.id);
     // The former owner of a handed-off thread was told to stop (approval "inbox-tag-handoff").
     if (tag.handed_away && tag.delivery) return { tag, name, line: { ...line, text: `${name} was told to stop, ${whenTime(tag.delivery.at)}` } };
