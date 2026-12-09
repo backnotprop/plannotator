@@ -56,7 +56,7 @@ const click = (selector: string) => act(async () => void host!.querySelector<HTM
 
 test.skipIf(!hasDom)('Pair opens on Claude Code cloud sessions, sends only its preset, then shows all four boxes', async () => {
   let sent: unknown = null;
-  const parent = agent({ session: 'env', name: 'Claude Code cloud', sessions: 0 });
+  const parent = agent({ session: 'env', name: 'Claude Code (Cloud)', sessions: 0 });
   inboxApi.cloudAgents = async () => ({ agents: [] });
   inboxApi.pairCloudAgent = async (fields) => {
     sent = fields;
@@ -73,7 +73,7 @@ test.skipIf(!hasDom)('Pair opens on Claude Code cloud sessions, sends only its p
 });
 
 test.skipIf(!hasDom)('the Settings list leaves out child agents and shows the sessions and the wake line on the parent', async () => {
-  const parent = agent({ session: 'env', name: 'Claude Code cloud', sessions: 2, wakes_through: 'claude -p --cloud' });
+  const parent = agent({ session: 'env', name: 'Claude Code (Cloud)', sessions: 2, wakes_through: 'claude -p --cloud' });
   const child = agent({ session: 'cse_child', name: 'repo · main', parent: 'env' });
   inboxApi.cloudAgents = async () => ({ agents: [parent, child] });
   await mount();
@@ -118,7 +118,7 @@ test.skipIf(!hasDom)('picking another product hides the Claude Code ways and pai
 
 test.skipIf(!hasDom)('New sessions: an environment saves its fallback folder; a routine offers none', async () => {
   let sent: unknown = null;
-  const parent = agent({ session: 'env', name: 'Claude Code cloud', sessions: 0, wakes_through: 'claude', launch: { folder: '', ready: true } });
+  const parent = agent({ session: 'env', name: 'Claude Code (Cloud)', sessions: 0, wakes_through: 'claude', launch: { folder: '', ready: true } });
   const routine = agent({ session: 'r', name: 'Nightly fixer', preset: 'claude-routine' });
   inboxApi.cloudAgents = async () => ({ agents: [parent, routine] });
   inboxApi.setCloudLaunch = async (session, folder) => {

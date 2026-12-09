@@ -58,7 +58,7 @@ export function cloudEnvironmentGroups<E extends { agent: InboxAgent; name: stri
 
 /**
  * The machine an environment's header adds after its name: a far machine's, only where its environment shares a
- * name with another ("Claude Code cloud · Studio").
+ * name with another ("Claude Code (Cloud) · Studio").
  */
 export function cloudEnvironmentMachine(env: CloudEnvironmentGroup<unknown>, all: readonly CloudEnvironmentGroup<unknown>[], self: string | null, machineName: (id: string) => string | null): string | null {
   if (env.machine === null || env.machine === self) return null;

@@ -97,7 +97,7 @@ describe("one environment pairing for many cloud sessions, through the relay und
 
     const first = api("whoami");
     expect(first.code).toBe(0);
-    expect(JSON.parse(first.stdout)).toMatchObject({ name: "acme/api · fix-login", paired_as: "Claude Code cloud" });
+    expect(JSON.parse(first.stdout)).toMatchObject({ name: "acme/api · fix-login", paired_as: "Claude Code (Cloud)" });
     expect(JSON.parse(web("whoami").stdout)).toMatchObject({ name: "acme/web · docs" });
     expect(api("whoami").code).toBe(0);
     expect((await children()).map((agent) => agent.name).sort()).toEqual(["acme/api · fix-login", "acme/web · docs"]);

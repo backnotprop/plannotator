@@ -46,8 +46,8 @@ async function environment(claude = stubClaude(), options: { retryMs?: number } 
 describe("an environment pairing", () => {
   test("asks for no name, and two sessions through it are two agents, each with its own threads; the same session again is the same agent", async () => {
     const e = await environment();
-    expect(e.parent).toMatchObject({ name: "Claude Code cloud", preset: "claude-environment", sessions: 0 });
-    expect((await e.w.call("/api/inbox/cloud-agents", { preset: "claude-environment" })).json.agent.name).toBe("Claude Code cloud 2");
+    expect(e.parent).toMatchObject({ name: "Claude Code (Cloud)", preset: "claude-environment", sessions: 0 });
+    expect((await e.w.call("/api/inbox/cloud-agents", { preset: "claude-environment" })).json.agent.name).toBe("Claude Code (Cloud) 2");
 
     const a = await e.alpha("send_message", { body: "Login fix is ready.", subject: "Login fix", idempotency_key: "a1" });
     const b = await e.beta("send_message", { body: "Docs pass done.", subject: "Docs pass", idempotency_key: "b1" });
@@ -70,7 +70,7 @@ describe("an environment pairing", () => {
     await until(async () => (await live()).some((entry) => entry.session === authorB.session));
     const shown = await live();
     expect(shown).toContainEqual(expect.objectContaining({ session: authorA.session, host: "cloud-claude-session", label: "acme/api · fix-login" }));
-    expect(shown.find((entry) => entry.session === e.parent.session)?.label).toBe("New session · Claude Code cloud");
+    expect(shown.find((entry) => entry.session === e.parent.session)?.label).toBe("New session · Claude Code (Cloud)");
 
     const who = await e.alpha("whoami");
     expect(who.result!.content[0]!.text).toContain("You are acme/api · fix-login");
@@ -322,7 +322,7 @@ describe("an environment that starts sessions", () => {
 
   test("a new thread to it starts one session from the folder with the words as its first prompt; a second message goes to that session; its first call is that agent", async () => {
     const e = await starting();
-    expect((await e.sessions()).find((entry) => entry.session === e.parent.session)?.label).toBe("New session · Claude Code cloud");
+    expect((await e.sessions()).find((entry) => entry.session === e.parent.session)?.label).toBe("New session · Claude Code (Cloud)");
     e.claude.answers.push(STARTED);
     const sent = await e.write("Fix the flaky login test.", "n1");
     expect(sent.status).toBe(200);

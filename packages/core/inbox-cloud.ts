@@ -86,7 +86,7 @@ export interface InboxCloudSessionKind {
 }
 
 export const INBOX_CLOUD_SESSION_KINDS = {
-  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, keyOf: (id) => id.replace(/^(?:cse|session)_/, ""), noun: "Cloud session", pairing: "Claude Code cloud" },
+  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, keyOf: (id) => id.replace(/^(?:cse|session)_/, ""), noun: "Cloud session", pairing: "Claude Code (Cloud)" },
 } as const satisfies Record<string, InboxCloudSessionKind>;
 
 export type InboxCloudSessionKindId = keyof typeof INBOX_CLOUD_SESSION_KINDS;

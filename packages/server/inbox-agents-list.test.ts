@@ -687,7 +687,7 @@ describe("cloud sessions", () => {
     const { live, clock } = liveSessions();
     await poll(live, "cloud.aaaaaaaaaaaa", { label: "acme/api · fix-login" });
     await poll(live, "ses-local");
-    const cloud = { environment: { id: "cloud.eeeeeeeeeeee", name: "Claude Code cloud" }, repo: "acme/api", branch: "fix-login" };
+    const cloud = { environment: { id: "cloud.eeeeeeeeeeee", name: "Claude Code (Cloud)" }, repo: "acme/api", branch: "fix-login" };
     const group = inboxAgentsGroup(evidence({ sessions: live.agentSessions(inboxStartOfDay(clock.t)), cloudSessionOf: (session) => (session === "cloud.aaaaaaaaaaaa" ? cloud : null) }));
     expect(group.agents.find((agent) => agent.session === "cloud.aaaaaaaaaaaa")?.cloud_session).toEqual(cloud);
     expect(group.agents.find((agent) => agent.session === "ses-local")?.cloud_session).toBeUndefined();

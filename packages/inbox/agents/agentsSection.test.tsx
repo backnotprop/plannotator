@@ -794,8 +794,8 @@ test.skipIf(!hasDom)('cloud sessions sit under their environment by repository, 
   setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
   try {
     const env = (id: string, name: string) => ({ id, name });
-    const ENV_A = env('cloud.aaaaaaaaaaaa', 'Claude Code cloud');
-    const ENV_B = env('cloud.bbbbbbbbbbbb', 'Claude Code cloud 2');
+    const ENV_A = env('cloud.aaaaaaaaaaaa', 'Claude Code (Cloud)');
+    const ENV_B = env('cloud.bbbbbbbbbbbb', 'Claude Code (Cloud) 2');
     const session = (id: string, label: string, cloud: InboxAgent['cloud_session']) => agent(id, { host: 'cloud-claude-session', label, cloud_session: cloud });
     setInboxAgents([
       group([
@@ -810,7 +810,7 @@ test.skipIf(!hasDom)('cloud sessions sit under their environment by repository, 
     draw();
     const envs = () => [...surface()!.querySelectorAll<HTMLElement>('[data-cloud-env]')];
     const shown = (el: HTMLElement) => [...el.querySelectorAll('.ib-cloudrepo')].map((repo) => [repo.querySelector('.ib-cloudrepo-cap')?.textContent ?? null, ...[...repo.querySelectorAll('[data-sidebar-agent] .ib-proj .ib-name')].map((n) => n.textContent)]);
-    expect(envs().map((el) => el.querySelector('.ib-cloudenv-head .ib-name')!.textContent)).toEqual(['Claude Code cloud', 'Claude Code cloud 2']);
+    expect(envs().map((el) => el.querySelector('.ib-cloudenv-head .ib-name')!.textContent)).toEqual(['Claude Code (Cloud)', 'Claude Code (Cloud) 2']);
     expect(shown(envs()[0]!)).toEqual([[null, 'Trip planning notes'], ['acme/api', 'fix-login', 'rate-limit-headers']]);
     expect(shown(envs()[1]!)).toEqual([['acme/mobile', 'fix-onboarding']]);
     expect(envs()[0]!.querySelector('.ib-cloudenv-n')!.textContent).toBe('3');
@@ -828,9 +828,9 @@ test.skipIf(!hasDom)('cloud sessions sit under their environment by repository, 
     expect(envs()[0]!.querySelectorAll('[data-sidebar-agent]').length).toBe(3);
     act(() => setInboxAgents([
       group([session('cloud.000000000001', 'acme/api · fix-login', { environment: ENV_A, repo: 'acme/api', branch: 'fix-login' })], SELF),
-      group([session('cloud.000000000005', 'acme/infra · rotate-keys', { environment: env('cloud.cccccccccccc', 'Claude Code cloud'), repo: 'acme/infra', branch: 'rotate-keys' })], MAC),
+      group([session('cloud.000000000005', 'acme/infra · rotate-keys', { environment: env('cloud.cccccccccccc', 'Claude Code (Cloud)'), repo: 'acme/infra', branch: 'rotate-keys' })], MAC),
     ]));
-    expect(envs().map((el) => [el.querySelector('.ib-cloudenv-head .ib-name')!.textContent, el.querySelector('.ib-cloudenv-m')?.textContent ?? null])).toEqual([['Claude Code cloud', null], ['Claude Code cloud', ', on Laptop']]);
+    expect(envs().map((el) => [el.querySelector('.ib-cloudenv-head .ib-name')!.textContent, el.querySelector('.ib-cloudenv-m')?.textContent ?? null])).toEqual([['Claude Code (Cloud)', null], ['Claude Code (Cloud)', ', on Laptop']]);
   } finally {
     resetStorageBackend();
   }

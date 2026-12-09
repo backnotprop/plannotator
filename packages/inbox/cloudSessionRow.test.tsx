@@ -14,7 +14,7 @@ const hasDom = typeof document !== 'undefined';
 const { RowSlot } = (hasDom ? await import('./components/RowSlot') : {}) as typeof import('./components/RowSlot');
 const { setInboxAgents } = await import('./agentsList');
 
-const PROJECT = { id: 'prj_env', name: 'Claude Code cloud' };
+const PROJECT = { id: 'prj_env', name: 'Claude Code (Cloud)' };
 const session = (id: string, label: string, cloud: InboxAgent['cloud_session']): InboxAgent => ({
   id,
   session: id,
@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 test.skipIf(!hasDom)("a cloud session's row reads its branch with its repository as a chip; one with no repository reads its own name, no chip", async () => {
-  const environment = { id: 'cloud.eeeeeeeeeeee', name: 'Claude Code cloud' };
+  const environment = { id: 'cloud.eeeeeeeeeeee', name: 'Claude Code (Cloud)' };
   setInboxAgents([
     {
       agents: [

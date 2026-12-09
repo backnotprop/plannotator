@@ -222,7 +222,7 @@ describe("a far tag for an environment that starts sessions", () => {
     const farWakes = createInboxFarWakes({ dataDir: join(root, "data") });
     const told: string[] = [];
     const far = farWakeStore(store, farWakes, (wake, session) => told.push(`${wake.reply_id} ${session}`));
-    const parent = { session: CLOUD, name: "Claude Code cloud", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, launch: { root } } as InboxCloudAgent;
+    const parent = { session: CLOUD, name: "Claude Code (Cloud)", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, launch: { root } } as InboxCloudAgent;
     const list = [parent];
     const agents = {
       list: () => list,
