@@ -1555,8 +1555,8 @@ export interface InboxReplyCommand {
   body: string
   /**
    * A `run` command the person picked in the `/` list (INBOX_COMMANDS_POLL_FIELD): the connection runs `/name args`
-   * once the session is idle and posts INBOX_COMMAND_OUTPUT_EVENT, in place of a wake. It never goes into a
-   * running turn, and is only handed to a connection whose last poll listed `name` as `run`. Absent on every other command.
+   * once the session is idle and posts INBOX_COMMAND_OUTPUT_EVENT, in place of a wake. It is only handed to a
+   * connection whose last poll listed `name` as `run`. Absent on every other command.
    */
   command?: { name: string; args: string }
   /** The thread in the Inbox page. */
@@ -2718,10 +2718,9 @@ export function inboxMarkSaysOn(text: string): boolean {
 }
 
 /**
- * A command a session offers in the Inbox's `/` list (INBOX_COMMANDS_POLL_FIELD). Each connection picks its host's
- * commands and runs them. The Inbox has no list of any agent's command names. `skill`: the agent invokes it itself, and
- * it is sent as a skill reference in the person's words. `run`: the connection runs it when the session is idle and
- * posts what it printed (`command_output`).
+ * A command a session offers in the Inbox's `/` list (INBOX_COMMANDS_POLL_FIELD). `skill`: the agent invokes it
+ * itself, and it is sent as a skill reference in the person's words. `run`: the connection runs it when the session
+ * is idle and posts what it printed (`command_output`).
  */
 export interface InboxAgentCommand {
   name: string

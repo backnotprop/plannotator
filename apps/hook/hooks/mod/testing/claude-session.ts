@@ -216,15 +216,14 @@ export class ClaudeSession {
     return session
   }
 
-  /** The `/` commands this session offers, and what `$.command.run` and `$.session.compact` were asked to do, in order. */
+  /** What `$.command.run` and `$.session.compact` were asked to do, in order. */
   commandRuns: { name: string; args: string }[] = []
   /** Called as a command starts to run (a test acts mid-run here). */
   onCommandRun: (name: string) => void | Promise<void> = () => undefined
   private commands: ReturnType<typeof ClaudeSession.commandOptions> | Record<string, never> = {}
 
   /**
-   * register.ts's `commands` and `runCommand` on an engine like Claude Code's: `$.command.list()` lists the built-ins,
-   * and a run waits for idle, then prints `<name> table`. While input is held it rejects as Claude Code does past a Stop.
+   * While input is held, a run rejects as Claude Code does past a Stop.
    */
   private static commandOptions(box: { session: ClaudeSession | null }) {
     const run = async (name: string, args: string) => {

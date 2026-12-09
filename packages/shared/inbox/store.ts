@@ -7877,7 +7877,6 @@ export class InboxStore {
 
   // ──────────── agent connections (step 6: the reply wake) ────────────
 
-  /** The message holding what a `command` reply printed, or null while none came. */
   commandResultOf(replyId: string): InboxMessage | null {
     const reply = this.messages.get(replyId);
     if (!reply) return null;
@@ -7909,7 +7908,6 @@ export class InboxStore {
     }).message as InboxMessage;
   }
 
-  /** `command` replies still waiting for their session to take them. */
   undeliveredCommands(): InboxMessage[] {
     const out: InboxMessage[] = [];
     for (const message of this.messages.values()) if (message.command && !message.delivery && !message.taken_back_at) out.push(message);
@@ -8383,7 +8381,7 @@ export class InboxStore {
       // The Inbox's own notes wait for the turn to end, the moved-questions note too: never pushed into a busy turn.
       if ((item.set_aside?.length ?? 0) > 0 || (item.reopened?.length ?? 0) > 0 || (item.not_marked?.length ?? 0) > 0 || item.moved_note) continue;
       if (!INBOX_AUTO_SEND_ACK_NOTES && item.ack_of) continue;
-      // Tidy goes to a busy session when its turn ends, never into it. So does a command.
+      // Tidy and command replies wait for the turn to end.
       if (item.tidy || item.command) continue;
       const clock = options.clockOf(item.id);
       if (!clock || clock.autoSince === null || clock.autoSince + options.afterMs > now) continue;

@@ -2570,7 +2570,7 @@ export class InboxLink {
       output = { ok: true, text: await this.options.runCommand(run) }
     } catch (error) {
       if (error instanceof CommandHeld) {
-        // Nothing ran: it waits for the person's next input, as a refused wake does.
+        // Nothing ran: it waits for the person's next input.
         this.heldForInput = true
         this.submitting = null
         this.host.debug(`inbox: ${command.id} was not run (${error.message}); it waits for the person's next input`)

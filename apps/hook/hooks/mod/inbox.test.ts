@@ -1166,7 +1166,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
 })
 
 describe('Inbox commands in Claude Code (real Inbox, real processes)', () => {
-  /** The person picks `/name` in the `/` list and presses Send. Retried until the session's poll has sent its list to the Inbox. */
+  /** Retried until the session's poll has sent its list to the Inbox. */
   async function pickCommand(w: World, messageId: string, name: string, args = ''): Promise<string> {
     const words = args ? `/${name} ${args}` : `/${name}`
     return waitFor(`/${name} to be offered`, async () => {

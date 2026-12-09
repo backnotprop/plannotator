@@ -132,7 +132,7 @@ export interface DoorReplyBody {
   command?: { name: string; args: string };
 }
 
-/** `GET threads/:id/sessions` (packages/server/inbox-sessions.ts): the thread's live sessions, each with the commands its connection offers. */
+/** `GET threads/:id/sessions`: the thread's live sessions, each with the commands its connection offers. */
 export interface DoorThreadSessionsAnswer {
   serverSession: string;
   project: InboxProject;

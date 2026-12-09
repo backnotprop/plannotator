@@ -1,7 +1,5 @@
 /**
- * Agent commands in OpenCode 2 (INBOX_COMMANDS_POLL_FIELD): a real Inbox under a temp data dir and a fake OpenCode 2
- * host. Prompt templates are offered as `run`, skills as `skill`. A picked `run` command goes through the host's
- * command endpoint once the session is idle, and the turn's last assistant reply comes back as the session's message.
+ * A real Inbox under a temp data dir and a fake OpenCode 2 host.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";

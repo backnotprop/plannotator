@@ -811,7 +811,6 @@ export function createInboxLiveSessions(options: {
     entry.tookAt = now();
   };
 
-  /** The names of the `run` commands `session`'s connection runs (INBOX_COMMANDS_POLL_FIELD); empty when none. */
   const runCommandsOf = (session: string): ReadonlySet<string> =>
     new Set((sessions.get(session)?.commands ?? []).flatMap((command) => (command.kind === "run" ? [command.name] : [])));
   /**

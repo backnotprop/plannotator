@@ -1,7 +1,5 @@
 /**
- * Agent commands (INBOX_COMMANDS_POLL_FIELD): a `run` command the person picks goes only to a connection that lists it,
- * comes back as the session's "Ran /<name>" message, and is refused at Send when the session can't run it. The names
- * here are made up: the Inbox routes whatever a connection reports. The connection is plain HTTP with the registry's token.
+ * The command names here are made up: the Inbox routes whatever a connection reports.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -25,7 +23,6 @@ afterEach(async () => {
 const RUN: InboxAgentCommand = { name: "frobnicate", description: "Prints the frob table.", kind: "run" };
 const SKILL: InboxAgentCommand = { name: "tidy-up", description: "A bundled skill.", kind: "skill" };
 
-/** The Inbox, session `ses-a` live with `commands`, and one message from it to reply to. */
 async function world(commands: InboxAgentCommand[] | undefined) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-commands-")));
   roots.push(root);
@@ -83,7 +80,6 @@ test("a run command goes to the connection that lists it, and its output comes b
 
   const output = await bridge(server, INBOX_BRIDGE_EVENT_PATH, { type: "command_output", id: written.id, ok: true, text: "frob | 12" });
   expect(output.status).toBe(200);
-  // A second report of the same run writes nothing more.
   await bridge(server, INBOX_BRIDGE_EVENT_PATH, { type: "command_output", id: written.id, ok: true, text: "frob | 13" });
 
   const messages = (await thread(server, sent.thread_id)).messages;

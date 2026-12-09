@@ -1,4 +1,3 @@
-/** The `/` rows a session's own commands add to a reply, and the command a Send posts from them (compose/agentCommands.ts). */
 import { expect, test } from 'bun:test';
 import { COMMAND_SENDS_ONLY_WORDS, agentCommandRows, commandMarks, commandToSend, machineTakesCommands, restoredCommand, startsWithCommand } from './agentCommands';
 import { skillSourcesWith, withAgentSkills } from '../skills';

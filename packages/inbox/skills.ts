@@ -119,7 +119,6 @@ export function withAgentSkills(catalog: readonly SkillCatalogEntry[], skills: r
   return [...catalog, ...skills.filter((entry) => !own.has(entry.name))];
 }
 
-/** The window's sources with a recipient's own skills added to its catalog. */
 export function skillSourcesWith(skills: readonly SkillCatalogEntry[]): InboxSkillSources {
   return { ...windowSources, catalog: async () => withAgentSkills(await windowSources.catalog(), skills) };
 }

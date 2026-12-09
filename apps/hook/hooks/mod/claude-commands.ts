@@ -1,7 +1,7 @@
 /**
  * The Claude Code commands this session offers in the Inbox's `/` list (INBOX_COMMANDS_POLL_FIELD), and how a `run`
- * one runs. Chosen by a survey of Claude Code 2.1.340: `$.command.list()` labels bundled skills and local commands
- * alike `builtin`, so each offered name is listed here. A `run` command returns its text and never opens a panel.
+ * one runs. `$.command.list()` labels bundled skills and local commands alike `builtin`, so each offered name is
+ * listed here. A `run` command returns its text and never opens a panel.
  */
 import type { InboxAgentCommand } from './inbox-contract'
 

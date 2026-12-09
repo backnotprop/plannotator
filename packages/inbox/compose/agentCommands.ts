@@ -4,7 +4,6 @@ import { inboxMarksHave } from '@plannotator/core/inbox-types';
 import type { LiveSession } from '../api';
 import { hostLabel } from './model';
 
-/** Why a command row cannot be picked while files are attached. */
 export const COMMAND_SENDS_ONLY_WORDS = 'A command sends only its words.';
 
 interface CommandSession {
@@ -14,11 +13,9 @@ interface CommandSession {
 }
 
 export interface AgentCommandRows {
-  /** The session's skills, as catalog entries the Send's reference block names. */
   skills: SkillCatalogEntry[];
   /** Its `run` commands: rows that mark the reply, offered as the box's first word. */
   commands: ComposerCommand[];
-  /** The names the session lists as `run`. */
   runNames: ReadonlySet<string>;
 }
 

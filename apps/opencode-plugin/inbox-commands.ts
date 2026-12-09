@@ -35,7 +35,6 @@ export function contextMessageIds(context: unknown): Set<string> {
   return ids;
 }
 
-/** The text of the newest assistant message that is not in `before`, or "" when there is none. */
 export function lastAssistantText(context: unknown, before: ReadonlySet<string>): string {
   if (!Array.isArray(context)) return "";
   for (let index = context.length - 1; index >= 0; index--) {

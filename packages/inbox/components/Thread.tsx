@@ -1185,7 +1185,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const rcptKnown = knownRecipients(rcptAim.picked, (id) => rcptAgents.some((r) => r.session === id) || tagOpts.some((o) => o.id === id));
   const rcptPicked = rcptAim.restored && rcptKnown ? aimable(rcptKnown, rcptAlone) : rcptKnown;
   const rcptLead = rcptAim.lead ? [rcptAim.lead] : [];
-  // Agent commands (compose/agentCommands.ts): the commands of the session the reply goes to, a live one this thread's machine takes them for.
   const cmdFirst = handingTo ? null : pillActive ? (rcptPicked?.[0] ?? rcptAim.lead ?? rcptDefault) : rcptDefault;
   const cmdSession = cmdFirst && !rcptAgents.find((r) => r.session === cmdFirst)?.start ? (live?.sessions.find((s) => s.session === cmdFirst) ?? null) : null;
   const cmdCapable = machineTakesCommands(machine);
@@ -3221,7 +3220,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       for (const id of replyKeysToRenew(sendContents.current, contents)) sendKeys.current.set(id, newUuid());
       sendContents.current = contents;
       sentKeys = { keys: sendKeys.current, contents };
-      // A command picked from the `/` list goes on the reply with the words, to the session that listed it.
       const tailPart = parts[parts.length - 1]!;
       const wordsSession = tailPart.wordsTo?.session ?? (tailPart.target.message.author.kind === 'agent' ? (tailPart.target.message.author.session ?? null) : null);
       const sendCommand = commandToSend({ mark: commandMarks.get(sendThread) ?? (commandMarks.wasRestored(sendThread) ? restoredCommand(words, wordsSession, cmdRows.runNames) : null), words, recipient: wordsSession, runNames: cmdRows.runNames, onlyWords: uploads.length === 0 && !parts.some((p) => p.own.length > 0) });
