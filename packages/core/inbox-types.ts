@@ -1487,6 +1487,12 @@ export interface InboxLaunchRecord {
   session_ref: string | null;
   /** The session it started as, which the root's `to` stops naming once the root moves. Absent until it started, and on an older launch (`inboxLaunchedSession`). */
   session?: string;
+  /**
+   * On a reply that started an additional session into a live thread (the "to" list's "Start a new one", `add_launch`):
+   * the session it starts is the reply's joined tag (its placeholder `launch:<id>` until it started), never its `to`,
+   * which stays the reply's own recipient. `inboxLaunchView` gives the launch engine the message as it reads a launch.
+   */
+  joins?: true;
   /** The folder it runs in: the project root, or the scratch folder the Inbox made (its real path). */
   folder: string;
   /** A new scratch folder (`<scratch root>/<slug>`): Delete purges and removes it. Never a project folder. */

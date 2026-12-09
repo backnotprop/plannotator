@@ -172,6 +172,7 @@ import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDi
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
+import { createInboxReplyAddLaunch, joinedLaunchWake, replyAddsSession } from "./inbox-reply-add-launch";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
@@ -5330,8 +5331,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         url: threadPageUrl(reply.thread_id),
         // A message addressed to nobody else (Swarm's Add an agent): the thread's owner.
         tagged: { owner: hostAgentName((store.recipientOf(reply) ?? store.threadOwner(reply.thread_id))?.host) },
-        // Added to the thread ("Add instead"): it works alongside the owner.
-        ...(tag.joined ? { added: true } : {}),
+        // Added to the thread ("Add instead"): it works alongside the owner. The session a reply started into it ("Start
+        // a new one") is told so first, as a launch's wake tells it (`launched`).
+        ...(tag.joined ? { added: true, ...joinedLaunchWake(reply, tag.session) } : {}),
         ...(tag.deliver_now_at && sendNow ? { now: true } : {}),
       };
     }
@@ -6662,6 +6664,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // A reply sent to a new session in place of the one that ended (packages/server/inbox-reply-launch.ts).
   const replyLaunch = createInboxReplyLaunch({ store, launch, live, resolveProject, orcaChatOf: (session) => orcaWake.chatOf(session) });
+  const replyAddLaunch = createInboxReplyAddLaunch({ store, launch, resolveProject });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
   let combineUploads: () => string[] = () => [];
   const compose = createInboxCompose({
@@ -9819,6 +9822,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             const fromMachine = door?.platform === MACHINE_PLATFORM;
             // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
             const launching = startsSession ? await replyLaunch.prepare(messageId, body, fromMachine ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null) : null;
+            // "Start a new one" (`add_launch`): one more session, started into the live thread beside the reply's recipient.
+            const adding = replyAddsSession(body) ? await replyAddLaunch.prepare(messageId, body, fromMachine ? { from: machines.machineOfDevice(door.device_id), window: door.window } : null) : null;
             const asked = body.to === undefined || startsSession ? undefined : store.message(messageId);
             const to = launching ? launching.to : body.to === undefined || !asked ? undefined : live.replyTarget(asked.thread_id, body.to);
             const tagged = tagsNew ? tagModes(messageId, body.tags) : undefined;
@@ -9846,6 +9851,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 ...(to && asked && takesOver(store, asked.thread_id, asked, asked.to?.session, thereInThread(live, launch, asked.thread_id)) ? { took_over: true } : {}),
                 // The new session owns the thread from this reply on.
                 ...(launching ? { launch: launching.launch, took_over: true } : {}),
+                ...(adding ? { add_launch: adding.input } : {}),
                 ...(tags && tags.length > 0 ? { tags } : {}),
                 ...(handoff ? { handoff } : {}),
                 words: typeof body.words === "string" ? body.words : undefined,
@@ -9882,6 +9888,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             } catch (error) {
               removeInboxAttachmentFiles(store.dir, attachments);
               replyLaunch.settle(launching, null);
+              replyAddLaunch.settle(adding, null);
               // A skip-only Send whose questions closed meanwhile: a no-op, so
               // the rest of a Send to several sessions still goes.
               if (error instanceof InboxError && error.code === "nothing_to_send") {
@@ -9893,6 +9900,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (!result.replayed) noteSend(req, body, result.reply);
             // Written: the new session starts before anything else this Send tidies, so nothing after can leave it unstarted.
             replyLaunch.settle(launching, { message: result.reply, replayed: result.replayed });
+            replyAddLaunch.settle(adding, { message: result.reply, replayed: result.replayed });
             // The Send that carried the reply box's draft: its words go (a replay too, since the first one sent them)
             // while it is the draft those words were saved as (`updated_at`), with the files this Send carried (a file
             // it did not carry stays, as a draft of files only); or it goes whole while it holds exactly those words
