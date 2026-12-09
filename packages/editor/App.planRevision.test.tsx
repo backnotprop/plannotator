@@ -125,6 +125,7 @@ function makeFetch(): typeof fetch {
 }
 
 let root: Root | null = null;
+let restoreClipboard: (() => void) | null = null;
 let host: HTMLElement | null = null;
 
 async function settle(): Promise<void> {
@@ -172,6 +173,8 @@ async function mountPlan(ready: () => boolean = () => document.body.textContent!
 }
 
 afterEach(async () => {
+  restoreClipboard?.();
+  restoreClipboard = null;
   if (root) await act(async () => root?.unmount());
   root = null;
   host?.remove();
@@ -349,7 +352,12 @@ describe.if(hasDom)("plan revisions and the decision control (#1057)", () => {
     server.plan = H1;
     server.sharing = true;
     const writes: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { writes.push(text); } } });
+    restoreClipboard = () => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    };
     const frame = () => document.querySelector<HTMLIFrameElement>("iframe[srcdoc]");
     await mountPlan(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel alpha") ?? false);
     // After a revision too: applying it must keep a page to share.

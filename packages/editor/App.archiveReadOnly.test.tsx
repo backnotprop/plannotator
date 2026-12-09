@@ -68,6 +68,7 @@ class SilentEventSource {
 }
 
 let root: Root | null = null;
+let restoreClipboard: (() => void) | null = null;
 let host: HTMLElement | null = null;
 let requestedRoutes: string[] = [];
 let aiCapabilitiesAvailable = false;
@@ -208,6 +209,8 @@ async function finishPanelExit(): Promise<void> {
 }
 
 afterEach(async () => {
+  restoreClipboard?.();
+  restoreClipboard = null;
   if (root) await act(async () => root?.unmount());
   root = null;
   host?.remove();
@@ -329,7 +332,12 @@ describe.if(hasDom)("App document permissions", () => {
 
     // Copy copies the page, not the (empty) markdown.
     const writes: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { writes.push(text); } } });
+    restoreClipboard = () => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    };
     const copy = findButton("Copy");
     expect(copy).toBeTruthy();
     await act(async () => copy!.click());

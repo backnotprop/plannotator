@@ -172,7 +172,8 @@ export function useArchive(options: UseArchiveOptions): UseArchiveReturn {
   }, [setSubmitted]);
 
   const copy = useCallback(() => {
-    void copyTextToClipboard(markdown || rawHtml || "");
+    // rawHtml is set only while an HTML plan is on screen: then it is the plan.
+    void copyTextToClipboard(rawHtml || markdown);
   }, [markdown, rawHtml]);
 
   const clearSelection = useCallback(() => {
