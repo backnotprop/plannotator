@@ -94,3 +94,14 @@ test.skipIf(!hasDom)('a comment on quoted words in a file keeps its quote under 
   expect(el.querySelector('[data-sent-row] .ib-sf-anchor')!.textContent).toBe('“Retry the card twice”');
   expect(count(el, 'plan.md')).toBe(1);
 });
+
+test.skipIf(!hasDom)('one comment on a message: its heading, and no count of one; two comments show the count', async () => {
+  const onMessage = (id: string, text: string) => ({ ...onFile(id, 'unused', { type: 'COMMENT', originalText: 'the files', text }), attachment_id: '', path: 'msg_b', message: { at: AT } }) as unknown as InboxAnnotationRecord;
+  const one = await draw([onMessage('m1', 'Also on the phone?')]);
+  expect(one.querySelector('.ib-sf-head')).not.toBeNull();
+  expect(one.querySelector('.ib-sf-count')).toBeNull();
+  await act(async () => root!.unmount());
+  host!.remove();
+  const two = await draw([onMessage('m1', 'Also on the phone?'), onMessage('m2', 'And in dark?')]);
+  expect(two.querySelector('.ib-sf-count')!.textContent).toBe('2 comments');
+});

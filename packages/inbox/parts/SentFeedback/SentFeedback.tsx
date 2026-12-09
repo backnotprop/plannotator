@@ -91,11 +91,12 @@ function Group({ group, onOpen }: { group: SentGroup; onOpen?: (jump: SentRowJum
   };
   return (
     <div className={group.lone ? 'ib-sf-group ib-sf-lone' : 'ib-sf-group'} role="group" aria-label={group.title} data-sent-group={group.id}>
-      {/* A lone comment on a whole file is its row alone (the row names the file); a file's one comment needs no count. */}
+      {/* A lone comment on a whole file is its row alone (the row names the file). A count of one says nothing, on a
+          file, a message or anything else: the count shows from two. */}
       {!group.lone && (
         <p className="ib-sf-head">
           <span className="ib-sf-title">{group.title}</span>
-          {!(group.file && group.rows.length === 1) && <span className="ib-sf-count">{plural(group.rows.length, group.noun)}</span>}
+          {group.rows.length > 1 && <span className="ib-sf-count">{plural(group.rows.length, group.noun)}</span>}
         </p>
       )}
       <ul className="ib-sf-list" ref={listRef}>
