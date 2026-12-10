@@ -68,7 +68,6 @@ jobs:
         id: plan
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: bun run scripts/e2e-slice.ts plan
 
       - name: Keep the plan for the shards
@@ -84,7 +83,9 @@ jobs:
   slice:
     name: Browser slice (${{ matrix.shard }}/${{ needs.plan.outputs.count }})
     needs: [plan]
-    if: ${{ needs.plan.outputs.count != '0' && !github.event.pull_request.draft }}
+    # No draft gate: this runs only by hand, where the event has no PR (a draft
+    # read from it is always empty, and an event's copy of a PR can be stale).
+    if: ${{ needs.plan.outputs.count != '0' }}
     runs-on: ubuntu-24.04
     # From the plan (shardTimeout in scripts/e2e-slice.ts): 5 minutes of setup
     # and build, 3 for the update specs' release pass, and 2.5 x the longest

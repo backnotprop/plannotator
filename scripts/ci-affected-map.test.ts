@@ -836,12 +836,16 @@ describe('a push to main', () => {
     expect(run([ch('apps/marketing/src/lib/x.ts', 'D')]).mode).toBe('all');
   });
 
-  test('the plan job reads runs with a read-only token, handed only to the picker and only on a push', () => {
+  test('the plan job reads with a read-only token, handed only to the live draft read (before any PR code) and to the picker on a push', () => {
     const job = workflow('test.yml').jobs.plan! as Job & { permissions?: Record<string, string> };
-    expect(job.permissions).toEqual({ contents: 'read', actions: 'read' });
+    expect(job.permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read' });
     const picker = job.steps!.find((s) => s.run?.includes('ci-affected.ts')) as Step & { env?: Record<string, string> };
     expect(picker.env?.GH_TOKEN).toBe("${{ github.event_name == 'push' && github.token || '' }}");
-    for (const s of job.steps!) if (s !== picker) expect(JSON.stringify(s), s.name ?? s.run).not.toContain('github.token');
+    // The draft read runs first: no checkout, no install script of the PR's has run when it holds the token.
+    const draft = job.steps![0] as Step & { id?: string; env?: Record<string, string> };
+    expect(draft.id).toBe('draft');
+    expect(draft.env?.GH_TOKEN).toBe('${{ github.token }}');
+    for (const s of job.steps!) if (s !== picker && s !== draft) expect(JSON.stringify(s), s.name ?? s.run).not.toContain('github.token');
   });
 });
 
