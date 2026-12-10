@@ -95,6 +95,8 @@ export interface MessageBodyProps {
    * leaves the block as text (a callout, its command with Copy).
    */
   renderRunBlock?: (block: { startLine: number; directiveKind?: string }) => React.ReactNode | undefined;
+  /** An agent's `:::plan` (plan/PlanCard.tsx): the host's plan card in place of the block; its steps' words take comments. */
+  renderPlan?: (block: { startLine: number; directiveKind?: string }) => React.ReactNode | undefined;
   renderActions?: {
     recordFor: (block: { startLine: number; content: string }) => InboxQuestion | null;
     render: (records: InboxQuestion[]) => React.ReactNode;
