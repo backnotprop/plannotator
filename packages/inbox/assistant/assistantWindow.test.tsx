@@ -32,7 +32,7 @@ function stubFetch() {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     asked.push(url);
-    if (url.includes('/api/inbox/assistant')) return Response.json({ assistant: { on: true, agent: 'claude-code', looked_at: null, looking: false } });
+    if (url.includes('/api/inbox/assistant')) return Response.json({ assistant: { on: true, agent: 'claude-code' } });
     return Response.json({ projects: [], home: '/w', launch: null });
   }) as typeof fetch;
 }
@@ -74,20 +74,6 @@ test.skipIf(!hasDom)('a draft saved with To = Inbox assistant opens with it pick
   root = createRoot(host);
   await act(async () => root!.render(<Harness on={true} onClose={() => {}} draftTo={store.ASSISTANT_DRAFT_TO} />));
   expect(host.querySelector('output')!.getAttribute('data-to')).toBe('assistant');
-});
-
-test.skipIf(!hasDom)('a look around that could not run says why in Settings, not "Looking around" for ever', async () => {
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    asked.push(String(input));
-    if (String(input).includes('/api/inbox/assistant')) return Response.json({ assistant: { on: true, agent: 'claude-code', looked_at: null, looking: false, look_error: "/w/scratch isn't a trusted folder yet." } });
-    return Response.json({ projects: [], home: '/w', launch: null });
-  }) as typeof fetch;
-  await draw(true);
-  await act(async () => store.readAssistant());
-  const line = host!.querySelector('[data-assistant-look]')!;
-  expect(line.getAttribute('data-assistant-look')).toBe('failed');
-  expect(line.textContent).toContain("isn't a trusted folder yet");
-  expect(line.textContent).not.toContain('Looking around');
 });
 
 test.skipIf(!hasDom)('switch on and turned on: Settings shows it, To offers it, and picking it names it in To', async () => {

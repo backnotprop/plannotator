@@ -1,6 +1,5 @@
 /**
  * `plannotator inbox assistant <ticket> (--thread <id> | --session <id> | --agent <agent> --project <id>) --why "<line>"`
- * `plannotator inbox assistant <ticket> --done`
  *
  * The Inbox assistant's one decision (packages/server/inbox-assistant-router.ts): a thin client over
  * `POST /api/inbox/assistant/decide`. Only the agent the Inbox started as the assistant is told of it, in its prompt;
@@ -12,17 +11,13 @@ import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
 const REQUEST_TIMEOUT_MS = 60_000;
-const USAGE = 'Usage: plannotator inbox assistant <ticket> (--thread <id> | --session <id> | --agent <agent> --project <id>) --why "<one short line>", or <ticket> --done';
+const USAGE = 'Usage: plannotator inbox assistant <ticket> (--thread <id> | --session <id> | --agent <agent> --project <id>) --why "<one short line>"';
 
 export function parseAssistantCommand(argv: readonly string[]): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
   const body: Record<string, unknown> = {};
   const valued = new Set(["thread", "session", "agent", "project", "why"]);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--done") {
-      body.done = true;
-      continue;
-    }
     const m = /^--([a-z]+)(?:=(.*))?$/s.exec(arg);
     if (m && valued.has(m[1]!)) {
       const value = m[2] ?? argv[++i];
@@ -35,7 +30,6 @@ export function parseAssistantCommand(argv: readonly string[]): { ok: true; body
     body.ticket = arg.trim();
   }
   if (!body.ticket) return { ok: false, error: "Expected the ticket first." };
-  if (body.done === true) return { ok: true, body: { ticket: body.ticket, done: true } };
   if (typeof body.why !== "string" || !body.why.trim()) return { ok: false, error: '--why "<one short line>" is required.' };
   const places = [body.thread !== undefined, body.session !== undefined, body.agent !== undefined || body.project !== undefined].filter(Boolean).length;
   if (places !== 1) return { ok: false, error: "Give exactly one place: --thread, --session, or --agent with --project." };

@@ -2,7 +2,7 @@
  * The Inbox assistant's routes (`/api/inbox/assistant…`, inbox-assistant-router.ts), behind the experimental switch
  * `assistant`. Off: every one answers `404 assistant_off`, so nothing of it exists.
  *
- * - `GET /api/inbox/assistant`: Settings' section (on, who it runs as, whether it is looking around now).
+ * - `GET /api/inbox/assistant`: Settings' section (on, who it runs as).
  * - `POST /api/inbox/assistant` `{ on?, agent?, model?, effort? }`: the window saves it.
  * - `POST /api/inbox/assistant/send` `{ body, uploads?, idempotency_key, draft_id?, project_id? }`: New message's Send to "Inbox
  *   assistant"; answers `{ ticket }` at once (the same key again: the same ticket).

@@ -12,19 +12,19 @@ The person writes a New message to "Inbox assistant" and an agent of their choic
 
 ### Settings → Inbox assistant
 
-`packages/inbox/assistant/AssistantSettings.tsx`, after Experimental, only while the switch is on: one switch, and "Runs as" (agent, model, effort), the same `RunsAs` picker a routine's editor uses (`scheduled/EditorParts.tsx`). Saved in `<dataDir>/inbox/assistant.json` (`{ on, agent, model?, effort?, looked_at }`) through `POST /api/inbox/assistant` (window only); `GET /api/inbox/assistant` reads it, with `looking` while its first run is out (Settings reads it again every 3 s then) and `look_error`, the reason in one line, when the look around could not run or did not finish in time ("It did not finish in time.").
+`packages/inbox/assistant/AssistantSettings.tsx`, after Experimental, only while the switch is on: one switch, and "Runs as" (agent, model, effort), the same `RunsAs` picker a routine's editor uses (`scheduled/EditorParts.tsx`). Saved in `<dataDir>/inbox/assistant.json` (`{ on, agent, model?, effort? }`) through `POST /api/inbox/assistant` (window only); `GET /api/inbox/assistant` reads it.
 
-### The workspace and the one-time initiation (the look around)
+### The workspace and its notes (the agent's own initiation)
 
-`<dataDir>/inbox/router-workspace/` holds the assistant's notes: `AGENTS.md`, and `CLAUDE.md` a symbolic link to it. Made when it is turned on; notes already there are never overwritten.
+`<dataDir>/inbox/router-workspace/` holds the assistant's notes: `AGENTS.md` (it starts as `ASSISTANT_NOTES_START`, "Nothing yet."), and `CLAUDE.md` a symbolic link to it. Made when it is turned on; notes already there are never overwritten.
 
-The lifecycle (`initiated` in `inbox-assistant-router.ts`):
-- **Once, ever.** The look around runs only while no initiation has finished: `looked_at` is null and the notes hold only their starting text. The chosen agent is given what the Inbox sees (running sessions, agents it can start, projects, the 30 most recent open threads with their agents) and writes its notes, then runs `plannotator inbox assistant <ticket> --done`, which sets `looked_at`. Turning the switch off and on again, or another agent, model or effort, never runs it again.
-- **Not finished is not done.** A start that failed, or a run past 15 minutes (counted from its start, so a start that never answers ends too), leaves `looked_at` null with the reason in `look_error`; the next turn-on, save or message to the assistant tries it again. Settings' "Looking around…" shows only while this initiation is out.
-- **Routing waits for it.** A message sent before an initiation finished is kept in the pending file and starts the initiation if none is running; once it finishes the message is routed (its 5 minutes run from then). If it fails or runs out of time, the message goes to the person in its own thread ("The assistant could not start: …" or "The assistant did not answer in time."), never lost.
-- **Notes over time.** Every routing run is told to read the notes and to add or correct what it learns about where the person's work goes. Nothing re-runs the look around on a schedule, and there is no button or setting for it. Claude Code's run (`startEphemeral({ assistant: true })` → the host's `superReader: "assistant"`) may run `plannotator inbox assistant` and read and edit that folder without a prompt (`claudeAssistantAllow` in `inbox-launch-claude.ts`); a Super Thread reader gets none of these, only its two verdicts.
+The agent manages its own initiation; the server tracks none of it (the owner: "The agent itself needs to manage the lifecycle since there is no determinism here"):
+- **One kind of run.** Every run gets the same words (`assistantWords`): where the notes are; if they hold nothing yet it has not looked around, so it looks around first and writes them (which agents, which projects, what kinds of threads); it keeps them current; then, when there is a message, it picks where it goes. It is given what the Inbox sees (running sessions, agents it can start, projects, the 30 most recent open threads with their agents).
+- **Turning it on** (off to on, or the first agent while on) starts one run with no message, so the notes get written early. Nothing waits on it or records how it went; a start that fails is only logged, and the run is stopped after 15 minutes (`ASSISTANT_NOTES_RUN_MS`). Another agent, model or effort while on starts none.
+- **A message always gets its own run**, at any time, right after turning it on included; with no notes yet, that run looks around first. Its 5 minutes run from the Send, and what happens when it does not place the message is below.
+- Nothing re-runs a look around on a schedule, and there is no button or setting for it. Claude Code's run (`startEphemeral({ assistant: true })` → the host's `superReader: "assistant"`) may run `plannotator inbox assistant` and read and edit that folder without a prompt (`claudeAssistantAllow` in `inbox-launch-claude.ts`); a Super Thread reader gets none of these, only its two verdicts.
 
-A background run has no window to press Trust in: its new, empty scratch folder is trusted as Create a folder's is (`trustMadeFolder` in `startEphemeral`), so the look around and every routing run start on a fresh install (Super Thread readers too, which had the same failure). Its session is never a To in New message, a row in the sidebar's Agents (`launch.ephemeralSessions("assistant")`, kept after it ends), nor a place the assistant is shown (no background run is). Its launch file (`super-reader.json`) marks it `assistant` with its session, so a run an Inbox restart left going is hidden and stopped at the next start (`launch.stopKeptAssistantRuns`); a Super Thread reader's is left to Super Threads.
+A background run has no window to press Trust in: its new, empty scratch folder is trusted as Create a folder's is (`trustMadeFolder` in `startEphemeral`), so every run starts on a fresh install (Super Thread readers too, which had the same failure). Its session is never a To in New message, a row in the sidebar's Agents (`launch.ephemeralSessions("assistant")`, kept after it ends), nor a place the assistant is shown (no background run is). Its launch file (`super-reader.json`) marks it `assistant` with its session, so a run an Inbox restart left going is hidden and stopped at the next start (`launch.stopKeptAssistantRuns`); a Super Thread reader's is left to Super Threads.
 
 ### Sending to it
 
@@ -47,7 +47,7 @@ The assistant could not start, did not answer in 5 minutes, picked a session, pr
 
 ### The assistant's words
 
-All in `packages/server/inbox-assistant-words.ts` (the look around and the routing prompt). The person's text goes last, fenced with more `~` than it holds.
+All in `packages/server/inbox-assistant-words.ts` (`assistantWords`, one text for every run, with the message part only when there is a message). The person's text goes last, fenced with more `~` than it holds.
 
 ### Not built
 
@@ -57,4 +57,4 @@ A could-not-place thread (addressed to `INBOX_ASSISTANT_WAITING_HOST`, core `inb
 
 ### Tests
 
-`packages/server/inbox-assistant-router.test.ts` (the words and files reach every kind of place, including odd whitespace and markdown; a double Send, two decisions, the timeout under a decision deliver once; every failure leaves the message waiting, under Waiting on you; off answers 404), `inbox-super-reader.test.ts` (the reader's and the assistant's allowed rules), `inbox-launch-folder.test.ts` (a background run on a fresh install) and `packages/inbox/assistant/assistantWindow.test.tsx` (off draws and reads nothing; on, To offers it; a draft restores it; a failed look around says why; the line).
+`packages/server/inbox-assistant-router.test.ts` (the words and files reach every kind of place, including odd whitespace and markdown; a double Send, two decisions, the timeout under a decision deliver once; every failure leaves the message waiting, under Waiting on you; a message right after turning it on gets its own run; nothing tracks the initiation; off answers 404), `inbox-super-reader.test.ts` (the reader's and the assistant's allowed rules), `inbox-launch-folder.test.ts` (a background run on a fresh install) and `packages/inbox/assistant/assistantWindow.test.tsx` (off draws and reads nothing; on, To offers it; a draft restores it; the line).

@@ -16,6 +16,7 @@ import { thereInThread } from "./inbox-sessions";
 import { parseAssistantCommand, runInboxAssistantCommand } from "../../apps/hook/server/inbox-assistant-command";
 import { createInboxAssistant, type InboxAssistantContext, type InboxAssistantDeps } from "./inbox-assistant-router";
 import { assistantRoute } from "./inbox-assistant-routes";
+import { ASSISTANT_NOTES_START } from "./inbox-assistant-words";
 import { ASSISTANT_WAITING_HOST, wireInboxAssistant } from "./inbox-assistant-wire";
 
 /** Odd whitespace, markdown, a fence like the prompt's own, tabs, CRLF and non-Latin text, between two real words. */
@@ -28,16 +29,13 @@ const context: InboxAssistantContext = {
   threads: [],
 };
 
-/** The one-time initiation already finished in this data folder (as after its `--done`). */
-const initiatedIn = (dataDir: string) => {
-  mkdirSync(join(dataDir, "inbox"), { recursive: true });
-  writeFileSync(join(dataDir, "inbox", "assistant.json"), JSON.stringify({ on: false, agent: null, looked_at: "2026-12-01T00:00:00.000Z" }));
-};
-
-/** `initiated: false`: a fresh install, where turning it on starts the one-time initiation. */
-function world(over: Partial<InboxAssistantDeps> = {}, { initiated = true }: { initiated?: boolean } = {}) {
+/** A fresh install, turned on: that starts one run with no message. `notes`: notes the agent already wrote. */
+function world(over: Partial<InboxAssistantDeps> = {}, { notes }: { notes?: string } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-"));
-  if (initiated) initiatedIn(dataDir);
+  if (notes !== undefined) {
+    mkdirSync(join(dataDir, "inbox", "router-workspace"), { recursive: true });
+    writeFileSync(join(dataDir, "inbox", "router-workspace", "AGENTS.md"), notes);
+  }
   const calls = { started: [] as string[], stopped: [] as string[], woken: [] as string[], newThread: [] as Parameters<InboxAssistantDeps["newThread"]>[0][], intoThread: [] as Parameters<InboxAssistantDeps["intoThread"]>[0][], waiting: [] as Parameters<InboxAssistantDeps["waiting"]>[0][] };
   const deps: InboxAssistantDeps = {
     dataDir,
@@ -60,18 +58,26 @@ function world(over: Partial<InboxAssistantDeps> = {}, { initiated = true }: { i
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
-const ticketOf = (prompt: string) => /assistant (ast_[A-Z0-9]+)/.exec(prompt)![1]!;
+const ticketOf = (prompt: string) => /assistant (ast_[A-Z0-9]+)/.exec(prompt)?.[1] ?? null;
 
 describe("Inbox assistant", () => {
-  test("turning it on makes the notes, CLAUDE.md a link to AGENTS.md, and starts one look around", async () => {
-    const { calls, dataDir } = world({}, { initiated: false });
+  test("turning it on makes the notes, CLAUDE.md a link to AGENTS.md, and starts one run with no message", async () => {
+    const { calls, dataDir } = world();
     await settled();
     const ws = join(dataDir, "inbox", "router-workspace");
-    expect(readFileSync(join(ws, "AGENTS.md"), "utf8")).toContain("Inbox assistant notes");
+    expect(readFileSync(join(ws, "AGENTS.md"), "utf8")).toBe(ASSISTANT_NOTES_START);
     expect(lstatSync(join(ws, "CLAUDE.md")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(ws, "CLAUDE.md"))).toBe("AGENTS.md");
     expect(calls.started).toHaveLength(1);
-    expect(calls.started[0]).toContain("--done");
+    // No message, so no ticket to place: it is given the notes and what the Inbox sees.
+    expect(ticketOf(calls.started[0]!)).toBeNull();
+    expect(calls.started[0]).toContain(join(ws, "AGENTS.md"));
+    expect(calls.started[0]).toContain("ses-harbor");
+  });
+
+  test("notes the agent already wrote are kept when it is turned on", () => {
+    const { dataDir } = world({}, { notes: "# Inbox assistant notes\n\n- harbor: Claude Code\n" });
+    expect(readFileSync(join(dataDir, "inbox", "router-workspace", "AGENTS.md"), "utf8")).toContain("harbor: Claude Code");
   });
 
   test("a pick of a running session gets the person's words exactly, and nothing the assistant could add", async () => {
@@ -129,7 +135,7 @@ describe("Inbox assistant", () => {
 
   test("the time runs from the Send: a start that never answers still goes to the person in time", async () => {
     const hung = world({ timeoutMs: 15 });
-    // The look around's start answered; every start after it hangs.
+    // The start of the run turning it on answered; every start after it hangs.
     await settled();
     hung.deps.start = () => new Promise(() => {});
     hung.assistant.route({ text: ODD });
@@ -225,13 +231,6 @@ describe("Inbox assistant", () => {
     }
   });
 
-  test("Settings hears why a look around could not run, instead of looking around for ever", async () => {
-    const w = world({ start: async () => ({ ok: false, code: "untrusted", error: "/w/scratch/inbox-assistant isn't a trusted folder yet." }) }, { initiated: false });
-    expect(w.assistant.state()).toMatchObject({ looking: true });
-    await settled();
-    expect(w.assistant.state()).toMatchObject({ looking: false, look_error: "/w/scratch/inbox-assistant isn't a trusted folder yet." });
-  });
-
   test("the command exits non-zero when the pick did not work", async () => {
     const answer = (body: unknown) => async () => Response.json(body);
     const said: string[] = [];
@@ -267,7 +266,6 @@ describe("Inbox assistant, written to a real store", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-store-"));
     const store = InboxStore.open(dataDir);
     const project = store.ensureProject({ name: "harbor", root: "/w/harbor" });
-    initiatedIn(dataDir);
     return { dataDir, store, project };
   };
   const wired = (s: ReturnType<typeof stage>, over: Partial<Parameters<typeof wireInboxAssistant>[0]> = {}) =>
@@ -425,82 +423,47 @@ describe("Inbox assistant, written to a real store", () => {
   });
 });
 
-describe("Inbox assistant, its one-time initiation", () => {
-  /** A fresh install turned on: the initiation's run starts, and its `--done` comes. */
-  const initiate = async (w: ReturnType<typeof world>) => {
-    await settled();
-    const look = w.calls.started.find((p) => p.includes("--done"))!;
-    await w.assistant.decide({ ticket: ticketOf(look), done: true });
-    return w.calls.started.length;
-  };
-
-  test("once it finished, turning it off and on again starts no run", async () => {
-    const w = world({}, { initiated: false });
-    const runs = await initiate(w);
-    expect(runs).toBe(1);
-    w.assistant.save({ on: false });
-    w.assistant.save({ on: true });
-    await settled();
-    expect(w.calls.started).toHaveLength(runs);
-  });
-
-  test("once it finished, another agent, model or effort starts no run", async () => {
-    const w = world({}, { initiated: false });
-    const runs = await initiate(w);
-    w.assistant.save({ agent: "codex" });
-    w.assistant.save({ model: "gpt-5", effort: "high" });
-    await settled();
-    expect(w.calls.started).toHaveLength(runs);
-  });
-
-  test("a message sent before the initiation finished waits for it, then is routed", async () => {
-    const w = world({}, { initiated: false });
+describe("Inbox assistant, its notes are the agent's own", () => {
+  test("a message sent right after it is turned on gets its own run at once, and is placed", async () => {
+    const w = world();
     const { ticket } = w.assistant.route({ text: ODD });
     await settled();
-    // Only the initiation is running; the message has not been handed to a routing run yet.
-    expect(w.calls.started).toHaveLength(1);
-    expect(w.calls.started[0]).toContain("--done");
-    expect(w.calls.waiting).toHaveLength(0);
-    await w.assistant.decide({ ticket: ticketOf(w.calls.started[0]!), done: true });
-    await settled();
+    // The run turning it on, and the message's own: nothing waits for the first to end.
     expect(w.calls.started).toHaveLength(2);
-    expect(w.calls.started[1]).toContain(ODD);
+    const run = w.calls.started.find((p) => ticketOf(p) === ticket)!;
+    expect(run).toContain(ODD);
     expect((await w.assistant.decide({ ticket, session: "ses-harbor", why: "It owns the harbor tests" })).placed).toBe(true);
     expect(w.calls.newThread[0]!.text).toBe(ODD);
   });
 
-  test("a failed initiation is tried again, and a message sent meanwhile goes to the person, never lost", async () => {
-    const asked: string[] = [];
-    const w = world({ start: async ({ promptText }) => (asked.push(promptText), { ok: false, code: "untrusted", error: "/w/scratch isn't a trusted folder yet." }) }, { initiated: false });
-    const starts = () => asked.length;
+  test("the run turning it on failing tracks nothing: the next message gets its own run, and one that never places it goes to the person", async () => {
+    let starts = 0;
+    const w = world({ timeoutMs: 15, start: async ({ promptText }) => (++starts === 1 ? { ok: false, code: "untrusted", error: "/w/scratch isn't a trusted folder yet." } : (w.calls.started.push(promptText), { ok: true, launchId: "lch_m", session: "run-m", deliveredFirstTurn: true })) });
     await settled();
-    expect(starts()).toBe(1);
-    expect(w.assistant.state()).toMatchObject({ looking: false, look_error: "/w/scratch isn't a trusted folder yet." });
-    // The next message tries the initiation again; it fails again, so the message waits for the person in its own thread.
-    w.assistant.route({ text: ODD });
+    // Settings is told only the switch and who it runs as.
+    expect(Object.keys(w.assistant.state()).sort()).toEqual(["agent", "notes", "on"]);
+    const { ticket } = w.assistant.route({ text: ODD });
     await settled();
-    expect(starts()).toBe(2);
-    // What it tried again is the initiation, not a routing run without notes.
-    expect(asked[1]).toContain("--done");
-    expect(w.calls.waiting.map((m) => m.text)).toEqual([ODD]);
-    expect(w.calls.waiting[0]!.routed.why).toContain("isn't a trusted folder yet");
+    expect(ticketOf(w.calls.started.at(-1)!)).toBe(ticket);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(w.calls.waiting.map((m) => [m.text, m.routed.why])).toEqual([[ODD, "The assistant did not answer in time."]]);
+    expect(w.calls.stopped).toContain("lch_m");
     expect(w.assistant.pendingTickets()).toEqual([]);
-    // And the next save tries once more.
-    w.assistant.save({ on: true });
-    await settled();
-    expect(starts()).toBe(3);
-    expect(asked[2]).toContain("--done");
   });
 
-  test("an initiation that runs out of time sends a message waiting on it to the person, and is not counted as done", async () => {
-    const w = world({ lookTimeoutMs: 15 }, { initiated: false });
-    w.assistant.route({ text: ODD });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(w.calls.waiting.map((m) => m.text)).toEqual([ODD]);
-    expect(w.assistant.state()).toMatchObject({ looked_at: null, looking: false });
-    w.assistant.save({ on: true });
+  test("another agent, model or effort while it is on starts no run", async () => {
+    const w = world();
     await settled();
-    expect(w.calls.started.filter((p) => p.includes("--done"))).toHaveLength(2);
+    w.assistant.save({ agent: "codex" });
+    w.assistant.save({ model: "gpt-5", effort: "high" });
+    await settled();
+    expect(w.calls.started).toHaveLength(1);
+  });
+
+  test("the run with no message is stopped after its time, so it is not left running", async () => {
+    const w = world({ notesRunMs: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(w.calls.stopped).toEqual(["lch_1"]);
   });
 });
 

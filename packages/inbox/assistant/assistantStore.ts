@@ -12,10 +12,6 @@ export interface AssistantState {
   agent: string | null;
   model?: string;
   effort?: string;
-  looked_at: string | null;
-  looking: boolean;
-  /** Why the last look around did not run, else null. */
-  look_error?: string | null;
 }
 
 let switchOn = false;
