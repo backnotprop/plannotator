@@ -207,6 +207,8 @@ import { agentRefusal, oneReviveAtATime, type AgentPresence, type ReviveAgent } 
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 import { isAIEndpointPath, isLongLivedAIEndpointPath, type AIEndpoints, type SessionBridge } from "@plannotator/ai";
 import { isWSL } from "./browser";
+import { takePresentation } from "@plannotator/shared/presenter";
+import type { ServerReadyOptions } from "./shared-handlers";
 import { getExtraMarkdownExtensions } from "@plannotator/shared/resolve-file";
 import { handleOpenInApps, handleOpenIn } from "./open-in";
 import { resolveWorkspaceFilePath, type LocalWorkspaceReview, type WorkspaceDiffType } from "./review-workspace";
@@ -229,7 +231,15 @@ export { isRemoteSession, getServerPort } from "./remote";
 export { openBrowser } from "./browser";
 export { type DiffType, type DiffOption, type GitContext, type WorktreeInfo } from "./vcs";
 export { type PRMetadata } from "./pr";
-export { handleServerReady as handleReviewServerReady } from "./shared-handlers";
+/** handleServerReady for a code review: an external presenter is told `kind: "review"`. */
+export function handleReviewServerReady(
+  url: string,
+  isRemote: boolean,
+  port: number,
+  options: ServerReadyOptions = {},
+): Promise<void> {
+  return handleServerReady(url, isRemote, port, { ...options, kind: "review" });
+}
 
 // --- Types ---
 
@@ -419,8 +429,8 @@ export interface ReviewServerResult {
      */
     target?: string;
   }>;
-  /** Stop the server */
-  stop: () => void;
+  /** Stop the server; resolves once an external presentation is dismissed. */
+  stop: () => Promise<void>;
   /** Host-only status and close, called in-process by a host that runs this server itself. */
   hostControl: HostControl;
   /**
@@ -4702,7 +4712,12 @@ export async function startReviewServer(
   const exitHandler = () => agentJobs.killAll();
   process.once("exit", exitHandler);
 
-  const stop = () => {
+  let stopPromise: Promise<void> | undefined;
+  const stop = (): Promise<void> => {
+    if (stopPromise) return stopPromise;
+    // Taken synchronously, before the port is released: a later server on the
+    // same URL must not have its presentation dismissed by this stop.
+    const presentation = takePresentation(serverUrl);
     process.removeListener("exit", exitHandler);
     agentJobs.killAll();
     callFlowService.cancelAll();
@@ -4716,6 +4731,10 @@ export async function startReviewServer(
         if (result instanceof Promise) result.catch(() => {});
       } catch { /* best effort */ }
     }
+    // The external presentation (if any) closes last; awaiting stop() waits
+    // for it, a caller that does not await loses nothing else.
+    stopPromise = presentation ? presentation.dismiss().then(() => {}) : Promise.resolve();
+    return stopPromise;
   };
 
   // Start the likely encoding now (gzip for plain-http remote mode, brotli

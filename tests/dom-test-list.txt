@@ -269,6 +269,7 @@ packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
 packages/inbox/decisionData.test.tsx
 packages/inbox/settingsStorageActivity.test.tsx
+packages/inbox/settingsOldArchived.test.tsx
 packages/inbox/composeTrust.test.tsx
 packages/inbox/composeFirstStart.test.tsx
 packages/inbox/composeHeldStart.test.tsx
@@ -317,6 +318,8 @@ packages/inbox/undelivered.test.tsx
 packages/inbox/tagAgents.test.tsx
 packages/inbox/tagPickerComputers.test.tsx
 packages/inbox/threadSessionsHeader.test.tsx
+packages/inbox/threadAuthorNames.test.tsx
+packages/inbox/threadToNames.test.tsx
 packages/inbox/taterMark.test.tsx
 packages/inbox/restartWarning.test.tsx
 packages/inbox/reloadHosts.test.tsx
@@ -1174,6 +1177,12 @@ packages/inbox/swarm/swarmPhoneList.test.tsx
 packages/inbox/swarm/swarmThread.test.tsx
 packages/inbox/swarm/ghostAnyThread.test.tsx
 packages/inbox/swarm/swarmPlanCard.test.tsx
+packages/inbox/plan/planCard.test.tsx
+packages/inbox/plan/planCardFold.test.tsx
+packages/inbox/plan/planCardRoute.test.tsx
+packages/inbox/plan/planHeld.test.tsx
+packages/inbox/plan/planHeldList.test.tsx
+packages/ui/components/Viewer.directiveTextComments.test.tsx
 packages/inbox/swarm/swarmSettings.test.tsx
 packages/inbox/swarm/swarmAddRemove.test.tsx
 packages/inbox/swarm/swarmReply.test.tsx
@@ -1243,3 +1252,4 @@ packages/ui/hoverInstant.test.tsx
 packages/inbox/hoverInstant.test.tsx
 packages/inbox/phoneMenuSheet.test.tsx
 packages/inbox/doneBandList.test.tsx
+packages/ui/components/rtlText.test.tsx

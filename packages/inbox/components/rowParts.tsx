@@ -15,7 +15,8 @@ import { reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
 import { sentRecipientsWords, tagsOnlyToWords } from '../tags';
 import { TagStack } from './TagPicker';
 import { LazyRowTips, opensTips, RowTip } from './RowTip';
-import { RowSlotNames } from './RowSlot';
+import { RowSlotNames, useListSessionLabels } from './RowSlot';
+import { labelOf, type SessionLabels } from '../sessionLabels';
 import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
 import { ListOhMyPiScope } from '../agents/ohMyPiMark';
@@ -253,7 +254,7 @@ function drawTitleMark({ row, children }: { row: InboxListRow; children: ReactNo
  * name; a wide row draws `long`, the full words (the owner, 2026-10-29: full words in full-width mode). Open action
  * items are no longer words here (approval "inbox-row-action-icon", 2026-10-29): they are the action pill beside `?N`.
  */
-export function countWords(row: InboxListRow, now: number, tickAlone = false): { short: ReactNode; long: ReactNode; full: string } | null {
+export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string } | null {
   const same = (words: string) => ({ short: words, long: words, full: words });
   // A reply waiting on a busy agent (approval "inbox-busy-agent-reply"): how long, in place of the count.
   const wait = rowWait(row.delivery);
@@ -273,8 +274,11 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false): {
   // An agent the person started from New message (launch): one muted word while it starts or works.
   if (row.run) return same(row.run === 'starting' ? 'Starting' : row.run === 'cloning' ? 'Cloning' : 'Working');
   if (row.combining) return { short: <span className="ib-combining">Combining…</span>, long: <span className="ib-combining">Combining…</span>, full: 'Combining…' };
-  // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent.
-  if (row.section === 'sent' && row.addressee) return same(tagsOnlyToWords(row.sent?.recipients) ?? `To ${rowRecipient(row)}`);
+  // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent. A session with
+  // a name of its own (the list's labels, as the row's agent tiles read them) by that name where the thread names its
+  // sessions so, with two or more agents (thread/authorNames.tsx); one agent's thread says its agent, as it does.
+  const named = (session: string | null | undefined) => (labels && (row.participants?.length ?? 0) > 1 ? labelOf(labels, session) : null);
+  if (row.section === 'sent' && row.addressee) return same(tagsOnlyToWords(row.sent?.recipients, named) ?? `To ${named(row.addressee.session) ?? rowRecipient(row)}`);
   return null;
 }
 
@@ -294,17 +298,18 @@ type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean; statu
 
 export function CountWords(props: CountWordsProps) {
   const archivedGroup = useContext(InArchivedGroup);
+  const labels = useListSessionLabels();
   // Only a reply waiting on a busy agent counts minutes: the other rows (nearly all of the ~2,200 a large Inbox
   // mounts) keep no clock. `countWords` reads the time for that wait alone.
-  return rowWait(props.row.delivery) !== null ? <TimedCountWords {...props} archivedGroup={archivedGroup} /> : drawCountWords(props, archivedGroup, 0);
+  return rowWait(props.row.delivery) !== null ? <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} /> : drawCountWords(props, archivedGroup, 0, labels);
 }
 
-function TimedCountWords({ archivedGroup, ...props }: CountWordsProps & { archivedGroup: boolean }) {
-  return drawCountWords(props, archivedGroup, useMinuteClock(true));
+function TimedCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {
+  return drawCountWords(props, archivedGroup, useMinuteClock(true), labels);
 }
 
-function drawCountWords({ row, tip = false, wide = false, status = false }: CountWordsProps, archivedGroup: boolean, now: number) {
-  const words = archivedGroup && inboxRowArchived(row) ? null : countWords(row, now, status);
+function drawCountWords({ row, tip = false, wide = false, status = false }: CountWordsProps, archivedGroup: boolean, now: number, labels: SessionLabels | null) {
+  const words = archivedGroup && inboxRowArchived(row) ? null : countWords(row, now, status, labels);
   if (!words) return null;
   const quiet = row.section === 'quiet' ? ' ib-qlabel' : '';
   if (wide) {

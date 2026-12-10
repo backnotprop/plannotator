@@ -26,7 +26,7 @@ export function listOpenCodeSession(server: { port: number; url: string }, mode:
  * session entry is removed first, whether the wait settles or throws.
  */
 export async function decideListed<T>(
-  server: { port: number; url: string; waitForDecision: () => Promise<T>; stop: () => void },
+  server: { port: number; url: string; waitForDecision: () => Promise<T>; stop: () => void | Promise<void> },
   mode: Mode,
   project?: string | null,
 ): Promise<T> {
@@ -38,6 +38,8 @@ export async function decideListed<T>(
     return result;
   } finally {
     unlist();
-    server.stop();
+    // Awaited: an external presentation (packages/shared/presenter.ts) is
+    // dismissed inside stop(); it never rejects.
+    await server.stop();
   }
 }

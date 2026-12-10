@@ -20,7 +20,7 @@ import { HeadMark } from '../parts/MessageHead';
 import type { JumpTarget } from '../components/ReplacedQuestion';
 import { placeOf, type OpenActionItem, type OpenQuestion, type OpenQuestionPlace } from '../openQuestions';
 import type { ThreadSpeaker } from './speaker';
-import { questionsOnlyModel, threadHasQuestions, type QuestionsOnlyGroup } from './questionsOnlyModel';
+import { questionsOnlyModel, threadHasQuestions, type QuestionsOnlyGroup } from './questionsOnlyModel'; import { PlanWaitingRow, usePlanWaiting } from '../plan/PlanWaiting';
 import './questionsOnly.css';
 
 /** The ring a card gets when a jump lands on it (the thread's own, `.ib-q-target`). */
@@ -268,14 +268,15 @@ export function QuestionsOnlyView(props: QuestionsOnlyViewProps) {
   const openKey = `${open.questions.map((q) => q.id).join(',')}|${open.actions.map((a) => a.id).join(',')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const model = useMemo(() => questionsOnlyModel(messages, open, live), [messages, openKey]);
+  const plan = usePlanWaiting(messages, false); // a plan waiting for Start: its row, and Open lands on the card (plan/PlanWaiting.tsx)
   return (
     <div className="ib-pbody ib-qo" ref={state.viewRef as RefObject<HTMLDivElement>} role="region" aria-label="Only the questions" data-questions-only="">
-      {model.openCount === 0 && (
+      {model.openCount === 0 && !plan && (
         <p className="ib-qo-empty" data-qo-empty="">
           <Icon name="checkCircle" size={18} />
           {model.doneCount === 0 ? 'No questions in this thread.' : 'Nothing waits on you in this thread.'}
         </p>
-      )}
+      )}<PlanWaitingRow messages={messages} onJump={(messageId) => props.jump({ kind: 'message', messageId })} />
       {model.open.map((group) => (
         <Group key={`o-${group.messageId}`} group={group} props={props} />
       ))}

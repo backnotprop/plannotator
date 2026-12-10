@@ -99,6 +99,11 @@ export interface ThreadPaneProps {
    * beyond the coordinator. Null: an ordinary thread's tags.
    */
   tagSeam?: ((options: TagOption[]) => TagOption[]) | null;
+  /**
+   * New message… on a message's author name (parts/AuthorNameMenu.tsx): New message with that agent in To, as the
+   * sidebar agent row's menu opens it. `linked`: To lists linked machines' agents. Null: not offered.
+   */
+  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void; linked: boolean } | null;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;
