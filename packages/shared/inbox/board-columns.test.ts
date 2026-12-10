@@ -164,8 +164,11 @@ describe("Board columns: the store", () => {
     columns.set(DELIVERY);
     expect(readdirSync(dir).some((name) => name.startsWith(`${INBOX_BOARD_COLUMNS_FILE}.unreadable-`))).toBe(true);
     expect(columns.read().columns.length).toBe(7);
+    // Only a file this version cannot write says so (the editor then shows the defaults read-only).
+    expect(columns.read().newer).toBeUndefined();
     writeFileSync(file, JSON.stringify({ v: 2, columns: [] }));
     expect(columns.read().columns).toEqual(defaultInboxBoardColumns());
+    expect(columns.read().newer).toBe(true);
     expect(code(() => columns.set(DELIVERY))).toBe("board_columns_newer");
     expect(JSON.parse(readFileSync(file, "utf8")).v).toBe(2);
   });

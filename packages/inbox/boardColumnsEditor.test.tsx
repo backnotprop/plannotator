@@ -18,8 +18,8 @@ const rows = () => $$('[data-column-row]').map((row) => (row.querySelector('[dat
 const saved = () => net.columnWrites.filter((w) => w.route === '/board/columns').map((w) => w.body);
 const lastNames = () => (saved().at(-1)!.columns as { name: string }[]).map((c) => c.name);
 
-async function openEditor() {
-  const drawn = draw({ tidy: TIDY });
+async function openEditor(over: Parameters<typeof draw>[0] = {}) {
+  const drawn = draw({ tidy: TIDY, ...over });
   const more = $('[data-tidy-menu]')!;
   act(() => more.focus());
   act(() => void more.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
@@ -91,7 +91,7 @@ test.if(hasDom)('a second column of a state is deleted at once, with Undo; Resto
   await rename(id, 'Staging');
   click($('[data-columns-restore]')!);
   await wait(20);
-  expect(saved().at(-1)).toEqual({ columns: defaultInboxBoardColumns(), placed: {} });
+  expect(saved().at(-1)).toEqual({ columns: defaultInboxBoardColumns(), placed: {}, rev: expect.any(Number) });
   expect(rows()).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done']);
   click($('dialog[data-dialog="board-columns"] [data-toast-undo]')!);
   await wait(20);
@@ -113,4 +113,55 @@ test.if(hasDom)('Done closes it and focus goes back to the ⋮; closed with Undo
   expect([toast.lead, toast.detail]).toEqual(['Column deleted', '“New column”']);
   await act(async () => toast.onUndo!());
   expect(lastNames().at(-1)).toBe('New column');
+  // The toast went with its Undo: a second click cannot send the old columns again.
+  expect(drawn.toasts.at(-1)).toBeNull();
+});
+
+async function pick(trigger: string, item: string) {
+  const button = $(trigger)!;
+  act(() => button.focus());
+  act(() => void button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
+  click(button);
+  await wait(20);
+  click($(item)!);
+  await wait(20);
+}
+
+test.if(hasDom)('a column’s colour follows its Counts as until the person picks one; then it stays', async () => {
+  await openEditor();
+  click($('[data-column-new]')!);
+  await wait(20);
+  const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
+  const made = () => (saved().at(-1)!.columns as { id: string; color: string; counts_as: string }[]).find((c) => c.id === id)!;
+  await pick(`[data-column-row="${id}"] [data-column-counts-as]`, '[data-column-counts-as-pick="in_review"]');
+  expect([made().counts_as, made().color]).toEqual(['in_review', 'amber']);
+  await pick(`[data-column-row="${id}"] [data-column-colour]`, '[data-column-colour-pick="red"]');
+  await pick(`[data-column-row="${id}"] [data-column-counts-as]`, '[data-column-counts-as-pick="todo"]');
+  expect([made().counts_as, made().color]).toEqual(['todo', 'red']);
+  // The only column of a state keeps the arrow's room, so its Counts as lines up with the rows that have the arrow.
+  expect($('[data-column-row="done"] [data-column-counts-as] [data-column-arrow-room]')).not.toBeNull();
+});
+
+test.if(hasDom)('a change made after another window’s: nothing saved, the columns as they are now and one plain line', async () => {
+  await openEditor();
+  // Another window renamed Todo since this editor opened.
+  net.board = { rev: 4, columns: defaultInboxBoardColumns().map((c) => (c.id === 'todo' ? { ...c, name: 'Approved' } : c)), placed: {} };
+  await rename('backlog', 'Ideas');
+  expect(saved().at(-1)!.rev).toBe(0);
+  expect(rows()).toEqual(['Backlog', 'Approved', 'In progress', 'In review', 'Done']);
+  expect($('[data-columns-note]')!.textContent).toBe('The columns changed in another window. Here they are now.');
+  expect($('dialog[data-dialog="board-columns"]')).not.toBeNull();
+  // The next change carries the rev it now has, and saves.
+  await rename('backlog', 'Ideas');
+  expect([saved().at(-1)!.rev, lastNames()[0]]).toEqual([4, 'Ideas']);
+});
+
+test.if(hasDom)('columns a newer Plannotator wrote: the defaults, read-only, and one line saying to update', async () => {
+  const model = { serverSession: 's', cursor: 1, cards: [], dropped_unseen: 0, seen_seq: 10, board_columns: { rev: 0, columns: defaultInboxBoardColumns(), placed: {}, newer: true as const } };
+  await openEditor({ model });
+  expect(rows()).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done']);
+  expect($('[data-columns-note]')!.textContent).toBe('A newer Plannotator changed the columns: update this Inbox to edit them.');
+  expect(($('dialog[data-dialog="board-columns"] fieldset') as HTMLFieldSetElement).disabled).toBe(true);
+  expect($('[data-columns-restore]')!.hasAttribute('disabled')).toBe(true);
+  expect($('[data-columns-note]')!.classList.contains('ib-error')).toBe(false);
 });

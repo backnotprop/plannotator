@@ -13,12 +13,16 @@ export const BoardColumnsContext = createContext<BoardColumnsLayout>(DEFAULT_BOA
 
 export const useBoardLayout = () => useContext(BoardColumnsContext);
 
-/** The editor's save (the whole list; `placed` with Restore default columns and an Undo). */
-export const saveBoardColumns = (columns: readonly InboxBoardColumn[], placed?: Record<string, InboxBoardPlace>) =>
-  post<{ board_columns: InboxBoardColumnsWire }>(inboxUrl('/board/columns'), { columns, ...(placed ? { placed } : {}) });
+/**
+ * The editor's save (the whole list; `placed` with Restore default columns and an Undo). `rev`: the columns it
+ * changed; another window changed them since, so nothing was saved and the answer (`stale`) has them as they are now.
+ */
+export const saveBoardColumns = (columns: readonly InboxBoardColumn[], placed?: Record<string, InboxBoardPlace>, rev?: number) =>
+  post<{ board_columns: InboxBoardColumnsWire; stale?: true }>(inboxUrl('/board/columns'), { columns, ...(placed ? { placed } : {}), ...(rev !== undefined ? { rev } : {}) });
 
-/** The person put these cards (this Inbox's, already in the state the column counts as) in a column. */
-export const placeBoardCards = (cards: readonly string[], lane: string) => post<{ board_columns: InboxBoardColumnsWire }>(inboxUrl('/board/columns/place'), { cards: [...cards], lane });
+/** The person put these cards (this Inbox's, already in the state the column counts as) in a column. `gone`: it was deleted elsewhere. */
+export const placeBoardCards = (cards: readonly string[], lane: string) =>
+  post<{ board_columns: InboxBoardColumnsWire; gone?: true }>(inboxUrl('/board/columns/place'), { cards: [...cards], lane });
 
 export interface BoardColumnsState {
   wire: InboxBoardColumnsWire | null;
@@ -27,8 +31,12 @@ export interface BoardColumnsState {
   took: (wire: InboxBoardColumnsWire) => void;
   /** The window toast's Undo after the editor closed: the columns (and placements) as they were. False: not saved. */
   save: (back: Pick<InboxBoardColumnsWire, 'columns' | 'placed'>) => Promise<boolean>;
-  /** Put this Inbox's cards in a column. False: not saved (they show in the first column of their state). */
-  place: (ids: readonly string[], lane: string) => Promise<boolean>;
+  /**
+   * Put this Inbox's cards in a column; answers the column they are in now, null when that failed (they show in the
+   * first column of their state). A column deleted in another window: the columns read again and the cards go to the
+   * first column of their state there (once), and that column is the answer.
+   */
+  place: (ids: readonly string[], lane: string) => Promise<InboxBoardColumn | null>;
 }
 
 /** The columns as the Board's read has them, or as the person's last write answered, whichever is newer. */
@@ -45,11 +53,24 @@ export function useBoardColumns(read: InboxBoardColumnsWire | null | undefined):
       return false;
     }
   };
+  const place = async (ids: readonly string[], lane: string, again = true): Promise<InboxBoardColumn | null> => {
+    try {
+      const answer = await placeBoardCards(ids, lane);
+      took(answer.board_columns);
+      if (!answer.gone) return answer.board_columns.columns.find((c) => c.id === lane) ?? null;
+      // Deleted in another window: the first column, in the columns now, of the state the asked one counted as.
+      const was = layout.columns.find((c) => c.id === lane);
+      const first = was ? answer.board_columns.columns.find((c) => c.counts_as === was.counts_as) : undefined;
+      return first && again ? place(ids, first.id, false) : null;
+    } catch {
+      return null;
+    }
+  };
   return {
     wire,
     layout,
     took,
     save: (back) => run(saveBoardColumns(back.columns, back.placed)),
-    place: (ids, lane) => run(placeBoardCards(ids, lane)),
+    place,
   };
 }

@@ -3,12 +3,14 @@
  * select mode's Move to drawn from `board_columns` in the person's order, a card in its column or the first of its
  * state, and a move to a column that is not the first of its state sending the state, then the column. The failures
  * these guard: a Board that never changed its columns drawing or writing anything new; a placed card shown in the
- * wrong column; Move to still listing the five; a move between two columns of one state doing nothing.
+ * wrong column; Move to still listing the five; a move between two columns of one state doing nothing; an Undo
+ * (one card or many) that lands a card in the first column of its state instead of its own; a column deleted in
+ * another window failing every try; a placement that failed told as done; words naming the state, not the column.
  */
 import { expect, test } from 'bun:test';
 import { act } from 'react';
 import type { InboxBoardColumnsWire, InboxCardWire } from '@plannotator/core/inbox-types';
-import { $, $$, CARDS, box, click, draw, hasDom, net, useBoardHarness, wait } from './boardSelect.fixtures';
+import { $, $$, CARDS, box, click, draw, hasDom, net, restorers, useBoardHarness, wait, type Drawn } from './boardSelect.fixtures';
 
 const { BOARD_LAYOUT_COOKIE } = await import('./board/boardLayout');
 
@@ -118,10 +120,101 @@ test.if(hasDom)('Move to lists the person’s columns; Staging moves the picks t
   expect([toast.lead, toast.detail, typeof toast.onUndo]).toEqual(['Moved to Staging', '2 cards', 'function']);
 });
 
-test.if(hasDom)('the List view groups by the person’s columns, Done’s folded', () => {
+test.if(hasDom)('the List view groups by the person’s columns, Done’s folded; a row’s mark and name are its column’s', () => {
   net.stored.set(BOARD_LAYOUT_COOKIE, 'list');
   draw({ model: model(), onMove });
   expect($$('[data-list-group]').map((el) => el.dataset.listGroup)).toEqual(DELIVERY.columns.map((c) => c.id));
-  expect($('.ib-brow[data-card-id="crd_api"]')!.closest<HTMLElement>('[data-list-group]')!.dataset.listGroup).toBe('col_impl');
+  const row = $('.ib-brow[data-card-id="crd_api"]')!;
+  expect(row.closest<HTMLElement>('[data-list-group]')!.dataset.listGroup).toBe('col_impl');
   expect($('[data-board-list-fold="done"], [data-board-list-empty="done"]')).not.toBeNull();
+  // The row's mark has the group heading's colour (Implementation's amber, not In progress's own), its label the name.
+  expect(row.querySelector<HTMLElement>('.ib-smark')!.dataset.tone).toBe('amber');
+  expect(row.querySelector('[data-card-open]')!.getAttribute('aria-label')).toContain('. Implementation');
+});
+
+/** The window's read after a write (App's): the server's cards and columns now. */
+const fresh = (drawn: Drawn) =>
+  drawn.redraw({ model: { serverSession: 's', cursor: 2, cards: [...net.cards.values()], dropped_unseen: 0, seen_seq: 10, board_columns: net.board! } });
+
+/** A card in Staging (the second In review column). */
+function staged() {
+  const card = { ...CARDS[0]!, id: 'crd_stage', title: 'Export to CSV', column: 'in_review' as const };
+  net.cards.set(card.id, card);
+  return model({ crd_stage: { lane: 'col_stage', at: card.moved_at } });
+}
+
+async function menuTo(id: string, lane: string) {
+  act(() => void box(id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+  await wait(20);
+  click($(`[data-card-menu-to="${lane}"]`)!);
+  await wait(40);
+}
+
+test.if(hasDom)('Undo of a card menu’s move puts the card back in its own column, not the first of its state', async () => {
+  const drawn = draw({ model: staged(), onMove });
+  expect(laneOf('crd_stage')).toBe('col_stage');
+  expect(box('crd_stage').getAttribute('aria-label')).toContain('. Staging');
+  await menuTo('crd_stage', 'done');
+  fresh(drawn);
+  expect(laneOf('crd_stage')).toBe('done');
+  const toast = drawn.toasts.at(-1)!;
+  expect(toast.lead).toBe('Done');
+  await act(async () => toast.onUndo!());
+  await wait(40);
+  fresh(drawn);
+  expect(net.cards.get('crd_stage')!.column).toBe('in_review');
+  expect(net.columnWrites.at(-1)).toEqual({ route: '/board/columns/place', body: { cards: ['crd_stage'], lane: 'col_stage' } });
+  expect(laneOf('crd_stage')).toBe('col_stage');
+  expect($('[data-board-live]')!.textContent).toBe('Moved “Export to CSV” to Staging.');
+});
+
+test.if(hasDom)('a bulk Undo puts each card back in its own column', async () => {
+  const drawn = draw({ model: staged(), onMove });
+  click($('[data-board-select="select"]')!);
+  click(box('crd_stage'));
+  click(box('crd_dock'));
+  await openMenu($('[data-board-move]')!);
+  click($('[data-board-move-to="done"]')!);
+  await wait(60);
+  // Done is the first (only) column of its state: no placement.
+  expect(net.columnWrites).toEqual([]);
+  fresh(drawn);
+  await act(async () => drawn.toasts.at(-1)!.onUndo!());
+  await wait(60);
+  fresh(drawn);
+  expect([net.cards.get('crd_stage')!.column, net.cards.get('crd_dock')!.column]).toEqual(['in_review', 'backlog']);
+  // Only Staging needs a write: Backlog is where a Backlog card lands anyway.
+  expect(net.columnWrites).toEqual([{ route: '/board/columns/place', body: { cards: ['crd_stage'], lane: 'col_stage' } }]);
+  expect(laneOf('crd_stage')).toBe('col_stage');
+});
+
+test.if(hasDom)('a column deleted in another window: the move reads the columns again, lands in the first of the state and says so', async () => {
+  const drawn = draw({ model: model(), onMove });
+  // Another window deleted Staging: the server has the six.
+  net.board = { ...net.board!, rev: 9, columns: DELIVERY.columns.filter((c) => c.id !== 'col_stage') };
+  await menuTo('crd_march', 'col_stage');
+  expect(net.cards.get('crd_march')!.column).toBe('in_review');
+  expect(net.columnWrites.map((w) => w.body.lane)).toEqual(['col_stage', 'in_review']);
+  // The columns came back with the refusal: Staging is gone before any read.
+  expect(laneNames()).not.toContain('Staging');
+  fresh(drawn);
+  expect(laneOf('crd_march')).toBe('in_review');
+  expect($('[data-board-live]')!.textContent).toBe('Staging is gone, so “Reconcile March” moved to Review.');
+});
+
+test.if(hasDom)('a state move whose column did not take the card says where it is, and bulk names the column it is in', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes('/board/columns/place') ? new Response('{"error":"No.","code":"internal_error"}', { status: 500 }) : original(input, init)) as typeof fetch;
+  restorers.push(() => void (globalThis.fetch = original));
+  const drawn = draw({ model: model(), onMove });
+  await menuTo('crd_march', 'col_stage');
+  expect($('.ib-bfail')!.textContent).toBe('“Reconcile March” moved to Review, not Staging. Try again.');
+  click($('[data-board-select="select"]')!);
+  click(box('crd_dock'));
+  await openMenu($('[data-board-move]')!);
+  click($('[data-board-move-to="col_stage"]')!);
+  await wait(60);
+  expect(drawn.toasts.at(-1)!.lead).toBe('Moved to Review');
+  expect($('.ib-bfail')!.textContent).toBe('1 card did not go to Staging: 1 card moved to Review.');
 });

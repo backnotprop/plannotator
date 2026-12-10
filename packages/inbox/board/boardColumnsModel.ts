@@ -5,6 +5,7 @@
  */
 import {
   INBOX_BOARD_COLUMN_STATES,
+  INBOX_BOARD_STATE_COLOURS,
   defaultInboxBoardColumns,
   inboxBoardColumnIsLast,
   inboxBoardLaneOf,
@@ -55,8 +56,16 @@ const newId = () => `col_${Date.now().toString(36)}${Math.random().toString(36).
 export const columnEdits = {
   rename: (columns: readonly InboxBoardColumn[], id: string, name: string) => columns.map((c) => (c.id === id ? { ...c, name } : c)),
   recolour: (columns: readonly InboxBoardColumn[], id: string, color: InboxBoardColumnColour) => columns.map((c) => (c.id === id ? { ...c, color } : c)),
-  countsAs: (columns: readonly InboxBoardColumn[], id: string, state: InboxBoardColumnState) =>
-    inboxBoardColumnIsLast(columns, id) ? [...columns] : columns.map((c) => (c.id === id ? { ...c, counts_as: state } : c)),
+  /**
+   * `follow`: the person has not picked this column's colour, so while it is its state's own it follows the new
+   * state's (a new column pointed at In review turns amber); a colour they picked stays.
+   */
+  countsAs: (columns: readonly InboxBoardColumn[], id: string, state: InboxBoardColumnState, follow = false) =>
+    inboxBoardColumnIsLast(columns, id)
+      ? [...columns]
+      : columns.map((c) =>
+          c.id === id ? { ...c, counts_as: state, color: follow && c.color === INBOX_BOARD_STATE_COLOURS[c.counts_as] ? INBOX_BOARD_STATE_COLOURS[state] : c.color } : c,
+        ),
   move: (columns: readonly InboxBoardColumn[], id: string, by: -1 | 1) => {
     const at = columns.findIndex((c) => c.id === id);
     const to = at + by;
@@ -66,8 +75,8 @@ export const columnEdits = {
     return next;
   },
   remove: (columns: readonly InboxBoardColumn[], id: string) => (inboxBoardColumnIsLast(columns, id) ? [...columns] : columns.filter((c) => c.id !== id)),
-  /** A new column at the end: "New column", counting as In progress, blue. */
-  add: (columns: readonly InboxBoardColumn[]): InboxBoardColumn[] => [...columns, { id: newId(), name: 'New column', color: 'blue', counts_as: 'in_progress' }],
+  /** A new column at the end: "New column", counting as In progress, in its colour. */
+  add: (columns: readonly InboxBoardColumn[]): InboxBoardColumn[] => [...columns, { id: newId(), name: 'New column', color: INBOX_BOARD_STATE_COLOURS.in_progress, counts_as: 'in_progress' }],
 };
 
 export { INBOX_BOARD_COLUMN_STATES };

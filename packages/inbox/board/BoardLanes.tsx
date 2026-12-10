@@ -8,6 +8,10 @@ import { boardLanes, laneWindowStart, lanesThatFit } from './model';
 import { laneEmptyLine } from './PhoneBoard';
 import { StatusMark } from './StatusMark';
 import { useCardDrag } from './useCardDrag';
+import { Tip, isTextCut } from '../components/Tip';
+
+/** A long column name cut in its heading (select mode's box takes room): the tooltip shows it whole. */
+const nameCut = (trigger: Element) => isTextCut(trigger.querySelector('.ib-lane-l'));
 
 /** The Board's lanes: the person's columns, in their order, each a drop target for a card dragged from another. */
 export function Lanes({
@@ -62,13 +66,15 @@ export function Lanes({
         <section key={lane.id} className="ib-lane" aria-labelledby={`ib-lane-${lane.id}`} data-lane={lane.id} data-counts-as={lane.id !== lane.column ? lane.column : undefined} {...zone(lane.id)}>
           <div className="ib-lane-top">
             <LanePickBox picks={common.picks} ids={lane.cards.map((card) => card.id)} label={lane.label} />
-            <h2 className="ib-lane-h" id={`ib-lane-${lane.id}`} tabIndex={-1}>
-              <StatusMark column={lane.column} tone={lane.color} />
-              <span className="ib-lane-l" dir="auto">
-                {lane.label}
-              </span>
-              <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
-            </h2>
+            <Tip content={lane.label} when={nameCut}>
+              <h2 className="ib-lane-h" id={`ib-lane-${lane.id}`} tabIndex={-1}>
+                <StatusMark column={lane.column} tone={lane.color} />
+                <span className="ib-lane-l" dir="auto">
+                  {lane.label}
+                </span>
+                <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
+              </h2>
+            </Tip>
           </div>
           {lane.cards.length > 0 ? (
             <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.id}`}>

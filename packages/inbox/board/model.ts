@@ -390,10 +390,10 @@ export function cardUndoStillApplies(moved: Pick<InboxCardWire, 'column' | 'move
 }
 
 /** What the live region says after a move. */
-export function moveSaid(card: InboxCardWire, moved: InboxCardWire): string {
+export function moveSaid(card: InboxCardWire, moved: InboxCardWire, name: string = INBOX_CARD_COLUMN_LABELS[moved.column]): string {
   if (moved.column === 'dropped') return `Cancelled “${card.title}”. It is kept under Cancelled.`;
-  if (card.column === 'dropped') return `Restored “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[moved.column]}.`;
-  return `Moved “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[moved.column]}.`;
+  if (card.column === 'dropped') return `Restored “${card.title}” to ${name}.`;
+  return `Moved “${card.title}” to ${name}.`;
 }
 
 /** The agent's name a card belongs to, or "You" for a card the person made. */
@@ -616,12 +616,12 @@ export function agentState(session: string | null, live: readonly { session: str
  * it, its line, the lane, the age, whether it is new, and where a click goes.
  * The title stays first: it is the button's visible words.
  */
-export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Date.now(), project: string | null = null): string {
+export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Date.now(), project: string | null = null, column: string = INBOX_CARD_COLUMN_LABELS[card.column]): string {
   const parts = [card.title];
   if (project) parts.push(project);
   const line = cardLine(card);
   if (line) parts.push(line.you ? `You: ${line.text}` : line.text);
-  parts.push(INBOX_CARD_COLUMN_LABELS[card.column]);
+  parts.push(column);
   const priority = priorityLabelPart(card);
   if (priority) parts.push(priority);
   const age = cardAge(card.heard_at, now).long;

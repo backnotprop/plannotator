@@ -15,8 +15,19 @@
 .ib-bcols-dot[data-tone="red"] { background: var(--destructive); }
 @media (forced-colors: active) { .ib-bcols-dot { background: CanvasText; } }
 
-/* Edit columns: one row per column (order, colour, name, Counts as, delete), New column, then the foot. */
+/* A lane's heading: its name takes the room first (select mode's box, the mark and the count keep their size); a name
+   still cut shows whole in the heading's tooltip (BoardLanes.tsx). */
+.ib-lane-top > .ib-lane-h { min-width: 0; }
+.ib-lane-h > .ib-smark, .ib-lane-h > .ib-lane-n, .ib-lane-top > .ib-blane-box { flex: none; }
+.ib-lane-h > .ib-lane-l { flex: 0 1 auto; min-width: 0; }
+.ib-lane-top > .ib-blane-box + .ib-lane-h { padding-right: 8px; gap: 6px; }
+
+/* Edit columns: one row per column (order, colour, name, Counts as, delete), New column, then the foot. Its top stays
+   put (it grows downward), so adding or deleting a row, or the line under New column, moves nothing above it. */
 .pn-inbox dialog.ib-bcols { width: min(600px, calc(100vw - 32px)); }
+.pn-inbox dialog.ib-dlg.ib-bcols, dialog.ib-dlg.ib-bcols { margin: min(12vh, 96px) auto auto; max-height: calc(100dvh - min(12vh, 96px) - 24px); }
+.pn-inbox dialog.ib-dlg.ib-bcols.ib-bcols-phone, dialog.ib-dlg.ib-bcols.ib-bcols-phone { margin-top: 12px; max-height: calc(100dvh - 24px); }
+.ib-bcols-lock { margin: 0; padding: 0; border: 0; min-width: 0; }
 .ib-bcols-list { list-style: none; margin: 14px 0 6px; padding: 0; display: grid; gap: 2px; }
 .ib-bcols-row { display: flex; align-items: center; gap: 4px; min-height: 38px; }
 .ib-bcols-order { flex: none; display: inline-flex; }
@@ -30,7 +41,10 @@
 .ib-bcols-as[aria-disabled="true"] { cursor: default; }
 .ib-bcols-as[aria-disabled="true"]:hover { background: none; }
 .ib-bcols-asl { color: var(--muted-foreground); }
-.ib-bcols-as > svg { color: var(--muted-foreground); }
+/* Every row's Counts as is as wide: the state's name has the longest's room, and a row without the arrow (the only
+   column of its state) keeps the arrow's room, so the labels and marks line up down the rows. */
+.ib-bcols-ass { min-width: 6.4em; text-align: start; }
+.ib-bcols-as > svg, .ib-bcols-arrow { flex: none; width: 13px; color: var(--muted-foreground); }
 .ib-bcols-as:focus-visible, .ib-bcols-swatch:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-inid-del[aria-disabled="true"] { opacity: 0.35; cursor: default; }
 .pn-inbox .ib-inid-del[aria-disabled="true"]:hover { color: inherit; background: none; }
@@ -41,8 +55,11 @@
 .pn-inbox .ib-bcols-foot .ib-lnk:disabled { color: var(--muted-foreground); opacity: 0.6; cursor: default; }
 .ib-bcols .ib-toast { position: fixed; }
 
-/* A phone: the dialog is the whole width; the order buttons and Counts as keep their 44 px reach. */
-.ib-bcols-phone .ib-bcols-row { flex-wrap: wrap; row-gap: 0; padding: 4px 0; }
+/* A phone (the dialog nearly the screen's width): each row is two lines, the name the whole width on the first, the
+   order, colour, Counts as and delete under it, every one a 44 px reach. Nothing is cut. */
+.ib-bcols-phone .ib-bcols-row { flex-wrap: wrap; row-gap: 2px; padding: 6px 0; }
+.pn-inbox .ib-bcols-phone .ib-bcols-name { flex: 1 1 100%; order: -1; min-width: 0; min-height: 44px; }
 .ib-bcols-phone .ib-bcols-asl { display: none; }
-.pn-inbox .ib-bcols-phone .ib-bcols-order .ib-iconbtn, .ib-bcols-phone .ib-bcols-as { height: 44px; }
+.pn-inbox .ib-bcols-phone .ib-bcols-row .ib-iconbtn { width: 44px; height: 44px; }
+.ib-bcols-phone .ib-bcols-as { height: 44px; margin-left: auto; }
 .pn-inbox .ib-bcols-phone .ib-bcols-new { margin-left: 0; }

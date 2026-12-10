@@ -39,7 +39,7 @@ import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCard
 import { Lanes } from './BoardLanes';
 import { BoardColumnsContext, useBoardColumns } from './boardColumns';
 import { isFirstOfState } from './boardColumnsModel';
-import { EditColumnsDialog } from './EditColumnsDialog';
+import { EditColumnsDialog, type ColumnsUndo } from './EditColumnsDialog';
 import {
   boardCounts,
   boardProjects,
@@ -266,12 +266,21 @@ export function BoardPage(props: BoardPageProps) {
     if (!lane) return;
     const own = farMachine(card) === null;
     const moves = card.column !== lane.counts_as;
-    const moved = moves ? await move(card, { op: 'move', column: lane.counts_as }, fromMenu) : card;
+    // Where the card shows now: its Undo puts it back there, not only in its state.
+    const from = own ? columns.layout.laneOf(card)?.id : undefined;
+    const moved = moves ? await move(card, { op: 'move', column: lane.counts_as }, fromMenu, lane.name, from) : card;
     if (!moved || !own || (moves && isFirstOfState(columns.layout.columns, lane.id))) return;
-    if (await columns.place([moved.id], lane.id)) setSaid(`Moved “${card.title}” to ${lane.name}.`);
-    else if (!moves) setFailed(`“${card.title}” did not move. Try again.`);
+    const placed = await columns.place([moved.id], lane.id);
+    if (placed) {
+      const gone = placed.id !== lane.id;
+      return setSaid(gone ? `${lane.name} is gone, so “${card.title}” moved to ${placed.name}.` : `Moved “${card.title}” to ${lane.name}.`);
+    }
+    if (!moves) return setFailed(`“${card.title}” did not move. Try again.`);
+    // The state moved, the column did not take it: it shows in the first column of its state, and the line says so.
+    const first = columns.layout.columns.find((c) => c.counts_as === lane.counts_as);
+    setFailed(`“${card.title}” moved to ${first?.name ?? lane.name}, not ${lane.name}. Try again.`);
   };
-  const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false): Promise<InboxCardWire | null> => {
+  const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false, name?: string, from?: string): Promise<InboxCardWire | null> => {
     setFailed(null);
     const moved = await props.onMove(card, change);
     if (moved === 'held') return null;
@@ -282,9 +291,10 @@ export function BoardPage(props: BoardPageProps) {
     const toast = fromMenu && props.onToast ? cardMenuToast(card, moved) : null;
     if (toast) {
       // The toast's live region says it, with how to undo it: the Board's own stays quiet.
-      props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo) });
+      props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo, from) });
     } else {
-      setSaid(moveSaid(card, moved));
+      // The person's column name: the one asked for, else the first of the new state (where a move lands it).
+      setSaid(moveSaid(card, moved, name ?? columns.layout.columns.find((c) => c.counts_as === moved.column)?.name));
     }
     return moved;
   };
@@ -305,18 +315,25 @@ export function BoardPage(props: BoardPageProps) {
    * The toast's Undo (or `Z`): the move back through the same route, then focus on the card where it is now.
    * A card moved on since (by an agent, or by the person elsewhere) is left where it is: nothing is sent.
    */
-  const undoMove = async (moved: InboxCardWire, change: BoardMove) => {
+  const undoMove = async (moved: InboxCardWire, change: BoardMove, from?: string) => {
     if (!cardUndoStillApplies(moved, cardsRef.current.find((c) => c.id === moved.id) ?? null)) {
       props.onToast?.({ icon: 'warn', lead: 'It has moved since', detail: `“${moved.title}”` });
       return;
     }
     props.onToast?.(null);
-    const back = await move(moved, change);
+    const back = await move(moved, change, false, columns.layout.columns.find((c) => c.id === from)?.name);
     if (!back) return;
+    // Back in the column it was in (a second column of its state): the move alone lands it in the first.
+    if (from && !isFirstOfState(columns.layout.columns, from)) await columns.place([back.id], from);
     // Two frames: the cards read again, then the lanes draw the card in its place.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => pageRef.current?.querySelector<HTMLElement>(`.ib-bcard[data-card-id="${CSS.escape(back.id)}"] [data-card-open]`)?.focus()),
     );
+  };
+  /** Edit columns' Undo, closed (the window's toast): the toast goes first, so a second click cannot send the old columns again. */
+  const undoColumns = async (undo: ColumnsUndo) => {
+    props.onToast?.(null);
+    if (!(await columns.save(undo.back))) props.onToast?.({ icon: 'warn', lead: 'The columns did not change', detail: '', onUndo: () => void undoColumns(undo) });
   };
   /** The card whose right-click menu is open (its muted fill). */
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -831,7 +848,7 @@ export function BoardPage(props: BoardPageProps) {
           phone={phone}
           onSaved={columns.took}
           onClose={() => setEditingColumns(false)}
-          onCloseWithUndo={(undo) => props.onToast?.({ icon: 'check', lead: undo.lead, detail: undo.detail, onUndo: () => void columns.save(undo.back) })}
+          onCloseWithUndo={(undo) => props.onToast?.({ icon: 'check', lead: undo.lead, detail: undo.detail, onUndo: () => void undoColumns(undo) })}
           fallbackFocus={() => pageRef.current?.querySelector<HTMLElement>('[data-tidy-menu]') ?? null}
         />
       )}

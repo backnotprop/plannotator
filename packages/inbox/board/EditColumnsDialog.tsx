@@ -77,20 +77,36 @@ export function EditColumnsDialog({
     if (timer.current) clearTimeout(timer.current);
     timer.current = held ? null : setTimeout(() => setUndo(null), UNDO_MS);
   };
-  const save = async (next: readonly InboxBoardColumn[], placed?: InboxBoardColumnsWire['placed']): Promise<boolean> => {
-    const was = columns;
-    setColumns(next);
-    setError(null);
-    setNote(null);
+  // The columns' `rev` this editor last saw (opened, or its last save's answer): a save made before another window's
+  // change is refused, and the editor shows the columns as they are now. Saves go one after another, each with it.
+  const rev = useRef(wire?.rev ?? 0);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  /** Colours the person picked in this editor: those stay when Counts as changes. */
+  const picked = useRef(new Set<string>());
+  const locked = !!wire?.newer;
+  const send = async (next: readonly InboxBoardColumn[], was: readonly InboxBoardColumn[], placed?: InboxBoardColumnsWire['placed']): Promise<boolean> => {
     try {
-      const answer = (await saveBoardColumns(next, placed)).board_columns;
-      onSaved(answer);
-      return true;
+      const answer = await saveBoardColumns(next, placed, rev.current);
+      rev.current = answer.board_columns.rev;
+      onSaved(answer.board_columns);
+      if (!answer.stale) return true;
+      setColumns(answer.board_columns.columns);
+      setNote('The columns changed in another window. Here they are now.');
+      return false;
     } catch {
       setColumns(was);
       setError('The columns did not change. Try again.');
       return false;
     }
+  };
+  const save = (next: readonly InboxBoardColumn[], placed?: InboxBoardColumnsWire['placed']): Promise<boolean> => {
+    const was = columns;
+    setColumns(next);
+    setError(null);
+    setNote(null);
+    const done = queue.current.then(() => send(next, was, placed));
+    queue.current = done;
+    return done;
   };
   const back = (): ColumnsUndo['back'] => ({ columns: [...columns], placed: wire?.placed ?? {} });
   const remove = async (column: InboxBoardColumn) => {
@@ -130,6 +146,7 @@ export function EditColumnsDialog({
             <Icon name="x" size={16} />
           </button>
         </div>
+        <fieldset className="ib-bcols-lock" disabled={locked}>
         <ol className="ib-bcols-list" aria-label="Columns">
           {columns.map((column, index) => (
             <ColumnRow
@@ -145,8 +162,11 @@ export function EditColumnsDialog({
                 setFocusTo(`[data-column-row="${column.id}"] [data-column-move="${end ? (by === -1 ? 'down' : 'up') : by === -1 ? 'up' : 'down'}"]`);
               }}
               onRename={(name) => void save(columnEdits.rename(columns, column.id, name))}
-              onColour={(color) => void save(columnEdits.recolour(columns, column.id, color))}
-              onCountsAs={(state) => void save(columnEdits.countsAs(columns, column.id, state))}
+              onColour={(color) => {
+                picked.current.add(column.id);
+                void save(columnEdits.recolour(columns, column.id, color));
+              }}
+              onCountsAs={(state) => void save(columnEdits.countsAs(columns, column.id, state, !picked.current.has(column.id)))}
               onRefused={() => setNote(onlyOne(column))}
               onDelete={() => void remove(column)}
             />
@@ -166,13 +186,14 @@ export function EditColumnsDialog({
           <Icon name="plus" size={14} />
           New column
         </button>
-        {(note || error) && (
+        </fieldset>
+        {(note || error || locked) && (
           <p className={error ? 'ib-error ib-bcols-note' : 'ib-bcols-note'} role={error ? 'alert' : 'status'} data-columns-note="">
-            {error ?? note}
+            {error ?? note ?? NEWER_LINE}
           </p>
         )}
         <div className="ib-acts-row ib-bcols-foot">
-          <button type="button" className="ib-lnk" disabled={isDefault} onClick={() => void restore()} data-columns-restore="">
+          <button type="button" className="ib-lnk" disabled={isDefault || locked} onClick={() => void restore()} data-columns-restore="">
             Restore default columns
           </button>
           <span className="ib-bsp" />
@@ -188,6 +209,9 @@ export function EditColumnsDialog({
     </Modal>
   );
 }
+
+/** A newer Plannotator wrote the columns: this Inbox shows the defaults and cannot change them. */
+const NEWER_LINE = 'A newer Plannotator changed the columns: update this Inbox to edit them.';
 
 const onlyOne = (column: InboxBoardColumn) => `“${column.name}” is the only column that counts as ${INBOX_CARD_COLUMN_LABELS[column.counts_as]}, so it stays.`;
 
@@ -277,6 +301,8 @@ function ColumnRow({
         <Tip content={reason}>
           <button type="button" className="ib-bcols-as" aria-disabled="true" aria-label={`${column.name} counts as ${INBOX_CARD_COLUMN_LABELS[column.counts_as]}. ${reason}.`} onClick={onRefused} data-column-counts-as={column.counts_as}>
             <CountsAs state={column.counts_as} />
+            {/* The arrow's room, kept: the labels line up with the rows that have one. */}
+            <span className="ib-bcols-arrow" aria-hidden="true" data-column-arrow-room="" />
           </button>
         </Tip>
       ) : (

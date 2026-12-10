@@ -95,6 +95,10 @@ export function useBoardHarness() {
         const body = JSON.parse(String(init?.body)) as Record<string, any>;
         net.columnWrites.push({ route, body });
         const was = net.board ?? { rev: 0, columns: [], placed: {} };
+        // A column deleted elsewhere: nothing placed, the columns now (the server's `gone`).
+        if (route === '/board/columns/place' && net.board && !net.board.columns.some((c) => c.id === body.lane)) return json({ board_columns: net.board, gone: true });
+        // An editor's change made before another window's: nothing saved, the columns now (the server's `stale`).
+        if (route === '/board/columns' && net.board && typeof body.rev === 'number' && body.rev < net.board.rev) return json({ board_columns: net.board, stale: true });
         const placed = { ...was.placed };
         if (route === '/board/columns/place') for (const id of body.cards as string[]) placed[id] = { lane: body.lane, at: net.cards.get(id)!.moved_at };
         net.board = { rev: was.rev + 1, columns: route === '/board/columns' ? body.columns : was.columns, placed: route === '/board/columns' ? (body.placed ?? was.placed) : placed };

@@ -23,7 +23,7 @@ export type InboxBoardColumnState = (typeof INBOX_BOARD_COLUMN_STATES)[number];
 /** The colours a column can take: the status marks' own (grey, blue, amber, green) and red. */
 export const INBOX_BOARD_COLUMN_COLOURS = ["grey", "blue", "amber", "green", "red"] as const;
 export type InboxBoardColumnColour = (typeof INBOX_BOARD_COLUMN_COLOURS)[number];
-export const INBOX_BOARD_COLUMN_COLOUR_LABELS: Readonly<Record<InboxBoardColumnColour, string>> = { grey: "Grey", blue: "Blue", amber: "Amber", green: "Green", red: "Red" };
+export const INBOX_BOARD_COLUMN_COLOUR_LABELS: Readonly<Record<InboxBoardColumnColour, string>> = { grey: "Grey", blue: "Indigo", amber: "Amber", green: "Green", red: "Red" };
 
 export const INBOX_BOARD_COLUMN_NAME_MAX = 40;
 export const INBOX_BOARD_COLUMNS_MAX = 20;
@@ -50,10 +50,14 @@ export interface InboxBoardColumnsWire {
   rev: number;
   columns: InboxBoardColumn[];
   placed: Record<string, InboxBoardPlace>;
+  /** A newer Plannotator wrote the file: these are the defaults, and this Inbox cannot change them. */
+  newer?: true;
 }
 
 const DEFAULT_NAMES: Readonly<Record<InboxBoardColumnState, string>> = { backlog: "Backlog", todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done" };
-const DEFAULT_COLOURS: Readonly<Record<InboxBoardColumnState, InboxBoardColumnColour>> = { backlog: "grey", todo: "blue", in_progress: "blue", in_review: "amber", done: "green" };
+/** Each state's own colour (its status mark's): a default column's, and a column's until the person picks one. */
+export const INBOX_BOARD_STATE_COLOURS: Readonly<Record<InboxBoardColumnState, InboxBoardColumnColour>> = { backlog: "grey", todo: "blue", in_progress: "blue", in_review: "amber", done: "green" };
+const DEFAULT_COLOURS = INBOX_BOARD_STATE_COLOURS;
 
 /** The five columns every Board starts with: today's lanes, each its own state. */
 export function defaultInboxBoardColumns(): InboxBoardColumn[] {

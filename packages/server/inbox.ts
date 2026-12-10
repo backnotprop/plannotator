@@ -988,6 +988,8 @@ const ERROR_STATUS: Record<string, number> = {
   invalid_supersedes: 422,
   // A pick on a question a Mark read closed: end that Mark read first (Mark unread, `E`, the toast's Undo).
   question_set_aside: 409,
+  // The Board's columns file was written by a newer Plannotator (shared/inbox/board-columns.ts): never written over.
+  board_columns_newer: 409,
   // Re-ask: every question of that session is answered, picked or closed already.
   nothing_to_reask: 409,
   // Tidy: none of the sessions asked has anything to tidy now (asked a moment ago, or nothing left).

@@ -90,4 +90,31 @@ describe("Board columns: the routes", () => {
     const restored = await call("/api/inbox/board/columns", { columns: defaultInboxBoardColumns(), placed: {} });
     expect(restored.body.board_columns).toEqual({ rev: 3, columns: defaultInboxBoardColumns(), placed: {} });
   });
+
+  test("an editor’s change made before another window’s is not written: the columns now come back, `stale`; a placement since does not count", async () => {
+    const { call, store, project } = world();
+    const first = (await call("/api/inbox/board/columns", { columns: SEVEN, rev: 0 })).body.board_columns;
+    // A card placed in another window: the columns did not change, so an editor that saw rev 1 still saves.
+    const { card } = store.createCard({ project_id: project.id, by: AGENT, title: "Retry webhooks", column: "in_progress" });
+    await call("/api/inbox/board/columns/place", { cards: [card.id], lane: "col_impl" });
+    const renamed = SEVEN.map((c) => (c.id === "col_impl" ? { ...c, name: "Build" } : c));
+    const second = await call("/api/inbox/board/columns", { columns: renamed, rev: first.rev });
+    expect([second.body.stale, second.body.board_columns.rev]).toEqual([undefined, 3]);
+    // Another editor, still at rev 1, deletes Staging: refused, nothing written, the columns now in the answer.
+    const stale = await call("/api/inbox/board/columns", { columns: SEVEN.filter((c) => c.id !== "col_stage"), rev: first.rev });
+    expect(stale.status).toBe(200);
+    expect(stale.body.stale).toBe(true);
+    expect(stale.body.board_columns.rev).toBe(3);
+    expect(stale.body.board_columns.columns.map((c: { name: string }) => c.name)).toContain("Build");
+    expect(stale.body.board_columns.columns.map((c: { id: string }) => c.id)).toContain("col_stage");
+  });
+
+  test("a place in a column deleted since places nothing and answers the columns now, `gone`", async () => {
+    const { call, store, project } = world();
+    await call("/api/inbox/board/columns", { columns: SEVEN });
+    await call("/api/inbox/board/columns", { columns: SEVEN.filter((c) => c.id !== "col_stage") });
+    const { card } = store.createCard({ project_id: project.id, by: AGENT, title: "Export", column: "in_review", you: "Read the diff" });
+    const gone = await call("/api/inbox/board/columns/place", { cards: [card.id], lane: "col_stage" });
+    expect([gone.status, gone.body.gone, gone.body.board_columns.rev, gone.body.board_columns.placed]).toEqual([200, true, 2, {}]);
+  });
 });

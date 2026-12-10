@@ -90,6 +90,8 @@ async function readBack(moves: readonly CardMoveAsk[], machine: string | null, c
 }
 
 const cardsWord = (n: number) => (n === 1 ? '1 card' : `${n} cards`);
+/** "1 card", "3 cards": the lines' own count. */
+export const bulkCardsWord = cardsWord;
 
 /**
  * Why the picks cannot go together before anything is sent, or null when they can. Each computer keeps its own

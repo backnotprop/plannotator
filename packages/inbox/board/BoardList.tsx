@@ -103,7 +103,9 @@ function ListRow({
 }) {
   const { openId, menuId, menuKeys, onOpen } = common;
   const project = common.projectOfCard(card);
-  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, project?.name ?? null);
+  // The person's column: its name in the row's label, its colour on the row's mark (the group heading's).
+  const lane = useBoardLayout().laneOf(card);
+  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, project?.name ?? null, lane?.name);
   const pick = cardPick(card, common.picks);
   return (
     <li
@@ -132,7 +134,7 @@ function ListRow({
     >
       {pick?.box}
       <PriorityMark card={card} slot />
-      <StatusMark column={card.column} />
+      <StatusMark column={card.column} tone={lane?.color} />
       <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" {...pick?.main} onClick={pick ? undefined : () => onOpen(card)}>
         <Tip content={card.title} when={titleCut}>
           <span className="ib-bc-t" dir="auto">

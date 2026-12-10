@@ -8,6 +8,7 @@ import { DeliveryTick } from '../components/DeliveryTick';
 import { RefMark, markLabel } from './RefMark';
 import { PriorityMark } from './PriorityMark';
 import { cardPick, type CardPicks } from './cardPick';
+import { useBoardLayout } from './boardColumns';
 import {
   cardAge,
   cardLabel,
@@ -54,12 +55,13 @@ export interface CardFacts {
   hasLine: boolean;
 }
 
-export function cardFacts(card: InboxCardWire, common: CardCommon, project: string | null): CardFacts {
+/** `column`: the person's name for the column the card shows in (its state's name when absent). */
+export function cardFacts(card: InboxCardWire, common: CardCommon, project: string | null, column?: string): CardFacts {
   const unread = cardShowsUnread(card, boardLookOf(card, common.visitLook, common.machineLooks), common.handled);
   const line = cardLine(card);
   const sent = sentTo(card);
   const mark = common.markOf(card);
-  const label = cardLabel(card, unread, common.now, project) + (sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
+  const label = cardLabel(card, unread, common.now, project, column) +(sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
   const waiting = line?.you ? null : waitingThread(card, common.rowOf);
   return { unread, sent, mark, label, hasLine: !!sent || !!line?.you || !!waiting };
 }
@@ -132,7 +134,7 @@ export function BoardCard({
 }: CardCommon & { card: InboxCardWire; draggable?: boolean; dragging?: boolean; onDragStart?: () => void; onDragEnd?: () => void }) {
   const { phone, openId, menuId, menuKeys, onOpen } = common;
   const cardProject = common.projectOfCard(card);
-  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, cardProject?.name ?? null);
+  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, cardProject?.name ?? null, useBoardLayout().laneOf(card)?.name);
   // "Title row" (approval board-lane-card, r1): a card is its title row, the marks and the age at its right.
   // A second line only when the person owes something ("You: …", "Waiting on you") or a send is pending
   // ("Sent to …"); the agent's last word is left off the lane card and stays in the opened card. Never an empty second line.

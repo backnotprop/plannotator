@@ -15,7 +15,7 @@ import { Menu } from '@base-ui/react/menu';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { InboxBoardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
 import { columnChoiceGroups } from './model';
-import type { BoardColumnsLayout } from './boardColumnsModel';
+import { isFirstOfState, type BoardColumnsLayout } from './boardColumnsModel';
 import { InboxHeldError } from '../api';
 import type { InboxToastModel } from '../components/Toast';
 import { errorToast } from '../toastError';
@@ -26,6 +26,7 @@ import { StatusMark } from './StatusMark';
 import type { CardPicks } from './cardPick';
 import {
   bulkAlreadyToast,
+  bulkCardsWord,
   bulkMoveFailed,
   bulkMovePartial,
   bulkMoveRefusal,
@@ -69,8 +70,8 @@ export interface BoardSelectInput {
   onToast?: (toast: Omit<InboxToastModel, 'id'> | null) => void;
   /** The person's columns: Move to lists them, in their order. */
   layout: BoardColumnsLayout;
-  /** Put this Inbox's cards (in the state the column counts as) in one of the person's columns; false when that failed. */
-  onPlace: (ids: readonly string[], lane: string) => Promise<boolean>;
+  /** Put this Inbox's cards (in the state the column counts as) in one of the person's columns: the column they are in now, null when that failed. */
+  onPlace: (ids: readonly string[], lane: string) => Promise<InboxBoardColumn | null>;
 }
 
 export interface BoardSelect {
@@ -160,10 +161,13 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     const shifted = machine === null ? chosen.filter((card) => card.column === column && input.layout.laneOf(card)?.id !== lane.id) : [];
     // A card already in that state is not sent (it would not move): every one already there, nothing is.
     const asked = chosen.filter((card) => card.column !== column);
+    // Where each card shows now: Undo puts it back in that column, not only in its state.
+    const from = new Map(chosen.map((card) => [card.id, input.layout.laneOf(card)?.id ?? null]));
     if (asked.length === 0) {
-      const placed = shifted.length > 0 && (await input.onPlace(shifted.map((card) => card.id), lane.id));
+      const placed = shifted.length > 0 ? await input.onPlace(shifted.map((card) => card.id), lane.id) : null;
       finish();
-      if (placed) return tell({ icon: 'check', ...bulkMoveToast(shifted.length, column, name) }, bulkMoveSaid(shifted.length, column, name));
+      if (placed) return tell({ icon: 'check', ...bulkMoveToast(shifted.length, column, placed.name) }, bulkMoveSaid(shifted.length, column, placed.name));
+      if (shifted.length > 0) return input.setFailed(`${bulkCardsWord(shifted.length)} did not move to ${name}. Try again.`);
       return tell({ icon: 'check', ...bulkAlreadyToast(chosen.length, column, name) }, bulkMoveSaid(0, column, name));
     }
     setBusy(true);
@@ -175,14 +179,23 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       );
       if (after.length > 0) input.onChanged(after);
       const moved = bulkMoved(asked, after);
-      // Into the column picked (the first of its state needs nothing: every move lands there).
-      if (machine === null && (moved.length > 0 || shifted.length > 0)) await input.onPlace([...moved.map((m) => m.now.id), ...shifted.map((card) => card.id)], lane.id);
-      const toast = { icon: 'check' as const, ...bulkMoveToast(moved.length + shifted.length, column, name), ...(moved.length > 0 ? { onUndo: () => void undo(moved, machine) } : {}) };
+      // Into the column picked (the first of its state needs nothing: every move lands there). Placed elsewhere (the
+      // column went in another window) or not at all, the toast names where the moved cards are: the first column of
+      // the state; those that only changed column stayed, and the Board's line says so.
+      const first = input.layout.columns.find((c) => c.counts_as === column);
+      const placing = machine === null && (shifted.length > 0 || (moved.length > 0 && first?.id !== lane.id));
+      // A linked computer's cards take the state only: they show in its first column.
+      const placed = placing ? await input.onPlace([...moved.map((m) => m.now.id), ...shifted.map((card) => card.id)], lane.id) : machine === null ? lane : (first ?? lane);
+      const landed = placed ?? first ?? lane;
+      const count = placed ? moved.length + shifted.length : moved.length;
+      const toast = { icon: 'check' as const, ...bulkMoveToast(count, column, landed.name), ...(moved.length > 0 ? { onUndo: () => void undo(moved, machine, from) } : {}) };
+      if (!placed) input.setFailed(`${bulkCardsWord(moved.length + shifted.length)} did not go to ${name}${moved.length > 0 ? `: ${bulkCardsWord(moved.length)} moved to ${landed.name}` : ''}.`);
       // Moves held for an asleep computer land when it is back: neither moved nor failed, the clock toast says they wait.
       const waits = held ? { ...errorToast(held.cause, ''), ...(moved.length > 0 ? { detail: bulkMovedNow(moved.length, column) } : {}) } : null;
       if (error === null) {
         finish();
-        return waits ? tell(waits, waits.lead) : tell(toast, bulkMoveSaid(moved.length + shifted.length, column, name));
+        if (waits) return tell(waits, waits.lead);
+        return count > 0 ? tell(toast, bulkMoveSaid(count, column, landed.name)) : undefined;
       }
       // Not every one went: those that did (or wait) leave the picks (with the toast's Undo), the rest stay picked, one line says which.
       const went = new Set([...moved.map((m) => m.was.id), ...(held?.cards ?? [])]);
@@ -202,13 +215,22 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     }
   };
   /** The toast's Undo (or `Z`): each card back to its own column, together, unless one moved on since. */
-  const undo = async (moved: ReturnType<typeof bulkMoved>, machine: string | null) => {
+  const undo = async (moved: ReturnType<typeof bulkMoved>, machine: string | null, from: ReadonlyMap<string, string | null>) => {
     const plan = bulkUndoPlan(moved, input.cardsNow());
     if ('since' in plan) return input.onToast?.({ icon: 'warn', lead: 'It has moved since', detail: `“${plan.since.title}”` });
     input.onToast?.(null);
     try {
       const { cards: back, error, held } = await sendCardMoves(plan.moves, machine, takesCardMoves(machine, input.machines));
       if (back.length > 0) input.onChanged(back);
+      // Each card back in its own column: those that were in a second column of their state, one write per column.
+      if (machine === null) {
+        const lanes = new Map<string, string[]>();
+        for (const card of back) {
+          const lane = from.get(card.id);
+          if (lane && !isFirstOfState(input.layout.columns, lane)) lanes.set(lane, [...(lanes.get(lane) ?? []), card.id]);
+        }
+        for (const [lane, ids] of lanes) await input.onPlace(ids, lane);
+      }
       if (held) input.onToast?.(errorToast(held.cause, ''));
       if (error === null) return held ? undefined : input.setSaid(`Moved ${back.length === 1 ? '1 card' : `${back.length} cards`} back.`);
       // The toast's Undo was spent and nothing is picked: the line says what is true, with nothing to try again.
