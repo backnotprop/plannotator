@@ -6090,6 +6090,40 @@
           ],
           "additionalProperties": true
         },
+        "looks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "link"
+                ],
+                "x-open": true
+              },
+              "label": {
+                "type": "string"
+              },
+              "src": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              },
+              "at": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "label",
+              "src"
+            ],
+            "additionalProperties": true
+          }
+        },
         "why": {
           "type": "string"
         },
@@ -6116,6 +6150,15 @@
             "why"
           ],
           "additionalProperties": true
+        },
+        "goal": {
+          "type": "string"
+        },
+        "assumes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "prototype": {
           "type": "object",

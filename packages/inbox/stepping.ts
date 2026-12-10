@@ -78,9 +78,13 @@ export function stepAnnouncement(steps: readonly AttachmentStep[], index: number
 /** Where focus is a place to type: the shared rule (shortcuts/guards.ts), kept here for the files that import it from stepping. */
 export { isEditableTarget };
 
-/** Elements that use the arrow keys themselves (the diagram canvas pans, a focused video seeks, menus move). */
+/**
+ * Elements that use the arrow keys themselves (the diagram canvas pans, a focused video seeks, menus move). A native
+ * radio moves its set with the arrows wherever it sits (a question card whose Why sits among its choices has a plain
+ * group, not a radiogroup).
+ */
 const ARROW_OWNERS =
-  '[data-claims-arrows="true"], [data-diagram-canvas], [role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="tree"], [role="grid"]';
+  '[data-claims-arrows="true"], [data-diagram-canvas], [role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="tree"], [role="grid"], input[type="radio"]';
 
 /** Whether the key's path (through shadow roots) passes an element that scrolls horizontally. */
 function scrollsSideways(event: KeyboardEvent): boolean {
