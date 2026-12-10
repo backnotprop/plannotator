@@ -12,6 +12,7 @@ import {
   writeServerReadyMetadata,
 } from "./shared-handlers";
 import { saveConfig } from "./config";
+import { dismissPresentation } from "@plannotator/shared/presenter";
 import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_ICO_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
 
 function saveNotesRequest(body: unknown): Request {
@@ -212,6 +213,77 @@ describe("handleServerReady", () => {
       });
     });
     expect(opened).toBe(false);
+  });
+
+  test("uses an external presenter before the browser, and the server's stop dismisses it", async () => {
+    let opened = false;
+    let dismissed = 0;
+    let presentedAs: unknown[] = [];
+    const url = "http://localhost:12346";
+
+    const { stderr } = await captureStreams(async () => {
+      await handleServerReady(url, false, 12346, {
+        kind: "review",
+        presentUrl: async (presentedUrl, kind) => {
+          presentedAs = [presentedUrl, kind];
+          return {
+            attempted: true,
+            opened: true,
+            presentation: {
+              handle: { paneId: "pane-1" },
+              dismiss: async () => {
+                dismissed += 1;
+                return { ok: true };
+              },
+            },
+          };
+        },
+        openBrowser: async () => {
+          opened = true;
+          return true;
+        },
+      });
+    });
+
+    expect(opened).toBe(false);
+    expect(presentedAs).toEqual([url, "review"]);
+    // The ready line is still printed, once, and nothing else.
+    expect(stderr).toBe(`\n  Plannotator session ready: ${url}\n\n`);
+    expect(await dismissPresentation(url)).toEqual({ ok: true });
+    expect(dismissed).toBe(1);
+  });
+
+  test("falls back to the browser without a word when the presenter fails", async () => {
+    let opened = "";
+    const { stderr } = await captureStreams(async () => {
+      await handleServerReady("http://localhost:12347", false, 12347, {
+        presentUrl: async () => ({
+          attempted: true,
+          opened: false,
+          error: "presenter unavailable",
+        }),
+        openBrowser: async (u: string) => {
+          opened = u;
+          return true;
+        },
+      });
+    });
+    expect(opened).toBe("http://localhost:12347");
+    expect(stderr).not.toContain("presenter");
+  });
+
+  test("a host that opens the URL itself skips the presenter too", async () => {
+    let presented = false;
+    await captureStreams(async () => {
+      await handleServerReady("http://localhost:12348", false, 12348, {
+        skipBrowserOpen: true,
+        presentUrl: async () => {
+          presented = true;
+          return { attempted: false, opened: false };
+        },
+      });
+    });
+    expect(presented).toBe(false);
   });
 
   // Regression (#1134): a local session whose browser opened fine printed no

@@ -9,6 +9,12 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { openBrowser as openBrowserImpl } from "./browser";
+import {
+  presentUrl as presentUrlImpl,
+  presenterDebug,
+  trackPresentation,
+  type PresentationKind,
+} from "@plannotator/shared/presenter";
 import { browserNoneReason, resolveBrowserIntent } from "@plannotator/shared/browser-intent";
 import { countToolUsage, USAGE_TOOL_COUNT_PATH } from "@plannotator/shared/usage-report";
 import type { UsageToolGroup } from "@plannotator/core/usage-metrics";
@@ -277,10 +283,14 @@ export function handleCustomThemesScript(search: URLSearchParams = new URLSearch
   return new Response(answer.body, { status: answer.status, headers: answer.headers });
 }
 
-interface ServerReadyOptions {
+export interface ServerReadyOptions {
   readyFile?: string;
   skipBrowserOpen?: boolean;
   openBrowser?: typeof openBrowserImpl;
+  /** Test seam for the external presenter (packages/shared/presenter.ts). */
+  presentUrl?: typeof presentUrlImpl;
+  /** What the page shows, sent to an external presenter. Default "plan". */
+  kind?: PresentationKind;
   /**
    * Set false to suppress the stderr line(s) this function writes, while
    * still writing the ready file and opening the browser. For hosts that run
@@ -395,6 +405,23 @@ export async function handleServerReady(
   }
 
   const skipBrowserOpen = options.skipBrowserOpen ?? process.env.PLANNOTATOR_SKIP_BROWSER_OPEN === "1";
+
+  // An external presenter (a terminal host's browser pane) goes first when one
+  // is configured. A host that opens the URL itself (skipBrowserOpen) wins
+  // over it. A presenter that fails or times out falls back to the browser
+  // below without a word outside PLANNOTATOR_DEBUG.
+  if (!skipBrowserOpen) {
+    const presented = await (options.presentUrl ?? presentUrlImpl)(url, options.kind ?? "plan");
+    if (presented.opened) {
+      trackPresentation(url, presented.presentation);
+      if (announce) process.stderr.write("\n");
+      return;
+    }
+    if (presented.attempted) {
+      presenterDebug(`External presenter failed; opening the default browser: ${presented.error}`);
+    }
+  }
+
   // PLANNOTATOR_BROWSER=none (or --browser none): open nothing, anywhere, and
   // say so under the URL instead of reporting a failed launch. A host that
   // opens the browser itself (skipBrowserOpen) has nothing to explain.

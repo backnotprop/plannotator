@@ -14,7 +14,7 @@ delete process.env.PLANNOTATOR_BROWSER;
 delete process.env.BROWSER;
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -100,6 +100,50 @@ describe("browser URL notification", () => {
 	test("a caller with no in-turn message gets the URL after the turn", async () => {
 		expect(await notificationsFor({ mode: "rpc" })).toEqual(["Plannotator session ready: http://localhost:4321"]);
 		expect(await notificationsFor({})).toEqual(["Plannotator session ready: http://localhost:4321"]);
+	});
+
+	// An external presenter (a terminal host's browser pane) shows the session
+	// instead of the browser, and the session's stop dismisses exactly the
+	// handle it returned.
+	test.skipIf(process.platform === "win32")("an external presenter shows the session and its stop dismisses it", async () => {
+		const fixture = join(import.meta.dir, "../../packages/shared/test-fixtures/presenter-fixture.mjs");
+		const dir = mkdtempSync(join(tmpdir(), "pi-presenter-"));
+		const log = join(dir, "requests.jsonl");
+		const keys = ["PLANNOTATOR_PRESENTER", "PLANNOTATOR_TEST_PRESENTER_LOG", "PLANNOTATOR_REMOTE", "PLANNOTATOR_BROWSER"] as const;
+		const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+		process.env.PLANNOTATOR_PRESENTER = fixture;
+		process.env.PLANNOTATOR_TEST_PRESENTER_LOG = log;
+		process.env.PLANNOTATOR_REMOTE = "0";
+		// Safety net: were the presenter to fail, the fallback opens nothing.
+		process.env.PLANNOTATOR_BROWSER = NO_BROWSER;
+		const notifications: string[] = [];
+		try {
+			const ctx = { hasUI: true, ui: { notify: (message: string) => notifications.push(message) } } as any;
+			let stops = 0;
+			const session = startBrowserDecisionSession(
+				{ url: "http://localhost:4322", stop: () => { stops += 1; } },
+				ctx,
+				() => new Promise<never>(() => {}),
+				undefined,
+				{ kind: "annotate" },
+			);
+			const readLog = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+			for (let i = 0; i < 100 && notifications.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+			expect(notifications).toEqual(["Plannotator session ready: http://localhost:4322"]);
+			session.stop();
+			for (let i = 0; i < 100 && readLog().length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+			expect(stops).toBe(1);
+			expect(readLog()).toEqual([
+				'{"protocol":1,"action":"present","url":"http://localhost:4322","kind":"annotate"}',
+				'{"protocol":1,"action":"dismiss","handle":{"fixture":"http://localhost:4322","kind":"annotate"}}',
+			]);
+		} finally {
+			for (const key of keys) {
+				if (saved[key] === undefined) delete process.env[key];
+				else process.env[key] = saved[key];
+			}
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	// Slash commands, the tool and plan review already showed the URL in their

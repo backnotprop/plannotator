@@ -270,6 +270,7 @@ import {
 } from "./cli";
 import { exitOnUnknownSubcommand } from "./unknown-subcommand";
 import { completeAnnotateCommand } from "./annotate-command";
+import { createSignalExit } from "./server-shutdown";
 import { ensureInboxRunning, inboxRemoteOpenHint, runInboxCommand, selfCommand as inboxSelfCommand } from "./inbox-command";
 import { runPlansCommand } from "./plans-command";
 import { runCardCommand } from "./card-command";
@@ -1305,8 +1306,14 @@ function registerCliSession(info: SessionInfo): void {
 // actually exists (enableTailscaleServe in
 // packages/server/tailscale-serve.ts), which is the only case where terminal
 // close would otherwise leak tailnet state.
-process.once("SIGINT", () => process.exit(130));
-process.once("SIGTERM", () => process.exit(143));
+//
+// A session shown by an external presenter (packages/shared/presenter.ts)
+// has its presentation dismissed first, bounded (server-shutdown.ts); with
+// none open the first signal exits at once, as before. A second signal
+// always exits at once, which keeps the force-quit escape hatch.
+const signalExit = createSignalExit({ exit: (code) => process.exit(code) });
+process.on("SIGINT", () => void signalExit("SIGINT"));
+process.on("SIGTERM", () => void signalExit("SIGTERM"));
 
 // Check if URL sharing is enabled (default: true)
 const sharingEnabled = resolveSharingEnabled(loadConfig());
@@ -1513,9 +1520,7 @@ if (args[0] === "sessions") {
     bundle,
     origin: detectedOrigin,
     htmlContent: planHtmlContent(),
-    onReady: (url, isRemote, port) => {
-      handleGoalSetupServerReady(url, isRemote, port);
-    },
+    onReady: (url, isRemote, port) => handleGoalSetupServerReady(url, isRemote, port),
   });
 
   registerCliSession({
@@ -1530,7 +1535,9 @@ if (args[0] === "sessions") {
 
   const result = await server.waitForDecision();
   await Bun.sleep(800);
-  server.stop();
+  // Awaited: an external presentation (packages/shared/presenter.ts) closes
+  // before the process exits.
+  await server.stop();
 
   if (result.exit) {
     console.log(JSON.stringify({ decision: "dismissed", stage: bundle.stage }));
@@ -1978,7 +1985,7 @@ if (args[0] === "sessions") {
         await handleTailscaleReady(port, reviewArgs.guide);
         return;
       }
-      handleReviewServerReady(url, isRemote, port);
+      await handleReviewServerReady(url, isRemote, port);
 
       if (isRemote && sharingEnabled && rawPatch) {
         await writeRemoteShareLink(rawPatch, shareBaseUrl, "review changes", "diff only").catch(() => {});
@@ -2014,8 +2021,8 @@ if (args[0] === "sessions") {
   // Give browser time to receive response and update UI
   await Bun.sleep(1500);
 
-  // Cleanup
-  server.stop();
+  // Cleanup (awaited: an external presentation closes before the exit)
+  await server.stop();
 
   if (liveSession) {
     const words = reviewLiveDecisionWords(result);
@@ -2296,7 +2303,7 @@ if (args[0] === "sessions") {
         await handleTailscaleReady(port);
         return;
       }
-      handleAnnotateServerReady(url, isRemote, port);
+      await handleAnnotateServerReady(url, isRemote, port);
 
       if (isRemote && sharingEnabled) {
         if (rawHtml) {
@@ -2641,7 +2648,7 @@ if (args[0] === "sessions") {
         await handleTailscaleReady(port);
         return;
       }
-      handleAnnotateServerReady(url, isRemote, port);
+      await handleAnnotateServerReady(url, isRemote, port);
 
       if (isRemote && sharingEnabled) {
         await writeRemoteShareLink(annotatedMessage.text, shareBaseUrl, "annotate", "message only").catch(() => {});
@@ -2663,7 +2670,7 @@ if (args[0] === "sessions") {
 
   await Bun.sleep(1500);
 
-  server.stop();
+  await server.stop();
 
   publishHostResult(annotateHostResult(result, { kind: "last", origin: detectedOrigin }));
   emitAnnotateOutcome(result, { runtime: detectedOrigin });
@@ -2696,9 +2703,7 @@ if (args[0] === "sessions") {
     sharingEnabled,
     shareBaseUrl,
     htmlContent: planHtmlContent(),
-    onReady: (url, isRemote, port) => {
-      handleServerReady(url, isRemote, port);
-    },
+    onReady: (url, isRemote, port) => handleServerReady(url, isRemote, port, { kind: "archive" }),
   });
 
   registerCliSession({
@@ -2714,7 +2719,7 @@ if (args[0] === "sessions") {
   await server.waitForDone!();
 
   await Bun.sleep(500);
-  server.stop();
+  await server.stop();
   process.exit(0);
 
 } else if (args[0] === "opencode-plan") {
@@ -3080,9 +3085,7 @@ if (args[0] === "sessions") {
     diagramEngine: loadEmbeddedDiagramEngine,
     semDiff: loadEmbeddedSemDiff,
     opencodeClient: makeOpenCodeBridgeClient(input.agents),
-    onReady: (url, isRemote, port) => {
-      handleReviewServerReady(url, isRemote, port);
-    },
+    onReady: (url, isRemote, port) => handleReviewServerReady(url, isRemote, port),
   });
 
   registerCliSession({
@@ -3105,7 +3108,7 @@ if (args[0] === "sessions") {
   const result = await server.waitForDecision();
   stopAgentWatch();
   await Bun.sleep(1500);
-  server.stop();
+  await server.stop();
 
   console.log(JSON.stringify({
     decision: result.exit
@@ -3197,9 +3200,7 @@ if (args[0] === "sessions") {
       isRemote: isRemoteSession(),
     }),
     htmlContent: planHtmlContent(),
-    onReady: (url, isRemote, port) => {
-      handleAnnotateServerReady(url, isRemote, port);
-    },
+    onReady: (url, isRemote, port) => handleAnnotateServerReady(url, isRemote, port),
   });
 
   registerCliSession({
@@ -3214,7 +3215,7 @@ if (args[0] === "sessions") {
 
   const result = await server.waitForDecision();
   await Bun.sleep(1500);
-  server.stop();
+  await server.stop();
 
   emitOpenCodeAnnotateOutcome(result);
   process.exit(0);
@@ -3262,7 +3263,7 @@ if (args[0] === "sessions") {
     pasteApiUrl,
     htmlContent: planHtmlContent(),
     onReady: async (url, isRemote, port) => {
-      handleServerReady(url, isRemote, port);
+      await handleServerReady(url, isRemote, port);
 
       if (isRemote && sharingEnabled) {
         await writeRemoteShareLink(planContent, shareBaseUrl, "review the plan", "plan only").catch(() => {});
@@ -3282,7 +3283,7 @@ if (args[0] === "sessions") {
 
   const result = await server.waitForDecision();
   await Bun.sleep(1500);
-  server.stop();
+  await server.stop();
 
   // Output Copilot CLI permission decision format
   if (result.approved) {
@@ -3367,7 +3368,7 @@ if (args[0] === "sessions") {
     }),
     htmlContent: planHtmlContent(),
     onReady: async (url, isRemote, port) => {
-      handleAnnotateServerReady(url, isRemote, port);
+      await handleAnnotateServerReady(url, isRemote, port);
 
       if (isRemote && sharingEnabled) {
         await writeRemoteShareLink(msg.text, shareBaseUrl, "annotate", "message only").catch(() => {});
@@ -3387,7 +3388,7 @@ if (args[0] === "sessions") {
 
   const result = await server.waitForDecision();
   await Bun.sleep(1500);
-  server.stop();
+  await server.stop();
 
   emitAnnotateOutcome(result, { runtime: "copilot-cli" });
   process.exit(0);
@@ -3461,7 +3462,7 @@ if (args[0] === "sessions") {
     pasteApiUrl,
     htmlContent: planHtmlContent(),
     onReady: async (url, isRemote, port) => {
-      handleServerReady(url, isRemote, port);
+      await handleServerReady(url, isRemote, port);
       if (isRemote && sharingEnabled) {
         await writeRemoteShareLink(input.plan, shareBaseUrl, "review the plan", "plan only").catch(() => {});
       }
@@ -3497,7 +3498,7 @@ if (args[0] === "sessions") {
   const result = await server.waitForDecision();
   if (revisionTimer) clearInterval(revisionTimer);
   await Bun.sleep(1500);
-  server.stop();
+  await server.stop();
 
   // updatePlan refuses once a decision is claimed, so `currentPlan` is the
   // exact text the reviewer decided on.
@@ -3592,7 +3593,7 @@ if (args[0] === "sessions") {
       pasteApiUrl,
       htmlContent: planHtmlContent(),
       onReady: async (url, isRemote, port) => {
-        handleServerReady(url, isRemote, port);
+        await handleServerReady(url, isRemote, port);
 
         if (isRemote && sharingEnabled) {
           await writeRemoteShareLink(latestPlan.text, shareBaseUrl, "review the plan", "plan only").catch(() => {});
@@ -3612,7 +3613,7 @@ if (args[0] === "sessions") {
 
     const result = await server.waitForDecision();
     await Bun.sleep(1500);
-    server.stop();
+    await server.stop();
 
     if (result.approved) {
       console.log("{}");
@@ -3663,7 +3664,7 @@ if (args[0] === "sessions") {
       pasteApiUrl,
       htmlContent: planHtmlContent(),
       onReady: async (url, isRemote, port) => {
-        handleServerReady(url, isRemote, port);
+        await handleServerReady(url, isRemote, port);
         if (isRemote && sharingEnabled) {
           await writeRemoteShareLink(vibePlanContent, shareBaseUrl, "review the plan", "plan only").catch(() => {});
         }
@@ -3682,7 +3683,7 @@ if (args[0] === "sessions") {
 
     const vibeResult = await vibeServer.waitForDecision();
     await Bun.sleep(1500);
-    vibeServer.stop();
+    await vibeServer.stop();
 
     if (vibeResult.approved) {
       console.log(JSON.stringify({ decision: "allow" }));
@@ -3794,7 +3795,7 @@ if (args[0] === "sessions") {
     pasteApiUrl,
     htmlContent: planHtmlContent(),
     onReady: async (url, isRemote, port) => {
-      handleServerReady(url, isRemote, port);
+      await handleServerReady(url, isRemote, port);
 
       if (isRemote && sharingEnabled) {
         await writeRemoteShareLink(planContent, shareBaseUrl, "review the plan", "plan only").catch(() => {});
@@ -3818,8 +3819,8 @@ if (args[0] === "sessions") {
   // Give browser time to receive response and update UI
   await Bun.sleep(1500);
 
-  // Cleanup
-  server.stop();
+  // Cleanup (awaited: an external presentation closes before the exit)
+  await server.stop();
 
   // Output decision in the appropriate format for the harness
   if (isZcode) {
