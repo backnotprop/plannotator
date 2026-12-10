@@ -467,7 +467,7 @@ export interface InboxExperimentalSettings {
   /** Decision mode's old place, kept for an older window; read `SettingsModel.decision_mode`. */
   decision_mode?: { on: boolean; env: boolean | null };
   /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts) and Coordinator (coordinator/coordinatorStore.ts; an older Inbox sent it only while on); each absent from an older Inbox. */
-  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null };
+  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null };
 }
 
 /** One live agent session of a thread's project (New message, record 5.x). */
@@ -571,10 +571,11 @@ export interface PairingOffer {
 /** What reached the door while a code showed (GET /api/inbox/pairing, packages/server/inbox-devices.ts). */
 export interface PairingAttempt {
   via: 'wifi' | 'tailnet' | 'local';
-  result: 'wrong_code' | 'code_over_wifi' | 'old_code' | 'expired' | 'redeemed';
+  result: 'wrong_code' | 'code_over_wifi' | 'old_code' | 'expired' | 'redeemed' | 'refused';
   at: string;
   tries_left?: number;
   device?: string;
+  reason?: 'account_required' | 'account_expired' | 'wrong_account' | 'relay_unreachable'; // `refused`: why; the code stays open
 }
 
 /** The last pairing offer as the window reads it: never its secret or code. */

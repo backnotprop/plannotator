@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { isWindowHousekeeping } from './window-housekeeping';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -113,8 +114,9 @@ test('every write held unanswered: typing, a pick, Send and Mark read still draw
   // The open's own reads (the look, the list after it, the pane's parts) finish first.
   await page.waitForTimeout(3000);
   const requests: Request[] = [];
-  // What typing can cause: a save, a read of the list, the drafts or the thread (the 5 s sessions poll is the pane's own).
-  page.on('request', (r) => api(r) && !/\/sessions(\?|$)/.test(new URL(r.url()).pathname) && requests.push(r));
+  // What typing can cause: a save, a read of the list, the drafts or the thread (the 5 s sessions poll is the pane's own,
+  // and the window's housekeeping, window-housekeeping.ts, is the window's: its usage batch goes 5 s after the open).
+  page.on('request', (r) => api(r) && !/\/sessions(\?|$)/.test(new URL(r.url()).pathname) && !isWindowHousekeeping(new URL(r.url()).pathname) && requests.push(r));
 
   // 60 keys in "Other…": every key drawn, at most two requests, no list or drafts read.
   const other = card(page, T[0]!, 0).locator('textarea[aria-label^="Other answer"]');

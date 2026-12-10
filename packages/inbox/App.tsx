@@ -24,6 +24,7 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
+import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { putList, readListTaking, useListModel } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
@@ -153,7 +154,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
-import { useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
+import { isFirstRun, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -1924,20 +1925,8 @@ function Inbox() {
     if (route.page === 'settings') void loadUpdateDetails();
   }, [route.page, updateKey, loadUpdateDetails]);
 
-  // Settings' Archived count in its nav: read while Settings is open, again whenever the store moves.
-  const [archivedTotal, setArchivedTotal] = useState<number | null>(null);
-  const storeCursor = latest?.cursor ?? null;
-  useEffect(() => {
-    if (route.page !== 'settings') return;
-    let cancelled = false;
-    inboxApi
-      .archived({ limit: 1 })
-      .then((model) => !cancelled && setArchivedTotal(model.total))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [route.page, storeCursor]);
+  // Settings' Archived count in its nav: read while Settings is open, again when the store moves or a Delete changes the sizes.
+  const archivedTotal = useArchivedTotal(route.page === 'settings', latest?.cursor ?? null, store);
 
   // "← Inbox" returns to where the person was before Settings: the last hash that was not a Settings page,
   // so moving between sections never changes where Back goes (Workspaces' BackLink).
@@ -3558,7 +3547,7 @@ function Inbox() {
   const staleNotice = stalePage.inbox && !restarting ? (
     <StalePageNotice version={stalePage.inbox} busy={pageReload.reloading} onReload={() => void pageReload.reload()} onDismiss={stalePage.dismiss} />
   ) : null;
-  const firstRun = latest !== null && projects.length === 0;
+  const firstRun = isFirstRun(latest);
 
   // The one-time "Choose how your list looks" dialog (listIntro.ts): after this load's sound and agent-note dialogs are
   // decided, never on a load that showed either or the tour, only with five threads or more and only once the Inbox page (the list, a
@@ -5744,7 +5733,7 @@ function Inbox() {
           }}
         />
       )}
-      {routinesDialog}{workDecisionsDialog}
+      {routinesDialog}{workDecisionsDialog}<SuperDialogHost />
       {gridNoticeDialog}
       {personalAgentsReveal.stage === 'open' && (
         <PersonalAgentsIntro phone={phone} banner={personalAgentsBanner === true} close={personalAgentsReveal.close} />

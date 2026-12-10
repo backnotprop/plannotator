@@ -313,6 +313,8 @@ export async function fetchGitHubNotifications(params: {
   fetchImpl?: GitHubFetch;
   apiBase?: string;
   maxPages?: number;
+  /** Every notification updated since this time, read or not (the new-thread dialog's "Try it"); else the unread ones. */
+  since?: string;
 }): Promise<GitHubFetchResult> {
   const fetchImpl = params.fetchImpl ?? globalThis.fetch;
   const apiBase = (params.apiBase ?? "https://api.github.com").replace(/\/+$/, "");
@@ -320,7 +322,9 @@ export async function fetchGitHubNotifications(params: {
   const maxPages = Math.max(1, Math.min(MAX_PAGES, params.maxPages ?? MAX_PAGES));
 
   const collected: GitHubNotificationApiItem[] = [];
-  let pageUrl: string | null = `${apiBase}/notifications?all=false&participating=false&per_page=50`;
+  let pageUrl: string | null = params.since
+    ? `${apiBase}/notifications?all=true&participating=false&since=${encodeURIComponent(params.since)}&per_page=50`
+    : `${apiBase}/notifications?all=false&participating=false&per_page=50`;
   let firstLastModified: string | undefined;
   let pollIntervalSeconds = computePollSeconds(params.requestedPollSeconds);
 

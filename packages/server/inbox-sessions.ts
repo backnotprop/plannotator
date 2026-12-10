@@ -280,6 +280,11 @@ interface SeenSession {
    */
   wakeOnly?: string;
   pinned?: boolean;
+  /**
+   * A pinned agent an own start made for one thread (inbox-own-start.ts): it answers there, but is never offered in
+   * New message's To, the @ list or Swarm.
+   */
+  unlisted?: true;
 }
 
 /**
@@ -955,7 +960,7 @@ export function createInboxLiveSessions(options: {
   };
   const wakeOnlyOff = (session: string) => (options.sessionOff?.(session) ? { inbox_off: true as const } : {});
 
-  const pinCloud = (session: string, root: string | null, name: string, host = "cloud"): void => {
+  const pinCloud = (session: string, root: string | null, name: string, host = "cloud", unlisted = false): void => {
     if (root === null) {
       if (sessions.get(session)?.pinned) sessions.delete(session);
       return;
@@ -982,6 +987,7 @@ export function createInboxLiveSessions(options: {
       label: name,
       wakeOnly: session,
       pinned: true,
+      ...(unlisted ? { unlisted: true as const } : {}),
     });
   };
 
@@ -1146,6 +1152,8 @@ export function createInboxLiveSessions(options: {
     runtime?: InboxAgentRuntime;
     /** The linked worktree it works in, by its folder's name (`SeenSession.worktree`); absent in the main checkout. */
     worktree?: string;
+    /** Pinned for one thread only (`SeenSession.unlisted`): never offered where a person picks a session. */
+    unlisted?: true;
   }[] => {
     const out = [];
     for (const [session, entry] of sessions) {
@@ -1166,6 +1174,7 @@ export function createInboxLiveSessions(options: {
         label: entry.label ?? entry.title ?? null,
         ...runtimeField(entry),
         ...(entry.worktree ? { worktree: entry.worktree } : {}),
+        ...(entry.unlisted ? { unlisted: true as const } : {}),
       });
     }
     return out;
@@ -1181,14 +1190,15 @@ export function createInboxLiveSessions(options: {
    * The sessions the Agents section can list (packages/server/inbox-agents-list.ts): every live one, and every one
    * last heard at or after `since` (the start of the first day the list keeps, inbox-agents-list.ts
    * `inboxAgentsEndedSince`) that has ended. In memory, so a restart forgets the ended.
-   * A launch's permission prompt (`perm:…`) is no session of its own.
+   * A launch's permission prompt (`perm:…`) is no session of its own, nor an own start's agent (`unlisted`): its
+   * thread's run line is where it shows.
    */
   const agentSessions = (since: number): InboxAgentSession[] => {
     const out: InboxAgentSession[] = [];
     for (const [session, entry] of sessions) {
       const live = isLive(entry);
       const heard = Math.max(entry.lastSeen, mcpSeen.get(session)?.lastSeen ?? 0);
-      if ((!live && heard < since) || isInboxPermissionSession(session)) continue;
+      if ((!live && heard < since) || isInboxPermissionSession(session) || entry.unlisted) continue;
       out.push({
         session,
         host: entry.host,
@@ -1768,6 +1778,12 @@ export function createInboxLiveSessions(options: {
       return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
     },
     markOff,
+    /** Whether the session's own connection, at its last poll, said it takes words it was tagged in; null for a session
+     *  that never polled here (one the Inbox wakes itself). The ghost thread reads it (ghost-thread.ts `setGhostReach`). */
+    takesTags: (session: string): boolean | null => {
+      const entry = sessions.get(session);
+      return entry && entry.wakeOnly === undefined ? entry.tags : null;
+    },
     keepsOwnOff: (session: string): boolean => {
       const entry = sessions.get(session);
       return !!entry && entry.wakeOnly === undefined && entry.pinned !== true && isLive(entry);

@@ -63,6 +63,7 @@ import {
   INBOX_MUSE_HOST,
   INBOX_MUSE_NAME,
   INBOX_MUSE_SESSION_ENV,
+  INBOX_MUSE_LAUNCH_SESSION_ENV,
   INBOX_QWEN_HOST,
   INBOX_QWEN_NAME,
   INBOX_QWEN_SESSION_ENV,
@@ -130,7 +131,9 @@ export interface InboxHostSession {
  * `isT3ThreadId`); then
  * `PI_SESSION_ID`, which Pi sets on each bash tool call; then
  * `CODEX_THREAD_ID`, which Codex sets in the commands its shell runs; Qwen's;
- * `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
+ * `PLANNOTATOR_MUSE_SESSION`, which the Inbox puts in the env of a Muse Code
+ * session it launched (inbox-launch-muse.ts), before Muse's own
+ * `MUSE_SESSION_ID`; `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
  * server of a Mistral Vibe session it launched (inbox-launch-vibe.ts);
  * last `DSH_SESSION_ID`, DeepSeek Harness's, only beside `DSH_SHELL=1` (its
  * MCP client strips every `DSH_*` variable, so this is a DSH model shell's
@@ -169,6 +172,9 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   if (isCodexThreadId(codex)) return { host: INBOX_CODEX_HOST, session: codex, name: INBOX_CODEX_NAME };
   const qwen = env[INBOX_QWEN_SESSION_ENV];
   if (isQwenSessionId(qwen)) return { host: INBOX_QWEN_HOST, session: qwen, name: INBOX_QWEN_NAME };
+  // A Muse Code session the Inbox started (inbox-launch-muse.ts): the Inbox's own id for it, before Muse's own id.
+  const museStarted = env[INBOX_MUSE_LAUNCH_SESSION_ENV];
+  if (isInboxSessionId(museStarted)) return { host: INBOX_MUSE_HOST, session: museStarted, name: INBOX_MUSE_NAME };
   const muse = env[INBOX_MUSE_SESSION_ENV];
   if (isInboxSessionId(muse)) return { host: INBOX_MUSE_HOST, session: muse, name: INBOX_MUSE_NAME };
   const vibe = env[INBOX_VIBE_SESSION_ENV];
