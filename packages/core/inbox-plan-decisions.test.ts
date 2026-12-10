@@ -6,7 +6,7 @@
  * saying which decision changed to what.
  */
 import { expect, test } from "bun:test";
-import { inboxPlanReplyLead, parseInboxPlanBlock } from "./inbox-actions";
+import { inboxPlanDidWords, inboxPlanReplyLead, parseInboxPlanBlock } from "./inbox-actions";
 
 const STEPS = ["1. Add the upload_sessions table", "   One row per upload.", "### Build", "2. Build the chunk endpoints"];
 const block = (...inner: string[]) => [":::plan", ...inner, ":::"].join("\n");
@@ -74,6 +74,13 @@ test("a Decision line under a step, or a Goal line in a fence, is the step's det
   expect(plan.decisions).toBeUndefined();
   expect(plan.goal).toBeUndefined();
   expect(plan.steps[0]!.detail).toContain("Decision: Chunk size");
+});
+
+test("the person's own side says the changes too: row, rail and folded line", () => {
+  const change = { key: 1, title: "Chunk size", from: "Fixed 8 MB chunks", to: "Adaptive size per upload" };
+  expect(inboxPlanDidWords({ plan_result: { outcome: "start", comments: 0, decisions: [change] } })).toBe("Started the plan with 1 change");
+  expect(inboxPlanDidWords({ plan_result: { outcome: "send_back", comments: 2, decisions: [change, { ...change, key: 2 }] } })).toBe("Sent the plan back with 2 changes and 2 comments");
+  expect(inboxPlanDidWords({ plan_result: { outcome: "start_anyway", comments: 1 } })).toBe("Started the plan with 1 comment");
 });
 
 test("the lead line says each change, for Start, Start anyway with comments, Send back and a picked session", () => {

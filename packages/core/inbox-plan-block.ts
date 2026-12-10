@@ -251,10 +251,12 @@ export interface InboxPlanResult {
  * the message rail's title; the list row puts "You " first): "Started the plan", "Started the plan with 2 comments",
  * "Sent the plan back with 3 comments". Never the lead line the agent reads. Null for a reply that answered no plan.
  */
-export function inboxPlanDidWords(message: { plan_result?: Pick<InboxPlanResult, "outcome" | "comments"> | null }): string | null {
+export function inboxPlanDidWords(message: { plan_result?: (Pick<InboxPlanResult, "outcome" | "comments"> & { decisions?: readonly unknown[] }) | null }): string | null {
   const result = message.plan_result;
   if (!result) return null;
-  const n = result.comments > 0 ? `${result.comments} comment${result.comments === 1 ? "" : "s"}` : "";
+  // Switched key decisions first ("Started the plan with 1 change and 2 comments").
+  const changes = result.decisions?.length ?? 0;
+  const n = [changes > 0 ? `${changes} change${changes === 1 ? "" : "s"}` : "", result.comments > 0 ? `${result.comments} comment${result.comments === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
   if (result.outcome === "send_back") return n ? `Sent the plan back with ${n}` : "Sent the plan back";
   return n ? `Started the plan with ${n}` : "Started the plan";
 }
