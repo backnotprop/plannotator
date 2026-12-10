@@ -1165,6 +1165,7 @@ packages/inbox/swarm/swarmPlanCard.test.tsx
 packages/inbox/plan/planCard.test.tsx
 packages/inbox/plan/planCardFold.test.tsx
 packages/inbox/plan/planCardRoute.test.tsx
+packages/inbox/plan/planHeld.test.tsx
 packages/ui/components/Viewer.directiveTextComments.test.tsx
 packages/inbox/swarm/swarmSettings.test.tsx
 packages/inbox/swarm/swarmAddRemove.test.tsx

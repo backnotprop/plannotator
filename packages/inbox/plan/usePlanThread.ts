@@ -9,7 +9,8 @@
  * than the plan ("also attached the mock"): the plan's answer rides the reply to the plan's session, naming the plan
  * (`plan: { outcome, message_id }`; the store reads that message, shared/inbox/plan-reply.ts).
  */
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
+import type { LiveSessionsModel } from '../api';
 import { inboxPlanStates } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxAnnotationRecord, type InboxAttachmentState, type InboxMessageWire, type InboxStepsWire } from '@plannotator/core/inbox-types';
 import { sameSession, type SendTarget } from '../sendTargets';
@@ -21,6 +22,13 @@ export type { PlanSendMark } from './planShare';
 
 export interface PlanThreadInput {
   thread: { thread_id: string; messages: readonly InboxMessageWire[] };
+  /** The reply's recipient list is open, and the person's own choice in it (a new value once they pick). */
+  listOpen: boolean;
+  picked: unknown;
+  /** The ended session's route choice is open. */
+  routeOpen: boolean;
+  /** What the reply box holds now (its words and files): a press is held only while it is unchanged. */
+  box: () => string;
   files: readonly InboxAttachmentState[];
   records: readonly InboxAnnotationRecord[];
   steps: readonly InboxStepsWire[];
@@ -35,15 +43,33 @@ export interface PlanThreadInput {
 
 export interface PlanThread {
   /**
-   * The plan answer a Send carries: the card's press, and (the press opened the choice of where an ended session's
-   * reply goes: the recipient pill's list, or the route choice) that press again on the Send that follows the choice,
-   * while the plan is still open in this thread.
+   * The plan answer a Send carries: the card's press itself, or a press that Send continues. A press belongs to one
+   * Send: every Send takes the held press (`hold`) and drops it unless it is that press's next step: the Send after
+   * the recipient list it opened (closed by a pick, or still open), or the route choice's own Send (`routed`), with
+   * the box unchanged and the plan still open.
    */
-  markOf: (options: { plan?: PlanSendMark }) => PlanSendMark | undefined;
+  markOf: (options: { plan?: PlanSendMark; routed?: boolean; endedChecked?: unknown }, pressed: () => void) => PlanSendMark | undefined;
+  /** The press's Send stopped to show the list (or the route choice): the Send that follows that choice carries it. */
+  hold: (mark: PlanSendMark | undefined, via: 'list' | 'route') => void;
+  /**
+   * The plan's agent session, when it has ended and another session is live: the Send that carries the press asks
+   * where it goes (unless the person aimed the reply), and the reply to the plan goes to the session picked. Else null.
+   */
+  endedOf: (mark: PlanSendMark | undefined, live: LiveSessionsModel | null) => { session: string; host: string | null } | null;
 }
 
+type Held = { thread: string; mark: PlanSendMark; via: 'list' | 'route'; box: string; picked: unknown };
+
 export function usePlanThread(input: PlanThreadInput): PlanThread {
-  const held = useRef<{ thread: string; mark: PlanSendMark } | undefined>(undefined);
+  const held = useRef<Held | undefined>(undefined);
+  // The choice closed with no pick (Escape, a press outside it, Back): the press is dropped, never kept for a later Send.
+  useEffect(() => {
+    if (!input.listOpen && held.current?.via === 'list' && held.current.picked === input.picked) held.current = undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input.listOpen]);
+  useEffect(() => {
+    if (!input.routeOpen && held.current?.via === 'route') held.current = undefined;
+  }, [input.routeOpen]);
   usePlanShare(input.thread.thread_id, {
     messages: input.thread.messages,
     files: input.files,
@@ -60,13 +86,26 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
   });
   const { thread } = input;
   return {
-    markOf: (options) => {
-      if (options.plan) held.current = { thread: thread.thread_id, mark: options.plan };
+    markOf: (options, pressed) => {
       const kept = held.current;
-      // The press stays for the Send that follows the choice it opened, until the plan is answered or replaced.
-      if (kept && kept.thread === thread.thread_id && inboxPlanStates(thread.messages, isInboxNote).get(kept.mark.message_id)?.state === 'open') return kept.mark;
       held.current = undefined;
-      return undefined;
+      // The card's press (not the same Send again after its read of the ended sessions): it asks afresh.
+      if (options.plan && !options.endedChecked) pressed();
+      if (options.plan) return options.plan;
+      if (!kept || kept.thread !== thread.thread_id || (kept.via === 'route') !== !!options.routed || kept.box !== input.box()) return undefined;
+      return inboxPlanStates(thread.messages, isInboxNote).get(kept.mark.message_id)?.state === 'open' ? kept.mark : undefined;
+    },
+    hold: (mark, via) => {
+      held.current = mark ? { thread: thread.thread_id, mark, via, box: input.box(), picked: input.picked } : undefined;
+    },
+    endedOf: (mark, live) => {
+      const plan = planMessageOf(mark, thread.messages);
+      const author = plan?.author;
+      // Only a session that wakes can be known to have ended (ReplyRoute.tsx askerCanEnd).
+      if (!live || !plan?.wakes || author?.kind !== 'agent' || !author.session) return null;
+      const session = author.session;
+      const ended = live.asker?.session === session ? !live.asker.live : !live.sessions.some((s) => s.session === session);
+      return ended && live.sessions.some((s) => s.session !== session) ? { session, host: author.host } : null;
     },
   };
 }

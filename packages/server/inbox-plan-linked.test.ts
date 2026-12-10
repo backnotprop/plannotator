@@ -1,7 +1,8 @@
 /**
  * A plan card's Start or Send back pressed in this window on a linked computer's thread, through this Inbox's real
  * forward and outbox (inbox-machines.ts) to a stand-in far door on loopback that can go away and come back
- * (PLANNOTATOR_TEST_SANDBOX lets the transport take it). No Inbox runs.
+ * (PLANNOTATOR_TEST_SANDBOX lets the transport take it). Only the last test starts an Inbox (a temp data dir, loopback),
+ * for its own reply route's refusal of a `plan` no window sent.
  *
  * What regresses: the reply's `plan` dropped on the way, so that computer writes a plain reply (or refuses an empty one)
  * and never starts the plan; the press sent without the window's mark, so that computer refuses it as an agent's call
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startInboxServer } from "./inbox";
 import { createInboxMachines } from "./inbox-machines";
 import { InboxLinks } from "./inbox-links";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
@@ -162,4 +164,16 @@ test("Send back pressed while Studio is away is held with its plan and its comme
   expect(door.state.writes.map((w) => [w.route, w.body.plan, w.body.feedback, w.body.annotation_ids, w.window])).toEqual([
     [`messages/${PLAN}/reply`, { outcome: "send_back" }, "Why 05:30?", ["ann-1"], true],
   ]);
+});
+
+test("this Inbox's own reply route refuses a bare local `plan` (an agent's call, no window) with the plan's words", async () => {
+  const server = await startInboxServer({ dataDir: join(root, "own"), binaryPath: null });
+  cleanups.push(() => server.stop());
+  const answer = await fetch(`http://127.0.0.1:${server.port}/api/inbox/messages/${PLAN}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: "agent-1", words: "", questions: [], plan: { outcome: "start", message_id: PLAN } }),
+  });
+  expect(answer.status).toBe(403);
+  expect(await answer.json()).toEqual({ error: "A plan is started or sent back in the Inbox window.", code: "window_only" });
 });

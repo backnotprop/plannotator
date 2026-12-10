@@ -2895,7 +2895,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark } = {}): Promise<void> => {
     const byChord = sentByChord.current;
     sentByChord.current = false;
-    const planMark = planThread.markOf(options); // a plan card's Start / Send back (plan/usePlanThread.ts)
+    // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes.
+    const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
     if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current) return;
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
@@ -2924,7 +2925,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       }
       if (sendStarts.current !== starts || threadRef.current.thread_id !== startedOn) return;
       sentByChord.current = byChord;
-      return latestSend.current({ ...options, endedChecked: ended });
+      return latestSend.current({ ...options, plan: planMark, endedChecked: ended });
     }
     if (!options.routed && !askerEnded && !resolved && options.endedChecked) {
       const found = options.endedChecked;
@@ -2935,21 +2936,20 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       }
     }
     const gateOtherLive = gateAsking !== null && othersLive(gateAsking, live).length > 0;
+    const planEnded = planThread.endedOf(planMark, live); // unaimed, its Send asks where it goes, though a later agent wrote last
     /** This Send's sessions that ended, with what the read it waited for found (its state may not show it yet). */
-    const sendEnded = new Set([...endedSends, ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
+    const sendEnded = new Set([...endedSends, ...(planEnded ? [planEnded.session] : []), ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
+    const empty = !planMark && picksCount === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
     if (pillActive && !options.routed) {
-      const gone = rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended');
-      const reaches = sendCarries || rcptChosen.some((r) => sendEnded.has(r.session));
+      const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
+      const reaches = sendCarries || !!planEnded || rcptChosen.some((r) => sendEnded.has(r.session));
       if (gone && reaches && rcptAgents.some((r) => r.state === 'live' || r.state === 'old') && !rcptAsked.current) {
-        const empty = !planMark && picksCount === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
-        if (empty) {
-          setError('Write a reply or pick an answer first.');
-          return;
-        }
+        if (empty) return void setError('Write a reply or pick an answer first.');
         rcptAsked.current = true;
         setError(null);
         if (!box.open) openBox();
         setRcptOpen(true);
+        planThread.hold(planMark, 'list');
         if (options.stayFull) fileToThread();
         return;
       }
@@ -2957,18 +2957,16 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       if (lead && sendCarries && !rcptAlone(lead)) {
         if (!box.open) openBox();
         setRcptOpen(true);
+        planThread.hold(planMark, 'list');
         if (options.stayFull) fileToThread();
         return;
       }
     }
     if (!pillActive && gateEnded && gateOtherLive && gateAsking && !options.routed) {
-      const empty = !planMark && picksCount === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
-      if (empty) {
-        setError('Write a reply or pick an answer first.');
-        return;
-      }
+      if (empty) return void setError('Write a reply or pick an answer first.');
       setError(null);
       setRoute((current) => mergeRouteRows({ ...current, open: true, error: null, focus: current.focus + 1 }, gateAsking, live));
+      planThread.hold(planMark, 'route');
       if (options.stayFull) fileToThread();
       return;
     }
@@ -4409,7 +4407,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick, markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote };
   const acts = useRef(newest);
   acts.current = newest;
-  const planThread = usePlanThread({ thread, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, send: (plan) => latestSend.current({ plan }), change: (m) => acts.current.replyToMessage(m) });
+  const planThread = usePlanThread({ thread, listOpen: rcptOpen, picked: rcptAim.picked, routeOpen: route.open, box: () => `${boxWords()}\n${replyUploads.join()}`, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, send: (plan) => latestSend.current({ plan }), change: (m) => acts.current.replyToMessage(m) });
   // A diagram's part quoted into the reply box (ask/diagramPartActions.tsx): ↩ with those words, where ↩ shows (MessageHead).
   useDiagramQuoteHost((id) => thread.messages.some((m) => m.id === id && liveMessage(m)), (id, words) => { const m = thread.messages.find((x) => x.id === id); if (m) acts.current.replyToMessage(m, words); });
   const reactApi = useMessageReactApi({ thread, onAck, agentOf: (m) => messageAuthorName(m), liveOf: liveMessage, reply: (m) => acts.current.replyToMessage(m), onToast, onChanged, announce });

@@ -4675,6 +4675,10 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-fname[data-name]::after { content: attr(data-name); position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ib-fname.ib-fname-wrap { display: block; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .ib-fname-wrap > .ib-fname-h { white-space: normal; overflow: visible; }
+/* `ext` (a plan tile's name): the cut measured and drawn as one run, "credentials-mi….sql", over the two parts,
+   which still size the box (ui inbox-thread/fileNameFit.ts). Until it is measured the CSS cut shows. */
+.ib-fname[data-fit] > :is(.ib-fname-h, .ib-fname-t) { visibility: hidden; }
+.ib-fname-fit { position: absolute; inset: 0; overflow: hidden; white-space: pre; user-select: none; }
 /* The open file's one column never grows past the pane for a row's content (a 1,215 px button once
    scrolled the whole window sideways): its rows shrink their content instead. */
 .ib-view { grid-template-columns: minmax(0, 1fr); }

@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useFittedName } from './fileNameFit';
 import { sliceText } from '@plannotator/core/inbox-questions';
 import { Tip } from './Tip';
 
@@ -19,6 +20,9 @@ import { Tip } from './Tip';
 export function FileName({ name, className, wrap = false, ext = false }: { name: string; className?: string; wrap?: boolean; /** Keep only the extension at the end: the start reads as far as it fits ("credentials-mig….sql"), for tiles too narrow to show the start beside the stem's end. */ ext?: boolean }) {
   useEffect(keepNamesWholeOnCopy, []);
   const [head, tail] = ext ? splitFileExt(name) : splitFileName(name);
+  const box = useRef<HTMLSpanElement>(null);
+  // `ext`: the cut drawn as one run over the two parts (fileNameFit.ts), so no blank sits before the extension.
+  const fitted = useFittedName(box, ext && !wrap && !!tail, head, tail);
   const cls = `ib-fname${wrap ? ' ib-fname-wrap' : ''}${className ? ` ${className}` : ''}`;
   if (wrap) {
     return (
@@ -42,13 +46,18 @@ export function FileName({ name, className, wrap = false, ext = false }: { name:
   // The text content stays the name.
   return (
     <Tip content={name} cut>
-      <span className={cls} dir="auto" data-name={name}>
+      <span ref={box} className={cls} dir="auto" data-name={name} data-fit={fitted === null ? undefined : ''}>
         <span className="ib-fname-h" aria-hidden="true">
           {head}
         </span>
         <span className="ib-fname-t" aria-hidden="true">
           {tail}
         </span>
+        {fitted !== null && (
+          <span className="ib-fname-fit" aria-hidden="true">
+            {fitted}
+          </span>
+        )}
       </span>
     </Tip>
   );

@@ -4,6 +4,7 @@
  * tile): the end tells two files apart, so it is what stays.
  */
 import { describe, expect, test } from 'bun:test';
+import { cutNameToFit } from '@plannotator/ui/components/inbox-thread/fileNameFit';
 import { splitFileExt, splitFileName } from './components/FileName';
 
 describe('splitFileExt (a narrow tile: the start reads as far as it fits, then the extension)', () => {
@@ -12,6 +13,27 @@ describe('splitFileExt (a narrow tile: the start reads as far as it fits, then t
     expect(splitFileExt('load-test-results.png')).toEqual(['load-test-results', '.png']);
     expect(splitFileExt('README')).toEqual(['README', '']);
     expect(splitFileExt('.env')).toEqual(['.env', '']);
+  });
+});
+
+describe('cutNameToFit (a plan tile: the cut drawn as one run, no blank before the extension)', () => {
+  // A fixed-width font: 7 px a character, 7 for "…".
+  const measure = (text: string) => Array.from(text).length * 7;
+
+  test('a name that fits is whole; one that does not keeps as much of its start as fits beside "…" and the extension', () => {
+    expect(cutNameToFit('credentials-migration', '.sql', 25 * 7, measure)).toBe('credentials-migration.sql');
+    expect(cutNameToFit('credentials-migration', '.sql', 19 * 7, measure)).toBe('credentials-mi….sql');
+    // A fraction short of a character: that character goes, never a half-drawn one.
+    expect(cutNameToFit('credentials-migration', '.sql', 19 * 7 - 0.5, measure)).toBe('credentials-m….sql');
+  });
+
+  test('no space is left before "…", and a box too narrow for any of the start still shows the extension', () => {
+    expect(cutNameToFit('checkout flow final', '.png', 14 * 7, measure)).toBe('checkout….png');
+    expect(cutNameToFit('credentials-migration', '.sql', 3 * 7, measure)).toBe('….sql');
+  });
+
+  test('a character outside the basic plane is kept or dropped whole', () => {
+    expect(cutNameToFit('😀😀😀😀😀😀-notes', '.md', 7 * 7, measure)).toBe('😀😀😀….md');
   });
 });
 
