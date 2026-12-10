@@ -43,7 +43,9 @@ All in `packages/server/inbox-assistant-words.ts` (the look around and the routi
 
 ### Not built
 
-No debug page, no hourly check of old threads, no keyboard shortcut, no linked-computer routing (the assistant sees and places only on this computer), and the To row is reached with the pointer (not the list's arrow keys).
+No debug page, no hourly check of old threads, no keyboard shortcut, and no linked-computer routing (the assistant sees and places only on this computer). The To row (ToPicker on a computer, PhoneToSheet on a phone) is reached with the list's own arrows and Enter like any other row; picked, New message hides the Thread row (the assistant picks the thread).
+
+A could-not-place thread (addressed to `INBOX_ASSISTANT_WAITING_HOST`, core `inbox-types.ts`) reads "to Inbox assistant" (`inboxHostName`), never "Session ended", and its line is "Not sent to an agent yet. Send it to a session." with Send to another session (Thread.tsx treats it as undelivered from the start).
 
 ### Tests
 

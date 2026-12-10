@@ -19,6 +19,10 @@ import { MachineChips } from './MachineSwitch';
 import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
+
+/** The Inbox assistant row's key among the rows the arrows walk. */
+const ASSISTANT_ROW_KEY = 'inbox-assistant:row';
 
 export function PhoneToSheet({
   open,
@@ -75,13 +79,17 @@ export function PhoneToSheet({
   const parts = inParts(all);
   const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
   const options = useMemo(() => items.filter(pickable), [items]);
+  // The Inbox assistant's row (assistant/assistantStore.ts) leads while it is on and nothing is typed, as in ToPicker.
+  const assistantRow = useAssistantReady() && !typing;
+  const assistantPicked = useAssistantPicked();
+  const navKeys = useMemo(() => [...(assistantRow ? [ASSISTANT_ROW_KEY] : []), ...options.map((o) => o.key)], [assistantRow, options]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.
   const [hlKey, setHlKey] = useState<string | null>(null);
-  const found = options.findIndex((o) => o.key === hlKey);
+  const found = navKeys.indexOf(hlKey ?? '');
   const hl = hlKey === null ? -1 : found >= 0 ? found : 0;
-  const setHl = (index: number) => setHlKey(options[index]?.key ?? null);
+  const setHl = (index: number) => setHlKey(navKeys[index] ?? null);
   useLayoutEffect(() => {
-    setHlKey(query === '' ? null : (options[0]?.key ?? null));
+    setHlKey(query === '' ? null : (navKeys[0] ?? null));
     // Only the filter, the chips and an opening move it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, open, chosen]);
@@ -92,21 +100,28 @@ export function PhoneToSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hl]);
   const pick = (option: ToItem | undefined) => {
+    if (option) pickAssistant(false);
     if (option?.type === 'start') onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
+  };
+  const pickAssistantRow = () => {
+    pickAssistant(true);
+    onClose();
   };
   const onKey = (event: ReactKeyboardEvent) => {
     if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (options.length === 0) return;
-      setHl(hl < 0 ? 0 : (hl + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
+      if (navKeys.length === 0) return;
+      setHl(hl < 0 ? 0 : (hl + (event.key === 'ArrowDown' ? 1 : -1) + navKeys.length) % navKeys.length);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      pick(hl >= 0 ? options[hl] : undefined);
+      if (hl >= 0 && navKeys[hl] === ASSISTANT_ROW_KEY) pickAssistantRow();
+      else pick(hl >= 0 ? options.find((o) => o.key === navKeys[hl]) : undefined);
     }
   };
-  const indexOf = new Map(options.map((o, i) => [o.key, i]));
+  const indexOf = new Map(navKeys.map((key, i) => [key, i]));
+  const assistantIndex = indexOf.get(ASSISTANT_ROW_KEY) ?? -1;
 
   return (
     <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }} aside={aside}>
@@ -119,7 +134,7 @@ export function PhoneToSheet({
             aria-expanded="true"
             aria-autocomplete="list"
             aria-controls={`ib-to-list-${uid}`}
-            aria-activedescendant={hl >= 0 && options[hl] ? optionId(hl) : undefined}
+            aria-activedescendant={hl >= 0 && navKeys[hl] ? optionId(hl) : undefined}
             aria-label="Find an agent or project"
             placeholder="Find an agent or project"
             autoComplete="off"
@@ -131,6 +146,19 @@ export function PhoneToSheet({
         </label>
         {all.length > 1 && !typing && <MachineChips machines={all} chosen={chosen} onChoose={setChosen} />}
         <div className="ib-sheet-list" role="listbox" id={`ib-to-list-${uid}`} aria-label="Live agent sessions">
+          {assistantRow && (
+            <SheetRow
+              id={optionId(assistantIndex)}
+              lead={<Icon name="inbox" size={18} />}
+              title="Inbox assistant"
+              detail="picks where it goes"
+              selected={assistantPicked}
+              highlighted={assistantIndex === hl}
+              end={assistantPicked && <Icon name="check" size={18} className="ib-sheet-check" />}
+              attrs={{ 'data-compose-assistant': '' }}
+              onClick={pickAssistantRow}
+            />
+          )}
           {items.length === 0 && <div className="ib-sheet-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
           {items.map((item) => {
             const i = indexOf.get(item.key) ?? -1;

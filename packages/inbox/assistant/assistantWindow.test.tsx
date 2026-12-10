@@ -78,6 +78,20 @@ test.skipIf(!hasDom)('switch on and turned on: Settings shows it, To offers it, 
   expect(host!.querySelector('output')!.getAttribute('data-to')).toBe('assistant');
 });
 
+test.skipIf(!hasDom)("To's arrows reach the Inbox assistant row as any other row, and Enter picks it", async () => {
+  stubFetch();
+  let closed = 0;
+  await draw(true, () => closed++);
+  const input = host!.querySelector<HTMLInputElement>('[data-compose-picker] input')!;
+  await act(async () => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  const row = host!.querySelector<HTMLElement>('[data-compose-assistant]')!;
+  expect(row.getAttribute('aria-selected')).toBe('true');
+  expect(input.getAttribute('aria-activedescendant')).toBe(row.id);
+  await act(async () => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(closed).toBe(1);
+  expect(host!.querySelector('output')!.getAttribute('data-to')).toBe('assistant');
+});
+
 test.skipIf(!hasDom)('a thread it placed says where from and why; one it could not place says so', async () => {
   const msg = (routed_by: InboxMessageWire['routed_by']) => ({ id: 'msg_1', thread_id: 'msg_1', routed_by }) as unknown as InboxMessageWire;
   host = document.createElement('div');

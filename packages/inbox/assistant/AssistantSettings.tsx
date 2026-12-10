@@ -3,6 +3,7 @@ import { Switch } from '../components/SoundRow';
 import { usePhone } from '../phone';
 import { RunsAs, useLaunchBlock } from '../scheduled/EditorParts';
 import { saveAssistant, useAssistantState } from './assistantStore';
+import './assistant.css';
 
 /**
  * Settings → Inbox assistant (experimental switch `assistant`; docs/agent-guides/inbox-assistant.md): on or off, and who

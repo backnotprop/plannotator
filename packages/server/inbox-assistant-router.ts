@@ -334,7 +334,8 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         pending.set(ticket, item);
-        const kept = await fallBack(ticket, `The assistant could not place it: ${reason}`);
+        // The thread's line already opens with "Inbox assistant could not place this." (RoutedLine.tsx).
+        const kept = await fallBack(ticket, `Its pick did not work: ${reason}.`);
         return { text: `That did not work (${reason}). The message waits for the person in its own thread.`, ...(kept ? { thread_id: kept.thread_id } : {}), placed: false };
       }
       return { text: "Placed. You are done.", thread_id: placed.thread_id, placed: true };

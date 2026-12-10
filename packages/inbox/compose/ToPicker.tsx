@@ -14,6 +14,9 @@ import { apartTails } from './sessionApart';
 import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
 
+/** The Inbox assistant row's key among the rows the arrows walk (no session or start row has one like it). */
+const ASSISTANT_KEY = 'inbox-assistant:row';
+
 /**
  * The To picker (compose; approval "inbox-compose-to-picker"): a filter field
  * over one listbox of live sessions, one line each: the agent's mark and
@@ -97,11 +100,19 @@ export function ToPicker({
   // every 5 s, and a re-read that moves rows must not move the highlight.
   // `null`: no row highlighted (-1), only while To is empty and nothing was typed or arrowed.
   const [hlKey, setHlKey] = useState<string | null>(null);
-  const found = options.findIndex((o) => o.key === hlKey);
-  const hl = hlKey === null ? -1 : found >= 0 ? found : 0;
-  const setHl = (index: number) => setHlKey(options[index]?.key ?? null);
   const assistantReady = useAssistantReady();
   const assistantPicked = useAssistantPicked();
+  // The Inbox assistant's row (assistant/assistantStore.ts) leads the list while it is on and nothing is typed, and the
+  // arrows and Enter reach it as any other row.
+  const assistantRow = assistantReady && !typing;
+  const navKeys = useMemo(() => [...(assistantRow ? [ASSISTANT_KEY] : []), ...options.map((o) => o.key)], [assistantRow, options]);
+  const found = navKeys.indexOf(hlKey ?? '');
+  const hl = hlKey === null ? -1 : found >= 0 ? found : 0;
+  const setHl = (index: number) => setHlKey(navKeys[index] ?? null);
+  const pickAssistantRow = () => {
+    pickAssistant(true);
+    onClose();
+  };
   const pick = (option: ToItem | undefined) => {
     if (option) pickAssistant(false);
     if (option?.type === 'start') onStart?.(option.start);
@@ -116,7 +127,7 @@ export function ToPicker({
   // another machine starts with none.
   useLayoutEffect(() => {
     const at = options.find((o) => toItemOn(o, selected, typing));
-    if (query === '') setHlKey(at ? at.key : null);
+    if (query === '') setHlKey(assistantPicked && assistantRow ? ASSISTANT_KEY : at ? at.key : null);
     else setHl(0);
     // Only the filter and the switch move it; the re-read keeps the row it is on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -147,24 +158,26 @@ export function ToPicker({
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (options.length === 0) return;
+      if (navKeys.length === 0) return;
       // Nothing highlighted yet: either arrow lands on the first row.
       if (hl < 0) {
         setHl(0);
         return;
       }
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      setHl((hl + step + options.length) % options.length);
+      setHl((hl + step + navKeys.length) % navKeys.length);
       return;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
       // Nothing highlighted: Enter picks nothing.
-      pick(hl >= 0 ? options[hl] : undefined);
+      if (hl >= 0 && navKeys[hl] === ASSISTANT_KEY) pickAssistantRow();
+      else pick(hl >= 0 ? options.find((o) => o.key === navKeys[hl]) : undefined);
     }
   };
 
-  const optionIndex = new Map(options.map((o, i) => [o.key, i]));
+  const optionIndex = new Map(navKeys.map((key, i) => [key, i]));
+  const assistantIndex = optionIndex.get(ASSISTANT_KEY) ?? -1;
   const rowProps = (item: ToItem) => {
     const i = optionIndex.get(item.key) ?? -1;
     return {
@@ -198,7 +211,7 @@ export function ToPicker({
           aria-expanded="true"
           aria-autocomplete="list"
           aria-controls={`ib-cp-list-${uid}`}
-          aria-activedescendant={hl >= 0 && options[hl] ? optionId(hl) : undefined}
+          aria-activedescendant={hl >= 0 && navKeys[hl] ? optionId(hl) : undefined}
           aria-label="Find an agent or project"
           placeholder="Find an agent or project"
           autoComplete="off"
@@ -218,11 +231,23 @@ export function ToPicker({
         data-session-names={!phone && items.some((item) => item.type === 'session' && nameOf(item.row.target)) ? '' : undefined}
       >
         {/* The Inbox assistant (assistant/assistantStore.ts): first, only while it is on; it picks where the message goes. */}
-        {assistantReady && !typing && (
-          <div role="option" aria-selected={assistantPicked} className="ib-cp-opt" data-compose-assistant="" onClick={() => (pickAssistant(true), onClose())}>
+        {assistantRow && (
+          <div
+            id={optionId(assistantIndex)}
+            role="option"
+            aria-selected={assistantIndex === hl}
+            className={`ib-cp-opt${assistantIndex === hl ? ' ib-hl' : ''}`}
+            data-compose-assistant=""
+            onPointerMove={() => assistantIndex !== hl && setHl(assistantIndex)}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={pickAssistantRow}
+          >
             <Icon name="inbox" size={16} />
             <b className="ib-cp-oa">Inbox assistant</b>
-            <span className="ib-cp-op ib-cp-om">picks the agent or thread</span>
+            <span className="ib-cp-op ib-cp-om">picks where it goes</span>
+            <span className="ib-cp-check" aria-hidden="true">
+              {assistantPicked && <Icon name="check" size={15} />}
+            </span>
           </div>
         )}
         {items.length === 0 && <div className="ib-cp-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}

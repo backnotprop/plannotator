@@ -8,7 +8,7 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
-import { inboxRowBackFromDone } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
 import { reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
@@ -278,7 +278,7 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   // a name of its own (the list's labels, as the row's agent tiles read them) by that name where the thread names its
   // sessions so, with two or more agents (thread/authorNames.tsx); one agent's thread says its agent, as it does.
   const named = (session: string | null | undefined) => (labels && (row.participants?.length ?? 0) > 1 ? labelOf(labels, session) : null);
-  if (row.section === 'sent' && row.addressee) return same(tagsOnlyToWords(row.sent?.recipients, named) ?? `To ${named(row.addressee.session) ?? rowRecipient(row)}`);
+  if (row.section === 'sent' && row.addressee) return same(tagsOnlyToWords(row.sent?.recipients, named) ?? `To ${named(row.addressee.session) ?? (row.addressee.host === INBOX_ASSISTANT_WAITING_HOST ? inboxHostName(row.addressee.host) : rowRecipient(row))}`);
   return null;
 }
 
@@ -334,7 +334,8 @@ function drawCountWords({ row, tip = false, wide = false, status = false }: Coun
 
 /** "Session ended": the session this row's thread would reach has ended (the server's `session_ended`; only a host that can tell). */
 export function EndedMark({ row }: { row: InboxListRow }) {
-  if (!row.session_ended) return <ScheduledBadge row={row} />;
+  // A message the Inbox assistant could not place never had a session to end: it waits for the person, not a resume.
+  if (!row.session_ended || row.addressee?.host === INBOX_ASSISTANT_WAITING_HOST) return <ScheduledBadge row={row} />;
   return (
     <span className="ib-gone ib-rended" data-row-ended="">
       Session ended

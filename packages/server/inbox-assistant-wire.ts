@@ -2,7 +2,7 @@
  * The Inbox assistant's seams to the rest of the Inbox (inbox-assistant-router.ts): what it is shown, how its agent
  * starts and is woken, and where the person's words are written. Kept out of inbox.ts.
  */
-import { INBOX_HOST_NAMES, type InboxProject } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_HOST_NAMES, type InboxProject } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { createInboxAssistant, type InboxAssistantContext } from "./inbox-assistant-router";
@@ -10,7 +10,7 @@ import type { createInboxCompose } from "./inbox-compose";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
 
 /** The host a message the assistant could not place is addressed to: no session ever takes it, so it waits for the person. */
-export const ASSISTANT_WAITING_HOST = "inbox-assistant";
+export const ASSISTANT_WAITING_HOST = INBOX_ASSISTANT_WAITING_HOST;
 const RECENT_THREADS = 30;
 
 const nameOf = (host: string) => INBOX_HOST_NAMES[host] ?? host;

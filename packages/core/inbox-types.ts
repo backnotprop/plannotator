@@ -505,6 +505,12 @@ export const INBOX_DECISION_ASK_BLOCK = [
   INBOX_DECISION_ASK_CLOSE,
 ].join("\n");
 
+/**
+ * The host a message the Inbox assistant could not place is addressed to (server inbox-assistant-wire.ts): no session
+ * ever takes it, so it waits for the person, who sends it on with Send to another session.
+ */
+export const INBOX_ASSISTANT_WAITING_HOST = "inbox-assistant";
+
 export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "claude-code": "Claude Code",
   claude: "Claude Code",
@@ -555,7 +561,8 @@ export function inboxAgentRuntimeOf(host: string | null | undefined, pluginHost:
  */
 export function inboxHostName(host: string, runtime?: unknown): string {
   const id = inboxAgentRuntimeOf(host, runtime) ?? host;
-  return INBOX_HOST_NAMES[id] ?? host;
+  // Not an agent (so not in INBOX_HOST_NAMES, every agent's name): the Inbox assistant's could-not-place threads.
+  return INBOX_HOST_NAMES[id] ?? (id === INBOX_ASSISTANT_WAITING_HOST ? "Inbox assistant" : host);
 }
 
 /** An agent's own name that its host alone would not give ("Oh My Pi" on a `pi` session): the window shows that name. */

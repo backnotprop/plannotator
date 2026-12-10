@@ -283,7 +283,7 @@ export interface DeliveryLineInput {
   /** Delivered, but what settled it was another agent's read: that agent's name ("Read by Claude Code, 6:25 PM"). */
   readBy?: string | null;
   /** A message addressed to a session that stopped before it took it (compose). */
-  undelivered?: { host: string } | null;
+  undelivered?: { host: string; /** A message the Inbox assistant could not place: no session was ever to take it. */ assistant?: boolean } | null;
   /** Its session's connection took it and stopped while delivering it (the sessions route's `asker.stuck`). */
   stuck?: boolean;
   handed?: boolean;
@@ -303,6 +303,9 @@ export interface DeliveryLineInput {
   /** `now`: the clock the words are written at (default `Date.now()`). */
   now?: number;
 }
+
+/** The line under a message the Inbox assistant could not place. */
+export const INBOX_ASSISTANT_LEFT_TEXT = 'Not sent to an agent yet. Send it to a session.';
 
 export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
   const { name } = input;
@@ -324,7 +327,10 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     nowAt: input.nowAt ?? null,
     autoSendAfterMs: input.autoSendAfterMs !== undefined ? input.autoSendAfterMs : (input.connection?.auto_send_after_ms ?? null),
   });
-  const text = deliveryText(decision.reason, {
+  // The Inbox assistant could not place it (its thread's line says why): no session was ever going to take it, so it
+  // waits for the person to send it on, never for a session to be "resumed".
+  const assistantLeftIt = decision.reason === 'undelivered' && input.undelivered?.assistant === true;
+  const text = assistantLeftIt ? INBOX_ASSISTANT_LEFT_TEXT : deliveryText(decision.reason, {
     name,
     at: input.deliveredAt,
     readBy: input.readBy,
