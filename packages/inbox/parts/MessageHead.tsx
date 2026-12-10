@@ -9,6 +9,7 @@ import { useStatusOnTop } from '../coordinator/statusOnTop';
 import type { AuthorMenu } from '../thread/authorNames';
 import { labelledAuthorName } from './AuthorName';
 import { authorMenuName } from './AuthorNameMenu';
+import { OwnStartTile, useOwnStartName } from './ownStartMark';
 import { SuperMessageMark } from '../super/rowLook';
 import type { MessageActsRef } from './messageActs';
 
@@ -48,6 +49,8 @@ export type MessageHeadData = {
  */
 export function HeadMark({ message }: { message: InboxMessageWire }) {
   const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
+  const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
+  if (own) return <OwnStartTile name={own} />;
   if (message.author.kind === 'agent') {
     const mark = <AuthorMark author={message.author} big noStatus={onTop} />;
     // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.

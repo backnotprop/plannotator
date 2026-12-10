@@ -45,13 +45,11 @@
  * (`machines=1`), so two Inboxes linked both ways cannot echo each other.
  */
 
-import { childEnv } from "@plannotator/shared/child-env";
 import { INBOX_CAPABILITY_SWITCH_KEYS } from "@plannotator/core/inbox-types";
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
+import { computerName } from "./computer-name";
 import { encodeInboxResponse } from "./inbox-encoding";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { checkInboxThreadName, inboxId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -276,6 +274,10 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/add$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/add` },
   // Swarm's Make this a swarm: the thread under way becomes a swarm, on the thread's own computer.
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/start$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/start` },
+  // The ghost pane of a thread with two or more agents that is no swarm (inbox-ghost-route.ts): the phone's, and a
+  // linked computer's window, read it and write the person's words to the agents on the thread's own computer.
+  { method: "GET", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
+  { method: "POST", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
   { method: "POST", route: /^pins$/, window: () => "/api/inbox/pins" },
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
@@ -674,10 +676,13 @@ export interface PairingAttempt {
    * `wrong_code`: six digits that did not match. `code_over_wifi`: digits
    * typed over the Wi-Fi, which pairs by the QR only. `old_code`: the secret
    * of an earlier code. `expired`: a phone came after the code closed.
-   * `redeemed`: the phone paired.
+   * `redeemed`: the phone paired. `refused`: the right code, but the relay would not take the phone (`reason`); the
+   * code stays open.
    */
-  result: "wrong_code" | "code_over_wifi" | "old_code" | "expired" | "redeemed";
+  result: "wrong_code" | "code_over_wifi" | "old_code" | "expired" | "redeemed" | "refused";
   at: string;
+  /** `refused`: why. */
+  reason?: InboxPairRefusal;
   /** `wrong_code`: tries left on this code. */
   tries_left?: number;
   /** `redeemed`: the phone's name. */
@@ -686,6 +691,18 @@ export interface PairingAttempt {
 
 /** How long one read of Pair a phone's checks answers again: the flow asks on open, on Check again and after each switch. */
 export const PAIRING_CHECKS_FRESH_MS = 3_000;
+
+/**
+ * Why the relay would not take a phone at pairing, in a mailbox tied to a Plannotator account (inbox-relay.ts
+ * `admit`), and what the phone is told. The code stays open: the phone fixes it and pairs again with the same code.
+ */
+export type InboxPairRefusal = "account_required" | "account_expired" | "wrong_account" | "relay_unreachable";
+export const PAIR_REFUSALS: Record<InboxPairRefusal, { status: number; error: string }> = {
+  account_required: { status: 401, error: "Sign in on this phone first, then pair again." },
+  account_expired: { status: 401, error: "Sign in on this phone again, then pair again." },
+  wrong_account: { status: 403, error: "This phone is signed in to a different Plannotator account than this computer. Sign in to the same account, then pair again." },
+  relay_unreachable: { status: 503, error: "Couldn't reach Plannotator's servers. Try again." },
+};
 
 /** The most attempts one offer keeps (a phone retrying in a loop must not grow it without end). */
 const PAIRING_ATTEMPTS_KEPT = 20;
@@ -696,6 +713,8 @@ interface Offer {
   expiresAt: number;
   wrong: number;
   redeemed: boolean;
+  /** A phone with the right code is being taken now (the relay asked first): a second one waits, so one code never pairs two. */
+  pending?: boolean;
   attempts: PairingAttempt[];
 }
 
@@ -740,7 +759,12 @@ export interface InboxDevicesContext {
   probes?: Partial<PairingProbes>;
   /** The relay (packages/server/inbox-relay.ts): told of each pairing, whose answer carries the mailbox, and of each removal. */
   relay?: {
-    paired: (device: InboxDevice) => Promise<{ url: string; mailbox_id: string } | null>;
+    /** `accountToken`: the phone's relay pass from pairing (`account_token`). `refused`: the relay would not take the phone. */
+    paired: (device: InboxDevice, accountToken?: string | null) => Promise<{ url: string; mailbox_id: string } | { refused: InboxPairRefusal } | null>;
+    /** Before a phone is added: a mailbox tied to an account takes it first (or refuses it); `later`: add it, then `paired`. */
+    admit?: (candidate: Pick<InboxDevice, "id" | "platform">, secret: string, accountToken: string | null) => Promise<"later" | { url: string; mailbox_id: string } | { refused: InboxPairRefusal }>;
+    /** A phone `admit` registered was added: the socket carries it. */
+    carry?: () => void;
     revoked: (device: InboxDevice) => void;
   };
   /** Phones on (PLANNOTATOR_INBOX_PHONES): the whole phone surface. Off: the door serves linked machines only. Default true. */
@@ -828,28 +852,6 @@ export const INTRODUCTION_OFFER_MS = 2 * 60_000;
 export const INTRODUCED_DEVICE_MS = 2 * 60_000;
 /** The door routes a provisional device reaches: the ordinary link's health read, the link-back that completes it, and its own unlink. */
 const INTRODUCED_ROUTES = new Set(["GET health", "POST link-back", "POST unlink"]);
-
-/**
- * The computer's name as a phone and a linked machine show it: PLANNOTATOR_MACHINE_NAME when set (a headless box
- * whose host name says nothing, two Inboxes on one computer in a test), else macOS's ComputerName, else the host
- * name's first label.
- */
-function computerName(): string {
-  // Control characters stripped: the name is echoed by another machine's CLI and must never carry a terminal escape.
-  const named = process.env.PLANNOTATOR_MACHINE_NAME?.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
-  if (named) return named.slice(0, 64);
-  if (process.platform === "darwin") {
-    try {
-      // windows-hide-guard: macOS only (scutil).
-      const out = spawnSync("scutil", ["--get", "ComputerName"], { encoding: "utf8", timeout: 2000, env: childEnv() });
-      const name = out.status === 0 ? out.stdout.trim() : "";
-      if (name) return name;
-    } catch {
-      // Fall through.
-    }
-  }
-  return hostname().split(".")[0] || "Computer";
-}
 
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
@@ -1193,6 +1195,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const platform = checkInboxThreadName(body.platform);
     if (!platform.ok) throw new InboxError("validation_error", `platform: ${platform.message}`, { field: "platform" });
     const secret = typeof body.secret === "string" && body.secret ? body.secret : null;
+    const accountToken = typeof body.account_token === "string" && body.account_token && body.account_token.length <= 8192 ? body.account_token : null;
     const code = typeof body.code === "string" && body.code ? body.code : null;
     if (platform.name === MACHINE_PLATFORM) {
       // Machines link over the tailnet only: never by a code, or at all, over the Wi-Fi.
@@ -1222,14 +1225,48 @@ export function createInboxDevices(context: InboxDevicesContext) {
       if (triesLeft === 0) offer = null;
       return refuse(401, "pairing_code_wrong", "That code is not the one on your computer.", { tries_left: triesLeft });
     }
-    offer = null;
+    if (open.pending) return refuse(409, "pairing_busy", "Another phone is pairing with this code right now. Try again in a moment.");
+    const id = inboxId("dev");
+    // A mailbox tied to a Plannotator account takes the phone first, with the phone's own pass (`account_token`, used
+    // once and not kept): the phone is added here only once the relay took it. Meanwhile the code is held, not used up.
+    let ahead: Awaited<ReturnType<NonNullable<NonNullable<InboxDevicesContext["relay"]>["admit"]>>> = "later";
+    if (context.relay?.admit) {
+      open.pending = true;
+      try {
+        ahead = await context.relay.admit({ id, platform: platform.name }, open.secret, accountToken);
+      } finally {
+        open.pending = false;
+      }
+    }
+    if (typeof ahead === "object" && "refused" in ahead) return pairRefused(open, via, byName.name, ahead.refused);
+    if (offer === open) offer = null;
     open.redeemed = true;
     attempt(open, { via, result: "redeemed", device: byName.name });
     const token = `tok_${randomBytes(32).toString("base64url")}`;
-    const device = devices.add({ id: inboxId("dev"), name: byName.name, platform: platform.name, token, secret: open.secret, at: now().toISOString() });
-    // The relay (section 4): the mailbox, made at the first pairing, and this phone registered there; null when it cannot be reached.
-    const relay = (await context.relay?.paired(device)) ?? null;
+    const device = devices.add({ id, name: byName.name, platform: platform.name, token, secret: open.secret, at: now().toISOString() });
+    // The relay (section 4): the mailbox, made at the first pairing, and this phone registered there; null when it
+    // cannot be reached. Taken already by `admit`: the socket carries it now.
+    let relay: { url: string; mailbox_id: string } | { refused: InboxPairRefusal } | null;
+    if (ahead === "later") relay = (await context.relay?.paired(device, accountToken)) ?? null;
+    else {
+      context.relay?.carry?.();
+      relay = ahead;
+    }
+    if (relay && "refused" in relay) {
+      // An untied mailbox here that the relay still ties (a sign-out it never heard): undone, and the code reopened.
+      revoke(device);
+      open.redeemed = false;
+      if (offer === null && open.expiresAt > now().getTime()) offer = open;
+      return pairRefused(open, via, byName.name, relay.refused);
+    }
     return json({ device: publicDevice(device), token, secret: open.secret, computer: computer(), addresses: addresses(), relay }, 201);
+  };
+
+  /** The relay would not take the phone: the phone is told why, the window sees it among the attempts, and the code stays open. */
+  const pairRefused = (open: Offer, via: PairingVia, name: string, reason: InboxPairRefusal): Response => {
+    attempt(open, { via, result: "refused", reason, device: name });
+    const { status, error } = PAIR_REFUSALS[reason];
+    return refuse(status, reason, error);
   };
 
   // ── The door (contract section 2) ──
@@ -2307,7 +2344,10 @@ export function createInboxDevices(context: InboxDevicesContext) {
       devices.setCarriage(device.id, false, at);
       return { device: devices.get(device.id) ?? device, token, secret };
     },
-    relay: async (device: InboxDevice): Promise<{ url: string; mailbox_id: string } | null> => (await context.relay?.paired(device)) ?? null,
+    relay: async (device: InboxDevice): Promise<{ url: string; mailbox_id: string } | null> => {
+      const relay = (await context.relay?.paired(device)) ?? null;
+      return relay && "refused" in relay ? null : relay;
+    },
     byToken: (token: string): InboxDevice | null => {
       const device = devices.byToken(token);
       return device?.platform === AGENT_PLATFORM ? device : null;
@@ -2329,5 +2369,11 @@ export function createInboxDevices(context: InboxDevicesContext) {
     },
   };
 
-  return { door, asDevice, doorReach, windowRoute, startTailnet, stopTailnet, startLan: lan.start, stopLan: lan.stop, devices, machineDoor, agentDevices };
+  /** A device the relay dropped for good (inbox-relay.ts): removed here as Remove does, its streams ended. */
+  const dropDevice = (id: string) => {
+    const device = devices.get(id);
+    if (device && device.revoked_at === null && device.platform !== MACHINE_PLATFORM) revoke(device);
+  };
+
+  return { door, asDevice, doorReach, windowRoute, startTailnet, stopTailnet, startLan: lan.start, stopLan: lan.stop, devices, machineDoor, agentDevices, dropDevice };
 }

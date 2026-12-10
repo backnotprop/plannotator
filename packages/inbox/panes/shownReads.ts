@@ -20,6 +20,12 @@ export interface ShownReadsDeps {
   split: () => boolean;
   /** The address's thread (App's `routeRef`): the one open thread without the switch, as main reads it. */
   open: () => string | null;
+  /**
+   * Whether the held read of this thread has an own start's run line (`run.own`, inbox-own-start.ts). Its messages
+   * carry no `launch`, and its agent connecting or its start command ending writes no record: only the live sessions
+   * moving says so. Absent: none is.
+   */
+  ownStart?: (threadId: string) => boolean;
 }
 
 /**
@@ -33,7 +39,7 @@ export interface ShownReadsDeps {
  * A pane kept off the page (ThreadPanes.tsx) is not on screen: its thread is not read, only owed the read (paneReads.ts
  * `owe`), which it gets once when it is back.
  */
-export function createShownReads({ reads, latest, filesSignals, split, open }: ShownReadsDeps) {
+export function createShownReads({ reads, latest, filesSignals, split, open, ownStart }: ShownReadsDeps) {
   const machineTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let oneTimer: ReturnType<typeof setTimeout> | null = null;
   const shown = (): readonly string[] => {
@@ -46,8 +52,9 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
     if (split()) for (const threadId of reads.parkedThreads()) if (which(threadId)) reads.owe(threadId);
   };
   // Started from the Inbox by its root, or by a reply (a new session, or a resumed one): either has a run line. A
-  // swarm's members' states (swarm/) come from the live sessions with the read too.
-  const isLaunched = (id: string) => reads.readOf(id).loaded?.thread_id === id && (!!reads.readOf(id).loaded?.messages.some((m) => m.launch) || !!reads.readOf(id).loaded?.swarm);
+  // swarm's members' states (swarm/) come from the live sessions with the read too, as does an own start's run line.
+  const isLaunched = (id: string) =>
+    reads.readOf(id).loaded?.thread_id === id && (!!reads.readOf(id).loaded?.messages.some((m) => m.launch) || !!reads.readOf(id).loaded?.swarm || !!ownStart?.(id));
   const onMachine = (machines: ReadonlySet<string>) => (id: string) => {
     const owner = machineOf(id);
     return owner !== null && machines.has(owner);

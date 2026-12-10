@@ -21,6 +21,10 @@
 .ib-cp-picker.ib-cp-sin:not([data-phone])[data-up] { top: auto; bottom: 64px; }
 .ib-cp-sin .ib-cp-lchcols { grid-template-columns: minmax(0, 1fr); grid-auto-columns: minmax(0, 1fr); }
 .ib-cp-list.ib-cp-lchcol[data-compose-starts-in-runs] { grid-template-columns: 18px minmax(0, 1fr) 16px; }
+/* Every name in Runs in shows whole ("In the background", an own entry's): its "default" goes under it when the column
+   has no room beside it, never over it, and nothing is cut with "…". */
+.ib-cp-sincol[data-compose-starts-in-runs] .ib-cp-lchname { flex-wrap: wrap; row-gap: 1px; line-height: 1.3; }
+.ib-cp-sincol[data-compose-starts-in-runs] .ib-cp-lchname > span:first-child { white-space: normal; overflow: visible; overflow-wrap: break-word; }
 .ib-cp-sinmark { display: inline-flex; align-items: center; color: var(--foreground); }
 .ib-cp-sinmark > :is(svg, img) { width: 15px; height: 15px; }
 .ib-cp-sinbtn > img.ib-cp-sinlogo { flex: none; border-radius: 3px; }

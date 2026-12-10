@@ -731,6 +731,28 @@ export const INBOX_OPTION_LINES_RULE =
   `Indented under a \`- [ ]\` choice (not a plain bullet), only when it helps the person pick: \`Pros: <item>; <item>\` and \`Cons: <item>; <item>\` (the card lines them up across options), and \`Prototype: <page>\`, a page they try before picking: an HTML file you also attach, an https:// address you serve, or the http://localhost address of an app you are running (the send is refused if it does not answer). ${INBOX_PROTOTYPE_TRY_RULE} One \`Prototype:\` line at the block's own indent is one page for all the options.`
 
 /**
+ * `Shows:` (words approved by the owner 2026-12-09, PR #4835): every picture or file the decision is about, one line
+ * each with why it matters (the card draws them all). On every copy of send_message's body and in --help.
+ */
+export const INBOX_SHOWS_CLAUSE =
+  '`Shows: ![alt](path) <why it matters>` or `Shows: [name](file) <why it matters>`, one line each, for the pictures or files it is about'
+
+/**
+ * `Goal:` and `Assumes:` (words approved by the owner 2026-12-09, PR #4835): the card shows the Goal as the first badge
+ * row under the prompt and its context, and each assumption under Why with a "Not true?" the person can press. Optional: no send is refused or nudged for lacking
+ * them. On every copy of send_message's body and in `plannotator inbox --help`, right after the other optional lines.
+ */
+export const INBOX_GOAL_ASSUMES_RULE =
+  "On a decision that stops you, holds up work or can't be undone, you may add `Goal: <what the person wants from this, in their words>` and `Assumes: <thing>; <thing>`: at most three things you take for granted that would change your recommendation if wrong."
+
+/**
+ * `Details:` (words approved by the owner 2026-12-09, PR #4835): a long list the person needs goes in the block, last
+ * before the choices, and the card folds it (`packages/core/question-details.ts`). Right after INBOX_GOAL_ASSUMES_RULE.
+ */
+export const INBOX_DETAILS_RULE =
+  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. Never write "as listed above": the card is often shown alone.'
+
+/**
  * The scenario table (approval "question-scenario-table", words approved by the owner 2026-11-23): when the best
  * choice depends on the situation, a table after `Why:`. On every copy of send_message's body, right after the
  * option lines.
@@ -923,7 +945,9 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       INBOX_PICTURES_RULE,
       INBOX_CHANGE_RULE,
       '',
-      'Optional lines after the question; most questions need none of these: `Stakes: <what it affects>` (give one with every Stopped or Holds up), `Shows: ![alt](path)` or `Shows: [name](file)` (the one picture or file it is about), `Why: <why your recommendation>` on its own line, `Reversible: no — <why>` only when it cannot be undone.',
+      'Optional lines after the question; most questions need none of these: `Stakes: <what it affects>` (give one with every Stopped or Holds up), ' + INBOX_SHOWS_CLAUSE + ', `Why: <why your recommendation>` on its own line, `Reversible: no — <why>` only when it cannot be undone.',
+      INBOX_GOAL_ASSUMES_RULE,
+      INBOX_DETAILS_RULE,
       INBOX_OPTION_LINES_RULE,
       INBOX_SCENARIO_TABLE_RULE,
       INBOX_DELEGATED_OPTIONS_RULE,
@@ -1407,6 +1431,9 @@ function readUnparsedInput(
   return { error: `${prefix}this call's JSON couldn't be read at character ${failure.at}: ${spotOf(raw, failure.at, failure.at + 1)} ${why} Fix that spot and call again.` }
 }
 
+/** The actions whose `thread_id` also takes `id` (packages/server/inbox-mcp-mend.ts); not card or routine, whose `id` is their own. */
+const INBOX_THREAD_ID_ALIAS_ACTIONS: readonly string[] = ['read_thread', 'steps', 'snooze_thread', 'rename_thread', 'thread_pulls']
+
 /**
  * The Inbox tool call an agent tool call stands for: the action's own fields
  * (any other field is refused, naming the action's fields) plus the filled
@@ -1455,6 +1482,11 @@ export function inboxToolCall(
     }
     if (name === 'id' && typeof value === 'string' && value.trim() && tool.name === 'read_thread' && 'message_id' in own && !('message_id' in rest) && !('thread_id' in rest)) {
       args.message_id = value
+      continue
+    }
+    // `id` for a thread action's thread_id (the Inbox reads it so too): the same id in both is one; two ids are refused.
+    if (name === 'id' && typeof value === 'string' && value.trim() && INBOX_THREAD_ID_ALIAS_ACTIONS.includes(tool.name) && 'thread_id' in own && !('id' in own) && (rest.thread_id === undefined || rest.thread_id === value)) {
+      args.thread_id = value
       continue
     }
     if (!(name in own) || isFilled(name)) {
