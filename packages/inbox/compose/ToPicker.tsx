@@ -11,6 +11,7 @@ import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, t
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { isCloudTarget, sessionNameAfter, useSessionNames } from './sessionNames';
 import { apartTails } from './sessionApart';
+import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 
 /**
  * The To picker (compose; approval "inbox-compose-to-picker"): a filter field
@@ -289,13 +290,15 @@ export function ToPicker({
           const name = phone ? null : nameOf(target);
           const cloud = isCloudTarget(target);
           const tail = name ? apart.get(target.session) : undefined;
+          // Where it lives, working, or when it started: what a phone's sheet says too (toRowWhen.ts).
+          const when = toRowWhen(target, parts);
           return (
             <div
               key={item.key}
               {...(asleep ? { role: 'option' as const, 'aria-selected': false, 'aria-disabled': 'true' as const } : props)}
               aria-label={
                 name
-                  ? `${name}, ${cloud ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}${tail ? `, ${tail}` : ''}`}${target.place ? `, ${target.place.line}` : cloud ? '' : target.busy && !parts ? ', working' : `, started ${whenTime(target.started_at)}`}`
+                  ? `${name}, ${cloud ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}${tail ? `, ${tail}` : ''}`}${toRowWhenSpoken(when)}`
                   : `${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${target.place ? `, ${target.place.line}` : started ? `, started ${started}` : ''}`
               }
               className={`ib-cp-opt${on ? ' ib-hl' : ''}`}
@@ -335,7 +338,7 @@ export function ToPicker({
                   {/* Where it lives (a Rex pane) where Rex says, else working, else when it started; a cloud agent: none. */}
                   <Tip content={target.place ? `${target.place.line} · started ${whenTime(target.started_at)}` : null}>
                     <span className="ib-cp-os" data-compose-started={target.place || cloud ? undefined : whenTime(target.started_at)} data-compose-place={target.place ? '' : undefined}>
-                      {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : cloud ? null : `· ${target.busy && !parts ? 'working' : whenTime(target.started_at)}`}
+                      {when?.kind === 'place' ? <bdi>{`· ${when.words}`}</bdi> : when ? `· ${when.words}` : null}
                     </span>
                   </Tip>
                 </span>

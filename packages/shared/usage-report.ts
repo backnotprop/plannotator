@@ -37,10 +37,10 @@
  *    under `write.lock`), so a busy day stays a few KB. Lines that are not a
  *    listed fact are ignored; a file over USAGE_DAY_FILE_MAX_BYTES is ignored
  *    (and replaced by the next flush).
- *  - `state.json`: `{"tried":{"inbox":"2026-12-01"},"sent":{"2026-11-30":["plan"]},"last":{"plan":{"day":…,"body":…}}}`:
- *    the day each sender last tried (one try a UTC day each), the groups sent
- *    (or refused by the Worker) per report day, written after each one, and the
- *    last report sent per group (for "See what's sent").
+ *  - `state.json`: `{"tried":{"inbox":"2026-12-01"},"sent":{"2026-11-30":["plan"]}}`:
+ *    the day each sender last tried (one try a UTC day each) and the groups
+ *    sent (or refused by the Worker) per report day, written after each one.
+ *    No report is kept once sent.
  *  - `send.lock`: one sender at a time (a token in the file, refreshed before
  *    each report; taken over only once stale).
  * A day file is removed once all its groups are sent, or once it is older than
@@ -488,14 +488,12 @@ interface UsageState {
   tried: { inbox?: string; tools?: string };
   /** Per report day, the groups sent or refused by the Worker: never sent again. */
   sent: Record<string, UsageGroup[]>;
-  /** The last report sent per group, as sent. */
-  last: Partial<Record<UsageGroup, { day: string; body: string }>>;
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 async function readState(dataDir: string): Promise<UsageState> {
-  const state: UsageState = { tried: {}, sent: {}, last: {} };
+  const state: UsageState = { tried: {}, sent: {} };
   try {
     const raw = JSON.parse(await readFile(join(dataDir, USAGE_DIR, USAGE_STATE_FILE), "utf-8")) as Record<string, any>;
     for (const k of ["inbox", "tools"] as const) if (typeof raw?.tried?.[k] === "string" && DAY_RE.test(raw.tried[k])) state.tried[k] = raw.tried[k];
@@ -503,10 +501,6 @@ async function readState(dataDir: string): Promise<UsageState> {
       for (const [day, groups] of Object.entries(raw.sent)) {
         if (DAY_RE.test(day) && Array.isArray(groups)) state.sent[day] = USAGE_GROUPS.filter((g) => groups.includes(g));
       }
-    }
-    for (const g of USAGE_GROUPS) {
-      const last = raw?.last?.[g];
-      if (last && typeof last.day === "string" && DAY_RE.test(last.day) && typeof last.body === "string" && last.body.length < 8192) state.last[g] = { day: last.day, body: last.body };
     }
   } catch {
     // Missing or corrupt: start fresh.
@@ -557,8 +551,7 @@ export interface PendingUsageReport {
 /**
  * The reports a check would send now, oldest day first: one per day and noted
  * group not yet sent, the `inbox` group only with `inboxFacts` (the Inbox's
- * own check). The ONE builder the sender and "See what's sent" share, so what
- * is shown is what is sent. A day's `inboxFacts` that throws leaves its Inbox
+ * own check). A day's `inboxFacts` that throws leaves its Inbox
  * group for the next check. Lazy per day, so a check that stops early builds
  * no more.
  */
@@ -609,8 +602,7 @@ async function clearUsage(dataDir: string): Promise<void> {
 /**
  * Usage totals were just turned off (the Settings switch, or a process that
  * starts with them off): drop what this process holds in memory and remove
- * the day files, the temp files and the state (with the last reports sent),
- * at once. Never throws.
+ * the day files, the temp files and the state, at once. Never throws.
  */
 export async function clearUsageCounts(dataDir: string = getPlannotatorDataDir()): Promise<void> {
   try {
@@ -655,9 +647,19 @@ async function pruneUsage(dataDir: string, now: number): Promise<void> {
   }
 }
 
-/** The Worker refused this report for good (its body is wrong for it): drop it and go on. A 404 (not deployed), 408 or 429 is not. */
+/** The Worker refused this report for good (its body is wrong for it): drop it and go on. A 400, 404 (not deployed), 408 or 429 is not. */
 function refused(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 404 && status !== 408 && status !== 429;
+  return status > 400 && status < 500 && status !== 404 && status !== 408 && status !== 429;
+}
+
+/**
+ * The Worker did not take this report, but may later: a `400` is what a Worker answers to a report version it does not
+ * know yet (a release that reached people before the Worker learned its version) or to a day its clock says is not over.
+ * The report is kept and the next one goes; it is tried again at the next day's check (one try a day: `tried`) until it
+ * is USAGE_MAX_DAYS_BACK days old and pruned, so a body that is wrong for good costs at most a try a day for a week.
+ */
+function notYet(status: number): boolean {
+  return status === 400;
 }
 
 /** Remove the day files whose noted groups are all sent, under the write lock (a flush cannot bring one back half-written). */
@@ -681,8 +683,9 @@ async function removeDoneDays(dataDir: string, state: UsageState, days: string[]
  * report (one per past day and group), oldest first. After each report the
  * state says it is sent (atomically), so a process that dies after a 2xx
  * never sends that report again. A report the Worker refuses for good is
- * dropped and the next one goes; a 404, 5xx, timeout or no network stops the
- * check, and the rest wait for tomorrow. One sender at a time (send.lock).
+ * dropped and the next one goes; a 400 keeps that report for the next day's
+ * check (up to USAGE_MAX_DAYS_BACK days) and the next one goes; a 404, 5xx,
+ * timeout or no network stops the check, and the rest wait for tomorrow. One sender at a time (send.lock).
  * Never throws.
  */
 export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheckResult> {
@@ -730,15 +733,18 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
         // Lost the lock while waiting (paused past the stale time): the new holder owns the state now.
         if (!(await refreshUsageLock(lock))) break;
         const ok = status >= 200 && status < 300;
+        if (notYet(status)) {
+          // Kept, not marked sent: tomorrow's check tries it again (notYet).
+          if (result === "nothing") result = "failed";
+          continue;
+        }
         if (!ok && !refused(status)) {
           result = "failed";
           break;
         }
         state.sent[report.day] = USAGE_GROUPS.filter((g) => g === report.group || state.sent[report.day]?.includes(g));
-        if (ok) {
-          state.last[report.group] = { day: report.day, body: report.body };
-          result = "sent";
-        } else if (result === "nothing") result = "failed";
+        if (ok) result = "sent";
+        else if (result === "nothing") result = "failed";
         await writeState(dataDir, state);
       }
       await removeDoneDays(dataDir, state, days);
@@ -777,78 +783,4 @@ export function scheduleUsageReport(deps: UsageCheckDeps & { delayMs?: number })
   } catch (err) {
     debugOnce("schedule", err);
   }
-}
-
-/** A report for "See what's sent": its day and its parsed body. */
-export interface UsageShownReport {
-  day: string;
-  report: UsageReport;
-}
-
-export interface UsageReportsView {
-  /** Why nothing is sent, or null when it is. */
-  off: UsageOff | null;
-  /** What the next check would send, built by the sender's own builder (pendingUsageReports), as it would be sent now. */
-  next: UsageShownReport[];
-  /** The last report sent for each group: the body that was sent, parsed (the window formats it for reading). */
-  last: UsageShownReport[];
-}
-
-/** The time one "See what's sent" may spend on the Inbox's facts, for all its days together. */
-export const USAGE_VIEW_BUDGET_MS = 250;
-
-export interface UsageViewDeps extends UsageCheckDeps {
-  /** The whole view's budget for `inboxFacts` (default USAGE_VIEW_BUDGET_MS) and its clock (tests pass both). */
-  budgetMs?: number;
-  clock?: () => number;
-}
-
-/**
- * "See what's sent": the reports waiting to be sent (exactly what a check by
- * this sender would send now) and the last report sent per group (recorded
- * when it was sent). Off, nothing is waiting: only the last sent are shown.
- * The Inbox's facts share ONE budget for every pending day: once it is spent,
- * the view holds what was built so far and nothing more. Local only, no
- * network, writes nothing. Never throws.
- */
-export async function usageReportsView(deps: UsageViewDeps): Promise<UsageReportsView> {
-  const off = usageOff(deps);
-  const view: UsageReportsView = { off, next: [], last: [] };
-  try {
-    const dataDir = deps.dataDir ?? getPlannotatorDataDir();
-    const state = await readState(dataDir);
-    if (!off) {
-      const clock = deps.clock ?? (() => performance.now());
-      const budget = deps.budgetMs ?? USAGE_VIEW_BUDGET_MS;
-      const start = clock();
-      let spent = false;
-      const facts = deps.inboxFacts;
-      const inboxFacts =
-        facts &&
-        ((day: string): UsageRawFacts => {
-          const left = budget - (clock() - start);
-          if (spent || left <= 0) {
-            spent = true;
-            throw new Error("view budget spent");
-          }
-          try {
-            return facts(day, left);
-          } catch (err) {
-            spent = true;
-            throw err;
-          }
-        });
-      for await (const r of pendingUsageReports(dataDir, utcDay(deps.now ?? Date.now()), state.sent, inboxFacts)) {
-        if (spent) break;
-        view.next.push({ day: r.day, report: JSON.parse(r.body) as UsageReport });
-      }
-    }
-    for (const g of USAGE_GROUPS) {
-      const last = state.last[g];
-      if (last) view.last.push({ day: last.day, report: JSON.parse(last.body) as UsageReport });
-    }
-  } catch (err) {
-    debugOnce("view", err);
-  }
-  return view;
 }

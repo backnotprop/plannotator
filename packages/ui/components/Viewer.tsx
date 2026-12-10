@@ -25,6 +25,7 @@ import { CodeBlock } from './blocks/CodeBlock';
 import { TableBlock } from './blocks/TableBlock';
 import { TableToolbar } from './blocks/TableToolbar';
 import { TablePopout } from './blocks/TablePopout';
+import { useTablePopoutMarks } from './blocks/tablePopoutMarks';
 import { CodePathValidationContext } from './CodePathValidationContext';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
 import { RefUserLinksContext } from './InlineMarkdown';
@@ -525,6 +526,10 @@ export interface ViewerProps {
    *  block's `data-block-id`; `undefined` keeps the callout. Absent: every
    *  such block draws as today. */
   renderDirectiveBlock?: (block: Block) => React.ReactNode | undefined;
+  /** With `textComments`: a host's directive card whose words take comments like any other words (the Inbox's plan
+   *  card, whose steps the person comments on). True keeps its wrapper out of `annotation-exclude`; the card marks its
+   *  own chrome `annotation-exclude`. Absent: every host card is excluded, as before. */
+  directiveBlockTextComments?: (block: Block) => boolean;
   onAskAI?: CommentAskAIHandler;
   /** Whether comment popovers offer image attachments. Hosts without an
    *  uploadTransport pass false so the attach affordance never dead-ends.
@@ -1093,6 +1098,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionStatusLabel,
   renderQuestionCard,
   renderDirectiveBlock,
+  directiveBlockTextComments,
   renderQuestionBelowPrompt,
   onAskAI,
   allowImages = true,
@@ -1267,6 +1273,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [isTableToolbarExiting, setIsTableToolbarExiting] = useState(false);
   const tableHoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [popoutTable, setPopoutTable] = useState<Block | null>(null);
+  // The opened table and the inline one show the same highlights: one made in either shows in both.
+  useTablePopoutMarks(containerRef, popoutTable?.id ?? null, onSelectAnnotation);
   // Viewer-specific comment popover state (global comments + code blocks)
   const [viewerCommentPopover, setViewerCommentPopover] = useState<{
     anchorEl: HTMLElement;
@@ -2398,6 +2406,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               githubRepo={linkRepo?.display}
               repoHost={linkRepo?.host}
               onNavigateAnchor={scrollToAnchor}
+              onExpand={() => setPopoutTable(group.block)}
               onHover={(element) => {
                 if (tableHoverTimeoutRef.current) {
                   clearTimeout(tableHoverTimeoutRef.current);
@@ -2472,7 +2481,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   : undefined;
               if (hostCard !== undefined) {
                 return (
-                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
+                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly && !directiveBlockTextComments?.(group.block) ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
                     {hostCard}
                   </div>
                 );

@@ -178,9 +178,29 @@ function mergeInboxPromptConfig(current: unknown, partial: unknown): PromptConfi
   return withoutUndefined(merged) as PromptConfig["inbox"];
 }
 
+/**
+ * An external presenter (packages/shared/presenter.ts): an executable that
+ * shows a session URL in its own surface (a terminal host's browser pane)
+ * instead of the default browser.
+ */
+export interface PresenterConfig {
+  /** Executable implementing Plannotator's JSON presenter protocol. */
+  command: string;
+  /**
+   * "herdr" (the default) only enables the presenter inside a Herdr pane.
+   * "always" enables it in every environment.
+   */
+  when?: "herdr" | "always";
+}
+
 export interface PlannotatorConfig {
   displayName?: string;
   diffOptions?: DiffOptions;
+  /**
+   * Optional external presenter. The executable receives one JSON request on
+   * stdin and returns one JSON response on stdout. Hand-edited only.
+   */
+  presenter?: PresenterConfig;
   /** The plan / annotate Display settings and the markdown selection mode. */
   displayOptions?: DisplayOptions;
   /** Saved review defaults for a VCS other than Git (today: `jj`). Unknown keys are kept. */
@@ -560,7 +580,7 @@ export interface PlannotatorConfig {
    * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one. `threadPane`: the thread's side
    * pane, "Work and decisions" (docs/agent-guides/inbox-window.md), named `thread-pane` in PLANNOTATOR_EXPERIMENTAL.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean; super?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -635,12 +655,18 @@ export interface PlannotatorConfig {
    */
   inboxSteps?: boolean;
   /**
-   * Bro mode (approval "bro-mode", 2026-11-05): something the person turns on, off by default. On: send_message's
-   * `body` field carries the owner's line, so agents write to the Inbox in plain words. Off or unset: agent text as
-   * before. Unset is also "not decided", the only state the one-time offer opens in. Written by Settings →
-   * Capabilities and the offer (`POST /api/inbox/settings` `{ bro: { on } }`), read on every request.
+   * Bro mode's old switch (approval "bro-mode", 2026-11-05), read only to migrate to `inboxWritingStyle` (the owner,
+   * 2026-12-08): `false` (the person turned it off) keeps the writing style off while `inboxWritingStyle` is unset.
+   * Nothing writes it any more.
    */
   inboxBro?: boolean;
+  /**
+   * How agents write to you (Settings → Prompts; packages/shared/inbox/writing-style.ts): the person's text, carried in
+   * send_message's `body` field right after "The message, markdown.". An empty string is off. Unset: the default
+   * sentence (on for everyone), unless `inboxBro` is false. Written by `POST /api/inbox/settings`
+   * `{ prompts: { writing_style } }`, read on every request.
+   */
+  inboxWritingStyle?: string;
   /**
    * Agent status (owner, 2026-11-18; off by default): the status mark on every agent's icon in the Inbox (working,
    * waiting on you in the Inbox or in the agent; no idle mark). Off or unset: only agents in a Rex pane
@@ -832,7 +858,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string };
+    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -856,6 +882,10 @@ export interface PlannotatorConfig {
     bro?: { shownAt?: string; key?: string };
     /** The Routines intro (reveals.ts `routines`): claimed once, as the Board's; its "Turn on" writes `inboxScheduledThreads`. */
     routines?: { shownAt?: string; key?: string };
+    /** Grid's removal notice (reveals.ts `grid_notice`, held back by `GRID_REMOVAL_NOTICE_ON`): claimed once; nothing to turn on. */
+    grid_notice?: { shownAt?: string; key?: string };
+    /** The Work and decisions offer (reveals.ts `thread_pane`): claimed once; its "Turn it on" writes `experimental.threadPane`. */
+    thread_pane?: { shownAt?: string; key?: string };
     /** The grill-me tip (shared/inbox/grill-me-tip.ts): claimed once, as the Board's; nothing to turn on. */
     grill_me_tip?: { shownAt?: string; key?: string };
     /** The "Star the repo" ask's claim in the line (config.json `starAsk` is its record across surfaces). */
@@ -1004,6 +1034,11 @@ export interface PlannotatorConfig {
    * the background.
    */
   inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" };
+  /**
+   * New message's own start commands (issue #4209, config only): `[{ name, start, stop? }]`, each command a list of
+   * strings run without a shell. Read and checked by packages/server/inbox-own-start.ts `readInboxStarts`.
+   */
+  inboxStarts?: unknown;
   /**
    * Inject a Plannotator Flavored Markdown reminder into every EnterPlanMode
    * call so the agent is aware it can enrich plans with code-file links,
@@ -3052,6 +3087,7 @@ export const EXPERIMENTAL_FEATURES = {
   swarm: "swarm",
   coordinator: "coordinator",
   "thread-pane": "threadPane",
+  super: "super",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

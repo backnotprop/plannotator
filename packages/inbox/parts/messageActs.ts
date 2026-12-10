@@ -7,6 +7,7 @@ import type { JumpTarget } from '../components/ReplacedQuestion';
 import type { ActionMark } from '../components/ActionChecklist';
 import type { PageStart } from '../components/htmlPageFrame';
 import type { FileRef } from '../fileRefs';
+import type { AuthorMenuActs } from '../thread/authorNames';
 
 export interface MessageActs {
   openFromReply: (attachment: InboxAttachmentState, version: 'current' | 'sent') => void;
@@ -37,6 +38,8 @@ export interface MessageActs {
   openFileRef: (messageId: string, ref: FileRef) => void;
   /** Go to a message and flash the words quoted from it, where they are found (a sent comment's row, parts/SentFeedback). */
   jumpToQuote: (quote: { of: string; words?: string }) => void;
+  /** The open head's name menu (parts/AuthorNameMenu.tsx): Rename…'s field and New message…, or absent. */
+  authorMenu?: AuthorMenuActs;
 }
 
 export type MessageActsRef = { readonly current: MessageActs };

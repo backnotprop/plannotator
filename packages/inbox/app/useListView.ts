@@ -11,12 +11,13 @@ import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/c
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
 import { appliedFilter, filterListSections, localDay, pickCount, useListFilter } from '../listFilter';
-import { filterSections, heldNotice, listGroups, lookedRow, markHeldRowLooked, showLandsIn, waitingCount, type OpenThread } from '../held';
+import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, showLandsIn, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
 import { withLiveTagPicks } from '../listFilterTags';
 import { routineHold, useRoutineThreads } from '../listFilterRoutines';
+import { useSuperOn } from '../super/superOn';
 import { useRecentActivity } from '../listFilterRecent';
 import { leaveRecentView, recentViewSections, recentViewShown, useRecentView, useRecentViewLeaves } from '../listRecentView';
 import { leaveSentView, sentViewShown, useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
@@ -24,7 +25,8 @@ import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } fro
 import { STRANGERS_MARKUP } from '../selectionToolbar';
 import { useRecentActs } from '../recentActs';
 import { listCovered } from './focus';
-import type { ListSort } from '../listView';
+import { useListView, type ListSort } from '../listView';
+import { useWindowUsageCounted } from '../windowUsage';
 import { useThreadTagsHost } from '../useThreadTagsHost';
 import { projectsWithReadable, shownProjects } from '../projectMenu';
 import { projectActivity } from '../projectSort';
@@ -62,6 +64,8 @@ export interface ListViewInputs {
 export function useListShown({ latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining }: ListViewInputs) {
   // What this window tells the server for Recent activity: the person's opens and films (recentActs.ts).
   useRecentActs();
+  // The anonymous usage totals (windowUsage.ts): a person used the window today, and which view the list is in.
+  useWindowUsageCounted(useListView()[0]);
   const latestSections = latest?.sections ?? [];
   // Every row the list knows, the Snoozed band's too: only counts read `latestSections`, which has none of those.
   const latestGroups = useMemo(() => (latest ? listGroups(latest) : []), [latest]);
@@ -127,9 +131,11 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // Routines (listFilterRoutines.ts): off, the Routine picks step aside; not read yet, a saved Routine pick holds the
   // list (no row drawn, never a moment of unfiltered rows); read, they apply.
   const routines = useRoutineThreads();
+  // Super threads (super/superOn.ts): a saved Super thread pick steps aside until the settings read the switch on.
+  const superOn = useSuperOn();
   const listFilterApplied = useMemo(
-    () => withLiveTagPicks(appliedFilter(listFilterPicks, listFilterScoped, filterTag !== null, routines.state !== 'off'), listTags),
-    [listFilterPicks, listFilterScoped, filterTag, listTags, routines.state],
+    () => withLiveTagPicks(appliedFilter(listFilterPicks, listFilterScoped, filterTag !== null, routines.state !== 'off', superOn), listTags),
+    [listFilterPicks, listFilterScoped, filterTag, listTags, routines.state, superOn],
   );
   const routineTest = routines.state === 'ready' ? routines.test : undefined;
   /** A saved Routine pick while the routines are not read: the list waits, drawing no row and no empty words. */
@@ -203,8 +209,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   return { recentEmpty, listSortShown, latestSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
 }
 
-/** No row outside the Snoozed band. */
-const noRows = (sections: readonly InboxListSection[]) => sections.every((section) => section.id === 'snoozed' || section.threads.length === 0);
+/** No row outside the folded Snoozed and Done bands. */
+const noRows = (sections: readonly InboxListSection[]) => sections.every((section) => foldedBand(section.id) || section.threads.length === 0);
 
 /**
  * The list on screen, for Recent activity's view (listRecentView.ts): the sidebar's project, machine, agent and tag, as

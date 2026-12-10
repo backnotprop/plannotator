@@ -121,6 +121,73 @@ describe('reviewSearch', () => {
     expect(cranes.map(match => [match.side, match.lineNumber, match.altLineNumber])).toEqual([['context', 5, 5]]);
   });
 
+  it('finds a changed line that starts like a file header and numbers what follows it', () => {
+    // A removed `-- comment` (SQL) is `--- comment` in the patch and an added
+    // one is `+++ comment`; both are hunk content, not file headers.
+    const patch = [
+      'diff --git a/schema.sql b/schema.sql',
+      'index 1111111..2222222 100644',
+      '--- a/schema.sql',
+      '+++ b/schema.sql',
+      '@@ -1,4 +1,4 @@',
+      ' select 1;',
+      '--- old comment',
+      '-select 3;',
+      '+select 3;',
+      '+++ new comment',
+      ' select 4;',
+    ].join('\n');
+    const files = [{ path: 'schema.sql', patch, additions: 2, deletions: 2 }];
+    expect(findReviewSearchMatches(files, 'comment').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 2],
+      ['addition', 3],
+    ]);
+    expect(findReviewSearchMatches(files, 'select 4').map(match => [match.side, match.lineNumber, match.altLineNumber])).toEqual([
+      ['context', 4, 4],
+    ]);
+  });
+
+  it('finds a real deletion that looks like a format-patch signature and ignores the trailer', () => {
+    const patch = [
+      'diff --git a/notes.txt b/notes.txt',
+      '--- a/notes.txt',
+      '+++ b/notes.txt',
+      '@@ -1 +1 @@',
+      '-- ',
+      '+note',
+      '-- ',
+      '2.50.0',
+      '',
+    ].join('\n');
+    const files = [{ path: 'notes.txt', patch, additions: 1, deletions: 1 }];
+
+    expect(findReviewSearchMatches(files, '-').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 1],
+    ]);
+  });
+
+  it('searches successive hunks with empty sides and uncounted no-newline markers', () => {
+    const patch = [
+      'diff --git a/notes.txt b/notes.txt',
+      '--- a/notes.txt',
+      '+++ b/notes.txt',
+      '@@ -3 +2,0 @@',
+      '-old note',
+      '@@ -7 +6 @@',
+      '-last old note',
+      '\\ No newline at end of file',
+      '+last new note',
+      '\\ No newline at end of file',
+    ].join('\n');
+    const files = [{ path: 'notes.txt', patch, additions: 1, deletions: 2 }];
+
+    expect(findReviewSearchMatches(files, 'note').map(match => [match.side, match.lineNumber])).toEqual([
+      ['deletion', 3],
+      ['deletion', 7],
+      ['addition', 6],
+    ]);
+  });
+
   it('returns short labels for diff sides', () => {
     expect(getReviewSearchSideLabel('addition')).toBe('new');
     expect(getReviewSearchSideLabel('deletion')).toBe('old');

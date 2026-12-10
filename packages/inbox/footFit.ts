@@ -145,10 +145,7 @@ export function laidOutChildren(row: Element): HTMLElement[] {
   });
 }
 
-/**
- * The children that must share a line: not one that always takes its own (`flex-basis: 100%`, a phone's Send to
- * another session and Archive), so those two never cost the open questions their words.
- */
+/** The children that must share a line: not one that always takes its own (`flex-basis: 100%`). */
 function sameLineChildren(row: Element): HTMLElement[] {
   return laidOutChildren(row).filter((el) => getComputedStyle(el).flexBasis !== '100%');
 }

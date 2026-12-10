@@ -7,11 +7,11 @@
  * go in as `session/prompt` through the wake (inbox-vibe-wake.ts); Stop is `session/cancel`, then stdin closes; a
  * reply after it ended (or after an Inbox restart) starts a new `agy acp` that `session/load`s it.
  *
- * Identity: a check against the real agy found it does NOT run the MCP server passed in `session/new`; it runs the
- * person's own `plannotator-inbox` entry from its own config. That entry is told nothing, so its answers never reached
- * the thread. So the session's identity goes in the `agy acp` process's own env (`antigravitySpawnEnv`: the Inbox's
- * id for the session and the Inbox's data dir), which the MCP servers agy starts inherit, the person's own entry
- * included; the passed server still carries the same two, so whichever one runs, its calls are filed the same.
+ * Identity: the real agy (1.5.26) runs BOTH the person's own `plannotator-inbox` entry from its own config and the
+ * MCP server passed in `session/new`; it names the second `plannotator-inbox_<suffix>` (its form for a second server of
+ * the same name). The person's own entry is passed nothing, so the session's identity goes in the `agy acp` process's
+ * own env (`antigravitySpawnEnv`: the Inbox's id for the session and the Inbox's data dir), which the MCP servers agy
+ * starts inherit, that entry included; the passed server carries the same two, so either one's calls are filed the same.
  *
  * A session the Inbox did NOT start (the App, the IDE, an agy the person ran) keeps the existing way in: the
  * agentapi wake and its hand-over (inbox-antigravity-wake.ts). The two never meet: a started session's MCP server
@@ -38,11 +38,13 @@ import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type Lau
 import { createVibePermissions } from "./inbox-launch-vibe-permission";
 
 /**
- * The testing switch (docs/agent-guides/environment.md): a new start may name Antigravity only while the Inbox server
- * runs with this set to `1` (`offered`). Temporary, until a start is checked against a real install; no setting in the UI.
+ * The off switch (docs/agent-guides/environment.md): a new start may name Antigravity unless the Inbox server runs with
+ * this set to an off value (`0`, `false`, `off`, `disabled`, any case, spaces ignored). Unset or anything else: on
+ * (`offered`). No setting in the UI.
  */
 export const INBOX_ANTIGRAVITY_LAUNCH_ENV = "PLANNOTATOR_ANTIGRAVITY_LAUNCH";
-export const antigravityLaunchOn = (env: Readonly<Record<string, string | undefined>> = process.env): boolean => env[INBOX_ANTIGRAVITY_LAUNCH_ENV] === "1";
+const ANTIGRAVITY_LAUNCH_OFF = new Set(["0", "false", "off", "disabled"]);
+export const antigravityLaunchOn = (env: Readonly<Record<string, string | undefined>> = process.env): boolean => !ANTIGRAVITY_LAUNCH_OFF.has(env[INBOX_ANTIGRAVITY_LAUNCH_ENV]?.trim().toLowerCase() ?? "");
 
 /** The run line's cause when agy has no sign-in (Vibe's VIBE_SIGNED_OUT, the agent and its command changed). */
 export const ANTIGRAVITY_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
@@ -97,6 +99,29 @@ export function antigravityTitleOf(update: AcpRpc): string | null {
   if (update.sessionUpdate !== "session_info_update") return null;
   const title = typeof update.title === "string" ? update.title.replace(/\s+/g, " ").trim() : "";
   return title ? title.slice(0, 200) : null;
+}
+
+/**
+ * agy's own switch for no approvals (`agy acp --help`: "Auto-approve all tool permission requests"): on argv when the
+ * launch has full permissions, at start and on every resume.
+ */
+export const ANTIGRAVITY_SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
+
+/** `agy acp`, with the skip-permissions flag when `full`. */
+export const antigravityArgv = (path: string, full: boolean): string[] => (full ? [path, "acp", ANTIGRAVITY_SKIP_PERMISSIONS_FLAG] : [path, "acp"]);
+
+/** The words a command-line parser uses to refuse a flag (Cobra, Go's `flag`, clap, commander, yargs, optparse). */
+const FLAG_REFUSAL = /unknown (?:flag|option|argument)|unexpected argument|unrecognized|flag provided but not defined|no such option/i;
+const FLAG_NAME = ANTIGRAVITY_SKIP_PERMISSIONS_FLAG.replace(/^-+/, "");
+
+/**
+ * ASSUMPTION: an agy older than the flag ends before `initialize` with a usage error that refuses it on one line
+ * (Cobra's `unknown flag: --dangerously-skip-permissions`, clap's `unexpected argument '--dangerously-skip-permissions'`,
+ * Go's `flag provided but not defined: -dangerously-skip-permissions`). Both the flag's name and a refusal on the same
+ * line: usage text that only lists the flag under another startup error (signed out, a config error) is no refusal.
+ */
+export function antigravityRefusedFullFlag(stderr: string): boolean {
+  return stderr.split(/\r?\n/).some((line) => line.toLowerCase().includes(FLAG_NAME) && FLAG_REFUSAL.test(line));
 }
 
 // ── Pure helpers ──
@@ -167,7 +192,8 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     notePrefix: "antigravity",
     shellNames: [],
     find: findAgy,
-    argv: (path) => [path, "acp"],
+    argv: antigravityArgv,
+    fullFlagRefused: antigravityRefusedFullFlag,
     spawnEnv: antigravitySpawnEnv,
     mcpServer: antigravityInboxMcpServer,
     initialized: (result) => (antigravityTooOld(result) ? ANTIGRAVITY_TOO_OLD : null),
@@ -191,11 +217,11 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
   const host = createAcpLaunchHost(ctx, spec, options);
   return {
     ...host,
-    /** Named by a new start only with the testing switch on (`antigravityLaunchOn`, the server's own env). */
+    /** Named by a new start unless the off switch is set (`antigravityLaunchOn`, the server's own env). */
     offered: () => antigravityLaunchOn(),
     /**
-     * `agy` on the plain env's PATH, on macOS or Linux; whatever the switch says, so a session started while it was on
-     * reads as before. Its version is read at start (`initialize`), never by running it here.
+     * `agy` on the plain env's PATH, on macOS or Linux; whatever the switch says, so a session started before it was
+     * turned off reads as before. Its version is read at start (`initialize`), never by running it here.
      */
     async available(): Promise<LaunchAvailability> {
       if (ctx.platform === "win32") return { ok: false, missing: true, reason: "Antigravity starts from the Inbox on macOS and Linux only", code: "missing" };

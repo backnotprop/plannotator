@@ -106,9 +106,11 @@ export interface ReplyBoxProps {
   onSendWhileUploading: () => void;
   onDiscardDraft: () => void;
   errorLine: ReactNode;
+  /** Send's word in place of "Send": a plan card's press whose next step this Send is ("Start"). Absent: "Send". */
+  sendWord?: string;
 }
 
-export function ReplyBox(props: ReplyBoxProps) {
+export function ReplyBox({ sendWord, ...props }: ReplyBoxProps) {
   const textSize = useInboxTypeKey();
-  return <SharedReplyBox<ThreadMentions> {...props} parts={INBOX_REPLY_BOX_PARTS} textSize={textSize} />;
+  return <SharedReplyBox<ThreadMentions> {...props} parts={INBOX_REPLY_BOX_PARTS} textSize={textSize} words={sendWord ? { send: sendWord } : undefined} />;
 }

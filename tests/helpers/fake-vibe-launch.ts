@@ -4,7 +4,8 @@
  * Mistral Vibe 3.1.3 answers it: `initialize`, `session/new` (its model select, current value from
  * `VIBE_ACTIVE_MODEL`), `session/load`, `session/prompt` (answered when the turn ends; a second prompt during a turn
  * is refused), `session/cancel`, `session/close`. A turn whose text holds `APPROVE` sends a `bash` tool call and asks
- * `session/request_permission` first, waiting for the answer; one holding `SLOW` runs until it is cancelled. Every
+ * `session/request_permission` first, waiting for the answer (`ASKOLD`: see `history`; `INBOXTOOL`: an MCP call, see
+ * `inboxToolName`); one holding `SLOW` runs until it is cancelled. Every
  * start, call, answer and stop goes to `calls.jsonl`. The real Vibe is never run, and nothing reads `~/.vibe`.
  *
  * Runs under Bun and node. POSIX only.
@@ -28,6 +29,15 @@ export interface FakeVibeLaunchState {
   models?: string[];
   /** No `vibe-acp` at all: the script exits 127. */
   gone?: boolean;
+  /** The id of the `bash` call an APPROVE turn makes (a new random one for each by default). */
+  toolCallId?: string;
+  /**
+   * `session/load` replays this `bash` call as history before it answers; a turn holding `ASKOLD` then asks
+   * `session/request_permission` for its id with no new `tool_call` update, as a counter that starts over would.
+   */
+  history?: { toolCallId: string; command: string };
+  /** The `_meta.tool_name` of the MCP call an `INBOXTOOL` turn asks permission for (default `plannotator-inbox_send_message`). */
+  inboxToolName?: string;
 }
 
 export type FakeVibeLaunchCall =
@@ -92,21 +102,29 @@ function finish(turn, result, error) {
 async function runTurn(turn) {
   active = turn;
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "On it." } });
+  const options = [
+    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+    { optionId: "allow_always", name: "Allow for remainder of this session", kind: "allow_always", _meta: { required_permissions: [{ scope: "command_pattern", invocation_pattern: "touch approved.txt", session_pattern: "touch *", label: "touch *" }] } },
+    { optionId: "allow_always_permanent", name: "Always allow", kind: "allow_always", _meta: { required_permissions: [{ scope: "command_pattern", invocation_pattern: "touch approved.txt", session_pattern: "touch *", label: "touch *" }] } },
+    { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+  ];
   if (turn.text.includes("APPROVE")) {
-    const toolCallId = "effect-" + hex(8);
+    const toolCallId = state().toolCallId || "effect-" + hex(8);
     update({ sessionUpdate: "tool_call", toolCallId, title: "bash: touch approved.txt", kind: "execute", status: "in_progress", rawInput: { command: "touch approved.txt" }, _meta: { tool_name: "bash", effect_kind: "shell" } });
-    const result = await ask("session/request_permission", {
-      sessionId: session,
-      toolCall: { toolCallId },
-      options: [
-        { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-        { optionId: "allow_always", name: "Allow for remainder of this session", kind: "allow_always", _meta: { required_permissions: [{ scope: "command_pattern", invocation_pattern: "touch approved.txt", session_pattern: "touch *", label: "touch *" }] } },
-        { optionId: "allow_always_permanent", name: "Always allow", kind: "allow_always", _meta: { required_permissions: [{ scope: "command_pattern", invocation_pattern: "touch approved.txt", session_pattern: "touch *", label: "touch *" }] } },
-        { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-      ],
-    });
+    const result = await ask("session/request_permission", { sessionId: session, toolCall: { toolCallId }, options });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
     update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId && result.outcome.optionId.startsWith("allow") ? "completed" : "failed" });
+  }
+  if (turn.text.includes("INBOXTOOL")) {
+    const toolCallId = "mcp-" + hex(8);
+    const tool = state().inboxToolName || "plannotator-inbox_send_message";
+    update({ sessionUpdate: "tool_call", toolCallId, title: tool, kind: "other", status: "in_progress", rawInput: { body: "Done." }, _meta: { tool_name: tool } });
+    await ask("session/request_permission", { sessionId: session, toolCall: { toolCallId }, options });
+    if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
+  }
+  if (turn.text.includes("ASKOLD")) {
+    await ask("session/request_permission", { sessionId: session, toolCall: { toolCallId: state().history.toolCallId }, options });
+    if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
   }
   const now = state();
   const ms = turn.text.includes("SLOW") ? 600000 : (now.turnMs ?? 200);
@@ -150,6 +168,7 @@ function handle(msg) {
       session = p.sessionId;
       // Vibe replays the history before it answers.
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "(history)" } });
+      if (now.history) update({ sessionUpdate: "tool_call", toolCallId: now.history.toolCallId, title: "bash: " + now.history.command, kind: "execute", status: "completed", rawInput: { command: now.history.command }, _meta: { tool_name: "bash", effect_kind: "shell" } });
       return reply({ configOptions: configOptions() });
     case "session/prompt": {
       if (active) return fail("a prompt is already running");

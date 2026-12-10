@@ -554,6 +554,7 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     expect(doorWriteKind("initiatives/ini_1")).toBe("set");
     // A Board card lives on its project's machine: its writes are held and sent there. The lane marks run gh, and stay here.
     expect(doorWriteKind("cards/crd_1")).toBe("set");
+    expect(doorWriteKind("cards/move")).toBe("set");
     expect(doorWriteKind("cards/seen")).toBe("set");
     expect(doorWriteKind("cards/dropped/seen")).toBe("set");
     expect(doorWriteKind("cards/marks")).toBeNull();

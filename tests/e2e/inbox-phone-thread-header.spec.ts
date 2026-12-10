@@ -166,6 +166,12 @@ for (const size of [12, 14, 15]) {
           const given = ((await head.getAttribute('data-fit')) ?? '').split(' ').includes('pane');
           if (given) await expect(head.locator('[data-thread-pane-button]')).toBeHidden();
           else expect(m.buttons.map((b) => b.name)).toContain('Work and decisions, 1 waiting on you');
+          // The questions view's switch (a question waits): in the bar, or given to the ⋯ sheet after Work and
+          // decisions and before "Inbox" (headFit.ts `questions`); "Inbox" whole and the title's floor are checked above.
+          const questionsGiven = ((await head.getAttribute('data-fit')) ?? '').split(' ').includes('questions');
+          if (questionsGiven) await expect(head.locator('[data-questions-only-switch]')).toBeHidden();
+          else expect(m.buttons.some((b) => b.name.startsWith('Only questions'))).toBe(true);
+          if (questionsGiven) expect(given, 'the pane button goes before the questions switch').toBe(true);
         } finally {
           await context.close();
         }

@@ -407,7 +407,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.plan.outputs.dom_lanes || '["dom-1","dom-2","dom-3","dom-4"]') }}
+        lane: ${{ fromJSON(needs.plan.outputs.dom_lanes || '["dom-1","dom-2","dom-3","dom-4","dom-5"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -601,11 +601,11 @@ jobs:
   # suite passes on every engine here; the companion plannotator-run
   # (apps/hook-run) hooks tool.run by name. 2.1.287 (the first with hooks
   # modules) and 2.1.325: no tool.run, the companion refused, the mod
-  # unaffected. 2.1.326-2.1.328: the guard's early-run rule
-  # (hooks/mod/early-run.ts) and both the mod's tool.* hook and the companion
-  # hear tool.run, so a held call must open exactly once. 2.1.329 (the first
-  # whose glob no longer hears tool.run, #3915) and 2.1.330: the companion
-  # opens it, and the mod alone does not (the control).
+  # unaffected. 2.1.326-2.1.330: the guard's early-run rule
+  # (hooks/mod/early-run.ts) holds a call until tool.run, which only the
+  # companion hears (the mod has no glob since #4752), so a held call opens
+  # exactly once with the companion and the mod alone does not open it (the
+  # control). 2.1.329 is the first whose globs no longer hear tool.run (#3915).
   claude-code-mod:
     name: Claude Code mod (engine harness, ${{ matrix.claude-code }})
     needs: plan

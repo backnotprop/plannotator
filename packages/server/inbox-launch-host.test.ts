@@ -23,7 +23,9 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch, RUN_FIRST_READ_WAIT_MS } from "./inbox-launch";
 import { ANSWER_SETTLE_MS, createLaunchPermissions } from "./inbox-launch-claude-permission";
-import { launchNoteText, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
+import { resolveInboxLaunch } from "@plannotator/shared/config";
+import { launchStartOf } from "./inbox-launch-env";
+import { launchNoteText, launchSettingStartOf, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
 import { createLaunchQuestions } from "./inbox-launch-permission";
 
 const restore: (() => void)[] = [];
@@ -1033,5 +1035,16 @@ describe("each login read reaches the hosts", () => {
     await t.context().loginEnv();
     expect(t.logins.count).toBe(1);
     expect(seen).toEqual([{ HOME: t.home, PATH: "", FAKE_LOGIN: "yes" }]);
+  });
+});
+
+describe("Settings → Agents' full permissions for agents other than Claude Code", () => {
+  test("only once the person turned it on: never set is off for them, while Claude Code still follows the person's own bypass mode", () => {
+    const of = (inboxLaunch: { fullPermissions?: boolean }) => launchSettingStartOf({ config: () => resolveInboxLaunch({ inboxLaunch }) });
+    expect(of({})).toEqual({ full: false, ownMode: false, bypass: false });
+    expect(of({ fullPermissions: false })).toEqual({ full: false, ownMode: false, bypass: false });
+    expect(of({ fullPermissions: true })).toEqual({ full: true, ownMode: false, bypass: false });
+    // Claude Code, the switch never set, its own settings in bypass mode: full, as before.
+    expect(launchStartOf({ setting: null, defaultMode: "bypassPermissions", shellSkips: false, consent: true, disabled: false }).full).toBe(true);
   });
 });

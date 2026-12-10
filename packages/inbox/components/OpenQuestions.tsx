@@ -5,6 +5,7 @@ import { Icon } from '../icons';
 import {
   openActionState,
   openItemsHeading,
+  openCounts,
   openItemsLabel,
   openQuestionsHeading,
   openQuestionsLabel,
@@ -165,8 +166,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   useLayoutEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
   // The button counts both kinds: "3 open questions", "1 open action item", "2 questions, 1 action item". Only the
   // unanswered questions: one picked and not sent is the draft's to count (approval "reply-bar-pairs"); its row stays.
-  const n = questions.filter((q) => !q.picked).length;
-  const a = actions.length;
+  const { questions: n, actions: a } = openCounts(questions, actions);
   // Only a launched agent's permission prompts wait (no other question, no action item): "1 permission waiting" (screen 09).
   const permission = a === 0 && n > 0 && questions.every((q) => isInboxPermissionSession(q.question.asked_by_agent_id));
   // This Send skips the questions the skip row counted: "6 to skip", with the skip glyph (its count, not the unanswered

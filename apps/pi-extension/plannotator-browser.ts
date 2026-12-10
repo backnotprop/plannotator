@@ -30,6 +30,15 @@ import type { SessionBridge } from "./generated/ai/session-bridge.ts";
 import type { HostControl } from "./generated/host-control.ts";
 import type { AnnotateBundleFile } from "./generated/annotate-bundle.ts";
 import { openBrowser, isRemoteSession } from "./server/network.ts";
+import {
+	dismissPresentation,
+	presentUrl,
+	presenterDebug,
+	trackPresentation,
+	type PresentationKind,
+	type PresentUrlResult,
+} from "./generated/presenter.ts";
+import { resolveBrowserIntent } from "./generated/browser-intent.ts";
 import { detectProjectName } from "./server/project.ts";
 import { parsePRUrl, checkPRAuth, fetchPR } from "./server/pr.ts";
 import { reviewRuntimeWithEnv } from "./server/vcs.ts";
@@ -280,7 +289,33 @@ export async function startServerWithSelfPreemption<T>(
  * only speaks up when the launch failed. The archive and the event API have
  * no in-turn message, so they get the URL here.
  */
-async function openBrowserForServer(serverUrl: string, ctx: ExtensionContext, announcedInTurn = false): Promise<void> {
+async function openBrowserForServer(
+	serverUrl: string,
+	ctx: ExtensionContext,
+	announcedInTurn = false,
+	presentation: { kind?: PresentationKind; isStopped?: () => boolean } = {},
+): Promise<void> {
+	// An external presenter (a terminal host's browser pane, generated/presenter.ts)
+	// goes first when one is configured; the session's stop dismisses it. One
+	// that fails or times out falls back to the browser below, quietly.
+	// PLANNOTATOR_BROWSER=none opens nothing, the presenter included.
+	const presented: PresentUrlResult = resolveBrowserIntent(process.env).kind === "none"
+		? { attempted: false, opened: false }
+		: await presentUrl(serverUrl, presentation.kind ?? "plan");
+	if (presented.opened) {
+		if (presentation.isStopped?.()) {
+			// The session stopped while the presenter was opening: close it now.
+			void presented.presentation.dismiss();
+			return;
+		}
+		trackPresentation(serverUrl, presented.presentation);
+		if (!announcedInTurn) ctx.ui.notify(`Plannotator session ready: ${serverUrl}`, "info");
+		return;
+	}
+	if (presented.attempted) {
+		presenterDebug(`External presenter failed; opening the default browser: ${presented.error}`);
+	}
+
 	const browserResult = await openBrowser(serverUrl);
 	// PLANNOTATOR_BROWSER=none is a choice, not a failure: the in-turn message
 	// already said so, and a caller without one says it here.
@@ -324,10 +359,14 @@ async function openBrowserAndWait<T>(
 	// The archive path never goes through startBrowserDecisionSession, so track
 	// its stop here for the session's lifetime: an abandoned archive tab would
 	// otherwise hold its fixed port beyond self-preemption's reach (#1159).
-	const unregister = registerSessionStop(server.stop);
+	const stop = () => {
+		server.stop();
+		void dismissPresentation(server.url);
+	};
+	const unregister = registerSessionStop(stop);
 	try {
-		await openBrowserForServer(server.url, ctx);
-		return await waitForDecisionWithCleanup(server, waitForResult);
+		await openBrowserForServer(server.url, ctx, false, { kind: "archive" });
+		return await waitForDecisionWithCleanup({ url: server.url, stop }, waitForResult);
 	} finally {
 		unregister();
 	}
@@ -351,7 +390,7 @@ export function startBrowserDecisionSession<T>(
 	ctx: ExtensionContext,
 	waitForResult: () => Promise<T>,
 	signal?: AbortSignal,
-	options: { announcedInTurn?: boolean } = {},
+	options: { announcedInTurn?: boolean; kind?: PresentationKind } = {},
 ): BrowserDecisionSession<T> {
 	let stopped = false;
 	let stopReject: ((err: Error) => void) | undefined;
@@ -362,6 +401,8 @@ export function startBrowserDecisionSession<T>(
 		unregister();
 		signal?.removeEventListener("abort", stop);
 		server.stop();
+		// The external presentation (if any) closes with its session.
+		void dismissPresentation(server.url);
 		stopReject?.(createStoppedError());
 		stopReject = undefined;
 	};
@@ -375,7 +416,10 @@ export function startBrowserDecisionSession<T>(
 		// Nothing may escape: an unhandled rejection here (a launcher that failed,
 		// or a `ctx` invalidated by a session replacement while the browser was
 		// opening) is an uncaught error that kills the whole pi process.
-		void openBrowserForServer(server.url, ctx, options.announcedInTurn === true).catch((err: unknown) => {
+		void openBrowserForServer(server.url, ctx, options.announcedInTurn === true, {
+			kind: options.kind,
+			isStopped: () => stopped,
+		}).catch((err: unknown) => {
 			console.error(
 				`Plannotator: could not announce the browser URL ${server.url} (${err instanceof Error ? err.message : String(err)})`,
 			);
@@ -883,6 +927,7 @@ async function createCodeReviewBrowserSession(
 	// The browser and the agent get the reader's URL (`?guide=` when asked).
 	return startBrowserDecisionSession({ url: server.readerUrl, stop: server.stop, hostControl: server.hostControl }, ctx, server.waitForDecision, undefined, {
 		announcedInTurn: options.announcedInTurn,
+		kind: "review",
 	});
 }
 
@@ -1007,7 +1052,7 @@ export async function startMarkdownAnnotationSession(
 		ctx.ui.notify(`Live app: ${liveTargetUrl} (proxy port ${server.liveProxyPort})`, "info");
 	}
 
-	return startBrowserDecisionSession(server, ctx, server.waitForDecision, undefined, { announcedInTurn });
+	return startBrowserDecisionSession(server, ctx, server.waitForDecision, undefined, { announcedInTurn, kind: "annotate" });
 }
 
 export async function openLastMessageAnnotation(

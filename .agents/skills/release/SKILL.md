@@ -77,7 +77,7 @@ Write the file to the repo root as `RELEASE_NOTES_v<VERSION>.md`.
      - **New:** Start an agent in a new folder, or from a git URL
      - **New:** "+" on each project row starts a session there
      - **Changed:** New message offers the open thread's files
-     - **Off by default:** Bro mode: agents write to you in plain words
+     - **Off by default:** Float reply drafts: a draft you leave floats in the corner
 
      Starting an agent from New message now covers a new folder, …
      ```
@@ -333,6 +333,7 @@ Before tagging, verify:
 - [ ] No scanner binary, database, generated SBOM/report, credential, or `DO_NOT_COMMIT` content is staged
 - [ ] For the first SBOM-enabled release, the canonical Mintlify install/verification page contains the README's SBOM scope, policy, checksum, SLSA, and CycloneDX commands (do not edit the deprecated Astro docs instead)
 - [ ] If `scripts/install.sh` (or `install.ps1` / `install.cmd`) changed since the last release, the owner syncs it to S3 by hand so `https://plannotator.ai/install.sh` serves the new copy. Safe updates (from 0.28.33) depend on it: an update checks the binary against the checksums Plannotator fetched only when plannotator.ai serves an `install.sh` that reads `PLANNOTATOR_EXPECTED_SHA256`. Until it does, updates still work exactly as before (an older script ignores the variable), but without that check. Confirm with `curl -fsSL https://plannotator.ai/install.sh | grep -c PLANNOTATOR_EXPECTED_SHA256` (non-zero).
+- [ ] If `USAGE_SCHEMA_VERSIONS` in `packages/core/usage-metrics.ts` changed since the last release, the telemetry Worker is deployed from main before the tag is pushed (owner only: `apps/telemetry/README.md`, "Report versions" and "To deploy"). A Worker that does not know the new version answers `400`, and the Inbox's usage reports wait (at most 7 days) until it is deployed.
 - [ ] The release publishes `plannotator-darwin-arm64.sha256`, `plannotator-darwin-x64.sha256`, `plannotator-linux-arm64.sha256` and `plannotator-linux-x64.sha256` under exactly these names, with the binaries. Never rename, merge (for example into one `checksums.txt`), drop or delay them: every binary from 0.28.33 on downloads these names before it updates, and fails to update without its own (`packages/server/update-prepare.ts` `candidateAssets`; guarded by `update-prepare.test.ts`).
 
 After tagging, verify:

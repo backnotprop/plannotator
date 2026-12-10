@@ -13,10 +13,10 @@ import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEven
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
-import { whenTime } from '../format';
 import { Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineChips } from './MachineSwitch';
+import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -184,7 +184,8 @@ export function PhoneToSheet({
             }
             const { target } = item.row;
             const agent = hostLabel(target.host, target.runtime);
-            const time = target.started_at ? whenTime(target.started_at) : null;
+            // Where it lives, working, or when it started: what the computer's list says (toRowWhen.ts).
+            const when = toRowWhen(target, parts);
             const asleep = item.machine.asleep;
             const state = parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null;
             const add = onAdd && !on && !asleep && (
@@ -212,13 +213,13 @@ export function PhoneToSheet({
                 agent={target.session}
                 // A session with a title leads with it and names its agent under it; one without is its agent.
                 title={target.label ?? agent}
-                detail={[target.label ? agent : null, target.project.name, time].filter(Boolean).join(' · ')}
+                detail={[target.label ? agent : null, target.project.name, when?.words].filter(Boolean).join(' · ')}
                 selected={on}
                 highlighted={i >= 0 && i === hl}
                 // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
                 disabled={asleep}
                 end={check || (add ? <>{state}{add}</> : state)}
-                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}`}
+                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${toRowWhenSpoken(when)}`}
                 attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': item.machine.key, 'data-session-label': target.label ? '' : undefined }}
                 onClick={() => pick(item)}
               />

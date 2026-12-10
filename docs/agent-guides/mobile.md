@@ -26,6 +26,14 @@ Same route, new meaning, so `VERSION` did not rise. What a client should know:
 - Its exact Undo is the same route with `{ undo: true }`. It answers `{ thread, wrote }` and puts back the same Mark read, the look and the closed questions, and the agent is told nothing. If `wrote` is false, put it back the old way: `seen` capped at `through_seq`, then `read` if the thread was marked read and nothing new arrived. `{ look_only: true }` takes the look alone and leaves a standing Mark read alone; that is the Undo of Mark read on a row whose look was taken back (`read_at` set and `unseen` > 0).
 - An Inbox with this has the linked mark `unread-ends-read` in its list's `marks`. An older Inbox ignores both flags and only takes the look back. For such an Inbox, send `unread`, then `mark-unread`; the window does this (`packages/inbox/undoMarkUnread.ts`).
 
+### Contract note: a plan's Start and Send back (2026-12-10)
+
+Additive, so `VERSION` did not rise. `DoorReplyBody` (`scripts/mobile/door-shapes.ts`) has `plan: { outcome: "start" | "start_anyway" | "send_back", message_id }`, and the schema has `DoorThreadSessionsAnswer`, the answer of `GET threads/:id/sessions` that the door already forwarded. Section 7.68 of `adr/implementation/inbox-mobile.md` has the details:
+
+- The door forwards `plan` to the reply route unchanged. A paired phone counts as the person, as a window does. The reply carries `plan_result`.
+- Refusals, nothing written: `409 plan_settled` (already started or sent back: read the thread again), `409 plan_superseded` (a newer version is in the thread), `422 validation_error` with `field: "plan"` (no plan in that message, a wrong outcome, a Send back with nothing in it). A phone never gets `403 window_only` for a plan; that code is for an agent's call. Show the refusal's `error`; it holds the product's own words.
+- When the plan's author has ended (a `wakes` message, and `GET threads/:id/sessions?asker=<its session>` answers `asker.live: false`), the person picks one of that answer's `sessions`. The pick rides the same reply as `to: { host?, session }`: one session. A session that is not live gets `409 session_not_live`. A Start to a picked session writes the checklist for that session, and its lead line says it was picked.
+
 ## What is in `apps/mobile/contract/`
 
 `door.json`, `tokens.json`, `words.json` and `vectors/questions.json` are generated into `packages/core/contract/` instead, so they ship inside `@plannotator/core` (see "What a phone client installs from `@plannotator/core`"). The rows below name them by file.

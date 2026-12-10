@@ -181,6 +181,11 @@ export interface InboxAntigravityWake {
   wakes(host: unknown, session: unknown, meta: unknown): Promise<boolean>;
   /** `alive` (a conversation a server holds), `dead` (its server is gone or no longer has it), null (not known). */
   status(session: string): "alive" | "dead" | null;
+  /**
+   * Why the last lookup of this conversation found no server: no agentapi client, its server does not have it, refused
+   * the token, or did not answer in time. Null once a lookup found it (or none was made). For the hand-overs' debug log.
+   */
+  whyNotFound(session: string): "no_client" | "absent" | "refused" | "unreachable" | null;
   /** The conversation called an Inbox tool: it is there. */
   noteToolCall(session: string, meta: unknown): void;
   /**
@@ -357,7 +362,11 @@ export function createInboxAntigravityWake(options: {
     const hubList = product === "cli" ? [] : product ? hubs(product) : [...hubs("app"), ...hubs("ide")];
     return [...(link ? [link] : []), ...hubList];
   };
-  const ask = async (server: Server, conversation: string, timeoutMs: number): Promise<Asked> => {
+  /** Why the last lookup found no server for a conversation (the hand-overs' debug-log line); gone once one is found. */
+  const notFound = new Map<string, "no_client" | "absent" | "refused" | "unreachable">();
+  const ask = async (server: Server, conversation: string, timeoutMs: number): Promise<Asked | "no_client"> => {
+    // No agentapi client (no product `bin/agentapi`, no agy, no App): nothing was asked, as with a server not reached.
+    if (!clientFor(server.product)) return "no_client";
     const said = await run(server, ["get-conversation-metadata", conversation], timeoutMs);
     if (said.timedOut) return "unreachable";
     const answer = answerOf(said.stdout);
@@ -372,13 +381,24 @@ export function createInboxAntigravityWake(options: {
     let linkGone = false;
     let unreachable = false;
     let count = 0;
+    let why: "no_client" | "absent" | "refused" | "unreachable" = "unreachable";
     for (const server of candidates(conversation)) {
       count++;
       const asked = await ask(server, conversation, timeoutMs);
-      if (asked === "found") return { server, linkGone: false, unreachable: false, asked: count };
+      if (asked === "found") {
+        notFound.delete(conversation);
+        return { server, linkGone: false, unreachable: false, asked: count };
+      }
+      if (server.via === "link" || count === 1) why = asked;
+      if (asked === "no_client") {
+        unreachable = true;
+        continue;
+      }
       if (server.via === "link" && asked !== "unreachable") linkGone = true;
       if (asked === "unreachable") unreachable = true;
     }
+    notFound.set(conversation, why);
+    while (notFound.size > 500) notFound.delete(notFound.keys().next().value as string);
     return { server: null, linkGone, unreachable, asked: count };
   };
   /** The server a lookup last found holding each conversation: its title is asked there. */
@@ -740,12 +760,14 @@ export function createInboxAntigravityWake(options: {
       const looked = lookup(session, options.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS);
       looked.catch(() => {});
       const where = await Promise.race([looked, late]).finally(() => clearTimeout(timer));
+      if (where === null) notFound.set(session, "unreachable");
       if (!where?.server) return false;
       found.add(session);
       dead.delete(session);
       return true;
     },
     status: (session) => (dead.has(session) ? "dead" : found.has(session) ? "alive" : null),
+    whyNotFound: (session) => notFound.get(session) ?? null,
     noteToolCall,
     noteHandover: (session) => {
       // Only what the lookup needs: no dead, missing or retry state changes until the lookup finds it (then
