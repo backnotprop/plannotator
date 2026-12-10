@@ -1406,7 +1406,13 @@ curl -sS -X POST "$INBOX/api/inbox/device/messages/msg_01K7000000000000000000006
   -d '{"idempotency_key":"00000000-0000-4000-8000-000000000068","plan":{"outcome":"start","message_id":"msg_01K70000000000000000000068"}}'
 ```
 
-The answer is 7.11's. Its `reply.plan_result` is `{ message_id, outcome, version, comments, checklist?, at }`. Draw the card from it: "started" or "sent back", as the thread read draws it from the same field. A replay of the key answers the same reply.
+**Key decisions (added 2026-12-10).** A plan may hold up to 7 key decisions (`Decision:` blocks; the parsed plan's `decisions`, core `packages/core/inbox-plan-decisions.ts`): each has a `key` (its place, from 1), a `title`, its `options` (exactly one `chosen`, the agent's pick) and `why`/`cost`. The person may switch a decision to a choice the agent turned down. Any of the three outcomes may carry the switches as `plan.decisions: [{ key, to, title?, from? }]`: `to` is the turned-down choice's label as written; `title` and `from` (the agent's pick), when sent, must be the plan's own. A Send back that carries only switches (no comment, no words) is not empty. The window's foot sends Start with switches as `start`, and as `start_anyway` when comments go too. A phone that sends no `decisions` works as before.
+
+```sh
+  -d '{"idempotency_key":"00000000-0000-4000-8000-000000000069","plan":{"outcome":"start","message_id":"msg_01K70000000000000000000068","decisions":[{"key":1,"to":"Adaptive size per upload"}]}}'
+```
+
+The answer is 7.11's. Its `reply.plan_result` is `{ message_id, outcome, version, comments, checklist?, decisions?, at }`; `decisions` (only when the reply switched one) is `[{ key, title, from, to }]`, in the plan's order. Draw the card from it: "started" or "sent back", as the thread read draws it from the same field. A replay of the key answers the same reply.
 
 Only the person answers a plan. The reply route takes `plan` from a window, a paired phone, or a linked computer's window; never from an agent's call (`answeredFromWindow`, `packages/server/inbox.ts`). A paired phone counts as the person, so a phone never gets `403 window_only` for a plan. A cloud agent's pairing gets `403 agent_not_accepted_here`; an unknown token gets `401 device_token_invalid`. `packages/server/inbox-plan-door.test.ts` proves this through the door.
 
@@ -1416,7 +1422,7 @@ Refusals. Nothing is written for any of them. Act on `code`; `error` holds the p
 |---|---|---|
 | `409 plan_settled` | The plan was already started or sent back (from another window, phone or computer). | Read the thread again. Draw the card from the reply that carries `plan_result`, and show `error`. |
 | `409 plan_superseded` | The same session sent a newer version of the plan. | Read the thread again. The newer version is the card to answer; show `error`. |
-| `422 validation_error`, `field: "plan"` | The message named holds no plan or is another session's; `outcome` is not one of the three; a Send back carries no comment and no words. | Show `error`. On a Send back with nothing in it, keep the composer open. |
+| `422 validation_error`, `field: "plan"` | The message named holds no plan or is another session's; `outcome` is not one of the three; a Send back carries no comment, no words and no switch; `decisions` is not a list, names a `key` the plan does not have (or one twice), a `to` that is not one of that decision's turned-down choices, or a `title`/`from` that is not the plan's own. | Show `error`. On a Send back with nothing in it, keep the composer open. On a refused switch, read the thread again and draw the plan afresh. |
 | `409 session_not_live` | `to` names a session that is not live now (below). | Read 7.23 again and let the person pick again. |
 | `409 thread_moved_on` | `seen_through_seq` was sent and an agent wrote after it (7.11). | As for any reply. |
 

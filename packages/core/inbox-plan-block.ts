@@ -30,6 +30,7 @@
 
 import { findDirectiveBlocks } from "./question-block";
 import { cutText } from "./text-cut";
+import { readInboxPlanPreamble, type InboxPlanDecisionChange, type InboxPlanPreamble } from "./inbox-plan-decisions";
 
 /** The directive an agent writes: `:::plan`. */
 export const INBOX_PLAN_DIRECTIVE = "plan";
@@ -74,8 +75,11 @@ export function inboxPlanChecklistLine(title: string, max: number): string {
 /** A step detail line that says the step needs the person: drawn as the amber "Needs you" (display only). */
 export const INBOX_PLAN_NEEDS_YOU_RE = /^\s*needs you:\s*(.*)$/i;
 
-/** A message's `:::plan` block, read. */
-export interface ParsedInboxPlan {
+/**
+ * A message's `:::plan` block, read. Its goal, not-doing line and key decisions (inbox-plan-decisions.ts) are absent
+ * when not written: a plan without them reads exactly as before they existed.
+ */
+export interface ParsedInboxPlan extends InboxPlanPreamble {
   /** The plan in one sentence; null when the block opens with its first step. */
   summary: string | null;
   steps: InboxPlanStep[];
@@ -137,6 +141,8 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
   // A phase caption waiting for the step it goes above: its words, its line, and where the lines under it start in
   // the step before (with no step after it, it and those lines are the block's closing words).
   let caption: { words: string; raw: string; from: number } | null = null;
+  // The lines between the summary and the first step: the goal, the not-doing line and the key decisions.
+  const preamble: string[] = [];
   for (const raw of lines) {
     const marker = FENCE_RE.exec(raw)?.[1] ?? null;
     const current = steps.at(-1);
@@ -179,6 +185,7 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
       continue;
     }
     if (summary === null && raw.trim() !== "") summary = plainLine(raw);
+    else if (summary !== null) preamble.push(raw);
   }
   if (steps.length === 0) return null;
   // A caption no step followed: it and the lines under it close the block (never the last step's detail, never dropped).
@@ -195,6 +202,7 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
     full_plan: fullPlan,
     over: Math.max(0, steps.length - INBOX_PLAN_STEPS_MAX),
     after: after === "" ? null : after,
+    ...readInboxPlanPreamble(preamble, plainLine),
   };
 }
 
@@ -230,6 +238,11 @@ export interface InboxPlanResult {
   comments: number;
   /** Start only: the plan's steps became the agent's checklist (false when it already had another one). */
   checklist?: boolean;
+  /**
+   * The key decisions the person switched (inbox-plan-decisions.ts), on a Start, Start anyway or Send back; absent for
+   * none (an older reader sees the reply as before).
+   */
+  decisions?: InboxPlanDecisionChange[];
   at: string;
 }
 

@@ -923,6 +923,8 @@ export interface InboxMessage {
     version: number;
     comments: number;
     checklist?: boolean;
+    /** The key decisions the person switched (core inbox-plan-decisions.ts); absent for none. */
+    decisions?: { key: number; title: string; from: string; to: string }[];
     at: string;
   };
   /**
