@@ -4758,6 +4758,7 @@
           "type": "string",
           "enum": [
             "per_day",
+            "per_entity",
             "per_item",
             "rolling"
           ],
@@ -8190,6 +8191,7 @@
           "type": "string",
           "enum": [
             "per_day",
+            "per_entity",
             "per_item",
             "rolling"
           ],
