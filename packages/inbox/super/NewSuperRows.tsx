@@ -8,12 +8,15 @@
  *
  * The icon menu (`SuperIconMenu`) is the dialog head's, shared with an existing super thread's settings.
  */
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import type { InboxSuperGrouping } from '@plannotator/core/inbox-types';
+import type { InboxComposioTriggerType, InboxSuperComposioTrigger, InboxSuperGrouping } from '@plannotator/core/inbox-types';
+import { readComposioTriggers } from './composioApps';
 import { Icon } from '../icons';
 import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
-import { trySuperFilters } from './superStore';
+import { trySuperFilters, useSuperThreads, type SuperInput } from './superStore';
+import { curateInputOf, readerReady, type CurateReaderState, type ReaderPick } from './curateApi';
+import { BringMeValue, RunsAsValue } from './CurateRows';
 import { reasonsSaid, reposOf, SUPER_GROUPINGS, SUPER_REASONS, superErrorWords, superInputOf } from './superInput';
 import { reposProblem } from './githubWords';
 import { TriedList, type Tried } from './SuperGitHubLine';
@@ -29,7 +32,21 @@ export interface SuperDraft {
   /** "Add a repo"'s field as typed and not added yet, and the problem it said when the person left it (or null). */
   pending: string;
   pendingProblem: string | null;
+  /** The mode, and with "An agent curates" (CurateRows.tsx) who reads the events and the person's "Bring me" words. */
+  reach: 'every' | 'needs_me';
+  reader: ReaderPick | null;
+  prompt: string;
+  /** A Composio app (null: GitHub): Listen for offers its own triggers (their slugs in `reasons`), and there is no Repos row. */
+  app: { slug: string; name: string } | null;
+  /** An existing app super thread's trigger as saved: what the dialog does not show (`config`, `filters`, ...) goes back with Save. */
+  appTrigger?: InboxSuperComposioTrigger;
 }
+
+/** An app's super thread listens for at least one of its triggers (the server needs one). */
+export const appHeld = (draft: SuperDraft): boolean => draft.app !== null && draft.reasons.length === 0;
+
+/** The agent mode waits for both of its rows: Runs as chosen (with a folder for a new agent), and Bring me said. */
+export const curateHeld = (draft: SuperDraft): boolean => draft.reach === 'needs_me' && (!readerReady(draft.reader) || !draft.prompt.trim());
 
 /** The repos with the field's text added, as the server would read them. */
 const reposWithPending = (draft: SuperDraft): string[] => [...new Set([...draft.repos, ...reposOf(draft.pending)])];
@@ -43,7 +60,13 @@ export const pendingProblem = (draft: SuperDraft): string | null => (reposOf(dra
 /** The draft with the field's text added to the repos (a press of Start watching, Save or Try it adds it first). */
 export const withPendingAdded = (draft: SuperDraft): SuperDraft => (reposOf(draft.pending).length === 0 ? draft : { ...draft, repos: reposWithPending(draft), pending: '', pendingProblem: null });
 
-export const superInputOfDraft = (draft: SuperDraft) => superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') });
+/** `clear` (a Save): a model or effort set back to the default is sent as "" (curateApi.ts `curateInputOf`). */
+export const superInputOfDraft = (draft: SuperDraft, clear = false): SuperInput => {
+  const github = superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') });
+  const kept = draft.app && draft.appTrigger?.toolkit === draft.app.slug ? draft.appTrigger : {};
+  const input: SuperInput = draft.app ? { ...github, triggers: [{ ...kept, kind: 'composio', toolkit: draft.app.slug, toolkit_name: draft.app.name, triggers: [...draft.reasons] }] } : github;
+  return draft.reach === 'needs_me' && readerReady(draft.reader) ? { ...input, ...curateInputOf(draft.reader, draft.prompt, clear) } : input;
+};
 
 type Popup = { portal: HTMLElement | null; phone: boolean };
 
@@ -81,8 +104,10 @@ const Tick = ({ on }: { on: boolean }) => <span className="sp-tick">{on && <Icon
  * `tryIt`: the Try it row (the new-thread dialog's); an existing super thread's settings have the connection line's
  * Try it instead (SuperGitHubLine.tsx), so it is drawn once.
  */
-export function NewSuperRows({ draft, set, popup, tryIt: withTry = true }: { draft: SuperDraft; set: (change: Partial<SuperDraft>) => void; popup: Popup; tryIt?: boolean }) {
+export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerState = null, after }: { draft: SuperDraft; set: (change: Partial<SuperDraft>) => void; popup: Popup; tryIt?: boolean; readerState?: CurateReaderState | null; after?: ReactNode }) {
   const ids = useId();
+  const { curate } = useSuperThreads();
+  const agentMode = draft.reach === 'needs_me';
   // A try's matches are for the filters it ran with (`key`): changing them puts the hint back.
   const key = JSON.stringify(superInputOfDraft(draft).triggers);
   const [tries, setTries] = useState<{ key: string; tried: Tried } | null>(null);
@@ -99,37 +124,46 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true }: { dra
     }
   };
   const toggle = (reason: string) => set({ reasons: draft.reasons.includes(reason) ? draft.reasons.filter((r) => r !== reason) : [...draft.reasons, reason] });
+  // An app's items are its own (an issue, a ticket, a payment), not GitHub's PRs: "One per item".
+  const groupings = draft.app ? SUPER_GROUPINGS.map((g) => (g.value === 'per_item' ? { ...g, label: W.perItemApp, what: W.perItemAppWhat } : g)) : SUPER_GROUPINGS;
   // A grouping the menu does not offer (per_entity, set by an agent or the API) shows its own words, not the first choice's.
-  const groupingText = SUPER_GROUPINGS.find((g) => g.value === draft.grouping)?.label ?? W.groupingSays[draft.grouping] ?? SUPER_GROUPINGS[0]!.label;
+  const groupingText = groupings.find((g) => g.value === draft.grouping)?.label ?? W.groupingSays[draft.grouping] ?? groupings[0]!.label;
   return (
     <div className="sp-rows">
       <span className="sp-rl" id={`${ids}-m`}>
         {W.mode}
       </span>
       <div className="sp-rv">
-        <ValueMenu text={W.modeEvery} labelledBy={`${ids}-m`} kind="mode" wide popup={popup}>
-          <Menu.RadioGroup value="every">
+        <ValueMenu text={agentMode ? W.modeAgent : W.modeEvery} labelledBy={`${ids}-m`} kind="mode" wide popup={popup}>
+          <Menu.RadioGroup value={agentMode ? 'agent' : 'every'} onValueChange={(value: string) => set({ reach: value === 'agent' && curate ? 'needs_me' : 'every' })}>
             <Menu.RadioItem value="every" closeOnClick className="ib-pmi sp-mi" data-super-mode-pick="every">
               <ItemWords label={W.modeEvery} what={W.modeEveryWhat} />
-              <Tick on />
+              <Tick on={!agentMode} />
             </Menu.RadioItem>
-            <Menu.RadioItem value="agent" disabled className="ib-pmi sp-mi" data-super-mode-pick="agent">
-              <ItemWords label={W.modeAgent} what={W.modeAgentWhat} />
-              <Tick on={false} />
+            <Menu.RadioItem value="agent" disabled={!curate} closeOnClick className="ib-pmi sp-mi" data-super-mode-pick="agent">
+              <ItemWords label={W.modeAgent} what={curate ? W.modeAgentWhatOn : W.modeAgentWhat} />
+              <Tick on={agentMode} />
             </Menu.RadioItem>
           </Menu.RadioGroup>
         </ValueMenu>
       </div>
-      <span className="sp-rl" id={`${ids}-r`}>
-        {W.repos}
-      </span>
-      <div className="sp-rv">
-        <Repos draft={draft} set={set} labelledBy={`${ids}-r`} popup={popup} />
-      </div>
+      {!draft.app && (
+        <>
+          <span className="sp-rl" id={`${ids}-r`}>
+            {W.repos}
+          </span>
+          <div className="sp-rv">
+            <Repos draft={draft} set={set} labelledBy={`${ids}-r`} popup={popup} />
+          </div>
+        </>
+      )}
       <span className="sp-rl" id={`${ids}-l`}>
         {W.listenFor}
       </span>
       <div className="sp-rv">
+        {draft.app ? (
+          <AppListen slug={draft.app.slug} picked={draft.reasons} toggle={toggle} labelledBy={`${ids}-l`} popup={popup} />
+        ) : (
         <ValueMenu text={reasonsSaid(draft.reasons)} labelledBy={`${ids}-l`} kind="listen" popup={popup}>
           {SUPER_REASONS.map((r) => {
             const on = draft.reasons.includes(r.value);
@@ -143,14 +177,31 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true }: { dra
             );
           })}
         </ValueMenu>
+        )}
       </div>
+      {agentMode && (
+        <>
+          <span className="sp-rl" id={`${ids}-a`}>
+            {W.runsAs}
+          </span>
+          <div className="sp-rv">
+            <RunsAsValue pick={draft.reader} set={(reader) => set({ reader })} popup={popup} labelledBy={`${ids}-a`} state={readerState} />
+          </div>
+          <span className="sp-rl sp-rl-top" id={`${ids}-b`}>
+            {W.bringMe}
+          </span>
+          <div className="sp-rv">
+            <BringMeValue text={draft.prompt} set={(prompt) => set({ prompt })} labelledBy={`${ids}-b`} />
+          </div>
+        </>
+      )}
       <span className="sp-rl" id={`${ids}-g`}>
         {W.groupInto}
       </span>
       <div className="sp-rv">
         <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
           <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
-            {SUPER_GROUPINGS.map((g) => (
+            {groupings.map((g) => (
               <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
                 <ItemWords label={g.label} what={g.what} />
                 <Tick on={g.value === draft.grouping} />
@@ -159,19 +210,53 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true }: { dra
           </Menu.RadioGroup>
         </ValueMenu>
       </div>
+      {after}
       {withTry && (
       <div className="sp-rv sp-try">
         <span className="sp-try-line">
-          <button type="button" className="ib-btn sp-try-btn" disabled={tried?.state === 'loading' || pendingProblem(draft) !== null} onClick={() => void tryIt()} data-super-try="">
+          <button type="button" className="ib-btn sp-try-btn" disabled={tried?.state === 'loading' || pendingProblem(draft) !== null || appHeld(draft)} onClick={() => void tryIt()} data-super-try="">
             <Icon name="play" size={13} />
             {W.tryIt}
           </button>
-          {!tried && <span className="sp-hint">{W.tryHint}</span>}
+          {!tried && <span className="sp-hint">{draft.app ? W.tryHintApp : agentMode ? W.tryHintAgent : W.tryHint}</span>}
         </span>
         {tried && <TriedList tried={tried} />}
       </div>
       )}
     </div>
+  );
+}
+
+/** Listen for, for a Composio app: its own triggers (read once per app), a checkbox each; none picked holds Start. */
+function AppListen({ slug, picked, toggle, labelledBy, popup }: { slug: string; picked: readonly string[]; toggle: (slug: string) => void; labelledBy: string; popup: Popup }) {
+  const [read, setRead] = useState<{ slug: string; triggers: InboxComposioTriggerType[] | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    readComposioTriggers(slug).then(
+      (triggers) => live && setRead({ slug, triggers }),
+      () => live && setRead({ slug, triggers: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [slug]);
+  const triggers = read?.slug === slug ? read.triggers : [];
+  if (triggers === null) return <span className="sp-note">{W.appTriggersUnread}</span>;
+  const names = triggers.filter((t) => picked.includes(t.slug)).map((t) => t.name);
+  return (
+    <ValueMenu text={names.length ? names.join(', ') : W.appListenPick} labelledBy={labelledBy} kind="listen" wide popup={popup}>
+      {triggers.map((t) => {
+        const on = picked.includes(t.slug);
+        return (
+          <Menu.CheckboxItem key={t.slug} checked={on} onCheckedChange={() => toggle(t.slug)} closeOnClick={false} className="ib-pmi sp-mi" data-super-reason={t.slug}>
+            <span className="sp-box" data-on={on ? '' : undefined} aria-hidden="true">
+              {on && <Icon name="check" size={11} />}
+            </span>
+            <ItemWords label={t.name} what={t.description ?? ''} />
+          </Menu.CheckboxItem>
+        );
+      })}
+    </ValueMenu>
   );
 }
 

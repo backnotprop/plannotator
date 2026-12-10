@@ -246,7 +246,7 @@ export function createInboxSuperThreads(deps: {
       return;
     }
     const patch: Record<string, InboxSuperCountEntry> = {};
-    for (const id of dirtyCounts) patch[id] = ledger.counts(id);
+    for (const id of dirtyCounts) patch[id] = countsOf(id);
     dirtyCounts.clear();
     lastCountEmitAt = now();
     for (const listener of countListeners) listener(patch);
@@ -622,6 +622,9 @@ export function createInboxSuperThreads(deps: {
     log,
   });
 
+  /** A super thread's counts as every read and `super-counts` send them: the ledger's, and the events over the hourly cap. */
+  const countsOf = (id: string): InboxSuperCountEntry => ({ ...ledger.counts(id), capped: curatorEngine.capped(id) });
+
   const parseStringList = (raw: unknown, field: string, maxItems: number, maxLen = 80): string[] | undefined => {
     if (raw === undefined) return undefined;
     if (!Array.isArray(raw) || !raw.every((item) => typeof item === "string")) {
@@ -978,7 +981,7 @@ export function createInboxSuperThreads(deps: {
       ...record,
       ...(reader ? { reader } : {}),
       ...(rs ? { reader_state: rs } : {}),
-      counts: ledger.counts(record.id),
+      counts: countsOf(record.id),
     };
   };
 
@@ -1897,7 +1900,23 @@ export function createInboxSuperThreads(deps: {
   const dryRun = async (id: string): Promise<InboxSuperDryRunResult> => {
     const record = found(id);
     const compTrigger = composioTriggerOf(record);
-    if (compTrigger) {
+    return compTrigger ? dryRunComposio(compTrigger) : dryRunTrigger(githubTriggerOf(record));
+  };
+
+  /**
+   * The new-thread dialog's "Try it": the same dry run for triggers not saved yet (validated as `create` validates
+   * them), over every GitHub notification of the last day, read or not, or the Composio app's recent trigger events.
+   * Writes nothing.
+   */
+  const tryTriggers = async (input: { triggers?: unknown }): Promise<InboxSuperDryRunResult> => {
+    const triggers = parseTriggers(input.triggers);
+    const compTrigger = triggers.find((t): t is InboxSuperComposioTrigger => t.kind === "composio");
+    if (compTrigger) return dryRunComposio(compTrigger);
+    return dryRunTrigger(triggers.find((t): t is Extract<InboxSuperTrigger, { kind: "github" }> => t.kind === "github") ?? null, new Date(now() - DAY_MS).toISOString());
+  };
+
+  const dryRunComposio = async (compTrigger: InboxSuperComposioTrigger): Promise<InboxSuperDryRunResult> => {
+    {
       const [gh, comp] = await Promise.all([githubStatus(), composioStatus(true, true)]);
       if (!comp.connected || comp.state !== "ok") {
         return {
@@ -2001,19 +2020,7 @@ export function createInboxSuperThreads(deps: {
         error_code: null,
       };
     }
-
-    return dryRunTrigger(githubTriggerOf(record));
   };
-
-  /**
-   * The new-thread dialog's "Try it": the same dry run for triggers not saved yet (validated as `create` validates
-   * them), over every GitHub notification of the last day, read or not. Writes nothing.
-   */
-  const tryTriggers = async (input: { triggers?: unknown }): Promise<InboxSuperDryRunResult> =>
-    dryRunTrigger(
-      parseTriggers(input.triggers).find((t): t is Extract<InboxSuperTrigger, { kind: "github" }> => t.kind === "github") ?? null,
-      new Date(now() - DAY_MS).toISOString(),
-    );
 
   const dryRunTrigger = async (ghTrigger: Extract<InboxSuperTrigger, { kind: "github" }> | null, since?: string): Promise<InboxSuperDryRunResult> => {
     const probe = await tokenCache.probe();
@@ -2295,9 +2302,10 @@ export function createInboxSuperThreads(deps: {
       } else {
         const nextFolder = patch.folder ?? prev.folder;
         const nextAgent = patch.agent ?? prev.agent;
-        const nextModel = patch.model !== undefined ? patch.model : prev.model;
-        const nextEffort = patch.effort !== undefined ? patch.effort : prev.effort;
-        const nextStartIn = patch.start_in !== undefined ? patch.start_in : prev.start_in;
+        // A sent "" clears the model or effort (back to the agent's default): the launch then drops it too.
+        const nextModel = input.model !== undefined ? patch.model : prev.model;
+        const nextEffort = input.effort !== undefined ? patch.effort : prev.effort;
+        const nextStartIn = input.start_in !== undefined ? patch.start_in : prev.start_in;
 
         if (input.reader !== undefined) {
           const parsedReader = parseReader(input.reader);
@@ -2498,7 +2506,7 @@ export function createInboxSuperThreads(deps: {
     counts(): Record<string, InboxSuperCountEntry> {
       const out: Record<string, InboxSuperCountEntry> = {};
       for (const r of store.scheduledThreads()) {
-        if (hasTriggers(r)) out[r.id] = ledger.counts(r.id);
+        if (hasTriggers(r)) out[r.id] = countsOf(r.id);
       }
       return out;
     },

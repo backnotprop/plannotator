@@ -74,6 +74,7 @@ import {
 } from '../listFilter';
 import { menuCounts, type MenuCounts } from '../listFilterCounts';
 import { useSuperOn } from '../super/superOn';
+import { SuperEmpty, useLoneSuper } from '../super/SuperEmpty';
 
 /** The header's icon: three lines narrowing (Lucide's `list-filter`, ISC; the owner's pick on #2921, 2026-11-08). */
 export function FilterGlyph({ size }: { size: number }) {
@@ -527,8 +528,13 @@ function RangePanel({
   );
 }
 
-/** Nothing the filter keeps: in the list's body, never the header. Clear filters puts focus back on the funnel. */
+/**
+ * Nothing the filter keeps: in the list's body, never the header. Clear filters puts focus back on the funnel. One
+ * super thread picked alone (its sidebar row): its own empty state, with its Settings (super/SuperEmpty.tsx).
+ */
 export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
+  const lone = useLoneSuper();
+  if (lone) return <SuperEmpty id={lone} />;
   return (
     <div className="ib-empty-list ib-lflt-empty" data-list-filter-empty="">
       <b>No threads match</b>
