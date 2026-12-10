@@ -8,6 +8,7 @@
  *   `dir="ltr"`, inline code isolated so a path keeps its punctuation in place);
  * - the composer's textarea and its highlight mirror lay lines out by different rules, so a mention or skill
  *   highlight drifts off its word in a right-to-left line;
+ * - a grouped question card's agent-written lines (Stakes, Why, an assumption) stop taking their own direction;
  * - an English-only document draws anything other than it did before the change: its markup must equal what
  *   origin/main drew (rtlText.english.html, written by this file on main at 914d773bec) once the added `dir`
  *   attributes and bidi classes are removed and the logical spacing classes are read back as the physical ones.
@@ -22,10 +23,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ComposerTokenTextareaProps } from './ComposerTokenTextarea';
+import { indexQuestionBlocks } from '@plannotator/core/question-block';
+import { parseMarkdownToBlocks } from '../utils/parser';
 
 const hasDom = typeof document !== 'undefined';
 const { RenderedMarkdown } = (hasDom ? await import('./RenderedMarkdown') : {}) as typeof import('./RenderedMarkdown');
 const { ComposerTokenTextarea } = (hasDom ? await import('./ComposerTokenTextarea') : {}) as typeof import('./ComposerTokenTextarea');
+
+const { QuestionBlock } = (hasDom ? await import('./blocks/QuestionBlock') : {}) as typeof import('./blocks/QuestionBlock');
 
 const ENGLISH_FIXTURE = join(import.meta.dir, 'rtlText.english.html');
 const WRITE = process.env.RTL_ENGLISH_WRITE === '1';
@@ -169,6 +174,43 @@ describe.skipIf(!hasDom)('right-to-left text in rendered markdown', () => {
     // Something was added (the check is not vacuous), and nothing else changed.
     expect(drawn).not.toBe(main);
     expect(normalized).toBe(main);
+  });
+});
+
+describe.skipIf(!hasDom)('right-to-left text on a grouped question card', () => {
+  test("the agent's Stakes, Why and assumption take their own direction; the spoken labels stay out of it", () => {
+    const doc = [
+      ':::question',
+      'למחוק את אב הטיפוס הישן?',
+      'Stakes: משחרר את הכתובות הישנות ומסיים את החיוב החודשי.',
+      'Assumes: אף אחד מחוץ לצוות לא פותח את הכתובות הישנות',
+      '',
+      '- [ ] כן, למחוק הכול',
+      '- [ ] לא עכשיו',
+      '',
+      'Recommended: כן, למחוק הכול',
+      'Why: אין בקשות כבר 14 יום.',
+      ':::',
+    ].join('\n');
+    const indexed = indexQuestionBlocks(parseMarkdownToBlocks(doc), { contractLines: true, optionLines: true, changeLines: true })[0]!;
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(createElement(QuestionBlock, { blockId: 'b1', indexed, total: 1, answer: undefined, onAnswer: () => {} }));
+
+    const stakes = host.querySelector('[data-question-part="stakes"]')!;
+    expect(stakes.textContent).toContain('משחרר');
+    // The line's block holds the direction; the sr-only "Stakes:" before the words has its own, so it is skipped.
+    const line = stakes.closest('p')!;
+    expect(line.getAttribute('dir')).toBe('auto');
+    expect(line.querySelector('.sr-only')!.getAttribute('dir')).toBe('auto');
+
+    const why = host.querySelector('[data-question-part="why"]')!;
+    expect(why.textContent).toContain('אין בקשות');
+    const whyWords = [...why.querySelectorAll('[dir="auto"]')].find((el) => el.textContent!.includes('אין בקשות') && el.querySelector('.sr-only, .font-medium'));
+    expect(whyWords).toBeDefined();
+
+    const assumption = host.querySelector('[data-question-assumption-words]')!;
+    expect(assumption.textContent).toContain('אף אחד');
+    expect(assumption.getAttribute('dir')).toBe('auto');
   });
 });
 
