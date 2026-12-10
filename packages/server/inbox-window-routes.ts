@@ -60,6 +60,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-icon-sets.ts',
   'packages/server/inbox-launch.ts',
   'packages/server/inbox-linear-key.ts',
+  'packages/server/inbox-account-routes.ts',
   'packages/server/inbox-linear-cards.ts',
   'packages/server/inbox-live-review.ts',
   'packages/server/inbox-live.ts',

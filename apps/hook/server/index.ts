@@ -664,6 +664,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
+// `plannotator login | logout | whoami`: this computer's sign-in to a Plannotator account (account-command.ts;
+// unreleased, HIDDEN_SUBCOMMANDS). Before the strict-annotate parse: they take their own flags, and their own --help.
+{
+  const args = rawArgs;
+  if (args[0] === "login" || args[0] === "logout" || args[0] === "whoami") {
+    const { runAccountCommand } = await import("./account-command");
+    process.exit(await runAccountCommand(args[0], args.slice(1), { dataDir: getPlannotatorDataDir(), env: process.env }));
+  }
+}
 // `plannotator feedback --stdin`: the person's feedback about Plannotator,
 // sent to the feedback Worker (feedback-command.ts). Before the strict-annotate
 // parse: it takes its own flags, and its own --help.
