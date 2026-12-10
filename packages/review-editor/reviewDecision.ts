@@ -1,6 +1,6 @@
 import { generateId } from '@plannotator/ui/utils/generateId';
 import type { DecisionActionId, DecisionMenuItem, DecisionPrimary } from '@plannotator/ui/utils/decisionSpec';
-import type { CodeAnnotation, GuideProseAnchor } from '@plannotator/ui/types';
+import type { CodeAnnotation, GuideProseAnchor, ImageAttachment } from '@plannotator/ui/types';
 import type { PRReviewAction } from '@plannotator/shared/pr-types';
 import type { CompactReviewAction } from './components/ReviewHeaderMenu';
 
@@ -216,15 +216,15 @@ export function compactPrimaryIdForReviewDecision(
  * same millisecond would collide and the deferred-submit effect keys on the
  * id (spec §9).
  *
- * Returns null for a whitespace-only note: the composers never commit an
- * empty comment.
+ * Returns null for a comment with neither words nor pictures: the composers
+ * never commit an empty comment.
  *
  * `prose`: a comment on words of the guide's prose (`CodeAnnotation.guideProse`),
  * keeping the id the text highlighter gave its mark.
  */
-export function createGeneralReviewComment(text: string, author?: string, prose?: GuideProseComment): CodeAnnotation | null {
+export function createGeneralReviewComment(text: string, author?: string, prose?: GuideProseComment, images?: ImageAttachment[]): CodeAnnotation | null {
   const trimmed = text.trim();
-  if (!trimmed) return null;
+  if (!trimmed && !images?.length) return null;
   return {
     id: prose?.id ?? generateId('review-note'),
     type: 'comment',
@@ -233,7 +233,8 @@ export function createGeneralReviewComment(text: string, author?: string, prose?
     lineStart: 0,
     lineEnd: 0,
     side: 'new',
-    text: trimmed,
+    ...(trimmed ? { text: trimmed } : {}),
+    ...(images?.length ? { images } : {}),
     createdAt: Date.now(),
     ...(author ? { author } : {}),
     ...(prose ? { guideProse: prose.guideProse } : {}),
