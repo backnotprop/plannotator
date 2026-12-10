@@ -9258,7 +9258,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Capabilities on the seam (Plans, inbox-capability.ts): off, or not the owner's window on this computer, its paths are 404 as if absent.
       const capable = await routeInboxCapabilities(capabilities, req, url, { local: via === "local" && !fromDeviceDoor.has(req), crossSite: () => crossSiteCardRead(req), serverSession });
       if (capable) return capable;
-      // Usage totals: the Settings switch, "See what's sent", the window's counters (inbox-usage.ts).
+      // Usage totals: the Settings switch, the window's counters (inbox-usage.ts).
       const usageAnswer = await usage.handle(req, url);
       if (usageAnswer) return usageAnswer;
       // Search: a read route (and the recent searches the window writes on opening a result, counted as a search used).
