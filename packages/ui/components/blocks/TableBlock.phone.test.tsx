@@ -387,3 +387,67 @@ describe.skipIf(!hasDom)('the pinned column’s fill', () => {
     }
   });
 });
+
+describe.skipIf(!hasDom)('a long document with many tables on a phone', () => {
+  const KINDS = [NUMBERS(4), SENTENCES, PATHS, NUMBERS(2)];
+  const docOf = (n: number) => Array.from({ length: n }, (_, i) => ({ ...block(KINDS[i % KINDS.length]!), id: `tbl-${i}` }));
+
+  /**
+   * Mounts every table in one render, as the Viewer draws a document, and counts the layouts a browser would run:
+   * a read of a box or a style after the tables' widths, views or elements changed. Each table measuring itself
+   * on its own (shrink, read, put back, then the next table) costs one whole-document layout per table.
+   */
+  async function mountCounting(n: number) {
+    const layoutKey = () => [...document.querySelectorAll('[data-block-id]')]
+      .map((f) => `${f.getAttribute('data-table-view')}|${(f.querySelector('table') as HTMLElement | null)?.style.cssText}`)
+      .join(';');
+    let last: string | null = null;
+    let layouts = 0;
+    const read = () => {
+      const now = layoutKey();
+      if (now !== last) layouts++;
+      last = now;
+    };
+    const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!;
+    const rect = Element.prototype.getBoundingClientRect;
+    const style = window.getComputedStyle;
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) { read(); return cw.get!.call(this); },
+    });
+    Element.prototype.getBoundingClientRect = function (this: Element) { read(); return rect.call(this); };
+    window.getComputedStyle = ((el: Element, pseudo?: string | null) => { read(); return style.call(window, el, pseudo); }) as typeof window.getComputedStyle;
+    try {
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      const blocks = docOf(n);
+      await act(async () => root!.render(<>{blocks.map((b) => <TableBlock key={b.id} block={b} onExpand={() => {}} />)}</>));
+      const views = [...host.querySelectorAll('[data-block-id]')].map((f) => f.getAttribute('data-table-view'));
+      return { layouts, views };
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', cw);
+      Element.prototype.getBoundingClientRect = rect;
+      window.getComputedStyle = style;
+    }
+  }
+
+  test('every table is measured in the same layouts: thirty tables cost no more layouts than two', async () => {
+    narrowest = 500;
+    const two = await mountCounting(2);
+    await act(async () => root!.unmount());
+    host!.remove();
+    const thirty = await mountCounting(30);
+    expect(thirty.layouts).toBe(two.layouts);
+    expect(thirty.layouts).toBeLessThanOrEqual(4);
+    // Measured together, each table still takes the view it takes alone.
+    const alone: (string | null)[] = [];
+    for (const kind of KINDS) {
+      await act(async () => root!.unmount());
+      host!.remove();
+      alone.push(frame(await mount(kind, () => {})).getAttribute('data-table-view'));
+    }
+    expect(alone).toEqual(['scroll', 'blocks', 'blocks', 'scroll']);
+    expect(thirty.views).toEqual(Array.from({ length: 30 }, (_, i) => alone[i % KINDS.length]!));
+  });
+});
