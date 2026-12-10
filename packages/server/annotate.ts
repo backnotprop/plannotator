@@ -70,6 +70,8 @@ import { existsSync } from "fs";
 import { dirname, resolve as resolvePath } from "path";
 import { htmlAssetFileState } from "@plannotator/shared/html-assets-node";
 import { isWSL } from "./browser";
+import { takePresentation } from "@plannotator/shared/presenter";
+import type { ServerReadyOptions } from "./shared-handlers";
 import { isNotionAvailable } from "./integrations";
 import { handleOpenInApps, handleOpenIn } from "./open-in";
 import { agentToolHostForServer, createAIRuntime } from "./ai-runtime";
@@ -100,7 +102,15 @@ import { readFileSync } from "fs";
 // Re-export utilities
 export { isRemoteSession, getServerPort } from "./remote";
 export { openBrowser } from "./browser";
-export { handleServerReady as handleAnnotateServerReady } from "./shared-handlers";
+/** handleServerReady for an annotate session: an external presenter is told `kind: "annotate"`. */
+export function handleAnnotateServerReady(
+  url: string,
+  isRemote: boolean,
+  port: number,
+  options: ServerReadyOptions = {},
+): Promise<void> {
+  return handleServerReady(url, isRemote, port, { ...options, kind: "annotate" });
+}
 
 // --- Types ---
 
@@ -245,8 +255,8 @@ export interface AnnotateServerResult {
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>;
-  /** Stop the server */
-  stop: () => void;
+  /** Stop the server; resolves once an external presentation is dismissed. */
+  stop: () => Promise<void>;
   /** Host-only status and close, called in-process by a host that runs this server itself. */
   hostControl: HostControl;
 }
@@ -1745,7 +1755,12 @@ export async function startAnnotateServer(
   // walk yields between directories while requests remain serviceable.
   void warmFileListCache(process.cwd(), "code");
 
-  const stop = () => {
+  let stopPromise: Promise<void> | undefined;
+  const stop = (): Promise<void> => {
+    if (stopPromise) return stopPromise;
+    // Taken synchronously, before the port is released: a later server on the
+    // same URL must not have its presentation dismissed by this stop.
+    const presentation = takePresentation(serverUrl);
     // Every disposal step is guarded individually (runGuardedShutdown):
     // agent-terminal teardown is historically fragile (#1314), and in a flat
     // sequence one throwing step would skip everything after it — notably
@@ -1765,6 +1780,10 @@ export async function startAnnotateServer(
       ],
       () => server.stop(),
     );
+    // The external presentation (if any) closes last; awaiting stop() waits
+    // for it, a caller that does not await loses nothing else.
+    stopPromise = presentation ? presentation.dismiss().then(() => {}) : Promise.resolve();
+    return stopPromise;
   };
 
   if (liveApp) {

@@ -1903,6 +1903,10 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 @media (prefers-reduced-motion: reduce) { .ib-store-wait-t, .ib-store-in { animation: none; } }
 .pn-inbox .ib-del-l { font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); font-weight: 500; }
 .pn-inbox .ib-del-l:disabled { opacity: 0.45; }
+/* Settings → Storage's "Delete old archived threads" (#4776): under the table; its ask reads in Delete's colour and wraps on a phone. */
+.ib-oldarc { margin-top: 10px; }
+.pn-inbox .ib-btn.ib-oldarc-ask { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; white-space: normal; text-align: left; color: var(--destructive); font-weight: 600; }
+.pn-inbox .ib-btn.ib-oldarc-ask:disabled { opacity: 0.45; }
 /* Archived in Settings (owner ruling 2026-10-12): Settings' own rows, one per archived thread. */
 .ib-arclist { list-style: none; margin: 0; padding: 0; }
 .ib-arcrow { border-bottom: 1px solid color-mix(in oklch, var(--border) 45%, transparent); }

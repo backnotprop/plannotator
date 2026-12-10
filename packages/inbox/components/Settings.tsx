@@ -49,6 +49,7 @@ import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
 import { LoadError } from './SettingsLoadError';
 import { ReviewsSection, useReviewsShown } from '../reviewSettings/ReviewsSection';
+import { OldArchivedDelete } from './OldArchivedDelete';
 
 const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
   { host: 'claude-code', name: 'Claude Code' },
@@ -1172,9 +1173,14 @@ export function SettingsPage(props: SettingsPageProps) {
                 )}
               </div>
             ) : store.projects.length > 0 ? (
-              <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
-                <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
-              </div>
+              <>
+                <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
+                  <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
+                </div>
+                <div className="ib-oldarc">
+                  <OldArchivedDelete phone={phone} storeKey={store} />
+                </div>
+              </>
             ) : (
               <div className={storeFade ? `ib-card ib-sempty ${storeFade}` : 'ib-card ib-sempty'}>
                 <Icon name="disk" />
