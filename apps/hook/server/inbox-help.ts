@@ -539,7 +539,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "- `Stakes: <one sentence>`: what the choice affects, in product terms. The card shows it under the question. Give one whenever you write `Stopped:` or `Holds up:`; the send result reminds you when you did not.",
     `- ${INBOX_SHOWS_CLAUSE}. Put a long list under \`Details:\`, or in that file (context stays one to three sentences).`,
-    "- `Why: <one line>`: why you recommend your answer, on its own line. Shown under the choices.",
+    "- `Why: <one line>`: why you recommend your answer, on its own line. Shown under the recommended choice.",
     "- `Reversible: no — <why>`: only when the answer cannot be taken back. `yes`, or no line, means it can.",
     `- ${INBOX_GOAL_ASSUMES_RULE}`,
     `- ${INBOX_DETAILS_RULE}`,
