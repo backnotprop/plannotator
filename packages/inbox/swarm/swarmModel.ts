@@ -2,7 +2,7 @@
  * A swarm thread's members as the window draws them (the summary row, the status view, the ghost pane's "to"):
  * pure, from the thread read's `swarm` (packages/shared/inbox/swarm.ts `swarmWire`).
  */
-import type { InboxMessage } from '@plannotator/core/inbox-types';
+import type { InboxMessage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxSwarmMemberWire, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
 type MemberState = Pick<InboxSwarmMemberWire, 'state' | 'open_asks'>;
@@ -59,10 +59,15 @@ export function swarmMemberTree(members: readonly InboxSwarmMemberWire[]): { mem
   return out;
 }
 
-/** Who a ghost message is to: the one member it names, else everyone (`saySwarm` tags every other member). */
-export function ghostToWords(message: Pick<InboxMessage, 'tags'>): string {
+/**
+ * Who a ghost message is to: the one member it names, else everyone (`saySwarm` tags every other member). `nameOf`:
+ * the thread's name for a message's writer (thread/authorNameContext.ts), so the member reads as its messages do.
+ */
+export function ghostToWords(message: Pick<InboxMessage, 'tags'>, nameOf: (message: InboxMessageWire) => string | null = () => null): string {
   const tags = message.tags ?? [];
-  return tags.length === 1 ? (tags[0]!.label ?? tags[0]!.name ?? 'one agent') : 'everyone';
+  const one = tags.length === 1 ? tags[0]! : null;
+  if (!one) return 'everyone';
+  return nameOf({ author: { kind: 'agent', host: one.host, session: one.session, name: one.name ?? null } } as InboxMessageWire) ?? one.label ?? one.name ?? 'one agent';
 }
 
 /** Who wrote a ghost message. */

@@ -908,6 +908,19 @@ export interface InboxMessage {
    */
   swarm_plan?: true;
   /**
+   * On the person's reply that answered an agent's `:::plan` block (core inbox-plan-block.ts): which plan, Start /
+   * Send back / Start anyway, its version, how many comments went with it, and (Start) whether its steps became the
+   * agent's checklist. The card's state is read from it. Written only by the store's Send. Absent otherwise. Additive.
+   */
+  plan_result?: {
+    message_id: string;
+    outcome: "start" | "send_back" | "start_anyway";
+    version: number;
+    comments: number;
+    checklist?: boolean;
+    at: string;
+  };
+  /**
    * A guided review this message carries (submit_guide, PLAN step 5): the
    * snapshot is a content-addressed blob, `inbox/blobs/<sha256>`. Absent on
    * every other message and on records older than step 5.
@@ -2577,6 +2590,11 @@ export interface InboxListRow extends InboxThreadSummary {
    * otherwise, and from an older Inbox.
    */
   guide_unanswered?: true;
+  /**
+   * An agent's `:::plan` waits on the person (core `inboxPlanWaiting`: the newest plan, not started or sent back,
+   * no reply since): the row sits in Waiting on you as an open question would. Absent otherwise, and from an older Inbox.
+   */
+  plan_waiting?: true;
   /**
    * On a thread the person started (`started_by_person`): the agent session
    * it is addressed to now (the root's `to`, which "Send to another session"

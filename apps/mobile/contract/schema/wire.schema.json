@@ -4454,6 +4454,10 @@
           "type": "boolean",
           "const": true
         },
+        "plan_waiting": {
+          "type": "boolean",
+          "const": true
+        },
         "addressee": {
           "anyOf": [
             {
@@ -5245,6 +5249,43 @@
         "swarm_plan": {
           "type": "boolean",
           "const": true
+        },
+        "plan_result": {
+          "type": "object",
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "send_back",
+                "start",
+                "start_anyway"
+              ],
+              "x-open": true
+            },
+            "version": {
+              "type": "number"
+            },
+            "comments": {
+              "type": "number"
+            },
+            "checklist": {
+              "type": "boolean"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "outcome",
+            "version",
+            "comments",
+            "at"
+          ],
+          "additionalProperties": true
         },
         "guide": {
           "anyOf": [

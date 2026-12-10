@@ -1890,6 +1890,10 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 @media (prefers-reduced-motion: reduce) { .ib-store-wait-t, .ib-store-in { animation: none; } }
 .pn-inbox .ib-del-l { font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); font-weight: 500; }
 .pn-inbox .ib-del-l:disabled { opacity: 0.45; }
+/* Settings → Storage's "Delete old archived threads" (#4776): under the table; its ask reads in Delete's colour and wraps on a phone. */
+.ib-oldarc { margin-top: 10px; }
+.pn-inbox .ib-btn.ib-oldarc-ask { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; white-space: normal; text-align: left; color: var(--destructive); font-weight: 600; }
+.pn-inbox .ib-btn.ib-oldarc-ask:disabled { opacity: 0.45; }
 /* Archived in Settings (owner ruling 2026-10-12): Settings' own rows, one per archived thread. */
 .ib-arclist { list-style: none; margin: 0; padding: 0; }
 .ib-arcrow { border-bottom: 1px solid color-mix(in oklch, var(--border) 45%, transparent); }
@@ -3464,7 +3468,17 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-fl-nm[data-session-label] > .ib-fl-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; }
 .ib-fl-lbl > .ib-fl-lsep { white-space: pre; }
 /* Under an open head's fold button the name takes the pointer (its hover shows the whole label; a click folds, Thread.tsx). */
-.ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]) { pointer-events: auto; cursor: pointer; }
+.ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]):not([data-author-named]) { pointer-events: auto; cursor: pointer; }
+/* An open head's name as its agent's menu (parts/AuthorNameMenu.tsx): the name as it was, a quiet fill on hover and
+   while its menu is open. On one line with the rest of the head; what gives way first is the model after it. */
+.pn-inbox .ib-fl-nm[data-author-named] { display: flex; align-items: baseline; min-width: 0; }
+.pn-inbox .ib-who-btn { min-width: 0; max-width: 100%; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
+.pn-inbox .ib-who-btn:is(:hover, [data-popup-open]) { background: var(--muted); }
+.pn-inbox .ib-who-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* The name does not fold the message: the row's fold fill stays off while the pointer is on it or its menu is open. */
+.pn-inbox .ib-fline:has(> .ib-fl-hit):has(.ib-who-btn:is(:hover, [data-popup-open])) { background: none; }
+.ib-fl-nm[data-author-named]:not([data-session-label]) > .ib-who-btn { flex: 0 1 auto; }
+.pn-inbox .ib-who-field { display: block; min-width: 200px; font-weight: 400; }
 /* A thread a named session wrote in: the name column takes a label's room, on every folded head alike so their
    snippets line up (34% of the thread's width, about 191 px in a 561 px thread, at most 288 px); an open head's hugs
    its name up to that width. The narrow thread below has no such column. */
@@ -4677,6 +4691,10 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-fname[data-name]::after { content: attr(data-name); position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ib-fname.ib-fname-wrap { display: block; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .ib-fname-wrap > .ib-fname-h { white-space: normal; overflow: visible; }
+/* `ext` (a plan tile's name): the cut measured and drawn as one run, "credentials-mi….sql", over the two parts,
+   which still size the box (ui inbox-thread/fileNameFit.ts). Until it is measured the CSS cut shows. */
+.ib-fname[data-fit] > :is(.ib-fname-h, .ib-fname-t) { visibility: hidden; }
+.ib-fname-fit { position: absolute; inset: 0; overflow: hidden; white-space: pre; user-select: none; }
 /* The open file's one column never grows past the pane for a row's content (a 1,215 px button once
    scrolled the whole window sideways): its rows shrink their content instead. */
 .ib-view { grid-template-columns: minmax(0, 1fr); }
