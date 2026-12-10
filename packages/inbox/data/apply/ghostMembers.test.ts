@@ -49,3 +49,11 @@ test('messages from and to the agents already there are applied with no read', (
   expect(kind(two, event(11, msg('msg_N', { author: agentB })))).toBe('applied');
   expect(kind(two, event(11, msg('msg_N', { author: person, tags: [tag('ses_a'), tag('ses_b')] } as never)))).toBe('applied');
 });
+
+test("a thread's first agent, written or addressed, is applied with no read: one agent has no ghost thread", () => {
+  const started = model([msg(T, { author: person, seq: 1 } as never)]);
+  expect(kind(started, event(11, msg('msg_N')))).toBe('applied');
+  expect(kind(started, event(11, msg('msg_N', { author: person, to: { session: 'ses_a', host: 'claude-code' } } as never)))).toBe('applied');
+  // A permission prompt's author is not an agent of the thread.
+  expect(kind(one, event(11, msg('msg_N', { author: { ...agentB, session: 'perm:ses_x' } })))).toBe('applied');
+});
