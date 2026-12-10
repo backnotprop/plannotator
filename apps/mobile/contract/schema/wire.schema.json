@@ -3084,14 +3084,7 @@
           "$ref": "#/$defs/InboxDraftStart"
         },
         "start_in": {
-          "type": "string",
-          "enum": [
-            "inbox",
-            "orca",
-            "rex",
-            "t3"
-          ],
-          "x-open": true
+          "type": "string"
         },
         "start_place": {
           "$ref": "#/$defs/InboxDraftStartPlace"
@@ -5729,6 +5722,18 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxOwnRunLink": {
+      "type": "string",
+      "enum": [
+        "connected",
+        "failed",
+        "starting",
+        "stopped",
+        "waiting"
+      ],
+      "x-open": true,
+      "x-source": "packages/core/inbox-own-start.ts"
+    },
     "InboxParticipant": {
       "type": "object",
       "properties": {
@@ -7483,6 +7488,26 @@
             }
           },
           "additionalProperties": true
+        },
+        "own": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "link": {
+              "$ref": "#/$defs/InboxOwnRunLink"
+            },
+            "stop_command": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "link",
+            "stop_command"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -7807,6 +7832,27 @@
       ],
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxSuperBroughtMeta": {
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/InboxSuperReaderBy"
+        },
+        "why": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "why",
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-super-types.ts"
+    },
     "InboxSuperEventMeta": {
       "type": "object",
       "properties": {
@@ -7849,12 +7895,35 @@
             "rolling"
           ],
           "x-open": true
+        },
+        "brought": {
+          "$ref": "#/$defs/InboxSuperBroughtMeta"
+        },
+        "curated_reason": {
+          "type": "string"
         }
       },
       "required": [
         "super_id",
         "source",
         "key"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-super-types.ts"
+    },
+    "InboxSuperReaderBy": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "name"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-super-types.ts"
