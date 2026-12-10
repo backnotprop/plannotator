@@ -30,6 +30,7 @@ const CLOSED = 'http://127.0.0.1:9';
 
 interface World {
   root: string;
+  dataDir: string;
   runs: string;
   url: string;
   port: number;
@@ -48,6 +49,25 @@ function script(path: string, body: string): string {
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
   chmodSync(path, 0o755);
   return path;
+}
+
+/**
+ * On a failure: what the stand-in machine left (the message it got, whoami's output and exit code), the run line as
+ * the Inbox reads it now, and the tail of the Inbox's log (its stderr), so the failure explains itself.
+ */
+async function attachDiagnostics(threadId: string | null): Promise<void> {
+  const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '(none)');
+  const files = ['message', 'whoami', 'whoami-exit', 'stopped'].map((name) => `== ${name}\n${read(join(world.runs, name))}`).join('\n\n');
+  let run = '(no thread)';
+  if (threadId) {
+    try {
+      run = JSON.stringify(((await (await fetch(`http://127.0.0.1:${world.port}/api/inbox/threads/${threadId}`)).json()) as { run?: unknown }).run ?? null, null, 2);
+    } catch (error) {
+      run = `(the Inbox did not answer: ${error instanceof Error ? error.message : String(error)})`;
+    }
+  }
+  const log = read(join(world.dataDir, 'inbox', 'inbox.log')).slice(-8000);
+  await test.info().attach('own-start-diagnostics', { body: `${files}\n\n== run (the Inbox's read now)\n${run}\n\n== inbox.log (tail)\n${log}`, contentType: 'text/plain' });
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -85,6 +105,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
       `printf '%s' "$PLANNOTATOR_START_MESSAGE" > "${runs}/message"`,
       `PORT=$(cat "${root}/port")`,
       `/usr/bin/env -i ${agentEnv} PLANNOTATOR_PAIRING="$PLANNOTATOR_PAIRING" PLANNOTATOR_PAIRING_DOOR="http://127.0.0.1:$PORT" "${binary}" inbox call whoami > "${runs}/whoami" 2>&1`,
+      `printf '%s' "$?" > "${runs}/whoami-exit"`,
       'exit 0',
     ].join('\n'),
   );
@@ -114,7 +135,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   rememberInboxOf(dataDir);
   const registry = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number };
   writeFileSync(join(root, 'port'), String(registry.port));
-  world = { root, runs, url: started.stdout.trim(), port: registry.port, claude, harbor: realpathSync(harbor), context: undefined as never, page: undefined as never, errors: [] };
+  world = { root, dataDir, runs, url: started.stdout.trim(), port: registry.port, claude, harbor: realpathSync(harbor), context: undefined as never, page: undefined as never, errors: [] };
   await fetch(`http://127.0.0.1:${world.port}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
   // An agent writes from harbor, so it is one of the Inbox's projects.
   const seeded = await fetch(`http://127.0.0.1:${world.port}/mcp`, {
@@ -158,26 +179,34 @@ test('Starts in boxd: Send runs the start command, its agent connects with the p
   await d.getByRole('textbox', { name: 'Message' }).fill('The ledger sync test fails on main. Find out why.');
   const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
   await d.locator('[data-compose-send]').click();
-  const { thread_id: threadId } = await answer();
-  await expect(d).toHaveCount(0);
+  let threadId: string | null = null;
+  try {
+    threadId = (await answer()).thread_id;
+    await expect(d).toHaveCount(0);
 
-  await page.goto(`${world.url}#thread=${threadId}`);
-  const p = pane(page);
-  await expect(p.locator('[data-run-own]')).toHaveText(/Connected on boxd/, { timeout: 30_000 });
-  await expect(p.locator('[data-started-by]')).toContainText('to boxd in harbor');
-  expect(readFileSync(join(world.runs, 'message'), 'utf8')).toBe('The ledger sync test fails on main. Find out why.');
-  expect(readFileSync(join(world.runs, 'whoami'), 'utf8')).toContain('started for one thread');
+    await page.goto(`${world.url}#thread=${threadId}`);
+    const p = pane(page);
+    // The thread is read at once, before the agent calls in: the line must move by itself (no record is written).
+    await expect(p.locator('[data-run-own]')).toHaveText(/Connected on boxd/, { timeout: 30_000 });
+    await expect(p.locator('[data-started-by]')).toContainText('to boxd in harbor');
+    expect(readFileSync(join(world.runs, 'message'), 'utf8')).toBe('The ledger sync test fails on main. Find out why.');
+    // `inbox call` prints the call's structured result: the started agent's whoami names its one thread.
+    expect(JSON.parse(readFileSync(join(world.runs, 'whoami'), 'utf8'))).toMatchObject({ name: 'boxd', thread_id: threadId, project: 'harbor' });
 
-  // New message's To (its sessions read) never offers the started agent, though it is connected.
-  const session = ((await page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}`)).json(), threadId)) as { thread: { messages: { to?: { session: string } | null }[] } }).thread.messages[0]!.to!.session;
-  const sessions = (await page.evaluate(async () => (await fetch('/api/inbox/sessions')).json())) as { projects: { sessions: { session: string }[] }[] };
-  expect(sessions.projects.flatMap((group) => group.sessions.map((s) => s.session))).not.toContain(session);
+    // New message's To (its sessions read) never offers the started agent, though it is connected.
+    const session = ((await page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}`)).json(), threadId)) as { thread: { messages: { to?: { session: string } | null }[] } }).thread.messages[0]!.to!.session;
+    const sessions = (await page.evaluate(async () => (await fetch('/api/inbox/sessions')).json())) as { projects: { sessions: { session: string }[] }[] };
+    expect(sessions.projects.flatMap((group) => group.sessions.map((s) => s.session))).not.toContain(session);
 
-  // Stop: the line says so at once, the stop command runs, and the message it never answered says nothing more.
-  await p.locator('[data-run-stop]').click();
-  await expect(p.locator('[data-run-own]')).toHaveText(/Stopped on boxd\./);
-  await expect.poll(() => existsSync(join(world.runs, 'stopped')), { timeout: 20_000 }).toBe(true);
-  expect(readFileSync(join(world.runs, 'stopped'), 'utf8')).toBe(threadId);
-  await expect(p).not.toContainText('was removed');
-  expect(world.errors).toEqual([]);
+    // Stop: the line says so at once, the stop command runs, and the message it never answered says nothing more.
+    await p.locator('[data-run-stop]').click();
+    await expect(p.locator('[data-run-own]')).toHaveText(/Stopped on boxd\./);
+    await expect.poll(() => existsSync(join(world.runs, 'stopped')), { timeout: 20_000 }).toBe(true);
+    expect(readFileSync(join(world.runs, 'stopped'), 'utf8')).toBe(threadId);
+    await expect(p).not.toContainText('was removed');
+    expect(world.errors).toEqual([]);
+  } catch (error) {
+    await attachDiagnostics(threadId);
+    throw error;
+  }
 });
