@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -263,6 +263,8 @@ import type { ComposioFetch } from "./inbox-super-composio";
 import type { SuperCurateLauncher, SuperCurateSessionDeliverResult } from "./inbox-super-curate";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
+import { assistantRoute } from "./inbox-assistant-routes";
+import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
 import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
@@ -295,8 +297,9 @@ import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
 import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
+import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
-import { INBOX_CONTINUES_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_CONTINUES_POLL_FIELD, INBOX_UNDELIVERABLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
@@ -2165,6 +2168,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   const mcpContext: InboxMcpContext = {
     store,
+    // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
+    quietReaders: () => launch.ephemeralSessions("assistant"),
     baseUrl: agentBaseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
@@ -2668,10 +2673,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const owner = store.threadOwner(row.thread_id);
       // A thread left out for its hidden PRs is no wait: no count, no "Waiting on you", no rank, and it lists no agent
       // that is not running (an ended one shows ended, with nothing waiting).
-      if (owner && (!listed || listed.has(row.thread_id))) waits.push({ thread_id: row.thread_id, session: owner.session, host: owner.host, project: row.project, at: row.last_agent_at ?? row.last_at });
+      // The Inbox assistant's could-not-place thread waits on the person, but no agent of theirs has it.
+      if (owner && owner.host !== INBOX_ASSISTANT_WAITING_HOST && (!listed || listed.has(row.thread_id))) waits.push({ thread_id: row.thread_id, session: owner.session, host: owner.host, project: row.project, at: row.last_agent_at ?? row.last_at });
     }
     const group = inboxAgentsGroup({
-      sessions: live.agentSessions(inboxAgentsEndedSince(live.clock())),
+      // The Inbox assistant's own runs are no agent of the person's: never a row in Agents.
+      sessions: ((all, hidden) => (hidden.size > 0 ? all.filter((s) => !hidden.has(s.session)) : all))(live.agentSessions(inboxAgentsEndedSince(live.clock())), launch.ephemeralSessions("assistant")),
       today: inboxStartOfDay(live.clock()),
       launches: launch.agents(),
       waits,
@@ -3919,6 +3926,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorOn = () => resolveExperimental(loadConfig(), "coordinator");
   /** `super` (`PLANNOTATOR_EXPERIMENTAL=super`), off by default, local-only while Step 1 proves storage and pacing. */
   const superThreadsOn = () => resolveExperimental(loadConfig(), "super");
+  /** `assistant` (docs/agent-guides/inbox-assistant.md), off by default: the Inbox assistant. */
+  const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
+  /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
+  const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
   const inCoordinatorChat = (messageId: string) => coordinatorOn() && coordinatorOfChat(coordinators.list(), store.message(messageId)?.thread_id ?? "") !== null;
   /**
@@ -4723,6 +4734,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     coordinator: { on: coordinatorOn(), env: parseExperimentalEnv("coordinator") ?? null },
     // Super Threads (Step 1: hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super).
     super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null },
+    // The Inbox assistant (inbox-assistant.md): only while on, so an Inbox with it off says nothing of it.
+    ...(assistantOn() ? { assistant: { on: true, env: parseExperimentalEnv("assistant") ?? null } } : {}),
   });
 
   /**
@@ -5488,10 +5501,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return session;
   };
 
+  /** A connection's word that its next reply keeps failing before a claim: one log line when it starts or changes. */
+  const noteUndeliverable = inboxUndeliverableNotes();
+
   /** `{ session, waitMs? }`: answers at once when a reply waits, else holds up to 25 s for one. */
   const bridgePoll = async (req: Request): Promise<Response> => {
     const body = await readBody(req);
     const session = bridgeSession(body);
+    noteUndeliverable(session, body[INBOX_UNDELIVERABLE_POLL_FIELD]);
     const requested = typeof body.waitMs === "number" && Number.isFinite(body.waitMs) ? body.waitMs : 0;
     const waitMs = Math.min(Math.max(requested, 0), INBOX_BRIDGE_POLL_MAX_MS);
     // Step 8: a polling session is live (New message can reach it) while its poll is held.
@@ -5530,7 +5547,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const commands = (items = handedOut()) => {
         // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag,
         // followed by any Super Thread curation wakes queued for this session.
-        const curate = superThreadsOn() && superThreads ? superThreads.curateWakes.pendingFor(session) : [];
+        const curate = readerWakesOn() && superThreads ? superThreads.curateWakes.pendingFor(session) : [];
         const list = [
           ...items.map((item) => replyCommand(item.message, sendNow, item.as)),
           ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : []),
@@ -5581,7 +5598,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         });
         const stopCurateWakes = superThreads
           ? superThreads.curateWakes.onWake((waiting) => {
-              if (waiting === session && superThreadsOn()) finish();
+              if (waiting === session && readerWakesOn()) finish();
             })
           : () => {};
         req.signal.addEventListener("abort", finish);
@@ -6892,10 +6909,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const replyLaunch = createInboxReplyLaunch({ store, launch, live, resolveProject, orcaChatOf: (session) => orcaWake.chatOf(session) });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
   let combineUploads: () => string[] = () => [];
+  let assistantUploads: () => string[] = () => [];
   const compose = createInboxCompose({
     // So do an agent's files held with its answer for a linked computer (inbox-outbox-files.ts), read from the outbox's
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
-    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir)],
+    // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).
+    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir), ...assistantUploads()],
     store,
     serverSession,
     live,
@@ -6926,7 +6945,27 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     farReplies: () => machines.replyDraftRows(),
     onSent: noteSend,
+    background: () => launch.ephemeralSessions("assistant"),
   });
+  // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person,
+  // its files kept from the sweep below until it is written; its runs a restart left going are stopped.
+  void launch.stopKeptAssistantRuns();
+  const assistant = wireInboxAssistant({
+    dataDir,
+    on: assistantOn,
+    store,
+    compose,
+    launch,
+    resolveProject,
+    wake: (session, command) => superThreads?.curateWakes.enqueue("assistant", session, command),
+    // As a normal reply's: a running agent, or a launched one a reply starts again.
+    reaches: (threadId, session) => thereInThread(live, launch, threadId).askerLive(session),
+    draftsChanged: () => {
+      for (const listener of draftListeners) listener(null);
+    },
+  });
+  assistantUploads = () => assistant.pendingUploads();
+  assistant.recover();
   compose.sweep();
   const liveReview = createInboxLiveReview({
     store,
@@ -9060,6 +9099,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           signInTerminal: superSignInTerminal,
           fromDeviceDoor: fromDeviceDoor.has(req),
         });
+        if (answer) return answer;
+      }
+      // The Inbox assistant (inbox-assistant-routes.ts): hidden behind experimental.assistant.
+      if (path === "/api/inbox/assistant" || path.startsWith("/api/inbox/assistant/")) {
+        const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
+        const answer = await assistantRoute(req, path, { assistant, on: assistantOn, serverSession, json, readBody, fromDeviceDoor: fromDeviceDoor.has(req), farWindow });
         if (answer) return answer;
       }
       // Voice dictation (inbox-voice.ts). A read here can start a `codex`, so another site's is refused too.
