@@ -96,6 +96,7 @@ import { getCliVersion, hasHelpFlag } from "./cli";
 import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
 import { runPermissionHook } from "./inbox-permission-hook";
+import { inboxServiceWaitWords, startedBySystemd, waitWhileAlive } from "./inbox-service-wait";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
 import { runInboxProjectsCommand } from "./inbox-projects-command";
@@ -476,6 +477,19 @@ async function handOverAtStart(dataDir: string, start: ServeStart, run: { open: 
   process.exit(0);
 }
 
+/**
+ * A start systemd made that found another Inbox serving: stay until that one exits, then exit 1, so a unit with
+ * `Restart=` starts the Inbox itself next instead of restarting into the same answer every few seconds
+ * (inbox-service-wait.ts). Any other start returns at once and hands over as before.
+ */
+async function holdForService(pid: number): Promise<void> {
+  if (!startedBySystemd(process.env)) return;
+  process.stderr.write(inboxServiceWaitWords(pid));
+  await waitWhileAlive(pid);
+  process.stderr.write(`The Plannotator Inbox (pid ${pid}) exited; this service starts it next.\n`);
+  process.exit(1);
+}
+
 /** Run the Inbox server in this process until a signal or the stop route ends it. */
 async function serveInbox(dataDir: string, open: boolean, htmlContent: string | undefined, tailscale: boolean, connect: boolean, start: ServeStart): Promise<never> {
   // A detached Inbox runs under its starter's lock; anyone else takes it, so
@@ -499,6 +513,7 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
     if (tailscale) await publishRunningInbox(running);
     if (open) await openBrowser(running.url);
     if (connectRunning) await connectRunningInbox(running);
+    await holdForService(running.pid);
     process.exit(0);
   }
   let inbox: Awaited<ReturnType<typeof startInboxServer>>;
@@ -511,6 +526,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       if (tailscale) await publishRunningInbox(entry);
       if (open) await openBrowser(entry.url);
       if (connectRunning) await connectRunningInbox(entry);
+      release?.();
+      await holdForService(entry.pid);
       process.exit(0);
     }
     // A detached Inbox's starter has decided already (the window's Restart runs inside the Inbox it replaces).
@@ -1106,6 +1123,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     if (tailscale) await publishRunningInbox(entry);
     if (!noOpen) await openBrowser(entry.url);
     if (connect && !fromLoginItem) await connectRunningInbox(entry);
+    await holdForService(entry.pid);
     process.exit(0);
   }
   return serveInbox(dataDir, !noOpen, assets.htmlContent?.(), tailscale, connect, { fromLoginItem, lockJoined: offer?.joinLock === true, placed });
