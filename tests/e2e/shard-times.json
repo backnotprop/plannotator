@@ -45,6 +45,7 @@
   "inbox-audio.spec.ts": 9,
   "inbox-badge-card-width.spec.ts": 4,
   "inbox-bitbucket-pulls.spec.ts": 4,
+  "inbox-board-bulk-move.spec.ts": 10,
   "inbox-board-card-menu.spec.ts": 13,
   "inbox-board-card-phone-bar.spec.ts": 33,
   "inbox-board-filter.spec.ts": 23,
